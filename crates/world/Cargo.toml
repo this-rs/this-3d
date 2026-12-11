@@ -1,0 +1,10 @@
+[package]
+name = "this-3d-world"
+version = "0.1.0"
+edition = "2024"
+description = "On-demand terrain chunks and pose state synchronisation, shared by server and client"
+publish = false
+
+[dependencies]
+this-3d = { path = "../.." }
+libm = "0.2"

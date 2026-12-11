@@ -1,0 +1,7 @@
+#![no_std]
+//! World data shared by an authoritative server and its clients: deterministic
+//! terrain chunks and pose snapshots/deltas. No transport, clock, I/O or renderer.
+extern crate alloc;
+
+pub mod chunks;
+pub mod sync;

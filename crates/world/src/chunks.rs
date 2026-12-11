@@ -1,0 +1,347 @@
+//! Uniform-resolution terrain chunks, generated on demand into a bounded working set.
+//!
+//! Every vertex is derived from its *global* integer grid index, and every normal
+//! from the same centred stencil over a one-cell halo, so two neighbouring chunks
+//! hold bit-identical positions, normals and UVs along their shared border. That
+//! holds as long as the [`HeightField`] returns the same value for the same input.
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+use core::fmt;
+
+/// Largest global grid index magnitude, halo included. It keeps adjacent `f32`
+/// positions distinct; far-from-origin rendering still needs a floating origin.
+pub const GRID_LIMIT: i64 = 1 << 20;
+pub const MAX_CELLS: u32 = 256;
+pub const MAX_CHUNKS: usize = 4096;
+pub const MAX_RADIUS: u32 = 31;
+pub const MAX_HEIGHT: f64 = 1.0e12;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChunkError {
+    /// `cells`, `cell_size` or the chunk budget is outside its documented range.
+    InvalidSpec,
+    /// Non-finite centre or radius above [`MAX_RADIUS`].
+    InvalidRequest,
+    /// The requested square does not fit in the cache budget.
+    Budget,
+    /// A chunk coordinate leaves the supported grid.
+    OutOfGrid,
+    /// The height field returned a non-finite or out-of-range value.
+    InvalidHeight { x: f64, z: f64 },
+}
+
+impl fmt::Display for ChunkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSpec => f.write_str("invalid chunk grid specification"),
+            Self::InvalidRequest => f.write_str("invalid chunk centre or radius"),
+            Self::Budget => f.write_str("chunk budget exceeded"),
+            Self::OutOfGrid => f.write_str("chunk coordinate exceeds the supported grid"),
+            Self::InvalidHeight { x, z } => write!(f, "invalid terrain height at ({x}, {z})"),
+        }
+    }
+}
+
+impl core::error::Error for ChunkError {}
+
+/// A deterministic height field in metres. Server and client must use the same
+/// one: prefer `libm` over platform maths, and change
+/// [`GridSpec::generator_version`] whenever its output changes.
+pub trait HeightField {
+    fn height(&self, x: f64, z: f64) -> f64;
+}
+
+impl<F: Fn(f64, f64) -> f64> HeightField for F {
+    fn height(&self, x: f64, z: f64) -> f64 {
+        self(x, z)
+    }
+}
+
+/// Everything that must match for two chunks to be the same data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridSpec {
+    cells: u32,
+    cell_size: f64,
+    pub seed: u64,
+    pub generator_version: u32,
+}
+
+impl GridSpec {
+    /// `cells` per chunk side in `1..=256`, `cell_size` in metres in `0.001..=10000`.
+    pub fn new(
+        cells: u32,
+        cell_size: f64,
+        seed: u64,
+        generator_version: u32,
+    ) -> Result<Self, ChunkError> {
+        if !(1..=MAX_CELLS).contains(&cells) || !(0.001..=10_000.0).contains(&cell_size) {
+            return Err(ChunkError::InvalidSpec);
+        }
+        Ok(Self {
+            cells,
+            cell_size,
+            seed,
+            generator_version,
+        })
+    }
+
+    pub fn cells(&self) -> u32 {
+        self.cells
+    }
+
+    pub fn cell_size(&self) -> f64 {
+        self.cell_size
+    }
+
+    /// Chunk side length in metres.
+    pub fn width(&self) -> f64 {
+        f64::from(self.cells) * self.cell_size
+    }
+
+    /// Heap bytes of one chunk's buffers, to size a cache budget.
+    pub fn chunk_bytes(&self) -> usize {
+        let side = self.cells as usize + 1;
+        let cells = self.cells as usize;
+        side * side * (3 + 3 + 2) * size_of::<f32>() + cells * cells * 6 * size_of::<u32>()
+    }
+
+    /// Chunk containing a world-space point (floor, so negative points are right).
+    pub fn chunk_at(&self, x: f64, z: f64) -> Result<ChunkCoord, ChunkError> {
+        if !x.is_finite() || !z.is_finite() {
+            return Err(ChunkError::InvalidRequest);
+        }
+        let width = self.width();
+        let axis = |v: f64| {
+            let index = libm::floor(v / width);
+            if libm::fabs(index) > GRID_LIMIT as f64 {
+                return Err(ChunkError::OutOfGrid);
+            }
+            Ok(index as i32)
+        };
+        let coord = ChunkCoord {
+            x: axis(x)?,
+            z: axis(z)?,
+        };
+        self.check(coord)?;
+        Ok(coord)
+    }
+
+    fn check(&self, coord: ChunkCoord) -> Result<(), ChunkError> {
+        let cells = i64::from(self.cells);
+        for v in [coord.x, coord.z] {
+            // Leaves one halo sample inside the limit.
+            if (i64::from(v) * cells).abs() + cells + 1 > GRID_LIMIT {
+                return Err(ChunkError::OutOfGrid);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Signed chunk coordinate; ordered by `z`, then `x` (row-major).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ChunkCoord {
+    pub z: i32,
+    pub x: i32,
+}
+
+impl ChunkCoord {
+    pub fn new(x: i32, z: i32) -> Self {
+        Self { x, z }
+    }
+}
+
+/// Identity of chunk data: where it is and what generated it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChunkKey {
+    pub coord: ChunkCoord,
+    pub grid: GridSpec,
+}
+
+/// Row-major buffers (`(cells + 1)²` vertices, upward winding), positions in
+/// world metres, one UV tile per cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerrainChunk {
+    pub key: ChunkKey,
+    pub vertices: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uv: Vec<[f32; 2]>,
+    pub triangles: Vec<u32>,
+}
+
+impl TerrainChunk {
+    pub fn generate(
+        grid: GridSpec,
+        coord: ChunkCoord,
+        field: &impl HeightField,
+    ) -> Result<Self, ChunkError> {
+        grid.check(coord)?;
+        let cells = i64::from(grid.cells);
+        let size = grid.cell_size;
+        let (gx, gz) = (i64::from(coord.x) * cells, i64::from(coord.z) * cells);
+        let side = grid.cells as usize + 1;
+        let halo = side + 2;
+        let mut heights = Vec::with_capacity(halo * halo);
+        for j in -1..=cells + 1 {
+            for i in -1..=cells + 1 {
+                let (x, z) = ((gx + i) as f64 * size, (gz + j) as f64 * size);
+                let h = field.height(x, z);
+                if !h.is_finite() || libm::fabs(h) > MAX_HEIGHT {
+                    return Err(ChunkError::InvalidHeight { x, z });
+                }
+                heights.push(h);
+            }
+        }
+        let mut vertices = Vec::with_capacity(side * side);
+        let mut normals = Vec::with_capacity(side * side);
+        let mut uv = Vec::with_capacity(side * side);
+        let cells = grid.cells as usize;
+        let mut triangles = Vec::with_capacity(cells * cells * 6);
+        for j in 0..side {
+            for i in 0..side {
+                let h = (j + 1) * halo + i + 1;
+                let (wx, wz) = (gx + i as i64, gz + j as i64);
+                vertices.push([
+                    (wx as f64 * size) as f32,
+                    heights[h] as f32,
+                    (wz as f64 * size) as f32,
+                ]);
+                let nx = heights[h - 1] - heights[h + 1];
+                let ny = 2.0 * size;
+                let nz = heights[h - halo] - heights[h + halo];
+                let length = libm::sqrt(nx * nx + ny * ny + nz * nz);
+                normals.push([
+                    (nx / length) as f32,
+                    (ny / length) as f32,
+                    (nz / length) as f32,
+                ]);
+                uv.push([wx as f32, wz as f32]);
+                if i < cells && j < cells {
+                    let n = (j * side + i) as u32;
+                    let s = side as u32;
+                    triangles.extend_from_slice(&[n, n + s, n + s + 1, n, n + s + 1, n + 1]);
+                }
+            }
+        }
+        Ok(Self {
+            key: ChunkKey { coord, grid },
+            vertices,
+            normals,
+            uv,
+            triangles,
+        })
+    }
+}
+
+/// What one [`TerrainChunks::update`] changed. Added chunks are read back with
+/// [`TerrainChunks::get`]; evicted ones are handed to the caller.
+#[derive(Debug, Default, PartialEq)]
+pub struct ChunkDiff {
+    pub added: Vec<ChunkCoord>,
+    pub removed: Vec<TerrainChunk>,
+}
+
+/// A bounded synchronous working set around one point of interest.
+#[derive(Debug)]
+pub struct TerrainChunks {
+    grid: GridSpec,
+    max_chunks: usize,
+    resident: BTreeMap<ChunkCoord, TerrainChunk>,
+}
+
+impl TerrainChunks {
+    /// `max_chunks` in `1..=4096`. It counts chunks, not bytes: see
+    /// [`GridSpec::chunk_bytes`].
+    pub fn new(grid: GridSpec, max_chunks: usize) -> Result<Self, ChunkError> {
+        if !(1..=MAX_CHUNKS).contains(&max_chunks) {
+            return Err(ChunkError::InvalidSpec);
+        }
+        Ok(Self {
+            grid,
+            max_chunks,
+            resident: BTreeMap::new(),
+        })
+    }
+
+    pub fn grid(&self) -> GridSpec {
+        self.grid
+    }
+
+    pub fn len(&self) -> usize {
+        self.resident.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.resident.is_empty()
+    }
+
+    pub fn get(&self, coord: ChunkCoord) -> Option<&TerrainChunk> {
+        self.resident.get(&coord)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TerrainChunk> {
+        self.resident.values()
+    }
+
+    /// Keep exactly the square of chunks within `radius` of `(x, z)`.
+    ///
+    /// Atomic: on error nothing is added or evicted. New chunks are built before
+    /// old ones are released, so the transient peak is below twice the budget.
+    /// The same field must be passed to every update of one cache.
+    pub fn update(
+        &mut self,
+        x: f64,
+        z: f64,
+        radius: u32,
+        field: &impl HeightField,
+    ) -> Result<ChunkDiff, ChunkError> {
+        if radius > MAX_RADIUS {
+            return Err(ChunkError::InvalidRequest);
+        }
+        let side = 2 * radius as usize + 1;
+        if side * side > self.max_chunks {
+            return Err(ChunkError::Budget);
+        }
+        let center = self.grid.chunk_at(x, z)?;
+        let r = radius as i32;
+        let (min, max) = (
+            ChunkCoord::new(center.x - r, center.z - r),
+            ChunkCoord::new(center.x + r, center.z + r),
+        );
+        // Check the whole request before sampling anything.
+        self.grid.check(min)?;
+        self.grid.check(max)?;
+        let mut fresh = Vec::new();
+        for cz in min.z..=max.z {
+            for cx in min.x..=max.x {
+                let coord = ChunkCoord::new(cx, cz);
+                if !self.resident.contains_key(&coord) {
+                    fresh.push(TerrainChunk::generate(self.grid, coord, field)?);
+                }
+            }
+        }
+        let wanted =
+            |c: &ChunkCoord| (min.x..=max.x).contains(&c.x) && (min.z..=max.z).contains(&c.z);
+        let stale: Vec<_> = self
+            .resident
+            .keys()
+            .filter(|c| !wanted(c))
+            .copied()
+            .collect();
+        let mut diff = ChunkDiff::default();
+        for coord in stale {
+            diff.removed.extend(self.resident.remove(&coord));
+        }
+        for chunk in fresh {
+            diff.added.push(chunk.key.coord);
+            self.resident.insert(chunk.key.coord, chunk);
+        }
+        Ok(diff)
+    }
+
+    /// Release every resident chunk.
+    pub fn clear(&mut self) -> Vec<TerrainChunk> {
+        core::mem::take(&mut self.resident).into_values().collect()
+    }
+}

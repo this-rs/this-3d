@@ -73,6 +73,37 @@ The first oracle covers bending and column failure modes. It has no shear
 law; the shear test compares the prototype separately and the Rust suite
 also checks the closed-form support reaction.
 
+## World data (Rust)
+
+`crates/world` (`this-3d-world`) holds what an authoritative server and its
+clients share. It is `no_std` + `alloc`, depends only on `libm` and the core
+crate, and the core crate stays allocation-free and unchanged.
+
+- `chunks`: terrain chunks generated on demand around a point, in a working set
+  bounded by a chunk count (`GridSpec::chunk_bytes` gives the size of one).
+  Positions, normals and UVs are bit-identical along shared borders, negative
+  coordinates included. A failed update changes nothing.
+- `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
+  built only through validating constructors, applied atomically. Duplicates and
+  stale packets are ignored; a lost or reordered delta is reported so the host
+  can ask for a snapshot. `StateClient` interpolates two frames (quaternions
+  along the short arc) and never extrapolates. Ticks are 60 Hz fixed steps.
+
+**There is no network transport here**: no socket, no wire encoding or decoder,
+no authentication, no retransmission, no interest management, no persistence.
+The host moves the packets, asks for resynchronisation and decides who may be
+trusted. Other limits:
+
+- Server and client get the same terrain only if their `HeightField` returns the
+  same values (use `libm`) and they agree on `GridSpec`, seed and generator
+  version.
+- Chunk positions are `f32` world coordinates; a renderer far from the origin
+  needs a floating origin. There is one resolution (no LOD) and one point of
+  interest per cache.
+- The authority must raise the incarnation when it reuses an ID, and change the
+  `world` number when ticks restart.
+- No Bevy adapter yet, and this is not a physics checkpoint or an MMO.
+
 ## Node or browser bundler
 
 ```sh
