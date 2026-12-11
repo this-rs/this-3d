@@ -73,8 +73,7 @@ constructing the Web and native bodies, so their magnitude does not stretch
 colliders or change contact geometry. The original source is still bound into
 a Web checkpoint; this does not migrate old physics snapshots or accept a
 different source document, even when it represents the same rotation. The Web
-physics adapter also normalizes accepted authored local collider rotations;
-compound shapes are still not part of the native adapter.
+physics adapter also normalizes accepted authored local collider rotations.
 This does not qualify complex rotated contacts or any authored rotational path.
 
 A sixth fixture, `web/examples/native-conformance/revolute-joint.json`,
@@ -99,8 +98,20 @@ a same-radius ball fall onto the built-in floor. The expected support height
 is `r + h |axisY|`: about 0.63 m upright and 0.18 m horizontal or spherical.
 The last 21 sampled ticks must be within 2 mm of the analytical heights, with
 cross-backend pose comparison over all 100 ticks. These do not qualify
-off-axis cap impacts, character capsules, compound capsule shapes,
-capsule-to-capsule contact or kinematic push parity for a moving capsule.
+off-axis cap impacts, character capsules, capsule-to-capsule contact or
+kinematic push parity for a moving capsule.
+
+`compound-flank.json` tests separate primitive parts on each fixed or
+dynamic host body. A fixed body's root yaw and a box part's local yaw
+jointly determine the contacted flank: removing only the local turn
+moves the expected stop from +0.15 m to −0.52 m. A second probe hits an
+offset capsule part while a third passes through the actual open gap.
+A moving compound with two unequal spheres stops its authored origin
+near −0.44 m when its forward local sphere hits a wall. Both runtimes
+are checked over all 40 ticks, also with accepted near-unit local
+quaternion scales 0.99991 and 1.00009. The fixture does not qualify
+dynamic compound off-axis momentum or inertia, articulated compound
+chains, or compound-to-compound contact.
 
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
@@ -122,12 +133,21 @@ degrees (each in [-360, 360]) or [x,y,z,w] quaternion (components in [-1, 1],
 unit norm within 0.0001, normalized for the backend); both together or null
 are rejected. A physical capsule uses `{kind:'capsule', radius, halfHeight}`
 in metres, with each field in [0.001, 100]. `halfHeight` is half the straight
-segment only, not the half-total body length. Orientation comes exclusively
-from the body pose; there is no shape-axis property or capsule visual
-primitive in this adapter. Path keys still only translate. Static/kinematic box half-extents
-above 3 m are explicitly unsupported. Other rejected capabilities include
-actors/commands, other joint kinds and motors, terrain, compound shapes,
-scene hierarchies, authored rotational paths, assets and rendering. There are
+segment only, not the half-total body length. A standalone capsule's orientation comes from the body pose; a
+capsule part inherits its local pose as well. There is no shape-axis
+property or capsule visual primitive in this adapter. Path keys
+still only translate. Static/kinematic box half-extents
+above 3 m are explicitly unsupported. Fixed and dynamic compound bodies
+accept 1–16 attached box/sphere/capsule parts in authored order, with
+body-local translation (each component within ±100 m) and optional unit
+[x,y,z,w] quaternion (same 0.0001 tolerance as for the root). Every part
+uses the body's density, friction and restitution. The world admits at
+most 1024 authored colliders. Fixed-box half-extents above 3 m are
+unsupported for parts as for standalone boxes; legacy Web's large static
+mesh substitution is outside this native slice. Nested and kinematic
+compounds are explicitly rejected. Other rejected capabilities include
+actors/commands, other joint kinds and motors, terrain, scene
+hierarchies, authored rotational paths, assets and rendering. There are
 no native snapshots, journals,
 queries, arbitrary event input, real-time driver or complete reusable world
 lifecycle yet. Byte, entity and tick caps bound the trace. This is not a

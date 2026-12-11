@@ -453,3 +453,47 @@ test('native dynamic capsule drops match both oriented Web support elevations fr
     assertCapsuleDrop(web);
     compare(native,web,capsuleDropIds);
   });
+
+const compoundInput=readFileSync(new URL('../examples/native-conformance/compound-flank.json',import.meta.url));
+const compoundFixture=JSON.parse(compoundInput);
+const compoundIds=compoundFixture.world.scene.nodes.map(n=>n.id);
+
+function assertCompoundFlank(trace){
+  equal(trace.frames.length,40);
+  for(const [index,frame] of trace.frames.entries()){
+    equal(frame.tick,index+1);
+    deepEqual(frame.despawned,[]);
+    const [compound,stopped,secondary,gap,control,early,moving,wall]=frame.poses;
+    near(compound.position,[0,3,0],2e-5,'fixed compound root is not its part centre');
+    near(control.position,[0,3,5],2e-5,'unrotated part control root');
+    near(wall.position,[0,3,-4],2e-5,'flat dynamic-compound stop');
+    const ballistic=-2+6*frame.tick/60;
+    near(gap.position,[ballistic,3,1.2],2e-5,'the gap between the box and capsule is open');
+    if(frame.tick<=21)near(stopped.position,[ballistic,3,0],2e-5,'approach to rotated flank');
+    // Independent geometry: root yaw maps local z=.35 to world x=.35.
+    // The local yaw adds another quarter turn, leaving half thickness .08
+    // along world x; without it the same half thickness would be .75.
+    if(frame.tick>=24)near(stopped.position,[.35-.08-.12,3,0],.02,'rotated box face');
+    if(frame.tick>=16){
+      near(early.position,[.35-.75-.12,3,5],.02,'without local yaw the contact arrives earlier');
+      near(secondary.position,[-.2-.2-.12,3,2],.02,'offset capsule also catches its probe');
+      near(moving.position,[-.02-.3-.12,3,-4],.02,'moving compound front sphere retains its local translation');
+    }
+  }
+}
+
+test('public World retains both faces and the open gap of a rotated compound',async()=>{
+  assertCompoundFlank(await webTrace(compoundFixture));
+});
+
+test('native colliders conform for a rotated fixed compound and a moving compound',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  for(const scale of [1,.99991,1.00009]){
+    const source=structuredClone(compoundFixture);
+    const local=source.world.simulation.bodies[0].shape.parts[0];
+    local.rotation=local.rotation.map(v=>v*scale);
+    const web=await webTrace(source), native=nativeTrace(JSON.stringify(source));
+    assertCompoundFlank(web);
+    assertCompoundFlank(native);
+    compare(native,web,compoundIds);
+  }
+});
