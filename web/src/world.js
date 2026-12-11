@@ -216,22 +216,38 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       return nearest;
     };
+    const sphereIdentity={x:0,y:0,z:0,w:1}, stationary={x:0,y:0,z:0};
+    const volumeExclusions=(mode,excludeBodyIds)=>{
+      if(mode!==undefined&&!BODY_MODES.includes(mode))throw new TypeError('Invalid world sphere query mode');
+      const excluded=new Set();
+      for(const id of list(excludeBodyIds,256,'world sphere query exclusions')){
+        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere query exclusion');
+        excluded.add(id);
+      }
+      return excluded;
+    };
+    const solidBoxForVolume=(bodyMode,shape,index,collider)=>{
+      const primitive=shape.kind==='compound'?shape.parts[index]?.shape:shape;
+      if(bodyMode==='dynamic'||primitive?.kind!=='box'||collider.shapeType()!==world.R.ShapeType.TriMesh)return;
+      // Large static/kinematic boxes use a surface mesh for controller stability.
+      // Keep the authored solid volume at the committed collider transform.
+      const {x,y,z}=collider.translation();
+      const {x:qx,y:qy,z:qz,w}=collider.rotation();
+      return {shape:new world.R.Cuboid(...primitive.halfExtents),position:{x,y,z},rotation:{x:qx,y:qy,z:qz,w}};
+    };
+    const intersectsSphere=(sphere,position,collider,solid)=>solid
+      ?sphere.intersectsShape(position,sphereIdentity,solid.shape,solid.position,solid.rotation)
+      :collider.intersectsShape(sphere,position,sphereIdentity);
     const overlapSphere=query=>{
       live();
       object(query,['center','radius','mode','excludeBodyIds','maxHits'],'world sphere overlap');
       const {center,radius,mode,excludeBodyIds=[],maxHits=32}=query;
-      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||
-         (mode!==undefined&&!BODY_MODES.includes(mode))||!int(maxHits,1,256))
-        throw new TypeError('Invalid world sphere overlap bounds or mode');
-      const excluded=new Set();
-      for(const id of list(excludeBodyIds,256,'sphere overlap exclusions')){
-        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere overlap exclusion');
-        excluded.add(id);
-      }
-      const sphere=new world.R.Ball(radius), position=pt(center), identity={x:0,y:0,z:0,w:1};
+      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||!int(maxHits,1,256))
+        throw new TypeError('Invalid world sphere overlap bounds');
+      const excluded=volumeExclusions(mode,excludeBodyIds);
+      const sphere=new world.R.Ball(radius), position=pt(center);
       const hits=[];
       // Read committed colliders directly: no broad-phase refresh or mutation.
-      // One authored body per result, with stable part indexes and lexical IDs.
       for(const id of bodyIds){
         const {mode:bodyMode,shape}=authoredBodies.get(id);
         if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
@@ -240,24 +256,61 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         const parts=[];
         for(let i=0;i<body.numColliders();i++){
           const collider=body.collider(i);
-          const primitive=shape.kind==='compound'?shape.parts[i]?.shape:shape;
-          let intersects;
-          if(bodyMode!=='dynamic'&&primitive?.kind==='box'&&collider.shapeType()===world.R.ShapeType.TriMesh){
-            // Large static/kinematic boxes use a surface mesh for controller
-            // stability. The overlap contract is the authored solid volume.
-            // Copy committed transforms before the next Rapier scratch call.
-            const {x,y,z}=collider.translation();
-            const {x:qx,y:qy,z:qz,w}=collider.rotation();
-            const solid=new world.R.Cuboid(...primitive.halfExtents);
-            intersects=sphere.intersectsShape(position,identity,solid,{x,y,z},{x:qx,y:qy,z:qz,w});
-          }else intersects=collider.intersectsShape(sphere,position,identity);
-          if(!intersects)continue;
+          if(!intersectsSphere(sphere,position,collider,solidBoxForVolume(bodyMode,shape,i,collider)))continue;
           if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
           parts.push(i);
         }
         if(parts.length)hits.push({id,mode:bodyMode,parts});
       }
       return {tick:tickNow(),hits,truncated:false};
+    };
+    const sweepSphere=query=>{
+      live();
+      object(query,['center','radius','direction','maxDistance','mode','excludeBodyIds'],'world sphere sweep');
+      const {center,radius,direction,maxDistance,mode,excludeBodyIds=[]}=query;
+      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||
+         !vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(maxDistance,1e-6,QUERY_LIMIT))
+        throw new TypeError('Invalid world sphere sweep bounds');
+      const length=Math.hypot(...direction);
+      if(length<1e-9)throw new TypeError('Degenerate world sphere sweep direction');
+      const excluded=volumeExclusions(mode,excludeBodyIds);
+      const unit=direction.map(value=>value/length);
+      // With unit velocity, Rapier's time of impact measures metres of travel.
+      // Reject any backend result outside the requested distance bound.
+      const velocity=pt(unit), sphere=new world.R.Ball(radius), origin=pt(center);
+      let nearest;
+      for(const id of bodyIds){
+        const {mode:bodyMode,shape}=authoredBodies.get(id);
+        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const body=world.props.get(id)?.body;
+        if(!body)continue;
+        for(let part=0;part<body.numColliders();part++){
+          const collider=body.collider(part);
+          const solid=solidBoxForVolume(bodyMode,shape,part,collider);
+          // Starting overlap reports no unique contact normal and blocks even
+          // when travelling out; callers can use overlapSphere for all parts.
+          if(intersectsSphere(sphere,origin,collider,solid))return {
+            id,mode:bodyMode,part,tick:tickNow(),distance:0,center:[...center],initialOverlap:true,normal:null,
+          };
+          // A numerical zero-distance cast cannot improve the tie order, but
+          // a later true starting intersection must still be found.
+          if(nearest?.distance===0)continue;
+          const hit=solid
+            ?sphere.castShape(origin,sphereIdentity,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
+            :collider.castShape(stationary,sphere,origin,sphereIdentity,velocity,0,maxDistance,true);
+          if(!hit)continue;
+          const distance=hit.time_of_impact;
+          if(!finite(distance,0,maxDistance)||(nearest&&distance>=nearest.distance))continue;
+          // The moving sphere has identity rotation. Its outward local normal
+          // points toward the collider, so negate to face against the sweep.
+          const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);
+          if(!Number.isFinite(norm)||norm===0)continue;
+          const normal=toward.map(value=>-value/norm||0);
+          nearest={id,mode:bodyMode,part,tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
+            initialOverlap:false,normal};
+        }
+      }
+      return nearest;
     };
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
@@ -374,7 +427,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,overlapSphere,step,
+      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
