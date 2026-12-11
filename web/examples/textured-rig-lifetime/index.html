@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: repeated textured rig lifetimes</title>
+<style>
+  body{margin:1rem auto;max-width:48rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,640px);height:auto;background:#182638}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>Repeated textured rig lifetimes</h1>
+<p>Admit, animate and dispose the same textured rigs in batches. The gray base stays alive in one WebGL context while each batch comes and goes.</p>
+<canvas aria-label="Animated red and amber checker banners" width="640" height="420"></canvas>
+<pre role="status">Preparing approved fixture…</pre>
+<script type="module" src="./lifetime.mjs"></script>
+</html>
