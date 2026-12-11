@@ -1,3 +1,5 @@
+import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+
 const MAX_CELLS = 4096;
 const MAX_SUBSTEPS = 256;
 const MIN_DEPTH = 1e-6;
@@ -7,6 +9,7 @@ const MAX_BED_ELEVATION = 1e4;
 const CFL = 0.45;
 const MAX_CELL_IMPULSES = 256;
 const MAX_CELL_IMPULSE = 1e9;
+const CHECKPOINT_FORMAT = 'this-3d.shallow-water/1';
 
 function requireRange(valid, field) {
   if (!valid) throw new RangeError('Invalid shallow-water ' + field);
@@ -31,7 +34,7 @@ function readCells(input, n, field) {
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
   const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false,
-    bedElevation, depth: initialDepth, discharge: initialDischarge } = options ?? {};
+    bedElevation, bedMotion, depth: initialDepth, discharge: initialDischarge, snapshot } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
   requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
@@ -43,8 +46,28 @@ export function createShallowWater1D(options) {
   if (authoredBed) for (const z of authoredBed) {
     requireRange(bounded(z, -MAX_BED_ELEVATION, MAX_BED_ELEVATION), 'bed elevation bounds');
   }
+  let stroke, rampSeconds;
+  if (bedMotion !== undefined) {
+    requireRange(reflecting && !allowDry, 'bedMotion requires a closed strictly wet reach');
+    requireRange(bedMotion && typeof bedMotion === 'object' && !Array.isArray(bedMotion) &&
+      Object.keys(bedMotion).every(key => key === 'offsets' || key === 'duration'), 'bedMotion');
+    rampSeconds = bedMotion.duration;
+    requireRange(bounded(rampSeconds, .001, 600), 'bedMotion duration');
+    stroke = readCells(bedMotion.offsets, n, 'bedMotion offsets');
+    for (let i = 0; i < n; i++) {
+      requireRange(bounded(stroke[i], -1, 1) && Math.abs(stroke[i]) <= rampSeconds &&
+        bounded((authoredBed?.[i] ?? 0) + stroke[i], -MAX_BED_ELEVATION, MAX_BED_ELEVATION),
+      'bedMotion stroke bounds');
+    }
+  }
   // An omitted or constant datum takes exactly the same homogeneous path.
-  const bed = authoredBed?.some(z => z !== authoredBed[0]) ? authoredBed : undefined;
+  const staticBed = authoredBed?.some(z => z !== authoredBed[0]) ? authoredBed : undefined;
+  const moves = stroke?.some(z => z !== 0) ?? false;
+  function fillElevation(target, atTime) {
+    const fraction = moves ? Math.min(atTime / rampSeconds, 1) : 0;
+    for (let i = 0; i < n; i++) target[i] = (authoredBed?.[i] ?? 0) + (stroke?.[i] ?? 0) * fraction;
+    return target;
+  }
   const pressure = h => .5 * gravity * h ** 2;
 
   let depth = readCells(initialDepth, n, 'depth');
@@ -56,9 +79,27 @@ export function createShallowWater1D(options) {
       bounded(q / h, -MAX_SPEED, MAX_SPEED), 'state bounds (wet depth and speed)');
   for (let i = 0; i < n; i++) validateCell(depth[i], discharge[i]);
   let time = 0, advancing = false;
+  // Build lazily, so callers that never checkpoint retain the flat fast path.
+  // Bind the equation/configuration, not arbitrary future author mutations.
+  const configuration = () => JSON.stringify([cellWidth, gravity, boundary, allowDry, n,
+    authoredBed ? [...authoredBed] : null, stroke ? [rampSeconds, [...stroke]] : null]);
+  if (snapshot !== undefined) {
+    requireRange(snapshot?.format === CHECKPOINT_FORMAT && snapshot.producer === CHECKPOINT_PRODUCER &&
+      snapshot.config === configuration() && Number.isFinite(snapshot.time) && snapshot.time >= 0, 'checkpoint');
+    const h = readCells(snapshot.depth, n, 'checkpoint depth');
+    const q = readCells(snapshot.discharge, n, 'checkpoint discharge');
+    for (let i = 0; i < n; i++) validateCell(h[i], q[i]);
+    depth = h;
+    discharge = q;
+    time = snapshot.time;
+  }
 
   function state() {
     return { time, depth: depth.slice(), discharge: discharge.slice() };
+  }
+
+  function checkpoint() {
+    return { format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, config: configuration(), ...state() };
   }
 
   function stageImpulses(source) {
@@ -102,11 +143,13 @@ export function createShallowWater1D(options) {
     requireRange(bounded(seconds, 1e-9, 60), 'duration');
     const end = time + seconds;
     requireRange(Number.isFinite(end) && end > time, 'clock');
+    requireRange(!stroke || source === undefined, 'bedMotion cannot be combined with a horizontal impulse');
     let h = depth, q = stageImpulses(source);
     let hNext = new Float64Array(n), qNext = new Float64Array(n);
     let hOther = new Float64Array(n), qOther = new Float64Array(n);
     const c = new Float64Array(n), f = new Float64Array(n);
     const hf = new Float64Array(n), qf = new Float64Array(n);
+    const bed = moves ? new Float64Array(n) : staticBed;
     const velocity = bed ? new Float64Array(n) : undefined;
     // The momentum flux has one pressure correction for each adjacent cell.
     const qfRight = bed ? new Float64Array(n) : qf;
@@ -124,6 +167,9 @@ export function createShallowWater1D(options) {
       const remaining = seconds - elapsed;
       const dt = fastest === 0 ? remaining : Math.min(remaining, CFL * cellWidth / fastest);
       const ratio = dt / cellWidth;
+      // Freeze the prescribed geometry at each CFL interval midpoint.
+      // No bed increment is added to h or q.
+      if (moves) fillElevation(bed, time + elapsed + dt / 2);
       for (let i = 0; i < (reflecting ? n - 1 : n); i++) {
         const j = (i + 1) % n;
         if (!bed) {
@@ -172,5 +218,5 @@ export function createShallowWater1D(options) {
     return { time, substeps };
   }
 
-  return Object.freeze({ state, advance });
+  return Object.freeze({ state, advance, checkpoint, bedElevation: () => fillElevation(new Float64Array(n), time) });
 }

@@ -118,8 +118,8 @@ and use the boundary cell's own bed elevation.
   case check nonzero flow; the latter conserves volume and wets the
   higher bed, but does not measure accuracy of general transients.
   Moving-water equilibria, steep/thin terrain regimes, and accuracy
-  of flow over arbitrary beds are not verified. There is no moving bed,
-  viscosity, open boundary, 2D flow,
+  of flow over arbitrary beds are not verified. For the limited prescribed
+  bottom-motion case, see below. There is no viscosity, open boundary, 2D flow,
   turbulent or 3D fluid dynamics, pressure on rigid bodies, or
   engineering certification. Treat it as one numerical baseline, not
   a replacement for the separate buoyancy module or a coupled solver.
@@ -169,3 +169,82 @@ propagating away from two source cells, a no-source control, and
 rollback after the CFL budget aborts. This is explicit external
 forcing, not a reciprocal link to a rigid body, and does not model
 body displacement, waves in more than one dimension, or CFD coupling.
+
+## Prescribed bottom motion in a closed reach
+
+With `boundary: 'reflecting'` and strictly wet depths, opt in to a
+single prescribed bed ramp using `bedMotion: {offsets, duration}`.
+`offsets` is the final signed elevation change per cell, relative to
+the initial bed (flat if omitted). The ramp starts at t=0 and holds
+its final shape after the duration. The duration is 0.001–600 s,
+each stroke is within ±1 m, and its magnitude divided by duration
+may not exceed 1 m/s. Initial and final elevations must satisfy the
+usual bed bounds. Wave forcing from horizontal impulses is not
+accepted in this mode.
+
+```js
+const n = 256, dx = 64 / n, H = 4 / 9.81;
+const offsets = Array.from({length: n}, (_, i) =>
+  Math.abs(-32 + (i + 0.5) * dx) < 4 ? 0.01 : 0);
+const channel = createShallowWater1D({
+  cellWidth: dx, boundary: 'reflecting', depth: Array(n).fill(H),
+  bedMotion: {offsets, duration: 4},
+});
+for (let i = 0; i < 120; i++) channel.advance(1 / 60);
+const saved = channel.checkpoint(); // exact clock near t=2 and h/q
+const {depth} = channel.state();
+const bed = channel.bedElevation();
+const eta = depth.map((h, i) => h + bed[i] - H);
+```
+
+The solver freezes the prescribed bed at each CFL interval midpoint
+for hydrostatic reconstruction. This is a prescribed geometry split;
+neither the bed increment nor a horizontal impulse is added to the
+conserved fields. In particular, water volume is the integral of
+depth `h`; surface elevation is `h + b`, where `b` is bed elevation.
+In a closed reach the integral of the free-surface change tracks the
+change in geometric excluded volume for this full-width bottom
+geometry, not an injection of water. The actuator and walls can
+exchange momentum and energy with the water. A rejected advance
+commits neither water nor time, so the bed elevation also remains
+unchanged.
+
+`checkpoint()` contains the exact time, depth and discharge arrays,
+and binds the grid, equation settings, bed schedule and implementation
+producer; use only trusted same-build snapshots. Pass the original
+settings plus `snapshot` to restore. The snapshot's water state
+replaces the input depth/discharge values; the origin of those values
+is not part of the compatibility claim. Initial supplied arrays still
+need to pass validation. Pin a producer that implements these options;
+an older package may silently ignore unknown options. Dynamic callers
+should check that the returned solver has both `checkpoint` and
+`bedElevation` methods before submitting a ramp or relying on restore.
+
+The independent small-amplitude reference uses a 64 m closed 1 m-wide
+reach with `H = 4/g`, an 8 m central plate raising 10 mm over 4 s,
+and gauges at x = 10 and 18 m. Linear long-wave speed is 2 m/s.
+At positive gauge x, the predicted wave elevation is 0.01/8 times
+the length of the overlap of [0,4] with
+[t − (x+4)/2, t − (x−4)/2]. The expected 5 mm crests arrive at 7
+and 11 s. From 256 to 2048 cells the measured far crest rose from
+4.00 to 4.67 mm and its integrated absolute error fell from
+0.002070 to 0.000644 m·s. The refined crests arrived at 6.95 and
+10.88 s. The integral of discharge past the far gauge was 40.04 L
+by 15 s, compared with the estimated 40 L right-going wave volume.
+The geometric capacity change was 80 L, independent from preserved
+water volume (maximum error 8.6×10⁻¹³ m³ in this fixture). A zero
+stroke stays quiescent and a negative stroke reverses the wave and
+capacity sign. A spatially uniform bottom lift changes the surface
+height without changing the exact resting depth or discharge.
+
+Three local Node 24/Mac ARM64 runs of 900 steps with 2048 cells
+(2700 CFL substeps; gauge reads excluded) took about 405–462 ms
+with motion, versus 191–294 ms for the flat no-motion solve. The
+moving geometry adds one reused n-element bed buffer per advance
+(16 KiB at this size) plus hydrostatic reconstruction work at each
+face. These observations are not a production or multi-scene budget.
+
+This is a nondispersive depth-averaged check for a small prescribed
+stroke. It is not laboratory validation, arbitrary moving immersed
+body geometry, dynamic response of the actuator, buoyancy, dry-front
+behavior, or CFD.
