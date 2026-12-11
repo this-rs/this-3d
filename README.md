@@ -74,6 +74,28 @@ includes Rapier state and body handles, not the host's terrain callbacks. Restor
 using the same options and Rapier version. Checkpoints are trusted local data;
 same-runtime replay is tested, cross-platform bitwise equality is not claimed.
 
+## Scene v2 renderer (web)
+
+`@this-rs/3d/scene-v2` accepts a deliberately strict, data-only subset of the
+[PO scene v2 contract](https://github.com/this-rs/project-orchestrator-frontend/blob/68e9354b6a56e8f6779e78f644a3e99b2b3b517a/docs/architecture/3d-general/01-scene-contract.md):
+inline indexed meshes, a parent graph, quaternion/Euler transforms, physical
+materials, procedural base-color textures, perspective/orthographic cameras,
+and ambient, directional and point lights. It does not import Rapier, load URLs,
+interpret legacy AST/catalogs, or claim full v2 compatibility. Unsupported
+payloads fail before a renderer or network request is created.
+
+```js
+import {mountSceneV2} from '@this-rs/3d/scene-v2';
+const view = mountSceneV2(canvas, sceneJson);
+view.resize(canvas.clientWidth, canvas.clientHeight);
+view.render();
+view.dispose();
+```
+
+With the web dependencies installed, serve `web/` locally and open
+`/examples/scene-v2/`. For a headless integration or custom renderer use
+`buildSceneV2(sceneJson)`; it produces Three.js scene data without touching the DOM.
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate

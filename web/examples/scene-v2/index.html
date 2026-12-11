@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This 3D · Scene v2</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#0b111c;color:#edf2ff}
+body{max-width:60rem;margin:auto;padding:clamp(1rem,5vw,3rem)}
+h1{margin:.4rem 0;font-size:clamp(1.7rem,5vw,3rem)}
+p{color:#b4c3df} canvas{width:100%;display:block;aspect-ratio:16/10;border-radius:1rem}
+footer{padding:1rem 0}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+<h1>Scene v2</h1><p>A mesh, a procedural material, a free camera. No game or server dependency.</p>
+<canvas aria-label="Orange crystal above a checkered floor"></canvas>
+<footer id="status" role="status">Starting renderer…</footer>
+<script type="module">
+import {mountSceneV2} from '../../src/scene-v2.js';
+import {scene} from './fixture.js';
+const canvas=document.querySelector('canvas'),status=document.querySelector('#status');
+try{
+  const view=mountSceneV2(canvas,scene);
+  const draw=()=>{view.resize(canvas.clientWidth,canvas.clientHeight,Math.min(devicePixelRatio,2));view.render();};
+  draw();status.textContent='Rendered with WebGL';status.dataset.ready='true';
+  const observer=new ResizeObserver(draw);observer.observe(canvas);
+  addEventListener('pagehide',()=>{observer.disconnect();view.dispose();},{once:true});
+}catch(error){status.textContent='Scene unavailable: '+error.message;}
+</script>
+</html>
