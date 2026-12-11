@@ -1,4 +1,4 @@
-import {PhysicsWorld} from './physics-api.js';
+import {PhysicsWorld,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
@@ -27,6 +27,7 @@ function normalize(source){
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
   const entityIds=new Set(), bodySpecs=new Map();
+  let colliderCount=actors.length;
   for(const a of actors){
     object(a,['id','radius','speed','sight','spawnJitter'],'actor');
     if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
@@ -38,7 +39,8 @@ function normalize(source){
     object(b,['id','mode','shape','velocity','density','friction','restitution'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !['fixed','dynamic','kinematic'].includes(b.mode))throw new TypeError('Invalid body '+b.id);
-    object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
+    colliderCount+=validateRigidShape(b.shape).parts.length;
+    if(colliderCount>1024)throw new RangeError('World collision proxy budget exceeded');
     entityIds.add(b.id);bodySpecs.set(b.id,b);
   }
   const paths=list(sim.paths??[],64,'paths'), pathIds=new Set();
