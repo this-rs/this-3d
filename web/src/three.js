@@ -1,11 +1,17 @@
 import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3} from 'three';
+import {insidePickScene,pickRegistryState,transferPickBatch} from './scene-pick-registry.js';
+export {createScenePickRegistry} from './scene-pick-registry.js';
 
 /**
  * Replace explicitly opted-in static, single-material direct children by
  * geometry/material/shadow/cell batches. Transform and visibility are assumed
  * static after batching, and the caller owns the replaced mesh references.
+ * With a registry, attached registered meshes keep their IDs in the batch.
  */
-export function instanceScenery(scene, objects, cellSize=24) {
+export function instanceScenery(scene, objects, cellSize=24, {pickRegistry}={}) {
+  const registry=pickRegistryState(pickRegistry);
+  if(pickRegistry!==undefined&&(!registry||!insidePickScene(registry.anchor,scene)))
+    throw new TypeError('Scenery must be attached to its pick registry scene');
   if (!Number.isFinite(cellSize) || cellSize <= 0) throw new RangeError('Expected positive cell size');
   const cells = new Map(), batches = [];
   for (const object of new Set(objects)) {
@@ -35,6 +41,7 @@ export function instanceScenery(scene, objects, cellSize=24) {
     batch.instanceMatrix.needsUpdate = true;
     batch.computeBoundingSphere();
     scene.add(batch);
+    transferPickBatch(registry,batch,group);
     batches.push(batch);
   }
   return batches;
@@ -77,6 +84,7 @@ export function terrainMesh({vertices, uv, triangles, cells}, material, span=32)
 /**
  * Map a CSS-pixel pointer to the visible geometry of a registered scene node.
  * The registration map belongs to the host (e.g. buildSceneV2(...).objects).
+ * A ScenePickRegistry additionally follows batch transfers and attached roots.
  * This is render-side picking, not a physics query or an input handler.
  */
 export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
@@ -87,18 +95,23 @@ export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
   const x=(clientX-rect.left)/rect.width,y=(clientY-rect.top)/rect.height;
   if(x<0||x>1||y<0||y>1)return null;
 
-  const ids=new Map();
-  for(const [id,root] of objects){
+  const registry=pickRegistryState(objects),ids=new Map();
+  if(registry){
+    for(const [root,{id}] of registry.roots)ids.set(root,id);
+  }else for(const [id,root] of objects){
     if(typeof id!=='string'||!id||!root?.isObject3D||ids.has(root))
       throw new TypeError('Expected unique scene objects keyed by nonempty IDs');
     ids.set(root,id);
   }
+  const roots=new Set(ids.keys());
+  if(registry)for(const batch of registry.batches.keys())roots.add(batch);
+  if(registry)for(const root of roots)if(!insidePickScene(registry.anchor,root))roots.delete(root);
   const meshes=[];
-  for(const root of ids.keys()){
+  for(const root of roots){
     let covered=false,hidden=false;
     for(let p=root.parent;p;p=p.parent){
       if(!p.visible){hidden=true;break;}
-      if(ids.has(p))covered=true;
+      if(roots.has(p))covered=true;
     }
     if(covered||hidden)continue;
     root.updateWorldMatrix(true,true);
@@ -115,10 +128,13 @@ export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
     // Projection depth, not radial distance, matches the camera clip planes.
     const z=projected.copy(hit.point).project(camera).z;
     if(!Number.isFinite(z)||z < -1-1e-7||z > 1+1e-7)continue;
-    for(let ancestor=o;ancestor;ancestor=ancestor.parent){
-      if(ids.has(ancestor))return {id:ids.get(ancestor),distance:hit.distance,
-        point:hit.point.toArray(),...(hit.instanceId===undefined?{}:{instanceId:hit.instanceId})};
+    let id=registry?.batches.get(o)?.get(hit.instanceId)?.id;
+    if(id===undefined)for(let ancestor=o;ancestor;ancestor=ancestor.parent){
+      id=ids.get(ancestor);
+      if(id!==undefined||registry&&ancestor===registry.anchor)break;
     }
+    if(id!==undefined)return {id,distance:hit.distance,point:hit.point.toArray(),
+      ...(hit.instanceId===undefined?{}:{instanceId:hit.instanceId})};
   }
   return null;
 }

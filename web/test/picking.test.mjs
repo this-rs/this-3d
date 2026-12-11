@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {BoxGeometry,Group,InstancedMesh,Matrix4,Mesh,MeshBasicMaterial,OrthographicCamera,PerspectiveCamera} from 'three';
-import {pickSceneObject} from '../src/three.js';
+import {createScenePickRegistry,instanceScenery,pickSceneObject} from '../src/three.js';
 import {buildSceneV2} from '../src/scene-v2.js';
 
 const rect={left:100,top:25,width:440,height:200};
@@ -68,4 +68,48 @@ test('malformed viewport and duplicate object identity are rejected',()=>{
   const c=frontCamera(),mesh=box();
   throws(()=>pickSceneObject(c,new Map(),{...pointer,rect:{...rect,width:0}}),/viewport/);
   throws(()=>pickSceneObject(c,new Map([['one',mesh],['two',mesh]]),pointer),/unique/);
+});
+
+test('registry transfers ID by instance slot and suppresses detached batches immediately',()=>{
+  const scene=new Group(),sector=new Group(),outside=new Group(),registry=createScenePickRegistry(scene);
+  scene.add(sector);
+  const geometry=new BoxGeometry(.7,.7,.7),material=new MeshBasicMaterial();
+  const camera=new OrthographicCamera(-3,3,2,-2,.1,20);camera.position.z=8;
+  const mesh=x=>{const m=new Mesh(geometry,material);m.position.x=x;sector.add(m);return m;};
+  const pick=x=>pickSceneObject(camera,registry,{clientX:300+x*100,clientY:200,rect:{left:0,top:0,width:600,height:400}});
+  const a=mesh(.6),b=mesh(1.8);
+  const releaseA=registry.register('amber',a),releaseB=registry.register('blue',b);
+  throws(()=>registry.register('amber',b),/already registered/);
+  throws(()=>registry.register('outside',outside),/attached/);
+  throws(()=>instanceScenery(outside,[],24,{pickRegistry:registry}),/registry scene/);
+  const [batch]=instanceScenery(sector,[b,a],24,{pickRegistry:registry});
+  equal(pick(.6).id,'amber');equal(pick(.6).instanceId,1);
+  equal(pick(1.8).id,'blue');equal(pick(1.8).instanceId,0);
+  scene.remove(sector);
+  equal(pick(.6),null);
+  scene.add(sector);equal(pick(.6).id,'amber');
+  equal(releaseA(),true);equal(pick(.6),null);
+  equal(pick(1.8).id,'blue');
+  const replacement=mesh(.6), releaseReplacement=registry.register('amber',replacement);
+  equal(releaseA(),false);equal(pick(.6).id,'amber');
+  releaseReplacement();releaseB();equal(pick(1.8),null);
+  batch.dispose();geometry.dispose();material.dispose();
+});
+
+test('registry skips an unregistered instance or falls back to its explicitly registered ancestor',()=>{
+  const scene=new Group(),sector=new Group(),registry=createScenePickRegistry(scene);
+  scene.add(sector);
+  const geometry=new BoxGeometry(.7,.7,.7),material=new MeshBasicMaterial();
+  const camera=new OrthographicCamera(-3,3,2,-2,.1,20);camera.position.z=8;
+  const a=new Mesh(geometry,material),b=new Mesh(geometry,material);
+  a.position.x=.6;b.position.x=1.8;sector.add(a,b);
+  const pick=x=>pickSceneObject(camera,registry,{clientX:300+x*100,clientY:200,rect:{left:0,top:0,width:600,height:400}});
+  const releaseLeaf=registry.register('leaf',b);
+  const [batch]=instanceScenery(sector,[a,b],24,{pickRegistry:registry});
+  equal(pick(.6),null);
+  const releaseSector=registry.register('sector',sector);
+  equal(pick(.6).id,'sector');equal(pick(1.8).id,'leaf');
+  releaseLeaf();equal(pick(1.8).id,'sector');
+  releaseSector();equal(pick(.6),null);
+  batch.dispose();geometry.dispose();material.dispose();
 });
