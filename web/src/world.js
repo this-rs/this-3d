@@ -1,6 +1,6 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {PhysicsWorld,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
+import {PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
@@ -43,9 +43,10 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
+    validateCollisionGroups(b.collisionGroups);
     // Retain the original union of allowed keys for standalone JSON primitives.
     if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
     colliderCount+=validateRigidShape(b.shape).parts.length;

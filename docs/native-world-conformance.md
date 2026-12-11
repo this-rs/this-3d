@@ -266,3 +266,27 @@ a mid-travel checkpoint, verifies rejected inputs leave it unchanged, and
 replays accepted transverse force and torque through both stops. This is
 not a qualification of arbitrary loads, connected joint chains, or native
 snapshot/wrench replay.
+
+## Collision groups
+
+Optional body field `collisionGroups: [membership, filter]` uses two unsigned
+16-bit masks (0–65535). For bodies A and B, both `A.membership & B.filter`
+and `B.membership & A.filter` must be nonzero for Rapier collision detection
+to admit the pair; other collision rules still apply. Zero is valid and
+cannot match. Omission retains Rapier's unmodified default: all authored
+groups. The same masks apply to every collider of a compound body.
+The built-in floor has default groups and cannot itself be configured.
+
+This is collision-pair filtering, not geometry visibility, a sensor/event
+API or a solver-only switch. World ray, overlap, sweep, actor sight and
+character locomotion/support queries still use their own query filters
+(or no group filter); masks do not hide objects or authorize movement.
+
+The shared `collision-groups.json` fixture tests a 4 m/s sphere in four
+lanes above the floor: reciprocal masks (including bit 15), one direction
+only, no masks, and explicit all-bit masks. The one-direction sphere
+passes the fixed compound wall and reaches +2 m after one second; the
+other spheres halt near the nominal −0.3 m contact centre. The fixture
+checks every tick on Web and native (20 µm position, 0.0002 sign-invariant
+quaternion chord), and Web checkpoint/replay resumes before the impact.
+This does not qualify every contact shape or backend combination.

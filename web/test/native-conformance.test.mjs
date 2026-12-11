@@ -1,6 +1,6 @@
 import test from 'node:test';
-import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {deepEqual,equal,ok,rejects,throws as assertThrows} from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {PhysicsWorld} from '@this-rs/3d/physics';
@@ -644,5 +644,76 @@ test('direct physics rejects misaligned or unbounded sliders without allocating 
     const joint=physics.addPrismaticJoint('guide','slide',[0,1,0],[0,0,0],[.99991,0,0],[-.4,.7]);
     ok(joint.limitsEnabled());
     near([joint.limitsMin(),joint.limitsMax()],[-.4,.7],2e-7,'stored f32 stops');
+  }finally{physics.dispose();}
+});
+
+const collisionInput=readFileSync(new URL('../examples/native-conformance/collision-groups.json',import.meta.url));
+const collisionFixture=JSON.parse(collisionInput);
+function assertCollisionGroups(trace){
+  const at=(lane,tick)=>trace.frames[tick-1].poses.find(p=>p?.id===lane+'-ball').position;
+  // No contact before x = -(.1 + .2). In all lanes v = +4 m/s.
+  for(const [lane,z] of [['match',0],['one-way',4],['default',8],['explicit',12]]){
+    near(at(lane,12),[-1.2,2,z],2e-5,lane+' pre-contact');
+    if(lane==='one-way')near(at(lane,60),[2,2,z],2e-5,'ball with only one mask direction passing');
+    else near(at(lane,60),[-.3,2,z],.005,lane+' contact stop');
+  }
+  for(const {poses} of trace.frames){
+    // Compare relative trajectories exactly, not just matching final poses.
+    equal(poses[5].position[0],poses[7].position[0]);
+  }
+}
+test('mutual collision masks stop a ball; one-way mask overlap does not',async()=>{
+  assertCollisionGroups(await webTrace(collisionFixture));
+});
+test('native collision masks match the public web world at each tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(collisionInput);
+  assertCollisionGroups(native);
+  compare(native,await webTrace(collisionFixture),collisionFixture.world.scene.nodes.map(n=>n.id));
+});
+test('collision masks reject malformed values before construction; checkpoint preserves filtered pairs',async()=>{
+  for(const groups of [null, 65535, [1], [1,2,3], [1,-1], [65536,1], [1,1.5], ['1',1]]){
+    const fixture=structuredClone(collisionFixture);
+    fixture.world.simulation.bodies[0].collisionGroups=groups;
+    await rejects(createWorld(fixture.world),/collisionGroups/);
+    if(process.env.THIS_3D_NATIVE_RUNNER){
+      const error=spawnSync(process.env.THIS_3D_NATIVE_RUNNER,[],{
+        input: JSON.stringify(fixture),encoding:'utf8',timeout:10000
+      });
+      equal(error.status,1,error.stderr);
+      equal(error.stdout,'');
+    }
+  }
+  const doc=collisionFixture.world;
+  const original=await createWorld(doc);
+  try{
+    // A geometrical query still sees the wall that will not contact this ball.
+    equal(original.raycast({origin:[-1,2,4],direction:[1,0,0],maxDistance:2}).id,'one-way-wall');
+    for(let i=0;i<20;i++)original.step(); // Before impact in all lanes.
+    const snapshot=original.checkpoint();
+    const different=structuredClone(doc);
+    different.simulation.bodies[2].collisionGroups=[32768,2];
+    different.simulation.bodies[3].collisionGroups=[2,32768];
+    await rejects(createWorld(different,{snapshot}),/does not match/);
+    const replay=await createWorld(doc,{snapshot});
+    try{
+      for(let i=20;i<60;i++){
+        deepEqual(replay.step(),original.step());
+        for(const {id} of doc.scene.nodes)deepEqual(replay.pose(id),original.pose(id));
+      }
+    }finally{replay.dispose();}
+  }finally{original.dispose();}
+});
+
+
+test('direct PhysicsWorld rejects invalid masks without consuming the body ID',async()=>{
+  const physics=await PhysicsWorld.create();
+  try{
+    const spec={shape:{kind:'sphere',radius:.2},position:[0,2,0]};
+    for(const groups of [Array(2), [1,NaN], {}, [1,Infinity]]){
+      const error=()=>physics.addRigidBody('ball',{...spec,collisionGroups:groups});
+      // This call is synchronous; world state remains usable after rejection.
+      assertThrows(error,/collisionGroups/);
+    }
+    physics.addRigidBody('ball',{...spec,collisionGroups:[0,65535]});
   }finally{physics.dispose();}
 });
