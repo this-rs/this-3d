@@ -119,6 +119,17 @@ async function run({live=false}={}){
 
 const error=e=>{status.textContent=String(e);};
 button.onclick=()=>run({live:true}).catch(error);
-window.assetWitness={async start(options){if(!binding)await setup();return run(options);}};
+async function rejectInvalid(){
+  const bytes=makeBanner();
+  bytes[0]=0; // Synthetic mutation of the locally owned header, with a matching manifest digest.
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  const sha256=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
+  try{
+    const catalog=await createAssetCatalog([{id:'invalid-banner',bytes,sha256,license:'CC0-1.0',provenance:'Negative browser fixture'}]);
+    await loadAssetGlb(catalog,'invalid-banner');
+    return 'unexpectedly accepted';
+  }catch(error){return String(error.message);}
+}
+window.assetWitness={rejectInvalid,async start(options){if(!binding)await setup();return run(options);}};
 if(!new URLSearchParams(location.search).has('manual'))window.assetWitness.start({live:true}).catch(error);
 else status.textContent='Ready for browser verification.';

@@ -21,7 +21,7 @@ async function main(){
   try{
     const origin='http://127.0.0.1:'+server.address().port;
     browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),
-      args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+      args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-proxy-server']});
     const page=await browser.newPage({viewport:{width:720,height:540},serviceWorkers:'block'});
     const denied=[],loadRequests=[],errors=[];
     let sealed=false;
@@ -51,6 +51,8 @@ async function main(){
         })]);
       }finally{clearTimeout(timer);}
     });
+    const rejected=await page.evaluate(()=>window.assetWitness.rejectInvalid());
+    assert.match(rejected,/GLB.*header/i,'invalid signed asset must fail before loading');
     assert.deepEqual(errors,[]);
     assert.deepEqual(denied,[],'no routed resource request after startup or external request at any time');
     assert.ok(loadRequests.every(url=>url.startsWith('blob:'+origin+'/')),'no network request during asset decode/playback');
