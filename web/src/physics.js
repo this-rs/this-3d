@@ -7,10 +7,10 @@ const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every
 const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
 const hasFields=(v,allowed)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
 
-function checkPrimitive(shape){
-  if(hasFields(shape,['kind','radius'])&&shape.kind==='sphere'&&tupleIn([shape.radius],1,.001,100))return shape.radius;
-  if(hasFields(shape,['kind','halfExtents'])&&shape.kind==='box'&&tupleIn(shape.halfExtents,3,.001,100))return Math.max(...shape.halfExtents);
-  if(hasFields(shape,['kind','radius','halfHeight'])&&shape.kind==='capsule'&&tupleIn([shape.radius,shape.halfHeight],2,.001,100))return shape.radius;
+function checkPrimitive(shape,strict=false){
+  if(shape?.kind==='sphere'&&(!strict||hasFields(shape,['kind','radius']))&&tupleIn([shape.radius],1,.001,100))return shape.radius;
+  if(shape?.kind==='box'&&(!strict||hasFields(shape,['kind','halfExtents']))&&tupleIn(shape.halfExtents,3,.001,100))return Math.max(...shape.halfExtents);
+  if(shape?.kind==='capsule'&&(!strict||hasFields(shape,['kind','radius','halfHeight']))&&tupleIn([shape.radius,shape.halfHeight],2,.001,100))return shape.radius;
   throw new TypeError('Invalid body shape: expected box, sphere or capsule');
 }
 
@@ -25,7 +25,7 @@ export function validateRigidShape(shape){
     if(!hasFields(part,['shape','position','rotation'])||
        (part.position!==undefined&&!tupleIn(part.position,3,-100,100))||
        (part.rotation!==undefined&&!isRotation(part.rotation)))throw new TypeError('Invalid compound part transform');
-    const extent=checkPrimitive(part.shape);
+    const extent=checkPrimitive(part.shape,true);
     let enclosingRadius=extent;
     if(part.shape.kind==='box')enclosingRadius=Math.hypot(...part.shape.halfExtents);
     if(part.shape.kind==='capsule')enclosingRadius+=part.shape.halfHeight;

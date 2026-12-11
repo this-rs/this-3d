@@ -116,3 +116,70 @@ test('individually legal compounds still count against the aggregate world limit
   }
   await rejects(createWorld(overflowing),/collision proxy budget/);
 });
+
+test('sight uses transformed compound centres rather than hidden or empty body origins',async t=>{
+  const node=(id,position,quaternion)=>({id,position,primitive:{kind:'box'},...(quaternion?{quaternion}:{})});
+  const fixed=(id,shape)=>({id,mode:'fixed',shape});
+  const document={
+    format:'this.world/1',
+    scene:{version:'2',nodes:[
+      node('observer',[-4,0,0]),
+      node('wall-left',[0,1,-1.5]),node('wall-right',[0,1,1.5]),
+      node('empty-origin',[4,1,0]),
+      node('exposed-side',[5,1,-3],[0,Math.SQRT1_2,0,Math.SQRT1_2]),
+      node('hidden-primitive',[4,1,3]),
+    ]},
+    simulation:{
+      actors:[{id:'observer',sight:12}],
+      bodies:[
+        fixed('wall-left',box(.1,2,.55)),fixed('wall-right',box(.1,2,.55)),
+        fixed('empty-origin',{kind:'compound',parts:[
+          {shape:box(.15,.15,.15),position:[0,0,-3]},
+          {shape:box(.15,.15,.15),position:[0,0,3]},
+        ]}),
+        fixed('exposed-side',{kind:'compound',parts:[
+          {shape:box(.15,.15,.15)},
+          {shape:box(.15,.15,.15),position:[-3,0,0]},
+        ]}),
+        fixed('hidden-primitive',box(.15,.15,.15)),
+      ],
+    },
+  };
+  const expected=['wall-left','wall-right','exposed-side'];
+  const world=await createWorld(document);
+  const control=await createWorld(document);
+  t.after(()=>{world.dispose();control.dispose();});
+  const observe=w=>w.actor('observer').observe();
+  const ids=w=>observe(w).visible.map(({id})=>id);
+  deepEqual(ids(world),expected,'tick zero must use actual transformed colliders');
+  const result=observe(world);
+  result.visible[0].position.fill(99);
+  result.visible.pop();
+  deepEqual(ids(world),expected,'mutating an observation must not change later observations');
+  equal(world.tick,0);
+  deepEqual(world.journal(),[]);
+  deepEqual(world.step(),control.step(),'observing does not alter the next receipt');
+  deepEqual(ids(world),expected,'broadphase agrees with the tick-zero queries');
+  const restored=await createWorld(document,{snapshot:world.checkpoint()});
+  t.after(()=>restored.dispose());
+  deepEqual(observe(restored),observe(world));
+  deepEqual(restored.step(),world.step());
+  deepEqual(observe(restored),observe(world));
+});
+
+test('legacy standalone shape keys remain compatible without allowing unknown world or compound keys',async t=>{
+  const sphere={kind:'sphere',radius:.2,halfExtents:['ignored'],custom:123};
+  const physics=await PhysicsWorld.create();
+  t.after(()=>physics.dispose());
+  equal(physics.addRigidBody('legacy',{position:[0,1,0],shape:sphere}).numColliders(),1);
+  const compound={kind:'compound',parts:[{shape:sphere}]};
+  throws(()=>physics.addRigidBody('strict',{position:[0,1,0],shape:compound}),/Invalid body shape/);
+
+  const document=structuredClone(scene);
+  document.simulation.bodies[0].shape=sphere;
+  await rejects(createWorld(document),/Invalid shape/);
+  delete document.simulation.bodies[0].shape.custom;
+  const world=await createWorld(document);
+  t.after(()=>world.dispose());
+  ok(world.pose('gate'));
+});
