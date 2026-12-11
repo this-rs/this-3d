@@ -3,6 +3,7 @@ const MAX_SUBSTEPS = 256;
 const MIN_DEPTH = 1e-6;
 const MAX_DEPTH = 1e4;
 const MAX_SPEED = 1e3;
+const MAX_BED_ELEVATION = 1e4;
 const CFL = 0.45;
 
 function requireRange(valid, field) {
@@ -24,11 +25,11 @@ function readCells(input, n, field) {
   return values;
 }
 
-// One unit-width, flat-bed Saint-Venant reach. Conservative
+// One unit-width Saint-Venant reach. Conservative
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
   const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false,
-    depth: initialDepth, discharge: initialDischarge } = options ?? {};
+    bedElevation, depth: initialDepth, discharge: initialDischarge } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
   requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
@@ -36,6 +37,13 @@ export function createShallowWater1D(options) {
   requireRange(boundary === 'periodic' || boundary === 'reflecting', 'boundary');
   requireRange(typeof allowDry === 'boolean', 'allowDry');
   const reflecting = boundary === 'reflecting';
+  const authoredBed = bedElevation === undefined ? undefined : readCells(bedElevation, n, 'bedElevation');
+  if (authoredBed) for (const z of authoredBed) {
+    requireRange(bounded(z, -MAX_BED_ELEVATION, MAX_BED_ELEVATION), 'bed elevation bounds');
+  }
+  // An omitted or constant datum takes exactly the same homogeneous path.
+  const bed = authoredBed?.some(z => z !== authoredBed[0]) ? authoredBed : undefined;
+  const pressure = h => .5 * gravity * h ** 2;
 
   let depth = readCells(initialDepth, n, 'depth');
   let discharge = initialDischarge === undefined ? new Float64Array(n) : readCells(initialDischarge, n, 'discharge');
@@ -60,12 +68,16 @@ export function createShallowWater1D(options) {
     let hOther = new Float64Array(n), qOther = new Float64Array(n);
     const c = new Float64Array(n), f = new Float64Array(n);
     const hf = new Float64Array(n), qf = new Float64Array(n);
+    const velocity = bed ? new Float64Array(n) : undefined;
+    // The momentum flux has one pressure correction for each adjacent cell.
+    const qfRight = bed ? new Float64Array(n) : qf;
     let elapsed = 0, substeps = 0;
     while (elapsed < seconds) {
       requireRange(substeps < MAX_SUBSTEPS, 'CFL substep budget');
       let fastest = 0;
       for (let i = 0; i < n; i++) {
         const u = allowDry && h[i] === 0 ? 0 : q[i] / h[i];
+        if (velocity) velocity[i] = u;
         c[i] = Math.abs(u) + Math.sqrt(gravity * h[i]);
         f[i] = q[i] * u + .5 * gravity * h[i] ** 2;
         fastest = Math.max(fastest, c[i]);
@@ -74,9 +86,26 @@ export function createShallowWater1D(options) {
       const dt = fastest === 0 ? remaining : Math.min(remaining, CFL * cellWidth / fastest);
       const ratio = dt / cellWidth;
       for (let i = 0; i < (reflecting ? n - 1 : n); i++) {
-        const j = (i + 1) % n, a = Math.max(c[i], c[j]);
-        hf[i] = .5 * (q[i] + q[j] - a * (h[j] - h[i]));
-        qf[i] = .5 * (f[i] + f[j] - a * (q[j] - q[i]));
+        const j = (i + 1) % n;
+        if (!bed) {
+          const a = Math.max(c[i], c[j]);
+          hf[i] = .5 * (q[i] + q[j] - a * (h[j] - h[i]));
+          qf[i] = .5 * (f[i] + f[j] - a * (q[j] - q[i]));
+        } else {
+          // Reconstruct against the higher face bed (Audusse et al. 2004).
+          // Subtract the nonnegative bed rise first to avoid datum cancellation.
+          const rise = bed[j] - bed[i];
+          const hL = Math.max(0, h[i] - Math.max(0, rise));
+          const hR = Math.max(0, h[j] - Math.max(0, -rise));
+          const qL = hL * velocity[i], qR = hR * velocity[j];
+          const a = Math.max(Math.abs(velocity[i]) + Math.sqrt(gravity * hL),
+            Math.abs(velocity[j]) + Math.sqrt(gravity * hR));
+          hf[i] = .5 * (qL + qR - a * (hR - hL));
+          const pL = pressure(hL), pR = pressure(hR);
+          const momentum = .5 * (qL * velocity[i] + pL + qR * velocity[j] + pR - a * (qR - qL));
+          qf[i] = momentum - pL + pressure(h[i]);
+          qfRight[i] = momentum - pR + pressure(h[j]);
+        }
       }
       // A wall has a ghost cell with the adjacent depth and opposite
       // discharge. Its mass flux is zero; momentum flux is not zero.
@@ -89,7 +118,7 @@ export function createShallowWater1D(options) {
         const left = (i + n - 1) % n;
         const wallOnLeft = reflecting && i === 0;
         hNext[i] = h[i] - ratio * (hf[i] - (wallOnLeft ? 0 : hf[left]));
-        qNext[i] = q[i] - ratio * (qf[i] - (wallOnLeft ? leftWallMomentum : qf[left]));
+        qNext[i] = q[i] - ratio * (qf[i] - (wallOnLeft ? leftWallMomentum : qfRight[left]));
         validateCell(hNext[i], qNext[i]);
       }
       h = hNext; q = qNext;

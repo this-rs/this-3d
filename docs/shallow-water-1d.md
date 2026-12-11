@@ -1,7 +1,7 @@
 # Experimental shallow-water solver
 
 `@this-rs/3d/shallow-water` is a standalone, headless solver for one
-unit-width, flat-bed channel with periodic or reflecting endpoints. It advances the conservative
+unit-width channel with a flat or authored static bed and periodic or reflecting endpoints. It advances the conservative
 one-dimensional Saint-Venant equations for cell-average depth `h` (m)
 and discharge per unit width `q = h u` (m²/s), with flux
 `[q, q²/h + g h²/2]`. Unlike the prescribed-fluid sampler, this
@@ -65,6 +65,25 @@ const damBreak = createShallowWater1D({
 for (let i = 0; i < 60; i++) damBreak.advance(0.1);
 ```
 
+## Static bed elevation
+
+Pass one `bedElevation` sample per cell in metres (finite and in
+[−10,000, 10,000]); the channel copies the array. Samples are treated
+as piecewise constant. A missing or constant bed runs the unchanged
+flat-bed solver. To describe a resting free surface at height `level`,
+initialize `depth = bedElevation.map(z => Math.max(0, level - z))`,
+zero discharge, and set `allowDry: true` if any cells are dry.
+
+For a variable bed, the [hydrostatic reconstruction of Audusse et al.
+(2004)](https://doi.org/10.1137/S1064827503431090) reconstructs each side's
+depth against the higher of the two neighboring elevations while
+retaining that side's velocity. The Rusanov mass flux remains shared;
+the momentum flux gets a pressure correction for each adjacent cell,
+representing the reaction of the stationary bed. Total water volume
+is still conservative, but integrated discharge need not be, even
+with periodic boundaries. Reflecting wall ghosts mirror discharge
+and use the boundary cell's own bed elevation.
+
 ## Verification and limits
 
 - Uniform moving water is stationary in the grid variables. A wet/wet
@@ -92,8 +111,15 @@ for (let i = 0; i < 60; i++) damBreak.advance(0.1);
   the initial 0.025 m³ per metre of width. A contour is used because the
   first-order flux spreads tiny depths ahead of the analytic tip.
 - The model is vertically averaged and deliberately diffusive. A sharp
-  advancing front and re-drying are not verified. There is no
-  bathymetry, viscosity, open boundary, 2D flow,
+  advancing front and re-drying are not verified. The variable-bed tests
+  preserve wet and partly dry resting lakes for 600 steps with maximum
+  depth drift 5.6×10⁻¹⁶ m and maximum spurious discharge 5.4×10⁻¹⁵ m²/s
+  in this fixture. A separate exact one-step flux and an overtopping
+  case check nonzero flow; the latter conserves volume and wets the
+  higher bed, but does not measure accuracy of general transients.
+  Moving-water equilibria, steep/thin terrain regimes, and accuracy
+  of flow over arbitrary beds are not verified. There is no moving bed,
+  viscosity, open boundary, 2D flow,
   turbulent or 3D fluid dynamics, pressure on rigid bodies, or
   engineering certification. Treat it as one numerical baseline, not
   a replacement for the separate buoyancy module or a coupled solver.

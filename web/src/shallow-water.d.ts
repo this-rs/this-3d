@@ -1,5 +1,5 @@
 export interface ShallowWaterOptions {
-  /** Metres, on a uniform mesh with a flat bed. */
+  /** Metres, on a uniform mesh. */
   cellWidth: number;
   /** Metres per second squared. Defaults to 9.81. */
   gravity?: number;
@@ -7,6 +7,8 @@ export interface ShallowWaterOptions {
   boundary?: 'periodic' | 'reflecting';
   /** Opt in to initially dry cells with exactly zero discharge and no minimum wet depth. */
   allowDry?: boolean;
+  /** Static piecewise-constant bed elevations in metres, one per cell. Defaults to flat. */
+  bedElevation?: readonly number[] | Float64Array;
   /** Cell-average depth in metres; strictly wet unless allowDry is true. */
   depth: readonly number[] | Float64Array;
   /** Cell-average depth times horizontal velocity, in m²/s. Defaults to zero. */
