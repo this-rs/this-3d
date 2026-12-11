@@ -107,3 +107,5 @@ mod tests {
         assert_eq!(out[4], 42.0);
     }
 }
+
+pub mod chimie;
