@@ -84,3 +84,22 @@ test('reentrant host input cannot step the solver during batch admission',()=>{
   deepEqual(channel.state(),before);
   equal(channel.advance(.02,impulseAt(0,0,125)).time,.02);
 });
+
+test('batch admission reads the fixed indexed extent, not the iterator or appended entries',()=>{
+  const input={cellWidth:.5,gravity:1,depth:[1,1,1,1,1]};
+  const channel=createShallowWater1D(input), control=createShallowWater1D(input);
+  const impulses=[{cell:2,get impulse(){
+    impulses.push({cell:0,impulse:-999});
+    return 250;
+  }}];
+  let iteratorCalls=0;
+  impulses[Symbol.iterator]=function*(){
+    iteratorCalls++;
+    yield {cell:0,impulse:444};
+  };
+  channel.advance(.125,{atTime:0,density:1000,impulses});
+  control.advance(.125,impulseAt(0,2,250));
+  equal(iteratorCalls,0);
+  equal(impulses.length,2);
+  deepEqual(channel.state(),control.state());
+});

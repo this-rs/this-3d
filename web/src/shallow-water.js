@@ -68,10 +68,15 @@ export function createShallowWater1D(options) {
     const {atTime,density,impulses}=source;
     requireRange(atTime===time, 'impulse time (stale or invalid)');
     requireRange(bounded(density,1,25_000), 'impulse density');
-    requireRange(Array.isArray(impulses)&&impulses.length>=1&&
-      impulses.length<=Math.min(n,MAX_CELL_IMPULSES), 'cell impulse count');
+    requireRange(Array.isArray(impulses), 'cell impulse count');
+    const count=impulses.length;
+    requireRange(Number.isInteger(count)&&count>=1&&count<=Math.min(n,MAX_CELL_IMPULSES),
+      'cell impulse count');
     const staged=discharge.slice(), seen=new Set(), massFactor=density*cellWidth;
-    for(const entry of impulses){
+    // Inspect exactly the declared slots, never an overridable iterator or a
+    // length that can grow while a host-supplied property is being read.
+    for(let i=0;i<count;i++){
+      const entry=impulses[i];
       requireRange(entry&&typeof entry==='object'&&!Array.isArray(entry)&&
         Object.keys(entry).every(key=>key==='cell'||key==='impulse'), 'cell impulse');
       const {cell,impulse}=entry;

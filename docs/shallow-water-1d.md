@@ -150,6 +150,10 @@ least 10⁻⁶ m deep, even in opt-in dry mode. Density must be in
 [1, 25,000] kg/m³ and each impulse in ±10⁹ N·s; the normal speed limits
 still apply. Incorrect `atTime`, duplicate cells, invalid sources,
 and any integration failure leave the channel and clock unchanged.
+The solver captures the array length at admission, reads those indexed
+entries only, and ignores a custom iterator or subsequently appended
+entries. The API is for trusted hosts; property getters are host code,
+not sandboxed or subject to a solver execution budget.
 A batch already committed at an earlier time cannot be applied again
 at that same time. This is a local clock guard, not a persisted
 idempotency mechanism.
