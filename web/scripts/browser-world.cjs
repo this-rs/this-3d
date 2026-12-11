@@ -101,8 +101,26 @@ function localServer(){
    const state=name=>page.waitForFunction(value=>document.querySelector('#receipt').dataset.state===value,name,{timeout:15000});
    const number=async key=>Number(await receipt.getAttribute('data-'+key));
    await state('ready');
+   const lift=page.getByRole('button',{name:'Lift',exact:true});
+   const clickLabel=async id=>{
+    const label=page.locator(`[data-scene-label="${id}"]`);
+    assert.ok(await label.isVisible());
+    const pos=await label.boundingBox();
+    await page.mouse.click(pos.x+pos.width/2,pos.y+pos.height/2);
+   };
+   assert.ok(await lift.isDisabled());
+   await clickLabel('guide');
+   assert.equal(await receipt.getAttribute('data-hit'),'none','visible guide is not a collider');
+   await clickLabel('block');
+   assert.equal(await receipt.getAttribute('data-hit'),'block');
+   assert.ok(await lift.isDisabled(),'fixed hit cannot be lifted');
+   assert.equal(await number('tick'),0);
+   await clickLabel('spare');
+   assert.equal(await receipt.getAttribute('data-selected'),'spare');
+   await clickLabel('payload');
+   assert.equal(await receipt.getAttribute('data-selected'),'payload');
+   assert.equal(await number('tick'),0,'selection never advances simulation');
    const start=await number('height');
-   assert.ok(await page.locator('[data-scene-label="payload"]').isVisible());
    const canvasOnly=async()=>{
     const labels=page.locator('#labels');
     await labels.evaluate(node=>{node.style.visibility='hidden';});
@@ -115,6 +133,7 @@ function localServer(){
    assert.equal(await number('tick'),180);
    const height=await number('height');
    assert.ok(height>2.5&&height<2.6);
+   assert.ok(Math.abs((await number('other-height'))-start)<.01,'unselected body stays down');
    assert.ok(Math.abs((await number('force'))-64.21)<.2);
    assert.notDeepEqual(await canvasOnly(),ground,'lift changes rendered pixels even with HUD hidden');
    await page.getByRole('button',{name:'Release',exact:true}).click();
@@ -129,10 +148,16 @@ function localServer(){
    await page.getByRole('button',{name:'Reset',exact:true}).click();
    await state('ready');
    assert.equal(await number('tick'),0);
+   assert.ok(await lift.isDisabled(),'reset also clears selection');
+   await clickLabel('spare');
    assert.equal(await number('height'),start);
+   await lift.click();await state('lifted');
+   assert.equal(await receipt.getAttribute('data-selected'),'spare');
+   assert.ok((await number('height'))>2.5);
+   assert.ok(Math.abs((await number('other-height'))-start)<.01,'first body stays down when second is lifted');
    assert.deepEqual(external,[]);
    assert.deepEqual(errors,[]);
-   console.log(viewport.width,'px: visible physical lift, release, exact input replay and reset passed');
+   console.log(viewport.width,'px: physical selection, lift of either body, release, exact replay and reset passed');
    await page.close();
   }
  }finally{await browser?.close();server.close();}
