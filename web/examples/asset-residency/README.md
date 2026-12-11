@@ -47,8 +47,10 @@ and before the next decode, the measured arrays fall to **453,812 bytes**.
 
 Three's live geometry/texture counts go **19 / 5 → 10 / 3 → 19 / 5** on each
 swap, and return to the permanent backdrop's **1 / 1** at shutdown. The
-backdrop's retained texture is renderer-owned. Real framebuffer samples show
-the checker; every evicted geometry, map and bone texture receives its
+backdrop's retained texture is renderer-owned. A paired framebuffer check
+hides only the cloths in the same scene, camera and pose, then restores
+them. The extra warm pixels therefore come from the cloth draws, not
+just the static meshes. Every evicted geometry, map and bone texture receives its
 disposal event, and all four observed checker bitmaps close. The four
 page-local blob URLs are revoked and no external requests are made.
 

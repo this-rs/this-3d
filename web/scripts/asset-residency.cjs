@@ -91,7 +91,11 @@ async function main(){
     assert.ok(first.cpuGeometryBytes>0&&first.geometries>baseline.geometries&&first.textures>baseline.textures);
     for(const step of steps){
       assert.deepEqual(step.counters,first,'equivalent resident sectors have the same measured resource footprint');
-      assert.ok(step.warmPixels>100,'the resident textures contribute visible pixels');
+      assert.ok(Number.isInteger(step.withoutClothWarmPixels)&&step.withoutClothWarmPixels>=0);
+      assert.ok(step.warmPixels>step.withoutClothWarmPixels+100,
+        'the same frame without its cloth must lose the cloth warm pixels');
+      assert.deepEqual(step.withoutCloth,{...first,calls:first.calls-step.ids.length,
+        triangles:first.triangles-step.ids.length*6144},'negative control hides the cloth draws only');
     }
     const evictions=lifecycle.filter(e=>e.kind==='evict');
     assert.equal(evictions.length,4);

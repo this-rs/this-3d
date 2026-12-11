@@ -108,7 +108,21 @@ async function setup(){
     for(let i=0;i<buffer.length;i+=4)if(buffer[i]>160&&buffer[i+1]<110&&buffer[i+2]<125)warm++;
     return warm;
   }
-  return {rendererName,budget,charge,groups,baseline,move,renderedColors,lifecycle,finish(){
+  function checkClothColors(){
+    const warmPixels=renderedColors();
+    const flags=[...live.values()].map(({cloth})=>[cloth,cloth.visible]);
+    try{
+      // Keep camera, pose, lights, and all static GLBs fixed. Hide only the
+      // skinned cloths to attribute the additional warm pixels to them.
+      for(const [cloth] of flags)cloth.visible=false;
+      const withoutCloth=draw(),withoutClothWarmPixels=renderedColors();
+      return {warmPixels,withoutClothWarmPixels,withoutCloth};
+    }finally{
+      for(const [cloth,visible] of flags)cloth.visible=visible;
+      draw();
+    }
+  }
+  return {rendererName,budget,charge,groups,baseline,move,checkClothColors,lifecycle,finish(){
     const trace=residency.close(),after=draw();
     return {trace,after,...residency.read(),approved:assetCatalog.list()};
   },dispose(){
@@ -123,7 +137,7 @@ async function run(){
   try{
     for(const x of [0,12,24,12,0]){
       const step=await context.move(x);
-      steps.push({...step,warmPixels:context.renderedColors()});
+      steps.push({...step,...context.checkClothColors()});
     }
     const result={renderer:context.rendererName,budget:context.budget,charge:context.charge,groups:context.groups.length,
       baseline:context.baseline,steps,finished:context.finish(),lifecycle:context.lifecycle,physicalGpuBytes:null};
