@@ -101,3 +101,26 @@ test('public fluid sampler drives a real headless rigid body to Archimedes equil
   t.diagnostic(JSON.stringify({heightM:center[1],speedMps:body.linvel().y,
     submergedFraction:settled.submergedFraction,buoyancyN:settled.buoyancy[1],bodyWeightN:mass*9.81}));
 });
+
+test('real material densities are accepted: wood floats at 60%, steel sinks',async t=>{
+  const physics=await PhysicsWorld.create();
+  t.after(()=>physics.dispose());
+  const radius=.5, liquid={surfaceY:3,density:1000,linearDrag:2000};
+  const vec=({x,y,z})=>[x,y,z], point=([x,y,z])=>({x,y,z});
+  const bodies=[['wood',600,0],['steel',7800,3]].map(([id,density,x])=>
+    ({id,x,body:physics.addRigidBody(id,{position:[x,3,0],shape:{kind:'sphere',radius},density})}));
+  for(let tick=0;tick<900;tick++){
+    for(const {id,body} of bodies){
+      const center=physics.getRigidPose(id).position;
+      const fluid=samplePrescribedFluid(liquid,{...sphere(center,radius),linearVelocity:vec(body.linvel())});
+      body.resetForces(false);
+      body.addForce(point(fluid.force),true);
+    }
+    advanceFrame(physics);
+  }
+  const wood=samplePrescribedFluid(liquid,sphere(physics.getRigidPose('wood').position,radius));
+  near(wood.submergedFraction,.6,.005);
+  near(physics.getRigidPose('steel').position[1],radius,.01);
+  near(bodies[0].body.mass(),600*4*Math.PI*radius**3/3,.1);
+  throws(()=>physics.addRigidBody('too-dense',{position:[0,9,0],shape:{kind:'sphere',radius},density:25001}),TypeError);
+});
