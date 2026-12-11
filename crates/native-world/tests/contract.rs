@@ -188,3 +188,43 @@ fn explicit_rotation_rejects_dual_fields_bad_values_and_null() {
         );
     }
 }
+
+#[test]
+fn revolute_preflight_rejects_bad_axis_frames_and_unsupported_constraints() {
+    const HINGE: &[u8] =
+        include_bytes!("../../../web/examples/native-conformance/revolute-joint.json");
+    for (field, value) in [
+        ("axisA", json!([0, 0, 0])),
+        ("axisA", json!([0, 0, 1])),
+        ("axisB", json!([0, 0, -1])),
+        ("axisB", json!([0, 0, 0.9])),
+        ("axisB", json!(null)),
+        ("anchorB", json!([0, 1, -0.4])),
+        ("anchorB", json!([-0.498, 1, -0.4])),
+        (
+            "axisB",
+            json!([0.0004_f64, 0, (1.0_f64 - 0.0004_f64.powi(2)).sqrt()]),
+        ),
+        ("motor", json!(true)),
+        ("limits", json!([0, 1])),
+    ] {
+        let mut bad: Value = serde_json::from_slice(HINGE).unwrap();
+        bad["world"]["simulation"]["joints"][0][field] = value;
+        let error = run(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Invalid native revolute joint")
+                || error.contains("Unsupported or invalid native fixture JSON"),
+            "{field}: {error}"
+        );
+    }
+    let mut bad: Value = serde_json::from_slice(HINGE).unwrap();
+    bad["world"]["simulation"]["bodies"][1]["mode"] = json!("fixed");
+    assert!(
+        run(&serde_json::to_vec(&bad).unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid native revolute joint")
+    );
+}

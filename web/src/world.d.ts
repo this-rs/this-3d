@@ -1,6 +1,9 @@
 import type {Checkpoint, RigidShape, Vec3Array, QuaternionArray} from './index.js';
 import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
+export type WorldJoint = {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array} & (
+  {kind?: 'spherical'; axisA?: never; axisB?: never} | {kind: 'revolute'; axisA: Vec3Array; axisB: Vec3Array}
+);
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
   simulation?: {
@@ -10,7 +13,7 @@ export type WorldDocument = {
     bodies?: {id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       velocity?: Vec3Array; density?: number; friction?: number; restitution?: number}[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
-    joints?: {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array}[];
+    joints?: WorldJoint[];
   };
 };
 export type Intent = {actor: string; observedAt: number; move: [number,number]; jump?: boolean};

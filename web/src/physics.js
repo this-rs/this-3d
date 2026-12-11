@@ -42,6 +42,30 @@ export function validateRigidShape(shape){
   return {parts,radius};
 }
 
+function xyz({x,y,z}){return [x,y,z];}
+function point([x,y,z]){return {x,y,z};}
+function rotate(vector,rotation){
+  const normalized=unitRotation(rotation), q=xyz(normalized), {w}=normalized;
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const twice=cross(q,vector).map(value=>2*value);
+  return cross(q,twice).map((value,i)=>value+w*twice[i]+vector[i]);
+}
+const l2=(a,b)=>Math.hypot(...a.map((value,i)=>value-b[i]));
+
+// Match the same bounded authored geometry in the direct API and World
+// preflight, before creating any joint. Directions use each body's own frame.
+export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
+  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100)||
+     ![axisA,axisB].every(axis=>tupleIn(axis,3,-1,1)&&Math.abs(Math.hypot(...axis)-1)<=1e-4))
+    throw new TypeError('Invalid revolute joint anchor or axis');
+  const axes=[axisA,axisB].map(axis=>{const norm=Math.hypot(...axis);return axis.map(value=>value/norm);});
+  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
+  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3||
+     l2(rotate(axes[0],first.rotation),rotate(axes[1],second.rotation))>1e-4)
+    throw new TypeError('Revolute joint anchors and signed axes must initially align');
+  return axes;
+}
+
 function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
@@ -305,6 +329,17 @@ export class PhysicsWorld{
     if(!first||!second||a===b||!vec(anchorA)||!vec(anchorB))throw new TypeError('Invalid spherical joint');
     const point=([x,y,z])=>({x,y,z});
     return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
+  }
+  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB){
+    const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
+    if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid revolute joint endpoints');
+    const pose=body=>{
+      const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
+      return {position,rotation:[x,y,z,w]};
+    };
+    const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,pose(first),pose(second));
+    return this.world.createImpulseJoint(
+      this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
   }
   getRigidPose(id) {
     const body=this.props.get(id)?.body;
