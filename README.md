@@ -331,6 +331,32 @@ Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas 
 
 La parite testee avec `scripts/chimie-parity.mjs` porte sur les cas echantillonnes seulement ; ce n’est pas une parite exhaustive. Si un gaz reactif est deja present, Rust le conserve dans la charge alors que la reference JS l’en retire ; les seuils de residus solides different egalement (1e-12 contre 1e-9 kg).
 
+## Rust 3D incompressible fluid (`this_3d::fluid3d`)
+
+A fully filled, constant-density MAC grid with caller-owned `f64` face velocities.
+`Grid::new` is periodic. With `Grid::with_boundaries`, each non-periodic axis
+has two impermeable, stationary walls; choose free-slip or no-slip separately
+at each end. Normal wall faces must be zero; periodic mirror faces must agree.
+No-slip uses an odd tangential velocity ghost across the wall, free-slip an even one.
+
+`Grid::step` advances the three momentum components with shared upwind
+(donor-cell) fluxes on the staggered control volumes, explicit centred viscosity
+and a uniform body acceleration. A CG pressure projection enforces continuity.
+Advection and time integration are first order; upwinding damps gradients **even
+at zero physical viscosity**. Supply `Physics::nu` in m²/s, acceleration in m/s²,
+and a time step in s. Use `step_workspace_len()` for a full step or
+`workspace_len()` for projection alone. A combined advective/diffusive bound
+rejects unstable steps; on any error the input velocities remain unchanged.
+
+`cargo test --locked --test fluid3d_step -- --nocapture` prints the measured
+errors: plane Poiseuille from rest against the continuum parabola, mass-flux
+balance and local divergence over 64 physical steps, streamwise impulse from
+body forcing and viscous wall shear, and translation of a shear mode.
+The mass test integrates face fluxes of a constant-density fluid: it is **not**
+a dye-transport test. No turbulence closure, free surface, compressibility,
+transported scalar, moving/immersed solid, sphere drag or rigid-body feedback.
+This module is independent of the inviscid 2D solver below.
+
 ## Rust 2D incompressible fluid (`this_3d::fluid`)
 
 `src/fluid.rs` is a `no_std`, dependency-free staggered-grid (MAC) solver for
@@ -393,8 +419,8 @@ counter-clockwise. Coefficients are supplied by the caller and are not fitted.
 - **Turbulence**, and any closure.
 - **Free surface and compressibility.** The domain is fully filled. There is no
   water surface, and no density variation.
-- **Three dimensions.** Not implemented, and no 3D solver is claimed. The
-  grid is 2D; 3D needs its own case before anything is said about it.
+- **Three dimensions.** This module is strictly 2D; the separate 3D module
+  and its validations are described above.
 - **Coupling to bodies.** `aerodynamic_force` is one-way: it reads the body
   velocity and returns a force, and nothing feeds back into the grid. No body
   occupies cells.
