@@ -129,8 +129,8 @@ export async function createSpatialWaterExchange1D(options){
       return {tick:receipt.tick,cell,waterImpulse:waterImpulse||0,bodyImpulse,
         measuredBodyImpulse:body.mass*(nextBody.linearVelocity[0]-body.linearVelocity[0]),world:receipt};
     }finally{
-      stagedWorld?.dispose();
-      busy=false;
+      try{stagedWorld?.dispose();}
+      finally{busy=false;}
     }
   }
   function dispose(){

@@ -112,3 +112,25 @@ test('the water cell wraps periodically while the actual body coordinate stays u
   equal(receipt.measuredBodyImpulse,.125);
   ok(model.state().bodyPosition>x);
 });
+
+test('nonuniform moving source preserves integrated volume and momentum within float limits',async t=>{
+  const n=37,dx=.19,density=997;
+  const model=await createSpatialWaterExchange1D({
+    cellWidth:dx,density,bodyMass:2.37,initialBodyVelocity:2.1,
+    depth:Array.from({length:n},(_,i)=>.79+.1*Math.cos(i*2*Math.PI/n)),
+    discharge:Array.from({length:n},(_,i)=>.031*Math.sin(i*2*Math.PI/n)),
+  });
+  t.after(()=>model.dispose());
+  const initial=model.state(),volume=integrate(initial.water.depth,dx);
+  const total=s=>s.bodyMass*s.bodyVelocity+density*integrate(s.water.discharge,dx);
+  const initialMomentum=total(initial),cells=new Set();
+  for(let i=0;i<36;i++){
+    const impulse=i%3===0?undefined:i%2===0?.0473:-.02871;
+    const receipt=await model.step(i,impulse),state=model.state();
+    if(impulse!==undefined)cells.add(receipt.cell);
+    near(integrate(state.water.depth,dx),volume,3e-13);
+    near(total(state),initialMomentum,4e-5);
+    near(receipt.measuredBodyImpulse,receipt.bodyImpulse,4e-6);
+  }
+  ok(cells.size>=6,'the moving body must exchange with multiple wet cells');
+});
