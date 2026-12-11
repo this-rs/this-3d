@@ -3,7 +3,12 @@ use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod joints;
+use joints::JointSpec;
+
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
+/// Native-only envelope. The shared web/native conformance format remains strict.
+pub const MECHANISMS: &str = "this-3d.native-mechanisms/1";
 pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_TICKS: u32 = 3600;
 const MAX_WORLD_TICK: u32 = 1_000_000;
@@ -70,7 +75,7 @@ struct Simulation {
     #[serde(default)]
     paths: Vec<Path>,
     #[serde(default)]
-    joints: Vec<Joint>,
+    joints: Vec<JointSpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,41 +187,6 @@ impl ColliderPart {
         }
     }
 }
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-enum JointKind {
-    Spherical,
-    Revolute,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Joint {
-    a: String,
-    b: String,
-    #[serde(default, deserialize_with = "present_value")]
-    kind: Option<JointKind>,
-    #[serde(rename = "anchorA")]
-    anchor_a: [f64; 3],
-    #[serde(rename = "anchorB")]
-    anchor_b: [f64; 3],
-    #[serde(default, rename = "axisA", deserialize_with = "present_array")]
-    axis_a: Option<[f64; 3]>,
-    #[serde(default, rename = "axisB", deserialize_with = "present_array")]
-    axis_b: Option<[f64; 3]>,
-}
-impl Joint {
-    fn is_revolute(&self) -> bool {
-        self.kind == Some(JointKind::Revolute)
-    }
-    fn axes(&self) -> Option<(Vector, Vector)> {
-        fn axis(axis: Option<[f64; 3]>) -> Option<Vector> {
-            let axis = axis?;
-            let norm = axis.iter().map(|value| value * value).sum::<f64>().sqrt();
-            (within(axis, -1., 1.) && (norm - 1.).abs() <= 1e-4).then(|| vec3(axis).normalize())
-        }
-        Some((axis(self.axis_a)?, axis(self.axis_b)?))
-    }
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Path {
@@ -321,8 +291,12 @@ struct ValidatedNode<'a> {
     source: &'a Node,
     pose: rapier3d::math::Pose,
 }
+struct PreparedWorld<'a> {
+    nodes: BTreeMap<&'a str, ValidatedNode<'a>>,
+    joints: Vec<GenericJoint>,
+}
 impl Document {
-    fn validate(&self) -> Result<BTreeMap<&str, ValidatedNode<'_>>, Error> {
+    fn validate(&self, mechanisms: bool) -> Result<PreparedWorld<'_>, Error> {
         if self.format != "this.world/1" || self.scene.version != "2" {
             return Err(invalid("Expected this.world/1 and scene version 2"));
         }
@@ -426,44 +400,13 @@ impl Document {
                 return Err(invalid(format!("Invalid native path: {}", p.id)));
             }
         }
-        for joint in &sim.joints {
-            let failure = || {
-                invalid(format!(
-                    "Invalid native {} joint: {} to {}",
-                    if joint.is_revolute() {
-                        "revolute"
-                    } else {
-                        "spherical"
-                    },
-                    joint.a,
-                    joint.b
-                ))
-            };
-            let mode_a = bodies.get(joint.a.as_str()).ok_or_else(failure)?;
-            let mode_b = bodies.get(joint.b.as_str()).ok_or_else(failure)?;
-            if joint.a == joint.b
-                || !within(joint.anchor_a, -100., 100.)
-                || !within(joint.anchor_b, -100., 100.)
-            {
-                return Err(failure());
-            }
-            if joint.is_revolute() {
-                let (axis_a, axis_b) = joint.axes().ok_or_else(failure)?;
-                let a = nodes[joint.a.as_str()].pose;
-                let b = nodes[joint.b.as_str()].pose;
-                let anchor_a = a.translation + a.rotation * vec3(joint.anchor_a);
-                let anchor_b = b.translation + b.rotation * vec3(joint.anchor_b);
-                if (*mode_a != &Mode::Dynamic && *mode_b != &Mode::Dynamic)
-                    || (anchor_a - anchor_b).length() > 1e-3
-                    || (a.rotation * axis_a - b.rotation * axis_b).length() > 1e-4
-                {
-                    return Err(failure());
-                }
-            } else if joint.axis_a.is_some() || joint.axis_b.is_some() {
-                return Err(failure());
-            }
-        }
-        Ok(nodes)
+        // Prepare every joint before inserting any body into Rapier.
+        let joints = sim
+            .joints
+            .iter()
+            .map(|joint| joint.prepare(mechanisms, &nodes, &bodies))
+            .collect::<Result<_, _>>()?;
+        Ok(PreparedWorld { nodes, joints })
     }
 }
 
@@ -528,21 +471,36 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     }
     let fixture: Fixture = serde_json::from_slice(input)
         .map_err(|e| invalid(format!("Unsupported or invalid native fixture JSON: {e}")))?;
-    if fixture.format != CONTRACT || !(1..=MAX_TICKS).contains(&fixture.ticks) {
+    let format = match fixture.format.as_str() {
+        CONTRACT => CONTRACT,
+        MECHANISMS => MECHANISMS,
+        _ => return Err(invalid("Unsupported native fixture format or tick count")),
+    };
+    if !(1..=MAX_TICKS).contains(&fixture.ticks) {
         return Err(invalid("Unsupported native fixture format or tick count"));
     }
-    let nodes = fixture.world.validate()?;
+    let PreparedWorld { nodes, joints } = fixture.world.validate(format == MECHANISMS)?;
     let sim = &fixture.world.simulation;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = 1. / 60.;
     physics.insert(RigidBodyBuilder::fixed(), floor()?);
     let mut handles = BTreeMap::new();
+    // A weak or slow motor can fall below Rapier's sleep thresholds. It does
+    // not wake a sleeping island just by having a nonzero target. Set persistent
+    // activation policy on both dynamic endpoints, not a per-tick wake-up.
+    let driven: BTreeSet<_> = sim
+        .joints
+        .iter()
+        .filter(|j| j.has_motor())
+        .flat_map(|j| [j.a.as_str(), j.b.as_str()])
+        .collect();
     for b in &sim.bodies {
         let mut body = match b.mode {
             Mode::Fixed => RigidBodyBuilder::fixed(),
             Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
             Mode::Dynamic => RigidBodyBuilder::dynamic()
+                .can_sleep(!driven.contains(b.id.as_str()))
                 .linvel(vec3(b.velocity))
                 .ccd_enabled(true),
         };
@@ -573,26 +531,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         };
         handles.insert(b.id.as_str(), handle);
     }
-    for joint in &sim.joints {
-        let data = if joint.is_revolute() {
-            let (axis_a, axis_b) = joint
-                .axes()
-                .ok_or_else(|| invalid("Missing validated hinge axes"))?;
-            GenericJointBuilder::new(JointAxesMask::LOCKED_REVOLUTE_AXES)
-                .local_anchor1(vec3(joint.anchor_a))
-                .local_anchor2(vec3(joint.anchor_b))
-                .local_axis1(axis_a)
-                .local_axis2(axis_b)
-                .contacts_enabled(true)
-                .build()
-        } else {
-            *SphericalJointBuilder::new()
-                .local_anchor1(vec3(joint.anchor_a))
-                .local_anchor2(vec3(joint.anchor_b))
-                .contacts_enabled(true)
-                .build()
-                .data()
-        };
+    for (joint, data) in sim.joints.iter().zip(joints) {
         physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
     }
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
@@ -646,8 +585,5 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             despawned,
         });
     }
-    Ok(Trace {
-        format: CONTRACT,
-        frames,
-    })
+    Ok(Trace { format, frames })
 }

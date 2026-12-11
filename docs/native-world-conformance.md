@@ -113,7 +113,7 @@ quaternion scales 0.99991 and 1.00009. The fixture does not qualify
 dynamic compound off-axis momentum or inertia, articulated compound
 chains, or compound-to-compound contact.
 
-Native accepts only root scene-v2 box/sphere primitives with required dimensions,
+The shared `this-3d.native-conformance/1` slice accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
 finite box floor, authored kinematic paths, and spherical or revolute impulse
@@ -167,3 +167,59 @@ THIS_3D_NATIVE_RUNNER="$PWD/target/debug/this-3d-native-world" \
 Without `THIS_3D_NATIVE_RUNNER`, the Node test independently checks only the
 public web path and explicitly skips the native comparison; the dedicated
 native conformance CI supplies the binary.
+
+## Native-only mechanisms
+
+Pass the same fixture layout to the Rust runner with
+`"format": "this-3d.native-mechanisms/1"` at the envelope level (not in
+`world.format`). The output uses the same envelope tag. This opts into
+native joint options, **not** a new shared Web capability. The original
+envelope and its rejection tests are unchanged.
+
+For example, the following entry in `world.simulation.joints` drives a
+hinge at 0.5 rad/s against stops at ±0.4 rad:
+
+```json
+{
+  "kind": "revolute", "a": "frame", "b": "rotor",
+  "anchorA": [0, 0, 0], "anchorB": [0, 0, 0],
+  "axisA": [0, 0, 1], "axisB": [0, 0, 1],
+  "options": {
+    "limits": [-0.4, 0.4],
+    "motor": {"velocity": 0.5, "damping": 5, "maxForce": 2},
+    "contacts": false
+  }
+}
+```
+
+Here the two named bodies must already exist and their anchor positions
+must coincide at assembly. A slider uses `"kind": "prismatic"` and one
+`"axis"` in the local frames instead of `axisA` and `axisB`. Its limits,
+velocity and force cap are in m, m/s and N, instead of rad, rad/s and N·m.
+`contacts: false` disables collisions **between these endpoints only**.
+The slider requires the full initial orientations to agree (quaternion sign
+does not matter); merely sharing an axis is not enough. For both mechanisms
+the authored assembly defines zero. Hinge stops and position targets accept
+[−π, π] rad; neither is a multi-turn encoder. A position motor takes `position`, `stiffness` and
+`damping` instead of `velocity` and `damping`. Motors use Rapier’s force-based
+model. An optional `maxForce` caps the applied force (slider) or torque
+(hinge). Contacts default to enabled. Dynamic endpoints of motorized joints
+are created with sleeping disabled; other bodies keep their ordinary sleep
+policy. The fixture reader has no API to add a motor to an already running body.
+
+Stops are solver constraints, not geometric clamps. Do not interpret
+small solver residuals as deformation or use the static load checks as
+automatic break thresholds.
+
+**Input bounds (inclusive):** travel stops and linear position targets ±10,000 m,
+velocity targets ±10,000 rad/s or m/s, force/torque caps 0–10⁹ N or N·m.
+Stiffness and damping accept zero or [10⁻⁹, 10⁶]; smaller positive gains
+are rejected rather than relying on a near-zero solver reciprocal. For a
+linear motor, the gains have units N/m and N·s/m; for a hinge, N·m/rad and
+N·m·s/rad. A zero cap or zero active gains produces no drive.
+
+Run the fixture-level analytical checks without Node:
+`cargo test --locked --offline -p this-3d-native-world --test mechanisms -- --nocapture`.
+They compare the rigid-sphere pendulum period with its small-angle value
+(including the sphere’s inertia), slider acceleration with gravity resolved
+along the incline, and capped motor acceleration with F/m or torque/inertia.
