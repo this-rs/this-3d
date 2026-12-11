@@ -123,3 +123,49 @@ and use the boundary cell's own bed elevation.
   turbulent or 3D fluid dynamics, pressure on rigid bodies, or
   engineering certification. Treat it as one numerical baseline, not
   a replacement for the separate buoyancy module or a coupled solver.
+
+## Local external impulse on wet cells
+
+A trusted host can apply a bounded batch of **signed longitudinal
+impulses** at the start of an advance:
+
+```js
+const channel = createShallowWater1D({cellWidth: 0.5, depth: [1, 1, 1, 1, 1]});
+channel.advance(0.125, {
+  atTime: channel.state().time,
+  density: 1000,
+  impulses: [{cell: 2, impulse: 250}],
+});
+```
+
+For this unit-width (1 m) model, the given impulse is in N·s, density
+in kg/m³, and the zero-based cell receives `Δq = impulse / (density * cellWidth * 1 m)`.
+It leaves depth unchanged at application; fluxes then redistribute
+discharge and depth over the full requested interval. The solver has
+no evolving density field. Use the same physical density to interpret
+momentum across observations and convert all batches for one medium.
+
+A batch contains 1–256 distinct existing cells, each initially at
+least 10⁻⁶ m deep, even in opt-in dry mode. Density must be in
+[1, 25,000] kg/m³ and each impulse in ±10⁹ N·s; the normal speed limits
+still apply. Incorrect `atTime`, duplicate cells, invalid sources,
+and any integration failure leave the channel and clock unchanged.
+The solver captures the array length at admission, reads those indexed
+entries only, and ignores a custom iterator or subsequently appended
+entries. The API is for trusted hosts; property getters are host code,
+not sandboxed or subject to a solver execution budget.
+A batch already committed at an earlier time cannot be applied again
+at that same time. This is a local clock guard, not a persisted
+idempotency mechanism.
+
+On a flat periodic bed with constant density, integrating discharge
+over the channel and multiplying by density and width yields total
+streamwise momentum: it changes only by the sum of input impulses up
+to floating-point round-off. Reflecting walls and variable beds can
+also exchange momentum with the water, so this closed periodic check
+does not apply there. Water volume is unchanged by the input source.
+Tests check a hand-computed single-step stencil, signed disturbances
+propagating away from two source cells, a no-source control, and
+rollback after the CFL budget aborts. This is explicit external
+forcing, not a reciprocal link to a rigid body, and does not model
+body displacement, waves in more than one dimension, or CFD coupling.

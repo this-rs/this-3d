@@ -5,6 +5,8 @@ const MAX_DEPTH = 1e4;
 const MAX_SPEED = 1e3;
 const MAX_BED_ELEVATION = 1e4;
 const CFL = 0.45;
+const MAX_CELL_IMPULSES = 256;
+const MAX_CELL_IMPULSE = 1e9;
 
 function requireRange(valid, field) {
   if (!valid) throw new RangeError('Invalid shallow-water ' + field);
@@ -53,17 +55,54 @@ export function createShallowWater1D(options) {
     : (h, q) => requireRange(bounded(h, MIN_DEPTH, MAX_DEPTH) &&
       bounded(q / h, -MAX_SPEED, MAX_SPEED), 'state bounds (wet depth and speed)');
   for (let i = 0; i < n; i++) validateCell(depth[i], discharge[i]);
-  let time = 0;
+  let time = 0, advancing = false;
 
   function state() {
     return { time, depth: depth.slice(), discharge: discharge.slice() };
   }
 
-  function advance(seconds) {
+  function stageImpulses(source) {
+    if(source===undefined)return discharge;
+    requireRange(source&&typeof source==='object'&&!Array.isArray(source)&&
+      Object.keys(source).every(key=>['atTime','density','impulses'].includes(key)), 'impulse options');
+    const {atTime,density,impulses}=source;
+    requireRange(atTime===time, 'impulse time (stale or invalid)');
+    requireRange(bounded(density,1,25_000), 'impulse density');
+    requireRange(Array.isArray(impulses), 'cell impulse count');
+    const count=impulses.length;
+    requireRange(Number.isInteger(count)&&count>=1&&count<=Math.min(n,MAX_CELL_IMPULSES),
+      'cell impulse count');
+    const staged=discharge.slice(), seen=new Set(), massFactor=density*cellWidth;
+    // Inspect exactly the declared slots, never an overridable iterator or a
+    // length that can grow while a host-supplied property is being read.
+    for(let i=0;i<count;i++){
+      const entry=impulses[i];
+      requireRange(entry&&typeof entry==='object'&&!Array.isArray(entry)&&
+        Object.keys(entry).every(key=>key==='cell'||key==='impulse'), 'cell impulse');
+      const {cell,impulse}=entry;
+      requireRange(Number.isInteger(cell)&&cell>=0&&cell<n&&!seen.has(cell), 'cell impulse index');
+      requireRange(bounded(impulse,-MAX_CELL_IMPULSE,MAX_CELL_IMPULSE), 'cell impulse magnitude');
+      requireRange(depth[cell]>=MIN_DEPTH, 'cell impulse requires a wet cell');
+      const candidate=staged[cell]+impulse/massFactor;
+      validateCell(depth[cell],candidate);
+      staged[cell]=candidate;
+      seen.add(cell);
+    }
+    return staged;
+  }
+
+  function advance(seconds,source) {
+    requireRange(!advancing,'reentrant advance');
+    advancing=true;
+    try{return advanceStep(seconds,source);}
+    finally{advancing=false;}
+  }
+
+  function advanceStep(seconds,source) {
     requireRange(bounded(seconds, 1e-9, 60), 'duration');
     const end = time + seconds;
     requireRange(Number.isFinite(end) && end > time, 'clock');
-    let h = depth, q = discharge;
+    let h = depth, q = stageImpulses(source);
     let hNext = new Float64Array(n), qNext = new Float64Array(n);
     let hOther = new Float64Array(n), qOther = new Float64Array(n);
     const c = new Float64Array(n), f = new Float64Array(n);
