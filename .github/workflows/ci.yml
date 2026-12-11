@@ -20,6 +20,11 @@ jobs:
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings
+      - run: |
+          cargo run --locked
+          cargo build --locked --target wasm32-unknown-unknown --lib
+          node check-wasm.mjs
+        working-directory: examples/terrain-budget-consumer
       - run: node scripts/sync-package.mjs --check
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
