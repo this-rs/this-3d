@@ -8,6 +8,8 @@ import {
 import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
+import {assetDecodeScheduler} from './asset-decode-pool.js';
+export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
@@ -54,10 +56,15 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog,signal){
+async function buildWithAssets(source,assetCatalog,signal,decodePool){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
-  const assets=new Map();
+  const decode=assetDecodeScheduler(decodePool),assets=new Map();
+  function discard(error){
+    disposeAssetScenes(assets);
+    signal?.throwIfAborted();
+    throw error;
+  }
   try{
     if(source.nodes.some(n=>n.asset!==undefined)){
       // Only asset-aware calls resolve the Three GLTF addon.
@@ -65,20 +72,21 @@ async function buildWithAssets(source,assetCatalog,signal){
       for(const node of source.nodes){
         if(node.asset===undefined)continue;
         signal?.throwIfAborted();
-        const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset);
-        // Keep ownership even if the request was canceled during the decode.
-        // Three cannot interrupt that decode; release the result on settlement.
-        assets.set(node.id,{root,clips});
+        await decode(async()=>{
+          try{
+            const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset);
+            // Keep ownership even when the signal aborted during the decode.
+            // Retire canceled roots before the decode slot can be reused.
+            assets.set(node.id,{root,clips});
+            signal?.throwIfAborted();
+          }catch(error){discard(error);}
+        },signal);
         signal?.throwIfAborted();
       }
     }
     const built=assemble(source,assets);
     return {...built,assets};
-  }catch(error){
-    disposeAssetScenes(assets);
-    signal?.throwIfAborted();
-    throw error;
-  }
+  }catch(error){discard(error);}
 }
 
 function acceptBuiltScene(built,signal){
@@ -90,9 +98,9 @@ function acceptBuiltScene(built,signal){
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog,signal}={}){
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal);
+  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool);
   return acceptBuiltScene(built,signal);
 }
 
@@ -179,10 +187,10 @@ export function mountSceneV2(canvas,source,options){
   return mountScene(canvas,source,buildSceneV2(source),options);
 }
 
-export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,...options}={}){
+export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,...options}={}){
   signal?.throwIfAborted();
   const document=structuredClone(source);
-  const built=await buildWithAssets(document,assetCatalog,signal);
+  const built=await buildWithAssets(document,assetCatalog,signal,decodePool);
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
