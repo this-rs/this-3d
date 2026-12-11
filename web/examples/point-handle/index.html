@@ -14,8 +14,8 @@ button:disabled{opacity:.55} pre{white-space:pre-wrap}
 </style>
 <script type="importmap">{"imports":{"@this-rs/3d/world":"../../src/world.js","@this-rs/3d/scene-v2":"../../src/scene-v2.js","three":"../../node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
 <h1>Soft handle inspector</h1>
-<p>Lift a body with a bounded force. Release it and watch gravity take over. Replay the recorded inputs without re-sampling the handle.</p>
-<div class="viewport"><canvas aria-label="Sphere and inspection floor"></canvas><div id="labels"></div></div>
+<p>Select Payload or Spare on the canvas. Lift it with a bounded force, release it under gravity, then replay the accepted inputs. The fixed block and the visual guide cannot be lifted.</p>
+<div class="viewport"><canvas aria-label="Two movable payloads, a fixed block and a visual guide"></canvas><div id="labels"></div></div>
 <nav aria-label="Physics controls">
 <button id="lift" disabled>Lift</button>
 <button id="release" disabled>Release</button>
