@@ -58,3 +58,31 @@ These observations measure ownership and renderer-managed objects, not
 physical GPU allocation or reclamation, whole-process heap/GC, decoder peaks,
 network streaming, stalls, or frame timing. The runner asserts structural
 invariants only.
+
+## Real decode failure and recovery
+
+The same Chrome runner follows the nominal route first, unchanged. From a
+fresh page it then attempts a heavier east sector: the five usual models
+plus an independently approved synthetic sixth GLB. This GLB has valid
+headers and a digest-approved manifest, but its embedded PNG cannot decode.
+No decoder result is mocked. East's standard checker decodes before the
+sixth model fails, exercising cleanup of a partially completed scene build.
+
+The west sector has already been evicted. Center remains rendered, keeps
+the same view token, and its bitmap stays open. The failed east checker is
+closed, all temporary URLs are revoked, and the reservation goes from
+455,092 decoded attribute bytes back to zero. At that point Three reports
+10 geometries / 3 textures and 453,812 live CPU geometry buffer bytes.
+
+The host then chooses a different, already approved valid GLB for the sixth
+model in east. It does not retry the same corrupt bytes, mutate approval,
+or roll back west's eviction. Both attempts use the same six-instance
+reservation, while center retains its smaller five-instance charge
+(454,824 decoded attribute bytes). Successful retry resumes with center and
+east at 909,916 charged bytes; the extra model really draws. At shutdown
+all five successfully decoded bitmaps in the recovery run are closed; all
+six local blob URLs, including the failed one, are revoked.
+
+Chrome 158 confirmed both paths with no external requests. This recovery
+control uses an in-memory asset catalog and does not simulate HTTP retries,
+disk errors, content delivery, or memory reclamation by the graphics driver.
