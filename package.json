@@ -106,6 +106,10 @@
     "./spatial-water-exchange": {
       "types": "./web/src/spatial-water-exchange.d.ts",
       "import": "./web/src/spatial-water-exchange.js"
+    },
+    "./hydrostatic-plate": {
+      "types": "./web/src/hydrostatic-plate.d.ts",
+      "import": "./web/src/hydrostatic-plate.js"
     }
   }
 }

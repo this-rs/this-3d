@@ -84,6 +84,10 @@
     "./spatial-water-exchange": {
       "types": "./src/spatial-water-exchange.d.ts",
       "import": "./src/spatial-water-exchange.js"
+    },
+    "./hydrostatic-plate": {
+      "types": "./src/hydrostatic-plate.d.ts",
+      "import": "./src/hydrostatic-plate.js"
     }
   },
   "engines": {
