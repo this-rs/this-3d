@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod joints;
+mod sensors;
 use joints::JointSpec;
+use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
 /// Native-only envelope. The shared web/native conformance format remains strict.
@@ -97,6 +99,8 @@ struct Body {
         deserialize_with = "collision_groups"
     )]
     collision_groups: Option<[u16; 2]>,
+    #[serde(default, deserialize_with = "present_value")]
+    sensor: Option<bool>,
 }
 fn collision_groups<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -355,7 +359,19 @@ impl Document {
         }
         let mut bodies = BTreeMap::new();
         let mut collider_count = 0;
+        let mut sensors = BTreeSet::new();
         for b in &sim.bodies {
+            if let Some(flag) = b.sensor {
+                if !flag || b.mode != Mode::Fixed || matches!(b.shape, Shape::Compound { .. }) {
+                    return Err(invalid(
+                        "Native sensor requires sensor:true on a fixed primitive body",
+                    ));
+                }
+                sensors.insert(b.id.as_str());
+                if sensors.len() > MAX_SENSORS {
+                    return Err(invalid("Native sensor budget exceeded (16)"));
+                }
+            }
             let shape_valid = match &b.shape {
                 Shape::Compound { parts } => {
                     if !(1..=16).contains(&parts.len()) {
@@ -418,7 +434,12 @@ impl Document {
         let joints = sim
             .joints
             .iter()
-            .map(|joint| joint.prepare(mechanisms, &nodes, &bodies))
+            .map(|joint| {
+                if sensors.contains(joint.a.as_str()) || sensors.contains(joint.b.as_str()) {
+                    return Err(invalid("Native sensor may not be a joint endpoint"));
+                }
+                joint.prepare(mechanisms, &nodes, &bodies)
+            })
             .collect::<Result<_, _>>()?;
         Ok(PreparedWorld { nodes, joints })
     }
@@ -434,6 +455,8 @@ struct Frame {
     tick: u32,
     poses: Vec<Option<Pose>>,
     despawned: Vec<Removal>,
+    #[serde(rename = "sensorEvents", skip_serializing_if = "Vec::is_empty")]
+    sensor_events: Vec<SensorEvent>,
 }
 #[derive(Debug, Serialize)]
 struct Pose {
@@ -520,6 +543,11 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         };
         body = body.pose(nodes[b.id.as_str()].pose);
         let material = |collider: ColliderBuilder| {
+            let collider = if b.sensor == Some(true) {
+                collider.sensor(true)
+            } else {
+                collider
+            };
             let collider = collider
                 .density(b.density as f32)
                 .friction(b.friction as f32)
@@ -557,6 +585,8 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
     }
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
+    let mut sensor_pairs = Pair::compile(&sim.bodies);
+    let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
         for p in &sim.paths {
             if let Some(h) = handles.get(p.id.as_str()) {
@@ -601,10 +631,21 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 })
             })
             .collect();
+        let mut sensor_events = Vec::new();
+        for pair in &mut sensor_pairs {
+            if let Some(event) = pair.sample(&physics, &handles)? {
+                sensor_event_count += 1;
+                if sensor_event_count > MAX_SENSOR_EVENTS {
+                    return Err(invalid("Native total sensor-event budget exceeded (65536)"));
+                }
+                sensor_events.push(event);
+            }
+        }
         frames.push(Frame {
             tick,
             poses,
             despawned,
+            sensor_events,
         });
     }
     Ok(Trace { format, frames })

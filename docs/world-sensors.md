@@ -4,8 +4,8 @@ Opt in with `sensor: true` on a fixed primitive body (box, sphere, capsule)
 in `simulation.bodies`. A sensor does not support, block, or push bodies.
 It has an ordinary authored node/pose; rendering is the host's decision.
 Authoritative solid clearance queries (`raycast`, `overlapSphere`,
-`sweepSphere`) and character locomotion do not block on sensors. This
-contract is Web only; the native JSON adapter rejects the sensor field.
+`sweepSphere`) and character locomotion do not block on sensors.
+The strict native fixture also supports the sampled subset described below.
 
 After an accepted tick the engine samples intersections of the sensor
 volume with live authored dynamic and kinematic bodies. Both existing
@@ -52,3 +52,22 @@ needed. The existing sensor/body/path caps bound the added arithmetic.
 Dynamic bodies, actors, spheres not on an authored path, compounds, and
 non-spherical geometry are not continuously checked. This is not a Rapier
 sweep, impact/CCD guarantee, or a claim about a dynamic body trajectory.
+
+## Native conformance subset
+
+The native fixture adapter reads the same `sensor: true` field for fixed
+box, sphere, and capsule primitives within its existing shape limits.
+It writes optional `sensorEvents` on completed frames; a trace with no
+transitions keeps its previous fields. Both sides match reciprocal masks
+and sample post-step intersecting collider pairs after committed
+despawns. The shared `web/examples/native-conformance/sensors.json`
+fixture checks exact ordered transitions over all 60 steps and independent
+passage/contact geometry, including filtering, compound target deduplication
+and an initially overlapping body that exits on despawn.
+
+This qualifies sampled events only, not bit-identical near-tangent Parry
+queries across backend builds. Native fixture traces have a whole-run
+65,536 sensor-event cap: a larger result is rejected, with no partial trace
+published. Web journal behavior is unchanged. The native adapter still
+rejects the `transit` option and does not provide checkpoint restoration,
+version migration, sensors on actors, moving sensors, or game callbacks.
