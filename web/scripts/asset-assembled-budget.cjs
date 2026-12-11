@@ -66,19 +66,19 @@ async function main(){
     });
     page.on('pageerror',e=>errors.push({kind:'page',message:e.message}));
     page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',message:m.text(),url:m.location().url});});
-    async function run(){
+    async function run(phase){
       sealed=false;
       await page.goto(origin+'/examples/asset-assembled-budget/index.html');
       await page.waitForFunction(()=>window.assetAssembledWitness,null,{timeout:8000});
       await page.evaluate(()=>window.assetAssembledWitness.prepareModules().then(()=>undefined));
       postBootstrap.length=0;requestUrls.clear();sealed=true;
-      const result=await page.evaluate(async ()=>{
+      const result=await page.evaluate(async phase=>{
         let timer;
         try{
           const deadline=new Promise((_,fail)=>{timer=setTimeout(()=>fail(new Error('Assembled budget witness timed out')),120000);});
-          return await Promise.race([window.assetAssembledWitness.run(window.budgetAudit),deadline]);
+          return await Promise.race([window.assetAssembledWitness.run(window.budgetAudit,phase),deadline]);
         }finally{clearTimeout(timer);}
-      });
+      },phase);
       const urls=await page.evaluate(()=>window.budgetAudit.urls());
       assert.deepEqual(postBootstrap,urls);
       assert.ok(urls.every(url=>url.startsWith('blob:'+origin+'/')));
@@ -104,7 +104,26 @@ async function main(){
     assert.deepEqual(afterReject.sizes.slice(1),Array.from({length:5},()=>[0,0]));
     assert.deepEqual(disposed,{sizes:Array.from({length:7},()=>[0,0]),urls:{created:7,revoked:7,live:0}});
     assert.deepEqual([external,errors,resourceFailures],[[],[],[]]);
-    console.log(JSON.stringify({backend,...result},null,2));
+    const {result:resident}=await run('resident');
+    assert.ok(resident.available);
+    assert.deepEqual(resident.individual.map(x=>x.sourceTexels),[4,4]);
+    assert.deepEqual(resident.retained,{views:1,...resident.individual[0]});
+    assert.equal(resident.reject,'Resident assembly exceeds sourceTexels: 8 > 4');
+    assert.deepEqual(resident.blocked,resident.retained);
+    assert.equal(resident.afterRejectLabels,0);
+    assert.deepEqual(resident.after,resident.before);
+    assert.deepEqual(resident.deniedBitmaps,[[0,0],[0,0],[2,2],[0,0]]);
+    const empty={views:0,geometryBufferBytes:0,materials:0,textures:0,sourceTexels:0};
+    assert.deepEqual(resident.empty,empty);
+    assert.deepEqual(resident.rollback,{sameError:true,labels:0,restoreListeners:0,stats:empty,
+      bitmaps:Array.from({length:5},()=>[0,0])});
+    assert.deepEqual(resident.recovered.stats,resident.retained);
+    assert.equal(resident.recovered.labels,2);
+    assert.ok(resident.recovered.pixels.red>30&&resident.recovered.pixels.amber>30);
+    assert.deepEqual(resident.final,empty);
+    assert.deepEqual(resident.disposed,{sizes:Array.from({length:6},()=>[0,0]),urls:{created:6,revoked:6,live:0}});
+    assert.deepEqual([external,errors,resourceFailures],[[],[],[]]);
+    console.log(JSON.stringify({backend,...result,resident},null,2));
   }finally{
     await browser?.close();
     await new Promise(resolve=>server.close(resolve));

@@ -38,3 +38,34 @@ test('rejecting a procedural-only candidate disposes all owned allocations inclu
     equal(counts.size,0);
   }finally{protos.forEach((proto,i)=>{proto.dispose=originals[i];});}
 });
+
+test('resident scene limit admits only one concurrent candidate and releases its footprint once',async()=>{
+  const {createAssembledSceneResidency}=await import('../src/scene-v2.js');
+  const source={version:'2',nodes:[{id:'p',primitive:{kind:'plane'}}]};
+  const residency=createAssembledSceneResidency({geometryBufferBytes:140});
+  const contenders=await Promise.allSettled([1,2].map(()=>buildSceneV2WithAssets(source,{residency})));
+  const successes=contenders.filter(r=>r.status==='fulfilled');
+  try{
+    equal(successes.length,1);
+    equal(contenders.find(r=>r.status==='rejected').reason.message,'Resident assembly exceeds geometryBufferBytes: 280 > 140');
+    deepEqual(residency.stats(),{views:1,...successes[0].value.footprint});
+  }finally{for(const r of successes){r.value.dispose();r.value.dispose();}}
+  deepEqual(residency.stats(),{views:0,geometryBufferBytes:0,materials:0,textures:0,sourceTexels:0});
+  await rejects(buildSceneV2WithAssets(source,{residency:{stats(){}}}),/Invalid assembled scene residency handle/);
+});
+
+test('resident accounting deduplicates identity and releases only after last owner',async()=>{
+  const {createAssembledSceneResidency,residencyAdmission}=await import('../src/assembled-residency.js');
+  const residency=createAssembledSceneResidency({geometryBufferBytes:16,sourceTexels:4});
+  const admit=residencyAdmission(residency),image={width:2,height:2},memory=new ArrayBuffer(16);
+  const shared={geometryBufferBytes:new Map([[memory,16]]),materials:new Map(),textures:new Map(),sourceTexels:new Map([[image,4]])};
+  const a=admit(shared),b=admit(shared);
+  const expected={views:2,geometryBufferBytes:16,materials:0,textures:0,sourceTexels:4};
+  deepEqual(residency.stats(),expected);
+  throws(()=>admit({...shared,sourceTexels:new Map([[{...image},4]])}),/8 > 4/);
+  deepEqual(residency.stats(),expected);
+  a();a();
+  deepEqual(residency.stats(),{...expected,views:1});
+  b();
+  deepEqual(residency.stats(),{...expected,views:0,geometryBufferBytes:0,sourceTexels:0});
+});

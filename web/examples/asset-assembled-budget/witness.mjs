@@ -20,11 +20,12 @@ function checker(view,canvas){
   }
   return {red,amber};
 }
-async function run(audit){
+async function run(audit,phase){
   const assetCatalog=await createAssetCatalog([
     {id:'checker',bytes:makeBanner(),sha256:'51dfd813e97fa19f84590c4bff3bf7667cfc5bab844df44f840189860180d1c5',
       license:'CC0-1.0',provenance:'Original synthetic checker'},
   ]);
+  if(phase==='resident')return runResidency(audit,assetCatalog);
   const overlay=document.createElement('div');
   document.body.append(overlay);
   const old=await scenes.mountSceneV2WithAssets(canvasA,source('checker'),{overlay,assetCatalog});
@@ -55,5 +56,58 @@ async function run(audit){
     const result={before,after,oldFootprint,exact,equal,frozen,rejection,afterReject,labels,pixels,disposed:audit.read()};
     status.textContent=JSON.stringify(result,null,2);return result;
   }finally{unexpected?.dispose();probe?.dispose();admitted?.dispose();old.dispose();overlay.remove();}
+}
+async function runResidency(audit,assetCatalog){
+  if(typeof scenes.createAssembledSceneResidency!=='function')return {available:false};
+  const doc=source('checker');
+  doc.nodes[0].label='Banner';
+  doc.nodes.push({id:'indicator',position:[-1,-1,0],label:'Indicator',primitive:{kind:'sphere',radius:.1}});
+  const options={assetCatalog,limits:{sourceTexels:4}};
+  const controlA=await scenes.buildSceneV2WithAssets(doc,options);
+  const controlB=await scenes.buildSceneV2WithAssets(doc,options);
+  const individual=[controlA.footprint,controlB.footprint];
+  controlA.dispose();controlB.dispose();
+
+  const residency=scenes.createAssembledSceneResidency({sourceTexels:4});
+  const old=await scenes.mountSceneV2WithAssets(canvasA,doc,{...options,residency});
+  let replacement;
+  const overlay=document.createElement('div');
+  try{
+    const before=checker(old,canvasA),retained=residency.stats();
+    const reject=await scenes.mountSceneV2WithAssets(canvasA,doc,{...options,residency,overlay}).then(
+      accepted=>{accepted.dispose();return 'accepted';},error=>error.message);
+    const after=checker(old,canvasA),blocked=residency.stats(),deniedBitmaps=audit.read().sizes;
+    const afterRejectLabels=overlay.childElementCount;
+    old.dispose();
+    const empty=residency.stats();
+
+    // Throw on a second real DOM append after the renderer, restore listener and
+    // first label exist. Track precisely the restore listeners on this canvas.
+    const add=canvasB.addEventListener,remove=canvasB.removeEventListener;
+    const restores=new Set();
+    canvasB.addEventListener=function(type,listener,...args){
+      if(type==='webglcontextrestored')restores.add(listener);
+      return add.call(this,type,listener,...args);
+    };
+    canvasB.removeEventListener=function(type,listener,...args){
+      if(type==='webglcontextrestored')restores.delete(listener);
+      return remove.call(this,type,listener,...args);
+    };
+    const fault=new Error('Synthetic host overlay failure');
+    const failing=document.createElement('div'),append=failing.append;
+    failing.append=function(...args){
+      append.apply(this,args);
+      if(this.childElementCount===2)throw fault;
+    };
+    const sameError=await scenes.mountSceneV2WithAssets(canvasB,doc,{...options,residency,overlay:failing}).then(
+      accepted=>{accepted.dispose();return false;},error=>error===fault);
+    const rollback={sameError,labels:failing.childElementCount,restoreListeners:restores.size,
+      stats:residency.stats(),bitmaps:audit.read().sizes};
+    replacement=await scenes.mountSceneV2WithAssets(canvasB,doc,{...options,residency,overlay});
+    const recovered={stats:residency.stats(),pixels:checker(replacement,canvasB),labels:overlay.childElementCount};
+    replacement.dispose();replacement.dispose();
+    return {available:true,individual,before,after,retained,blocked,reject,afterRejectLabels,
+      deniedBitmaps,empty,rollback,recovered,final:residency.stats(),disposed:audit.read()};
+  }finally{old.dispose();replacement?.dispose();}
 }
 window.assetAssembledWitness={prepareModules:()=>import('../../src/asset-three.js'),run};
