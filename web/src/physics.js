@@ -2,6 +2,46 @@ import {ridersClearOfStep,clearsRiders} from './support-transport.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {bindCheckpoint, capturePhysics, CHECKPOINT_FORMAT} from './physics-checkpoint.js';
 
+const MAX_COMPOUND_PARTS=16;
+const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
+const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
+const hasFields=(v,allowed)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
+
+function checkPrimitive(shape,strict=false){
+  if(shape?.kind==='sphere'&&(!strict||hasFields(shape,['kind','radius']))&&tupleIn([shape.radius],1,.001,100))return shape.radius;
+  if(shape?.kind==='box'&&(!strict||hasFields(shape,['kind','halfExtents']))&&tupleIn(shape.halfExtents,3,.001,100))return Math.max(...shape.halfExtents);
+  if(shape?.kind==='capsule'&&(!strict||hasFields(shape,['kind','radius','halfHeight']))&&tupleIn([shape.radius,shape.halfHeight],2,.001,100))return shape.radius;
+  throw new TypeError('Invalid body shape: expected box, sphere or capsule');
+}
+
+// Validate pure authored data before creating any Rapier objects. All parts
+// are attached to a single body and in fixed input order (including on replay).
+export function validateRigidShape(shape){
+  if(shape?.kind!=='compound')return {parts:[{shape}],radius:checkPrimitive(shape)};
+  if(!hasFields(shape,['kind','parts'])||!Array.isArray(shape.parts)||!shape.parts.length||shape.parts.length>MAX_COMPOUND_PARTS)
+    throw new TypeError('Invalid compound shape: expected 1–16 parts');
+  let radius=0;
+  const parts=Array.from(shape.parts,part=>{
+    if(!hasFields(part,['shape','position','rotation'])||
+       (part.position!==undefined&&!tupleIn(part.position,3,-100,100))||
+       (part.rotation!==undefined&&!isRotation(part.rotation)))throw new TypeError('Invalid compound part transform');
+    const extent=checkPrimitive(part.shape,true);
+    let enclosingRadius=extent;
+    if(part.shape.kind==='box')enclosingRadius=Math.hypot(...part.shape.halfExtents);
+    if(part.shape.kind==='capsule')enclosingRadius+=part.shape.halfHeight;
+    radius=Math.max(radius,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius);
+    return part;
+  });
+  return {parts,radius};
+}
+
+function primitiveCollider(R,shape){
+  if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
+  if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
+  return R.ColliderDesc.capsule(shape.halfHeight,shape.radius);
+}
+
+
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
 
@@ -179,28 +219,25 @@ export class PhysicsWorld{
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0}=spec;
-    const valid=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
-    if(!valid(position,3,-1000,1000)||!valid(velocity,3,-100,100)||!valid(rotation,4,-1,1)||
-       Math.abs(Math.hypot(...rotation)-1)>1e-4||typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
-       !valid([density],1,.01,100)||!valid([friction],1,0,1)||!valid([restitution],1,0,1)){
+    if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
+       typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
+       !tupleIn([density],1,.01,100)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
-    const R=this.R;
-    let collider,radius;
-    if(shape?.kind==='sphere'&&valid([shape.radius],1,.001,100)){
-      radius=shape.radius;collider=R.ColliderDesc.ball(radius);
-    }else if(shape?.kind==='box'&&valid(shape.halfExtents,3,.001,100)){
-      radius=Math.max(...shape.halfExtents);collider=R.ColliderDesc.cuboid(...shape.halfExtents);
-    }else if(shape?.kind==='capsule'&&valid([shape.radius,shape.halfHeight],2,.001,100)){
-      radius=shape.radius;collider=R.ColliderDesc.capsule(shape.halfHeight,radius);
-    }else throw new TypeError('Invalid body shape');
+    const R=this.R, {parts,radius}=validateRigidShape(shape);
+    const colliders=parts.map(part=>{
+      const collider=primitiveCollider(R,part.shape).setDensity(density).setFriction(friction).setRestitution(restitution);
+      if(part.position)collider.setTranslation(...part.position);
+      if(part.rotation){const [x,y,z,w]=part.rotation;collider.setRotation({x,y,z,w});}
+      return collider;
+    });
     const [x,y,z,w]=rotation;
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation({x,y,z,w});
     if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
     const body=this.world.createRigidBody(desc);
     try{
-      this.world.createCollider(collider.setDensity(density).setFriction(friction).setRestitution(restitution),body);
+      for(const collider of colliders)this.world.createCollider(collider,body);
     }catch(error){this.world.removeRigidBody(body);throw error;}
     this.props.set(id,{body,radius,kind:shape.kind});
     return body;

@@ -1,4 +1,4 @@
-import {PhysicsWorld} from './physics-api.js';
+import {PhysicsWorld,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
@@ -27,6 +27,7 @@ function normalize(source){
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
   const entityIds=new Set(), bodySpecs=new Map();
+  let colliderCount=actors.length;
   for(const a of actors){
     object(a,['id','radius','speed','sight','spawnJitter'],'actor');
     if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
@@ -38,7 +39,10 @@ function normalize(source){
     object(b,['id','mode','shape','velocity','density','friction','restitution'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !['fixed','dynamic','kinematic'].includes(b.mode))throw new TypeError('Invalid body '+b.id);
-    object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
+    // Retain the original union of allowed keys for standalone JSON primitives.
+    if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
+    colliderCount+=validateRigidShape(b.shape).parts.length;
+    if(colliderCount>1024)throw new RangeError('World collision proxy budget exceeded');
     entityIds.add(b.id);bodySpecs.set(b.id,b);
   }
   const paths=list(sim.paths??[],64,'paths'), pathIds=new Set();
@@ -150,25 +154,44 @@ export async function createWorld(source,{snapshot,journalLimit=1024}={}){
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
       const own=pose(id), origin=own.position, ownBody=getBody(id), visible=[];
-      // No raw world, memory, or other actor's intentions are exposed.
+      // Rapier's broadphase is not populated until its first step. At tick 0
+      // propagate the authoritative transforms once and use the actual shapes.
+      let initialColliders;
+      if(tickNow()===0){
+        world.world.propagateModifiedBodyPositionsToColliders();
+        initialColliders=[];
+        world.world.forEachCollider(collider=>{
+          if(!collider.isSensor()&&collider.parent()?.handle!==ownBody.handle)initialColliders.push(collider);
+        });
+      }
+      const inSight=(point,targetHandle)=>{
+        const delta=point.map((v,i)=>v-origin[i]), distance=Math.hypot(...delta);
+        if(distance<1e-6||distance>(a.sight??8))return false;
+        const ray=new world.R.Ray(pt(origin),pt(delta.map(v=>v/distance)));
+        let hit;
+        if(initialColliders){
+          let nearest=Infinity;
+          for(const collider of initialColliders){
+            const toi=collider.castRay(ray,distance,true);
+            if(toi>=0&&toi<nearest){hit=collider;nearest=toi;}
+          }
+        }else hit=world.world.castRay(ray,distance,true,world.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,ownBody)?.collider;
+        return !hit||hit.parent()?.handle===targetHandle;
+      };
+      // The public payload is still the target pose. Only the proxy centres are
+      // sampled for compounds, not the (possibly empty) rigid body origin.
+      // One ray per part at most, bounded by the aggregate collider budget.
       for(const targetId of all){
         if(targetId===id)continue;
         const target=pose(targetId);if(!target)continue;
-        const delta=target.position.map((v,i)=>v-origin[i]), distance=Math.hypot(...delta);
-        if(distance<1e-6||distance>(a.sight??8))continue;
-        const ray=new world.R.Ray(pt(origin),pt(delta.map(v=>v/distance)));
-        // Rapier's broadphase is not populated until its first step. At tick 0
-        // use the actual shapes, not a missing hit that would expose hidden entities.
-        let hit;
-        if(tickNow()===0){
-          world.world.propagateModifiedBodyPositionsToColliders();
-          world.world.forEachCollider(collider=>{
-            if(collider.isSensor()||collider.parent()?.handle===ownBody.handle)return;
-            const toi=collider.castRay(ray,distance,true);
-            if(toi>=0&&toi<(hit?.timeOfImpact??Infinity))hit={collider,timeOfImpact:toi};
-          });
-        }else hit=world.world.castRay(ray,distance,true,world.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,ownBody);
-        if(!hit||hit.collider.parent()?.handle===getBody(targetId)?.handle)visible.push(target);
+        const body=getBody(targetId);
+        if(world.props.get(targetId)?.kind==='compound'){
+          for(let index=0;index<body.numColliders();index++){
+            if(inSight(xyz(body.collider(index).translation()),body.handle)){
+              visible.push(target);break;
+            }
+          }
+        }else if(inSight(target.position,body.handle))visible.push(target);
       }
       return {tick:tickNow(),self:own,visible};
     };
