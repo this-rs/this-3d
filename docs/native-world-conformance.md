@@ -58,16 +58,38 @@ an axial push above the floor with no gravity,
 friction or restitution; it does not qualify support on a moving platform,
 arbitrary contact geometry, or frictional transfer.
 
+A fifth fixture, `web/examples/native-conformance/rotated-box.json`, supplies
+initial root orientations. A +90° world-Z quaternion turns a box's long
+horizontal axis vertical: a sphere with unchanged horizontal motion now hits
+at the independently predicted nominal centre x = −0.22 m, where the separate
+unrotated-wall lane remains ballistic and preserves the sphere’s +90° world-Y
+orientation. A free kinematic box begins with mixed in-range Euler angles and
+keeps that orientation throughout a translating path.
+Its local +X vector is checked against an independent XYZ rotation-matrix
+calculation; the full pose traces are compared at all 40 ticks with the same
+tolerances as above, including both accepted near-unit scales (0.99991 and
+1.00009). Fresh world creation normalizes authored root quaternions before
+constructing the Web and native bodies, so their magnitude does not stretch
+colliders or change contact geometry. The original source is still bound into
+a Web checkpoint; this does not migrate old physics snapshots or accept a
+different source document, even when it represents the same rotation. Direct
+`PhysicsWorld` and compound-part quaternion handling is outside this slice.
+This does not qualify complex rotated contacts or any authored rotational path.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
-unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based
-kinematic), downward Y gravity, the built-in finite box floor, and authored
-kinematic paths and spherical impulse joints. Joint endpoints must be two
+primitive box/sphere rigid bodies (fixed, dynamic, position-based
+kinematic) with optional root orientation, downward Y gravity, the built-in
+finite box floor, and authored kinematic paths and spherical impulse joints. Joint endpoints must be two
 distinct existing body IDs. Each local-space anchor component is bounded
 to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
-the public web path. Static/kinematic box half-extents above 3 m are explicitly
-unsupported. All additional properties and capabilities are rejected, including
-actors/commands, other joint kinds and motors, terrain, compound/capsule shapes, scene hierarchies,
-authored rotations, assets, and rendering. There are no native snapshots, journals,
+the public web path. An initial orientation accepts either intrinsic XYZ Euler
+degrees (each in [-360, 360]) or [x,y,z,w] quaternion (components in [-1, 1],
+unit norm within 0.0001, normalized for the backend); both together or null
+are rejected. Path keys still only translate. Static/kinematic box half-extents
+above 3 m are explicitly unsupported. Other rejected capabilities include
+actors/commands, other joint kinds and motors, terrain, compound/capsule shapes,
+scene hierarchies, authored rotational paths, assets and rendering. There are
+no native snapshots, journals,
 queries, arbitrary event input, real-time driver or complete reusable world
 lifecycle yet. Byte, entity and tick caps bound the trace. This is not a
 registry release, a cross-backend determinism claim, a browser/GPU test, or
