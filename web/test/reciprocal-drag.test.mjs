@@ -50,7 +50,9 @@ test('one second of reciprocal exchange in an actual World follows a closed two-
 });
 
 test('zero drag and equal speeds both produce no accepted wrench or fluid reaction',async t=>{
-  for(const options of [{...spec,dragCoefficient:0},{...spec,initialFluidVelocity:1}]){
+  for(const options of [{...spec,dragCoefficient:0},{...spec,initialFluidVelocity:1},
+    {...spec,fluidMass:1.23456789,initialBodyVelocity:.1,initialFluidVelocity:.1},
+    {...spec,fluidMass:7.3,initialBodyVelocity:-.1,initialFluidVelocity:-.1}]){
     const c=await createReciprocalDrag1D(options);t.after(()=>c.dispose());
     const before=c.state();
     for(let i=0;i<60;i++){
@@ -61,7 +63,7 @@ test('zero drag and equal speeds both produce no accepted wrench or fluid reacti
     const after=c.state();
     equal(after.bodyVelocity,before.bodyVelocity);
     equal(after.fluidMomentum,before.fluidMomentum);
-    near(after.bodyPosition,1,1e-5);
+    near(after.bodyPosition,before.bodyVelocity,1e-5);
   }
 });
 
@@ -95,4 +97,13 @@ test('configuration is bounded and coupled state cannot be accessed once dispose
   const c=await createReciprocalDrag1D(spec);
   c.dispose();c.dispose();
   for(const action of [()=>c.state(),()=>c.checkpoint(),()=>c.step(0)])throws(action,/disposed/);
+});
+
+test('a distinct sub-f32 authored speed is not silently discarded',async t=>{
+  const c=await createReciprocalDrag1D({...spec,initialBodyVelocity:.1,initialFluidVelocity:.100000002});
+  t.after(()=>c.dispose());
+  const receipt=c.step(0);
+  ok(receipt.bodyImpulse>0);
+  equal(receipt.fluidImpulse,-receipt.bodyImpulse);
+  equal(receipt.world.wrenches.length,1);
 });

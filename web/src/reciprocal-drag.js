@@ -39,6 +39,12 @@ export async function createReciprocalDrag1D(options){
       velocity:[initialBodyVelocity,0,0]},
   ]}};
   const world=await createWorld(source,{snapshot:snapshot?.world,journalLimit:0});
+  // Equal authored speeds share the actual f32 World initial velocity.
+  // Distinct authored speeds are not snapped, and there is no per-tick deadband.
+  if(snapshot===undefined&&initialFluidVelocity===initialBodyVelocity){
+    const speed=world.rigidBodyKinematics(BODY).linearVelocity[0];
+    fluidMomentum=speed===0?0:fluidMass*speed;
+  }
   let disposed=false;
   const live=()=>{if(disposed)throw new Error('Reciprocal drag disposed')};
   function state(){
@@ -54,12 +60,15 @@ export async function createReciprocalDrag1D(options){
   function step(atTick){
     live();
     requireValue(atTick===world.tick,'tick (stale or invalid)');
-    const {bodyVelocity,bodyMass:actualMass,fluidVelocity}=state();
+    const {bodyVelocity,bodyMass:actualMass}=state();
     const weightedInverse=1/actualMass+1/fluidMass;
     // Exact decay of relative speed for the closed two-mass exchange.
     // Avoid loss of tiny positive drag by using expm1 near zero.
     const delta= -Math.expm1(-dragCoefficient*weightedInverse*MOTION_STEP);
-    const exchange=(fluidVelocity-bodyVelocity)*delta/weightedInverse;
+    // Compare momenta first, so an exactly shared speed survives f64
+    // multiplication/division round-off even when fluidMass is not binary exact.
+    const relative=(fluidMomentum-fluidMass*bodyVelocity)/fluidMass;
+    const exchange=relative*delta/weightedInverse;
     const impulse=exchange===0?0:exchange;
     const fluidImpulse=impulse===0?0:-impulse;
     const nextFluidMomentum=fluidMomentum+fluidImpulse;

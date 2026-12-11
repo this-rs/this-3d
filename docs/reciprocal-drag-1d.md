@@ -17,7 +17,10 @@ node web/examples/reciprocal-drag.mjs
 
 The two masses are in kg (0.01–25,000), signed initial speeds in
 m/s (±100, default zero), and the linear drag coefficient `k` in
-kg/s (0–1000). The solver uses the body's actual World physics mass.
+kg/s (0–1000). The solver uses the body's actual World physics mass. If both authored
+speeds are exactly equal, the parcel starts at the same backend-rounded
+speed as the World body. Distinct authored speeds are not canonicalized
+together; there is no per-tick deadband.
 On its 60 Hz tick, the isolated coupled equations are
 `m_b du/dt = −k(u−v)` and `m_f dv/dt = +k(u−v)`.
 Their relative speed decays exponentially with rate
