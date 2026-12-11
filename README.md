@@ -80,3 +80,24 @@ The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.j
 from Metagochi V199. Motion regression tests compare backends and can also compare
 against the original V199 asset with `THIS_3D_REFERENCE_WASM=/path/to/asset npm test`.
 The original game, assets, credentials, data, and deployment files are not included.
+
+### Periodic 2D fluid and aerodynamic force
+
+The dependency-free `@this-rs/3d/fluid` entry point exposes `FluidGrid` and
+`aerodynamicForce`. `FluidGrid(width, height, spacing)` stores face-centered
+velocities (`u`, `v`, m/s) and cell-centered passive dye (`dye`); all edges are
+periodic. `step(dt)` semi-Lagrangian-advects velocity, projects it with a
+conjugate-gradient pressure solve, then transports dye with conservative
+upwind fluxes. The returned `divergenceRms` is the measured residual: check it,
+since a finite iteration budget does not guarantee incompressibility. A dye
+CFL `dt * (max(abs(u)) + max(abs(v))) / spacing <= 1` is enforced; an invalid
+step throws and leaves the grid unchanged. Large semi-Lagrangian timesteps and
+coarse grids are numerically diffusive; the pressure solve may need more than
+its default 500 iterations for larger grids.
+
+`aerodynamicForce` uses the caller's air/body velocities, density, reference
+area and lift/drag coefficients: `q = 0.5 * density * speed²`, drag `q S Cd`
+along relative flow and signed lift `q S Cl` rotated 90° counterclockwise.
+There is no automatic coefficient, body shape, angle-of-attack or grid/body
+coupling. This is an inviscid 2D approximation, not a 3D Navier–Stokes solver:
+no solid walls, viscosity, turbulence, free surface or compressibility.

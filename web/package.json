@@ -9,6 +9,10 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.js"
     },
+    "./fluid": {
+      "types": "./src/fluid.d.ts",
+      "import": "./src/fluid.js"
+    },
     "./motion": {
       "types": "./src/motion.d.ts",
       "import": "./src/motion.js"
