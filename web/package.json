@@ -53,7 +53,7 @@
     "examples"
   ],
   "peerDependencies": {
-    "three": "0.187.0"
+    "three": ">=0.183.2 <0.188.0"
   },
   "peerDependenciesMeta": {
     "three": {

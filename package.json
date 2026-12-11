@@ -1,0 +1,63 @@
+{
+  "name": "@this-rs/3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headless 3D simulation and render interpolation for this-rs",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0"
+  },
+  "peerDependencies": {
+    "three": ">=0.183.2 <0.188.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/this-rs/this-3d.git"
+  },
+  "files": [
+    "web/src",
+    "web/examples"
+  ],
+  "exports": {
+    ".": {
+      "types": "./web/src/index.d.ts",
+      "import": "./web/src/index.js"
+    },
+    "./motion": {
+      "types": "./web/src/motion.d.ts",
+      "import": "./web/src/motion.js"
+    },
+    "./physics": {
+      "types": "./web/src/physics-api.d.ts",
+      "import": "./web/src/physics-api.js"
+    },
+    "./scene": {
+      "types": "./web/src/scene.d.ts",
+      "import": "./web/src/scene.js"
+    },
+    "./three": {
+      "types": "./web/src/three.d.ts",
+      "import": "./web/src/three.js"
+    },
+    "./scene-v2": {
+      "types": "./web/src/scene-v2.d.ts",
+      "import": "./web/src/scene-v2.js"
+    },
+    "./simulation": {
+      "types": "./web/src/simulation.d.ts",
+      "import": "./web/src/simulation.js"
+    },
+    "./world": {
+      "types": "./web/src/world.d.ts",
+      "import": "./web/src/world.js"
+    }
+  }
+}

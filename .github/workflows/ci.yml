@@ -17,5 +17,10 @@ jobs:
       - run: cargo test --locked
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: node scripts/sync-package.mjs --check
       - run: npm ci --ignore-scripts && npm test && npm run example
+        working-directory: web
+      - run: |
+          npm install --no-package-lock --no-save --ignore-scripts three@0.183.2
+          node --test test/authoring.test.mjs test/scene-v2.test.mjs test/three.test.mjs
         working-directory: web
