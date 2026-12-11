@@ -1,0 +1,33 @@
+{
+  "format":"this-3d.native-conformance/1",
+  "ticks":60,
+  "world":{
+    "format":"this.world/1",
+    "scene":{
+      "version":"2",
+      "nodes":[
+        {"id":"match-wall","position":[0,2,0],"primitive":{"kind":"box","width":0.2,"height":1,"depth":1}},
+        {"id":"match-ball","position":[-2,2,0],"primitive":{"kind":"sphere","radius":0.2}},
+        {"id":"one-way-wall","position":[0,2,4],"primitive":{"kind":"box","width":0.2,"height":1,"depth":1}},
+        {"id":"one-way-ball","position":[-2,2,4],"primitive":{"kind":"sphere","radius":0.2}},
+        {"id":"default-wall","position":[0,2,8],"primitive":{"kind":"box","width":0.2,"height":1,"depth":1}},
+        {"id":"default-ball","position":[-2,2,8],"primitive":{"kind":"sphere","radius":0.2}},
+        {"id":"explicit-wall","position":[0,2,12],"primitive":{"kind":"box","width":0.2,"height":1,"depth":1}},
+        {"id":"explicit-ball","position":[-2,2,12],"primitive":{"kind":"sphere","radius":0.2}}
+      ]
+    },
+    "simulation":{
+      "gravity":[0,0,0],
+      "bodies":[
+        {"id":"match-wall","mode":"fixed","shape":{"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]}},{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]},"position":[0,0,1.25]}]},"friction":0,"collisionGroups":[32768,2]},
+        {"id":"match-ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"friction":0,"velocity":[4,0,0],"collisionGroups":[2,32768]},
+        {"id":"one-way-wall","mode":"fixed","shape":{"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]}},{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]},"position":[0,0,1.25]}]},"friction":0,"collisionGroups":[32768,2]},
+        {"id":"one-way-ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"friction":0,"velocity":[4,0,0],"collisionGroups":[2,2]},
+        {"id":"default-wall","mode":"fixed","shape":{"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]}},{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]},"position":[0,0,1.25]}]},"friction":0},
+        {"id":"default-ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"friction":0,"velocity":[4,0,0]},
+        {"id":"explicit-wall","mode":"fixed","shape":{"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]}},{"shape":{"kind":"box","halfExtents":[0.1,0.5,0.5]},"position":[0,0,1.25]}]},"friction":0,"collisionGroups":[65535,65535]},
+        {"id":"explicit-ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"friction":0,"velocity":[4,0,0],"collisionGroups":[65535,65535]}
+      ]
+    }
+  }
+}

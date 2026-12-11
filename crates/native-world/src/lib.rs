@@ -91,6 +91,17 @@ struct Body {
     friction: f64,
     #[serde(default)]
     restitution: f64,
+    #[serde(
+        default,
+        rename = "collisionGroups",
+        deserialize_with = "collision_groups"
+    )]
+    collision_groups: Option<[u16; 2]>,
+}
+fn collision_groups<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<[u16; 2]>, D::Error> {
+    <[u16; 2]>::deserialize(deserializer).map(Some)
 }
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -509,10 +520,18 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         };
         body = body.pose(nodes[b.id.as_str()].pose);
         let material = |collider: ColliderBuilder| {
-            collider
+            let collider = collider
                 .density(b.density as f32)
                 .friction(b.friction as f32)
-                .restitution(b.restitution as f32)
+                .restitution(b.restitution as f32);
+            match b.collision_groups {
+                Some([membership, filter]) => collider.collision_groups(InteractionGroups::new(
+                    Group::from_bits_retain(membership.into()),
+                    Group::from_bits_retain(filter.into()),
+                    InteractionTestMode::And,
+                )),
+                None => collider,
+            }
         };
         let handle = match &b.shape {
             Shape::Compound { parts } => {

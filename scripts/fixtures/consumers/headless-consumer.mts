@@ -9,7 +9,7 @@ const scene: SceneV2 = {version: '2', nodes: [
   {id: 'ball', position: [0,2,0], primitive: {kind: 'sphere', radius: .25}},
 ]};
 const document: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
-  {id: 'ball', mode: 'dynamic', density: 600, shape: {kind: 'sphere', radius: .25}},
+  {id: 'ball', mode: 'dynamic', density: 600, collisionGroups: [0x8000, 0xffff], shape: {kind: 'sphere', radius: .25}},
 ]}};
 assert.equal(validateSceneV2(scene).version, '2');
 
@@ -18,6 +18,11 @@ if (false) {
   // @ts-expect-error Either a force or a torque must be supplied.
   const empty: BodyWrench = {body: 'ball', atTick: 0};
   void empty;
+  const malformed: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
+    // @ts-expect-error Both mask positions are required.
+    {id: 'ball', mode: 'dynamic', collisionGroups: [1], shape: {kind: 'sphere', radius: .25}},
+  ]}};
+  void malformed;
 }
 
 const world = await createWorld(document);

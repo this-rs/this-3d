@@ -3,6 +3,15 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 
+// Rapier JS uses packed 16-bit membership (high) and filter (low) masks.
+export function validateCollisionGroups(groups) {
+  if(groups===undefined)return undefined;
+  const error=()=>new TypeError('Invalid collisionGroups: expected [membership, filter] unsigned 16-bit masks');
+  if(!Array.isArray(groups)||groups.length!==2)throw error();
+  const membership=groups[0], filter=groups[1];
+  if(![membership,filter].every(mask=>Number.isInteger(mask)&&mask>=0&&mask<=0xffff))throw error();
+  return membership*0x10000+filter;
+}
 const MAX_COMPOUND_PARTS=16;
 const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
 const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
@@ -315,17 +324,19 @@ export class PhysicsWorld{
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
-      density=1, friction=.6, restitution=0}=spec;
+      density=1, friction=.6, restitution=0, collisionGroups}=spec;
     if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
+    const groups=validateCollisionGroups(collisionGroups);
     const R=this.R, {parts,radius}=validateRigidShape(shape);
     const colliders=parts.map(part=>{
       const collider=(part.shape.kind==='box'&&(fixed||kinematic)
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))
         .setDensity(density).setFriction(friction).setRestitution(restitution);
+      if(groups!==undefined)collider.setCollisionGroups(groups);
       if(part.position)collider.setTranslation(...part.position);
       if(part.rotation)collider.setRotation(unitRotation(part.rotation));
       return collider;

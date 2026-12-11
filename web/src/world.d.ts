@@ -1,4 +1,4 @@
-import type {Checkpoint, RigidShape, Vec3Array, QuaternionArray} from './index.js';
+import type {Checkpoint, CollisionGroups, RigidShape, Vec3Array, QuaternionArray} from './index.js';
 import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
 export type WorldJoint = {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array} & (
@@ -13,7 +13,8 @@ export type WorldDocument = {
     terrain?: {vertices: number[]; triangles: number[]};
     actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
     bodies?: {id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
-      velocity?: Vec3Array; density?: number; friction?: number; restitution?: number}[];
+      velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
+      collisionGroups?: CollisionGroups}[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: WorldJoint[];
   };
