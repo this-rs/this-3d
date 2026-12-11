@@ -130,3 +130,24 @@ spherical joints. The animated adapter currently uses a flat test floor and
 root meshes; child-driven bodies and arbitrary mesh colliders are not implied.
 The maintained snapshot contract is same-version, trusted local replay.
 The browser demo provides Play, Pause and Replay, loading physics on demand.
+
+## Headless world and experiment
+
+`@this-rs/3d/world` executes a single versioned JSON document that includes
+the render scene, actors, rigid bodies, joints, terrain and kinematic paths.
+A host can use the scene for display, or run the same world without Three.js:
+
+```js
+import {createWorld} from '@this-rs/3d/world';
+const world = await createWorld(document);
+const actor = world.actor('alpha');
+const observation = actor.observe();
+const receipt = world.step([actor.intent([1, 0], observation.tick)]);
+const checkpoint = world.checkpoint();
+world.dispose();
+```
+
+See [the world architecture](docs/world-architecture.md) and run
+`node examples/world-lab.mjs 100` from `web/` for the seeded,
+headless validation scene. Regions, navigation, game-specific rules and
+live agent/memory adapters are separate work.

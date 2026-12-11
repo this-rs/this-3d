@@ -32,6 +32,10 @@
     "./simulation": {
       "types": "./src/simulation.d.ts",
       "import": "./src/simulation.js"
+    },
+    "./world": {
+      "types": "./src/world.d.ts",
+      "import": "./src/world.js"
     }
   },
   "engines": {

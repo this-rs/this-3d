@@ -1,0 +1,121 @@
+const UNIT = ['metallic','roughness','opacity','alphaCutoff'];
+
+const keys = s => new Set(s.split(' '));
+const require = (ok, path, detail) => {if (!ok) throw new TypeError(path + ': ' + detail)};
+const record = (v, allowed, p) => {
+  require(v !== null && typeof v === 'object' && !Array.isArray(v), p, 'expected object');
+  require(Object.keys(v).every(k => allowed.has(k)), p, 'unsupported field');
+};
+const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
+const vec = (v, size, min, max) => Array.isArray(v) && v.length === size &&
+  Array.from(v).every(n => num(n, min,max));
+const list = (v, n, p) => {
+  require(Array.isArray(v) && v.length <= n, p, 'expected at most ' + n + ' entries');
+  return Array.from(v);
+};
+const id = (v, p) => require(typeof v === 'string' && v.length <= 64 && /^[a-z0-9]+([-.][a-z0-9]+)*$/.test(v), p, 'invalid id');
+const field = (v, check, path) => {if (v !== undefined) require(check(v), path, 'invalid value')};
+const addId = (map, row, p) => {id(row.id,p);require(!map.has(row.id),p,'duplicate id');map.set(row.id,row)};
+const isBool = v => typeof v === 'boolean';
+const isColor = v => (typeof v === 'string' && /^#?(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(v)) || vec(v,3,0,1);
+// A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
+// explicitly; callers can add a separate asset policy instead of loading URLs.
+export function validateSceneV2(scene) {
+  record(scene,keys('version title caption camera lights materials textures nodes'),'scene');
+  require(scene.version === '2','version','expected 2');
+  field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
+  field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
+  const textures = new Map(), materials = new Map(), nodes = new Map();
+  for (const t of list(scene.textures ?? [],16,'textures')) {
+    record(t,keys('id kind procedural'),'texture');
+    require(t.kind === 'procedural','texture.kind','only local procedural textures are supported');
+    record(t.procedural,keys('type color colorA colorB scale'),'texture.procedural');
+    const q=t.procedural;
+    require(['solid','checker','gradient'].includes(q.type),'texture.type','unsupported procedural type');
+    for (const k of ['color','colorA','colorB']) field(q[k],isColor,'texture.'+k);
+    field(q.scale,v=>Number.isInteger(v)&&num(v,1,64),'texture.scale');
+    addId(textures,t,'texture.id');
+  }
+  for (const m of list(scene.materials ?? [],64,'materials')) {
+    record(m,keys('id baseColor metallic roughness opacity alphaCutoff emissive emissiveIntensity ior doubleSided baseColorTexture'),'material');
+    for(const k of UNIT) field(m[k],v=>num(v,0,1),'material.'+k);
+    for(const k of ['baseColor','emissive']) field(m[k],isColor,'material.'+k);
+    field(m.emissiveIntensity,v=>num(v,0,64),'material.emissiveIntensity');
+    field(m.ior,v=>num(v,1,2.333),'material.ior');
+    field(m.doubleSided,isBool,'material.doubleSided');
+    field(m.baseColorTexture,v=>textures.has(v),'material.baseColorTexture');
+    addId(materials,m,'material.id');
+  }
+  let total=0;
+  const sourceNodes=list(scene.nodes,256,'nodes');
+  require(sourceNodes.length>0,'nodes','expected at least one node');
+  for(const n of sourceNodes){
+    record(n,keys('id parent position rotation quaternion scale mesh material visible castsShadow receivesShadow'),'node');
+    for(const k of ['visible','castsShadow','receivesShadow']) field(n[k],isBool,'node.'+k);
+    field(n.parent,v=>typeof v==='string','node.parent');
+    field(n.position,v=>vec(v,3,-1000,1000),'node.position');
+    field(n.rotation,v=>vec(v,3,-360,360),'node.rotation');
+    field(n.quaternion,v=>vec(v,4,-1,1)&&Math.abs(Math.hypot(...v)-1)<=1e-4,'node.quaternion');
+    require(n.rotation===undefined||n.quaternion===undefined,'node','rotation and quaternion are exclusive');
+    field(n.scale,v=>num(v,0.0001,100)||vec(v,3,0.0001,100),'node.scale');
+    field(n.material,v=>materials.has(v),'node.material');
+    const m=n.mesh;
+    record(m,keys('positions normals uvs indices winding material'),'node.mesh');
+    const positions=list(m.positions,196608,'mesh.positions'), count=positions.length/3;
+    require(count>=3&&Number.isInteger(count)&&positions.every(v=>num(v,-1000,1000)),'mesh.positions','expected finite xyz tuples');
+    const ix=list(m.indices,393216,'mesh.indices');
+    require(ix.length>=3&&ix.length%3===0&&ix.every(v=>Number.isInteger(v)&&v>=0&&v<count),'mesh.indices','expected triangle indices within bounds');
+    total+=positions.length+ix.length;
+    require(total<=900000,'scene','mesh budget exceeded');
+    field(m.normals,v=>vec(v,positions.length,-1,1),'mesh.normals');
+    field(m.uvs,v=>vec(v,count*2,-64,64),'mesh.uvs');
+    field(m.winding,v=>v==='cw'||v==='ccw','mesh.winding');
+    field(m.material,v=>materials.has(v),'mesh.material');
+    const material=materials.get(n.material??m.material);
+    require(!material?.baseColorTexture||m.uvs!==undefined,'mesh.uvs','required for textured material');
+    addId(nodes,n,'node.id');
+  }
+  for(const n of nodes.values()){
+    const seen=new Set([n.id]);let parent=n.parent;
+    while(parent!==undefined){
+      require(nodes.has(parent)&&!seen.has(parent)&&seen.size<=32,'node.parent','unknown parent, cycle, or excessive depth');
+      seen.add(parent);parent=nodes.get(parent).parent;
+    }
+  }
+  if(scene.camera!==undefined){
+    const c=scene.camera;
+    record(c,keys('kind position target up fov near far left right bottom top zoom'),'camera');
+    require(['perspective','orthographic'].includes(c.kind??'perspective'),'camera.kind','unsupported camera');
+    for(const k of ['position','target','up']) field(c[k],v=>vec(v,3,-1000,1000),'camera.'+k);
+    const eye=c.position??[4,3,6], [x,y,z]=(c.target??[0,0,0]).map((v,i)=>v-eye[i]);
+    const [u,v,w]=c.up??[0,1,0];
+    require(Math.hypot(y*w-z*v,z*u-x*w,x*v-y*u)>1e-6,'camera','degenerate camera direction/up');
+    field(c.near,v=>num(v,0.001,10000),'camera.near');
+    field(c.far,v=>num(v,0.002,100000),'camera.far');
+    require((c.far??100)>(c.near??0.1),'camera','far must exceed near');
+    if(c.kind==='orthographic'){
+      for(const k of ['left','right','bottom','top']) field(c[k],v=>num(v,-1000,1000),'camera.'+k);
+      field(c.zoom,v=>num(v,0.01,1000),'camera.zoom');
+      require(c.fov===undefined&&(c.left??-3)<(c.right??3)&&(c.bottom??-3)<(c.top??3),'camera','invalid orthographic camera');
+    }else{
+      field(c.fov,v=>num(v,1,120),'camera.fov');
+      require(['left','right','top','bottom','zoom'].every(k=>c[k]===undefined),'camera','unexpected perspective bounds');
+    }
+  }
+  for(const l of list(scene.lights??[],16,'lights')){
+    record(l,keys('kind color intensity direction position distance decay'),'light');
+    require(['ambient','directional','point'].includes(l.kind),'light.kind','unsupported light');
+    field(l.color,isColor,'light.color');
+    field(l.intensity,v=>num(v,0,100),'light.intensity');
+    if(l.kind==='directional')
+      require(vec(l.direction,3,-1000,1000)&&Math.hypot(...l.direction)>0,'light.direction','expected nonzero direction');
+    else require(l.direction===undefined,'light.direction','only directional lights use direction');
+    if(l.kind==='point'){
+      field(l.position,v=>vec(v,3,-1000,1000),'light.position');
+      field(l.distance,v=>num(v,0,10000),'light.distance');
+      field(l.decay,v=>num(v,0,4),'light.decay');
+    } else require(['position','distance','decay'].every(k=>l[k]===undefined),'light','only point lights use position/distance/decay');
+  }
+  return scene;
+}
+

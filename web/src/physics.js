@@ -177,11 +177,11 @@ export class PhysicsWorld{
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
-    const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, shape,
+    const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0}=spec;
     const valid=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
     if(!valid(position,3,-1000,1000)||!valid(velocity,3,-100,100)||!valid(rotation,4,-1,1)||
-       Math.abs(Math.hypot(...rotation)-1)>1e-4||typeof fixed!=='boolean'||
+       Math.abs(Math.hypot(...rotation)-1)>1e-4||typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !valid([density],1,.01,100)||!valid([friction],1,0,1)||!valid([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
@@ -195,9 +195,9 @@ export class PhysicsWorld{
       radius=shape.radius;collider=R.ColliderDesc.capsule(shape.halfHeight,radius);
     }else throw new TypeError('Invalid body shape');
     const [x,y,z,w]=rotation;
-    let desc=(fixed?R.RigidBodyDesc.fixed():R.RigidBodyDesc.dynamic())
+    let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation({x,y,z,w});
-    if(!fixed)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
+    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
     const body=this.world.createRigidBody(desc);
     try{
       this.world.createCollider(collider.setDensity(density).setFriction(friction).setRestitution(restitution),body);
