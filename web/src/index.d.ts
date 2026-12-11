@@ -1,0 +1,54 @@
+export type ActorId = string | number;
+export interface Vector { x: number; y: number; z: number }
+export interface Pose extends Vector { yaw: number }
+export interface Frame { steps: number; remainder: number; alpha: number }
+export interface MotionEngine {
+  backend: 'js' | 'wasm';
+  fixedFrame(accumulator: number, elapsed: number): Frame;
+  interpolate(previous: Float64Array, current: Float64Array, alpha: number, output: Float64Array, count?: number): Float64Array;
+}
+export const MOTION_STEP: number;
+export const engineMotion: MotionEngine;
+export function loadEngineMotion(loader?: () => BufferSource | Response | Promise<BufferSource | Response>): Promise<MotionEngine>;
+export class SceneMotion<T extends object = Pose> {
+  constructor(options?: {engine?: MotionEngine; pose?: (actor: T) => Pose});
+  capture(actors: readonly T[], time: number): void;
+  sample(alpha: number): Float64Array;
+  renderTime(alpha: number): number;
+}
+export interface WorldOptions {
+  terrain?: {vertices: Float32Array; triangles: Uint32Array};
+  groundHeight?: (x: number, z: number) => number;
+  radius?: number;
+  gravity?: Vector;
+  waterAt?: (x: number, z: number) => {surface: number} | null;
+  minElevation?: number;
+  maxElevation?: number;
+}
+export interface Command {id: ActorId; dx: number; dy: number; dz: number}
+export interface Movement {id: ActorId; dy: number; grounded: boolean; ceilingHit: boolean; blocked: boolean; position: Vector}
+export interface Checkpoint {
+  format: 'metagochi.physics/1';
+  bytes: Uint8Array;
+  tick: number;
+  floor: number;
+  pets: Array<{key: ActorId; body: number; collider: number; radius: number; height: number}>;
+  props: Array<{key: ActorId; body: number; kind: string; radius: number}>;
+  constraints: Array<{anchor: number; top: number; bell: number}>;
+}
+export class PhysicsWorld {
+  private constructor();
+  static create(options?: WorldOptions): Promise<PhysicsWorld>;
+  static restore(checkpoint: Checkpoint, options?: WorldOptions): Promise<PhysicsWorld>;
+  readonly tickCount: number;
+  addActor(id: ActorId, x: number, z: number, radius?: number, elevation?: number): unknown;
+  attachActorAtFeet(id: ActorId, x: number, y: number, z: number, radius: number): unknown;
+  resizeActor(id: ActorId, radius: number, halfHeight?: number): void;
+  addObstacle(id: ActorId, x: number, y: number, z: number, hx: number, hy: number, hz: number): unknown;
+  makeBall(id: ActorId, x: number, y: number, z: number, options?: {radius?: number; restitution?: number; kind?: string; density?: number}): unknown;
+  getPosition(id: ActorId): Vector;
+  footContact(id: ActorId, x: number, z: number, sole?: number): {height: number; relative: number; normal: Vector; body: unknown} | null;
+  checkpoint(): Checkpoint;
+  dispose(): void;
+}
+export function advanceFrame(world: PhysicsWorld, commands?: readonly Command[]): {tick: number; movements: Movement[]};

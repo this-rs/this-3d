@@ -1,0 +1,185 @@
+import {ridersClearOfStep,clearsRiders} from './support-transport.js';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {bindCheckpoint, capturePhysics, CHECKPOINT_FORMAT} from './physics-checkpoint.js';
+
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const zero = () => 0;
+
+export class PhysicsWorld{
+  static async create(options){await RAPIER.init();return new PhysicsWorld(options)}
+  static async restore(checkpoint, options) {
+    if (checkpoint?.format !== CHECKPOINT_FORMAT || !(checkpoint.bytes instanceof Uint8Array))
+      throw new TypeError('Expected a metagochi.physics/1 checkpoint with Uint8Array bytes');
+    await RAPIER.init();
+    return new PhysicsWorld(options, checkpoint);
+  }
+
+  constructor({
+    terrain, groundHeight=zero, radius=Infinity, gravity={x:0,y:-9.81,z:0},
+    waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity,
+  }={}, checkpoint) {
+    if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) ||
+        ![gravity?.x, gravity?.y, gravity?.z].every(Number.isFinite) || !(minElevation<=maxElevation)) {
+      throw new TypeError('Invalid world configuration');
+    }
+    this.groundHeight=groundHeight;
+    this.waterAt=waterAt;
+    this.radius=radius;
+    this.minElevation=minElevation;
+    this.maxElevation=maxElevation;
+    this.R = RAPIER;
+    this.pets = new Map();
+    this.props = new Map();
+    this.constraints = [];
+    this.tickCount = 0;
+    this.world = checkpoint ? RAPIER.World.restoreSnapshot(checkpoint.bytes) : new RAPIER.World(gravity);
+    try {
+      if (checkpoint) bindCheckpoint(this, checkpoint);
+      else {
+        this.world.timestep = 1/60;
+        const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+        let floor;
+        if (!terrain) floor = RAPIER.ColliderDesc.cuboid(12,.25,12).setTranslation(0,-.25,0);
+        else {
+          floor = RAPIER.ColliderDesc.trimesh(terrain.vertices,terrain.triangles,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES);
+        }
+        this.floorCollider = this.world.createCollider(floor.setFriction(.95),ground);
+      }
+      this.controller = this.world.createCharacterController(.035);
+      this.controller.setMaxSlopeClimbAngle(Math.PI/3);
+      this.controller.enableAutostep(.24,.1,true);
+      this.controller.enableSnapToGround(.19);
+    } catch (error) {
+      this.world.free();
+      throw error;
+    }
+  }
+
+  checkpoint() { return capturePhysics(this); }
+
+  footContact=(id,x,z,sole=0)=>{
+    const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.groundHeight(x,z);
+    const y=base+Math.max(.5,sole+.26),length=y-base+.78;
+    const hit=this.world.castRayAndGetNormal(new this.R.Ray({x,y,z},{x:0,y:-1,z:0}),
+      length,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet?.collider);
+    if(!hit||hit.normal.y<.50)return null;
+    const height=y-hit.timeOfImpact,body=hit.collider.parent();
+    return {height,relative:height-base,normal:hit.normal,body:body&&!body.isFixed()?body:null};
+  }
+  footSurface=(id,x,z,sole)=>{
+    const hit=this.footContact(id,x,z,sole);
+    return hit?hit.relative:null;
+  }
+  addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.world.createCollider(this.R.ColliderDesc.cuboid(w,h,d),rb);return rb}
+  addPet(id,x,z,radius=.72,elevation=0){
+    const highWater=elevation>this.maxElevation?this.waterAt(x,z):null;
+    const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-this.groundHeight(x,z)):this.maxElevation;
+    const spawnHeight=clamp(Number.isFinite(elevation)?elevation:0,this.minElevation,ceiling);
+    return this.attachPetAtFeet(id,x,this.groundHeight(x,z)+spawnHeight,z,radius);
+  }
+  attachPetAtFeet(id,x,y,z,radius){
+    if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
+    const height=.22+radius;
+    const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
+    const collider=this.world.createCollider(this.R.ColliderDesc.capsule(.2,radius).setFriction(.9),body);
+    this.pets.set(id,{body,collider,height,radius});return body;
+  }
+  resizePet(id,radius,halfHeight=.2){
+    const pet=this.pets.get(id);
+    if(!pet)return;
+    const height=(.02+halfHeight)+radius, rise=height-pet.height;
+    if(pet.radius===radius&&Math.abs(rise)<1e-8)return;
+    const current=pet.body.translation(), next=pet.body.nextTranslation();
+    pet.collider.setRadius(radius);pet.collider.setHalfHeight(halfHeight);
+    pet.body.setTranslation({x:current.x,y:current.y+rise,z:current.z},true);
+    // Growth can occur between a locomotion command and the Rapier tick.
+    pet.body.setNextKinematicTranslation({x:next.x,y:next.y+rise,z:next.z});
+    pet.height=height;
+    pet.radius=radius;
+  }
+  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);return rb}
+  hasSupport(id,position,support){
+    const pet=this.pets.get(id);if(!pet)return false;
+    const minNormal=Math.cos(this.controller.maxSlopeClimbAngle()),tolerance=this.controller.offset()+.009;
+    const hit=this.world.castShape(position||pet.body.translation(),pet.body.rotation(),{x:0,y:-1,z:0},
+      pet.collider.shape,0,tolerance/minNormal,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet.collider,undefined,
+      support?collider=>collider.handle===support.handle:undefined);
+    return !!hit&&hit.normal1.y>=minNormal&&hit.time_of_impact*hit.normal1.y<=tolerance;
+  }
+  obstacleHeight(id,dx,dz){
+    const pet=this.pets.get(id),speed=Math.hypot(dx,dz);
+    if(!pet||!speed)return 0;
+    const pos=pet.body.translation(),radius=pet.collider.radius(),base=pos.y-pet.height+.02;
+    const direction={x:dx/speed,y:0,z:dz/speed},origin={x:pos.x,y:base+.09,z:pos.z};
+    const hit=this.world.castRayAndGetNormal(new this.R.Ray(origin,direction),radius+.58,false,
+      this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet.collider);
+    if(!hit||hit.normal.y>=Math.cos(this.controller.maxSlopeClimbAngle()))return 0;
+    // Start the second ray just inside the hit face. Its upwards exit is the
+    // actual top of this shape, even if a different structure hangs above it.
+    const inside={x:pos.x+direction.x*(hit.timeOfImpact+.004),y:origin.y,z:pos.z+direction.z*(hit.timeOfImpact+.004)};
+    const rise=hit.collider.castRay(new this.R.Ray(inside,{x:0,y:1,z:0}),Infinity,false);
+    if(rise<0)return 0;
+    const support=this.footContact(id,pos.x,pos.z);
+    return Math.max(0,inside.y+rise-(support?.height??base));
+  }
+  movePet(id,dx,dz,elevation=0,underground=false){
+    this.resolvePetMovement(id,dx,dz,{elevation,underground});
+  }
+  movePetDelta(id,dx,dy,dz,{terrainPermeable=false}={}){
+    return this.resolvePetMovement(id,dx,dz,{dy,underground:terrainPermeable===true});
+  }
+  resolvePetMovement(id,dx,dz,{dy,elevation,underground=false}){
+    const o=this.pets.get(id);if(!o)return;
+    const p=o.body.translation(),mag=Math.hypot(p.x+dx,p.z+dz);
+    if(mag>this.radius){const m=this.radius/mag;dx=(p.x+dx)*m-p.x;dz=(p.z+dz)*m-p.z}
+    const vertical=dy??(this.groundHeight(p.x+dx,p.z+dz)+o.height+elevation-p.y);
+    // In soft soil only the terrain plane is permeable; rock, trunks and
+    // other creatures retain their ordinary collision shapes.
+    // Existing overlaps can occur on old saves or a simultaneous realm arrival.
+    // Allow only separating motion against those capsules, while keeping every other solid.
+    let separating=null;
+    for(const [otherId,peer] of this.pets){
+      if(id===otherId)continue;
+      const q=peer.body.translation(),x=p.x-q.x,z=p.z-q.z;
+      const vertical=Math.max(0,Math.abs(p.y-q.y)-(o.height-o.radius+peer.height-peer.radius-.04)),d2=x*x+z*z+vertical*vertical;
+      if(d2>=(o.radius+peer.radius)**2||!((x*dx+z*dz)>0||d2<1e-8&&(dx||dz)))continue;
+      (separating??=new Set()).add(peer.collider.handle);
+    }
+    const riders=ridersClearOfStep(this,id,dx,vertical,dz);
+    const terrainFilter=underground||separating?collider=>(!underground||collider.handle!==this.floorCollider.handle)&&!separating?.has(collider.handle):undefined;
+    const filter=riders?collider=>!riders.has(collider.handle)&&(!terrainFilter||terrainFilter(collider)):terrainFilter;
+    const flags=dy===undefined?undefined:this.R.QueryFilterFlags.EXCLUDE_SENSORS;
+    const desired={x:dx,y:vertical,z:dz};
+    this.controller.computeColliderMovement(o.collider,desired,flags,undefined,filter);
+    let c=this.controller.computedMovement();
+    if(riders&&!clearsRiders(riders,c)){
+      this.controller.computeColliderMovement(o.collider,desired,flags,undefined,terrainFilter);
+      c=this.controller.computedMovement();
+    }
+    const position={x:p.x+c.x,y:p.y+c.y,z:p.z+c.z};
+    o.body.setNextKinematicTranslation(position);
+    if(dy===undefined)return;
+    let ceilingHit=false;
+    if(dy>0&&c.y<dy-1e-6)for(let i=0;i<this.controller.numComputedCollisions();i++){
+      const contact=this.controller.computedCollision(i);
+      if(contact&&contact.normal1.y<-.15){ceilingHit=true;break}
+    }
+    const wanted=dx*dx+dz*dz;
+    const blocked=wanted>1e-10&&c.x*dx+c.z*dz<wanted*.70;
+    return {dy:c.y,grounded:this.controller.computedGrounded(),ceilingHit,blocked,position};
+  }
+  makeBall(id,x,y,z,{radius=.26,restitution=.72,kind='ball',density=.7}={}){
+    if(this.props.has(id))throw new RangeError('Duplicate body ID');
+    const rb=this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(x,y,z).setLinearDamping(.22).setAngularDamping(.3));
+    this.world.createCollider(this.R.ColliderDesc.ball(radius).setRestitution(restitution).setDensity(density).setFriction(.7),rb);
+    this.props.set(id,{body:rb,radius,kind});return rb;
+  }
+  step(){this.world.step();this.tickCount++;for(const [id,item] of this.props){const p=item.body.translation();if((p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4)||Math.hypot(p.x,p.z)>this.radius+6){this.world.removeRigidBody(item.body);this.props.delete(id)}}}
+  addActor(...args){return this.addPet(...args)}
+  attachActorAtFeet(...args){return this.attachPetAtFeet(...args)}
+  resizeActor(...args){return this.resizePet(...args)}
+  getPosition(id){const o=this.pets.get(id);return o?.body.translation()||{x:0,y:.94,z:0}}
+  distance(id,point){const p=this.getPosition(id);return Math.hypot(p.x-point.x,p.z-point.z)}
+  syncPropMeshes(map){for(const [id,item] of this.props){let m=map.get(id);if(!m)continue;let p=item.body.translation(),q=item.body.rotation();m.position.set(p.x,p.y,p.z);m.quaternion.set(q.x,q.y,q.z,q.w)}}
+  dispose(){this.world.free()}
+}

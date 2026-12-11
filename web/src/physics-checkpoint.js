@@ -1,0 +1,47 @@
+// The raw world owns Rapier bodies. These records bind stable application IDs
+// to restored handles. Game saves and the neural policy have separate formats.
+export const CHECKPOINT_FORMAT = 'metagochi.physics/1';
+
+export function capturePhysics(physics) {
+  const pets = Array.from(physics.pets, ([key, pet]) => ({
+    key, body: pet.body.handle, collider: pet.collider.handle,
+    radius: pet.radius, height: pet.height
+  }));
+  const props = Array.from(physics.props, ([key, item]) => ({
+    key, body: item.body.handle, kind: item.kind, radius: item.radius
+  }));
+  const constraints = physics.constraints.map(({anchor, top, bell}) => ({
+    anchor: anchor.handle, top: top.handle, bell: bell.handle
+  }));
+  return {
+    format: CHECKPOINT_FORMAT, bytes: physics.world.takeSnapshot(),
+    tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints
+  };
+}
+
+export function bindCheckpoint(physics, saved) {
+  const world = physics.world;
+  function body(handle) {
+    const result = world.getRigidBody(handle);
+    if (!result) throw new Error('Missing rigid body in physics checkpoint');
+    return result;
+  }
+  function collider(handle) {
+    const result = world.getCollider(handle);
+    if (!result) throw new Error('Missing collider in physics checkpoint');
+    return result;
+  }
+  physics.floorCollider = collider(saved.floor);
+  for (const pet of saved.pets) {
+    const shape = collider(pet.collider);
+    if (shape.parent()?.handle !== pet.body) throw new Error('Pet collider belongs to a different body');
+    physics.pets.set(pet.key, {
+      radius: pet.radius, height: pet.height, body: body(pet.body), collider: shape
+    });
+  }
+  for (const item of saved.props) {
+    physics.props.set(item.key, {id: item.key, kind: item.kind, radius: item.radius, body: body(item.body)});
+  }
+  physics.constraints = saved.constraints.map(c => ({anchor: body(c.anchor), top: body(c.top), bell: body(c.bell)}));
+  physics.tickCount = saved.tick;
+}

@@ -1,0 +1,21 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo test --locked
+      - run: cargo check --locked --target wasm32-unknown-unknown
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: npm ci --ignore-scripts && npm test && npm run example
+        working-directory: web

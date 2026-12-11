@@ -1,0 +1,55 @@
+{
+  "name": "@this-rs/3d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headless 3D simulation and render interpolation for this-rs",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./motion": {
+      "types": "./src/motion.d.ts",
+      "import": "./src/motion.js"
+    },
+    "./physics": {
+      "types": "./src/physics-api.d.ts",
+      "import": "./src/physics-api.js"
+    },
+    "./scene": {
+      "types": "./src/scene.d.ts",
+      "import": "./src/scene.js"
+    },
+    "./three": {
+      "types": "./src/three.d.ts",
+      "import": "./src/three.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "bash ../wasm/build.sh && node --test test/*.test.mjs",
+    "example": "node examples/scene.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0"
+  },
+  "files": [
+    "src",
+    "examples"
+  ],
+  "peerDependencies": {
+    "three": "0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "three": "0.187.0",
+    "@types/three": "^0.187.0"
+  }
+}
