@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d · Soft handle inspector</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#0f172a;color:#ecfeff}
+body{max-width:45rem;margin:auto;padding:clamp(1rem,4vw,2rem)}
+h1,p{margin:.65rem 0} p,pre{color:#cbd5e1}
+.viewport{position:relative;margin:1rem 0} canvas{width:100%;height:clamp(15rem,58vw,24rem);display:block;border-radius:.75rem}
+#labels{position:absolute;inset:0;pointer-events:none}
+#labels span{background:#0f172a;color:#fff;padding:.2rem .4rem;border-radius:.35rem;font-size:.8rem;white-space:nowrap}
+nav{display:flex;gap:.45rem;flex-wrap:wrap}
+button{color:inherit;background:#263b57;border:1px solid #6b819a;padding:.55rem .85rem;border-radius:.45rem;font:inherit}
+button:disabled{opacity:.55} pre{white-space:pre-wrap}
+</style>
+<script type="importmap">{"imports":{"@this-rs/3d/world":"../../src/world.js","@this-rs/3d/scene-v2":"../../src/scene-v2.js","three":"../../node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<h1>Soft handle inspector</h1>
+<p>Lift a body with a bounded force. Release it and watch gravity take over. Replay the recorded inputs without re-sampling the handle.</p>
+<div class="viewport"><canvas aria-label="Sphere and inspection floor"></canvas><div id="labels"></div></div>
+<nav aria-label="Physics controls">
+<button id="lift" disabled>Lift</button>
+<button id="release" disabled>Release</button>
+<button id="replay" disabled>Replay inputs</button>
+<button id="reset" disabled>Reset</button>
+</nav>
+<pre id="receipt" role="status">Creating the world…</pre>
+<script type="module" src="./inspector.mjs"></script>
+</html>
