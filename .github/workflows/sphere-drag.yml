@@ -1,0 +1,17 @@
+name: Sphere drag reference
+on:
+  pull_request:
+    paths:
+      - 'examples/validate_sphere_drag.rs'
+      - 'src/fluid3d.rs'
+      - 'src/fluid3d/**'
+      - '.github/workflows/sphere-drag.yml'
+permissions:
+  contents: read
+jobs:
+  unbounded-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --locked --release --example validate_sphere_drag

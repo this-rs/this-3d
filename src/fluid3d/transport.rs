@@ -100,6 +100,21 @@ impl Grid {
         scratch: &mut [f64],
         options: StepOptions,
     ) -> Result<u32, FluidError> {
+        self.step_with_predictor(fields, dt, physics, scratch, options, |_, _, _| Ok(()))
+            .map(|(iterations, ())| iterations)
+    }
+
+    // Apply optional solid forcing to the predictor, before the one pressure
+    // projection. Work stays in scratch until all checks succeed.
+    pub(super) fn step_with_predictor<T>(
+        &self,
+        fields: Fields<'_>,
+        dt: f64,
+        physics: Physics,
+        scratch: &mut [f64],
+        options: StepOptions,
+        apply: impl FnOnce(&mut [f64], &mut [f64], &mut [f64]) -> Result<T, FluidError>,
+    ) -> Result<(u32, T), FluidError> {
         if !dt.is_finite() || dt < 0.0 {
             return Err(FluidError::InvalidTimeStep);
         }
@@ -166,11 +181,12 @@ impl Grid {
                 }
             }
         }
+        let report = apply(u, v, w)?;
         self.copy_end_faces(u, v, w);
         let iterations = self.project(u, v, w, cg, options)?;
         fields.u.copy_from_slice(u);
         fields.v.copy_from_slice(v);
         fields.w.copy_from_slice(w);
-        Ok(iterations)
+        Ok((iterations, report))
     }
 }

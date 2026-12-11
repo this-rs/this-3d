@@ -354,8 +354,36 @@ balance and local divergence over 64 physical steps, streamwise impulse from
 body forcing and viscous wall shear, and translation of a shear mode.
 The mass test integrates face fluxes of a constant-density fluid: it is **not**
 a dye-transport test. No turbulence closure, free surface, compressibility,
-transported scalar, moving/immersed solid, sphere drag or rigid-body feedback.
+transported scalar, moving solid or rigid-body feedback. A separate experimental
+fixed-sphere penalty and its reference gate are described below.
 This module is independent of the inviscid 2D solver below.
+
+### Experimental fixed-sphere reaction (periodic 3D only)
+
+`Grid::step_with_fixed_sphere` applies a first-order, implicit Brinkman damping
+inside a stationary binary sphere mask on each component's own MAC lattice.
+It reports the opposite of the removed fluid momentum per second (N) before
+projection. The mask is stair-stepped, not a surface reconstruction. No drag
+coefficient is input. Finite permeability and splitting cause slip and force
+error; the method does not compute torque or predict settling velocity.
+
+Run `cargo run --release --locked --example validate_sphere_drag` to print the
+force, measured bulk Reynolds number, blockage, steady-window drift and raw
+relative errors against Stokes and the [Schiller–Naumann correlation, Eq. 7](https://doi.org/10.3390/computation9040040).
+The two unbounded-reference checks use a 10% limit; successive 50-step drag
+averages must differ by <0.25%. The constant-flux pump imposes a superficial
+mean speed, not a force from the reference law. With six cells across the
+sphere and 16 across the periodic box, D/L = 0.375 and the frontal area
+blockage is 11.04%. Periodic images increase drag; no confinement or effective
+radius correction is applied. These two cases are not a mesh or box-size
+convergence study. Passing the reaction/impulse unit test alone does not
+validate unbounded drag.
+
+**Current result: the unbounded-drag validation fails.** At Re = 0.05 and
+0.20, measured drag exceeds Schiller–Naumann by 50.447% and 46.338%
+respectively (limit 10%); successive force windows differ by 0.00025%.
+Confinement and mask/penalty discretization errors are not separated. This
+prototype is not a validated substitute for a single sphere in free space.
 
 ## Rust 2D incompressible fluid (`this_3d::fluid`)
 
