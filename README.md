@@ -251,3 +251,11 @@ wet 1D channel with periodic or reflecting ends and conservative finite volumes.
 [solver and validation notes](docs/shallow-water-1d.md). It is not
 coupled to rigid bodies; use the prescribed-fluid sampler separately
 for hydrostatic forces in a fixed medium.
+
+The separate `@this-rs/3d/hydrostatic-plate` entry couples one vertical bed
+patch to one strictly wet, reflecting cell through staggered hydrostatic
+pressure and displacement. It is not a general fluid/rigid-body solver. For
+restore, keep the original authored options (including initial `depth` and
+`discharge`), and pass the retained state as `snapshot`. Prefer structured
+clone; for JSON, explicitly encode its water typed arrays as arrays and
+rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
