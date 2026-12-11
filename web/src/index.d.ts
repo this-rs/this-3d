@@ -55,6 +55,7 @@ export class PhysicsWorld {
   footContact(id: ActorId, x: number, z: number, sole?: number): {height: number; relative: number; normal: Vector; body: unknown} | null;
   addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
+  addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, limits: [number,number]): unknown;
   addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array): unknown;
   getRigidPose(id: ActorId): {position: Vec3Array; rotation: QuaternionArray} | undefined;
   checkpoint(): Checkpoint;

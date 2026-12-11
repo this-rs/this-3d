@@ -187,6 +187,7 @@ impl ColliderPart {
 enum JointKind {
     Spherical,
     Revolute,
+    Prismatic,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -203,10 +204,29 @@ struct Joint {
     axis_a: Option<[f64; 3]>,
     #[serde(default, rename = "axisB", deserialize_with = "present_array")]
     axis_b: Option<[f64; 3]>,
+    #[serde(default, deserialize_with = "present_array")]
+    axis: Option<[f64; 3]>,
+    #[serde(default, deserialize_with = "present_array")]
+    limits: Option<[f64; 2]>,
 }
 impl Joint {
     fn is_revolute(&self) -> bool {
         self.kind == Some(JointKind::Revolute)
+    }
+    fn is_prismatic(&self) -> bool {
+        self.kind == Some(JointKind::Prismatic)
+    }
+    fn rail(&self) -> Option<(Vector, [f32; 2])> {
+        let axis = self.axis?;
+        let limits = self.limits?;
+        let norm = axis.iter().map(|value| value * value).sum::<f64>().sqrt();
+        (within(axis, -1., 1.)
+            && (norm - 1.).abs() <= 1e-4
+            && within(limits, -100., 100.)
+            && limits[0] <= 0.
+            && limits[1] >= 0.
+            && limits[1] - limits[0] >= 0.001)
+            .then(|| (vec3(axis.map(|v| v / norm)), limits.map(|v| v as f32)))
     }
     fn axes(&self) -> Option<(Vector, Vector)> {
         fn axis(axis: Option<[f64; 3]>) -> Option<Vector> {
@@ -435,6 +455,8 @@ impl Document {
                     "Invalid native {} joint: {} to {}",
                     if joint.is_revolute() {
                         "revolute"
+                    } else if joint.is_prismatic() {
+                        "prismatic"
                     } else {
                         "spherical"
                     },
@@ -450,7 +472,34 @@ impl Document {
             {
                 return Err(failure());
             }
-            if joint.is_revolute() {
+            if !joint.is_prismatic() && (joint.axis.is_some() || joint.limits.is_some()) {
+                return Err(failure());
+            }
+            if joint.is_prismatic() {
+                let _ = joint.rail().ok_or_else(failure)?;
+                let a = nodes[joint.a.as_str()].pose;
+                let b = nodes[joint.b.as_str()].pose;
+                let anchor_a = a.translation + a.rotation * vec3(joint.anchor_a);
+                let anchor_b = b.translation + b.rotation * vec3(joint.anchor_b);
+                let qa = a.rotation.to_array();
+                let qb = b.rotation.to_array();
+                let chord = [1., -1.].map(|sign| {
+                    qa.into_iter()
+                        .zip(qb)
+                        .map(|(x, y)| (x - sign * y).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                });
+                if *mode_a != &Mode::Fixed
+                    || *mode_b != &Mode::Dynamic
+                    || joint.axis_a.is_some()
+                    || joint.axis_b.is_some()
+                    || (anchor_a - anchor_b).length() > 1e-3
+                    || chord[0].min(chord[1]) > 1e-4
+                {
+                    return Err(failure());
+                }
+            } else if joint.is_revolute() {
                 let (axis_a, axis_b) = joint.axes().ok_or_else(failure)?;
                 let a = nodes[joint.a.as_str()].pose;
                 let b = nodes[joint.b.as_str()].pose;
@@ -577,7 +626,19 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         handles.insert(b.id.as_str(), handle);
     }
     for joint in &sim.joints {
-        let data = if joint.is_revolute() {
+        let data = if joint.is_prismatic() {
+            let (axis, limits) = joint
+                .rail()
+                .ok_or_else(|| invalid("Missing validated slider frames"))?;
+            GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES)
+                .local_anchor1(vec3(joint.anchor_a))
+                .local_anchor2(vec3(joint.anchor_b))
+                .local_axis1(axis)
+                .local_axis2(axis)
+                .limits(JointAxis::LinX, limits)
+                .contacts_enabled(true)
+                .build()
+        } else if joint.is_revolute() {
             let (axis_a, axis_b) = joint
                 .axes()
                 .ok_or_else(|| invalid("Missing validated hinge axes"))?;

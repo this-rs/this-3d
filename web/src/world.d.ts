@@ -2,7 +2,9 @@ import type {Checkpoint, RigidShape, Vec3Array, QuaternionArray} from './index.j
 import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
 export type WorldJoint = {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array} & (
-  {kind?: 'spherical'; axisA?: never; axisB?: never} | {kind: 'revolute'; axisA: Vec3Array; axisB: Vec3Array}
+  {kind?: 'spherical'; axisA?: never; axisB?: never; axis?: never; limits?: never} |
+  {kind: 'revolute'; axisA: Vec3Array; axisB: Vec3Array; axis?: never; limits?: never} |
+  {kind: 'prismatic'; axis: Vec3Array; limits: [number,number]; axisA?: never; axisB?: never}
 );
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;

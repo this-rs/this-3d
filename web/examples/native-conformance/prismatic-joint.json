@@ -1,0 +1,24 @@
+{
+  "format":"this-3d.native-conformance/1",
+  "ticks":60,
+  "world":{
+    "format":"this.world/1",
+    "scene":{"version":"2","nodes":[
+      {"id":"guide-plus","position":[-2,7,0],"rotation":[90,0,0],"primitive":{"kind":"sphere","radius":0.1}},
+      {"id":"plus","position":[-2,8,0],"rotation":[90,0,0],"primitive":{"kind":"sphere","radius":0.2}},
+      {"id":"guide-minus","position":[2,7,0],"rotation":[90,0,0],"primitive":{"kind":"sphere","radius":0.1}},
+      {"id":"minus","position":[2,8,0],"rotation":[90,0,0],"primitive":{"kind":"sphere","radius":0.2}},
+      {"id":"free","position":[5,8,0],"rotation":[90,0,0],"primitive":{"kind":"sphere","radius":0.2}}
+    ]},
+    "simulation":{"bodies":[
+      {"id":"guide-plus","mode":"fixed","shape":{"kind":"sphere","radius":0.1}},
+      {"id":"plus","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"velocity":[0,0,2]},
+      {"id":"guide-minus","mode":"fixed","shape":{"kind":"sphere","radius":0.1}},
+      {"id":"minus","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"velocity":[0,0,-2]},
+      {"id":"free","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"velocity":[0,0,2]}
+    ],"joints":[
+      {"kind":"prismatic","a":"guide-plus","b":"plus","anchorA":[0,0,-1],"anchorB":[0,0,0],"axis":[0,1,0],"limits":[-0.4,0.7]},
+      {"kind":"prismatic","a":"guide-minus","b":"minus","anchorA":[0,0,-1],"anchorB":[0,0,0],"axis":[0,1,0],"limits":[-0.4,0.7]}
+    ]}
+  }
+}
