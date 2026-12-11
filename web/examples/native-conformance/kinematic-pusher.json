@@ -1,0 +1,24 @@
+{
+  "format": "this-3d.native-conformance/1",
+  "ticks": 80,
+  "world": {
+    "format": "this.world/1",
+    "scene": {
+      "version": "2",
+      "nodes": [
+        {"id":"pusher","position":[-2,4,0],"primitive":{"kind":"box","width":0.4,"height":1,"depth":1}},
+        {"id":"pushed","position":[0,4,0],"primitive":{"kind":"sphere","radius":0.3}},
+        {"id":"clear-lane","position":[0,4,2],"primitive":{"kind":"sphere","radius":0.3}}
+      ]
+    },
+    "simulation": {
+      "gravity":[0,0,0],
+      "bodies":[
+        {"id":"pusher","mode":"kinematic","shape":{"kind":"box","halfExtents":[0.2,0.5,0.5]},"friction":0,"restitution":0},
+        {"id":"pushed","mode":"dynamic","shape":{"kind":"sphere","radius":0.3},"friction":0,"restitution":0},
+        {"id":"clear-lane","mode":"dynamic","shape":{"kind":"sphere","radius":0.3},"friction":0,"restitution":0}
+      ],
+      "paths":[{"id":"pusher","keys":[{"tick":0,"position":[-2,4,0]},{"tick":60,"position":[1,4,0]}]}]
+    }
+  }
+}
