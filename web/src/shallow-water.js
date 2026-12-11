@@ -24,14 +24,17 @@ function readCells(input, n, field) {
   return values;
 }
 
-// One periodic, unit-width, flat-bed Saint-Venant reach. Conservative
+// One unit-width, flat-bed Saint-Venant reach. Conservative
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
-  const { cellWidth, gravity = 9.81, depth: initialDepth, discharge: initialDischarge } = options ?? {};
+  const { cellWidth, gravity = 9.81, boundary = 'periodic',
+    depth: initialDepth, discharge: initialDischarge } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
   requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
   requireRange(bounded(gravity, .001, 100), 'gravity');
+  requireRange(boundary === 'periodic' || boundary === 'reflecting', 'boundary');
+  const reflecting = boundary === 'reflecting';
 
   let depth = readCells(initialDepth, n, 'depth');
   let discharge = initialDischarge === undefined ? new Float64Array(n) : readCells(initialDischarge, n, 'discharge');
@@ -66,15 +69,23 @@ export function createShallowWater1D(options) {
       const remaining = seconds - elapsed;
       const dt = Math.min(remaining, CFL * cellWidth / fastest);
       const ratio = dt / cellWidth;
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < (reflecting ? n - 1 : n); i++) {
         const j = (i + 1) % n, a = Math.max(c[i], c[j]);
         hf[i] = .5 * (q[i] + q[j] - a * (h[j] - h[i]));
         qf[i] = .5 * (f[i] + f[j] - a * (q[j] - q[i]));
       }
+      // A wall has a ghost cell with the adjacent depth and opposite
+      // discharge. Its mass flux is zero; momentum flux is not zero.
+      const leftWallMomentum = reflecting ? f[0] - c[0] * q[0] : 0;
+      if (reflecting) {
+        hf[n - 1] = 0;
+        qf[n - 1] = f[n - 1] + c[n - 1] * q[n - 1];
+      }
       for (let i = 0; i < n; i++) {
         const left = (i + n - 1) % n;
-        hNext[i] = h[i] - ratio * (hf[i] - hf[left]);
-        qNext[i] = q[i] - ratio * (qf[i] - qf[left]);
+        const wallOnLeft = reflecting && i === 0;
+        hNext[i] = h[i] - ratio * (hf[i] - (wallOnLeft ? 0 : hf[left]));
+        qNext[i] = q[i] - ratio * (qf[i] - (wallOnLeft ? leftWallMomentum : qf[left]));
         validateCell(hNext[i], qNext[i]);
       }
       h = hNext; q = qNext;
