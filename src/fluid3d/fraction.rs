@@ -1,5 +1,14 @@
 use super::Grid;
+use super::flux::BalancedFlux;
 use crate::fluid::FluidError;
+
+// Prescribed faces never acquire a certificate from a rounded zero reduction.
+// Only flux::balance_flux can construct BalancedFlux; its immutable borrow
+// keeps the certified faces unchanged until the candidate has been staged.
+pub(super) enum FractionVelocity<'a> {
+    Prescribed([&'a [f64]; 3]),
+    Balanced(BalancedFlux<'a>),
+}
 
 impl Grid {
     /// Advect a passive cell-average liquid volume fraction (dimensionless) by one
@@ -26,7 +35,13 @@ impl Grid {
         max_cfl: f64,
         scratch: &mut [f64],
     ) -> Result<(), FluidError> {
-        self.fraction_candidate(fraction, velocity, dt, max_cfl, scratch)?;
+        self.fraction_candidate(
+            fraction,
+            FractionVelocity::Prescribed(velocity),
+            dt,
+            max_cfl,
+            scratch,
+        )?;
         fraction.copy_from_slice(scratch);
         Ok(())
     }
@@ -36,11 +51,15 @@ impl Grid {
     pub(super) fn fraction_candidate(
         &self,
         fraction: &[f64],
-        velocity: [&[f64]; 3],
+        faces: FractionVelocity<'_>,
         dt: f64,
         max_cfl: f64,
         scratch: &mut [f64],
     ) -> Result<(), FluidError> {
+        let (velocity, exact_balance) = match faces {
+            FractionVelocity::Prescribed(velocity) => (velocity, false),
+            FractionVelocity::Balanced(proof) => (proof.velocity(), true),
+        };
         if !dt.is_finite() || dt < 0.0 {
             return Err(FluidError::InvalidTimeStep);
         }
@@ -94,12 +113,16 @@ impl Grid {
                         if l > 0.0 {
                             let donor = fraction[self.adjacent_cell(pos, axis, false)];
                             incoming += l * donor;
-                            incoming_void += l * (1.0 - donor);
+                            if exact_balance {
+                                incoming_void += l * (1.0 - donor);
+                            }
                         }
                         if r < 0.0 {
                             let donor = fraction[self.adjacent_cell(pos, axis, true)];
                             incoming += -r * donor;
-                            incoming_void += -r * (1.0 - donor);
+                            if exact_balance {
+                                incoming_void += -r * (1.0 - donor);
+                            }
                         }
                     }
                     if !net_speed.is_finite() || net_speed.abs() > (16.0 * f64::EPSILON) * peak {
@@ -110,15 +133,11 @@ impl Grid {
                     }
                     let retained = 1.0 - outgoing;
                     let liquid = retained * center + incoming;
-                    // For a nearly full cell with an exactly balanced face
-                    // sum, evaluate the same convex combination on the vacant
-                    // fraction. This is not clipping: zero void transports as
-                    // zero, and summation roundoff cannot turn C=1 into 1+eps.
-                    // Reject a genuinely unbounded result below.
-                    // Retain F1's strict rounded-candidate gate for merely
-                    // near-balanced prescribed velocities: only a zero
-                    // discrete face sum licenses the void identity.
-                    let next = if liquid <= 0.5 || net_speed != 0.0 {
+                    // Preserve historical F1 evaluation/rejection for ALL
+                    // prescribed faces, even when net_speed rounds to zero.
+                    // Only F2's exact dyadic certificate licenses the void
+                    // identity near full cells; no clipping or tolerance change.
+                    let next = if liquid <= 0.5 || !exact_balance {
                         liquid
                     } else {
                         1.0 - (retained * (1.0 - center) + incoming_void)

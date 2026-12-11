@@ -1,5 +1,19 @@
+use super::fraction::FractionVelocity;
 use super::{Grid, transport::Fields, transport::Physics};
 use crate::fluid::{FluidError, StepOptions};
+
+// Private fields: only this module can certify the output of balance_flux.
+// The proof borrows the actual checked faces, not a mutable flag or an RMS.
+pub(super) struct BalancedFlux<'a> {
+    velocity: [&'a [f64]; 3],
+    max_velocity_correction: f64,
+}
+
+impl<'a> BalancedFlux<'a> {
+    pub(super) fn velocity(&self) -> [&'a [f64]; 3] {
+        self.velocity
+    }
+}
 
 /// Explicit contract for a passive fraction transported by a physical MAC step.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,8 +22,9 @@ pub struct FluxOptions {
     pub step: StepOptions,
     /// Largest permitted change to any projected face velocity (m/s).
     /// Includes dyadic quantization and conservative local equilibration.
-    /// Must be finite and nonnegative. This is a physical error budget, not
-    /// a replacement for the fraction's local balance or CFL checks.
+    /// Must be finite and nonnegative. This absolute L-infinity budget does
+    /// NOT bound relative energy/curl errors or preserve momentum/isotropy.
+    /// It does not replace the fraction's local balance or CFL checks.
     pub max_velocity_correction: f64,
 }
 
@@ -43,8 +58,11 @@ impl Grid {
     /// without changing periodic mirrors or impermeable wall normals. The
     /// corrected faces are both published and used for donor-cell fraction
     /// transport. A correction above the explicit m/s budget rejects the whole
-    /// step. This correction is **not** a pressure gradient: it may change
-    /// vorticity and should be assessed against the physical velocity scale.
+    /// step. This correction is **not** a pressure gradient or an orthogonal
+    /// physical projection. It can change momentum/circulation, create curl
+    /// and substantially increase relative energy even below the absolute cap.
+    /// Its x-then-y-then-z tree is axis- and seam-dependent and may reject on
+    /// integer range before testing that cap. Assess physical budgets separately.
     ///
     /// The fraction is a cell-average volume fraction in `0..=1`, not an
     /// interface reconstruction. This method adds no interface pressure or
@@ -106,15 +124,17 @@ impl Grid {
         let (balanced, _) = step_scratch.split_at_mut(faces);
         let (bu, rest) = balanced.split_at_mut(self.u_len());
         let (bv, bw) = rest.split_at_mut(self.v_len());
-        let max_velocity_correction = self.balance_flux(
+        let balanced_flux = self.balance_flux(
             [pu, pv, pw],
             [&mut *bu, &mut *bv, &mut *bw],
             options.max_velocity_correction,
         )?;
-        let transported_divergence_rms = self.divergence_rms(bu, bv, bw);
+        let max_velocity_correction = balanced_flux.max_velocity_correction;
+        let [fu, fv, fw] = balanced_flux.velocity();
+        let transported_divergence_rms = self.divergence_rms(fu, fv, fw);
         self.fraction_candidate(
             fraction,
-            [&*bu, &*bv, &*bw],
+            FractionVelocity::Balanced(balanced_flux),
             dt,
             options.step.max_cfl,
             candidate,
@@ -134,12 +154,12 @@ impl Grid {
 
     // Work on dimensionless integer coefficients stored exactly in f64. The
     // source contains projected velocities; output is caller-owned staging.
-    fn balance_flux(
+    fn balance_flux<'a>(
         &self,
         source: [&[f64]; 3],
-        mut output: [&mut [f64]; 3],
+        mut output: [&'a mut [f64]; 3],
         max_correction: f64,
-    ) -> Result<f64, FluidError> {
+    ) -> Result<BalancedFlux<'a>, FluidError> {
         let peak = source
             .iter()
             .flat_map(|field| field.iter())
@@ -148,10 +168,14 @@ impl Grid {
             for field in &mut output {
                 field.fill(0.0);
             }
-            return Ok(0.0);
+            return Ok(BalancedFlux {
+                velocity: output.map(|field| &*field),
+                max_velocity_correction: 0.0,
+            });
         }
-        // q = 2^(floor(log2(peak))-45). Initial coefficients are < 2^46;
-        // corrected ones are capped at 2^48. Six signed face coefficients
+        // q = 2^(floor(log2(peak))-45). Scaled inputs are < 2^46;
+        // rounding may reach 2^46, corrected ones stay strictly < 2^48.
+        // Six signed face coefficients
         // therefore sum exactly as f64 integers, well below 2^53.
         let exponent = (peak.to_bits() >> 52) & 0x7ff;
         if exponent <= 45 || exponent == 0x7ff {
@@ -254,6 +278,9 @@ impl Grid {
                 }
             }
         }
-        Ok(correction)
+        Ok(BalancedFlux {
+            velocity: output.map(|field| &*field),
+            max_velocity_correction: correction,
+        })
     }
 }
