@@ -1,7 +1,7 @@
 // Original synthetic two-triangle banner and original 2x2 checker PNG.
 // The upper vertices are bound to a moving bone; the lower edge stays hinged.
 const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP4ryL2/4gkAxADWQAu0gYrZWGgAwAAAABJRU5ErkJggg==';
-export function makeBanner({brokenImage=false,imageBytes}={}){
+export function makeBanner({brokenImage=false,imageBytes,multiClip=false}={}){
   const views=[],accessors=[],parts=[];
   let size=0;
   function view(bytes){
@@ -33,6 +33,7 @@ export function makeBanner({brokenImage=false,imageBytes}={}){
   const indices=attribute([0,1,2,1,3,2],5123,'SCALAR',6);
   const bounds=attribute([0,1,2],5126,'SCALAR',3,{min:[0],max:[2]});
   const move=attribute([0,0,0,1.1,0,0,0,0,0],5126,'VEC3',3);
+  const settle=multiClip?attribute([-.7,0,0,-.2,0,0,0,0,0],5126,'VEC3',3):undefined;
   const pixels=imageBytes?new Uint8Array(imageBytes):Uint8Array.from(atob(png),c=>c.charCodeAt(0));
   if(brokenImage)pixels.fill(0,41,60); // Damage only the synthetic image data.
   const bitmap=view(pixels);
@@ -49,6 +50,8 @@ export function makeBanner({brokenImage=false,imageBytes}={}){
       samplers:[{input:bounds,output:move,interpolation:'LINEAR'}]}],
     buffers:[{byteLength:size}],bufferViews:views,accessors,
   };
+  if(multiClip)doc.animations.push({name:'settle',channels:[{sampler:0,target:{node:2,path:'translation'}}],
+    samplers:[{input:bounds,output:settle,interpolation:'LINEAR'}]});
   const json=new TextEncoder().encode(JSON.stringify(doc));
   const jsonSize=(json.length+3)&~3;
   const bytes=new Uint8Array(28+jsonSize+size);
