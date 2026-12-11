@@ -445,3 +445,173 @@ fn rejected_steps_are_atomic_including_trial_strain_and_overflow() {
     assert_eq!(bar.step(0.001, [0.1, 0.1]), Err(AxialError::NumericalRange));
     assert_eq!(bar, copy);
 }
+
+#[test]
+fn translated_oscillator_preserves_relative_motion_work_and_impulse() {
+    let member = |x| {
+        AxialMember::new(
+            spec(),
+            AxialState {
+                displacement_m: [x; 2],
+                velocity_m_s: [0.0; 2],
+            },
+        )
+        .unwrap()
+    };
+    let mut origin = member(0.0);
+    let mut shifted = member(0.01);
+    let h = 0.005;
+    let f = 0.2;
+    let q1 = (0.5 * h * h * f) / (1.0 + 25.0 * h * h);
+    for step in 0..200 {
+        let a = origin.step(h, [-f, f]).unwrap();
+        let b = shifted
+            .step(h, [-f, f])
+            .expect("a 1 cm translation must be resolved");
+        assert_eq!(a, b);
+        assert_eq!(origin.response().unwrap(), shifted.response().unwrap());
+        assert_eq!(origin.state().velocity_m_s, shifted.state().velocity_m_s);
+        assert_eq!(shifted.momentum_kg_m_s().unwrap(), 0.0);
+        let x = shifted.state().displacement_m;
+        close(
+            x[1] - x[0],
+            origin.response().unwrap().unwrap().strain * 2.0,
+        );
+        if step == 0 {
+            close(x[1] - x[0], q1);
+            close(b.external_work_j, f * q1);
+            close(shifted.mechanical_energy_j().unwrap(), f * q1);
+        }
+    }
+}
+
+#[test]
+fn unresolved_translated_fracture_is_rejected_atomically() {
+    let v = [32768.0 - 0.02, 32768.0 + 0.02];
+    let member = |x| {
+        AxialMember::new(
+            failure_spec(),
+            AxialState {
+                displacement_m: [x; 2],
+                velocity_m_s: v,
+            },
+        )
+        .unwrap()
+    };
+    let mut origin = member(0.0);
+    let r = origin.step(0.125, [0.0; 2]).unwrap();
+    let broken = r.fracture.expect("resolved reference must break");
+    assert_eq!(broken.mode, AxialFailure::Tension);
+    let q = 0.125 * (v[1] - v[0]) / (1.0 + 1.0 / 256.0);
+    assert_eq!(broken.trial_stress_pa, q);
+    assert_eq!(broken.dissipated_energy_j, 0.5 * q * q);
+    // Only the nodal projection at ~4096 m is rounded, not the sampled strain.
+    let x = origin.state().displacement_m;
+    assert!(((x[1] - x[0]) - q).abs() <= f64::EPSILON * 4096.0);
+    assert_eq!(r.external_work_j, 0.0);
+    assert_eq!(origin.momentum_kg_m_s().unwrap(), 4.0 * 32768.0);
+    let mut shifted = member(2.0_f64.powi(46));
+    let before = shifted;
+    assert_eq!(
+        shifted.step(0.125, [0.0; 2]),
+        Err(AxialError::NumericalRange)
+    );
+    assert_eq!(shifted, before);
+}
+
+#[test]
+fn rigid_boost_adds_only_net_force_work_even_with_unequal_masses() {
+    let h = 0.005;
+    // Exactly one m/s² on both nodes cannot excite the elastic mode, even
+    // when the two mass fractions (3/10, 7/10) are not binary-exact.
+    let mut rigid = AxialMember::new(
+        AxialSpec {
+            masses_kg: [3.0, 7.0],
+            ..spec()
+        },
+        AxialState::default(),
+    )
+    .unwrap();
+    rigid.step(h, [3.0, 7.0]).unwrap();
+    assert_eq!(rigid.response().unwrap().unwrap().strain, 0.0);
+    assert_eq!(rigid.state().velocity_m_s, [h; 2]);
+
+    for masses in [[2.0, 3.0], [3.0, 2.0]] {
+        for forces in [[-0.2, 0.2], [0.2, -0.2], [0.2, 0.3]] {
+            let member = |speed| {
+                AxialMember::new(
+                    AxialSpec {
+                        masses_kg: masses,
+                        ..spec()
+                    },
+                    AxialState {
+                        displacement_m: [0.0, 0.002],
+                        velocity_m_s: [speed; 2],
+                    },
+                )
+                .unwrap()
+            };
+            let mut resting = member(0.0);
+            let mut boosted = member(256.0);
+            let a = resting.step(h, forces).unwrap();
+            let b = boosted.step(h, forces).unwrap();
+            assert_eq!(resting.response().unwrap(), boosted.response().unwrap());
+            let total_force = forces[0] + forces[1];
+            if total_force == 0.0 {
+                assert_eq!(a.external_work_j, b.external_work_j);
+            } else {
+                close(
+                    b.external_work_j - a.external_work_j,
+                    h * 256.0 * total_force,
+                );
+            }
+            close(resting.momentum_kg_m_s().unwrap(), h * total_force);
+            close(
+                boosted.momentum_kg_m_s().unwrap(),
+                (masses[0] + masses[1]) * 256.0 + h * total_force,
+            );
+        }
+    }
+}
+
+#[test]
+fn nodal_roundoff_may_not_change_a_near_threshold_decision_in_either_direction() {
+    let edge = 2.0_f64.powi(-8);
+    let bump = 2.0_f64.powi(-55);
+    for sign in [-1.0, 1.0] {
+        // At x=1 both q values project to exactly +/-edge. Even though the
+        // projected error is tiny, it may neither invent nor hide a fracture.
+        for (q_abs, strength, breaks) in [
+            (edge - bump, edge, false),
+            (edge + 2.0 * bump, edge + bump, true),
+        ] {
+            let q = sign * q_abs;
+            let w = q * 8.0 * (1.0 + 1.0 / 256.0);
+            let mut s = failure_spec();
+            s.material.tensile_strength_pa = strength;
+            s.material.compressive_strength_pa = strength;
+            let member = |x| {
+                AxialMember::new(
+                    s,
+                    AxialState {
+                        displacement_m: [x; 2],
+                        velocity_m_s: [-0.5 * w, 0.5 * w],
+                    },
+                )
+                .unwrap()
+            };
+            let mut resolved = member(0.0);
+            assert_eq!(
+                resolved.step(0.125, [0.0; 2]).unwrap().fracture.is_some(),
+                breaks
+            );
+            let mut shifted = member(1.0);
+            let before = shifted;
+            assert_eq!(
+                shifted.step(0.125, [0.0; 2]),
+                Err(AxialError::NumericalRange)
+            );
+            assert_eq!(shifted, before);
+        }
+    }
+}
