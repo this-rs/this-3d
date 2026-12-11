@@ -1,0 +1,261 @@
+/** Host-only, network-free GLB profile. See Khronos' glTF 2.0 binary format. */
+export const ASSET_LIMITS=Object.freeze({
+  bytes:8*1024*1024,jsonBytes:256*1024,assets:128,catalogBytes:32*1024*1024,
+  nodes:512,accessors:1024,bufferViews:1024,vertices:120_000,triangles:160_000,
+  decodedBytes:48*1024*1024,images:16,imageSide:2048,texturePixels:8*1024*1024,
+  clips:32,animationKeys:100_000,
+});
+const COMPONENT={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
+const ELEMENT={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
+const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
+const HEX=/^[a-f0-9]{64}$/;
+const fail=message=>{throw new TypeError('GLB: '+message)};
+const int=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max;
+const object=(x,name)=>{if(!x||typeof x!=='object'||Array.isArray(x))fail('expected '+name);return x};
+function list(x,max,name){
+  if(x===undefined)return [];
+  if(!Array.isArray(x)||x.length>max)fail(name+' budget or wrong type');
+  return x;
+}
+function item(xs,index,name){
+  if(!int(index,0,xs.length-1))fail('invalid '+name+' index');
+  return xs[index];
+}
+function numberArray(x,len,name){
+  if(x!==undefined&&(!Array.isArray(x)||x.length!==len||!x.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e6)))fail('invalid '+name);
+}
+function options(overrides={}){
+  const out={...ASSET_LIMITS};
+  for(const [k,v] of Object.entries(overrides)){
+    if(!Object.hasOwn(out,k)||!int(v,1,out[k]))fail('invalid limit '+k);
+    out[k]=v;
+  }
+  return out;
+}
+function bytesOf(input,limit){
+  const type=input instanceof Uint8Array||input instanceof ArrayBuffer;
+  if(!type||!int(input.byteLength,20,limit))fail('byte budget or wrong buffer type');
+  return input instanceof Uint8Array?input:new Uint8Array(input);
+}
+
+function chunks(bytes,limits){
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const u=i=>view.getUint32(i,true);
+  if(u(0)!==0x46546c67||u(4)!==2||u(8)!==bytes.length)fail('invalid GLB 2.0 header');
+  const jsonLength=u(12);
+  if(!int(jsonLength,4,limits.jsonBytes)||jsonLength%4!==0||u(16)!==0x4e4f534a||
+     20+jsonLength+8>bytes.length)fail('invalid JSON chunk or JSON budget');
+  let doc;
+  try{doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(20,20+jsonLength)));}
+  catch{fail('invalid JSON');}
+  const offset=20+jsonLength, binLength=u(offset);
+  if(binLength%4!==0||u(offset+4)!==0x004e4942||offset+8+binLength!==bytes.length)fail('expected one embedded BIN chunk');
+  return {doc:object(doc,'root object'),bin:bytes.subarray(offset+8)};
+}
+
+// The first profile accepts core triangle meshes, transforms, joints/skins,
+// embedded PNGs and TRS clips. No external resources, alternate decoders or
+// custom glTF extensions are resolved. It is not a general glTF conformance checker.
+function rejectReferences(root){
+  const pending=[root];
+  for(let seen=0;pending.length;seen++){
+    if(seen>100_000)fail('metadata structure budget');
+    const value=pending.pop();
+    if(value===null||typeof value!=='object')continue;
+    for(const [k,v] of Object.entries(value)){
+      if(k==='uri'||k==='url')fail('resource references are not allowed');
+      if(['extensions','extensionsUsed','extensionsRequired'].includes(k)&&
+         v!==null&&typeof v==='object'&&Object.keys(v).length)fail('extensions are not supported');
+      if(v&&typeof v==='object')pending.push(v);
+    }
+  }
+}
+
+function inspect(bytes,limits){
+  const {doc,bin}=chunks(bytes,limits);
+  rejectReferences(doc);
+  if(doc.asset?.version!=='2.0')fail('expected glTF 2.0 asset');
+  const buffers=list(doc.buffers,1,'buffers');
+  const declared=buffers[0]?.byteLength;
+  if(buffers.length!==1||!int(declared,1,bin.length)||bin.length-declared>3)fail('invalid embedded buffer');
+  const views=list(doc.bufferViews,limits.bufferViews,'buffer views').map(v=>{
+    object(v,'buffer view');const offset=v.byteOffset??0;
+    if(v.buffer!==0||!int(offset,0,declared)||!int(v.byteLength,1,declared-offset))fail('invalid buffer view bounds');
+    if(v.byteStride!==undefined&&(!int(v.byteStride,4,252)||v.byteStride%4))fail('invalid buffer stride');
+    return {...v,offset};
+  });
+  let decodedBytes=0;
+  const accessors=list(doc.accessors,limits.accessors,'accessors').map(a=>{
+    object(a,'accessor');
+    if(a.sparse!==undefined)fail('sparse accessors are not supported');
+    const view=item(views,a.bufferView,'accessor view');
+    const component=COMPONENT[a.componentType],elements=ELEMENT[a.type];
+    if(!component||!elements||!int(a.count,1,limits.decodedBytes))fail('invalid accessor layout');
+    if(a.type==='MAT4'&&a.componentType!==5126)fail('matrix accessors require floats');
+    const element=component*elements,offset=a.byteOffset??0,stride=view.byteStride??element;
+    if(!int(offset,0,view.byteLength)||offset%component||((view.offset+offset)%component)||
+       stride<element||offset+(a.count-1)*stride+element>view.byteLength)fail('accessor exceeds view');
+    decodedBytes+=a.count*element;
+    if(decodedBytes>limits.decodedBytes)fail('decoded attribute budget');
+    return {...a,offset,view,stride};
+  });
+  const images=list(doc.images,limits.images,'images');
+  let texturePixels=0;
+  for(const image of images){
+    if(image?.mimeType!=='image/png')fail('only embedded PNG images are supported');
+    const {offset,byteLength}=item(views,image.bufferView,'image view');
+    if(byteLength<33)fail('invalid PNG header');
+    const png=new DataView(bin.buffer,bin.byteOffset+offset,byteLength);
+    if(png.getUint32(0)!==0x89504e47||png.getUint32(4)!==0x0d0a1a0a||
+       png.getUint32(8)!==13||png.getUint32(12)!==0x49484452)fail('invalid PNG header');
+    const w=png.getUint32(16),h=png.getUint32(20);
+    if(!int(w,1,limits.imageSide)||!int(h,1,limits.imageSide))fail('image dimensions exceed budget');
+    texturePixels+=w*h;if(texturePixels>limits.texturePixels)fail('texture pixel budget');
+  }
+  for(const texture of list(doc.textures,64,'textures'))item(images,texture?.source,'texture image');
+  const materials=list(doc.materials,128,'materials');
+  let vertices=0,triangles=0,primitives=0,declaredPrimitives=0;
+  const maxIndex=new Map();
+  const indexReader=new DataView(bin.buffer,bin.byteOffset,bin.byteLength);
+  const meshes=list(doc.meshes,256,'meshes').map(m=>{
+    const ps=list(m?.primitives,128,'primitives');
+    if(!ps.length)fail('empty mesh');
+    declaredPrimitives+=ps.length;if(declaredPrimitives>512)fail('primitive budget');
+    return ps.map(p=>{
+      object(p,'primitive');
+      if((p.mode??4)!==4||p.targets!==undefined)fail('only triangle meshes without morph targets are supported');
+      const attributes=object(p.attributes,'attributes');
+      if(Object.keys(attributes).length>12)fail('attribute budget');
+      const pos=item(accessors,attributes.POSITION,'POSITION');
+      if(pos.type!=='VEC3'||pos.componentType!==5126)fail('expected float POSITION VEC3');
+      for(const i of Object.values(attributes))if(item(accessors,i,'attribute').count!==pos.count)fail('attribute count mismatch');
+      if(p.material!==undefined)item(materials,p.material,'material');
+      let indexCount=pos.count;
+      if(p.indices!==undefined){
+        const index=item(accessors,p.indices,'index accessor');
+        if(index.type!=='SCALAR'||![5121,5123,5125].includes(index.componentType)||index.view.byteStride!==undefined)
+          fail('invalid triangle index accessor');
+        indexCount=index.count;
+        if(indexCount>limits.triangles*3)fail('triangle budget');
+        if(!maxIndex.has(p.indices)){
+          let highest=0;
+          for(let i=0,offset=index.view.offset+index.offset;i<indexCount;i++,offset+=index.stride){
+            const n=index.componentType===5121?indexReader.getUint8(offset):index.componentType===5123?
+              indexReader.getUint16(offset,true):indexReader.getUint32(offset,true);
+            highest=Math.max(highest,n);
+          }
+          maxIndex.set(p.indices,highest);
+        }
+        if(maxIndex.get(p.indices)>=pos.count)fail('triangle index out of bounds');
+      }
+      if(indexCount%3||indexCount<3)fail('invalid triangle count');
+      return {vertices:pos.count,triangles:indexCount/3};
+    });
+  });
+  const nodes=list(doc.nodes,limits.nodes,'nodes'), parents=new Map();
+  for(const [index,node] of nodes.entries()){
+    object(node,'node');
+    for(const [key,n] of [['matrix',16],['translation',3],['rotation',4],['scale',3]])numberArray(node[key],n,key);
+    if(node.mesh!==undefined){
+      for(const p of item(meshes,node.mesh,'node mesh')){
+        vertices+=p.vertices;triangles+=p.triangles;primitives++;
+        if(vertices>limits.vertices||triangles>limits.triangles)fail('instantiated geometry budget');
+      }
+    }
+    for(const child of list(node.children,limits.nodes,'children')){
+      item(nodes,child,'child');
+      if(parents.has(child))fail('node has multiple parents');
+      parents.set(child,index);
+    }
+  }
+  nodes.forEach((_,index)=>{
+    const seen=new Set();
+    for(let i=index;i!==undefined;i=parents.get(i)){
+      if(seen.size===32||seen.has(i))fail('cyclic or too deep node graph');
+      seen.add(i);
+    }
+  });
+  const scenes=list(doc.scenes,1,'scenes');
+  if(scenes.length!==1||(doc.scene??0)!==0)fail('expected one scene');
+  const roots=new Set();
+  for(const i of list(scenes[0]?.nodes,limits.nodes,'scene roots')){
+    item(nodes,i,'scene root');if(parents.has(i)||roots.has(i))fail('invalid scene root');
+    roots.add(i);
+  }
+  const reachable=[...roots];
+  let visibleGeometry=false;
+  while(reachable.length){
+    const n=nodes[reachable.pop()];
+    visibleGeometry||=n.mesh!==undefined;
+    reachable.push(...(n.children??[]));
+  }
+  if(!visibleGeometry||!primitives)fail('empty render geometry');
+  const skins=list(doc.skins,32,'skins');
+  for(const n of nodes)if(n.skin!==undefined)item(skins,n.skin,'skin');
+  for(const skin of skins){
+    for(const i of list(skin?.joints,128,'joints'))item(nodes,i,'joint');
+    if(skin?.skeleton!==undefined)item(nodes,skin.skeleton,'skeleton');
+    if(skin?.inverseBindMatrices!==undefined){
+      const a=item(accessors,skin.inverseBindMatrices,'inverse bind matrices');
+      if(a.type!=='MAT4'||a.count!==skin.joints?.length)fail('invalid inverse bind matrices');
+    }
+  }
+  const names=new Set(),checkedTimes=new Set();let animationKeys=0;
+  for(const animation of list(doc.animations,limits.clips,'clips')){
+    if(typeof animation?.name!=='string'||!animation.name.trim()||animation.name.length>96||names.has(animation.name))
+      fail('clips must be named and unique');
+    names.add(animation.name);
+    const samplers=list(animation.samplers,256,'animation samplers');
+    for(const channel of list(animation.channels,256,'animation channels')){
+      const s=item(samplers,channel?.sampler,'animation sampler');
+      const a=item(accessors,s?.input,'animation input'), b=item(accessors,s?.output,'animation output');
+      const path=channel.target?.path;
+      item(nodes,channel.target?.node,'animation node');
+      if(a.type!=='SCALAR'||a.componentType!==5126||b.componentType!==5126||
+         !['translation','rotation','scale'].includes(path)||b.type!==(path==='rotation'?'VEC4':'VEC3')||
+         !['LINEAR','STEP'].includes(s.interpolation??'LINEAR')||a.count!==b.count)fail('unsupported animation channel');
+      animationKeys+=a.count;if(animationKeys>limits.animationKeys)fail('animation key budget');
+      if(!checkedTimes.has(s.input)){
+        let prev=-1;
+        for(let i=0,offset=a.view.offset+a.offset;i<a.count;i++,offset+=a.stride){
+          const t=indexReader.getFloat32(offset,true);
+          if(!Number.isFinite(t)||t<0||t<=prev)fail('invalid or unordered animation time');
+          prev=t;
+        }
+        checkedTimes.add(s.input);
+      }
+    }
+  }
+  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names]};
+}
+
+export function inspectLocalGlb(input, limits={}){
+  const bounded=options(limits);
+  return inspect(bytesOf(input,bounded.bytes),bounded);
+}
+
+export async function createAssetCatalog(records,limits={}){
+  const bounded=options(limits),assets=new Map();
+  let total=0;
+  for(const record of list(records,bounded.assets,'assets')){
+    const {id,sha256,license,provenance,bytes}=object(record,'asset record');
+    if(typeof id!=='string'||!ID.test(id)||assets.has(id)||typeof sha256!=='string'||!HEX.test(sha256)||
+       typeof license!=='string'||!license.trim()||license.length>128||
+       typeof provenance!=='string'||!provenance.trim()||provenance.length>512)fail('invalid asset manifest');
+    const input=bytesOf(bytes,bounded.bytes);
+    total+=input.byteLength;
+    if(total>bounded.catalogBytes)fail('catalog byte budget');
+    // Own a private copy before the asynchronous integrity check. Do not
+    // retain references to mutable input or return catalog byte storage.
+    const owned=Uint8Array.from(input);
+    const statistics=inspect(owned,bounded);
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
+    if(actual!==sha256)fail('asset hash mismatch');
+    assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
+  }
+  return Object.freeze({
+    list:()=>[...assets.values()].map(({metadata:{id,clips}})=>({id,clips:[...clips]})),
+    metadata(id){const entry=assets.get(id);return entry?structuredClone(entry.metadata):undefined;},
+    read(id){const entry=assets.get(id);if(!entry)fail('unknown asset ID');return entry.owned.slice().buffer;},
+  });
+}
