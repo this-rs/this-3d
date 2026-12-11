@@ -12,9 +12,11 @@ export type WorldDocument = {
     gravity?: Vec3Array;
     terrain?: {vertices: number[]; triangles: number[]};
     actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
-    bodies?: {id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
+    bodies?: ({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
-      collisionGroups?: CollisionGroups}[];
+      collisionGroups?: CollisionGroups} & (
+        {sensor?: never} | {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>}
+      ))[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: WorldJoint[];
   };
@@ -104,7 +106,9 @@ export type PointSpringSpec = {
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]};
+/** An authored body crossed the sampled overlap boundary after this receipt's tick. */
+export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'};
+export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; sensorEvents?: SensorEvent[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
   readonly tick: number;

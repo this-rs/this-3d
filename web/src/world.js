@@ -7,6 +7,7 @@ import {validateSceneV2} from './scene-schema.js';
 export const WORLD_FORMAT='this.world/1';
 const MAX_TICK=1_000_000;
 const QUERY_LIMIT=10_000;
+const MAX_SENSORS=16;
 const BODY_MODES=['fixed','dynamic','kinematic'];
 const MAX_WRENCH_MAGNITUDE=1_000_000;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -33,7 +34,7 @@ function normalize(source,assetCatalog){
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
   const entityIds=new Set(), bodySpecs=new Map();
-  let colliderCount=actors.length;
+  let colliderCount=actors.length,sensorCount=0;
   for(const a of actors){
     object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
     if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
@@ -43,10 +44,15 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     validateCollisionGroups(b.collisionGroups);
+    if(b.sensor!==undefined){
+      if(b.sensor!==true||b.mode!=='fixed'||b.shape?.kind==='compound')
+        throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
+      if(++sensorCount>MAX_SENSORS)throw new RangeError('World sensor budget exceeded');
+    }
     // Retain the original union of allowed keys for standalone JSON primitives.
     if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
     colliderCount+=validateRigidShape(b.shape).parts.length;
@@ -74,7 +80,7 @@ function normalize(source,assetCatalog){
     const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
     object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
-    if((!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||
+    if((!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
        !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
     if(revolute){
       if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
@@ -169,6 +175,39 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     }
     const ordered=actors.map(a=>a.id).sort(), all=[...ordered,...bodies.map(b=>b.id)];
     const bodyIds=bodies.map(b=>b.id).sort();
+    const sensors=bodyIds.filter(id=>authoredBodies.get(id).sensor===true);
+    const targets=sensors.length?bodyIds.filter(id=>authoredBodies.get(id).mode!=='fixed'):[];
+    const solids=new Map(targets.map(id=>{
+      const shape=authoredBodies.get(id).shape;
+      const shapes=shape.kind==='compound'?shape.parts.map(p=>p.shape):[shape];
+      // The controller uses triangle surfaces for large kinematic boxes.
+      // Sensor occupancy is of the authored solid volume, including its interior.
+      return [id,shapes.map(part=>part.kind==='box'?new world.R.Cuboid(...part.halfExtents):undefined)];
+    }));
+    const groups=id=>authoredBodies.get(id).collisionGroups??[0xffff,0xffff];
+    // Compile admitted pairs once, in lexical order. Sample true geometric overlaps
+    // at committed poses, not backend contact graph events (which can lag motion).
+    const pairs=sensors.flatMap(sensor=>{
+      const [m,f]=groups(sensor);
+      return targets.filter(body=>{
+        const [otherM,otherF]=groups(body);
+        return (m&otherF)!==0&&(otherM&f)!==0;
+      }).map(body=>({sensor,body}));
+    });
+    function overlaps({sensor,body}){
+      const target=world.props.get(body)?.body;
+      if(!target)return false;
+      const zone=world.props.get(sensor).body.collider(0);
+      for(let i=0;i<target.numColliders();i++){
+        const part=target.collider(i);
+        if(zone.intersectsShape(solids.get(body)[i]??part.shape,part.translation(),part.rotation()))return true;
+      }
+      return false;
+    }
+    // A checkpoint after tick 0 already emitted any initial entries. Recover
+    // its baseline from saved Rapier poses without snapshotting a second cache.
+    const active=pairs.map(pair=>world.tickCount>0&&overlaps(pair));
+
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
     const reports=new Array(journalLimit);
     const journalBase=world.tickCount;
@@ -218,6 +257,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       // Use current collider transforms without mutating or relying on the
       // broad phase. Lexical ID and authored part order break exact TOI ties.
       for(const id of bodyIds){
+        if(authoredBodies.get(id).sensor)continue;
         const body=world.props.get(id)?.body;
         if(!body)continue;
         for(let i=0;i<body.numColliders();i++){
@@ -267,8 +307,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const hits=[];
       // Read committed colliders directly: no broad-phase refresh or mutation.
       for(const id of bodyIds){
-        const {mode:bodyMode,shape}=authoredBodies.get(id);
-        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
+        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
         const body=world.props.get(id)?.body;
         if(!body)continue;
         const parts=[];
@@ -298,8 +338,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const velocity=pt(unit), sphere=new world.R.Ball(radius), origin=pt(center);
       let nearest;
       for(const id of bodyIds){
-        const {mode:bodyMode,shape}=authoredBodies.get(id);
-        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
+        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
         const body=world.props.get(id)?.body;
         if(!body)continue;
         for(let part=0;part<body.numColliders();part++){
@@ -439,6 +479,15 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       for(const event of despawned)tombstones.set(event.id,structuredClone(event));
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
+      if(pairs.length){
+        const sensorEvents=[];
+        for(let i=0;i<pairs.length;i++){
+          const inside=overlaps(pairs[i]);
+          if(inside!==active[i])sensorEvents.push({...pairs[i],kind:inside?'enter':'exit'});
+          active[i]=inside;
+        }
+        if(sensorEvents.length)receipt.sensorEvents=sensorEvents;
+      }
       if(wrenches.length)receipt.wrenches=wrenches;
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;

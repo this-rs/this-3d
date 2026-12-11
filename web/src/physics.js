@@ -274,7 +274,7 @@ export class PhysicsWorld{
     const riders=ridersClearOfStep(this,id,dx,vertical,dz);
     const terrainFilter=underground||separating?collider=>(!underground||collider.handle!==this.floorCollider.handle)&&!separating?.has(collider.handle):undefined;
     const filter=riders?collider=>!riders.has(collider.handle)&&(!terrainFilter||terrainFilter(collider)):terrainFilter;
-    const flags=dy===undefined?undefined:this.R.QueryFilterFlags.EXCLUDE_SENSORS;
+    const flags=this.R.QueryFilterFlags.EXCLUDE_SENSORS;
     const desired={x:dx,y:vertical,z:dz};
     this.controller.computeColliderMovement(o.collider,desired,flags,undefined,filter);
     let c=this.controller.computedMovement();
@@ -324,19 +324,22 @@ export class PhysicsWorld{
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
-      density=1, friction=.6, restitution=0, collisionGroups}=spec;
+      density=1, friction=.6, restitution=0, collisionGroups, sensor}=spec;
     if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
     const groups=validateCollisionGroups(collisionGroups);
+    if(sensor!==undefined&&(sensor!==true||!fixed||shape?.kind==='compound'))
+      throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
     const R=this.R, {parts,radius}=validateRigidShape(shape);
     const colliders=parts.map(part=>{
-      const collider=(part.shape.kind==='box'&&(fixed||kinematic)
+      const collider=(part.shape.kind==='box'&&!sensor&&(fixed||kinematic)
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))
         .setDensity(density).setFriction(friction).setRestitution(restitution);
       if(groups!==undefined)collider.setCollisionGroups(groups);
+      if(sensor===true)collider.setSensor(true);
       if(part.position)collider.setTranslation(...part.position);
       if(part.rotation)collider.setRotation(unitRotation(part.rotation));
       return collider;
