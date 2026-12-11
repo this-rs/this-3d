@@ -6,7 +6,7 @@ export interface ShallowWater2DState {
   dischargeZ: Float64Array;
 }
 export interface ShallowWater2DCheckpoint extends ShallowWater2DState {
-  format: 'this-3d.shallow-water-2d/2';
+  format: 'this-3d.shallow-water-2d/3';
   producer: string;
   config: string;
 }
@@ -18,6 +18,8 @@ export interface ShallowWater2DOptions {
   dz: number;
   gravity?: number;
   boundary?: 'periodic' | 'reflecting';
+  /** Opt in to zero depth and conservative wetting; shallow films have zero discharge. */
+  allowDry?: boolean;
   depth: readonly number[] | Float64Array;
   dischargeX?: readonly number[] | Float64Array;
   dischargeZ?: readonly number[] | Float64Array;

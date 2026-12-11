@@ -91,7 +91,7 @@ test('strict wetness, trusted producer and atomic CFL rejection; exact detached 
   throws(()=>model.advance(60),/CFL substep budget/);
   deepEqual(model.checkpoint(),before);
   throws(()=>createShallowWater2D({...options,depth:[0,...options.depth.slice(1)]}),/wet cell/);
-  throws(()=>createShallowWater2D({...options,allowDry:true}),/options/);
+  throws(()=>createShallowWater2D({...options,allowDry:'yes'}),/allowDry/);
   throws(()=>createShallowWater2D({...options,dischargeX:options.depth.map(h=>800*h),
     dischargeZ:options.depth.map(h=>800*h)}),/speed bounds/);
   throws(()=>createShallowWater2D({...options,snapshot:{...before,producer:'wrong',get depth(){throw Error('read foreign depth');}}}),/checkpoint/);
@@ -190,7 +190,7 @@ test('static bed is detached, bounded, and included in same-producer checkpoint 
   near(solver.bedElevation()[0],0,0);
   const changed=bedElevation.slice();changed[4]+=1e-12;
   throws(()=>createShallowWater2D({...options,bedElevation:changed,snapshot:saved}),/checkpoint/);
-  throws(()=>createShallowWater2D({...options,snapshot:{...saved,format:'this-3d.shallow-water-2d/1'}}),/checkpoint/);
+  throws(()=>createShallowWater2D({...options,snapshot:{...saved,format:'this-3d.shallow-water-2d/2'}}),/checkpoint/);
   throws(()=>createShallowWater2D({...options,bedElevation:depth.map(()=>10001)}),/bounds/);
   throws(()=>createShallowWater2D({...options,bedElevation:[1]}),/bedElevation/);
   throws(()=>solver.advance(60),/CFL substep budget/);
@@ -198,4 +198,107 @@ test('static bed is detached, bounded, and included in same-producer checkpoint 
   bedElevation[0]=42;
   for(let i=0;i<20;i++)deepEqual(solver.advance(.02),resumed.advance(.02));
   deepEqual(solver.state(),resumed.state());
+});
+
+test('dry-bed Ritter rarefaction converges in both axes without water injection',t=>{
+  const g=9.81,h0=.4,c=Math.sqrt(g*h0),time=.4,span=.85,L=8;
+  const rear=-c*time,front=2*c*time;
+  // Exact cell averages: integrate the quadratic Ritter depth and its
+  // cubic discharge in similarity coordinates, not point samples.
+  function exact(a,b){
+    const l=Math.max(a,rear),r=Math.min(b,front);
+    const still=h0*Math.max(0,Math.min(b,rear)-a);
+    if(l>=r)return [still/(b-a),0];
+    const y=s=>2*c-s/time;
+    const h=(y(l)**3-y(r)**3)*time/(27*g);
+    const q=(c*(y(l)**3-y(r)**3)-(y(l)**4-y(r)**4)/4)*2*time/(27*g);
+    return [(still+h)/(b-a),q/(b-a)];
+  }
+  for(const axis of ['x','z']){
+    let lastH=Infinity,lastQ=Infinity;
+    for(const n of [40,80,160,256]){
+      const xAxis=axis==='x',d=L/n,m=5,other=span/m;
+      const nx=xAxis?n:m,nz=xAxis?m:n,dx=xAxis?d:other,dz=xAxis?other:d;
+      const depth=rows(nx,nz,(x,z)=>(xAxis?x:z)<n/2?h0:0);
+      const opts={nx,nz,dx,dz,depth,allowDry:true,boundary:'reflecting'};
+      const model=createShallowWater2D(opts);
+      for(let i=0;i<4;i++)model.advance(time/8);
+      const snap=model.checkpoint();
+      const resumed=createShallowWater2D({...opts,snapshot:JSON.parse(JSON.stringify(snap,
+        (_k,v)=>v instanceof Float64Array?Array.from(v):v))});
+      for(let i=0;i<4;i++)deepEqual(model.advance(time/8),resumed.advance(time/8));
+      deepEqual(model.checkpoint(),resumed.checkpoint());
+      const s=model.state(),q=s[xAxis?'dischargeX':'dischargeZ'],tangent=s[xAxis?'dischargeZ':'dischargeX'];
+      let hErr=0,qErr=0,thresholdTip=-Infinity,exactTip=-Infinity;
+      for(let j=0;j<n;j++){
+        const a=j*d-L/2,b=a+d,[hExact,qExact]=exact(a,b),i=xAxis?j:j*nx;
+        hErr+=Math.abs(s.depth[i]-hExact)/n;
+        qErr+=Math.abs(q[i]-qExact)/n;
+        if(s.depth[i]>.01)thresholdTip=(a+b)/2;
+        if(hExact>.01)exactTip=(a+b)/2;
+      }
+      near(sum(s.depth)*dx*dz,.5*L*span*h0,2e-13);
+      ok(s.depth.every((h,i)=>h>=0&&tangent[i]===0&&(h>1e-10||q[i]===0)));
+      ok(s.depth.some(h=>h<=1e-10)&&s.depth.some((h,i)=>depth[i]===0&&h>.01));
+      ok(hErr<lastH&&qErr<lastQ);
+      t.diagnostic(JSON.stringify({axis,n,hErr,qErr,thresholdTip,exactTip}));
+      if(n===256){
+        ok(hErr<.006&&qErr<.009);
+        ok(Math.abs(thresholdTip-exactTip)<.22);
+      }
+      lastH=hErr;lastQ=qErr;
+    }
+  }
+});
+
+test('a partially dry sloping lake stays at rest pointwise across both axes and boundaries',()=>{
+  const nx=17,nz=13,dx=.27,dz=.31;
+  const bedElevation=rows(nx,nz,(x,z)=>.074*x+.053*z+.05*Math.sin(.93*x-.74*z));
+  const depth=bedElevation.map(b=>Math.max(0,.82-b));
+  ok(depth.some(h=>h===0)&&depth.some(h=>h>.5));
+  for(const boundary of ['periodic','reflecting']){
+    const model=createShallowWater2D({nx,nz,dx,dz,depth,bedElevation,boundary,allowDry:true});
+    for(let i=0;i<150;i++)model.advance(.013);
+    const s=model.state();
+    near(sum(s.depth)*dx*dz,sum(depth)*dx*dz,2e-13);
+    for(let i=0;i<depth.length;i++){
+      near(s.depth[i],depth[i],2e-15);
+      near(s.dischargeX[i],0,2e-15);
+      near(s.dischargeZ[i],0,2e-15);
+      if(depth[i]===0){
+        equal(s.depth[i],0);equal(s.dischargeX[i],0);equal(s.dischargeZ[i],0);
+      }
+    }
+  }
+});
+
+test('dry opt-in protects film depth, restore identity, momentum and atomic budgets',()=>{
+  const opts={nx:3,nz:3,dx:.1,dz:.1,allowDry:true,depth:Array(9).fill(0)};
+  const bad=opts.depth.slice();bad[0]=1e-20;
+  for(const axis of ['dischargeX','dischargeZ']){
+    throws(()=>createShallowWater2D({...opts,[axis]:bad}),/dry discharge/);
+    throws(()=>createShallowWater2D({...opts,depth:Array(9).fill(1e-11),[axis]:bad}),/dry discharge/);
+  }
+  const empty=createShallowWater2D(opts);
+  equal(empty.advance(60).substeps,1);
+  deepEqual(Array.from(empty.state().depth),opts.depth);
+  const film=createShallowWater2D({...opts,depth:Array(9).fill(1e-11)});
+  film.advance(1);
+  ok(film.state().depth.every(h=>h===1e-11));
+  const shared={...opts,depth:Array(9).fill(.8)};
+  const snapshot=createShallowWater2D(shared).checkpoint();
+  throws(()=>createShallowWater2D({...shared,allowDry:false,snapshot}),/checkpoint/);
+  const partly=createShallowWater2D({...opts,depth:[.8,...opts.depth.slice(1)]});
+  const initial=partly.checkpoint();
+  throws(()=>partly.advance(60),/CFL substep budget/);
+  deepEqual(partly.checkpoint(),initial);
+  // The initial speed is legal; finite pressure gradients drive a cell past
+  // the admitted speed during the step. The solver must not clip that state.
+  const fastDepth=[.1,.2,0,.4,.5,.6,0,.8,.9];
+  const fast=createShallowWater2D({...opts,dx:1,dz:1,depth:fastDepth,
+    dischargeX:fastDepth.map(h=>h*999.999999)});
+  const beforeFast=fast.checkpoint();
+  throws(()=>fast.advance(.001),/speed bounds/);
+  deepEqual(fast.checkpoint(),beforeFast);
+
 });
