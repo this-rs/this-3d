@@ -6,6 +6,7 @@ From `web/`, with the locked dependencies and a local Chrome already installed:
 npm ci --ignore-scripts --offline # only needed if node_modules is absent; requires a warm npm cache
 CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
 INSTANCES=192 CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
+GPU_TIMING=1 GL_BACKEND=default CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
 ```
 
 The runner starts an isolated loopback server and a fresh Chrome session. It
@@ -46,8 +47,27 @@ Chromium. To see the workload, serve `web/` locally and visit
   buffers disappear.
 - Default renderer is Chrome's ANGLE/SwiftShader software path to keep the
   setup reproducible. `GL_BACKEND=default` asks Chrome for its default path;
-  check the reported renderer before interpreting timings. No GPU timer
-  query is used, and GPU time and GPU memory are reported as unmeasured.
+  check the reported renderer before interpreting timings. GPU memory
+  is not measured.
+
+## Optional WebGL elapsed queries
+
+Set `GPU_TIMING=1` or open `/examples/loaded-glb-profile/?gpu=1`.
+The original CPU and frame-interval passes run first, without queries. A
+separate warmed series in the same order wraps each measured render in a
+[`TIME_ELAPSED_EXT` query](https://registry.khronos.org/webgl/extensions/EXT_disjoint_timer_query_webgl2/).
+The benchmark polls availability on later frames, gives unresolved queries
+up to 24 extra frames after submission ends, and deletes all queries. A
+disjoint timer or lost context discards that entire pass; pending, invalid
+or unallocated queries never become timing values. The output distinguishes
+disabled, unsupported, unavailable, partial and complete measurements. Each
+profile's `gpuElapsedMs` is null if it had no valid samples. Timing is never
+substituted with CPU or frame intervals.
+
+The query covers commands issued by the measured scene render, not browser
+compositing, display latency, resource memory, or end-to-end frame time.
+With SwiftShader it is a software graphics-backend elapsed value, not
+physical GPU work; use the reported renderer to interpret the number.
 
 The runner asserts scene structure, counts, sample presence and resource
 isolation, never a minimum FPS or maximum frame time. It does not cover

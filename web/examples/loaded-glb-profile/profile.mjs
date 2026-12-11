@@ -3,6 +3,7 @@ import {createAssetCatalog} from '../../src/asset-catalog.js';
 import {createAssetLod} from '../../src/asset-lod.js';
 import {buildSceneV2WithAssets} from '../../src/scene-v2.js';
 import {families,marker} from './models.mjs';
+import {collectGpuPass,elapsedTimer} from './gpu-timer.mjs';
 
 const digests={
   'capsule-detail':'7388279e27ce4c607628de9c37db500e2fef9835ca8efad78303315ed91d0231',
@@ -41,7 +42,7 @@ function int(value,low,high){
   return value;
 }
 
-async function run({instances=96,warmFrames=8,frames=24}={}){
+async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
   int(instances,32,192);int(warmFrames,2,24);int(frames,4,96);
   if(instances%4)throw new TypeError('Use a multiple of four instances for equal representation');
   const originals=[],models=new Map(),assets=[],entries=[];
@@ -92,7 +93,7 @@ async function run({instances=96,warmFrames=8,frames=24}={}){
     // visibility changes, so no claimed memory savings from hiding a model.
     const profiles={};
     const order=['all-detail','mixed','mixed','all-detail'];
-    for(const mode of order){
+    function select(mode){
       const mixed=mode==='mixed',visible=[];
       let expectedCalls=0,expectedTriangles=0,liteInstances=0;
       for(const {lod,node,roots} of entries){
@@ -101,12 +102,19 @@ async function run({instances=96,warmFrames=8,frames=24}={}){
         expectedCalls+=draws;expectedTriangles+=triangles;
         liteInstances+=Number(id.endsWith('-lite'));visible.push(roots[id]);
       }
-      const current=profiles[mode]??={
-        expected:{calls:expectedCalls,triangles:expectedTriangles},liteInstances,
-        activeGeometry:countGeometryBuffers(visible),renderCounts:[],cpu:[],raf:[],
+      return {visible,expected:{calls:expectedCalls,triangles:expectedTriangles},liteInstances};
+    }
+    const draw=()=>renderer.render(scene,camera);
+    async function warm(){
+      for(let i=0;i<warmFrames;i++){await nextFrame();draw();}
+    }
+    for(const mode of order){
+      const {expected,liteInstances,visible}=select(mode);
+      const current=profiles[mode]??={expected,liteInstances,
+        activeGeometry:countGeometryBuffers(visible),renderCounts:[],cpu:[],raf:[],gpu:[],
       };
       status.textContent=`Profiling ${mode} (${instances} models)…`;
-      for(let i=0;i<warmFrames;i++){await nextFrame();renderer.render(scene,camera);}
+      await warm();
       let previous;
       for(let i=0;i<frames;i++){
         const frameTime=await nextFrame();
@@ -119,15 +127,33 @@ async function run({instances=96,warmFrames=8,frames=24}={}){
         current.renderCounts.push({calls,triangles});
       }
     }
+    const timer=gpuTiming?elapsedTimer(gl):{ext:null,counterBits:null};
+    const gpuReport={status:gpuTiming?'unsupported':'not-requested',counterBits:timer.counterBits,
+      method:timer.ext?'EXT_disjoint_timer_query_webgl2/TIME_ELAPSED_EXT':null,passes:[]};
+    if(timer.ext){
+      // Measure a separate ABBA series. Enabling timer queries can affect
+      // command submission, so GPU passes never enter the CPU/rAF summaries.
+      for(const mode of order){
+        select(mode);
+        status.textContent=`Reading WebGL timer: ${mode} (${instances} models)…`;
+        await warm();
+        const {nanoseconds,...report}=await collectGpuPass(gl,timer.ext,draw,nextFrame,{frames});
+        profiles[mode].gpu.push(...nanoseconds.map(ns=>ns/1e6));
+        gpuReport.passes.push({mode,...report,samples:nanoseconds.length});
+      }
+      gpuReport.status=gpuReport.passes.every(p=>p.status==='measured')?'measured':
+        gpuReport.passes.some(p=>p.samples>0)?'partial':'unavailable';
+    }
     const result={
       workload:{instances,variants:models.size,families:families.map(f=>f.id),decodedInstances:2*instances,
         shards:assets.length,width,height,pixelRatio:1,antialias:false,shadows:false,textures:false,skinning:false,
         warmFrames,framesPerPass:frames,order,threshold,hysteresis},
       memory:{catalogGlbBytes:originals.reduce((n,r)=>n+r.bytes.byteLength,0),residentGeometry,
         jsHeapBefore:startingHeap,jsHeapAfter:heap(),gpuBytes:null},
-      loadMs,renderer:rendererName,gpuTimerMs:null,gpuTimerStatus:'not measured (no GPU timer query used)',
-      profiles:Object.fromEntries(Object.entries(profiles).map(([name,{cpu,raf,...data}])=>[name,
-        {...data,observed:data.renderCounts[0],cpuSubmissionMs:summarize(cpu),rafIntervalMs:summarize(raf)}])),
+      loadMs,renderer:rendererName,gpuTiming:gpuReport,
+      profiles:Object.fromEntries(Object.entries(profiles).map(([name,{cpu,raf,gpu,...data}])=>[name,
+        {...data,observed:data.renderCounts[0],cpuSubmissionMs:summarize(cpu),rafIntervalMs:summarize(raf),
+          gpuElapsedMs:gpu.length?summarize(gpu):null}])),
     };
     status.textContent=JSON.stringify(result,(name,value)=>name==='renderCounts'?undefined:value,2);
     return result;
@@ -139,4 +165,5 @@ async function run({instances=96,warmFrames=8,frames=24}={}){
 }
 
 window.loadedGlbProfile={prepareModules:()=>import('../../src/asset-three.js'),run};
-if(!new URLSearchParams(location.search).has('manual'))run().catch(error=>{status.textContent=String(error);});
+const pageOptions=new URLSearchParams(location.search);
+if(!pageOptions.has('manual'))run({gpuTiming:pageOptions.get('gpu')==='1'}).catch(error=>{status.textContent=String(error);});
