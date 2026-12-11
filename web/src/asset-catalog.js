@@ -10,6 +10,8 @@ const ELEMENT={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
 const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const CATALOGS=new WeakSet();
+// Brand means each private byte snapshot passed inspect(): catalog options
+// can only lower ASSET_LIMITS, and read() can return only independent copies.
 export const isAssetCatalog=value=>CATALOGS.has(value);
 export const isAssetId=value=>typeof value==='string'&&ID.test(value);
 const fail=message=>{throw new TypeError('GLB: '+message)};
