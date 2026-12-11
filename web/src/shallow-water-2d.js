@@ -1,6 +1,6 @@
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 
-const FORMAT='this-3d.shallow-water-2d/1';
+const FORMAT='this-3d.shallow-water-2d/2';
 function need(condition,field){
   if(!condition)throw new RangeError('Invalid shallow-water 2D '+field);
 }
@@ -8,15 +8,12 @@ const bounded=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
 
 export function createShallowWater2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
-    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','snapshot'].includes(k)), 'options');
+    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','snapshot'].includes(k)), 'options');
   const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',snapshot}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,10000)&&bounded(dz,.001,10000)&&bounded(gravity,.001,100),'units');
   need(boundary==='periodic'||boundary==='reflecting','boundary');
   const n=nx*nz,reflect=boundary==='reflecting';
-  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary]);
-  if(snapshot!==undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&
-    snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
   function copy(input,name){
     need((Array.isArray(input)||input instanceof Float64Array)&&input.length===n,name);
     const out=new Float64Array(n);
@@ -27,6 +24,12 @@ export function createShallowWater2D(options){
     }
     return out;
   }
+  const authoredBed=options.bedElevation===undefined?undefined:copy(options.bedElevation,'bedElevation');
+  if(authoredBed)need(authoredBed.every(value=>bounded(value,-1e4,1e4)),'bed elevation bounds');
+  const bed=authoredBed?.some(value=>value!==authoredBed[0])?authoredBed:undefined;
+  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,authoredBed&&Array.from(authoredBed)]);
+  if(snapshot!==undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&
+    snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
   function validate(h,x,z){
     need(bounded(h,1e-6,1e4)&&bounded(Math.hypot(x/h,z/h),0,1000),'wet cell or speed bounds');
   }
@@ -52,6 +55,20 @@ export function createShallowWater2D(options){
     const u=new Float64Array(n),v=new Float64Array(n),p=new Float64Array(n),c=new Float64Array(n);
     const fxh=new Float64Array(n),fxx=new Float64Array(n),fxz=new Float64Array(n);
     const fzh=new Float64Array(n),fzx=new Float64Array(n),fzz=new Float64Array(n);
+    // Mass and transverse momentum use shared conservative fluxes. Only normal
+    // momentum gets side-specific hydrostatic corrections at an internal face.
+    const fxxRight=bed?new Float64Array(n):fxx,fzzRight=bed?new Float64Array(n):fzz;
+    function hydrostatic(i,j,normal,tangent,mass,force,transverse,forceRight){
+      const rise=bed[j]-bed[i];
+      const hl=Math.max(0,H[i]-Math.max(0,rise)),hr=Math.max(0,H[j]-Math.max(0,-rise));
+      const ql=hl*normal[i],qr=hr*normal[j],tl=hl*tangent[i],tr=hr*tangent[j];
+      const a=Math.max(Math.abs(normal[i])+Math.sqrt(gravity*hl),Math.abs(normal[j])+Math.sqrt(gravity*hr));
+      const pl=.5*gravity*hl**2,pr=.5*gravity*hr**2;
+      const flux=.5*(ql*normal[i]+pl+qr*normal[j]+pr-a*(qr-ql));
+      mass[i]=.5*(ql+qr-a*(hr-hl));
+      force[i]=flux-pl+p[i];forceRight[i]=flux-pr+p[j];
+      transverse[i]=.5*(tl*normal[i]+tr*normal[j]-a*(tr-tl));
+    }
     while(elapsed<seconds){
       need(substeps<256,'CFL substep budget');
       let ax=0,az=0;
@@ -65,6 +82,8 @@ export function createShallowWater2D(options){
         const j=z*nx+(x+1)%nx,k=((z+1)%nz)*nx+x;
         if(reflect&&x===nx-1){
           fxh[i]=fxz[i]=0;fxx[i]=X[i]*u[i]+p[i]+(Math.abs(u[i])+c[i])*X[i];
+        }else if(bed){
+          hydrostatic(i,j,u,v,fxh,fxx,fxz,fxxRight);
         }else{
           const a=Math.max(Math.abs(u[i])+c[i],Math.abs(u[j])+c[j]);
           fxh[i]=.5*(X[i]+X[j]-a*(H[j]-H[i]));
@@ -73,6 +92,8 @@ export function createShallowWater2D(options){
         }
         if(reflect&&z===nz-1){
           fzh[i]=fzx[i]=0;fzz[i]=Z[i]*v[i]+p[i]+(Math.abs(v[i])+c[i])*Z[i];
+        }else if(bed){
+          hydrostatic(i,k,v,u,fzh,fzz,fzx,fzzRight);
         }else{
           const a=Math.max(Math.abs(v[i])+c[i],Math.abs(v[k])+c[k]);
           fzh[i]=.5*(Z[i]+Z[k]-a*(H[k]-H[i]));
@@ -85,10 +106,10 @@ export function createShallowWater2D(options){
         const i=z*nx+x,j=z*nx+(x+nx-1)%nx,k=((z+nz-1)%nz)*nx+x;
         const left=reflect&&x===0,bottom=reflect&&z===0;
         hn[i]=H[i]-rx*(fxh[i]-(left?0:fxh[j]))-rz*(fzh[i]-(bottom?0:fzh[k]));
-        xn[i]=X[i]-rx*(fxx[i]-(left?X[i]*u[i]+p[i]-(Math.abs(u[i])+c[i])*X[i]:fxx[j]))
+        xn[i]=X[i]-rx*(fxx[i]-(left?X[i]*u[i]+p[i]-(Math.abs(u[i])+c[i])*X[i]:fxxRight[j]))
           -rz*(fzx[i]-(bottom?0:fzx[k]));
         zn[i]=Z[i]-rx*(fxz[i]-(left?0:fxz[j]))
-          -rz*(fzz[i]-(bottom?Z[i]*v[i]+p[i]-(Math.abs(v[i])+c[i])*Z[i]:fzz[k]));
+          -rz*(fzz[i]-(bottom?Z[i]*v[i]+p[i]-(Math.abs(v[i])+c[i])*Z[i]:fzzRight[k]));
         validate(hn[i],xn[i],zn[i]);
       }
       H=hn;X=xn;Z=zn;
@@ -100,5 +121,5 @@ export function createShallowWater2D(options){
     h=H;qx=X;qz=Z;time+=seconds;
     return {time,substeps};
   }
-  return Object.freeze({state,checkpoint,advance});
+  return Object.freeze({state,checkpoint,advance,bedElevation:()=>authoredBed?.slice()??new Float64Array(n)});
 }
