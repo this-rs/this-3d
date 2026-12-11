@@ -7,5 +7,7 @@
 <script type="module">
 import {createWorld} from '/src/world.js';
 import {makeTrace} from './trace.mjs';
+import {makeClearanceTrace} from '../world-clearance/trace.mjs';
 window.runWorldTrace = options => makeTrace(createWorld,options);
+window.runWorldClearance = options => makeClearanceTrace(createWorld,options);
 </script>
