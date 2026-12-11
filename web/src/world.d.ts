@@ -63,6 +63,24 @@ export type WorldSphereOverlapResult = {
   /** True when at least one further matching body was omitted. */
   truncated: boolean;
 };
+export type WorldSphereSweep = Omit<WorldSphereOverlap,'maxHits'> & {
+  direction: readonly [number, number, number];
+  /** Maximum travel of the sphere centre in metres. Direction is normalized. */
+  maxDistance: number;
+};
+export type WorldSphereSweepHit = {
+  id: string;
+  mode: WorldBodyMode;
+  part: number;
+  tick: number;
+  /** Travel of the sphere centre in metres; zero for starting overlap. */
+  distance: number;
+  /** World centre of the sphere at impact, not a surface contact point. */
+  center: Vec3Array;
+} & (
+  {initialOverlap: true; normal: null} |
+  {initialOverlap: false; normal: Vec3Array}
+);
 export type PointSpringSpec = {
   body: string;
   /** Material point in authored body-local metres, relative to the pose origin, not COM. */
@@ -93,6 +111,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   raycast(query: WorldRay): WorldRayHit | undefined;
   /** Query authored simulation rigid bodies, not actors, implicit terrain or renderables. */
   overlapSphere(query: WorldSphereOverlap): WorldSphereOverlapResult;
+  /** Sweep against committed authored bodies; returns the first hit or undefined. */
+  sweepSphere(query: WorldSphereSweep): WorldSphereSweepHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
