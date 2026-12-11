@@ -1,9 +1,11 @@
 import {
-  AmbientLight, BufferGeometry, Color, DataTexture, DirectionalLight, DoubleSide,
+  AmbientLight, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide,
   Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial, NearestFilter, OrthographicCamera,
-  PerspectiveCamera, PointLight, SRGBColorSpace, Scene, Uint32BufferAttribute, Vector3, WebGLRenderer,
+  LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, SRGBColorSpace, Scene, SphereGeometry,
+  Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
+import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
 export {validateSceneV2};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
@@ -26,6 +28,20 @@ function proceduralTexture(spec){
   return t;
 }
 
+function makePrimitive(p){
+  switch(p.kind){
+    case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
+    case 'sphere': return new SphereGeometry(p.radius??.5,24,16);
+    case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,24);
+    case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
+    case 'arrow': {
+      const l=p.length??1,r=p.radius??l*.035;
+      return new LatheGeometry([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]].map(a=>new Vector2(...a)),16);
+    }
+    default: throw new TypeError('Unsupported primitive');
+  }
+}
+
 // Creates scene data without requiring a DOM/GPU. The caller owns disposal.
 export function buildSceneV2(source){
   validateSceneV2(source);
@@ -39,15 +55,17 @@ export function buildSceneV2(source){
     ...(m.doubleSided?{side:DoubleSide}:{}),map:textures.get(m.baseColorTexture)??null,
   })]));
   for(const spec of source.nodes){
-    const geometry=new BufferGeometry(), m=spec.mesh;
-    geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
-    if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
-    const indices=Uint32Array.from(m.indices);
-    if(m.winding==='cw') for(let i=0;i<indices.length;i+=3) [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
-    geometry.setIndex(new Uint32BufferAttribute(indices,1));
-    if(m.normals)geometry.setAttribute('normal',new Float32BufferAttribute(m.normals,3));else geometry.computeVertexNormals();
+    const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive);
+    if(m){
+      geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
+      if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
+      const indices=Uint32Array.from(m.indices);
+      if(m.winding==='cw') for(let i=0;i<indices.length;i+=3) [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
+      geometry.setIndex(new Uint32BufferAttribute(indices,1));
+      if(m.normals)geometry.setAttribute('normal',new Float32BufferAttribute(m.normals,3));else geometry.computeVertexNormals();
+    }
     geometries.add(geometry);
-    const mesh=new Mesh(geometry,materials.get(spec.material??m.material)??fallback);
+    const mesh=new Mesh(geometry,materials.get(spec.material??m?.material)??fallback);
     mesh.name=spec.id;mesh.position.fromArray(spec.position??[0,0,0]);
     if(spec.quaternion)mesh.quaternion.fromArray(spec.quaternion).normalize();
     else if(spec.rotation)mesh.rotation.set(...spec.rotation.map(x=>x*DEG),'XYZ');
@@ -61,7 +79,8 @@ export function buildSceneV2(source){
     ?new OrthographicCamera(c.left??-3,c.right??3,c.top??3,c.bottom??-3,c.near??.1,c.far??100)
     :new PerspectiveCamera(c.fov??45,1,c.near??.1,c.far??100);
   if(c.kind==='orthographic')camera.zoom=c.zoom??1;
-  camera.position.fromArray(c.position??[4,3,6]);camera.up.fromArray(c.up??[0,1,0]);camera.lookAt(tuple(c.target??[0,0,0]));
+  const target=tuple(c.target??[0,0,0]);
+  camera.position.fromArray(c.position??[4,3,6]);camera.up.fromArray(c.up??[0,1,0]);camera.lookAt(target);
   const lamps=new Group();scene.add(lamps);
   for(const l of source.lights??[{kind:'ambient',intensity:1.6},{kind:'directional',direction:[-3,-5,-3],intensity:2}]){
     const color=toColor(l.color), intensity=l.intensity??1;
@@ -73,32 +92,81 @@ export function buildSceneV2(source){
     if(l.kind==='directional'){
       const light=new DirectionalLight(color,intensity);
       light.position.copy(tuple(l.direction).normalize().negate().multiplyScalar(5));
+      if(l.castsShadow){
+        const extent=l.shadowExtent??8;
+        light.castShadow=true;light.position.multiplyScalar(Math.max(1,extent/5));
+        light.shadow.mapSize.set(1024,1024);light.shadow.normalBias=.018;
+        Object.assign(light.shadow.camera,{left:-extent,right:extent,bottom:-extent,top:extent,near:.1,far:extent*4+10});
+        light.shadow.camera.updateProjectionMatrix();
+      }
       lamps.add(light,light.target);
     }
   }
   let disposed=false;
-  return {scene,camera,objects,dispose(){
+  return {scene,camera,target,objects,dispose(){
     if(disposed)return;disposed=true;
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
+    for(const light of lamps.children)light.shadow?.dispose();
     objects.clear();scene.clear();
   }};
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source){
+export function mountSceneV2(canvas,source,{overlay,orbit=false,autoFrame=false}={}){
   const built=buildSceneV2(source);
   let renderer;
   try {renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});}
   catch(error){built.dispose();throw error;}
   renderer.setClearColor(0x101827);
-  let stopped=false;
-  return {...built,
+  renderer.shadowMap.enabled=(source.lights??[]).some(l=>l.castsShadow===true);
+  const labels=[];
+  if(overlay){
+    for(const node of source.nodes){
+      if(!node.label)continue;
+      const element=overlay.ownerDocument.createElement('span');
+      element.textContent=node.label;
+      Object.assign(element.style,{position:'absolute',pointerEvents:'none',transform:'translate(-50%, -50%)'});
+      element.dataset.sceneLabel=node.id;overlay.append(element);
+      labels.push([built.objects.get(node.id),element]);
+    }
+  }
+  const screen=new Vector3(),forward=new Vector3();
+  const updateLabels=()=>{
+    if(!labels.length)return;
+    built.camera.getWorldDirection(forward);
+    for(const [mesh,el] of labels){
+      mesh.getWorldPosition(screen);
+      const inFront=screen.clone().sub(built.camera.position).dot(forward)>0;
+      screen.project(built.camera);
+      let visible=true;for(let p=mesh;p;p=p.parent)visible&&=p.visible;
+      el.hidden=!visible||!inFront||Math.max(Math.abs(screen.x),Math.abs(screen.y),Math.abs(screen.z))>1;
+      if(el.hidden)continue;
+      el.style.left=(50+50*screen.x)+'%';el.style.top=(50-50*screen.y)+'%';
+    }
+  };
+  let stopped=false,aspect=1,sized=false,fitted=false,orthoHalf;
+  const draw=()=>{require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);updateLabels();};
+  const detach=orbit?bindOrbit(canvas,built.camera,built.target,()=>{if(sized)draw()}):()=>{};
+  const fit=()=>{
+    require(!stopped,'renderer','disposed');
+    fitted=frameScene(built.scene,built.camera,built.target,aspect);
+    if(fitted&&built.camera.isOrthographicCamera)orthoHalf=built.camera.top*Math.min(1,aspect);
+    return fitted;
+  };
+  return {...built,fit,
     resize(width,height,pixelRatio=1){
       require(!stopped,'renderer','disposed');
       require(num(width,1,4096)&&num(height,1,4096)&&num(pixelRatio,.25,2),'viewport','unsupported size');
       renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
+      const previousAspect=aspect;
+      aspect=width/height;
+      if(autoFrame&&(!sized||(!built.camera.isOrthographicCamera&&aspect<previousAspect))){sized=true;fit();if(fitted)return;}
+      sized=true;
       if(built.camera.isPerspectiveCamera)built.camera.aspect=width/height;
-      else {
+      else if(fitted&&orthoHalf!==undefined){
+        const h=orthoHalf/Math.min(1,aspect);
+        Object.assign(built.camera,{top:h,bottom:-h,left:-h*aspect,right:h*aspect});
+      }else {
         const c=source.camera??{}, center=((c.left??-3)+(c.right??3))/2;
         const span=Math.max(((c.right??3)-(c.left??-3))/2,((c.top??3)-(c.bottom??-3))*width/height/2);
         built.camera.left=center-span;built.camera.right=center+span;
@@ -107,7 +175,7 @@ export function mountSceneV2(canvas,source){
       }
       built.camera.updateProjectionMatrix();
     },
-    render(){require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);},
-    dispose(){if(stopped)return;stopped=true;renderer.dispose();built.dispose();},
+    render:draw,
+    dispose(){if(stopped)return;stopped=true;detach();for(const [,el] of labels)el.remove();renderer.dispose();built.dispose();},
   };
 }
