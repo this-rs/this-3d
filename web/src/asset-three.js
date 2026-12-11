@@ -1,6 +1,6 @@
 import {LoadingManager} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {inspectLocalGlb} from './asset-catalog.js';
+import {inspectLocalGlb,isAssetCatalog} from './asset-catalog.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
 
 /**
@@ -12,7 +12,9 @@ export async function loadAssetGlb(catalog,id){
   const metadata=catalog.metadata(id);
   if(!metadata)throw new TypeError('Unknown asset ID');
   const bytes=catalog.read(id);
-  inspectLocalGlb(bytes);
+  // A native immutable catalog already inspected these exact bytes under
+  // equal or tighter limits. Structural suppliers can change between calls.
+  if(!isAssetCatalog(catalog))inspectLocalGlb(bytes);
   const manager=new LoadingManager();
   manager.setURLModifier(url=>{
     if(!url.startsWith('blob:'))throw new TypeError('Only local embedded resources are allowed');
