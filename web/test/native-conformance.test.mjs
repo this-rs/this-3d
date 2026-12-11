@@ -497,3 +497,62 @@ test('native colliders conform for a rotated fixed compound and a moving compoun
     compare(native,web,compoundIds);
   }
 });
+
+const kinematicCompoundInput=readFileSync(new URL('../examples/native-conformance/kinematic-compound.json',import.meta.url));
+const kinematicCompoundFixture=JSON.parse(kinematicCompoundInput);
+const kinematicCompoundIds=kinematicCompoundFixture.world.scene.nodes.map(n=>n.id);
+
+function assertKinematicCompound(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,80);
+  for(const [i,{tick,poses:[pusher,boxLane,sphereLane,gap,outside],despawned}] of trace.frames.entries()){
+    equal(tick,i+1);
+    deepEqual(despawned,[]);
+    const root=-2.05+.05*Math.min(tick,60);
+    near(pusher.position,[root,4,0],2e-5,`compound path and clamp at tick ${tick}`);
+    near(rotatedVector(pusher.rotation,[0,0,1]),[1,0,0],2e-5,'root yaw is constant');
+    near(gap.position,[0,4,0],2e-5,'gap is open even when the root traverses it');
+    near(outside.position,[0,4,3],2e-5,'unchanged outer control');
+    // Root yaw sends local +Z forward. Box offset .2 + its final .15
+    // half-thickness + probe radius .2 gives .55 m; the second lane
+    // reaches the same .55 m via .15 offset + .2 sphere + .2 probe.
+    // They first touch when the root reaches x=-.55 (tick 30).
+    // From tick 60 on, both spheres must coast even though root x stops.
+    const expected=Math.max(0,(tick-30)*.05);
+    const tolerance=tick<=30?2e-5:.002;
+    near(boxLane.position,[expected,4,-1],tolerance,`rotated box push at tick ${tick}`);
+    near(sphereLane.position,[expected,4,1],tolerance,`offset sphere push at tick ${tick}`);
+  }
+  for(const lane of [1,2]){
+    const x=tick=>trace.frames[tick-1].poses[lane].position[0];
+    near([(x(80)-x(60))*3],[3],.01,'both spheres coast at 3 m/s');
+  }
+}
+
+test('kinematic compound pushes both occupied lanes and leaves the gap untouched',async()=>{
+  assertKinematicCompound(await webTrace(kinematicCompoundFixture));
+});
+
+test('native kinematic compound contact, clamp and coast match public Web without relaxed tolerances',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(kinematicCompoundInput), web=await webTrace(kinematicCompoundFixture);
+    assertKinematicCompound(native);
+    assertKinematicCompound(web);
+    compare(native,web,kinematicCompoundIds);
+  });
+
+test('same-build Web checkpoint continues the kinematic compound path and post-stop coast',async()=>{
+  const {world:source}=kinematicCompoundFixture;
+  const direct=await createWorld(source);
+  try{
+    for(let i=0;i<45;i++)direct.step();
+    const restored=await createWorld(source,{snapshot:direct.checkpoint()});
+    try{
+      for(let tick=46;tick<=80;tick++){
+        deepEqual(restored.step(),direct.step(),`receipt at tick ${tick}`);
+        for(const id of kinematicCompoundIds)deepEqual(restored.pose(id),direct.pose(id),`pose ${id} at tick ${tick}`);
+      }
+      deepEqual(restored.checkpoint(),direct.checkpoint());
+    }finally{restored.dispose();}
+  }finally{direct.dispose();}
+});
