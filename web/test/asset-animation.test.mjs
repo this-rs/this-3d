@@ -135,3 +135,79 @@ test('samples an embedded GLB cubic clip emitted by Three GLTFLoader', async () 
   a.sample(90);
   equal(asset.scene.getObjectByName('hinge').position.x,2);
 });
+
+test('crossfade has exact reversible endpoints and shortest-arc rotation with disjoint channel rest values',()=>{
+  const {authoritative,visual,leg}=fixture();
+  const turn=(degrees)=>[0,0,Math.sin(degrees*Math.PI/360),Math.cos(degrees*Math.PI/360)];
+  leg.morphTargetInfluences=[.2];
+  const clips=[
+    new AnimationClip('from',2,[
+      new QuaternionKeyframeTrack('leg.quaternion',[0,2],[...turn(170),...turn(170)]),
+      new VectorKeyframeTrack('leg.position',[0,2],[0,0,0,4,0,0]),
+    ]),
+    new AnimationClip('to',2,[
+      new QuaternionKeyframeTrack('leg.quaternion',[0,2],[...turn(-170),...turn(-170)]),
+      new NumberKeyframeTrack('leg.morphTargetInfluences',[0,2],[.6,1]),
+      new VectorKeyframeTrack('leg.scale',[0,2],[2,2,2,2,2,2]),
+    ]),
+  ];
+  const a=createAssetAnimator(visual,clips,{approvedNames:['from','to'],ticksPerSecond:60});
+  a.play('from',{atTick:30});
+  a.sample(60);
+  const old=leg.position.x;
+  a.crossfade('to',{atTick:60,fadeTicks:60});
+  equal(leg.position.x,old); // planning has no writes
+  equal(a.sample(59).name,'from');approx(leg.position.x,29/30);
+  deepEqual(a.sample(60).transition,{from:'from',progress:0});
+  equal(leg.position.x,old);
+  deepEqual(a.sample(90).transition,{from:'from',progress:.5});
+  approx(leg.position.x,5.5); // outgoing x=2 toward rest x=9
+  approx(Math.abs(leg.quaternion.z),1);approx(leg.quaternion.w,0);
+  approx(leg.morphTargetInfluences[0],.45);
+  approx(leg.scale.x,1.5);
+  const midpoint=[...leg.position,...leg.quaternion,...leg.scale,...leg.morphTargetInfluences];
+  equal(a.sample(120).transition,undefined);
+  equal(leg.position.x,9);approx(leg.scale.x,2);approx(leg.morphTargetInfluences[0],.8);
+  a.sample(90);
+  deepEqual([...leg.position,...leg.quaternion,...leg.scale,...leg.morphTargetInfluences],midpoint);
+  deepEqual(authoritative.position.toArray(),[17,0,3]);
+  a.stop();
+  equal(leg.position.x,9);deepEqual(leg.quaternion.toArray(),[0,0,0,1]);
+  equal(leg.scale.x,1);deepEqual(leg.morphTargetInfluences,[.2]);
+});
+
+test('same-clip restart uses distinct timelines and a sampled settled pair can be replaced',()=>{
+  const {leg,animator}=fixture();
+  animator.play('walk',{atTick:0});
+  animator.crossfade('walk',{atTick:60,fadeTicks:60});
+  animator.sample(90); // lerp outgoing x=3 and restarted x=1
+  approx(leg.position.x,2);
+  throws(()=>animator.crossfade('walk',{atTick:130,fadeTicks:4}),/overlaps/);
+  throws(()=>animator.crossfade('walk',{atTick:Number.MAX_SAFE_INTEGER,fadeTicks:1}),/Invalid animation fade length/);
+  equal(leg.position.x,2);
+  animator.sample(120);
+  animator.crossfade('walk',{atTick:120,fadeTicks:30});
+  animator.sample(135);
+  approx(leg.position.x,1.5);
+  animator.play('walk',{atTick:150});
+  equal(leg.position.x,9);
+  equal(animator.sample(149).active,false);
+});
+
+test('an invalidated outgoing-only binding rejects the entire fade sample before any write',()=>{
+  const {authoritative,visual,leg}=fixture();
+  const arm=new Bone();arm.name='arm';visual.add(arm);
+  const clips=[new AnimationClip('from',1,[
+    new VectorKeyframeTrack('leg.position',[0,1],[0,0,0,4,0,0]),
+    new VectorKeyframeTrack('arm.position',[0,1],[1,0,0,4,0,0]),
+  ]),new AnimationClip('to',1,[new VectorKeyframeTrack('leg.position',[0,1],[10,0,0,12,0,0])])];
+  const a=createAssetAnimator(visual,clips,{approvedNames:['from','to']});
+  throws(()=>a.crossfade('to',{atTick:0,fadeTicks:1}),/requires a playing clip/);
+  a.play('from',{atTick:0});a.sample(15);a.crossfade('to',{atTick:15,fadeTicks:30});
+  authoritative.add(arm);
+  arm.position.x=87;
+  throws(()=>a.sample(30),/visual subtree/);
+  equal(leg.position.x,1);equal(arm.position.x,87);
+  a.stop();
+  equal(leg.position.x,9);equal(arm.position.x,87);
+});

@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d spatial query conformance</title>
+<style>
+#viewport {position:absolute;left:137px;top:59px;width:500px;height:200px;background:#dfeafa;touch-action:none}
+</style>
+<div id="viewport" aria-label="Synthetic viewport for spatial query validation"></div>
+<script type="importmap">
+{"imports":{"@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs","three":"/node_modules/three/build/three.module.js"}}
+</script>
+<script type="module">
+import {createWorld} from '/src/world.js';
+import {buildSceneV2} from '/src/scene-v2.js';
+import {pickSceneObject} from '/src/three.js';
+import {makeSpatialWitness} from './trace.mjs';
+const viewport=document.getElementById('viewport');
+let witness,clicks=[];
+window.startSpatialWitness=async options=>{
+  witness?.dispose();
+  witness=await makeSpatialWitness({createWorld,buildSceneV2,pickSceneObject},options);
+};
+window.stepSpatialWitness=async tick=>{
+  clicks=[];
+  return witness.advanceTo(tick);
+};
+window.spatialClicks=()=>clicks;
+window.disposeSpatialWitness=()=>{witness?.dispose();witness=undefined;};
+viewport.addEventListener('pointerdown',event=>{
+  const {left,top,width,height}=viewport.getBoundingClientRect();
+  clicks.push({trusted:event.isTrusted,probe:witness.probe({
+    clientX:event.clientX,clientY:event.clientY,rect:{left,top,width,height},
+  })});
+});
+</script>

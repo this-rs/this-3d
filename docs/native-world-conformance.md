@@ -113,10 +113,23 @@ quaternion scales 0.99991 and 1.00009. The fixture does not qualify
 dynamic compound off-axis momentum or inertia, articulated compound
 chains, or compound-to-compound contact.
 
+`kinematic-compound.json` moves one rotated compound along a translating
+path while maintaining its root orientation. Both the rotated offset box
+and a second offset sphere contact their own dynamic probe after the
+root reaches x = −0.55 m at tick 30. The open gap at the root and a
+separate outer lane remain untouched. After the path clamps at tick 60,
+the probes retain the expected 3 m/s until the end of the 80-tick trace.
+All poses use the existing Web/native comparison tolerances, and Web
+checkpoint continuation during a push reproduces the receipts and coast
+exactly. A capsule-part trial produced a one-frame position difference
+of about 0.65 mm, beyond the comparator's 20 µm bound; this case is not
+qualified and capsule parts are explicitly rejected for kinematic
+compounds. It does not imply a failure of all capsule contacts.
+
 The shared `this-3d.native-conformance/1` slice accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
-finite box floor, authored kinematic paths, and spherical or revolute impulse
+finite box floor, authored kinematic paths, and spherical, revolute or bounded prismatic impulse
 joints. Joint endpoints must be two distinct existing body IDs. Each local-space anchor component is bounded
 to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
 the public web path. A joint with omitted kind is spherical. A revolute joint
@@ -138,14 +151,16 @@ capsule part inherits its local pose as well. There is no shape-axis
 property or capsule visual primitive in this adapter. Path keys
 still only translate. Static/kinematic box half-extents
 above 3 m are explicitly unsupported. Fixed and dynamic compound bodies
-accept 1–16 attached box/sphere/capsule parts in authored order, with
+accept 1–16 attached box/sphere/capsule parts in authored order.
+Position-based kinematic compounds accept 1–16 box or sphere parts
+with optional translating paths. All parts use
 body-local translation (each component within ±100 m) and optional unit
 [x,y,z,w] quaternion (same 0.0001 tolerance as for the root). Every part
 uses the body's density, friction and restitution. The world admits at
 most 1024 authored colliders. Fixed-box half-extents above 3 m are
 unsupported for parts as for standalone boxes; legacy Web's large static
-mesh substitution is outside this native slice. Nested and kinematic
-compounds are explicitly rejected. Other rejected capabilities include
+mesh substitution is outside this native slice. Nested compounds and
+infinite planes are not supported. Other rejected capabilities include
 actors/commands, other joint kinds and motors, terrain, scene
 hierarchies, authored rotational paths, assets and rendering. There are
 no native snapshots, journals,
@@ -223,3 +238,31 @@ Run the fixture-level analytical checks without Node:
 They compare the rigid-sphere pendulum period with its small-angle value
 (including the sphere’s inertia), slider acceleration with gravity resolved
 along the incline, and capped motor acceleration with F/m or torque/inertia.
+
+## Passive bounded prismatic joint
+
+A slider uses `{kind:'prismatic',a,b,anchorA,anchorB,axis,limits:[min,max]}`.
+The shared `axis` is expressed in each body's local frame, with finite
+components in [−1, 1] and unit norm within 0.0001 (normalized). For the
+compatible Web/Rust slice, A must be fixed, B dynamic, with distinct IDs.
+The two initial body frames must match within a sign-invariant quaternion
+chord of 0.0001 and world anchor locations within 1 mm; author them exactly
+aligned when portability matters. Stops are finite signed distances in
+metres, within [−100, 100], containing zero with at least 1 mm total travel.
+Signed displacement is B relative to A along the signed world image of
+`axis`. The joint permits only that translation and locks relative rotation.
+Web uses Rapier's prismatic descriptor with limits enabled; Rust locks the
+same degrees of freedom and limits local LinX. Contacts stay enabled.
+Stops are solver constraints with finite precision, not an exact clamp.
+No motors, differing local frames, kinematic or double-dynamic rails are
+admitted in this slice.
+
+`prismatic-joint.json` rotates local +Y onto world +Z. Positive and negative
+initial velocities reach the +0.7 m and −0.4 m stops while resisting
+transverse gravity, unlike the unjointed falling control. All 60 tested
+poses agree between public Web and native CLI within the existing position
+and sign-invariant orientation tolerances. An additional Web test restores
+a mid-travel checkpoint, verifies rejected inputs leave it unchanged, and
+replays accepted transverse force and torque through both stops. This is
+not a qualification of arbitrary loads, connected joint chains, or native
+snapshot/wrench replay.

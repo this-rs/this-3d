@@ -29,6 +29,9 @@ pub(super) struct JointSpec {
     axis_b: Option<[f64; 3]>,
     #[serde(default, deserialize_with = "present_array")]
     axis: Option<[f64; 3]>,
+    /// Strict-format slider travel `[min, max]` (contains 0). Mechanisms use `options.limits`.
+    #[serde(default, deserialize_with = "present_array")]
+    limits: Option<[f64; 2]>,
     #[serde(default, deserialize_with = "present_value")]
     options: Option<Options>,
 }
@@ -100,7 +103,8 @@ impl JointSpec {
         if self.a == self.b
             || !within(self.anchor_a, -100., 100.)
             || !within(self.anchor_b, -100., 100.)
-            || (!mechanisms && (self.options.is_some() || self.kind == Kind::Prismatic))
+            || (!mechanisms && self.options.is_some())
+            || (self.limits.is_some() && (mechanisms || self.kind != Kind::Prismatic))
         {
             return Err(failure());
         }
@@ -166,6 +170,21 @@ impl JointSpec {
             .local_axis2(axis_b)
             .contacts_enabled(contacts)
             .build();
+        if self.kind == Kind::Prismatic && !mechanisms {
+            // Strict passive slider (web contract): fixed guide, dynamic carriage,
+            // and travel that contains the authored zero position.
+            let [lo, hi] = self.limits.ok_or_else(failure)?;
+            if mode_a != &Mode::Fixed
+                || mode_b != &Mode::Dynamic
+                || !within([lo, hi], -100., 100.)
+                || lo > 0.
+                || hi < 0.
+                || hi - lo < 0.001
+            {
+                return Err(failure());
+            }
+            data.set_limits(JointAxis::LinX, [lo as f32, hi as f32]);
+        }
         if mechanisms {
             // Endpoints may have a twist about their shared world axis. Zero
             // means the authored pose, not Rapier's arbitrary tangent basis.

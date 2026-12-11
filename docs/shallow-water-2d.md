@@ -1,0 +1,127 @@
+# A 2D shallow-water reference
+
+`@this-rs/3d/shallow-water-2d` evolves a rectangular shallow-water
+domain in the horizontal X/Z plane. It uses a first-order conservative
+rectangular finite volume method, local Rusanov fluxes and an unsplit
+summed CFL bound of 0.4. This is a deliberately dissipative reference,
+not a high-order accuracy or general CFD claim.
+
+```js
+import {createShallowWater2D} from '@this-rs/3d/shallow-water-2d';
+
+const basin = createShallowWater2D({
+  nx: 32, nz: 16, dx: 0.25, dz: 0.25,
+  boundary: 'reflecting', depth: Array(32 * 16).fill(0.6),
+});
+basin.advance(1 / 60);
+const snapshot = basin.checkpoint();
+```
+
+Arrays are row-major `x+nx*z` cell averages; length exactly `nx*nz`.
+Depth is metres and both components of discharge are m²/s; velocity is
+discharge divided by depth. Defaults: zero discharge, gravity 9.81 m/s²,
+and periodic boundaries. Reflecting walls reverse the normal velocity and
+preserve tangential velocity in ghost states, so normal mass flux at all
+four edges is zero. Periodic use wraps both axes. Both support bulk X/Z
+advection and both transverse momentum fluxes.
+
+Limits: 3–256 cells per direction, at most 16,384 cells total, spacing
+0.001–10,000 m, gravity 0.001–100 m/s², depth 10⁻⁶–10⁴ m and speed at
+most 1,000 m/s. Each advance is 10⁻⁹–60 s and capped at 256 substeps;
+no state publishes if a bound or the timestep budget fails. State copies
+are detached. Checkpoint restore is for trusted inputs with the same
+engine producer, grid, gravity and boundary; not a portable bitstream.
+For JSON export, explicitly convert the three typed arrays with
+`Array.from` (the runtime also accepts those JSON arrays on restore).
+
+`cd web && node --test test/shallow-water-2d.test.mjs` checks both axial
+extrusions against the 1D solver in its common single-substep regime
+(periodic and reflecting), reflecting corner fluxes and mass balance, and
+a two-direction small-amplitude standing wave against the linearized
+frequency. The periodic nonlinear oblique transport check measures both
+phase and retained amplitude at two grids with exact cell-average initial
+and analytical reference states. Neither exact mass conservation nor
+small RMS error alone would verify transverse momentum advection.
+Validation also covers atomic CFL failure, incompatible producer and exact
+same-build continuation.
+
+No moving topography, external forcing, open
+boundaries, moving bodies, native solver, GPU solver, or general CFD
+validation. These fixtures do not establish period accuracy for large
+nonlinear waves or arbitrary convergence/stability outside the tests.
+
+Observed in Node 24: the dimensionless standing-mode projection error
+at 0.36 s is 0.04095, 0.02074 and 0.01043 on 24×18, 48×36 and 96×72.
+For the oblique case at 2 s, 48×24 and 96×48 retain 0.40754 and 0.63835
+of the analytic amplitude, with absolute phase errors 0.000359 and
+0.000094 rad. The strength of damping is why this is a low-order reference.
+An isolated negative control removing the advective part of the Z-face
+X-momentum flux failed the coarse phase gate (absolute error 0.0292 rad).
+
+## Static bed elevation
+
+Pass an optional `bedElevation` array of cell-average elevations in metres
+(same ordering and length; −10,000 to +10,000 m). Its datum is arbitrary.
+Supply water **depth**, not surface elevation; at a lake at rest
+`depth[i] = surfaceHeight - bedElevation[i]` must be positive in every
+cell. `bedElevation()` returns a detached copy, or zeros if omitted.
+
+Variable bed uses hydrostatic reconstruction against the higher cell bed
+at each face. Face mass and transverse momentum flux remain shared by
+both neighbours; side-specific pressure corrections enter only normal
+momentum. Static bed can exchange horizontal momentum with the water,
+so only total water volume, not total horizontal momentum, is conserved
+on arbitrary periodic terrain. Reflecting wall pressure is treated
+separately. A reconstructed face depth can be zero, but **cell** depth (in default strictly wet mode) must
+stay above the wet bound; failure rolls back the full requested advance.
+Uniform elevation uses the original flat solver path bit-for-bit.
+
+Checkpoint format `this-3d.shallow-water-2d/3` requires the same authored
+bed on restore (including absence versus explicit constant), in addition
+to the same producer, dry mode, and prior grid/boundary options. No legacy migration.
+The format binds runtime inputs, not authenticity.
+
+The tests cover pointwise lake-at-rest over a genuinely two-axis bed,
+both boundaries, moving 1D extrusion in both directions, and a one-step
+oblique bed reaction with zero initial velocity. At 128×64 in an 8×6 m
+periodic basin, independently calculated horizontal momentum rates per
+density are (2.215853, 2.950912) m⁴/s², versus continuum rates (2.218970,
+2.958626), with reversed signs when reversing the initial depth anomaly.
+Volume is 28.8 m³. These checks do not qualify general transient flow
+over terrain, drying, moving beds, body coupling, or native/GPU execution.
+
+## Opt-in dry cells
+
+By default cell depth must stay at least 10⁻⁶ m. Pass `allowDry: true`
+to admit depth down to exactly zero on flat or static variable bed.
+For depths at or below 10⁻¹⁰ m an authored or restored cell must have
+exactly zero discharge in both directions. The solver retains any positive
+film depth but treats its velocity as zero and removes the film's computed
+discharge after each substep. This can dissipate momentum; **no** depth
+floor, mass reset, or water injection is used. Speed above the existing
+1,000 m/s bound in any thicker cell causes the whole advance to fail.
+A fully dry domain has no flux and advances in one timed substep.
+
+The same unsplit summed CFL remains in force. Each Rusanov face's
+outgoing contribution is bounded by the donor depth multiplied by
+the maximum directional face speed; hydrostatic reconstruction can
+only reduce donor depth. Across all four faces the 0.4 summed CFL
+therefore bounds outgoing depth by 0.8 times the original depth in the
+finite-volume update (in exact arithmetic). Shared fluxes preserve total
+volume at reflecting or periodic boundaries, up to floating-point
+roundoff. No guarantee of positivity for arbitrary floating-point
+extremes: if a computed depth is negative or outside admitted bounds,
+the full request rolls back without clipping or publishing a partial step.
+
+At 0.4 s an axial Ritter dam break from 0.4 m exhibits depth MAE
+0.006736 → 0.003044 m and discharge MAE 0.011006 → 0.004380 m²/s
+from 40 to 256 cells along the flow (identical after rotating X to Z).
+These are errors against exact cell averages; exact checkpoints include
+both wet and film/dry state. At 256 cells the 1 cm threshold sits
+0.188 m behind the exact threshold, with nonmonotone coarse-grid
+location errors. This is **not** a sharp shoreline predictor. The
+partially dry sloping lake holds its original dry cells at exactly zero
+depth and discharge, and the wet cells remain at rest to roundoff
+under both supported boundaries. No arbitrary moving shore over
+rugged terrain, redrying, inundation safety, or general CFD accuracy
+is established by these fixtures.

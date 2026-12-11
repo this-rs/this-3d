@@ -347,14 +347,17 @@ impl Document {
         for b in &sim.bodies {
             let shape_valid = match &b.shape {
                 Shape::Compound { parts } => {
-                    if b.mode == Mode::Kinematic {
-                        return Err(invalid("Native compound kinematic bodies are unsupported"));
-                    }
                     if !(1..=16).contains(&parts.len()) {
                         return Err(invalid("Expected 1–16 native compound parts"));
                     }
                     collider_count += parts.len();
                     for (i, part) in parts.iter().enumerate() {
+                        if b.mode == Mode::Kinematic && matches!(part.shape, Shape::Capsule { .. })
+                        {
+                            return Err(invalid(
+                                "Native kinematic compound capsule parts are unsupported",
+                            ));
+                        }
                         if !part.shape.valid_primitive(&b.mode) || part.local_pose().is_none() {
                             return Err(invalid(format!(
                                 "Invalid or unsupported native compound part {i}: {}",

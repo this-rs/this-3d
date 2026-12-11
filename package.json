@@ -110,6 +110,10 @@
     "./hydrostatic-plate": {
       "types": "./web/src/hydrostatic-plate.d.ts",
       "import": "./web/src/hydrostatic-plate.js"
+    },
+    "./shallow-water-2d": {
+      "types": "./web/src/shallow-water-2d.d.ts",
+      "import": "./web/src/shallow-water-2d.js"
     }
   }
 }

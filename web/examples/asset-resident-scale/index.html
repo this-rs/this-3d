@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: mixed GLB resident scale</title>
+<style>
+  body{margin:1rem auto;max-width:48rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,720px);height:auto}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>Two simultaneously resident mixed-GLB views</h1>
+<p>Two visible views and a detached replacement are tested against one host ceiling. The canvases are cleared as each view is retired.</p>
+<canvas id="primary" aria-label="Primary GLB grid"></canvas>
+<canvas id="auxiliary" aria-label="Auxiliary GLB grid or replacement"></canvas>
+<pre role="status">Preparing profile…</pre>
+<script type="module" src="./profile.mjs"></script>
+</html>
