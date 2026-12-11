@@ -80,6 +80,10 @@
     "./reciprocal-drag": {
       "types": "./src/reciprocal-drag.d.ts",
       "import": "./src/reciprocal-drag.js"
+    },
+    "./spatial-water-exchange": {
+      "types": "./src/spatial-water-exchange.d.ts",
+      "import": "./src/spatial-water-exchange.js"
     }
   },
   "engines": {

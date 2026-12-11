@@ -102,6 +102,10 @@
     "./reciprocal-drag": {
       "types": "./web/src/reciprocal-drag.d.ts",
       "import": "./web/src/reciprocal-drag.js"
+    },
+    "./spatial-water-exchange": {
+      "types": "./web/src/spatial-water-exchange.d.ts",
+      "import": "./web/src/spatial-water-exchange.js"
     }
   }
 }
