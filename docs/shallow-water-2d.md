@@ -1,4 +1,4 @@
-# A strictly wet 2D reference
+# A 2D shallow-water reference
 
 `@this-rs/3d/shallow-water-2d` evolves a rectangular shallow-water
 domain in the horizontal X/Z plane. It uses a first-order conservative
@@ -45,7 +45,7 @@ small RMS error alone would verify transverse momentum advection.
 Validation also covers atomic CFL failure, incompatible producer and exact
 same-build continuation.
 
-No dry fronts, moving topography, external forcing, open
+No moving topography, external forcing, open
 boundaries, moving bodies, native solver, GPU solver, or general CFD
 validation. These fixtures do not establish period accuracy for large
 nonlinear waves or arbitrary convergence/stability outside the tests.
@@ -72,13 +72,13 @@ both neighbours; side-specific pressure corrections enter only normal
 momentum. Static bed can exchange horizontal momentum with the water,
 so only total water volume, not total horizontal momentum, is conserved
 on arbitrary periodic terrain. Reflecting wall pressure is treated
-separately. A reconstructed face depth can be zero, but **cell** depth must
+separately. A reconstructed face depth can be zero, but **cell** depth (in default strictly wet mode) must
 stay above the wet bound; failure rolls back the full requested advance.
 Uniform elevation uses the original flat solver path bit-for-bit.
 
-Checkpoint format `this-3d.shallow-water-2d/2` requires the same authored
+Checkpoint format `this-3d.shallow-water-2d/3` requires the same authored
 bed on restore (including absence versus explicit constant), in addition
-to the same producer and prior grid/boundary options. No legacy migration.
+to the same producer, dry mode, and prior grid/boundary options. No legacy migration.
 The format binds runtime inputs, not authenticity.
 
 The tests cover pointwise lake-at-rest over a genuinely two-axis bed,
@@ -89,3 +89,39 @@ density are (2.215853, 2.950912) m⁴/s², versus continuum rates (2.218970,
 2.958626), with reversed signs when reversing the initial depth anomaly.
 Volume is 28.8 m³. These checks do not qualify general transient flow
 over terrain, drying, moving beds, body coupling, or native/GPU execution.
+
+## Opt-in dry cells
+
+By default cell depth must stay at least 10⁻⁶ m. Pass `allowDry: true`
+to admit depth down to exactly zero on flat or static variable bed.
+For depths at or below 10⁻¹⁰ m an authored or restored cell must have
+exactly zero discharge in both directions. The solver retains any positive
+film depth but treats its velocity as zero and removes the film's computed
+discharge after each substep. This can dissipate momentum; **no** depth
+floor, mass reset, or water injection is used. Speed above the existing
+1,000 m/s bound in any thicker cell causes the whole advance to fail.
+A fully dry domain has no flux and advances in one timed substep.
+
+The same unsplit summed CFL remains in force. Each Rusanov face's
+outgoing contribution is bounded by the donor depth multiplied by
+the maximum directional face speed; hydrostatic reconstruction can
+only reduce donor depth. Across all four faces the 0.4 summed CFL
+therefore bounds outgoing depth by 0.8 times the original depth in the
+finite-volume update (in exact arithmetic). Shared fluxes preserve total
+volume at reflecting or periodic boundaries, up to floating-point
+roundoff. No guarantee of positivity for arbitrary floating-point
+extremes: if a computed depth is negative or outside admitted bounds,
+the full request rolls back without clipping or publishing a partial step.
+
+At 0.4 s an axial Ritter dam break from 0.4 m exhibits depth MAE
+0.006736 → 0.003044 m and discharge MAE 0.011006 → 0.004380 m²/s
+from 40 to 256 cells along the flow (identical after rotating X to Z).
+These are errors against exact cell averages; exact checkpoints include
+both wet and film/dry state. At 256 cells the 1 cm threshold sits
+0.188 m behind the exact threshold, with nonmonotone coarse-grid
+location errors. This is **not** a sharp shoreline predictor. The
+partially dry sloping lake holds its original dry cells at exactly zero
+depth and discharge, and the wet cells remain at rest to roundoff
+under both supported boundaries. No arbitrary moving shore over
+rugged terrain, redrying, inundation safety, or general CFD accuracy
+is established by these fixtures.
