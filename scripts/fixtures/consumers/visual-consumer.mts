@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 import type {Object3D} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
-import {createScenePickRegistry, pickSceneObject} from '@this-rs/3d/three';
+import {createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
 
 const view = buildSceneV2({version: '2', camera: {kind: 'orthographic', position: [0,0,5]},
   nodes: [{id: 'interface-knob', primitive: {kind: 'box'}}]});
 try {
   const items: ReadonlyMap<string, Object3D> = view.objects;
   const pointer = {clientX: 130, clientY: 75, rect: {left: 30, top: 25, width: 200, height: 100}};
+  const css: SceneProjection | null = projectScenePoint(view.camera, [0,0,0], pointer.rect);
+  assert.ok(css);
+  assert.deepEqual([css.clientX,css.clientY],[pointer.clientX,pointer.clientY]);
+  const ray: SceneClientRay | null = rayFromClientPoint(view.camera,{...css,rect:pointer.rect});
+  assert.ok(ray);
+  assert.deepEqual(ray.direction.map(v=>v||0),[0,0,-1]);
+  // Reject malformed tuple at the package declaration as well as runtime.
+  if (false) {
+    // @ts-expect-error a world point needs all three coordinates
+    projectScenePoint(view.camera,[0,0],pointer.rect);
+  }
   const hit = pickSceneObject(view.camera, items, pointer);
   assert.ok(hit);
   assert.equal(hit.id, 'interface-knob');
