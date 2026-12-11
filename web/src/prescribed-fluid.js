@@ -14,15 +14,18 @@ function inertiaTensor(tensor){
   if(!Array.isArray(tensor)||tensor.length!==3||!Array.from(tensor).every(row=>vector(row,1e24)))return false;
   const [[a,b,c],[d,e,f],[g,h,i]]=tensor;
   if(b!==d||c!==g||f!==h||a<0||e<0||i<0)return false;
-  // All principal minors of a symmetric 3×3 PSD matrix are nonnegative.
-  // Normalize before testing, so high inverse inertias do not overflow.
-  const norm=Math.max(a,e,i);
-  if(norm===0)return b===0&&c===0&&f===0;
-  if(Math.abs(b)>norm||Math.abs(c)>norm||Math.abs(f)>norm)return false;
-  const [A,B,C,E,F,I]=[a,b,c,e,f,i].map(v=>v/norm);
-  const eps=1e-12;
-  return A*E-B*B>=-eps&&A*I-C*C>=-eps&&E*I-F*F>=-eps&&
-    A*E*I+2*B*C*F-A*F*F-E*C*C-I*B*B>=-eps;
+  // Compare each pair at its own scale. A zero diagonal forces its
+  // entire row/column to zero, independent of the other principal axes.
+  const correlation=(entry,first,second)=>{
+    if(first===0||second===0)return entry===0?0:Infinity;
+    return entry/(Math.sqrt(first)*Math.sqrt(second));
+  };
+  const B=correlation(b,a,e), C=correlation(c,a,i), F=correlation(f,e,i);
+  // Rapier's effective inertia entries are f32; allow small near-singular
+  // rounding in the normalized minors, not an absolute error in SI units.
+  const eps=1e-6;
+  if([B,C,F].some(value=>Math.abs(value)>1+eps))return false;
+  return 1+2*B*C*F-B*B-C*C-F*F>=-4*eps;
 }
 
 function stableDragMagnitude(coefficient,limit,speed,direction,lever,body){

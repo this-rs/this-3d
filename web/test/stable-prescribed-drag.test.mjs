@@ -105,3 +105,31 @@ test('rotated inverse inertia includes the cross term of an oblique lever',()=>{
   near(out.torque[2],impulse/dt,1e-12);
   ok(-impulse+.5*impulse*impulse*k<0);
 });
+
+test('inertia validation scales per axis and preserves valid singular tensors',()=>{
+  const body={sphere:{center:[0,1,1],radius:.1},centerOfMass:[0,0,0],mass:2,linearVelocity:[1.25,0,0],
+    angularVelocity:[0,0,0]};
+  for(const tensor of [
+    [[1e24,0,0],[0,0,1e15],[0,1e15,0]],
+    [[1e24,0,0],[0,1e-20,1e-12],[0,1e-12,1e-20]],
+  ])throws(()=>sampleStablePrescribedFluid(medium,{...body,worldInverseInertia:tensor}),/worldInverseInertia/);
+  for(const tensor of [
+    [[1e24,0,0],[0,0,0],[0,0,0]],
+    [[0,0,0],[0,2,2],[0,2,2]],
+    [[0,0,0],[0,2,Math.fround(2.0000002)],[0,Math.fround(2.0000002),2]],
+  ])ok(sampleStablePrescribedFluid(medium,{...body,worldInverseInertia:tensor}).drag[0]<0);
+});
+
+test('stable sampler accepts the actual tensor of a rotated anisotropic Rapier body',async t=>{
+  const authored=source(.1,10,1.25);
+  authored.scene.nodes[0].rotation=[20,31,42];
+  authored.simulation.bodies[0].shape={kind:'box',halfExtents:[.7,.1,.03]};
+  const world=await createWorld(authored);
+  t.after(()=>world.dispose());
+  const state=world.rigidBodyKinematics('body');
+  ok(Math.abs(state.worldInverseInertia[1][2])>1,'test requires tensor cross-coupling');
+  const result=sampleStablePrescribedFluid(medium,{...state,sphere:{center:[0,4,.2],radius:.1}});
+  ok(result.drag[0]<0);
+  apply(world,result);
+  ok(world.rigidBodyKinematics('body').angularVelocity.every(Number.isFinite));
+});
