@@ -39,3 +39,19 @@ export interface FluidWrench {
 
 /** Pure sample for one sphere. Applies no forces and does not advance the world. */
 export function samplePrescribedFluid(medium: PrescribedFluid, body: ImmersionSample): FluidWrench;
+
+/** Current world kinematics of the body carrying the spherical proxy. */
+export interface StableImmersionSample extends ImmersionSample {
+  linearVelocity: Vector;
+  angularVelocity: Vector;
+  /** Kilograms. */
+  mass: number;
+  /** Symmetric row-major world inverse inertia about COM, in 1/(kg·m²). */
+  worldInverseInertia: readonly [Vector, Vector, Vector];
+}
+
+/**
+ * Pure 60 Hz one-step sample. Bounds drag using the body's effective mass
+ * at the submerged centroid. Does not advance or mutate a world.
+ */
+export function sampleStablePrescribedFluid(medium: PrescribedFluid, body: StableImmersionSample): FluidWrench;

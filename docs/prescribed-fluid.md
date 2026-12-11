@@ -32,3 +32,30 @@ Sample from the current state at the host's fixed physics tick and apply the net
 `cd web && node --test test/prescribed-fluid.test.mjs` checks dry, submerged, analytical partial volume and centroid, off-centre moment, point drag including moving current and magnitude clamp, and one 600-tick headless float. The synthetic body's density is 50 kg/m³ in a fluid of 100 kg/m³, so the independent equilibrium target is 50% volume displaced and COM at the surface. The test gates 3 mm height error, 0.005 m/s residual speed, and 1 N force discrepancy. Rigid bodies accept 0.01–25,000 kg/m³; a second test floats a 600 kg/m³ sphere in 1,000 kg/m³ water.
 
 There are no arbitrary box/mesh immersion geometries, multiple-proxy volume union, waves, free-surface Navier–Stokes, two-way coupling, wake, slamming, or matched browser/native claim. The first combined pinned-load scenario remains later work. Clamp and input bounds do not guarantee stability for extreme drag-to-mass ratios or coarse timesteps.
+
+## Opt-in 60 Hz drag for a trusted host
+
+The original `samplePrescribedFluid(medium, body)` remains the explicit drag law and is unchanged. For one tick in a headless World, call `sampleStablePrescribedFluid` with that tick's [dynamic kinematics](world-body-kinematics.md) and the explicitly transformed spherical proxy. For example, for a body whose proxy is centred at its mass centre:
+
+```js
+import { sampleStablePrescribedFluid } from '@this-rs/3d/prescribed-fluid';
+
+const state = world.rigidBodyKinematics('float');
+const sample = sampleStablePrescribedFluid(
+  { surfaceY: 3, density: 1000, linearDrag: 100_000, current: [0.2, 0, 0] },
+  { ...state, sphere: { center: state.centerOfMass, radius: 0.3 } },
+);
+world.step([], { wrenches: [
+  { body: state.id, atTick: state.tick, force: sample.force, torque: sample.torque },
+] });
+```
+
+The stable function requires positive mass (10⁻²⁰–10¹⁶ kg), finite linear/angular velocities, and a symmetric positive-semidefinite world inverse inertia tensor (entries bounded by 10²⁴ in inverse kg·m², with roundoff tolerance). Use current, engine-supplied mass properties; a plausible but incorrect tensor is not detectable. The step duration is the engine's fixed `MOTION_STEP = 1/60 s`; the estimate is not intended for a render delta or extra substeps outside that tick. Force and torque are returned in the same format as the original sampler; the separate World wrench input bounds still apply.
+
+Here is the bound for **one isolated drag-only response**, freezing the lever, inertia and fluid current at the sampled state:
+
+- Let `u` be the unit direction of relative point velocity, `s ≥ 0` its speed and `r` its lever from the centre of mass. An opposing impulse `−j u` changes the projection of point slip along `u` by `−kj`, where `k = 1/m + (r × u)ᵀ I_world⁻¹ (r × u)`. The rotational term prevents a short lever on a light, small body from overcorrecting even when a mass-only limit looks safe.
+- With `c = linearDrag × submergedFraction`, directional backward Euler gives `j = c Δt s / (1 + c Δt k)`. Also cap `j` at the configured drag-force limit times `Δt` and at `0.999 s/k`. The latter leaves a small roundoff margin. This is a one-direction implicit update; it is not an implicit solve for all three slip components. When `s = 0`, drag is zero.
+- For `0 ≤ j ≤ s/k`, the original-direction slip remains nonnegative and fluid-frame kinetic energy changes by `−j s + ½ j² k ≤ 0`. That energy includes both translation relative to the imposed current and rotation. An anisotropic response can create orthogonal point slip; the guarantee is **not** per-axis or point-speed monotonicity in world axes.
+
+Contacts, joints, lever/inertia changes during an integration step, hydrostatic work, externally applied forces and more than one immersion proxy interacting with a body are outside this bound. The isolated test cases use the public World wrench API with no gravity or contacts: a light centred body for which the explicit force reverses slip far beyond the current, and an offset sphere for which the expected translation, spin, original-direction slip and fluid-frame energy follow from its analytical mass and inertia. This is not a two-way solver or a stability proof for arbitrary sampled fluid scenes.
