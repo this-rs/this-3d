@@ -5,7 +5,9 @@ export interface ShallowWaterOptions {
   gravity?: number;
   /** Both ends wrap (default) or are reflecting, impermeable walls. */
   boundary?: 'periodic' | 'reflecting';
-  /** Strictly wet cell-average depth, in metres. */
+  /** Opt in to initially dry cells with exactly zero discharge and no minimum wet depth. */
+  allowDry?: boolean;
+  /** Cell-average depth in metres; strictly wet unless allowDry is true. */
   depth: readonly number[] | Float64Array;
   /** Cell-average depth times horizontal velocity, in m²/s. Defaults to zero. */
   discharge?: readonly number[] | Float64Array;
