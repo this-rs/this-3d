@@ -24,3 +24,11 @@ jobs:
           npm install --no-package-lock --no-save --ignore-scripts three@0.183.2
           node --test test/authoring.test.mjs test/scene-v2.test.mjs test/three.test.mjs
         working-directory: web
+      - run: |
+          if command -v google-chrome >/dev/null; then
+            CHROME_PATH="$(command -v google-chrome)" npm run test:browser
+          else
+            npx playwright-core install --with-deps chromium
+            npm run test:browser
+          fi
+        working-directory: web
