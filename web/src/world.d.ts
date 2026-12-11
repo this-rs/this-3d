@@ -14,16 +14,21 @@ export type WorldDocument = {
   };
 };
 export type Intent = {actor: string; observedAt: number; move: [number,number]};
+/** One trusted-host wrench at the current, pre-step tick, in world-space N/N·m. */
+export type BodyWrench = {body: string; atTick: number} & (
+  {force: Vec3Array; torque?: Vec3Array} | {force?: Vec3Array; torque: Vec3Array}
+);
+export type AppliedBodyWrench = {body: string; atTick: number; force: Vec3Array; torque: Vec3Array};
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array}[];despawned: Despawn[]};
+export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/1'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
-  step(commands?: Intent[]): TickReceipt;
+  step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number): Intent};
   checkpoint(): WorldSnapshot;

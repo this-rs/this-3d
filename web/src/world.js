@@ -5,6 +5,7 @@ import {validateSceneV2} from './scene-schema.js';
 export const WORLD_FORMAT='this.world/1';
 const SNAPSHOT_FORMAT='this.world.snapshot/1';
 const MAX_TICK=1_000_000;
+const MAX_WRENCH_MAGNITUDE=1_000_000;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
 const list=(x,n,label)=>{if(!Array.isArray(x)||x.length>n)throw new TypeError(label+' exceeds limit or is not an array');return Array.from(x)};
@@ -15,6 +16,8 @@ const int=(v,min,max)=>Number.isInteger(v)&&finite(v,min,max);
 const pos=v=>vec(v,3,-1000,1000);
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
+const wrenchVector=v=>vec(v,3,-MAX_WRENCH_MAGNITUDE,MAX_WRENCH_MAGNITUDE)&&Math.hypot(...v)<=MAX_WRENCH_MAGNITUDE;
+const zero=()=>[0,0,0];
 
 function normalize(source,assetCatalog){
   object(source,['format','seed','scene','simulation'],'world');
@@ -114,6 +117,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
     const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
     const knownBodies=new Set(bodies.map(b=>b.id));
+    const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     if(snapshot){
       for(const row of snapshot.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
@@ -199,7 +203,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       return {tick:tickNow(),self:own,visible};
     };
-    const step=(commands=[])=>{
+    const step=(commands=[],options={})=>{
       live();
       if(tickNow()>=MAX_TICK)throw new RangeError('World tick budget exceeded');
       const current=tickNow(), input=new Map();
@@ -209,6 +213,18 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           throw new TypeError('Invalid or stale actor command');
         input.set(c.actor,c.move.slice());
       }
+      object(options,['wrenches'],'step options');
+      const wrenches=[], seen=new Set();
+      for(const command of list(options.wrenches===undefined?[]:options.wrenches,dynamicBodies.size,'wrenches')){
+        object(command,['body','atTick','force','torque'],'wrench');
+        const {body,atTick,force,torque}=command;
+        if(!dynamicBodies.has(body)||!world.props.has(body)||seen.has(body)||atTick!==current||
+           (force===undefined&&torque===undefined)||(force!==undefined&&!wrenchVector(force))||
+           (torque!==undefined&&!wrenchVector(torque)))throw new TypeError('Invalid or stale body wrench');
+        seen.add(body);
+        wrenches.push({body,atTick,force:force?.map(x=>x||0)??zero(),torque:torque?.map(x=>x||0)??zero()});
+      }
+      wrenches.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));
       const planned=ordered.map(id=>{
         const scale=(byActor.get(id).speed??2)*MOTION_STEP, [x,z]=input.get(id)??[0,0];
@@ -217,11 +233,32 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         velocities.set(id,movement.grounded?0:vy);
         return {id,blocked:movement.blocked,grounded:movement.grounded};
       });
-      const despawned=world.step().map(event=>({...event,tick:tickNow()}))
+      const armed=[];
+      let removed;
+      try{
+        for(const {body:id,force,torque} of wrenches){
+          const body=world.props.get(id).body;
+          const hasForce=force.some(Boolean), hasTorque=torque.some(Boolean);
+          armed.push({id,hasForce,hasTorque});
+          if(hasForce)body.addForce(pt(force),true);
+          if(hasTorque)body.addTorque(pt(torque),true);
+        }
+        removed=world.step();
+      }finally{
+        // Rapier's accumulated force/torque persists by default. This world owns
+        // its bodies; consume only this tick's wrench and never carry it across.
+        for(const {id,hasForce,hasTorque} of armed){
+          const body=world.props.get(id)?.body;
+          if(hasForce)body?.resetForces(false);
+          if(hasTorque)body?.resetTorques(false);
+        }
+      }
+      const despawned=removed.map(event=>({...event,tick:tickNow()}))
         .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       for(const event of despawned)tombstones.set(event.id,structuredClone(event));
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,move:input.get(actor)})),events,despawned};
+      if(wrenches.length)receipt.wrenches=wrenches;
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
       return receipt;
