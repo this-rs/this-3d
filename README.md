@@ -186,3 +186,7 @@ conditions at matching seeds, captures accepted inputs, and checks their replay.
 After installing the web dependencies, run `cd web && node examples/world-ablation.mjs`.
 The example is a pipeline smoke test with a deliberately sensor-sensitive
 script and a sensor-blind negative control. It does not evaluate learning.
+
+## Physics validation
+
+Run the [headless solid-mechanics baseline](docs/solid-mechanics-baseline.md) to check five fixed physical fixtures and report their numerical errors.
