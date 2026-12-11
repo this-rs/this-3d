@@ -44,6 +44,10 @@
     "./lab": {
       "types": "./src/lab.d.ts",
       "import": "./src/lab.js"
+    },
+    "./asset-lod": {
+      "types": "./src/asset-lod.d.ts",
+      "import": "./src/asset-lod.js"
     }
   },
   "engines": {

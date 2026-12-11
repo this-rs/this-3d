@@ -66,6 +66,10 @@
     "./lab": {
       "types": "./web/src/lab.d.ts",
       "import": "./web/src/lab.js"
+    },
+    "./asset-lod": {
+      "types": "./web/src/asset-lod.d.ts",
+      "import": "./web/src/asset-lod.js"
     }
   }
 }
