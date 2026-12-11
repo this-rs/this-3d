@@ -54,3 +54,19 @@ jobs:
             exit 1
           fi
         working-directory: web
+  lab:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          git ls-files --error-unmatch src-tauri/Cargo.lock
+          cargo metadata --locked --format-version 1 --filter-platform aarch64-apple-darwin --manifest-path src-tauri/Cargo.toml >/dev/null
+        working-directory: lab
+      - run: npm ci --no-audit --no-fund && npm test && npm run build
+        working-directory: lab

@@ -7,9 +7,7 @@ if [ "$(uname -s)" != Darwin ]; then
     exit 1
 fi
 
-if [ ! -x node_modules/.bin/vite ]; then
-    npm ci --no-audit --no-fund
-fi
+node scripts/local-install.mjs
 
 nice -n 10 npm run build
 nice -n 10 cargo build --locked -j 4 --manifest-path src-tauri/Cargo.toml --target-dir src-tauri/target

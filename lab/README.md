@@ -19,8 +19,11 @@ préparation peut nécessiter Internet. Le script construit le front puis le
 binaire, séquentiellement, avec `nice -n 10` et au maximum quatre jobs Cargo.
 Ensuite la fenêtre Tauri 2 sert les fichiers embarqués : ni serveur local,
 ni API réseau, ni CDN. Fermez la fenêtre ou faites ⌘Q pour quitter.
-Après une mise à jour des dépendances npm, si elles sont déjà présentes, exécutez
-`npm ci` dans `lab/` pour les resynchroniser.
+Le lanceur resynchronise l’installation npm si le contenu empaqueté de
+`../web` ou les manifestes de `lab/` ont changé, même sans changement de
+version. Il privilégie le cache npm ; la préparation peut encore nécessiter
+Internet si une dépendance verrouillée manque du cache. La fenêtre déjà
+construite n’utilise pas npm ni le réseau.
 
 ## Scènes et commandes
 
