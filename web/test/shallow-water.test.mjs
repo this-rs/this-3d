@@ -50,6 +50,15 @@ test('rejects invalid input and rolls back a partially computed substep sequence
   deepEqual(world.state(), control.state());
 });
 
+test('a computed depth below the admitted wet range is rejected without clipping', () => {
+  const world = createShallowWater1D({
+    cellWidth: 1, depth: [1e-6, 1e-6, 1e-6], discharge: [-1e-7, 0, 1e-7],
+  });
+  const before = world.state();
+  throws(() => world.advance(.1), /state bounds/);
+  deepEqual(world.state(), before);
+});
+
 test('refinement converges toward a nonlinear right-going simple-wave reference', () => {
   // For a flat bed, u-2c is constant in a right-going simple wave,
   // c = sqrt(gh), and characteristics propagate at u+c = 3c-2c0.
