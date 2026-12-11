@@ -151,3 +151,30 @@ See [the world architecture](docs/world-architecture.md) and run
 `node examples/world-lab.mjs 100` from `web/` for the seeded,
 headless validation scene. Regions, navigation, game-specific rules and
 live agent/memory adapters are separate work.
+
+## Installing from Git (no npm registry release)
+
+The generated root package points at the same web source as the development
+package in `web/`, without vendoring. Pin a commit from this repository:
+
+```sh
+npm install 'git+https://github.com/this-rs/this-3d.git#<reviewed-commit>'
+```
+
+Install Three.js in the host for rendering (compatible range
+`>=0.183.2 <0.188.0`; headless consumers need no Three.js). In the v2 scene,
+use a concise `primitive` (box, sphere, cylinder, plane or arrow) or an
+inline indexed `mesh`. A plane lies in XZ; an arrow points along +Y.
+`label` is plain text. Supply a position-matched overlay element to show
+labels, and choose one directional light with `castsShadow:true` for
+node shadow flags to take effect. For an agent-created scene, mount with
+`{overlay, autoFrame:true, orbit:true}` and call `view.fit()` to frame again.
+Orbit is opt-in because it captures wheel input over the canvas.
+
+Browser acceptance is reproducible with `npm run test:browser` in `web/`
+after installing Playwright's Chromium, or with a local Chrome specified in
+`CHROME_PATH`. The test interacts at 1024 px and 390 px and checks that
+shadow configuration changes pixels, not just flags.
+
+Serve `web/` and open `/examples/world/` for the playable world, or run the
+headless lab. There is deliberately no external model or image URL loading.

@@ -1,0 +1,28 @@
+{
+  "format":"this.world/1",
+  "seed":42,
+  "scene":{
+    "version":"2",
+    "title":"One world, two points of view",
+    "camera":{"kind":"perspective","position":[8,7,10],"target":[0,0,0]},
+    "lights":[{"kind":"ambient","intensity":0.65},{"kind":"directional","intensity":3,"direction":[-4,-6,-3],"castsShadow":true}],
+    "materials":[{"id":"player","baseColor":"#f0ab67"},{"id":"observer","baseColor":"#86a7ef"},{"id":"wall-mat","baseColor":"#546784"},{"id":"floor","baseColor":"#314359"}],
+    "nodes":[
+      {"id":"floor","primitive":{"kind":"plane","width":9,"depth":8},"material":"floor","receivesShadow":true},
+      {"id":"pilot","position":[-2,0,0],"primitive":{"kind":"sphere","radius":0.35},"material":"player","label":"Pilot","castsShadow":true},
+      {"id":"observer","position":[2,0,0],"primitive":{"kind":"sphere","radius":0.35},"material":"observer","label":"Observer","castsShadow":true},
+      {"id":"wall","position":[0,0.7,0],"primitive":{"kind":"box","width":0.4,"height":1.4,"depth":2.4},"material":"wall-mat","castsShadow":true,"receivesShadow":true},
+      {"id":"goal","position":[-3,0.24,0],"primitive":{"kind":"sphere","radius":0.21},"label":"Target","castsShadow":true},
+      {"id":"marker","position":[-2,0.55,2],"primitive":{"kind":"arrow","length":0.7},"rotation":[0,0,-90],"castsShadow":true}
+    ]
+  },
+  "simulation":{
+    "actors":[{"id":"pilot","speed":2,"sight":8},{"id":"observer","sight":8}],
+    "bodies":[
+      {"id":"wall","mode":"fixed","shape":{"kind":"box","halfExtents":[0.2,0.7,1.2]}},
+      {"id":"goal","mode":"fixed","shape":{"kind":"sphere","radius":0.21}},
+      {"id":"marker","mode":"kinematic","shape":{"kind":"sphere","radius":0.08}}
+    ],
+    "paths":[{"id":"marker","keys":[{"tick":0,"position":[-2,0.55,2]},{"tick":180,"position":[2,0.55,2]},{"tick":360,"position":[-2,0.55,2]}]}]
+  }
+}
