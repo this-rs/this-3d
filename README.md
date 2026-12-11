@@ -173,3 +173,11 @@ Orbit is opt-in because it captures wheel input over the canvas.
 
 Serve `web/` and open `/examples/world/` for the playable world, or run the
 headless lab. There is deliberately no external model or image URL loading.
+
+## Paired experiments
+
+`@this-rs/3d/lab` runs a controller in a headless world, compares two sensor
+conditions at matching seeds, captures accepted inputs, and checks their replay.
+After installing the web dependencies, run `cd web && node examples/world-ablation.mjs`.
+The example measures a scripted controller under a sensor ablation; it does not
+claim trained or emergent behavior.

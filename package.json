@@ -58,6 +58,10 @@
     "./world": {
       "types": "./web/src/world.d.ts",
       "import": "./web/src/world.js"
+    },
+    "./lab": {
+      "types": "./web/src/lab.d.ts",
+      "import": "./web/src/lab.js"
     }
   }
 }

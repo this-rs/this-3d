@@ -37,3 +37,45 @@ a real Rapier execution path, not a document-only proposal.
 - Neither replay nor an observational wall test proves scientific realism or
   cross-platform determinism. The lab example checks properties of this
   particular scene across seeds, not learning or intelligence.
+
+## The lab is a comparison, not a showcase
+
+`@this-rs/3d/lab` runs controller factories against fixed seeds, with paired
+control and intervention arms over the same source. The policy sees its actor
+observation; a host measurement can inspect the unmasked final observation in
+both arms. A stored trace can be checked without calling the controller again,
+with the first differing tick reported. This is intentionally sequential and
+bounded; parallel workers and richer statistical summaries can be added after
+a measured workload justifies them. External controllers can be nondeterministic:
+keep their actual accepted commands and model identity, not just their prompt.
+
+First paired example: hide only the target sensor result from the treatment
+controller. Both instances use identical initialization and rule, then measure
+physical distance to the target after a fixed horizon. This tests that a
+controlled change in input has a measured effect; it is not evidence that a
+creature learned or understood anything.
+
+## Next acceptance: a world that its inhabitants can remember
+
+1. **Boot without discovery.** Provision the actor's Obrain identity and
+   authorized source namespace before starting this-harness. The agent can
+   remember from turn one, but never administer the database or enumerate
+   other actors through the adapter. A missing memory binding is an explicit
+   failure, not a silent empty-memory fallback.
+2. **Evidence before beliefs.** A stable observed-event ID is bound to the
+   world, actor and tick. The adapter only records a percept or a committed
+   outcome under that identity. Agent-authored hypotheses and habits are
+   stored separately and may cite those events. They cannot change world
+   facts or grant the actor actions its body does not have.
+3. **Observe, decide, commit.** Start asynchronous turns on a meaningful
+   event, not at simulation frequency. Validate the actor and observation
+   revision before accepting the model's intention. Profile calls and tick
+   time separately. An experiment replays recorded actions, not the LLM.
+4. **Transfer and correction.** Run two actors with the same model but
+   different views. Only one sees a route close; it must remember the detour
+   after a process restart. Reopen the route and observe correction linked
+   to the original evidence. Compare against memory-disabled and sight-masked
+   conditions. No shared omniscient context or fixture leaks.
+
+That is the bridge from playable worlds to an embodied AI lab, not a claim
+that this PR invokes this-harness, Obrain or a hosted model.

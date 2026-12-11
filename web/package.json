@@ -36,6 +36,10 @@
     "./world": {
       "types": "./src/world.d.ts",
       "import": "./src/world.js"
+    },
+    "./lab": {
+      "types": "./src/lab.d.ts",
+      "import": "./src/lab.js"
     }
   },
   "engines": {
