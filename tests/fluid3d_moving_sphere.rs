@@ -382,7 +382,7 @@ fn invalid_loads_geometry_stiffness_and_projection_leave_state_unchanged() {
         DT,
         SphereBody {
             sphere: MovingSphere {
-                center: [SPHERE.radius, 0.5, 0.5],
+                center: [SPHERE.radius + 0.001, 0.5, 0.5],
                 velocity: [-1., 0., 0.],
                 ..SPHERE
             },
@@ -390,7 +390,7 @@ fn invalid_loads_geometry_stiffness_and_projection_leave_state_unchanged() {
         },
         CoupledPhysics::default(),
         options(),
-        FluidError::InvalidInput("new sphere pose crosses box boundary"),
+        FluidError::InvalidInput("new sphere pose touches or crosses box boundary"),
     );
     check(
         grid,

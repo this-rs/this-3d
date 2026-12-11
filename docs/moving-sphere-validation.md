@@ -1,10 +1,11 @@
 # Moving and rotating immersed sphere
 
-The optional `fluid3d` API advances a **single**, fully contained sphere on a
+The optional `fluid3d` API advances a **single**, strictly interior sphere on a
 triply periodic MAC grid. `step_with_moving_sphere` takes a prescribed centre
 and rigid velocity; `step_with_sphere_body` updates the centre, velocity and
 angular velocity of a uniform sphere. The existing `step_with_fixed_sphere`
-and its reference test are unchanged. The solver uses no reference drag,
+shares the strict containment contract below; its interior numerics and
+reference test are unchanged. The solver uses no reference drag,
 torque coefficient, or periodic correction.
 
 ## What is conserved?
@@ -49,13 +50,49 @@ plus the identity fluid response. Require this bound times `dt/(η+dt)`
 to be at most 2 for a non-amplifying penalty substep. This sufficient check
 is conservative, not a stability proof for a full moving-mask step.
 Fluid CFL/viscous checks and pressure tolerance also apply. The sphere
-must remain inside the box after the step and move at most half a cell
+must remain strictly inside the box after the step and move at most half a cell
 per coordinate. No wrap across a seam, contact, orientation state, neutral
 or lighter-than-fluid bodies, or more than one sphere. Failure of any
 check leaves caller fields and body untouched; scratch contents are not
 preserved. No allocation or extra caller workspace. Additional work
 scales with the sphere's face bounding box, not with solving a second
 pressure system.
+
+## Boundary contract (fixed and moving spheres)
+
+All three entry points (`step_with_fixed_sphere`, `step_with_moving_sphere`,
+`step_with_sphere_body`) now require **positive clearance on both sides of
+every axis**: `center[a] > radius` and `center[a] + radius < n[a] * h`.
+These strict comparisons use `f64`; clearance must remain resolved after
+rounding. No tolerance, inward nudge, clipping or periodic remapping is
+applied. Touching or crossing either boundary is unsupported, even when a
+dynamic sphere would move inward. The dynamic step checks the old pose and
+the proposed new pose before publishing either the body or caller fields.
+Invalid initial geometry returns `InvalidInput("fixed sphere")` or
+`InvalidInput("moving sphere")`; an invalid proposed pose returns
+`InvalidInput("new sphere pose touches or crosses box boundary")`.
+
+This intentionally tightens the inclusive fit check shipped in #97/#105.
+At `N=8, h=0.125, R=0.25, cy=cz=0.4375`, the previous APIs counted 33
+normal `u` faces for `cx=0.25`, but only 32 for `cx=0.75`: the terminal
+face at `x=L` was omitted without remapping it to `x=0`. Axis permutations
+exhibit the same defect. Rejecting **both** tangencies avoids asymmetric
+reaction without extending the mask or angular-lever-arm convention.
+Strictly interior masks, forces, torques, projection and benchmarks are
+unchanged. This is not support for crossing a periodic seam.
+
+Regression risk: callers that initialized a tangent obstacle, filled the
+box diameter exactly, or advanced to exact tangency now receive an error;
+callers matching the previous next-pose error string must also adapt.
+Do not silently treat that error as a successful step. Keep a numerically
+resolved clearance, stop before contact, or implement a separately validated
+periodic mask/lever-arm scheme. No global angular-conservation claim is added.
+
+`tests/fluid3d_sphere_boundary.rs` covers both sides of x/y/z on cubic and
+rectangular grids, old and new dynamic poses, bitwise field rollback after
+nonzero speculative forcing, and accepted interior compatibility. On merged
+baseline `124e002b`, the rejection tests fail and the fixed/prescribed force
+diagnostic reproduces the exact 33/32 counts; with this fix they pass.
 
 ## Reference protocol
 
