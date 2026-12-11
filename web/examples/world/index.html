@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This 3D · The shared world lab</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#0b1524;color:#edf2ff}
+body{max-width:60rem;margin:auto;padding:clamp(1rem,4vw,2.4rem)}
+h1{margin:.4rem 0} p,pre{color:#c1d0e7} canvas{width:100%;display:block;aspect-ratio:16/10;border-radius:1rem}
+.viewport{position:relative} #labels{position:absolute;inset:0;pointer-events:none}
+#labels span{background:#15243e;color:#fff;padding:.2rem .4rem;border-radius:.35rem;font-size:.75rem;white-space:nowrap}
+button{color:inherit;background:#253b59;border:1px solid #506b90;padding:.55rem .85rem;margin:.5rem .3rem .1rem 0;border-radius:.4rem}
+pre{white-space:pre-wrap} 
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<h1>The shared world lab</h1>
+<p>Drive the Pilot with WASD or the arrows. Drag to orbit. Compare the actors’ observations, then replay your exact inputs.</p>
+<div class="viewport"><canvas aria-label="Two actors on opposite sides of a wall"></canvas><div id="labels"></div></div>
+<nav aria-label="Controls">
+<button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button>
+<button id="fit">Frame</button><button id="mode">Pause</button><button id="replay">Replay</button>
+</nav>
+<pre id="receipt" aria-live="off">Starting world…</pre>
+<script type="module" src="./lab.js"></script>
+</html>

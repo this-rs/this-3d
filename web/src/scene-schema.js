@@ -46,11 +46,15 @@ export function validateSceneV2(scene) {
     field(m.baseColorTexture,v=>textures.has(v),'material.baseColorTexture');
     addId(materials,m,'material.id');
   }
-  let total=0;
+  const dimensions=(p,names)=>{
+    record(p,new Set(['kind',...names]),'primitive');
+    for(const k of names)field(p[k],v=>num(v,.01,100),'primitive.'+k);
+  };
+  let total=0,labels=0;
   const sourceNodes=list(scene.nodes,256,'nodes');
   require(sourceNodes.length>0,'nodes','expected at least one node');
   for(const n of sourceNodes){
-    record(n,keys('id parent position rotation quaternion scale mesh material visible castsShadow receivesShadow'),'node');
+    record(n,keys('id parent position rotation quaternion scale mesh primitive label material visible castsShadow receivesShadow'),'node');
     for(const k of ['visible','castsShadow','receivesShadow']) field(n[k],isBool,'node.'+k);
     field(n.parent,v=>typeof v==='string','node.parent');
     field(n.position,v=>vec(v,3,-1000,1000),'node.position');
@@ -59,6 +63,26 @@ export function validateSceneV2(scene) {
     require(n.rotation===undefined||n.quaternion===undefined,'node','rotation and quaternion are exclusive');
     field(n.scale,v=>num(v,0.0001,100)||vec(v,3,0.0001,100),'node.scale');
     field(n.material,v=>materials.has(v),'node.material');
+    if(n.label!==undefined){
+      field(n.label,v=>typeof v==='string'&&v.trim().length>0&&v.length<=120,'node.label');
+      require(++labels<=64,'labels','label budget exceeded');
+    }
+    require((n.mesh!==undefined)!==(n.primitive!==undefined),'node','expected one mesh or primitive');
+    if(n.primitive!==undefined){
+      const p=n.primitive;
+      switch(p?.kind){
+        case 'box': dimensions(p,['width','height','depth']);break;
+        case 'sphere': dimensions(p,['radius']);break;
+        case 'cylinder': dimensions(p,['radius','height']);break;
+        case 'plane': dimensions(p,['width','depth']);break;
+        case 'arrow': dimensions(p,['length','radius']);break;
+        default: throw new TypeError('Unsupported primitive');
+      }
+      require(n.material===undefined||!materials.get(n.material)?.baseColorTexture||p.kind!=='arrow',
+        'primitive','procedural texture coordinates are not supported for arrows');
+      addId(nodes,n,'node.id');
+      continue;
+    }
     const m=n.mesh;
     record(m,keys('positions normals uvs indices winding material'),'node.mesh');
     const positions=list(m.positions,196608,'mesh.positions'), count=positions.length/3;
@@ -102,11 +126,16 @@ export function validateSceneV2(scene) {
       require(['left','right','top','bottom','zoom'].every(k=>c[k]===undefined),'camera','unexpected perspective bounds');
     }
   }
+  let shadowLights=0;
   for(const l of list(scene.lights??[],16,'lights')){
-    record(l,keys('kind color intensity direction position distance decay'),'light');
+    record(l,keys('kind color intensity direction position distance decay castsShadow shadowExtent'),'light');
     require(['ambient','directional','point'].includes(l.kind),'light.kind','unsupported light');
     field(l.color,isColor,'light.color');
     field(l.intensity,v=>num(v,0,100),'light.intensity');
+    field(l.castsShadow,isBool,'light.castsShadow');
+    field(l.shadowExtent,v=>num(v,1,100),'light.shadowExtent');
+    if(l.castsShadow)require(l.kind==='directional'&&++shadowLights<=1,'light.castsShadow','only one directional shadow light is supported');
+    require(l.shadowExtent===undefined||l.castsShadow===true,'light.shadowExtent','requires a shadow light');
     if(l.kind==='directional')
       require(vec(l.direction,3,-1000,1000)&&Math.hypot(...l.direction)>0,'light.direction','expected nonzero direction');
     else require(l.direction===undefined,'light.direction','only directional lights use direction');
