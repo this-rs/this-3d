@@ -27,7 +27,7 @@ function localServer(){
  let browser;
  try{
   browser=await chromium.launch({...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{}),
-   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-proxy-server']});
   for(const viewport of [{width:1024,height:740},{width:390,height:844}]){
    const page=await browser.newPage({viewport});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
