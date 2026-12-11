@@ -5,6 +5,7 @@ import {validateSceneV2} from './scene-schema.js';
 export const WORLD_FORMAT='this.world/1';
 const SNAPSHOT_FORMAT='this.world.snapshot/1';
 const MAX_TICK=1_000_000;
+const RAY_LIMIT=10_000;
 const MAX_WRENCH_MAGNITUDE=1_000_000;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
@@ -146,6 +147,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       world.refreshQueries();
     }
     const ordered=actors.map(a=>a.id).sort(), all=[...ordered,...bodies.map(b=>b.id)];
+    const rayBodyIds=bodies.map(b=>b.id).sort();
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
     const reports=new Array(journalLimit);
     const journalBase=world.tickCount;
@@ -173,6 +175,36 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const {m11,m12,m13,m22,m23,m33}=body.effectiveWorldInvInertia();
       return {id,tick:tickNow(),mass,centerOfMass,linearVelocity,angularVelocity,
         worldInverseInertia:[[m11,m12,m13],[m12,m22,m23],[m13,m23,m33]]};
+    };
+    const raycast=query=>{
+      live();
+      object(query,['origin','direction','maxDistance'],'world ray');
+      const {origin,direction,maxDistance}=query;
+      if(!vec(origin,3,-RAY_LIMIT,RAY_LIMIT)||!vec(direction,3,-RAY_LIMIT,RAY_LIMIT)||
+         !finite(maxDistance,1e-6,RAY_LIMIT))throw new TypeError('Invalid world ray bounds');
+      const length=Math.hypot(...direction);
+      if(length<1e-9)throw new TypeError('Degenerate world ray direction');
+      const unit=direction.map(value=>value/length);
+      const ray=new world.R.Ray(pt(origin),pt(unit));
+      let nearest;
+      // Use current collider transforms without mutating or relying on the
+      // broad phase. Lexical ID and authored part order break exact TOI ties.
+      for(const id of rayBodyIds){
+        const body=world.props.get(id)?.body;
+        if(!body)continue;
+        for(let i=0;i<body.numColliders();i++){
+          const hit=body.collider(i).castRayAndGetNormal(ray,maxDistance,false);
+          if(!hit||!finite(hit.timeOfImpact,0,maxDistance)||
+             (nearest&&hit.timeOfImpact>=nearest.distance))continue;
+          const normal=xyz(hit.normal), norm=Math.hypot(...normal);
+          if(!Number.isFinite(norm)||norm===0)continue;
+          const facing=normal.reduce((dot,value,i)=>dot+value*unit[i],0)>0?-1:1;
+          const distance=hit.timeOfImpact;
+          nearest={id,tick:tickNow(),distance,position:origin.map((value,i)=>value+unit[i]*distance),
+            normal:normal.map(value=>facing*value/norm||0)};
+        }
+      }
+      return nearest;
     };
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
@@ -279,7 +311,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,rigidBodyKinematics,step,
+      get tick(){return tickNow()},pose,rigidBodyKinematics,raycast,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
