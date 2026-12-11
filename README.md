@@ -240,3 +240,5 @@ script and a sensor-blind negative control. It does not evaluate learning.
 ## Physics validation
 
 Run the [headless solid-mechanics baseline](docs/solid-mechanics-baseline.md) to check five fixed physical fixtures and report their numerical errors.
+
+For a reduced one-way hydrostatics and current model, see the [prescribed-fluid sampler](docs/prescribed-fluid.md).

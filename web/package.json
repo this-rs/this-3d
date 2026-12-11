@@ -64,6 +64,10 @@
     "./asset-lod": {
       "types": "./src/asset-lod.d.ts",
       "import": "./src/asset-lod.js"
+    },
+    "./prescribed-fluid": {
+      "types": "./src/prescribed-fluid.d.ts",
+      "import": "./src/prescribed-fluid.js"
     }
   },
   "engines": {
