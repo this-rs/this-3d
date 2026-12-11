@@ -66,6 +66,62 @@ export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
   return axes;
 }
 
+// Rapier 0.21 builds a prismatic joint from one local axis shared by both
+// bodies and locks their relative rotation, so a slider also needs both bodies
+// to start with the same orientation. Returns the unit axis.
+export function validatePrismaticJoint(anchorA,anchorB,axis,first,second){
+  let unit;
+  try{[unit]=validateRevoluteJoint(anchorA,anchorB,axis,axis,first,second);}
+  catch(error){throw new TypeError(error.message.replace(/[Rr]evolute/,m=>m[0]==='R'?'Prismatic':'prismatic'));}
+  const q=first.rotation, r=second.rotation;
+  if(Math.min(l2(q,r),l2(q,r.map(value=>-value)))>1e-4)
+    throw new TypeError('Prismatic joint bodies must initially share one orientation');
+  return unit;
+}
+
+// Optional stops and motor of a hinge or slider, validated before any joint
+// exists. Limits and targets are radians for a revolute joint, metres for a
+// prismatic one. A motor targets either a velocity or a position.
+const JOINT_OPTION_KEYS=['limits','motor','contacts'];
+export function validateJointOptions(options){
+  if(options===undefined)return {};
+  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).some(k=>!JOINT_OPTION_KEYS.includes(k)))
+    throw new TypeError('Invalid joint options');
+  const {limits,motor,contacts=true}=options;
+  if(limits!==undefined&&!(tupleIn(limits,2,-1e4,1e4)&&limits[0]<=limits[1]))throw new TypeError('Invalid joint limits');
+  if(typeof contacts!=='boolean')throw new TypeError('Invalid joint options');
+  if(motor!==undefined){
+    if(!motor||typeof motor!=='object'||Array.isArray(motor))throw new TypeError('Invalid joint motor');
+    const velocity=motor.velocity!==undefined, position=motor.position!==undefined;
+    const keys=velocity?['velocity','damping','maxForce']:['position','stiffness','damping','maxForce'];
+    if(velocity===position||Object.keys(motor).some(k=>!keys.includes(k)))
+      throw new TypeError('A joint motor targets either a velocity or a position');
+    const gain=(value,max)=>Number.isFinite(value)&&value>=0&&value<=max;
+    if(!tupleIn([velocity?motor.velocity:motor.position],1,-1e4,1e4)||!gain(motor.damping,1e6)||
+       (position&&!gain(motor.stiffness,1e6))||(motor.maxForce!==undefined&&!gain(motor.maxForce,1e9)))
+      throw new TypeError('Invalid joint motor');
+  }
+  return {limits:limits&&[limits[0],limits[1]],motor:motor&&{...motor},contacts};
+}
+
+function configureJoint(R,joint,{limits,motor,contacts}){
+  if(limits)joint.setLimits(limits[0],limits[1]);
+  if(motor){
+    // Force based: stiffness and damping keep physical units whatever the mass.
+    joint.configureMotorModel(R.MotorModel.ForceBased);
+    if(motor.velocity!==undefined)joint.configureMotorVelocity(motor.velocity,motor.damping);
+    else joint.configureMotorPosition(motor.position,motor.stiffness,motor.damping);
+    if(motor.maxForce!==undefined)joint.setMotorMaxForce(motor.maxForce);
+  }
+  if(contacts===false)joint.setContactsEnabled(false);
+  return joint;
+}
+
+function bodyPose(body){
+  const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
+  return {position,rotation:[x,y,z,w]};
+}
+
 function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
@@ -297,9 +353,9 @@ export class PhysicsWorld{
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
-      density=1, friction=.6, restitution=0}=spec;
+      density=1, friction=.6, restitution=0, canSleep=true}=spec;
     if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
-       typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
+       typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||typeof canSleep!=='boolean'||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
@@ -314,7 +370,9 @@ export class PhysicsWorld{
     });
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation(unitRotation(rotation));
-    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
+    // Rapier sleeps a body under 0.4 m/s and 2 rad/s after half a second and a
+    // joint motor never wakes it: a slow motor-driven body needs canSleep false.
+    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep);
     const body=this.world.createRigidBody(desc);
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);
@@ -330,16 +388,26 @@ export class PhysicsWorld{
     const point=([x,y,z])=>({x,y,z});
     return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
   }
-  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB){
+  // Optional `options` {limits, motor, contacts}: stops in radians, motor
+  // targets a velocity (rad/s) or a position (rad). Rapier keeps them in the
+  // checkpoint; the returned joint accepts configureMotorVelocity() later.
+  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB,options){
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid revolute joint endpoints');
-    const pose=body=>{
-      const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
-      return {position,rotation:[x,y,z,w]};
-    };
-    const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,pose(first),pose(second));
-    return this.world.createImpulseJoint(
-      this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
+    const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,bodyPose(first),bodyPose(second));
+    const extra=validateJointOptions(options);
+    return configureJoint(this.R,this.world.createImpulseJoint(
+      this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true),extra);
+  }
+  // Slider: one translation along `axis` (local to both bodies, see
+  // validatePrismaticJoint), position 0 at creation; limits and motor in metres.
+  addPrismaticJoint(a,b,anchorA,anchorB,axis,options){
+    const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
+    if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid prismatic joint endpoints');
+    const u=validatePrismaticJoint(anchorA,anchorB,axis,bodyPose(first),bodyPose(second));
+    const extra=validateJointOptions(options);
+    return configureJoint(this.R,this.world.createImpulseJoint(
+      this.R.JointData.prismatic(point(anchorA),point(anchorB),point(u)),first,second,true),extra);
   }
   getRigidPose(id) {
     const body=this.props.get(id)?.body;

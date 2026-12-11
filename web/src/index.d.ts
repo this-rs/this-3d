@@ -55,7 +55,9 @@ export class PhysicsWorld {
   footContact(id: ActorId, x: number, z: number, sole?: number): {height: number; relative: number; normal: Vector; body: unknown} | null;
   addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
-  addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array): unknown;
+  addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array, options?: JointOptions): unknown;
+  /** Slider along `axis`, local to both bodies, which must start with one orientation. Position 0 at creation. */
+  addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, options?: JointOptions): unknown;
   getRigidPose(id: ActorId): {position: Vec3Array; rotation: QuaternionArray} | undefined;
   checkpoint(): Checkpoint;
   dispose(): void;
@@ -63,6 +65,12 @@ export class PhysicsWorld {
 export function advanceFrame(world: PhysicsWorld, commands?: readonly Command[]): {tick: number; movements: Movement[]};
 
 export type Vec3Array = [number, number, number];
+/** Force-based motor: a velocity target with damping, or a position target with stiffness and damping. */
+export type JointMotor =
+  | {velocity: number; damping: number; maxForce?: number}
+  | {position: number; stiffness: number; damping: number; maxForce?: number};
+/** Limits and motor targets: radians for a revolute joint, metres for a prismatic one. */
+export interface JointOptions {limits?: [min: number, max: number]; motor?: JointMotor; contacts?: boolean}
 export type QuaternionArray = [number, number, number, number];
 export type PrimitiveRigidShape = {kind: 'sphere'; radius: number}
   | {kind: 'box'; halfExtents: Vec3Array}
@@ -79,4 +87,6 @@ export type RigidShape = PrimitiveRigidShape | {kind: 'compound'; parts: Compoun
 export interface RigidBodySpec {
   position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
   fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
+  /** Default true. Rapier sleeps a body under 0.4 m/s and 2 rad/s after 0.5 s and a joint motor never wakes it. */
+  canSleep?: boolean;
 }

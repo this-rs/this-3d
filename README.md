@@ -97,6 +97,32 @@ With the web dependencies installed, serve `web/` locally and open
 `/examples/scene-v2/`. For a headless integration or custom renderer use
 `buildSceneV2(sceneJson)`; it produces Three.js scene data without touching the DOM.
 
+## Joint stops, motors, slider and load checks
+
+`addRevoluteJoint` takes an optional last argument `{limits, motor, contacts}`:
+`limits: [min, max]` in radians, `motor` either `{velocity, damping, maxForce?}`
+or `{position, stiffness, damping, maxForce?}` (force based, so stiffness and
+damping keep physical units whatever the mass), `contacts: false` to let the
+two bodies overlap. `addPrismaticJoint(a, b, anchorA, anchorB, axis, options)`
+is the slider: one translation along `axis`, position 0 at creation, limits
+and motor targets in metres. Rapier 0.21 takes one local axis for both bodies
+and locks their relative rotation, so both bodies must start with the same
+orientation and coincident anchors. Stops and motors are part of checkpoints;
+the returned Rapier joint accepts `configureMotorVelocity()` later. Rapier puts
+a body under 0.4 m/s and 2 rad/s to sleep after half a second and a motor never
+wakes it, so a slow motor-driven body stalls unless it was created with
+`addRigidBody(id, {..., canSleep: false})` (kept by checkpoints). The World
+document schema still knows spherical and revolute joints only. For a spring,
+see the `pointSpring` wrench in `@this-rs/3d/world`.
+
+`@this-rs/3d/structures` holds closed-form checks that don't need Rapier:
+`beamCheck` (bending) and `columnCheck` (crushing or Euler buckling, pinned
+ends), ported from the Obrain demo's laws, and `shearCheck` and `pinShearCheck`.
+The host supplies material properties. They are formulas only: nothing breaks in
+the simulation, and joint reaction forces aren't read from the solver, so pass
+the force to check. Compare with the original laws with
+`THIS_3D_REFERENCE_LAWS=/path/to/world/laws.js npm test`.
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate

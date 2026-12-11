@@ -21,6 +21,10 @@
       "types": "./src/scene.d.ts",
       "import": "./src/scene.js"
     },
+    "./structures": {
+      "types": "./src/structures.d.ts",
+      "import": "./src/structures.js"
+    },
     "./three": {
       "types": "./src/three.d.ts",
       "import": "./src/three.js"
