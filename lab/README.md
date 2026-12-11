@@ -97,14 +97,21 @@ try {
 **Restaurer** revient à ce pas, en pause. **Rejouer** repart du pas zéro et
 applique les déplacements enregistrés, pas de nouvelles décisions. L’interface
 garde en mémoire un état figé et le dernier journal à rejouer par scène ; rien
-n’est écrit sur disque. Un journal `this.3d.lab.journal/1` contient
-`{format, sceneId, frames}` : chaque frame contient `{tick, commands}`, avec
-les commandes résolues `{id, dx, dy, dz}` (mètres par pas), dans l’ordre des
-acteurs de la scène. L’instantané `this.3d.lab.checkpoint/1` inclut les octets
-Rapier, l'état des acteurs, l'historique des poses et le préfixe du journal.
-Ce sont des données locales de confiance, à relire avec la même scène et
-la même version du moteur. La reproductibilité binaire entre plateformes
-et versions n’est pas garantie.
+n’est écrit sur disque. Un journal `this.3d.lab.journal/2` contient
+`{format, sceneId, sceneSignature, frames}` : chaque frame contient `{tick, commands}`,
+avec les commandes résolues `{id, dx, dy, dz}` (mètres par pas), dans l’ordre des
+acteurs de la scène. L’instantané `this.3d.lab.checkpoint/2` inclut la même
+signature, les octets Rapier, l’état des acteurs, l’historique des poses et
+le préfixe du journal. Un même identifiant de scène ne suffit pas : modifier
+un mur ou un objectif invalide la sauvegarde et le rejeu avant de créer
+le monde physique. Les anciens formats non liés à une définition sont refusés.
+
+Ce sont des données locales de confiance pour le même build du moteur.
+La signature est une identité JSON, pas une authentification ni une garantie
+de reproductibilité binaire entre plateformes et versions. `observe()` est
+un diagnostic global pour l’hôte : il révèle toute la géométrie et tous les
+acteurs. Ce n’est ni la perception limitée d’un personnage, ni le contrat
+d’intention de `World`, ni une intégration LLM ou mémoire.
 
 ## Vérification
 
