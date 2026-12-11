@@ -242,3 +242,11 @@ script and a sensor-blind negative control. It does not evaluate learning.
 Run the [headless solid-mechanics baseline](docs/solid-mechanics-baseline.md) to check five fixed physical fixtures and report their numerical errors.
 
 For a reduced one-way hydrostatics and current model, see the [prescribed-fluid sampler](docs/prescribed-fluid.md).
+
+## Experimental fluid flow
+
+The optional `@this-rs/3d/shallow-water` entry evolves an independent
+wet, periodic 1D channel with conservative finite volumes. See the
+[solver and validation notes](docs/shallow-water-1d.md). It is not
+coupled to rigid bodies; use the prescribed-fluid sampler separately
+for hydrostatic forces in a fixed medium.

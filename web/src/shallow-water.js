@@ -1,0 +1,93 @@
+const MAX_CELLS = 4096;
+const MAX_SUBSTEPS = 256;
+const MIN_DEPTH = 1e-6;
+const MAX_DEPTH = 1e4;
+const MAX_SPEED = 1e3;
+const CFL = 0.45;
+
+function requireRange(valid, field) {
+  if (!valid) throw new RangeError('Invalid shallow-water ' + field);
+}
+
+function bounded(value, lo, hi) {
+  return Number.isFinite(value) && value >= lo && value <= hi;
+}
+
+function readCells(input, n, field) {
+  requireRange((Array.isArray(input) || input instanceof Float64Array) && input.length === n, field);
+  const values = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const value = input[i];
+    requireRange(Number.isFinite(value), field + '[' + i + ']');
+    values[i] = value;
+  }
+  return values;
+}
+
+// One periodic, unit-width, flat-bed Saint-Venant reach. Conservative
+// finite volumes, local Lax–Friedrichs flux, globally limited substep.
+export function createShallowWater1D(options) {
+  const { cellWidth, gravity = 9.81, depth: initialDepth, discharge: initialDischarge } = options ?? {};
+  const n = initialDepth?.length;
+  requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
+  requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
+  requireRange(bounded(gravity, .001, 100), 'gravity');
+
+  let depth = readCells(initialDepth, n, 'depth');
+  let discharge = initialDischarge === undefined ? new Float64Array(n) : readCells(initialDischarge, n, 'discharge');
+  const validateCell = (h, q) => requireRange(bounded(h, MIN_DEPTH, MAX_DEPTH) &&
+    bounded(q / h, -MAX_SPEED, MAX_SPEED), 'state bounds (wet depth and speed)');
+  for (let i = 0; i < n; i++) validateCell(depth[i], discharge[i]);
+  let time = 0;
+
+  function state() {
+    return { time, depth: depth.slice(), discharge: discharge.slice() };
+  }
+
+  function advance(seconds) {
+    requireRange(bounded(seconds, 1e-9, 60), 'duration');
+    const end = time + seconds;
+    requireRange(Number.isFinite(end) && end > time, 'clock');
+    let h = depth, q = discharge;
+    let hNext = new Float64Array(n), qNext = new Float64Array(n);
+    let hOther = new Float64Array(n), qOther = new Float64Array(n);
+    const c = new Float64Array(n), f = new Float64Array(n);
+    const hf = new Float64Array(n), qf = new Float64Array(n);
+    let elapsed = 0, substeps = 0;
+    while (elapsed < seconds) {
+      requireRange(substeps < MAX_SUBSTEPS, 'CFL substep budget');
+      let fastest = 0;
+      for (let i = 0; i < n; i++) {
+        const u = q[i] / h[i];
+        c[i] = Math.abs(u) + Math.sqrt(gravity * h[i]);
+        f[i] = q[i] * u + .5 * gravity * h[i] ** 2;
+        fastest = Math.max(fastest, c[i]);
+      }
+      const remaining = seconds - elapsed;
+      const dt = Math.min(remaining, CFL * cellWidth / fastest);
+      const ratio = dt / cellWidth;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, a = Math.max(c[i], c[j]);
+        hf[i] = .5 * (q[i] + q[j] - a * (h[j] - h[i]));
+        qf[i] = .5 * (f[i] + f[j] - a * (q[j] - q[i]));
+      }
+      for (let i = 0; i < n; i++) {
+        const left = (i + n - 1) % n;
+        hNext[i] = h[i] - ratio * (hf[i] - hf[left]);
+        qNext[i] = q[i] - ratio * (qf[i] - qf[left]);
+        validateCell(hNext[i], qNext[i]);
+      }
+      h = hNext; q = qNext;
+      [hNext, hOther] = [hOther, hNext];
+      [qNext, qOther] = [qOther, qNext];
+      elapsed = dt === remaining ? seconds : elapsed + dt;
+      substeps++;
+    }
+    depth = h;
+    discharge = q;
+    time = end;
+    return { time, substeps };
+  }
+
+  return Object.freeze({ state, advance });
+}
