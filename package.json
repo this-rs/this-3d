@@ -78,6 +78,10 @@
     "./asset-animation": {
       "types": "./web/src/asset-animation.d.ts",
       "import": "./web/src/asset-animation.js"
+    },
+    "./asset-lod": {
+      "types": "./web/src/asset-lod.d.ts",
+      "import": "./web/src/asset-lod.js"
     }
   }
 }
