@@ -12,6 +12,7 @@ is ANGLE/SwiftShader; `GL_BACKEND=default` asks Chrome for its default
 renderer. `REPEATS` accepts 3–12 pairs (6 by default). For a single local
 visual run, serve `web/` and open `/examples/asset-first-visible/`. Its
 image-decode timing instrumentation is available only in the runner.
+The manual canvas is transient and cleared after both passes; it is not a persistent viewer.
 
 ## Workload and correctness budget
 
