@@ -1,7 +1,6 @@
-import {AmbientLight,BoxGeometry,Color,Group,Mesh,MeshBasicMaterial,OrthographicCamera,Scene,SphereGeometry,WebGLRenderer} from 'three';
+import {mountSceneV2WithAssets} from '../../src/scene-v2.js';
 import {createAssetAnimator} from '../../src/asset-animation.js';
 import {createAssetCatalog} from '../../src/asset-catalog.js';
-import {loadAssetGlb} from '../../src/asset-three.js';
 import {createWorld} from '../../src/world.js';
 import {makeBanner} from './banner.mjs';
 
@@ -12,10 +11,20 @@ const parts=[
 const railX=.375;
 const source={
   format:'this.world/1',
-  scene:{version:'2',nodes:[
-    {id:'rails',primitive:{kind:'box'},position:[railX,0,0]},
-    {id:'walker',primitive:{kind:'sphere'},position:[-2,0,.9]},
-  ]},
+  scene:{version:'2',
+    camera:{kind:'orthographic',position:[1.6,3.25,8],target:[-.15,1,0],
+      left:-3.2,right:3.2,bottom:-2,top:2},
+    lights:[{kind:'ambient',intensity:3}],
+    materials:[{id:'rail-color',baseColor:'#233a54'},{id:'walker-color',baseColor:'#2765d9'}],
+    nodes:[
+      {id:'rails',asset:'witness-banner',position:[railX,0,0]},
+      ...parts.map(({shape:{halfExtents:[x,y,z]},position},i)=>({
+        id:'rail-'+i,parent:'rails',position,material:'rail-color',
+        primitive:{kind:'box',width:x*2,height:y*2,depth:z*2},
+      })),
+      {id:'walker',primitive:{kind:'sphere',radius:.3},material:'walker-color',position:[-2,0,.9]},
+    ],
+  },
   simulation:{actors:[{id:'walker',speed:2}],bodies:[
     {id:'rails',mode:'fixed',shape:{kind:'compound',parts}},
   ]},
@@ -23,34 +32,6 @@ const source={
 
 const canvas=document.querySelector('canvas'),status=document.querySelector('[role=status]');
 const button=document.querySelector('button');
-const scene=new Scene();
-scene.background=new Color('#e5edf9');
-scene.add(new AmbientLight(0xffffff,3));
-const camera=new OrthographicCamera(-3.2,3.2,2,-2,.1,30);
-camera.position.set(1.6,3.25,8);
-camera.lookAt(-.15,1,0);
-const renderer=new WebGLRenderer({canvas,antialias:false,preserveDrawingBuffer:true});
-renderer.setSize(480,300,false);
-
-const proxyVisual=new Group();
-scene.add(proxyVisual);
-for(const {shape:{halfExtents},position} of parts){
-  const rail=new Mesh(new BoxGeometry(...halfExtents.map(x=>2*x)),new MeshBasicMaterial({color:'#233a54'}));
-  rail.position.fromArray(position);
-  proxyVisual.add(rail);
-}
-const walker=new Mesh(new SphereGeometry(.3),new MeshBasicMaterial({color:'#2765d9'}));
-scene.add(walker);
-
-// Only the world owns proxy transforms. The animator receives a child subtree
-// whose skinned vertices can move independently of the entity root.
-function mountBanner(gltf,clips){
-  gltf.scene.position.set(-.35,1.35,.9);
-  gltf.scene.traverse(o=>{if(o.isSkinnedMesh)o.frustumCulled=false;});
-  proxyVisual.add(gltf.scene);
-  return createAssetAnimator(gltf.scene,gltf.animations,{approvedNames:clips});
-}
-
 let binding;
 async function setup(){
   const catalog=await createAssetCatalog([{
@@ -58,24 +39,29 @@ async function setup(){
     sha256:'51dfd813e97fa19f84590c4bff3bf7667cfc5bab844df44f840189860180d1c5',
     license:'CC0-1.0',provenance:'Original synthetic asset for this-3d browser witness',
   }]);
-  const gltf=await loadAssetGlb(catalog,'witness-banner');
-  const mesh=gltf.scene.getObjectByName('Cloth');
-  const tip=gltf.scene.getObjectByName('Tip');
+  const view=await mountSceneV2WithAssets(canvas,source.scene,{assetCatalog:catalog});
+  view.resize(480,300);
+  const {root,clips}=view.assets.get('rails');
+  root.position.set(-.35,1.35,.9);
+  const mesh=root.getObjectByName('Cloth');
+  const tip=root.getObjectByName('Tip');
   if(!mesh?.isSkinnedMesh||!tip?.isBone||!mesh.skeleton.bones.includes(tip))throw new Error('Expected real skinned mesh and joint');
   if(mesh.material.map?.image?.width!==2||mesh.material.map?.image?.height!==2)throw new Error('Embedded checker did not decode');
-  binding={tip,mesh,animator:mountBanner(gltf,catalog.metadata('witness-banner').clips)};
+  mesh.frustumCulled=false;
+  binding={tip,mesh,view,catalog,proxyVisual:view.objects.get('rails'),walker:view.objects.get('walker'),
+    animator:createAssetAnimator(root,clips,{approvedNames:catalog.metadata('witness-banner').clips})};
 }
 
 function render(world,tick){
-  const pose=world.pose('rails');
+  const pose=world.pose('rails'),{proxyVisual,walker,view}=binding;
   proxyVisual.position.fromArray(pose.position);
   proxyVisual.quaternion.fromArray(pose.rotation);
   walker.position.fromArray(world.pose('walker').position);
   binding.animator.sample(tick);
-  renderer.render(scene,camera);
+  view.render();
 }
 function measureFrame(){
-  const gl=renderer.getContext();
+  const gl=canvas.getContext('webgl2');
   const pixels=new Uint8Array(canvas.width*canvas.height*4);
   gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
   let red=0,yellow=0,x=0;
@@ -88,13 +74,13 @@ function measureFrame(){
     }
   }
   return {red,yellow,centroid:x/(red+yellow),boneX:binding.tip.position.x,
-    meshX:binding.mesh.position.x,rootX:proxyVisual.position.x};
+    meshX:binding.mesh.position.x,rootX:binding.proxyVisual.position.x};
 }
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
 async function run({live=false}={}){
   button.disabled=true;
-  const displayed=await createWorld(source);
-  const headless=await createWorld(source);
+  const displayed=await createWorld(source,{assetCatalog:binding.catalog});
+  const headless=await createWorld(source,{assetCatalog:binding.catalog});
   try{
     binding.animator.stop();
     binding.animator.play('wave',{atTick:0});
@@ -126,10 +112,10 @@ async function rejectInvalid({brokenImage=false}={}){
   const sha256=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
   try{
     const catalog=await createAssetCatalog([{id:'invalid-banner',bytes,sha256,license:'CC0-1.0',provenance:'Negative browser fixture'}]);
-    await loadAssetGlb(catalog,'invalid-banner');
+    await mountSceneV2WithAssets(canvas,{version:'2',nodes:[{id:'bad',asset:'invalid-banner'}]},{assetCatalog:catalog});
     return 'unexpectedly accepted';
   }catch(error){return String(error.message);}
 }
-window.assetWitness={rejectInvalid,async start(options){if(!binding)await setup();return run(options);}};
+window.assetWitness={rejectInvalid,prepareModules:()=>import('../../src/asset-three.js'),async start(options){if(!binding)await setup();return run(options);}};
 if(!new URLSearchParams(location.search).has('manual'))window.assetWitness.start({live:true}).catch(error);
 else status.textContent='Ready for browser verification.';

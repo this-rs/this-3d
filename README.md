@@ -179,6 +179,56 @@ shadow configuration changes pixels, not just flags.
 Serve `web/` and open `/examples/world/` for the playable world, or run the
 headless lab. There is deliberately no external model or image URL loading.
 
+## Catalog assets in a SceneV2 or world
+
+Use an `asset` ID instead of a `primitive` or `mesh`. The ID refers to a local,
+host-created catalog; a document cannot declare the catalog, supply bytes,
+or ask for a URL. Unsupported IDs or a missing catalog fail validation.
+
+```js
+import {createAssetCatalog} from '@this-rs/3d/assets';
+import {validateSceneV2} from '@this-rs/3d/scene-schema'; // no Three.js
+import {mountSceneV2WithAssets} from '@this-rs/3d/scene-v2';
+import {createWorld} from '@this-rs/3d/world';
+
+const assetCatalog = await createAssetCatalog([
+  {id: 'lab-marker', bytes: trustedGlbBytes, sha256: reviewedDigest,
+   license: 'CC0-1.0', provenance: 'locally reviewed marker'},
+]);
+const document = {
+  format: 'this.world/1',
+  scene: {version: '2', nodes: [{id: 'marker', asset: 'lab-marker', position: [1, 0, 0]}]},
+  simulation: {bodies: [{id: 'marker', mode: 'fixed', shape: {kind: 'sphere', radius: .3}}]},
+};
+validateSceneV2(document.scene, {assetCatalog});
+const world = await createWorld(document, {assetCatalog});
+const view = await mountSceneV2WithAssets(canvas, document.scene, {assetCatalog, autoFrame: true});
+view.resize(640, 480);
+view.render();
+// When finished:
+view.dispose();
+world.dispose();
+```
+
+Headless validation reads catalog metadata, not visual mesh or texture data.
+The world uses only the explicit physics shape; changing a model, its visual
+scale, or its animation does not change colliders. Checkpoints pin the digests
+of referenced IDs, not unused catalog entries. Pass the catalog as host
+configuration when running or replaying a lab trial too.
+
+For asset-aware rendering, `buildSceneV2WithAssets` and
+`mountSceneV2WithAssets` are asynchronous. Each asset node gets an independent
+visual subtree with its own materials. `objects.get(nodeId)` is the authoritative
+transform root; `assets.get(nodeId)` gives the separate visual root and decoded
+clips for an optional host animator. The existing primitive/inline-mesh
+`buildSceneV2` and `mountSceneV2` remain synchronous. For a browser without a
+bundler, add a `three/addons/` import-map prefix for asset loading only.
+
+A scene may reference up to 32 assets, charging each instance to aggregate
+byte, vertex, triangle, decoded-attribute and texture-pixel limits. See the
+[skinned asset browser witness](web/examples/asset-witness/README.md) for a
+concrete scene with a texture, a bone clip and a separate compound collider.
+
 ## Paired experiments
 
 `@this-rs/3d/lab` runs a controller in a headless world, compares two sensor

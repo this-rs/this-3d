@@ -9,6 +9,9 @@ const COMPONENT={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
 const ELEMENT={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
 const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
 const HEX=/^[a-f0-9]{64}$/;
+const CATALOGS=new WeakSet();
+export const isAssetCatalog=value=>CATALOGS.has(value);
+export const isAssetId=value=>typeof value==='string'&&ID.test(value);
 const fail=message=>{throw new TypeError('GLB: '+message)};
 const int=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max;
 const object=(x,name)=>{if(!x||typeof x!=='object'||Array.isArray(x))fail('expected '+name);return x};
@@ -282,7 +285,7 @@ export async function createAssetCatalog(records,limits={}){
   let total=0;
   for(const record of list(records,bounded.assets,'assets')){
     const {id,sha256,license,provenance,bytes}=object(record,'asset record');
-    if(typeof id!=='string'||!ID.test(id)||assets.has(id)||typeof sha256!=='string'||!HEX.test(sha256)||
+    if(!isAssetId(id)||assets.has(id)||typeof sha256!=='string'||!HEX.test(sha256)||
        typeof license!=='string'||!license.trim()||license.length>128||
        typeof provenance!=='string'||!provenance.trim()||provenance.length>512)fail('invalid asset manifest');
     const input=bytesOf(bytes,bounded.bytes);
@@ -296,9 +299,11 @@ export async function createAssetCatalog(records,limits={}){
     const statistics=inspect(owned,bounded);
     assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
   }
-  return Object.freeze({
+  const catalog=Object.freeze({
     list:()=>[...assets.values()].map(({metadata:{id,clips}})=>({id,clips:[...clips]})),
     metadata(id){const entry=assets.get(id);return entry?structuredClone(entry.metadata):undefined;},
     read(id){const entry=assets.get(id);if(!entry)fail('unknown asset ID');return entry.owned.slice().buffer;},
   });
+  CATALOGS.add(catalog);
+  return catalog;
 }
