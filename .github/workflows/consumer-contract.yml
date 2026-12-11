@@ -1,0 +1,14 @@
+name: Standalone consumers
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  installed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/check-consumers.mjs
