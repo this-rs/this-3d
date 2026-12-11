@@ -52,6 +52,10 @@
     "./assets/three": {
       "types": "./src/asset-three.d.ts",
       "import": "./src/asset-three.js"
+    },
+    "./asset-animation": {
+      "types": "./src/asset-animation.d.ts",
+      "import": "./src/asset-animation.js"
     }
   },
   "engines": {

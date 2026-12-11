@@ -74,6 +74,10 @@
     "./assets/three": {
       "types": "./web/src/asset-three.d.ts",
       "import": "./web/src/asset-three.js"
+    },
+    "./asset-animation": {
+      "types": "./web/src/asset-animation.d.ts",
+      "import": "./web/src/asset-animation.js"
     }
   }
 }
