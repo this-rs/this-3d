@@ -151,3 +151,54 @@ test('native collision response agrees with the clear-lane and thin-wall web con
   assertThinWall(native);
   compare(native,await webTrace(wallFixture),['slab','stopped','open-lane']);
 });
+
+const pusherInput=readFileSync(new URL('../examples/native-conformance/kinematic-pusher.json',import.meta.url));
+const pusherFixture=JSON.parse(pusherInput);
+const pusherIds=pusherFixture.world.scene.nodes.map(n=>n.id);
+
+function assertKinematicPush(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,80);
+  for(const [i,{tick,poses:[pusher,pushed,clearLane],despawned}] of trace.frames.entries()){
+    equal(tick,i+1);
+    deepEqual(despawned,[]);
+    deepEqual([pusher.id,pushed.id,clearLane.id],pusherIds);
+    near(pusher.position,[-2+Math.min(tick,60)*.05,4,0],2e-5,`clamped kinematic path at tick ${tick}`);
+    near(clearLane.position,[0,4,2],2e-5,`uncontacted control at tick ${tick}`);
+    // Box half-width and sphere radius total .5 m: first possible
+    // contact is the face at tick 30. After contact the frictionless
+    // sphere follows the 3 m/s push. Its inertia keeps it moving when
+    // the pusher's path ends; neither actor commands nor gravity act.
+    const expected=Math.max(0,(tick-30)*.05);
+    near(pushed.position,[expected,4,0],tick<=30?2e-5:.002,`sphere travel at tick ${tick}`);
+  }
+  const position=tick=>trace.frames[tick-1].poses[1].position[0];
+  ok(Math.abs((position(80)-position(60))*3-3)<.01,'sphere retains expected speed after pusher stops');
+}
+
+test('kinematic pusher transfers motion only to the dynamic body in its path',async()=>{
+  assertKinematicPush(await webTrace(pusherFixture));
+});
+
+test('native kinematic push and ballistic continuation match web frame by frame',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(pusherInput),web=await webTrace(pusherFixture);
+    assertKinematicPush(native);
+    assertKinematicPush(web);
+    compare(native,web,pusherIds);
+  });
+
+test('web checkpoint resumes the moving push and the later release without new inputs',async()=>{
+  const world=await createWorld(pusherFixture.world);
+  try{
+    for(let i=0;i<45;i++)world.step();
+    const resumed=await createWorld(pusherFixture.world,{snapshot:world.checkpoint()});
+    try{
+      for(let tick=46;tick<=80;tick++){
+        deepEqual(resumed.step(),world.step(),`receipt at tick ${tick}`);
+        for(const id of pusherIds)deepEqual(resumed.pose(id),world.pose(id),`pose of ${id} at tick ${tick}`);
+      }
+      deepEqual(resumed.checkpoint(),world.checkpoint());
+    }finally{resumed.dispose();}
+  }finally{world.dispose();}
+});

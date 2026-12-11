@@ -47,6 +47,17 @@ collider pairs, grazing impacts, or general collision parity. In a local web
 control, turning off the rigid body’s explicit CCD flag did not make this
 case tunnel; the fixture does not isolate a particular solver mechanism.
 
+A fourth fixture, `web/examples/native-conformance/kinematic-pusher.json`,
+exercises contact between a moving kinematic box and a resting dynamic sphere.
+The 3 m/s path clamps after tick 60 while the sphere coasts. An identical sphere
+outside its path stays at rest. The tests check contact onset geometry, independent
+pusher and free-travel positions, and all 80 native/web frames within 20 µm
+(position). On the same web build only, a checkpoint during contact at tick 45
+also reproduces the remaining receipts and poses exactly. The fixture isolates
+an axial push above the floor with no gravity,
+friction or restitution; it does not qualify support on a moving platform,
+arbitrary contact geometry, or frictional transfer.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based
 kinematic), downward Y gravity, the built-in finite box floor, and authored
