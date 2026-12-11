@@ -103,3 +103,38 @@ test('moving-target wrenches replay exactly across checkpoint; invalid/stale sam
   }
   ok(live.pose('body').position[0]>1);
 });
+
+test('gravity requires enough upward force to lift; a held load balances mg and falls after release',async t=>{
+  const source=document(), g=9.81, weight=mass*g;
+  source.scene.nodes[0].position=[0,radius,0];
+  source.simulation.gravity=[0,-g,0];
+  const weak=await fresh(t,source), strong=await fresh(t,source);
+  const target=[0,2.8,0], stiffness=300;
+  const limited={...spec,target,stiffness,maxForce:60};
+  const sufficient={...limited,maxForce:150};
+  ok(60<weight&&150>weight);
+  const baseline=weak.pose('body').position[1];
+  let maxWeak=baseline;
+  for(let i=0;i<180;i++){
+    const weakReceipt=next(weak,limited);
+    near(weakReceipt.wrenches[0].force[1],60,1e-6);
+    maxWeak=Math.max(maxWeak,weak.pose('body').position[1]);
+    next(strong,sufficient);
+  }
+  ok(maxWeak<baseline+.005,'a capped force smaller than weight cannot lift from support');
+  const held=strong.rigidBodyKinematics('body');
+  const loaded=next(strong,sufficient);
+  // m g is computed from authored density and analytical sphere volume.
+  // The sampler freezes the other forces in its predictor. Its radial
+  // implicit denominator therefore increases the static extension needed
+  // to make the applied load equal mg, even though measured velocity is zero.
+  const implicitDenominator=1+(sufficient.damping+stiffness*dt)*dt/mass;
+  near(held.centerOfMass[1],target[1]-weight*implicitDenominator/stiffness,.005);
+  near(held.linearVelocity[1],0,.001);
+  near(loaded.wrenches[0].force[1],weight,.15);
+  const release=strong.rigidBodyKinematics('body');
+  for(let tick=0;tick<15;tick++)ok(!Object.hasOwn(strong.step(),'wrenches'));
+  const fallen=strong.rigidBodyKinematics('body');
+  near(fallen.linearVelocity[1],release.linearVelocity[1]-g*15*dt,.001);
+  ok(fallen.centerOfMass[1]<release.centerOfMass[1]-.25);
+});
