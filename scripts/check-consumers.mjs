@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -14,58 +14,26 @@ function run(command,args,cwd){
   return done.stdout;
 }
 
-function npmConsumer(name,packages,source,{headless=false}={}){
+function npmConsumer(name,packages,{headless=false}={}){
   const cwd=join(staging,name);
   mkdirSync(cwd);
   writeFileSync(join(cwd,'package.json'),JSON.stringify({name,private:true,type:'module'}));
   run('npm',['install','--ignore-scripts','--no-audit','--no-fund','--save-exact',
-    ...(headless?['--omit=peer']:[]),...packages],cwd);
-  writeFileSync(join(cwd,'main.mjs'),source);
-  process.stdout.write(run(process.execPath,['main.mjs'],cwd));
+    ...(headless?['--omit=peer']:[]),...packages,'typescript@5.9.3','@types/node@24.10.1'],cwd);
+  const source='main.mts';
+  copyFileSync(join(root,'scripts','fixtures','consumers',name+'.mts'),join(cwd,source));
+  run(process.execPath,['node_modules/typescript/bin/tsc','--strict','--noUncheckedIndexedAccess',
+    '--skipLibCheck','false','--noEmit','--module','NodeNext','--target','ES2022',
+    '--lib','ES2022,DOM','--types','node',source],cwd);
+  process.stdout.write(run(process.execPath,[source],cwd));
 }
 
 try{
   const packed=JSON.parse(run('npm',['pack','--ignore-scripts','--json','--pack-destination',staging],root));
   const tarball=join(staging,packed[0].filename);
 
-  npmConsumer('headless-consumer',[tarball],`
-import assert from 'node:assert/strict';
-import {createWorld} from '@this-rs/3d/world';
-import {validateSceneV2} from '@this-rs/3d/scene-schema';
-import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
-assert.throws(()=>import.meta.resolve('three'),{code:'ERR_MODULE_NOT_FOUND'});
-const scene={version:'2',nodes:[{id:'ball',position:[0,2,0],primitive:{kind:'sphere',radius:.25}}]};
-const document={format:'this.world/1',scene,simulation:{bodies:[
-  {id:'ball',mode:'dynamic',density:600,shape:{kind:'sphere',radius:.25}},
-]}};
-assert.equal(validateSceneV2(scene).nodes[0].id,'ball');
-const world=await createWorld(document);
-try{
-  const start=world.pose('ball').position[1];
-  for(let i=0;i<12;i++)world.step();
-  assert.ok(world.pose('ball').position[1]<start-.1);
-  assert.equal(world.tick,12);
-}finally{world.dispose();}
-const fluid=samplePrescribedFluid({surfaceY:0,density:1000},
-  {sphere:{center:[0,0,0],radius:.25},centerOfMass:[0,0,0]});
-assert.ok(Math.abs(fluid.submergedFraction-.5)<1e-12);
-assert.ok(fluid.force[1]>300&&fluid.force[1]<325);
-console.log('Installed headless consumer: 12 ticks, no Three.js, analytic immersion.');
-`,{headless:true});
-
-  npmConsumer('visual-consumer',[tarball,'three@0.183.2'],`
-import assert from 'node:assert/strict';
-import {buildSceneV2} from '@this-rs/3d/scene-v2';
-import {pickSceneObject} from '@this-rs/3d/three';
-const view=buildSceneV2({version:'2',camera:{kind:'orthographic',position:[0,0,5]},
-  nodes:[{id:'interface-knob',primitive:{kind:'box'}}]});
-try{
-  const hit=pickSceneObject(view.camera,view.objects,{clientX:130,clientY:75,
-    rect:{left:30,top:25,width:200,height:100}});
-  assert.equal(hit.id,'interface-knob');
-}finally{view.dispose();}
-console.log('Installed visual consumer: SceneV2 and picking through optional Three.js.');
-`);
+  npmConsumer('headless-consumer',[tarball],{headless:true});
+  npmConsumer('visual-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
 
   const rust=join(staging,'rust');
   mkdirSync(join(rust,'src'),{recursive:true});
