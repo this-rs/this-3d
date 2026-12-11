@@ -1,0 +1,29 @@
+{
+  "format": "this-3d.native-conformance/1",
+  "ticks": 120,
+  "world": {
+    "format": "this.world/1",
+    "seed": 371,
+    "scene": {
+      "version": "2",
+      "nodes": [
+        {"id":"ball","position":[0,3,0],"primitive":{"kind":"sphere","radius":0.5}},
+        {"id":"lift","position":[2,0.25,4],"primitive":{"kind":"box","width":1,"height":0.5,"depth":1}},
+        {"id":"landmark","position":[-3,1,1],"primitive":{"kind":"box","width":1,"height":2,"depth":1}},
+        {"id":"outlier","position":[14,-2,7],"primitive":{"kind":"sphere","radius":0.1}}
+      ]
+    },
+    "simulation": {
+      "gravity":[0,-9.81,0],
+      "bodies": [
+        {"id":"ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.5}},
+        {"id":"lift","mode":"kinematic","shape":{"kind":"box","halfExtents":[0.5,0.25,0.5]}},
+        {"id":"landmark","mode":"fixed","shape":{"kind":"box","halfExtents":[0.5,1,0.5]}},
+        {"id":"outlier","mode":"dynamic","shape":{"kind":"sphere","radius":0.1}}
+      ],
+      "paths": [
+        {"id":"lift","keys":[{"tick":0,"position":[2,0.25,4]},{"tick":60,"position":[2,2.25,4]},{"tick":90,"position":[3,2.25,4]}]}
+      ]
+    }
+  }
+}

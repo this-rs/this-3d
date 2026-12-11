@@ -7,4 +7,5 @@ repository = "https://github.com/this-rs/this-3d"
 publish = false
 
 [workspace]
+members = ["crates/native-world"]
 resolver = "3"

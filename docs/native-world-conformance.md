@@ -1,0 +1,54 @@
+# Native rigid-world conformance: first slice
+
+The reference is the public JavaScript `@this-rs/3d/world` world path using
+`@dimforge/rapier3d-compat` 0.21.0. The independent Rust adapter uses
+`rapier3d` 0.36.1 (f32, enhanced determinism). The versions are not equivalent;
+numerical tolerances below are part of this fixture's contract, not a guarantee
+for arbitrary worlds. The existing `this-3d` Rust motion crate keeps its
+dependency-free `no_std` build. The adapter is a separate, unpublished,
+experimental workspace package.
+
+Both consume the same synthetic `web/examples/native-conformance/fixture.json`.
+The harness envelope `this-3d.native-conformance/1` contains a plain
+`this.world/1` document and a tick count. Its output is JSON with the same
+envelope version and a frame after each 1/60 s step. Each frame has a tick,
+body poses in scene-node order (`null` for absent bodies), and sorted
+`despawned` receipts. Positions are in metres, quaternions are [x,y,z,w].
+The scenario covers sphere free fall and floor settling, a non-interacting
+fixed box, a kinematic box following two linearly interpolated path segments
+and clamping at the final key, and a falling outlier despawn with exact event
+tick/id/reason. This does not test a kinematic box carrying or pushing a body.
+
+The comparison checks all 120 frames, with first failing tick/body in the
+diagnostic: 0.01 m Euclidean position tolerance for the sphere settling onto
+the floor across the two solvers; 0.00002 m for remaining positions including
+the point of removal; and 0.0002 sign-invariant quaternion chord distance
+for orientations. Separate checks against physically meaningful expected
+positions and the despawn boundary prevent matching-but-wrong traces from
+passing. Same-build Rust reruns of this fixture must also serialize identically.
+
+Native accepts only root scene-v2 box/sphere primitives with required dimensions,
+unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based
+kinematic), downward Y gravity, the built-in finite box floor, and authored
+kinematic paths. Static/kinematic box half-extents above 3 m are explicitly
+unsupported. All additional properties and capabilities are rejected, including
+actors/commands, joints, terrain, compound/capsule shapes, scene hierarchies,
+rotated bodies, assets, and rendering. There are no native snapshots, journals,
+queries, arbitrary event input, real-time driver or complete reusable world
+lifecycle yet. Byte, entity and tick caps bound the trace. This is not a
+registry release, a cross-backend determinism claim, a browser/GPU test, or
+evidence of full solver or world parity.
+
+From the repo root, with the locked dependencies:
+
+```sh
+cargo build --locked -p this-3d-native-world
+target/debug/this-3d-native-world < web/examples/native-conformance/fixture.json > /tmp/this3d-native-trace.json
+npm --prefix web ci --ignore-scripts
+THIS_3D_NATIVE_RUNNER="$PWD/target/debug/this-3d-native-world" \
+  node --test web/test/native-conformance.test.mjs
+```
+
+Without `THIS_3D_NATIVE_RUNNER`, the Node test independently checks only the
+public web path and explicitly skips the native comparison; the dedicated
+native conformance CI supplies the binary.

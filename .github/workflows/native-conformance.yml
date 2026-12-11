@@ -1,0 +1,21 @@
+name: Native world conformance
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  compare-worlds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo test --locked -p this-3d-native-world
+      - run: cargo clippy --locked -p this-3d-native-world --all-targets -- -D warnings
+      - run: cargo build --locked -p this-3d-native-world
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node --test web/test/native-conformance.test.mjs
