@@ -31,6 +31,24 @@ hardware run did not show a frame-interval gain at this load.
 
 These fixtures do not use textures or skinning. Frame intervals include
 browser scheduling and rendering; CPU submission measures only elapsed
-wall time during `renderer.render()`. No GPU time or GPU-byte estimate
-was recorded. The results are descriptive snapshots, not a statistically
-controlled comparison of LOD speedups or scaling across devices.
+wall time during `renderer.render()`. The results are descriptive snapshots,
+not a statistically controlled comparison of LOD speedups or scaling across
+devices. The preceding runs did not request elapsed queries.
+
+## Opt-in WebGL elapsed-query runs
+
+Chrome 158.0.8127.109, Three 0.187.0, 96 placements. Both backends exposed a
+64-bit elapsed counter and returned all 48 samples per profile. No disjoint,
+invalid or unresolved query was observed. The renderer command counts were
+unchanged and the page made no resource requests after bootstrap.
+
+| Renderer | All detail, timer p50 / p95 | Mixed, timer p50 / p95 |
+|:---|---:|---:|
+| Apple M4 Max, ANGLE Metal | 0.454 / 0.459 ms | 0.264 / 0.267 ms |
+| ANGLE Vulkan SwiftShader (software) | 22.274 / 22.894 ms | 9.138 / 9.668 ms |
+
+The Metal run's render-command median was about 42% lower for the mixed
+profile. Its separate browser frame-interval median was 16.7 ms in both
+profiles: a shorter measured render does not imply a higher frame rate.
+SwiftShader numbers describe the software graphics backend, not a physical
+GPU. No GPU memory measurement was made.

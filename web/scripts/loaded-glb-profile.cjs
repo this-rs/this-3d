@@ -6,9 +6,10 @@ const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
 const files=/^\/(?:examples\/loaded-glb-profile\/[\w.-]+|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const parameter=(name,fallback)=>process.env[name]===undefined?fallback:Number(process.env[name]);
-const config={instances:parameter('INSTANCES',96),warmFrames:parameter('WARM_FRAMES',8),frames:parameter('FRAMES',24)};
+const config={instances:parameter('INSTANCES',96),warmFrames:parameter('WARM_FRAMES',8),frames:parameter('FRAMES',24),gpuTiming:process.env.GPU_TIMING==='1'};
 const backend=process.env.GL_BACKEND??'software';
 async function main(){
+  assert.ok([undefined,'0','1'].includes(process.env.GPU_TIMING),'GPU_TIMING must be 0 or 1');
   assert.ok(['software','default'].includes(backend),'GL_BACKEND must be software or default');
   const server=createServer(async(req,res)=>{
     const {pathname}=new URL(req.url,'http://127.0.0.1');
@@ -76,6 +77,31 @@ async function main(){
       assert.ok(activeGeometry.bytes>0&&activeGeometry.bytes<result.memory.residentGeometry.bytes);
       for(const stats of [cpuSubmissionMs,rafIntervalMs]){
         assert.ok(Number.isFinite(stats.p50)&&Number.isFinite(stats.p95)&&stats.p50>=0&&stats.p95>=stats.p50);
+      }
+    }
+    const gpu=result.gpuTiming;
+    if(!config.gpuTiming)assert.equal(gpu.status,'not-requested');
+    if(gpu.method){
+      assert.ok(config.gpuTiming);
+      assert.equal(gpu.method,'EXT_disjoint_timer_query_webgl2/TIME_ELAPSED_EXT');
+      assert.ok(gpu.counterBits>0);
+      assert.deepEqual(gpu.passes.map(p=>p.mode),result.workload.order);
+      for(const p of gpu.passes){
+        assert.ok(p.samples<=p.attempted&&p.attempted<=config.frames);
+        if(['disjoint','context-lost','unavailable'].includes(p.status))assert.equal(p.samples,0);
+        if(p.status==='measured')assert.equal(p.samples,config.frames);
+      }
+    }else{
+      assert.equal(gpu.status,config.gpuTiming?'unsupported':'not-requested');
+      assert.deepEqual(gpu.passes,[]);
+    }
+    for(const [mode,profile] of Object.entries(result.profiles)){
+      const samples=gpu.passes.filter(p=>p.mode===mode).reduce((n,p)=>n+p.samples,0);
+      if(!samples)assert.equal(profile.gpuElapsedMs,null);
+      else{
+        const {p50,p95}=profile.gpuElapsedMs;
+        assert.equal(profile.gpuElapsedMs.samples,samples);
+        assert.ok(Number.isFinite(p50)&&Number.isFinite(p95)&&p50>=0&&p95>=p50);
       }
     }
     const show=JSON.stringify({browser:browser.version(),platform:process.platform,arch:process.arch,
