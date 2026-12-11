@@ -155,6 +155,9 @@ impl Document {
             return Err(invalid("Expected this.world/1 and scene version 2"));
         }
         let sim = &self.simulation;
+        if self.scene.nodes.is_empty() {
+            return Err(invalid("Expected at least one native scene node"));
+        }
         if self.scene.nodes.len() > 256 || sim.bodies.len() > 256 || sim.paths.len() > 64 {
             return Err(invalid("Native scene/body/path limit exceeded"));
         }
@@ -168,8 +171,8 @@ impl Document {
                     width,
                     height,
                     depth,
-                } => within([width, height, depth], 0.001, 100.),
-                Primitive::Sphere { radius } => within([radius], 0.001, 100.),
+                } => within([width, height, depth], 0.01, 100.),
+                Primitive::Sphere { radius } => within([radius], 0.01, 100.),
             };
             if !valid_id(&n.id)
                 || !within(n.position, -1000., 1000.)

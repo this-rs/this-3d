@@ -79,3 +79,30 @@ fn malformed_documents_are_rejected_before_simulation() {
             .contains("byte limit")
     );
 }
+
+#[test]
+fn visual_scene_limits_match_web_without_tightening_physics() {
+    rejected(
+        |d| {
+            d["world"]["scene"]["nodes"] = json!([]);
+            d["world"]["simulation"]["bodies"] = json!([]);
+            d["world"]["simulation"]["paths"] = json!([]);
+        },
+        "at least one native scene node",
+    );
+    rejected(
+        |d| d["world"]["scene"]["nodes"][0]["primitive"]["radius"] = json!(0.009),
+        "Invalid or duplicate native node",
+    );
+    rejected(
+        |d| d["world"]["scene"]["nodes"][1]["primitive"]["width"] = json!(0.009),
+        "Invalid or duplicate native node",
+    );
+
+    let mut source = document();
+    source["world"]["scene"]["nodes"][0]["primitive"]["radius"] = json!(0.01);
+    source["world"]["scene"]["nodes"][1]["primitive"]["width"] = json!(0.01);
+    source["world"]["simulation"]["bodies"][0]["shape"]["radius"] = json!(0.001);
+    source["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"][0] = json!(0.001);
+    run(&serde_json::to_vec(&source).unwrap()).unwrap();
+}
