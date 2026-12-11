@@ -292,6 +292,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           if(intersectsSphere(sphere,origin,collider,solid))return {
             id,mode:bodyMode,part,tick:tickNow(),distance:0,center:[...center],initialOverlap:true,normal:null,
           };
+          // A numerical zero-distance cast cannot improve the tie order, but
+          // a later true starting intersection must still be found.
+          if(nearest?.distance===0)continue;
           const hit=solid
             ?sphere.castShape(origin,sphereIdentity,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
             :collider.castShape(stationary,sphere,origin,sphereIdentity,velocity,0,maxDistance,true);
@@ -305,7 +308,6 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           const normal=toward.map(value=>-value/norm||0);
           nearest={id,mode:bodyMode,part,tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
             initialOverlap:false,normal};
-          if(distance===0)return nearest;
         }
       }
       return nearest;
