@@ -183,3 +183,53 @@ test('legacy standalone shape keys remain compatible without allowing unknown wo
   t.after(()=>world.dispose());
   ok(world.pose('gate'));
 });
+
+test('accepted quaternion scales preserve authored compound geometry, contact and replay',async t=>{
+  const make=scale=>({
+    format:'this.world/1',
+    scene:{version:'2',nodes:[
+      {id:'proxy',primitive:{kind:'box'},position:[-.17,4,0]},
+      {id:'ball',primitive:{kind:'sphere',radius:.1},position:[-1.6,4.52,0]},
+    ]},
+    simulation:{gravity:[0,0,0],bodies:[
+      {id:'proxy',mode:'fixed',shape:{kind:'compound',parts:[
+        {position:[.17,0,0],rotation:[0,0,Math.SQRT1_2*scale,Math.SQRT1_2*scale],shape:box(.8,.12,.35)},
+        {position:[0,0,2],shape:{kind:'sphere',radius:.1}},
+      ]},friction:0},
+      {id:'ball',mode:'dynamic',shape:{kind:'sphere',radius:.1},velocity:[6,0,0],friction:0},
+    ]},
+  });
+  const traces=[];
+  for(const scale of [.99991,1,1.00009]){
+    const source=make(scale),world=await createWorld(source);
+    t.after(()=>world.dispose());
+    const ray=world.raycast({origin:[-1,4.52,0],direction:[1,0,0],maxDistance:2});
+    const sweep=world.sweepSphere({center:[-1,4.52,0],radius:.1,direction:[1,0,0],maxDistance:2});
+    equal(ray.id,'proxy');equal(sweep.id,'proxy');equal(sweep.part,0);
+    ok(Math.abs(ray.distance-.88)<2e-6,'ray reaches the rotated face at x=-0.12 m');
+    ok(Math.abs(sweep.distance-.78)<2e-6,'sphere reaches the face 0.1 m sooner');
+    const trace=[];
+    for(let i=0;i<20;i++)trace.push([world.step(),world.pose('ball')]);
+    const resumed=await createWorld(source,{snapshot:world.checkpoint()});
+    t.after(()=>resumed.dispose());
+    for(let i=20;i<40;i++){
+      const frame=[world.step(),world.pose('ball')];
+      deepEqual([resumed.step(),resumed.pose('ball')],frame);
+      trace.push(frame);
+    }
+    ok(Math.abs(world.pose('ball').position[0]+.22)<.015);
+    traces.push([ray,sweep,trace]);
+  }
+  deepEqual(traces[0],traces[1]);
+  deepEqual(traces[2],traces[1]);
+});
+
+test('direct PhysicsWorld stores a unit rigid-body orientation',async t=>{
+  const world=await PhysicsWorld.create();
+  t.after(()=>world.dispose());
+  const scale=1.00009;
+  const body=world.addRigidBody('direct',{position:[0,4,0],fixed:true,shape:box(.8,.12,.35),
+    rotation:[0,0,Math.SQRT1_2*scale,Math.SQRT1_2*scale]});
+  const {x,y,z,w}=body.rotation();
+  ok(Math.abs(Math.hypot(x,y,z,w)-1)<1e-6);
+});

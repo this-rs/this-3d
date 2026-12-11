@@ -5,6 +5,12 @@ import {bindCheckpoint, capturePhysics, CHECKPOINT_FORMAT} from './physics-check
 const MAX_COMPOUND_PARTS=16;
 const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
 const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
+// Rapier preserves the f32 magnitude it is given here, so normalize validated
+// authored quaternions before handing either body or local collider poses to it.
+function unitRotation([x,y,z,w]){
+  const n=Math.hypot(x,y,z,w);
+  return {x:x/n,y:y/n,z:z/n,w:w/n};
+}
 const hasFields=(v,allowed)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
 
 function checkPrimitive(shape,strict=false){
@@ -264,12 +270,11 @@ export class PhysicsWorld{
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))
         .setDensity(density).setFriction(friction).setRestitution(restitution);
       if(part.position)collider.setTranslation(...part.position);
-      if(part.rotation){const [x,y,z,w]=part.rotation;collider.setRotation({x,y,z,w});}
+      if(part.rotation)collider.setRotation(unitRotation(part.rotation));
       return collider;
     });
-    const [x,y,z,w]=rotation;
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
-      .setTranslation(...position).setRotation({x,y,z,w});
+      .setTranslation(...position).setRotation(unitRotation(rotation));
     if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
     const body=this.world.createRigidBody(desc);
     try{
