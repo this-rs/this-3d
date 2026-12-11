@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {deepEqual,equal,ok} from 'node:assert/strict';
+import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
@@ -240,6 +240,34 @@ function assertAuthoredRotation(trace){
   }
 }
 
+function withScaledWallQuaternion(scale){
+  const fixture=structuredClone(rotatedFixture);
+  const wall=fixture.world.scene.nodes.find(n=>n.id==='rotated-wall');
+  wall.quaternion=wall.quaternion.map(value=>value*scale);
+  return fixture;
+}
+
+test('accepted near-unit root quaternions produce the same fresh web trajectory and unit orientation',async()=>{
+  const base=await webTrace(rotatedFixture);
+  for(const scale of [.99991,1.00009]){
+    const variant=withScaledWallQuaternion(scale), trace=await webTrace(variant);
+    assertAuthoredRotation(trace);
+    compare(trace,base,rotatedIds);
+    for(const {poses:[wall]} of trace.frames)ok(Math.abs(Math.hypot(...wall.rotation)-1)<2e-7);
+    const world=await createWorld(variant.world);
+    try{
+      world.step();
+      const checkpoint=world.checkpoint();
+      await rejects(createWorld(rotatedFixture.world,{snapshot:checkpoint}),/does not match/);
+      const restored=await createWorld(variant.world,{snapshot:checkpoint});
+      try{
+        deepEqual(restored.step(),world.step());
+        deepEqual(restored.pose('stopped'),world.pose('stopped'));
+      }finally{restored.dispose();}
+    }finally{world.dispose();}
+  }
+});
+
 test('rotated authored box obstructs above the open control and the kinematic path keeps its Euler pose',async()=>{
   assertAuthoredRotation(await webTrace(rotatedFixture));
 });
@@ -249,4 +277,11 @@ test('native authored rotations and their collider response match public web eac
     assertAuthoredRotation(native);
     assertAuthoredRotation(web);
     compare(native,web,rotatedIds);
+    for(const scale of [.99991,1.00009]){
+      const variant=withScaledWallQuaternion(scale);
+      const scaledNative=nativeTrace(JSON.stringify(variant)), scaledWeb=await webTrace(variant);
+      assertAuthoredRotation(scaledNative);
+      compare(scaledNative,scaledWeb,rotatedIds);
+      compare(scaledNative,native,rotatedIds);
+    }
   });

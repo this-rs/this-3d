@@ -67,8 +67,14 @@ orientation. A free kinematic box begins with mixed in-range Euler angles and
 keeps that orientation throughout a translating path.
 Its local +X vector is checked against an independent XYZ rotation-matrix
 calculation; the full pose traces are compared at all 40 ticks with the same
-tolerances as above. This does not qualify complex rotated contacts or any
-authored rotational path.
+tolerances as above, including both accepted near-unit scales (0.99991 and
+1.00009). Fresh world creation normalizes authored root quaternions before
+constructing the Web and native bodies, so their magnitude does not stretch
+colliders or change contact geometry. The original source is still bound into
+a Web checkpoint; this does not migrate old physics snapshots or accept a
+different source document, even when it represents the same rotation. Direct
+`PhysicsWorld` and compound-part quaternion handling is outside this slice.
+This does not qualify complex rotated contacts or any authored rotational path.
 
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere rigid bodies (fixed, dynamic, position-based
