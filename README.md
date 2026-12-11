@@ -40,6 +40,70 @@ Cargo resolves the package independently of the `this-rs/this` workspace.
 For local development, point the dependency at the root of this checkout instead.
 No crates.io release is configured.
 
+### Native mechanisms vs. structural load checks
+
+| | What the Rust implementation does |
+|---|---|
+| **Simulated** (`crates/native-world`, Rapier) | Advances rigid bodies at 60 Hz. A revolute joint rotates about one axis; a prismatic joint slides along one axis. Their optional stops and motors constrain the motion. Motorized dynamic endpoints stay awake even when the target speed is low. |
+| **Calculated, not simulated** (`this_3d::structures`, dependency-free `no_std`) | `beam_check`: midspan bending stress in a simply supported rectangular beam under self-weight and a central point load. `shear_check`: peak transverse shear stress at its supports. `column_check`: limiting load of a square, pin-ended column, the lesser of compressive capacity and Euler buckling (column self-weight omitted). |
+
+Supply lengths in metres, density in kg/m³, applied loads in N and material
+strengths and Young’s modulus in Pa. The load checks report signed margins
+(capacity minus demand, Pa or N); a negative margin does **not** bend or break a
+body, remove a joint or apply a force. They take loads from the caller, not
+from Rapier joint reactions. Motion is not a measurement of material strength
+or of motor energy. There is no fracture or cross-solver energy ledger here.
+
+For the native input contract, see [native mechanisms](docs/native-world-conformance.md#native-only-mechanisms).
+The shared Web fixtures still use their original conformance envelope;
+running a native motor does not establish parity with the Web backend. The
+Wasm motion ABI is unchanged; compiling the Rust code for wasm32 does not
+expose a browser mechanism API.
+
+To reproduce the external load checks, point Node at local **read-only**
+copies of the original laws. Regular Rust tests need neither checkout.
+
+```sh
+THIS_3D_REFERENCE_LAWS=/path/to/obrain-demo/app/world/laws.js \
+THIS_3D_REFERENCE_STRUCTURES=/path/to/this-3d-at-221e5ff/web/src/structures.js \
+cargo test --locked --offline -p this-3d --test structures_reference -- --ignored --nocapture
+```
+
+The first oracle covers bending and column failure modes. It has no shear
+law; the shear test compares the prototype separately and the Rust suite
+also checks the closed-form support reaction.
+
+## World data (Rust)
+
+`crates/world` (`this-3d-world`) holds what an authoritative server and its
+clients share. It is `no_std` + `alloc`, depends only on `libm` and the core
+crate, and the core crate stays allocation-free and unchanged.
+
+- `chunks`: terrain chunks generated on demand around a point, in a working set
+  bounded by a chunk count (`GridSpec::chunk_bytes` gives the size of one).
+  Positions, normals and UVs are bit-identical along shared borders, negative
+  coordinates included. A failed update changes nothing.
+- `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
+  built only through validating constructors, applied atomically. Duplicates and
+  stale packets are ignored; a lost or reordered delta is reported so the host
+  can ask for a snapshot. `StateClient` interpolates two frames (quaternions
+  along the short arc) and never extrapolates. Ticks are 60 Hz fixed steps.
+
+**There is no network transport here**: no socket, no wire encoding or decoder,
+no authentication, no retransmission, no interest management, no persistence.
+The host moves the packets, asks for resynchronisation and decides who may be
+trusted. Other limits:
+
+- Server and client get the same terrain only if their `HeightField` returns the
+  same values (use `libm`) and they agree on `GridSpec`, seed and generator
+  version.
+- Chunk positions are `f32` world coordinates; a renderer far from the origin
+  needs a floating origin. There is one resolution (no LOD) and one point of
+  interest per cache.
+- The authority must raise the incarnation when it reuses an ID, and change the
+  `world` number when ticks restart.
+- No Bevy adapter yet, and this is not a physics checkpoint or an MMO.
+
 ## Node or browser bundler
 
 ```sh
@@ -260,3 +324,86 @@ restore, keep the original authored options (including initial `depth` and
 `discharge`), and pass the retained state as `snapshot`. Prefer structured
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
+
+## Chimie
+
+Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas encore couple au monde. `BURN_RATE` est un parametre arbitraire, pas une constante physique validee.
+
+La parite testee avec `scripts/chimie-parity.mjs` porte sur les cas echantillonnes seulement ; ce n’est pas une parite exhaustive. Si un gaz reactif est deja present, Rust le conserve dans la charge alors que la reference JS l’en retire ; les seuils de residus solides different egalement (1e-12 contre 1e-9 kg).
+
+## Rust 2D incompressible fluid (`this_3d::fluid`)
+
+`src/fluid.rs` is a `no_std`, dependency-free staggered-grid (MAC) solver for
+two-dimensional incompressible flow, with a one-way aerodynamic force. It follows
+the periodic formulation of the JavaScript reference `web/src/fluid.js`
+(feat/fluide, not shipped here) and adds solid walls, an atomic step and explicit
+SI units. All quantities are `f64`: lengths m, times s, velocities m/s, mass kg,
+forces N, dye concentration kg/m² (dissolved mass `Σ dye·h²`, in kg).
+
+Layout: `u(i, j)` is the x-face left of cell `(i, j)` at `(i·h, (j+½)·h)`,
+`v(i, j)` the y-face below it at `((i+½)·h, j·h)`, and `dye(i, j)` the cell
+centre. Fields are caller-owned slices, sized by `Grid::u_len`, `v_len`,
+`cell_count` and `workspace_len`; the crate allocates nothing.
+
+Boundaries, per axis: `Edge::Periodic` wraps, and the duplicate mirror face must
+equal its twin (checked). `Edge::Wall` keeps the normal velocity exactly zero,
+uses free-slip tangential ghosts, and passes no dye across the wall.
+
+One `Grid::step(fields, workspace, dt, options)` advects the velocity
+semi-Lagrangian, projects it with a conjugate-gradient Poisson solve matched to
+the boundaries, then advects dye with conservative donor-cell fluxes. Candidate
+fields live in the workspace and are copied back only if every check passes:
+finite values, CFL, and convergence. Any error leaves all fields unchanged.
+
+- CFL: `dt·(max|u| + max|v|)/h ≤ max_cfl` (default 1). Above this, donor-cell
+  nonnegativity is not guaranteed, so the step is rejected.
+- Projection: RMS divergence target `tolerance` (1/s, default 1e-8) within
+  `max_iterations` (default 500). Otherwise `NotConverged` is returned with the
+  residual. The measured post-projection divergence is in `StepReport`.
+- Pressure `p` is kinematic, in m²/s², because the update subtracts `∇p` (m/s).
+
+`aerodynamic_force(&Aerodynamics)` returns `F = q·S·(Cd·v̂ + Cl·n̂)` in N, where
+`q = ½ρ|v_rel|²`, `v_rel = v_air − v_body`, and `n̂` is `v̂` rotated 90°
+counter-clockwise. Coefficients are supplied by the caller and are not fitted.
+
+### Verification (executed)
+
+- `cargo test -p this-3d --lib`: 16 tests. They cover analytic projection of a
+  periodic gradient mode, walled projection with closed walls, exact dye shift
+  by one cell at CFL 1, dye mass conservation to 1e-10 relative over 40 steps
+  across a wall/periodic box, rejection without mutation (CFL, non-convergence,
+  bad options, wall penetration, length or finiteness errors), aerodynamic
+  values and symmetries, and the local `no_std` square root against `std`.
+- Analytic steady modes, which are steady inviscid solutions. Periodic
+  `ψ = a·sin(kx)·sin(ky)` on a unit box gives relative error (to `a·k`) of
+  12.1 % (16²), 6.5 % (32²) and 3.4 % (64²) after 0.2 s. The error does not depend
+  on dt (6.5 % at dt = 0.01 s and 0.0025 s). Walled `ψ = a·sin(πx)·sin(πy)` gives
+  0.9 % at 32². These are measured bounds, not convergence-order claims.
+- Parity with `web/src/fluid.js` (commit 1a16f9f), executed under Node 24 on a
+  non-solenoidal 8×6 periodic case, 5 steps of 0.25 s: the largest difference in
+  `u`, `v` and dye is 4.4e-16, with equal CG iteration counts (9 per step), and
+  the aerodynamic force agrees to 1e-12. The reference values are in
+  `tests/fluid_parity.rs`; the Node harness is not shipped.
+
+### Not modelled
+
+- **Viscosity.** None is set. The bilinear semi-Lagrangian back-trace adds a
+  numerical viscosity of order `h·|u|`, which is the decay measured above.
+  Physical viscosity, and any sub-grid model, are absent.
+- **Turbulence**, and any closure.
+- **Free surface and compressibility.** The domain is fully filled. There is no
+  water surface, and no density variation.
+- **Three dimensions.** Not implemented, and no 3D solver is claimed. The
+  grid is 2D; 3D needs its own case before anything is said about it.
+- **Coupling to bodies.** `aerodynamic_force` is one-way: it reads the body
+  velocity and returns a force, and nothing feeds back into the grid. No body
+  occupies cells.
+- **No-slip walls.** Walls are free-slip (zero normal velocity, zero tangential
+  stress). No boundary layer is resolved.
+- **Shallow water, viscous channel, hydrostatic plate and spatial water exchange**
+  remain JavaScript in `web/src/` on this branch. This module does not duplicate
+  them in Rust.
+- **Time stepping is first order.** Semi-Lagrangian velocity and donor-cell dye
+  are both first order in time and space. Accuracy falls with coarse grids and
+  large CFL numbers.
+- **Dye** is a passive scalar with no chemistry or density feedback.
