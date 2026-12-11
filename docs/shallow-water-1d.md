@@ -248,3 +248,51 @@ This is a nondispersive depth-averaged check for a small prescribed
 stroke. It is not laboratory validation, arbitrary moving immersed
 body geometry, dynamic response of the actuator, buoyancy, dry-front
 behavior, or CFD.
+
+### Optional hydrostatic load and work
+
+Set `bedMotion.hydrostaticDensity` (1–25,000 kg/m³) to enable
+`channel.bedHydrostatics()`. The density is used solely for observables;
+it does not change the water trajectory. Without it, that method returns
+`undefined`.
+
+- `totalDownwardLoad` is the hydrostatic water load magnitude over
+  the whole bed: ∑ρghA in newtons, with projected cell area
+  A = cell width × 1 m span. The signed water load in Y-up coordinates
+  is **negative** of this magnitude. `actuatedDownwardLoad` counts
+  only cells whose authored stroke is nonzero, even before or after
+  those cells move. A zero-stroke run still reports the full-bed load.
+  Both loads use the committed water depth at the reported `time`.
+- `workOnWater` is cumulative signed actuator work, in joules.
+  Each accepted CFL interval contributes ∑ρg h_mid A Δb, using
+  the mean of the beginning and ending depths for `h_mid` and the
+  actual ramp-clipped bed change for `Δb`. Upward work is positive;
+  lowering can extract work. On a CFL interval straddling the ramp
+  endpoint, the depth quadrature remains the interval midpoint
+  approximation and the movement increment stops at the endpoint.
+  Force and work are hydrostatic estimates only; no vertical
+  acceleration, viscous force, or fully dynamic pressure is inferred.
+- `kineticEnergy` and `potentialEnergy` use the depth-averaged
+  expressions ∑ρA q²/(2h) and ∑ρgA h(b + h/2).
+  `energyResidual` is change in their sum since construction minus
+  actuator work. This is a diagnostic discrepancy, not an asserted
+  identity or a pure dissipation measurement: it includes the
+  flux discretization and approximate work quadrature.
+
+The optional ledger is staged with the water state and carried in a
+same-build checkpoint together with the original mechanical energy
+datum. The checkpoint must use the same diagnostic density. Failed
+integration publishes neither work nor water state.
+
+A uniform rise of initially resting water preserves depth and gives
+exactly its hydrostatic load times the elevation change, up to rounding.
+In the localized 8 m plate witness (512 cells, 1000 kg/m³), the resting
+actuated load is 32 kN; at t=15 s the +10 mm and −10 mm strokes have
+respectively supplied +318.69 J and −321.31 J. Water mechanical energy
+changes by about +318.47 J and −321.54 J, leaving residuals of −0.23 J
+and −0.24 J, while the immobile control has zero work and no drift.
+For the rising fixture the residual decreases from −0.46 J to −0.054 J
+between 256 and 2048 cells; these are fixture-specific errors, not an
+energy conservation or laboratory claim. This diagnostic adds at most
+one scalar accumulation per cell during each actively moving CFL
+interval; a report itself performs one linear pass.
