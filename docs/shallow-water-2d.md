@@ -1,6 +1,6 @@
 # A strictly wet 2D reference
 
-`@this-rs/3d/shallow-water-2d` evolves a flat rectangular shallow-water
+`@this-rs/3d/shallow-water-2d` evolves a rectangular shallow-water
 domain in the horizontal X/Z plane. It uses a first-order conservative
 rectangular finite volume method, local Rusanov fluxes and an unsplit
 summed CFL bound of 0.4. This is a deliberately dissipative reference,
@@ -45,7 +45,7 @@ small RMS error alone would verify transverse momentum advection.
 Validation also covers atomic CFL failure, incompatible producer and exact
 same-build continuation.
 
-No dry fronts, variable topography, dimensional source terms, open
+No dry fronts, moving topography, external forcing, open
 boundaries, moving bodies, native solver, GPU solver, or general CFD
 validation. These fixtures do not establish period accuracy for large
 nonlinear waves or arbitrary convergence/stability outside the tests.
@@ -57,3 +57,35 @@ of the analytic amplitude, with absolute phase errors 0.000359 and
 0.000094 rad. The strength of damping is why this is a low-order reference.
 An isolated negative control removing the advective part of the Z-face
 X-momentum flux failed the coarse phase gate (absolute error 0.0292 rad).
+
+## Static bed elevation
+
+Pass an optional `bedElevation` array of cell-average elevations in metres
+(same ordering and length; −10,000 to +10,000 m). Its datum is arbitrary.
+Supply water **depth**, not surface elevation; at a lake at rest
+`depth[i] = surfaceHeight - bedElevation[i]` must be positive in every
+cell. `bedElevation()` returns a detached copy, or zeros if omitted.
+
+Variable bed uses hydrostatic reconstruction against the higher cell bed
+at each face. Face mass and transverse momentum flux remain shared by
+both neighbours; side-specific pressure corrections enter only normal
+momentum. Static bed can exchange horizontal momentum with the water,
+so only total water volume, not total horizontal momentum, is conserved
+on arbitrary periodic terrain. Reflecting wall pressure is treated
+separately. A reconstructed face depth can be zero, but **cell** depth must
+stay above the wet bound; failure rolls back the full requested advance.
+Uniform elevation uses the original flat solver path bit-for-bit.
+
+Checkpoint format `this-3d.shallow-water-2d/2` requires the same authored
+bed on restore (including absence versus explicit constant), in addition
+to the same producer and prior grid/boundary options. No legacy migration.
+The format binds runtime inputs, not authenticity.
+
+The tests cover pointwise lake-at-rest over a genuinely two-axis bed,
+both boundaries, moving 1D extrusion in both directions, and a one-step
+oblique bed reaction with zero initial velocity. At 128×64 in an 8×6 m
+periodic basin, independently calculated horizontal momentum rates per
+density are (2.215853, 2.950912) m⁴/s², versus continuum rates (2.218970,
+2.958626), with reversed signs when reversing the initial depth anomaly.
+Volume is 28.8 m³. These checks do not qualify general transient flow
+over terrain, drying, moving beds, body coupling, or native/GPU execution.

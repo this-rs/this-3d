@@ -6,7 +6,7 @@ export interface ShallowWater2DState {
   dischargeZ: Float64Array;
 }
 export interface ShallowWater2DCheckpoint extends ShallowWater2DState {
-  format: 'this-3d.shallow-water-2d/1';
+  format: 'this-3d.shallow-water-2d/2';
   producer: string;
   config: string;
 }
@@ -21,11 +21,14 @@ export interface ShallowWater2DOptions {
   depth: readonly number[] | Float64Array;
   dischargeX?: readonly number[] | Float64Array;
   dischargeZ?: readonly number[] | Float64Array;
-  /** Trusted same-producer state with matching grid, gravity, and boundary. */
+  /** Static cell elevations in metres, [-10000, 10000]; omitted means zero. */
+  bedElevation?: readonly number[] | Float64Array;
+  /** Trusted same-producer state with matching grid, gravity, boundary, and authored bed. */
   snapshot?: ShallowWater2DCheckpoint;
 }
 export interface ShallowWater2D {
   state(): ShallowWater2DState;
+  bedElevation(): Float64Array;
   checkpoint(): ShallowWater2DCheckpoint;
   /** Advance seconds atomically with a bounded adaptive CFL budget. */
   advance(seconds: number): {time: number; substeps: number};

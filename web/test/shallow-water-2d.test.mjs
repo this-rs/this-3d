@@ -102,3 +102,100 @@ test('strict wetness, trusted producer and atomic CFL rejection; exact detached 
   resumed.state().depth.fill(0);
   deepEqual(resumed.checkpoint(),model.checkpoint());
 });
+
+test('static bed balances a two-axis lake at rest pointwise, including walls and seams',()=>{
+  const nx=19,nz=13,dx=.18,dz=.21;
+  const bed=rows(nx,nz,(x,z)=>.16*Math.sin(.53*x+.73*z)+.05*Math.cos(.92*x-.45*z));
+  const depth=bed.map(b=>.8-b);
+  for(const boundary of ['periodic','reflecting']){
+    const solver=createShallowWater2D({nx,nz,dx,dz,boundary,depth,bedElevation:bed});
+    for(let i=0;i<150;i++)solver.advance(.015);
+    const s=solver.state();
+    for(let i=0;i<depth.length;i++){
+      near(s.depth[i],depth[i],2e-15);
+      near(s.dischargeX[i],0,2e-15);
+      near(s.dischargeZ[i],0,2e-15);
+    }
+  }
+});
+
+test('moving water over a bed extrudes from the 1D public solver in either axis',()=>{
+  const nx=17,nz=11,dx=.17,dz=.23;
+  for(const axis of ['x','z'])for(const boundary of ['periodic','reflecting']){
+    const useX=axis==='x',n=useX?nx:nz,d=useX?dx:dz;
+    const bed=Array.from({length:n},(_,i)=>.15*Math.sin(.92*i));
+    const h=bed.map((b,i)=>.9-b+.06*Math.cos(.65*i));
+    const q=h.map((v,i)=>.17*v*Math.sin(.81*i));
+    const expand=a=>rows(nx,nz,(x,z)=>a[useX?x:z]);
+    const one=createShallowWater1D({cellWidth:d,depth:h,discharge:q,boundary,bedElevation:bed});
+    const two=createShallowWater2D({nx,nz,dx,dz,boundary,depth:expand(h),bedElevation:expand(bed),
+      [useX?'dischargeX':'dischargeZ']:expand(q)});
+    for(let i=0;i<70;i++){
+      equal(one.advance(.002).substeps,1);
+      equal(two.advance(.002).substeps,1);
+    }
+    const a=one.state(),b=two.state(),normal=b[useX?'dischargeX':'dischargeZ'],tangent=b[useX?'dischargeZ':'dischargeX'];
+    for(let i=0;i<nx*nz;i++){
+      const index=useX?i%nx:Math.floor(i/nx);
+      near(b.depth[i],a.depth[index],3e-15);
+      near(normal[i],a.discharge[index],3e-15);
+      near(tangent[i],0,1e-15);
+    }
+  }
+});
+
+test('periodic oblique bed reaction has the signed analytic initial momentum rate',t=>{
+  for(const [nx,nz] of [[32,16],[64,32],[128,64]])for(const sign of [-1,1]){
+    const Lx=8,Lz=6,dx=Lx/nx,dz=Lz/nz,g=9.81;
+    const angles=rows(nx,nz,(x,z)=>2*Math.PI*((x+.5)/nx+(z+.5)/nz));
+    const S=sinc(Math.PI/nx)*sinc(Math.PI/nz);
+    const depth=angles.map(a=>.6+sign*.12*S*Math.sin(a));
+    const bedElevation=angles.map(a=>.1*S*Math.cos(a));
+    const solver=createShallowWater2D({nx,nz,dx,dz,depth,bedElevation});
+    const dt=.001;
+    equal(solver.advance(dt).substeps,1);
+    const s=solver.state();
+    near(sum(s.depth)*dx*dz,28.8,1e-12);
+    // On a periodic mesh the homogeneous flux cancels when summed. Only
+    // the pressure loss on the lower side of each face contributes.
+    const reference=axis=>-g*dx*dz/(axis==='x'?dx:dz)*angles.reduce((acc,_,i)=>{
+      const x=i%nx,z=Math.floor(i/nx);
+      const j=axis==='x'?z*nx+(x+1)%nx:((z+1)%nz)*nx+x;
+      const rise=bedElevation[j]-bedElevation[i],lower=rise>0?i:j;
+      return acc+rise*(depth[lower]-Math.abs(rise)/2);
+    },0);
+    const rates=[sum(s.dischargeX)*dx*dz/dt,sum(s.dischargeZ)*dx*dz/dt];
+    near(rates[0],reference('x'),3e-13);
+    near(rates[1],reference('z'),3e-13);
+    const continuum=[g*.12*.1*(2*Math.PI/Lx)*Lx*Lz/2,g*.12*.1*(2*Math.PI/Lz)*Lx*Lz/2];
+    for(let i=0;i<2;i++)near(sign*rates[i]/continuum[i],1,12/nz**2);
+    if(nx===128)t.diagnostic(JSON.stringify({sign,rates,continuum}));
+  }
+});
+
+test('static bed is detached, bounded, and included in same-producer checkpoint identity',()=>{
+  const nx=5,nz=7,dx=.3,dz=.2,depth=rows(nx,nz,(x,z)=>.8+.07*Math.cos(x-z));
+  const bedElevation=rows(nx,nz,(x,z)=>.07*Math.sin(x+z));
+  const options={nx,nz,dx,dz,depth,bedElevation};
+  const solver=createShallowWater2D(options),flat=createShallowWater2D({nx,nz,dx,dz,depth});
+  const constant=createShallowWater2D({...options,bedElevation:depth.map(()=>1000)});
+  for(let i=0;i<8;i++){
+    for(const run of [flat,constant,solver])run.advance(.004);
+    deepEqual(constant.state(),flat.state());
+  }
+  const saved=solver.checkpoint();
+  const serializer=(_k,v)=>v instanceof Float64Array?Array.from(v):v;
+  const resumed=createShallowWater2D({...options,snapshot:JSON.parse(JSON.stringify(saved,serializer))});
+  const bed=solver.bedElevation();bed[0]=42;
+  near(solver.bedElevation()[0],0,0);
+  const changed=bedElevation.slice();changed[4]+=1e-12;
+  throws(()=>createShallowWater2D({...options,bedElevation:changed,snapshot:saved}),/checkpoint/);
+  throws(()=>createShallowWater2D({...options,snapshot:{...saved,format:'this-3d.shallow-water-2d/1'}}),/checkpoint/);
+  throws(()=>createShallowWater2D({...options,bedElevation:depth.map(()=>10001)}),/bounds/);
+  throws(()=>createShallowWater2D({...options,bedElevation:[1]}),/bedElevation/);
+  throws(()=>solver.advance(60),/CFL substep budget/);
+  deepEqual(solver.checkpoint(),saved);
+  bedElevation[0]=42;
+  for(let i=0;i<20;i++)deepEqual(solver.advance(.02),resumed.advance(.02));
+  deepEqual(solver.state(),resumed.state());
+});
