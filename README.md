@@ -362,9 +362,14 @@ balance and local divergence over 64 physical steps, streamwise impulse from
 body forcing and viscous wall shear, and translation of a shear mode.
 The mass test integrates face fluxes of a constant-density fluid: it is **not**
 a dye-transport test. A separate [passive volume-fraction transport](docs/fraction-transport-3d.md)
-reads prescribed MAC velocities, including sufficiently balanced projected fields.
-It does not feed back on pressure or momentum. No dynamic free surface, turbulence
-closure or compressibility. Experimental sphere coupling is described below.
+reads prescribed MAC velocities. `Grid::step_with_fraction` adds an **opt-in,
+atomically staged shared-flux path**: it conservatively balances rounded
+projected faces within a caller-set m/s correction budget, publishes exactly
+those faces, and advects the passive fraction on them. Ordinary `Grid::step`
+does not promise that its RMS-divergence output meets the fraction's local
+admission gate. Neither path feeds the fraction back into pressure or momentum.
+No dynamic free surface, turbulence closure or compressibility. Experimental
+sphere coupling is described below.
 This module is independent of the inviscid 2D solver below.
 
 ### Experimental fixed-sphere reaction (periodic 3D only)

@@ -90,7 +90,71 @@ describes a distinct geometric VOF method. No interface pressure, buoyancy
 feedback, surface tension, turbulence closure, rendering or interaction with
 a sphere is implemented here.
 
-Next stages require separate evidence: **F2**, liquid-only pressure projection
-and an interface condition (hydrostatics, full-liquid regression); **F3**, sharp
-geometric advection with independent interface/deformation tests; **F4**,
-coupled fraction–velocity timestepping and gravity-wave/dam-break references.
+## Opt-in shared projected-volume-flux step (F2 contract slice)
+
+`Grid::step_with_fraction(fields, &mut c, dt, physics, &mut scratch,
+FluxOptions { step, max_velocity_correction })` is the composed path. Its
+scratch length is `fraction_step_workspace_len()`: two full sets of MAC faces
+plus five cell vectors (at most `13N` `f64` entries). The extra equilibration
+and scalar work is O(N), with no heap allocation. The velocity predictor,
+viscosity, acceleration and ordinary CG pressure projection are unchanged. The
+projected velocity and scalar are staged. A correction produces **one unique
+oriented face speed in m/s**, shared by adjacent cells; the terminal periodic
+copy is an exact mirror and wall normals remain exactly zero. The total
+signed volume flux is `dt h² u_face` (m³), and the transported liquid flux is
+this quantity times `C_upwind`. Only after *every*
+projection, flux, scalar CFL and candidate-bounds check succeeds are both
+the balanced velocity and fraction published. On error both remain bitwise
+unchanged; scratch may change.
+
+The correction has two parts. Let `U` be the largest projected face magnitude.
+For `U>0`, choose a common normal power-of-two quantum
+`q=2^(floor(log2 U)-45)` m/s. Round unique faces to integer multiples of `q`
+(initial magnitudes <`2^46` quanta). In descending x-fastest lexicographic
+cell order, send each cell's signed **integer** six-face imbalance to its
+parent through one shared interior face. The parent receives the opposite
+change. The root must balance because every interior and periodic face appears
+twice with opposite orientation, and walls carry zero; no mass source is
+inserted. Reject a coefficient reaching `2^48` quanta. Consequently each
+six-face sum and its dyadic `f64` conversion are exact below `2^53`: the final
+cell face sum is checked to be **zero**, not merely below F1's unchanged
+`16 ε` gate. Subnormal flux quantum, representability, correction-budget or
+scalar failures reject atomically. At zero speed the exact zero field passes.
+
+`max_velocity_correction` is a mandatory finite nonnegative physical budget in
+m/s, compared with every **unrounded** pressure-projected face. The report
+gives CG iterations, RMS divergence before/after, and maximum actual face
+change. The tree correction is conservative but **not a pressure gradient**;
+it may alter vorticity and kinetic energy. A tight budget can reject an
+otherwise RMS-converged pressure solve. It should be selected from the
+application's admissible velocity/energy error, not increased merely until a
+case passes. F1's outgoing CFL and [0,1] gates remain in force. For exactly
+balanced faces, a nearly full cell uses the mathematically equivalent convex
+combination of **vacant** fractions; that avoids a one-ULP `1+ε` from summing
+positive liquid weights. Merely near-balanced prescribed faces retain F1's
+strict rounded-candidate rejection. This is not clipping or a mass source.
+
+Before implementation the 13×11×9 witness gate fixed `h=0.04 m`, `dt=0.01 s`,
+`ν=0.0004 m²/s`, acceleration `(0.02,0,0) m/s²`, the three reviewer trigonometric
+face fields and alternating `C=0.28/0.72`; the correction ceiling was
+`1e-5 m/s` (0.05% of its 0.02 m/s mean streamwise scale). On this case the
+ordinary step reached RMS divergence `7.6515e-9 s^-1` in 44 iterations but
+F1 rejected its local imbalance. The shared path also used 44 iterations,
+then had zero measured RMS divergence, maximum face correction
+`5.24677e-9 m/s`, compensated liquid-volume drift zero at displayed precision,
+and a relative change of `3.9043e-10` in the periodic MAC-face kinetic-energy
+proxy `0.5 h³ Σ face_speed²` versus the uncorrected projected faces. This proxy
+counts only unique physical periodic faces when evaluating physical energy;
+neither this small case-specific difference nor a conservative scalar step is
+an interface-pressure or sharp-VOF validation. A separate smooth divergent
+periodic 9³ case survived 20 physical/transport steps with peak correction
+`1.6777e-8 m/s`, bounded fractions and volume drift under
+`64 ε × steps × domain volume`; mixed free-/no-slip walls, periodic mirrors,
+constants, a 12-step initially sharp 0/1 fraction, CFL and late rollback are
+regression tests.
+
+Remaining stages require separate evidence: liquid-only interface pressure and
+hydrostatics, **F3** sharp geometric advection with interface/deformation
+references, and **F4** buoyant two-way coupling plus gravity-wave/dam-break
+references. This F2 slice is a passive projected-flux compatibility contract,
+not a completed dynamic 3D free surface.

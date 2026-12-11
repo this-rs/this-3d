@@ -26,6 +26,21 @@ impl Grid {
         max_cfl: f64,
         scratch: &mut [f64],
     ) -> Result<(), FluidError> {
+        self.fraction_candidate(fraction, velocity, dt, max_cfl, scratch)?;
+        fraction.copy_from_slice(scratch);
+        Ok(())
+    }
+
+    // Stage without publishing so an integrated velocity+fraction step can
+    // keep both fields atomic. The caller owns the single scalar candidate.
+    pub(super) fn fraction_candidate(
+        &self,
+        fraction: &[f64],
+        velocity: [&[f64]; 3],
+        dt: f64,
+        max_cfl: f64,
+        scratch: &mut [f64],
+    ) -> Result<(), FluidError> {
         if !dt.is_finite() || dt < 0.0 {
             return Err(FluidError::InvalidTimeStep);
         }
@@ -63,6 +78,7 @@ impl Grid {
                     let mut peak: f64 = 0.0;
                     let mut outgoing = 0.0;
                     let mut incoming = 0.0;
+                    let mut incoming_void = 0.0;
                     for (axis, face) in velocity.iter().enumerate() {
                         let mut high = pos;
                         high[axis] += 1;
@@ -76,10 +92,14 @@ impl Grid {
                         // retained and received liquid separate: at unit CFL
                         // a tiny incoming fraction must survive a full donor.
                         if l > 0.0 {
-                            incoming += l * fraction[self.adjacent_cell(pos, axis, false)];
+                            let donor = fraction[self.adjacent_cell(pos, axis, false)];
+                            incoming += l * donor;
+                            incoming_void += l * (1.0 - donor);
                         }
                         if r < 0.0 {
-                            incoming += -r * fraction[self.adjacent_cell(pos, axis, true)];
+                            let donor = fraction[self.adjacent_cell(pos, axis, true)];
+                            incoming += -r * donor;
+                            incoming_void += -r * (1.0 - donor);
                         }
                     }
                     if !net_speed.is_finite() || net_speed.abs() > (16.0 * f64::EPSILON) * peak {
@@ -88,7 +108,21 @@ impl Grid {
                     if outgoing > max_cfl {
                         return Err(FluidError::CflExceeded { cfl: outgoing });
                     }
-                    let next = (1.0 - outgoing) * center + incoming;
+                    let retained = 1.0 - outgoing;
+                    let liquid = retained * center + incoming;
+                    // For a nearly full cell with an exactly balanced face
+                    // sum, evaluate the same convex combination on the vacant
+                    // fraction. This is not clipping: zero void transports as
+                    // zero, and summation roundoff cannot turn C=1 into 1+eps.
+                    // Reject a genuinely unbounded result below.
+                    // Retain F1's strict rounded-candidate gate for merely
+                    // near-balanced prescribed velocities: only a zero
+                    // discrete face sum licenses the void identity.
+                    let next = if liquid <= 0.5 || net_speed != 0.0 {
+                        liquid
+                    } else {
+                        1.0 - (retained * (1.0 - center) + incoming_void)
+                    };
                     if !(0.0..=1.0).contains(&next) {
                         return Err(FluidError::InvalidInput("unbounded fraction candidate"));
                     }
@@ -96,7 +130,6 @@ impl Grid {
                 }
             }
         }
-        fraction.copy_from_slice(scratch);
         Ok(())
     }
 }
