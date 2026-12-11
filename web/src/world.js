@@ -120,7 +120,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
     const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
-    const bodyModes=new Map(bodies.map(b=>[b.id,b.mode]));
+    const authoredBodies=new Map(bodies.map(b=>[b.id,b]));
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     if(snapshot){
       for(const row of snapshot.actorVelocity){
@@ -128,7 +128,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         velocities.set(row[0],row[1]);
       }
       for(const row of list(snapshot.despawned??[],bodies.length,'snapshot tombstones')){
-        if(!row||!bodyModes.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
+        if(!row||!authoredBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
            !int(row.tick,1,world.tickCount)||!['below-world','outside-world'].includes(row.reason)||
            !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
         tombstones.set(row.id,structuredClone(row));
@@ -225,7 +225,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         throw new TypeError('Invalid world sphere overlap bounds or mode');
       const excluded=new Set();
       for(const id of list(excludeBodyIds,256,'sphere overlap exclusions')){
-        if(!bodyModes.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere overlap exclusion');
+        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere overlap exclusion');
         excluded.add(id);
       }
       const sphere=new world.R.Ball(radius), position=pt(center), identity={x:0,y:0,z:0,w:1};
@@ -233,13 +233,25 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       // Read committed colliders directly: no broad-phase refresh or mutation.
       // One authored body per result, with stable part indexes and lexical IDs.
       for(const id of bodyIds){
-        const bodyMode=bodyModes.get(id);
+        const {mode:bodyMode,shape}=authoredBodies.get(id);
         if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
         const body=world.props.get(id)?.body;
         if(!body)continue;
         const parts=[];
         for(let i=0;i<body.numColliders();i++){
-          if(!body.collider(i).intersectsShape(sphere,position,identity))continue;
+          const collider=body.collider(i);
+          const primitive=shape.kind==='compound'?shape.parts[i]?.shape:shape;
+          let intersects;
+          if(bodyMode!=='dynamic'&&primitive?.kind==='box'&&collider.shapeType()===world.R.ShapeType.TriMesh){
+            // Large static/kinematic boxes use a surface mesh for controller
+            // stability. The overlap contract is the authored solid volume.
+            // Copy committed transforms before the next Rapier scratch call.
+            const {x,y,z}=collider.translation();
+            const {x:qx,y:qy,z:qz,w}=collider.rotation();
+            const solid=new world.R.Cuboid(...primitive.halfExtents);
+            intersects=sphere.intersectsShape(position,identity,solid,{x,y,z},{x:qx,y:qy,z:qz,w});
+          }else intersects=collider.intersectsShape(sphere,position,identity);
+          if(!intersects)continue;
           if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
           parts.push(i);
         }

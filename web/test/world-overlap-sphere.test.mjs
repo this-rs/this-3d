@@ -110,3 +110,35 @@ test('trusted host can choose a physical handle candidate before generating a bo
   equal(receipt.wrenches[0].body,'payload');
   ok(world.rigidBodyKinematics('payload').linearVelocity[0]>0);
 });
+
+test('large fixed boxes remain solid to volume queries across the solver mesh threshold',async t=>{
+  for(const size of [3,3.01,5]){
+    const source=scene([n('solid',[0,8,0])],{bodies:[b('solid','fixed',box(size,size,size))]});
+    const world=await fresh(t,source);
+    const hits=x=>world.overlapSphere({center:[x,8,0],radius:.1}).hits;
+    deepEqual(hits(0),[hit('solid','fixed',0)],`containment at half-extent ${size}`);
+    deepEqual(hits(size+.05),[hit('solid','fixed',0)],`surface overlap at half-extent ${size}`);
+    deepEqual(hits(size+.2),[],`outside at half-extent ${size}`);
+  }
+});
+
+test('a rotated large compound part uses its committed kinematic transform and keeps its part index',async t=>{
+  const rightAngle=Math.SQRT1_2;
+  const source=scene([n('lift',[2,8,0],{quaternion:[0,0,rightAngle,rightAngle]})],{
+    bodies:[b('lift','kinematic',{kind:'compound',parts:[
+      {shape:ball(.2),position:[0,0,-1]},
+      {shape:box(5,.3,.2),position:[1,0,0],rotation:[0,0,rightAngle,rightAngle]},
+    ]})],
+    paths:[{id:'lift',keys:[{tick:0,position:[2,8,0]},{tick:2,position:[14,8,0]}]}],
+  });
+  const world=await fresh(t,source);
+  const hits=(w,x,y)=>w.overlapSphere({center:[x,y,0],radius:.05}).hits;
+  deepEqual(hits(world,2,9),[hit('lift','kinematic',1)]);
+  deepEqual(hits(world,6,9),[hit('lift','kinematic',1)],'combined rotations align the long axis horizontally');
+  deepEqual(hits(world,2,9.5),[]);
+  world.step();world.step();
+  deepEqual(hits(world,2,9),[]);
+  deepEqual(hits(world,14,9),[hit('lift','kinematic',1)]);
+  const restored=await fresh(t,source,{snapshot:world.checkpoint()});
+  deepEqual(hits(restored,14,9),hits(world,14,9));
+});
