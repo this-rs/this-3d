@@ -98,6 +98,10 @@
     "./viscous-channel": {
       "types": "./web/src/viscous-channel.d.ts",
       "import": "./web/src/viscous-channel.js"
+    },
+    "./reciprocal-drag": {
+      "types": "./web/src/reciprocal-drag.d.ts",
+      "import": "./web/src/reciprocal-drag.js"
     }
   }
 }
