@@ -49,7 +49,8 @@ bounded; parallel workers and richer statistical summaries can be added after
 a measured workload justifies them. External controllers can be nondeterministic:
 keep their actual accepted commands and model identity, not just their prompt.
 
-First paired example: hide only the target sensor result from the treatment
+First paired example uses the exact JSON of the playable browser level. Hide only
+the target sensor result from the treatment
 controller. Both instances use identical initialization and rule, then measure
 physical distance to the target after a fixed horizon. This tests that a
 controlled change in input has a measured effect; it is not evidence that a

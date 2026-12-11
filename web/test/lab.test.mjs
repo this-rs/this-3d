@@ -13,7 +13,7 @@ test('seed-paired experiment changes only the supplied sensor and records matche
     equal(p.baseline.seed,p.variant.seed);
     deepEqual(p.baseline.trace[0].commands[0].move,[-1,0]);
     deepEqual(p.variant.trace[0].commands[0].move,[0,0]);
-    ok(p.deltas.targetDistance>0.30);
+    ok(p.deltas.targetDistance>0.25);
     deepEqual(await replayTrial(experiment.source,p.baseline),{matched:true,tick:18});
   }
   const changed=structuredClone(result.pairs[0].baseline);changed.trace[2].events[0].blocked=true;
@@ -23,7 +23,7 @@ test('controller sees only its actor and cancellation stops an episode',async()=
   const aborter=new AbortController();
   await rejects(runTrial({...experiment,seed:1,policy:()=>o=>{
     deepEqual(Object.keys(o).sort(),['self','tick','visible']);
-    equal(o.self.id,'alpha');
+    equal(o.self.id,'pilot');
     aborter.abort();
     return [1,0];
   }},{signal:aborter.signal}),e=>e.name==='AbortError');

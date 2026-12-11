@@ -1,12 +1,13 @@
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
+import {readFileSync} from 'node:fs';
 import {runPairedExperiment,replayTrial} from '@this-rs/3d/lab';
-import {lab} from './world-fixture.mjs';
+export const lab = JSON.parse(readFileSync(new URL('./world/world.json',import.meta.url),'utf8'));
 
 export const experiment={
-  source:lab,actor:'alpha',ticks:18,
-  policy:()=>observation=>observation.visible.some(t=>t.id==='target')?[-1,0]:[0,0],
-  treatment:observation=>({...observation,visible:observation.visible.filter(n=>n.id!=='target')}),
+  source:lab,actor:'pilot',ticks:18,
+  policy:()=>observation=>observation.visible.some(t=>t.id==='goal')?[-1,0]:[0,0],
+  treatment:observation=>({...observation,visible:observation.visible.filter(n=>n.id!=='goal')}),
   // The host measurement is independent of the observation mask.
   measure:observation=>({targetDistance:Math.hypot(observation.self.position[0]+3,observation.self.position[2])}),
 };
