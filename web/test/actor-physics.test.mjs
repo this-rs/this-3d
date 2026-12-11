@@ -80,3 +80,42 @@ test('dynamic bodies still land on the mesh floor',async t=>{
   for(let i=0;i<3;i++)ok(world.getRigidPose('ball'+i).position[1]>.2,'ball'+i);
   ok(world.getRigidPose('fast').position[1]>0,'continuous collision holds the floor');
 });
+
+test('locally translated and rotated compound slabs support an idle actor',async()=>{
+  for(const mode of ['fixed','kinematic']){
+    const slab={id:'slab',mode,shape:{kind:'compound',parts:[
+      {shape:{kind:'box',halfExtents:[8,.25,6]},position:[4,0,1],rotation:[0,Math.sin(.3),0,Math.cos(.3)]},
+      {shape:{kind:'sphere',radius:.1},position:[-6,0,0]},
+    ]}};
+    const {low,high}=await stand([4,1,1],.35,[slab]);
+    ok(low>-.02&&high<.05,`${mode} compound: ${low.toFixed(3)}..${high.toFixed(3)}`);
+  }
+});
+
+test('first-tick query preparation preserves checkpoint continuation with a moving joint',async t=>{
+  const source=structuredClone(walled);
+  source.scene.nodes.push(node('anchor',[4,3,0]),node('bob',[4,2,0]));
+  source.simulation.bodies.push(
+    {id:'anchor',mode:'fixed',shape:{kind:'sphere',radius:.1}},
+    {id:'bob',mode:'dynamic',shape:{kind:'sphere',radius:.2},velocity:[1,0,0]});
+  source.simulation.joints=[{a:'anchor',b:'bob',anchorA:[0,0,0],anchorB:[0,1,0]}];
+  const direct=await createWorld(source);t.after(()=>direct.dispose());
+  const snapshot=direct.checkpoint();
+  const resumed=await createWorld(source,{snapshot});t.after(()=>resumed.dispose());
+  const before=direct.pose('bob');
+  equal(direct.tick,0);
+  deepEqual(direct.pose('bob').position,[4,2,0]);
+  let maxTravel=0;
+  for(let i=0;i<60;i++){
+    const inputs=[direct.actor('a').intent([1,0],direct.tick)];
+    const receipt=direct.step(inputs);
+    if(i===0){
+      ok(receipt.events[0].blocked);
+      ok(direct.pose('bob').position[0]-before.position[0]>.008,'initial tangential velocity is retained');
+    }
+    maxTravel=Math.max(maxTravel,Math.abs(direct.pose('bob').position[0]-before.position[0]));
+    deepEqual(resumed.step(inputs),receipt);
+    deepEqual(resumed.pose('bob'),direct.pose('bob'));
+  }
+  ok(maxTravel>.05,`the joint fixture must move (max travel ${maxTravel})`);
+});

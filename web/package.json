@@ -40,6 +40,26 @@
     "./decisions": {
       "types": "./src/decision-scheduler.d.ts",
       "import": "./src/decision-scheduler.js"
+    },
+    "./lab": {
+      "types": "./src/lab.d.ts",
+      "import": "./src/lab.js"
+    },
+    "./assets": {
+      "types": "./src/asset-catalog.d.ts",
+      "import": "./src/asset-catalog.js"
+    },
+    "./assets/three": {
+      "types": "./src/asset-three.d.ts",
+      "import": "./src/asset-three.js"
+    },
+    "./asset-animation": {
+      "types": "./src/asset-animation.d.ts",
+      "import": "./src/asset-animation.js"
+    },
+    "./asset-lod": {
+      "types": "./src/asset-lod.d.ts",
+      "import": "./src/asset-lod.js"
     }
   },
   "engines": {
@@ -47,7 +67,8 @@
   },
   "scripts": {
     "test": "bash ../wasm/build.sh && node --test test/*.test.mjs",
-    "example": "node examples/scene.mjs"
+    "example": "node examples/scene.mjs",
+    "test:browser": "node scripts/browser-world.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"
@@ -57,7 +78,7 @@
     "examples"
   ],
   "peerDependencies": {
-    "three": "0.187.0"
+    "three": ">=0.183.2 <0.188.0"
   },
   "peerDependenciesMeta": {
     "three": {
@@ -65,7 +86,8 @@
     }
   },
   "devDependencies": {
-    "three": "0.187.0",
-    "@types/three": "^0.187.0"
+    "@types/three": "^0.187.0",
+    "playwright-core": "1.66.0",
+    "three": "0.187.0"
   }
 }
