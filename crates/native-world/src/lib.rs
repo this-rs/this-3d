@@ -109,6 +109,78 @@ enum Shape {
         #[serde(rename = "halfHeight")]
         half_height: f64,
     },
+    Compound {
+        parts: Vec<ColliderPart>,
+    },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ColliderPart {
+    shape: Shape,
+    #[serde(default)]
+    position: [f64; 3],
+    #[serde(default, deserialize_with = "present_array")]
+    rotation: Option<[f64; 4]>,
+}
+
+fn normalized_quaternion(q: [f64; 4]) -> Option<Rotation> {
+    let norm = q.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !within(q, -1., 1.) || (norm - 1.).abs() > 1e-4 {
+        return None;
+    }
+    let [x, y, z, w] = q.map(|value| (value / norm) as f32);
+    Some(Rotation::from_xyzw(x, y, z, w))
+}
+
+impl Shape {
+    fn valid_primitive(&self, mode: &Mode) -> bool {
+        match *self {
+            Self::Box { half_extents } => {
+                let max = if *mode == Mode::Dynamic { 100. } else { 3. };
+                within(half_extents, 0.001, max)
+            }
+            Self::Sphere { radius } => within([radius], 0.001, 100.),
+            Self::Capsule {
+                radius,
+                half_height,
+            } => within([radius, half_height], 0.001, 100.),
+            Self::Compound { .. } => false,
+        }
+    }
+
+    fn primitive_collider(&self) -> Result<ColliderBuilder, Error> {
+        match *self {
+            Self::Sphere { radius } => Ok(ColliderBuilder::ball(radius as f32)),
+            Self::Capsule {
+                radius,
+                half_height,
+            } => Ok(ColliderBuilder::capsule_y(
+                half_height as f32,
+                radius as f32,
+            )),
+            Self::Box {
+                half_extents: [x, y, z],
+            } => Ok(ColliderBuilder::cuboid(x as f32, y as f32, z as f32)),
+            Self::Compound { .. } => Err(invalid("Nested native collider compound")),
+        }
+    }
+}
+
+impl ColliderPart {
+    fn local_pose(&self) -> Option<rapier3d::math::Pose> {
+        if within(self.position, -100., 100.) {
+            let rotation = match self.rotation {
+                None => Rotation::IDENTITY,
+                Some(q) => normalized_quaternion(q)?,
+            };
+            Some(rapier3d::math::Pose::from_parts(
+                vec3(self.position),
+                rotation,
+            ))
+        } else {
+            None
+        }
+    }
 }
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -297,18 +369,35 @@ impl Document {
             }
         }
         let mut bodies = BTreeMap::new();
+        let mut collider_count = 0;
         for b in &sim.bodies {
-            let shape_valid = match b.shape {
-                Shape::Box { half_extents } => {
-                    let max = if b.mode == Mode::Dynamic { 100. } else { 3. };
-                    within(half_extents, 0.001, max)
+            let shape_valid = match &b.shape {
+                Shape::Compound { parts } => {
+                    if b.mode == Mode::Kinematic {
+                        return Err(invalid("Native compound kinematic bodies are unsupported"));
+                    }
+                    if !(1..=16).contains(&parts.len()) {
+                        return Err(invalid("Expected 1–16 native compound parts"));
+                    }
+                    collider_count += parts.len();
+                    for (i, part) in parts.iter().enumerate() {
+                        if !part.shape.valid_primitive(&b.mode) || part.local_pose().is_none() {
+                            return Err(invalid(format!(
+                                "Invalid or unsupported native compound part {i}: {}",
+                                b.id
+                            )));
+                        }
+                    }
+                    true
                 }
-                Shape::Sphere { radius } => within([radius], 0.001, 100.),
-                Shape::Capsule {
-                    radius,
-                    half_height,
-                } => within([radius, half_height], 0.001, 100.),
+                shape => {
+                    collider_count += 1;
+                    shape.valid_primitive(&b.mode)
+                }
             };
+            if collider_count > 1024 {
+                return Err(invalid("Native collision proxy budget exceeded (1024)"));
+            }
             if !nodes.contains_key(b.id.as_str())
                 || bodies.insert(b.id.as_str(), &b.mode).is_some()
                 || !within(b.velocity, -100., 100.)
@@ -458,20 +547,31 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 .ccd_enabled(true),
         };
         body = body.pose(nodes[b.id.as_str()].pose);
-        let collider = match b.shape {
-            Shape::Sphere { radius } => ColliderBuilder::ball(radius as f32),
-            Shape::Capsule {
-                radius,
-                half_height,
-            } => ColliderBuilder::capsule_y(half_height as f32, radius as f32),
-            Shape::Box {
-                half_extents: [x, y, z],
-            } => ColliderBuilder::cuboid(x as f32, y as f32, z as f32),
-        }
-        .density(b.density as f32)
-        .friction(b.friction as f32)
-        .restitution(b.restitution as f32);
-        handles.insert(b.id.as_str(), physics.insert(body, collider).0);
+        let material = |collider: ColliderBuilder| {
+            collider
+                .density(b.density as f32)
+                .friction(b.friction as f32)
+                .restitution(b.restitution as f32)
+        };
+        let handle = match &b.shape {
+            Shape::Compound { parts } => {
+                let handle = physics.insert_body(body);
+                for part in parts {
+                    let local = part
+                        .local_pose()
+                        .ok_or_else(|| invalid("Missing validated compound part pose"))?;
+                    let collider = material(part.shape.primitive_collider()?).position(local);
+                    physics.insert_collider(collider, Some(handle));
+                }
+                handle
+            }
+            shape => {
+                physics
+                    .insert(body, material(shape.primitive_collider()?))
+                    .0
+            }
+        };
+        handles.insert(b.id.as_str(), handle);
     }
     for joint in &sim.joints {
         let data = if joint.is_revolute() {

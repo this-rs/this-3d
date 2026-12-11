@@ -266,3 +266,79 @@ fn capsule_admits_bounded_segment_dimensions_and_rejects_unsupported_shape_prope
         run(&serde_json::to_vec(&fixture).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn compound_requires_a_bounded_non_nested_primitive_list_and_valid_local_pose() {
+    let sphere = json!({"kind":"sphere","radius":0.2});
+    let part = json!({"shape":sphere,"position":[0,0,0],"rotation":[0,0,0,1]});
+    for parts in [vec![], vec![part.clone(); 17]] {
+        rejected(
+            |d| {
+                d["world"]["simulation"]["bodies"][0]["shape"] =
+                    json!({"kind":"compound","parts":parts})
+            },
+            "Expected 1–16 native compound parts",
+        );
+    }
+    for (field, value) in [
+        ("position", json!([100.001, 0, 0])),
+        ("position", json!(null)),
+        ("rotation", json!([0, 0, 0, 0.9])),
+        ("rotation", json!(null)),
+        ("angle", json!(45)),
+        ("shape", json!({"kind":"compound","parts":[part.clone()]})),
+        ("shape", json!({"kind":"convexHull","vertices":[[0,0,0]]})),
+        ("shape", json!({"kind":"sphere","radius":0.0009})),
+    ] {
+        let mut bad = part.clone();
+        bad[field] = value;
+        let mut d = document();
+        d["world"]["simulation"]["bodies"][0]["shape"] = json!({"kind":"compound","parts":[bad]});
+        let error = run(&serde_json::to_vec(&d).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("Invalid or unsupported native compound part")
+                || error.contains("Unsupported or invalid native fixture JSON"),
+            "{field}: {error}"
+        );
+    }
+    rejected(
+        |d| {
+            d["world"]["simulation"]["bodies"][1]["shape"] =
+                json!({"kind":"compound","parts":[part.clone()]})
+        },
+        "Native compound kinematic bodies are unsupported",
+    );
+    rejected(
+        |d| {
+            d["world"]["simulation"]["bodies"][2]["shape"] = json!({"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[3.001,1,1]}}]})
+        },
+        "Invalid or unsupported native compound part",
+    );
+}
+
+#[test]
+fn aggregate_compound_proxy_limit_matches_web_at_1024() {
+    fn fixture(count: usize) -> Value {
+        let mut source = document();
+        source["ticks"] = json!(1);
+        source["world"]["scene"]["nodes"] = json!((0..count).map(|i|json!({
+            "id":format!("part{i}"),"position":[i*10,3,0],"primitive":{"kind":"sphere","radius":1}
+        })).collect::<Vec<_>>());
+        source["world"]["simulation"] = json!({"bodies":(0..count).map(|i|json!({
+            "id":format!("part{i}"),"mode":"fixed","shape":{"kind":"compound","parts":vec![
+                json!({"shape":{"kind":"sphere","radius":0.2},"position":[0,0,0]});16
+            ]}
+        })).collect::<Vec<_>>()});
+        source
+    }
+    run(&serde_json::to_vec(&fixture(64)).unwrap()).unwrap();
+    let error = run(&serde_json::to_vec(&fixture(65)).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Native collision proxy budget exceeded (1024)"),
+        "{error}"
+    );
+}

@@ -1,0 +1,36 @@
+{
+  "format":"this-3d.native-conformance/1",
+  "ticks":40,
+  "world":{
+    "format":"this.world/1",
+    "scene":{"version":"2","nodes":[
+      {"id":"compound","position":[0,3,0],"quaternion":[0,0.7071067811865476,0,0.7071067811865476],"primitive":{"kind":"box","width":1,"height":1,"depth":1}},
+      {"id":"stopped","position":[-2,3,0],"primitive":{"kind":"sphere","radius":0.12}},
+      {"id":"secondary","position":[-2,3,2],"primitive":{"kind":"sphere","radius":0.12}},
+      {"id":"gap","position":[-2,3,1.2],"primitive":{"kind":"sphere","radius":0.12}},
+      {"id":"rotation-control","position":[0,3,5],"quaternion":[0,0.7071067811865476,0,0.7071067811865476],"primitive":{"kind":"box","width":1,"height":1,"depth":1}},
+      {"id":"early","position":[-2,3,5],"primitive":{"kind":"sphere","radius":0.12}},
+      {"id":"dynamic-compound","position":[-2,3,-4],"primitive":{"kind":"box","width":1,"height":1,"depth":1}},
+      {"id":"stop","position":[0,3,-4],"primitive":{"kind":"box","width":0.04,"height":1,"depth":1}}
+    ]},
+    "simulation":{"gravity":[0,0,0],"bodies":[
+      {"id":"compound","mode":"fixed","shape":{"kind":"compound","parts":[
+        {"shape":{"kind":"box","halfExtents":[0.08,0.6,0.75]},"position":[0,0,0.35],"rotation":[0,0.7071067811865476,0,0.7071067811865476]},
+        {"shape":{"kind":"capsule","radius":0.2,"halfHeight":0.35},"position":[-2,0,-0.2]}
+      ]}},
+      {"id":"stopped","mode":"dynamic","friction":0,"shape":{"kind":"sphere","radius":0.12},"velocity":[6,0,0]},
+      {"id":"secondary","mode":"dynamic","friction":0,"shape":{"kind":"sphere","radius":0.12},"velocity":[6,0,0]},
+      {"id":"gap","mode":"dynamic","friction":0,"shape":{"kind":"sphere","radius":0.12},"velocity":[6,0,0]},
+      {"id":"rotation-control","mode":"fixed","shape":{"kind":"compound","parts":[
+        {"shape":{"kind":"box","halfExtents":[0.08,0.6,0.75]},"position":[0,0,0.35]},
+        {"shape":{"kind":"capsule","radius":0.2,"halfHeight":0.35},"position":[-2,0,-0.2]}
+      ]}},
+      {"id":"early","mode":"dynamic","friction":0,"shape":{"kind":"sphere","radius":0.12},"velocity":[6,0,0]},
+      {"id":"dynamic-compound","mode":"dynamic","density":2,"friction":0,"velocity":[6,0,0],"shape":{"kind":"compound","parts":[
+        {"shape":{"kind":"sphere","radius":0.15},"position":[-0.5,0,0]},
+        {"shape":{"kind":"sphere","radius":0.12},"position":[0.3,0,0]}
+      ]}},
+      {"id":"stop","mode":"fixed","shape":{"kind":"box","halfExtents":[0.02,0.8,0.7]}}
+    ]}
+  }
+}
