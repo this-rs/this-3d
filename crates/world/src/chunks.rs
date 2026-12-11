@@ -23,7 +23,7 @@ pub enum ChunkError {
     InvalidSpec,
     /// Non-finite centre or radius above [`MAX_RADIUS`].
     InvalidRequest,
-    /// The requested square does not fit in the cache budget.
+    /// The requested square or its staging overlap exceeds a cache budget.
     Budget,
     /// A chunk coordinate leaves the supported grid.
     OutOfGrid,
@@ -99,11 +99,22 @@ impl GridSpec {
         f64::from(self.cells) * self.cell_size
     }
 
-    /// Heap bytes of one chunk's buffers, to size a cache budget.
+    /// Requested payload bytes of one chunk's geometry buffers, excluding halo.
     pub fn chunk_bytes(&self) -> usize {
         let side = self.cells as usize + 1;
         let cells = self.cells as usize;
         side * side * (3 + 3 + 2) * size_of::<f32>() + cells * cells * 6 * size_of::<u32>()
+    }
+
+    /// Bytes in one temporary height stencil during chunk generation.
+    /// No stencil is retained once the generated chunk has been staged.
+    pub fn halo_bytes(&self) -> usize {
+        let side = self.halo_side();
+        side * side * size_of::<f64>()
+    }
+
+    fn halo_side(&self) -> usize {
+        self.cells as usize + 3
     }
 
     /// Chunk containing a world-space point (floor, so negative points are right).
@@ -181,7 +192,7 @@ impl TerrainChunk {
         let size = grid.cell_size;
         let (gx, gz) = (i64::from(coord.x) * cells, i64::from(coord.z) * cells);
         let side = grid.cells as usize + 1;
-        let halo = side + 2;
+        let halo = grid.halo_side();
         let mut heights = Vec::with_capacity(halo * halo);
         for j in -1..=cells + 1 {
             for i in -1..=cells + 1 {
@@ -242,11 +253,24 @@ pub struct ChunkDiff {
     pub removed: Vec<TerrainChunk>,
 }
 
+/// Inclusive budgets for requested CPU buffer bytes, not allocator or process memory.
+///
+/// Chunk positions, normals, UVs and index buffers count towards both limits.
+/// Staging also counts all old geometry, only the new chunks, and one temporary
+/// height halo when generating. Reused chunks count once. Metadata, allocation
+/// overhead, GPU buffers and evicted chunks the caller retains are not included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainByteLimits {
+    pub max_resident_bytes: u64,
+    pub max_staged_peak_bytes: u64,
+}
+
 /// A bounded synchronous working set around one point of interest.
 #[derive(Debug)]
 pub struct TerrainChunks {
     grid: GridSpec,
     max_chunks: usize,
+    limits: Option<TerrainByteLimits>,
     resident: BTreeMap<ChunkCoord, TerrainChunk>,
 }
 
@@ -260,8 +284,28 @@ impl TerrainChunks {
         Ok(Self {
             grid,
             max_chunks,
+            limits: None,
             resident: BTreeMap::new(),
         })
+    }
+
+    /// Like the count-only constructor, with additional CPU buffer limits
+    /// checked before the first height query of every update. Zero is a valid,
+    /// deny-all cap.
+    pub fn with_byte_limits(
+        grid: GridSpec,
+        max_chunks: usize,
+        limits: TerrainByteLimits,
+    ) -> Result<Self, ChunkError> {
+        let mut chunks = Self::new(grid, max_chunks)?;
+        chunks.limits = Some(limits);
+        Ok(chunks)
+    }
+
+    /// CPU geometry bytes represented by the resident buffers, excluding halo.
+    pub fn resident_bytes(&self) -> u64 {
+        // At most MAX_CHUNKS times the fixed bounded, per-chunk byte size.
+        self.resident.len() as u64 * self.grid.chunk_bytes() as u64
     }
 
     pub fn grid(&self) -> GridSpec {
@@ -287,7 +331,8 @@ impl TerrainChunks {
     /// Keep exactly the square of chunks within `radius` of `(x, z)`.
     ///
     /// Atomic: on error nothing is added or evicted. New chunks are built before
-    /// old ones are released, so the transient peak is below twice the budget.
+    /// old ones are released. With byte limits, the full overlap is admitted
+    /// before generation; the method never evicts first to satisfy a limit.
     /// The same field must be passed to every update of one cache.
     pub fn update(
         &mut self,
@@ -300,7 +345,8 @@ impl TerrainChunks {
             return Err(ChunkError::InvalidRequest);
         }
         let side = 2 * radius as usize + 1;
-        if side * side > self.max_chunks {
+        let target = side * side;
+        if target > self.max_chunks {
             return Err(ChunkError::Budget);
         }
         let center = self.grid.chunk_at(x, z)?;
@@ -312,6 +358,31 @@ impl TerrainChunks {
         // Check the whole request before sampling anything.
         self.grid.check(min)?;
         self.grid.check(max)?;
+        let wanted =
+            |c: &ChunkCoord| (min.x..=max.x).contains(&c.x) && (min.z..=max.z).contains(&c.z);
+        if let Some(limits) = self.limits {
+            let reused = self.resident.keys().filter(|c| wanted(c)).count();
+            let missing = target - reused;
+            // Do not multiply chunk counts at usize width: even valid grids can
+            // exceed 4 GiB before the first allocation on a wasm32 target.
+            let per_chunk = self.grid.chunk_bytes() as u64;
+            let resident = (target as u64)
+                .checked_mul(per_chunk)
+                .ok_or(ChunkError::Budget)?;
+            let halo = if missing == 0 {
+                0
+            } else {
+                self.grid.halo_bytes() as u64
+            };
+            let staged_peak = (missing as u64)
+                .checked_mul(per_chunk)
+                .and_then(|bytes| bytes.checked_add(self.resident_bytes()))
+                .and_then(|bytes| bytes.checked_add(halo))
+                .ok_or(ChunkError::Budget)?;
+            if resident > limits.max_resident_bytes || staged_peak > limits.max_staged_peak_bytes {
+                return Err(ChunkError::Budget);
+            }
+        }
         let mut fresh = Vec::new();
         for cz in min.z..=max.z {
             for cx in min.x..=max.x {
@@ -321,8 +392,6 @@ impl TerrainChunks {
                 }
             }
         }
-        let wanted =
-            |c: &ChunkCoord| (min.x..=max.x).contains(&c.x) && (min.z..=max.z).contains(&c.z);
         let stale: Vec<_> = self
             .resident
             .keys()
