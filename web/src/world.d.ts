@@ -15,7 +15,9 @@ export type WorldDocument = {
     bodies?: ({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
       collisionGroups?: CollisionGroups} & (
-        {sensor?: never} | {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>}
+        {sensor?: never; transit?: never} |
+        {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |
+        {sensor: true; mode: 'fixed'; shape: {kind:'sphere';radius:number}; transit:'kinematic-sphere'}
       ))[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: WorldJoint[];
@@ -106,8 +108,8 @@ export type PointSpringSpec = {
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
-/** An authored body crossed the sampled overlap boundary after this receipt's tick. */
-export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'};
+/** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
+export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; sensorEvents?: SensorEvent[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{

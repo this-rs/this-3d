@@ -44,10 +44,12 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     validateCollisionGroups(b.collisionGroups);
+    if(b.transit!==undefined&&(b.transit!=='kinematic-sphere'||b.sensor!==true||b.shape?.kind!=='sphere'))
+      throw new TypeError('Sensor transit requires transit:kinematic-sphere on a spherical sensor');
     if(b.sensor!==undefined){
       if(b.sensor!==true||b.mode!=='fixed'||b.shape?.kind==='compound')
         throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
@@ -117,6 +119,19 @@ function pathPosition(keys,tick){
   while(hi-lo>1){const m=(lo+hi)>>1;if(keys[m].tick>tick)hi=m;else lo=m;}
   const a=keys[lo],b=keys[hi],t=(tick-a.tick)/(b.tick-a.tick);
   return a.position.map((v,i)=>v+(b.position[i]-v)*t);
+}
+
+// Two spheres overlap iff their centre separation is less than their summed radii.
+// Only a strict interior minimum between strictly exterior endpoints is transit.
+function sphereTransit(start,end,center,radius){
+  const [x,y,z]=start.map((v,i)=>v-center[i]), [a,b,c]=end.map((v,i)=>v-center[i]);
+  const r2=radius*radius;
+  if(x*x+y*y+z*z<=r2||a*a+b*b+c*c<=r2)return false;
+  const dx=a-x,dy=b-y,dz=c-z, d2=dx*dx+dy*dy+dz*dz;
+  if(d2===0)return false;
+  const fraction=-(x*dx+y*dy+z*dz)/d2;
+  if(fraction<=0||fraction>=1)return false;
+  return (x+dx*fraction)**2+(y+dy*fraction)**2+(z+dz*fraction)**2<r2;
 }
 
 // Headless authority: Three.js, DOM, LLM and memory are not dependencies.
@@ -194,10 +209,22 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         return (m&otherF)!==0&&(otherM&f)!==0;
       }).map(body=>({sensor,body}));
     });
+    const movingPaths=new Set(paths.map(p=>p.id));
+    const transitPairs=new Map(), transitBodies=new Set();
+    pairs.forEach(({sensor,body},index)=>{
+      const zone=authoredBodies.get(sensor), target=authoredBodies.get(body);
+      const zoneBody=world.props.get(sensor)?.body;
+      if(!zoneBody||zone.transit!=='kinematic-sphere'||!movingPaths.has(body)||target.shape.kind!=='sphere')return;
+      transitPairs.set(index,{
+        center:xyz(zoneBody.translation()),
+        radius:Math.fround(zone.shape.radius)+Math.fround(target.shape.radius),
+      });
+      transitBodies.add(body);
+    });
     function overlaps({sensor,body}){
       const target=world.props.get(body)?.body;
-      if(!target)return false;
-      const zone=world.props.get(sensor).body.collider(0);
+      const zone=world.props.get(sensor)?.body.collider(0);
+      if(!target||!zone)return false;
       for(let i=0;i<target.numColliders();i++){
         const part=target.collider(i);
         if(zone.intersectsShape(solids.get(body)[i]??part.shape,part.translation(),part.rotation()))return true;
@@ -437,6 +464,11 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         wrenches.push({body,atTick,force:force?.map(x=>x||0)??zero(),torque:torque?.map(x=>x||0)??zero()});
       }
       wrenches.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
+      const transitStarts=transitBodies.size?new Map():undefined;
+      if(transitStarts)for(const id of transitBodies){
+        const body=getBody(id);
+        if(body)transitStarts.set(id,xyz(body.translation()));
+      }
       for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));
       const planned=ordered.map(id=>{
         const actor=byActor.get(id), command=input.get(id);
@@ -484,6 +516,12 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         for(let i=0;i<pairs.length;i++){
           const inside=overlaps(pairs[i]);
           if(inside!==active[i])sensorEvents.push({...pairs[i],kind:inside?'enter':'exit'});
+          else if(!inside&&transitPairs.has(i)&&world.props.has(pairs[i].sensor)){
+            const {body}=pairs[i], spec=transitPairs.get(i);
+            const start=transitStarts.get(body), finish=getBody(body);
+            if(start&&finish&&sphereTransit(start,xyz(finish.translation()),spec.center,spec.radius))
+              sensorEvents.push({...pairs[i],kind:'transit'});
+          }
           active[i]=inside;
         }
         if(sensorEvents.length)receipt.sensorEvents=sensorEvents;

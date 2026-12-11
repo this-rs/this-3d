@@ -6,13 +6,15 @@ import {createShallowWater1D} from '@this-rs/3d/shallow-water';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
 const scene: SceneV2 = {version: '2', nodes: [
+  {id: 'probe', position: [-1,2,.74], primitive: {kind: 'sphere', radius: .25}},
   {id: 'zone', position: [0,2,0], primitive: {kind: 'sphere', radius: .5}},
   {id: 'ball', position: [0,2,0], primitive: {kind: 'sphere', radius: .25}},
 ]};
 const document: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
-  {id: 'zone', mode: 'fixed', sensor: true, shape: {kind: 'sphere', radius: .5}},
+  {id: 'zone', mode: 'fixed', sensor: true, transit: 'kinematic-sphere', shape: {kind: 'sphere', radius: .5}},
+  {id: 'probe', mode: 'kinematic', collisionGroups: [2,1], shape: {kind: 'sphere', radius: .25}},
   {id: 'ball', mode: 'dynamic', density: 600, collisionGroups: [0x8000, 0xffff], shape: {kind: 'sphere', radius: .25}},
-]}};
+], paths: [{id: 'probe', keys: [{tick: 0, position: [-1,2,.74]}, {tick: 1, position: [1,2,.74]}]}]}};
 assert.equal(validateSceneV2(scene).version, '2');
 
 // A broken (or replaced with any) declaration must not accept an empty wrench.
@@ -30,6 +32,11 @@ if (false) {
     {id: 'zone', mode: 'dynamic', sensor: true, shape: {kind: 'sphere', radius: .5}},
   ]}};
   void dynamicSensor;
+  const boxTransit: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
+    // @ts-expect-error Transit requires a spherical sensor.
+    {id: 'zone', mode: 'fixed', sensor: true, transit: 'kinematic-sphere', shape: {kind: 'box', halfExtents:[.5,.5,.5]}},
+  ]}};
+  void boxTransit;
 }
 
 const world = await createWorld(document);
@@ -45,6 +52,7 @@ try {
   assert.deepEqual(receipt.wrenches?.[0]?.force, force.force);
   const entry: SensorEvent | undefined=receipt.sensorEvents?.[0];
   assert.deepEqual(entry,{sensor:'zone',body:'ball',kind:'enter'});
+  assert.deepEqual(receipt.sensorEvents?.[1],{sensor:'zone',body:'probe',kind:'transit'});
   for (let i=1; i<12; i++) world.step();
   const finished = world.pose('ball');
   assert.ok(finished && finished.position[1] < started.position[1]-.1);

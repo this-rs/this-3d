@@ -1,5 +1,5 @@
 import test from 'node:test';
-import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
+import {deepEqual,equal,ok,rejects,throws as assertThrows} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 
 function fixture(){
@@ -134,4 +134,86 @@ test('samples only committed occupancy, not a sensor crossed between ticks',asyn
     ok(world.pose('trigger-ball').position[0]>.49);
     deepEqual(replay.step(),first);
   }finally{replay?.dispose();world.dispose();}
+});
+
+function transitFixture(){
+  const nodes=[{id:'zone',position:[0,2,0],primitive:{kind:'sphere',radius:.25}}];
+  const bodies=[{id:'zone',mode:'fixed',sensor:true,transit:'kinematic-sphere',
+    shape:{kind:'sphere',radius:.25},collisionGroups:[1,2]}];
+  const paths=[];
+  for(const [id,z,mask] of [['hit',.49,2],['miss',.51,2],['tangent',.5,2],['filtered',0,4],['end-inside',.1,2]]){
+    const from=[-1,2,z],to=[id==='end-inside'?0:1,2,z];
+    nodes.push({id,position:from,primitive:{kind:'sphere',radius:.25}});
+    bodies.push({id,mode:'kinematic',shape:{kind:'sphere',radius:.25},collisionGroups:[mask,1]});
+    paths.push({id,keys:[{tick:0,position:from},{tick:2,position:from},{tick:3,position:to}]});
+  }
+  return {format:'this.world/1',scene:{version:'2',nodes},simulation:{gravity:[0,0,0],bodies,paths}};
+}
+
+test('opt-in transit detects the analytic interior crossing, not near miss/tangency, and replays',async()=>{
+  // At both endpoints separation is >=1 m. Closest separation occurs halfway at z=.49/.5/.51 m:
+  // strictly inside / exactly tangent / strictly outside the sum of radii .5 m.
+  const doc=transitFixture(), original=await createWorld(doc), baselineDoc=structuredClone(doc);
+  delete baselineDoc.simulation.bodies[0].transit;
+  const baseline=await createWorld(baselineDoc);
+  let replay;
+  try{
+    await rejects(createWorld(doc,{snapshot:baseline.checkpoint()}),/does not match/);
+    for(let i=0;i<2;i++)deepEqual(original.step(),baseline.step());
+    // Rejected step does not consume an event or change the prior position.
+    const checkpoint=original.checkpoint();
+    assertThrows(()=>original.step([],{wrenches:[{body:'hit',atTick:2,force:[1,0,0]}]}),/wrench/);
+    deepEqual(original.checkpoint(),checkpoint);
+    replay=await createWorld(doc,{snapshot:checkpoint});
+    const receipt=original.step();
+    deepEqual(receipt.sensorEvents,[
+      {sensor:'zone',body:'end-inside',kind:'enter'},
+      {sensor:'zone',body:'hit',kind:'transit'},
+    ]);
+    deepEqual(replay.step(),receipt);
+    deepEqual(baseline.step().sensorEvents,[{sensor:'zone',body:'end-inside',kind:'enter'}]);
+    for(const n of doc.scene.nodes)deepEqual(original.pose(n.id),baseline.pose(n.id));
+    equal(original.pose('hit').position[0],1);
+    equal(original.step().sensorEvents,undefined); // stopped on the far side.
+    equal(original.journal().flatMap(r=>r.sensorEvents??[]).filter(e=>e.kind==='transit').length,1);
+  }finally{original.dispose();baseline.dispose();replay?.dispose();}
+});
+
+test('unsupported transit options are rejected and fast dynamic spheres stay sampled',async()=>{
+  for(const change of [
+    b=>{b.transit=true;}, b=>{b.shape={kind:'box',halfExtents:[.2,.2,.2]};}, b=>{delete b.sensor;},
+  ]){
+    const doc=transitFixture();change(doc.simulation.bodies[0]);
+    await rejects(createWorld(doc),/Sensor transit requires/);
+  }
+  const doc=transitFixture();
+  const target=doc.simulation.bodies.find(b=>b.id==='hit');
+  target.mode='dynamic';target.velocity=[100,0,0];
+  doc.simulation.paths=doc.simulation.paths.filter(p=>p.id!=='hit');
+  doc.scene.nodes.find(n=>n.id==='hit').position=[-.7,2,.49];
+  const world=await createWorld(doc);
+  try{
+    equal(world.step().sensorEvents,undefined);
+    ok(world.pose('hit').position[0]>.9);
+  }finally{world.dispose();}
+});
+
+test('a sensor removed at commit does not report a transit or break the next restore',async()=>{
+  const doc=transitFixture();
+  doc.scene.nodes=doc.scene.nodes.slice(0,2);
+  doc.scene.nodes[0].position=[0,-5,0];
+  doc.scene.nodes[1].position=[-1,-3.9,0];
+  doc.simulation.bodies=doc.simulation.bodies.slice(0,2);
+  doc.simulation.bodies[0].shape.radius=1.1;
+  doc.simulation.paths=[{id:'hit',keys:[{tick:0,position:[-1,-3.9,0]},{tick:1,position:[1,-3.9,0]}]}];
+  const world=await createWorld(doc);
+  let replay;
+  try{
+    const first=world.step();
+    equal(first.sensorEvents,undefined);
+    equal(first.despawned[0].id,'zone');
+    equal(first.despawned[0].reason,'below-world');
+    replay=await createWorld(doc,{snapshot:world.checkpoint()});
+    deepEqual(replay.step(),world.step());
+  }finally{world.dispose();replay?.dispose();}
 });
