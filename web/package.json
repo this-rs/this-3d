@@ -68,6 +68,10 @@
     "./prescribed-fluid": {
       "types": "./src/prescribed-fluid.d.ts",
       "import": "./src/prescribed-fluid.js"
+    },
+    "./shallow-water": {
+      "types": "./src/shallow-water.d.ts",
+      "import": "./src/shallow-water.js"
     }
   },
   "engines": {

@@ -90,6 +90,10 @@
     "./prescribed-fluid": {
       "types": "./web/src/prescribed-fluid.d.ts",
       "import": "./web/src/prescribed-fluid.js"
+    },
+    "./shallow-water": {
+      "types": "./web/src/shallow-water.d.ts",
+      "import": "./web/src/shallow-water.js"
     }
   }
 }
