@@ -7,6 +7,7 @@ const FORMAT='this-3d.spatial-water-exchange/2';
 const BODY='body';
 const MAX_SPEED=100;
 const MAX_TICK=1_000_000;
+const MIN_WET_DEPTH=1e-6; // Same threshold as shallow-water impulse admission.
 const bounded=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 function requireValue(condition,field){
   if(!condition)throw new TypeError('Invalid spatial water exchange '+field);
@@ -22,19 +23,23 @@ function inputCells(values,count,field){
   return copy;
 }
 
-// A host-commanded, signed impulse between an isolated World cube and
-// the water cell beneath its centre. No immersion or hydrodynamic force law.
+// A signed impulse between an isolated World cube and the water cell under
+// its centre, prescribed by the host or computed by local linear drag.
 export async function createSpatialWaterExchange1D(options){
-  const {cellWidth,density,bodyMass,initialBodyVelocity=0,depth,discharge,snapshot}=options??{};
+  const {cellWidth,density,bodyMass,initialBodyVelocity=0,depth,discharge,dragCoefficient,snapshot}=options??{};
   requireValue(bounded(cellWidth,.001,4),'cellWidth');
   requireValue(bounded(density,1,25_000),'density');
   requireValue(bounded(bodyMass,.01,25_000),'bodyMass');
   requireValue(bounded(initialBodyVelocity,-MAX_SPEED,MAX_SPEED),'initialBodyVelocity');
+  const automatic=dragCoefficient!==undefined;
+  if(automatic)requireValue(bounded(dragCoefficient,0,1000),'dragCoefficient');
   const n=depth?.length;
   requireValue(Number.isInteger(n)&&n>=3&&n<=256,'cell count');
   const h0=inputCells(depth,n,'depth');
   const q0=discharge===undefined?new Float64Array(n):inputCells(discharge,n,'discharge');
-  const config=JSON.stringify([cellWidth,density,bodyMass,initialBodyVelocity,[...h0],[...q0]]);
+  const configuration=[cellWidth,density,bodyMass,initialBodyVelocity,[...h0],[...q0]];
+  if(automatic)configuration.push({dragCoefficient});
+  const config=JSON.stringify(configuration);
   if(snapshot!==undefined){
     requireValue(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
     assertWorldCheckpointProducer(snapshot.world);
@@ -92,20 +97,32 @@ export async function createSpatialWaterExchange1D(options){
     requireValue(!busy,'awaiting prior step');
     requireValue(!cleanupFailed,'previous World cleanup failed');
     requireValue(atTick===world.tick&&atTick<MAX_TICK,'tick (stale or invalid)');
-    const hasInput=requestedImpulse!==undefined, waterImpulse=hasInput?requestedImpulse:0;
-    requireValue(bounded(waterImpulse,-10_000,10_000),'impulse bounds');
+    const explicit=requestedImpulse!==undefined;
+    requireValue(!automatic||!explicit,'host impulse in automatic drag mode');
     busy=true;
     let stagedWorld;
     try{
-      const body=readBody(world),bodyImpulse=waterImpulse===0?0:-waterImpulse;
+      const body=readBody(world), cell=bodyCell(body.centerOfMass[0]);
+      const {depth,discharge}=water.state();
+      let waterImpulse=explicit?requestedImpulse:0;
+      if(automatic&&dragCoefficient>0&&depth[cell]>=MIN_WET_DEPTH){
+        const h=depth[cell], u=body.linearVelocity[0];
+        const cellMass=density*cellWidth*h; // one metre span
+        const inverseMass=1/body.mass+1/cellMass;
+        // Exact relaxation over the source split with both masses frozen.
+        // Flux transport follows only after this local exchange is staged.
+        const fraction=-Math.expm1(-dragCoefficient*inverseMass*MOTION_STEP);
+        const relative=(h*u-discharge[cell])/h;
+        waterImpulse=relative*fraction/inverseMass;
+      }
+      requireValue(bounded(waterImpulse,-10_000,10_000),'impulse bounds');
+      const bodyImpulse=waterImpulse===0?0:-waterImpulse;
       const predictedVelocity=body.linearVelocity[0]+bodyImpulse/body.mass;
       requireValue(bounded(predictedVelocity,-MAX_SPEED,MAX_SPEED),'predicted body speed');
-      const cell=bodyCell(body.centerOfMass[0]);
-      const {depth,discharge}=water.state();
       const stagedWater=makeWater(depth,discharge);
       // The shallow-water PDE is autonomous; its private per-step clock starts at
       // zero. The public owning clock is the monotonically increasing World tick.
-      stagedWater.advance(MOTION_STEP,!hasInput?undefined:{
+      stagedWater.advance(MOTION_STEP,!explicit&&bodyImpulse===0?undefined:{
         atTime:0,density,impulses:[{cell,impulse:waterImpulse}],
       });
 
