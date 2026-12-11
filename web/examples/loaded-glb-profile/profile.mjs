@@ -1,9 +1,11 @@
 import {AmbientLight,Color,DirectionalLight,OrthographicCamera,Scene,WebGLRenderer} from 'three';
 import {createAssetCatalog} from '../../src/asset-catalog.js';
+import {createAssetAnimator} from '../../src/asset-animation.js';
 import {createAssetLod} from '../../src/asset-lod.js';
 import {buildSceneV2WithAssets} from '../../src/scene-v2.js';
 import {families,marker} from './models.mjs';
 import {collectGpuPass,elapsedTimer} from './gpu-timer.mjs';
+import {makeProfileRig,rigProfile} from './rig.mjs';
 
 const digests={
   'capsule-detail':'7388279e27ce4c607628de9c37db500e2fef9835ca8efad78303315ed91d0231',
@@ -15,6 +17,7 @@ const digests={
   'stone-detail':'f5aff9e4de1ec9cc19be72ef24f5f59dfddb6eda3c5d5a9d9e60d2b43b23b6a7',
   'stone-lite':'fb32e7e12f6004dda12417d21e9910fbb3d0b97474094f73541b90b53f0a2a3d',
 };
+const rigDigest='0a53c33a03b845f325b05e84e63ac31bc858d47001d3bed793820f2c842a74ea';
 const width=960,height=640,spacing=2.8,threshold=27,hysteresis=.5;
 const canvas=document.querySelector('canvas'),status=document.querySelector('[role=status]');
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
@@ -42,10 +45,33 @@ function int(value,low,high){
   return value;
 }
 
-async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
+// Capture an untimed visual receipt: compare the red/amber texture mask
+// with all static content fixed and only the rig joints changing.
+function verifyRigPixels(gl,prepare,draw){
+  function capture(tick){
+    prepare(tick);draw();
+    const pixels=new Uint8Array(width*height*4),kinds=new Uint8Array(width*height);
+    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    let red=0,amber=0;
+    for(let i=0;i<kinds.length;i++){
+      const r=pixels[i*4],g=pixels[i*4+1],b=pixels[i*4+2];
+      if(r<=160||b>=125||r<=g+15)continue;
+      if(g<110){kinds[i]=1;red++;}
+      else{kinds[i]=2;amber++;}
+    }
+    return {kinds,red,amber};
+  }
+  const {kinds:rest,...restPixels}=capture(0),{kinds:wave,...wavePixels}=capture(30);
+  let changed=0;
+  for(let i=0;i<rest.length;i++)changed+=Number(rest[i]!==wave[i]);
+  return {rest:restPixels,wave:wavePixels,changed};
+}
+
+async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}={}){
   int(instances,32,192);int(warmFrames,2,24);int(frames,4,96);
+  if(rigs!==0)int(rigs,4,24);
   if(instances%4)throw new TypeError('Use a multiple of four instances for equal representation');
-  const originals=[],models=new Map(),assets=[],entries=[];
+  const originals=[],models=new Map(),assets=[],entries=[],rigEntries=[];
   const startingHeap=heap(),loadingStarted=performance.now();
   let renderer;
   try{
@@ -55,9 +81,13 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
       originals.push({id,bytes,sha256:digests[id],license:'CC0-1.0',provenance:'Original synthetic profile asset'});
       models.set(id,{draws,triangles});
     }
+    if(rigs)originals.push({id:rigProfile.id,bytes:makeProfileRig(),sha256:rigDigest,license:'CC0-1.0',
+      provenance:'Original synthetic weighted cloth and checker image'});
     const assetCatalog=await createAssetCatalog(originals);
     const columns=Math.ceil(Math.sqrt(instances*1.5)),rows=Math.ceil(instances/columns);
-    const halfHeight=Math.max(columns*spacing/(width/height),rows*spacing)/2+2;
+    const rigColumns=Math.min(12,rigs),rigRows=rigs?Math.ceil(rigs/rigColumns):0;
+    const halfHeight=Math.max(columns*spacing/(width/height),(rows+rigRows)*spacing,
+      rigColumns*2/(width/height))/2+2;
     const camera=new OrthographicCamera(-halfHeight*width/height,halfHeight*width/height,halfHeight,-halfHeight,.1,120);
     camera.position.set(0,20,20);camera.lookAt(0,0,0);
     const scene=new Scene();scene.background=new Color('#17202c');
@@ -83,19 +113,43 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
         entries.push({lod,node,roots:{[family+'-detail']:detail,[family+'-lite']:lite}});
       }
     }
+    const staticShards=assets.length;
+    if(rigs){
+      const built=await buildSceneV2WithAssets({version:'2',nodes:Array.from({length:rigs},(_,i)=>({
+        id:'rig-'+i,asset:rigProfile.id,
+        position:[(i%rigColumns-(rigColumns-1)/2)*2,0,(rows+1)*spacing/2+Math.floor(i/rigColumns)*2],
+      }))},{assetCatalog});
+      assets.push(built);
+      for(const [id,{root,clips}] of built.assets){
+        const mesh=root.getObjectByName('Cloth');
+        if(!mesh?.isSkinnedMesh||mesh.skeleton.bones.length!==rigProfile.joints||
+           mesh.geometry.attributes.position.count!==rigProfile.vertices||
+           mesh.geometry.index?.count!==rigProfile.triangles*3||
+           mesh.material.map?.image?.width!==rigProfile.textureSide||
+           mesh.material.map.image.height!==rigProfile.textureSide)
+          throw new Error('Decoded textured rig profile differs from approved shape');
+        // Animated cloth can leave its bind-position bounds during a wave.
+        mesh.frustumCulled=false;
+        const animator=createAssetAnimator(root,clips,{approvedNames:[rigProfile.clip]});
+        animator.play(rigProfile.clip,{atTick:0,loop:true,speed:1+Number(id.slice(4))/rigs*.3});
+        scene.add(built.objects.get(id));
+        rigEntries.push({root,animator});
+      }
+    }
     const loadMs=Number((performance.now()-loadingStarted).toFixed(3));
     renderer=new WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance'});
     renderer.setPixelRatio(1);renderer.setSize(width,height,false);
     const gl=renderer.getContext(),debug=gl.getExtension('WEBGL_debug_renderer_info');
     const rendererName=debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):null;
-    const residentGeometry=countGeometryBuffers(entries.flatMap(e=>Object.values(e.roots)));
+    const rigRoots=rigEntries.map(r=>r.root);
+    const residentGeometry=countGeometryBuffers([...entries.flatMap(e=>Object.values(e.roots)),...rigRoots]);
     // Keep the all-detail and mixed views resident for both passes. Only
     // visibility changes, so no claimed memory savings from hiding a model.
     const profiles={};
     const order=['all-detail','mixed','mixed','all-detail'];
     function select(mode){
-      const mixed=mode==='mixed',visible=[];
-      let expectedCalls=0,expectedTriangles=0,liteInstances=0;
+      const mixed=mode==='mixed',visible=[...rigRoots];
+      let expectedCalls=rigs,expectedTriangles=rigs*rigProfile.triangles,liteInstances=0;
       for(const {lod,node,roots} of entries){
         const id=lod.sample(mixed?camera.position.distanceTo(node.position):0).id;
         const {draws,triangles}=models.get(id);
@@ -105,13 +159,16 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
       return {visible,expected:{calls:expectedCalls,triangles:expectedTriangles},liteInstances};
     }
     const draw=()=>renderer.render(scene,camera);
+    const prepare=tick=>{for(const {animator} of rigEntries)animator.sample(tick);};
+    select('all-detail');
+    const rigPixels=rigs?verifyRigPixels(gl,prepare,draw):null;
     async function warm(){
-      for(let i=0;i<warmFrames;i++){await nextFrame();draw();}
+      for(let i=0;i<warmFrames;i++){await nextFrame();prepare(i*4);draw();}
     }
     for(const mode of order){
       const {expected,liteInstances,visible}=select(mode);
       const current=profiles[mode]??={expected,liteInstances,
-        activeGeometry:countGeometryBuffers(visible),renderCounts:[],cpu:[],raf:[],gpu:[],
+        activeGeometry:countGeometryBuffers(visible),renderCounts:[],cpu:[],rigCpu:[],raf:[],gpu:[],
       };
       status.textContent=`Profiling ${mode} (${instances} models)…`;
       await warm();
@@ -120,8 +177,13 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
         const frameTime=await nextFrame();
         if(previous!==undefined)current.raf.push(frameTime-previous);
         previous=frameTime;
+        if(rigs){
+          const poseStart=performance.now();
+          prepare((warmFrames+i)*4);
+          current.rigCpu.push(performance.now()-poseStart);
+        }
         const start=performance.now();
-        renderer.render(scene,camera);
+        draw();
         current.cpu.push(performance.now()-start);
         const {calls,triangles}=renderer.info.render;
         current.renderCounts.push({calls,triangles});
@@ -137,7 +199,7 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
         select(mode);
         status.textContent=`Reading WebGL timer: ${mode} (${instances} models)…`;
         await warm();
-        const {nanoseconds,...report}=await collectGpuPass(gl,timer.ext,draw,nextFrame,{frames});
+        const {nanoseconds,...report}=await collectGpuPass(gl,timer.ext,draw,nextFrame,{frames,prepare:i=>prepare((warmFrames+i)*4)});
         profiles[mode].gpu.push(...nanoseconds.map(ns=>ns/1e6));
         gpuReport.passes.push({mode,...report,samples:nanoseconds.length});
       }
@@ -145,20 +207,23 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
         gpuReport.passes.some(p=>p.samples>0)?'partial':'unavailable';
     }
     const result={
-      workload:{instances,variants:models.size,families:families.map(f=>f.id),decodedInstances:2*instances,
-        shards:assets.length,width,height,pixelRatio:1,antialias:false,shadows:false,textures:false,skinning:false,
+      workload:{instances,rigs,variants:models.size+Number(rigs>0),families:families.map(f=>f.id),decodedInstances:2*instances+rigs,
+        staticShards,rigShards:Number(rigs>0),shards:assets.length,width,height,pixelRatio:1,antialias:false,
+        shadows:false,textures:rigs>0,skinning:rigs>0,rigProfile:rigs?rigProfile:null,
         warmFrames,framesPerPass:frames,order,threshold,hysteresis},
       memory:{catalogGlbBytes:originals.reduce((n,r)=>n+r.bytes.byteLength,0),residentGeometry,
+        rigGeometry:countGeometryBuffers(rigRoots),decodedRigTexturePixels:rigs*rigProfile.textureSide**2,
         jsHeapBefore:startingHeap,jsHeapAfter:heap(),gpuBytes:null},
-      loadMs,renderer:rendererName,gpuTiming:gpuReport,
-      profiles:Object.fromEntries(Object.entries(profiles).map(([name,{cpu,raf,gpu,...data}])=>[name,
+      loadMs,renderer:rendererName,gpuTiming:gpuReport,rigPixels,
+      profiles:Object.fromEntries(Object.entries(profiles).map(([name,{cpu,rigCpu,raf,gpu,...data}])=>[name,
         {...data,observed:data.renderCounts[0],cpuSubmissionMs:summarize(cpu),rafIntervalMs:summarize(raf),
-          gpuElapsedMs:gpu.length?summarize(gpu):null}])),
+          rigSamplingMs:rigCpu.length?summarize(rigCpu):null,gpuElapsedMs:gpu.length?summarize(gpu):null}])),
     };
     status.textContent=JSON.stringify(result,(name,value)=>name==='renderCounts'?undefined:value,2);
     return result;
   }finally{
     for(const entry of entries)entry.lod.dispose();
+    for(const {animator} of rigEntries)animator.stop();
     for(const built of assets)built.dispose();
     renderer?.dispose();
   }
@@ -166,4 +231,4 @@ async function run({instances=96,warmFrames=8,frames=24,gpuTiming=false}={}){
 
 window.loadedGlbProfile={prepareModules:()=>import('../../src/asset-three.js'),run};
 const pageOptions=new URLSearchParams(location.search);
-if(!pageOptions.has('manual'))run({gpuTiming:pageOptions.get('gpu')==='1'}).catch(error=>{status.textContent=String(error);});
+if(!pageOptions.has('manual'))run({gpuTiming:pageOptions.get('gpu')==='1',rigs:Number(pageOptions.get('rigs')??0)}).catch(error=>{status.textContent=String(error);});

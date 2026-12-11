@@ -52,3 +52,36 @@ profile. Its separate browser frame-interval median was 16.7 ms in both
 profiles: a shorter measured render does not imply a higher frame rate.
 SwiftShader numbers describe the software graphics backend, not a physical
 GPU. No GPU memory measurement was made.
+
+## Mixed static and skinned runs
+
+Chrome 158 and Three 0.187.0, ANGLE Metal on M4 Max. Both static LOD modes
+included the same animated rig load. The warmed WebGL query returned 48/48
+valid samples per mode. GPU times are elapsed scene render work, not
+browser frame intervals.
+
+| Static placements + rigs | Mode | Draw calls | Submitted triangles | Elapsed WebGL timer p50 / p95 | Browser interval p50 / p95 |
+|---|---|---:|---:|---:|---:|
+| 96 + 12 | All detail | 204 | 393,216 | 0.533 / 0.572 ms | 16.7 / 16.7 ms |
+| 96 + 12 | Mixed static LOD | 140 | 191,300 | 0.392 / 0.416 ms | 16.7 / 16.7 ms |
+| 192 + 24 | All detail | 408 | 786,432 | 0.740 / 0.762 ms | 16.7 / 16.8 ms |
+| 192 + 24 | Mixed static LOD | 262 | 326,664 | 0.429 / 0.472 ms | 16.7 / 16.8 ms |
+
+In these runs, reducing static detail lowered the median render query by
+about 26% and 42%, respectively. Neither run showed a lower browser frame
+interval. At 192 + 24, CPU submit medians were 2.5/2.7 ms in all-detail/mixed;
+separate CPU rig sampling p95 was 0.1/0.2 ms. Treat these small CPU samples
+in light of the browser clock granularity; a rounded zero is not zero cost.
+
+The untimed pose check changed 5,701 textured-mask pixels at 96 + 12 and
+5,072 at 192 + 24. Both runs drew both checker colors. Retained CPU
+geometry buffers were 8,806,704 and 17,613,408 bytes, including 2,429,808
+and 4,859,616 bytes for the rigs respectively. The 12/24 decodes were
+page-local blobs, with zero external requests. No GPU bytes were measured.
+These results compare the same mixed scene within each row pair, not
+absolute costs of adding rigs to the older static-only scene, which uses
+different framing.
+
+An independent 96 + 12 SwiftShader run gave the same draw and triangle
+counts, with software-backend elapsed-query medians of 28.055 → 13.966 ms
+(48/48 samples per mode). These are not physical GPU times.

@@ -72,3 +72,13 @@ test('a render failure still ends and deletes its active query',async()=>{
   await rejects(collectGpuPass(gl,ext,()=>{throw new Error('test render failure');},nextFrame,{frames:2}),/test render failure/);
   deepEqual(deleted,queries);equal(queries.length,1);
 });
+
+test('prepare samples the pose before opening each WebGL elapsed query',async()=>{
+  const {gl,nextFrame}=fixture();
+  const events=[],begin=gl.beginQuery;
+  gl.beginQuery=(target,query)=>{events.push('begin');begin(target,query);};
+  await collectGpuPass(gl,ext,()=>events.push('render'),nextFrame,{
+    frames:2,prepare:i=>events.push('sample-'+i),
+  });
+  deepEqual(events,['sample-0','begin','render','sample-1','begin','render']);
+});

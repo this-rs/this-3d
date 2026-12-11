@@ -8,7 +8,7 @@ export function elapsedTimer(gl){
   return bits>0?{ext,counterBits:bits}:{ext:null,counterBits:bits??null};
 }
 
-export async function collectGpuPass(gl,ext,draw,nextFrame,{frames,maxWaitFrames=24}){
+export async function collectGpuPass(gl,ext,draw,nextFrame,{frames,maxWaitFrames=24,prepare}){
   const queries=new Set(),nanoseconds=[];
   if(!ext)return {status:'unsupported',attempted:0,nanoseconds};
   let attempted=0,invalid=0,unallocated=0,unready=0,interrupted;
@@ -34,6 +34,7 @@ export async function collectGpuPass(gl,ext,draw,nextFrame,{frames,maxWaitFrames
     for(let i=0;i<frames;i++){
       await nextFrame();
       if(!poll())break;
+      prepare?.(i);  // CPU pose sampling stays outside the elapsed query.
       attempted++;
       const query=gl.createQuery();
       if(!query){unallocated++;draw();continue;}
