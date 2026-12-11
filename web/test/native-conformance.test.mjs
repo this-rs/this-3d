@@ -202,3 +202,51 @@ test('web checkpoint resumes the moving push and the later release without new i
     }finally{resumed.dispose();}
   }finally{world.dispose();}
 });
+
+const rotatedInput=readFileSync(new URL('../examples/native-conformance/rotated-box.json',import.meta.url));
+const rotatedFixture=JSON.parse(rotatedInput);
+const rotatedIds=rotatedFixture.world.scene.nodes.map(n=>n.id);
+
+function rotatedVector([x,y,z,w],v){
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const q=[x,y,z], twice=cross(q,v).map(c=>2*c);
+  const c=cross(q,twice);
+  return v.map((value,i)=>value+w*twice[i]+c[i]);
+}
+function assertAuthoredRotation(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,40);
+  // Independent rotation matrix applied to local +X: Rz(60) first, then Ry(45), then Rx(30).
+  const a=Math.PI/6,b=Math.PI/4,c=Math.PI/3;
+  const eulerExpected=[Math.cos(b)*Math.cos(c),
+    Math.cos(a)*Math.sin(c)+Math.sin(a)*Math.sin(b)*Math.cos(c),
+    Math.sin(a)*Math.sin(c)-Math.cos(a)*Math.sin(b)*Math.cos(c)];
+  for(const [index,{tick,poses:[wall,control,stopped,clear,lift],despawned}] of trace.frames.entries()){
+    equal(tick,index+1);
+    deepEqual(despawned,[]);
+    near(rotatedVector(wall.rotation,[1,0,0]),[0,1,0],2e-6,'+90° authored wall');
+    near(rotatedVector(control.rotation,[1,0,0]),[1,0,0],2e-6,'unrotated physical control');
+    near(rotatedVector(lift.rotation,[1,0,0]),eulerExpected,2e-6,'intrinsic XYZ orientation on path');
+    near(lift.position,[-1+Math.min(tick,20)*.1,4,7],2e-5,'translation preserves the Euler orientation');
+    const ballistic=-1.6+tick*.1;
+    near(clear.position,[ballistic,4.52,3],2e-5,'control passes above the unrotated box');
+    near(rotatedVector(clear.rotation,[1,0,0]),[0,0,-1],2e-6,'+90° authored dynamic spin pose without torque');
+    if(tick<=13)near(stopped.position,[ballistic,4.52,0],2e-5,'unobstructed before the rotated face');
+    else{
+      // Rotation swaps the extents. At this height the sphere hits the
+      // now-vertical face at nominal centre x = -.12 - .1 = -.22 m.
+      near(stopped.position,[-.22,4.52,0],.01,'rotated box blocks at its actual face');
+    }
+  }
+}
+
+test('rotated authored box obstructs above the open control and the kinematic path keeps its Euler pose',async()=>{
+  assertAuthoredRotation(await webTrace(rotatedFixture));
+});
+test('native authored rotations and their collider response match public web each tick',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(rotatedInput),web=await webTrace(rotatedFixture);
+    assertAuthoredRotation(native);
+    assertAuthoredRotation(web);
+    compare(native,web,rotatedIds);
+  });

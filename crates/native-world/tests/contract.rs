@@ -155,3 +155,36 @@ fn spherical_joint_limits_are_inclusive() {
     at_limit["world"]["simulation"]["joints"] = json!(vec![joint; 64]);
     run(&serde_json::to_vec(&at_limit).unwrap()).unwrap();
 }
+
+#[test]
+fn explicit_rotation_rejects_dual_fields_bad_values_and_null() {
+    for rotation in [json!([361, 0, 0]), json!([0, -361, 0])] {
+        rejected(
+            |d| d["world"]["scene"]["nodes"][0]["rotation"] = rotation,
+            "Invalid or ambiguous native rotation",
+        );
+    }
+    for quaternion in [
+        json!([0, 0, 0, 0]),
+        json!([0, 1, 0, 0.1]),
+        json!([0, 0, 0, 1.00001]),
+    ] {
+        rejected(
+            |d| d["world"]["scene"]["nodes"][0]["quaternion"] = quaternion,
+            "Invalid or ambiguous native rotation",
+        );
+    }
+    rejected(
+        |d| {
+            d["world"]["scene"]["nodes"][0]["rotation"] = json!([0, 0, 0]);
+            d["world"]["scene"]["nodes"][0]["quaternion"] = json!([0, 0, 0, 1]);
+        },
+        "Invalid or ambiguous native rotation",
+    );
+    for field in ["rotation", "quaternion"] {
+        rejected(
+            |d| d["world"]["scene"]["nodes"][0][field] = json!(null),
+            "Unsupported or invalid native fixture JSON",
+        );
+    }
+}

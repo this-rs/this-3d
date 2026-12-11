@@ -49,6 +49,10 @@ struct Node {
     id: String,
     #[serde(default)]
     position: [f64; 3],
+    #[serde(default, deserialize_with = "present_array")]
+    rotation: Option<[f64; 3]>,
+    #[serde(default, deserialize_with = "present_array")]
+    quaternion: Option<[f64; 4]>,
     primitive: Primitive,
 }
 #[derive(Deserialize)]
@@ -123,6 +127,49 @@ struct Key {
     tick: u32,
     position: [f64; 3],
 }
+// Array fields may be absent, but null is not a rotation in scene-v2.
+fn present_array<'de, D, const N: usize>(de: D) -> Result<Option<[f64; N]>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    [f64; N]: Deserialize<'de>,
+{
+    <[f64; N]>::deserialize(de).map(Some)
+}
+impl Node {
+    fn authored_pose(&self) -> Result<rapier3d::math::Pose, Error> {
+        let q = match (self.rotation, self.quaternion) {
+            (None, None) => Rotation::IDENTITY,
+            (Some(angles), None) if within(angles, -360., 360.) => {
+                // Scene-v2 uses intrinsic XYZ (qX*qY*qZ), with angles in degrees.
+                // Keep the conversion in f64 before the Rapier f32 boundary.
+                let [(s, a), (t, b), (u, c)] =
+                    angles.map(|degrees| (degrees.to_radians() * 0.5).sin_cos());
+                Rotation::from_xyzw(
+                    (s * b * c + a * t * u) as f32,
+                    (a * t * c - s * b * u) as f32,
+                    (a * b * u + s * t * c) as f32,
+                    (a * b * c - s * t * u) as f32,
+                )
+                .normalize()
+            }
+            (None, Some(q))
+                if within(q, -1., 1.)
+                    && (q.iter().map(|value| value * value).sum::<f64>().sqrt() - 1.).abs()
+                        <= 1e-4 =>
+            {
+                let [x, y, z, w] = q.map(|value| value as f32);
+                Rotation::from_xyzw(x, y, z, w).normalize()
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "Invalid or ambiguous native rotation: {}",
+                    self.id
+                )));
+            }
+        };
+        Ok(rapier3d::math::Pose::from_parts(vec3(self.position), q))
+    }
+}
 fn gravity() -> [f64; 3] {
     [0., -9.81, 0.]
 }
@@ -161,8 +208,12 @@ impl Path {
         }))
     }
 }
+struct ValidatedNode<'a> {
+    source: &'a Node,
+    pose: rapier3d::math::Pose,
+}
 impl Document {
-    fn validate(&self) -> Result<BTreeMap<&str, [f64; 3]>, Error> {
+    fn validate(&self) -> Result<BTreeMap<&str, ValidatedNode<'_>>, Error> {
         if self.format != "this.world/1" || self.scene.version != "2" {
             return Err(invalid("Expected this.world/1 and scene version 2"));
         }
@@ -192,7 +243,15 @@ impl Document {
             if !valid_id(&n.id)
                 || !within(n.position, -1000., 1000.)
                 || !primitive_valid
-                || nodes.insert(n.id.as_str(), n.position).is_some()
+                || nodes
+                    .insert(
+                        n.id.as_str(),
+                        ValidatedNode {
+                            source: n,
+                            pose: n.authored_pose()?,
+                        },
+                    )
+                    .is_some()
             {
                 return Err(invalid(format!(
                     "Invalid or duplicate native node: {}",
@@ -228,7 +287,7 @@ impl Document {
                 || !paths.insert(&p.id)
                 || !(1..=256).contains(&p.keys.len())
                 || p.keys[0].tick != 0
-                || p.keys[0].position != nodes[p.id.as_str()]
+                || p.keys[0].position != nodes[p.id.as_str()].source.position
                 || p.keys.windows(2).any(|w| w[0].tick >= w[1].tick)
                 || p.keys
                     .iter()
@@ -333,7 +392,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 .linvel(vec3(b.velocity))
                 .ccd_enabled(true),
         };
-        body = body.translation(vec3(nodes[b.id.as_str()]));
+        body = body.pose(nodes[b.id.as_str()].pose);
         let collider = match b.shape {
             Shape::Sphere { radius } => ColliderBuilder::ball(radius as f32),
             Shape::Box {
