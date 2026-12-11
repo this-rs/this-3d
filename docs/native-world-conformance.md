@@ -77,13 +77,33 @@ physics adapter also normalizes accepted authored local collider rotations;
 compound shapes are still not part of the native adapter.
 This does not qualify complex rotated contacts or any authored rotational path.
 
+A sixth fixture, `web/examples/native-conformance/revolute-joint.json`,
+demonstrates a one-axis hinge, rather than a spherical pin or a free body.
+The fixed pivot uses its local +Y and the dynamic link its local +Z, both
+pointing along world +Z. Gravity on the off-plane assembly produces an
+allowed axial moment and a rejected transverse moment. Tests verify closure
+of both anchors within 0.1 mm, fixed axis within a unit-vector distance of 2×10⁻⁶, and rotation angle within 0.005 rad of an independent, fine-step
+planar rigid-sphere pendulum calculation. An otherwise equivalent spherical
+joint swings out of plane; an unjointed body falls without rotation. Native
+and Web pose traces agree across the 40 ticks with the usual tolerances;
+same-build Web checkpoint continuation is compared exactly.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
-finite box floor, and authored kinematic paths and spherical impulse joints. Joint endpoints must be two
-distinct existing body IDs. Each local-space anchor component is bounded
+finite box floor, authored kinematic paths, and spherical or revolute impulse
+joints. Joint endpoints must be two distinct existing body IDs. Each local-space anchor component is bounded
 to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
-the public web path. An initial orientation accepts either intrinsic XYZ Euler
+the public web path. A joint with omitted kind is spherical. A revolute joint
+uses `{kind:'revolute', a, b, anchorA, anchorB, axisA, axisB}`: distinct live
+authored endpoints with at least one dynamic body, and each local axis finite
+in [-1, 1] with unit norm within 0.0001 (normalized). At assembly the world-space
+anchors must agree within 1 mm and the signed unit directions within 0.0001
+Euclidean distance. Author them exactly aligned rather than on the tolerance
+boundary; f32 and f64 rounding can differ close to those bounds. Opposite
+signed directions, initial misalignment, motors and angle limits are not
+supported. The hinge test is not a qualification of arbitrary off-axis
+dynamics, contact-loaded hinges, or articulated chains. An initial orientation accepts either intrinsic XYZ Euler
 degrees (each in [-360, 360]) or [x,y,z,w] quaternion (components in [-1, 1],
 unit norm within 0.0001, normalized for the backend); both together or null
 are rejected. Path keys still only translate. Static/kinematic box half-extents

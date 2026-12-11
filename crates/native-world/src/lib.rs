@@ -105,15 +105,40 @@ enum Shape {
         radius: f64,
     },
 }
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum JointKind {
+    Spherical,
+    Revolute,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Joint {
     a: String,
     b: String,
+    #[serde(default, deserialize_with = "present_value")]
+    kind: Option<JointKind>,
     #[serde(rename = "anchorA")]
     anchor_a: [f64; 3],
     #[serde(rename = "anchorB")]
     anchor_b: [f64; 3],
+    #[serde(default, rename = "axisA", deserialize_with = "present_array")]
+    axis_a: Option<[f64; 3]>,
+    #[serde(default, rename = "axisB", deserialize_with = "present_array")]
+    axis_b: Option<[f64; 3]>,
+}
+impl Joint {
+    fn is_revolute(&self) -> bool {
+        self.kind == Some(JointKind::Revolute)
+    }
+    fn axes(&self) -> Option<(Vector, Vector)> {
+        fn axis(axis: Option<[f64; 3]>) -> Option<Vector> {
+            let axis = axis?;
+            let norm = axis.iter().map(|value| value * value).sum::<f64>().sqrt();
+            (within(axis, -1., 1.) && (norm - 1.).abs() <= 1e-4).then(|| vec3(axis).normalize())
+        }
+        Some((axis(self.axis_a)?, axis(self.axis_b)?))
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +159,13 @@ where
     [f64; N]: Deserialize<'de>,
 {
     <[f64; N]>::deserialize(de).map(Some)
+}
+fn present_value<'de, D, T>(de: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(de).map(Some)
 }
 impl Node {
     fn authored_pose(&self) -> Result<rapier3d::math::Pose, Error> {
@@ -297,16 +329,40 @@ impl Document {
             }
         }
         for joint in &sim.joints {
+            let failure = || {
+                invalid(format!(
+                    "Invalid native {} joint: {} to {}",
+                    if joint.is_revolute() {
+                        "revolute"
+                    } else {
+                        "spherical"
+                    },
+                    joint.a,
+                    joint.b
+                ))
+            };
+            let mode_a = bodies.get(joint.a.as_str()).ok_or_else(failure)?;
+            let mode_b = bodies.get(joint.b.as_str()).ok_or_else(failure)?;
             if joint.a == joint.b
-                || !bodies.contains_key(joint.a.as_str())
-                || !bodies.contains_key(joint.b.as_str())
                 || !within(joint.anchor_a, -100., 100.)
                 || !within(joint.anchor_b, -100., 100.)
             {
-                return Err(invalid(format!(
-                    "Invalid native spherical joint: {} to {}",
-                    joint.a, joint.b
-                )));
+                return Err(failure());
+            }
+            if joint.is_revolute() {
+                let (axis_a, axis_b) = joint.axes().ok_or_else(failure)?;
+                let a = nodes[joint.a.as_str()].pose;
+                let b = nodes[joint.b.as_str()].pose;
+                let anchor_a = a.translation + a.rotation * vec3(joint.anchor_a);
+                let anchor_b = b.translation + b.rotation * vec3(joint.anchor_b);
+                if (*mode_a != &Mode::Dynamic && *mode_b != &Mode::Dynamic)
+                    || (anchor_a - anchor_b).length() > 1e-3
+                    || (a.rotation * axis_a - b.rotation * axis_b).length() > 1e-4
+                {
+                    return Err(failure());
+                }
+            } else if joint.axis_a.is_some() || joint.axis_b.is_some() {
+                return Err(failure());
             }
         }
         Ok(nodes)
@@ -405,15 +461,26 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         handles.insert(b.id.as_str(), physics.insert(body, collider).0);
     }
     for joint in &sim.joints {
-        let spherical = SphericalJointBuilder::new()
-            .local_anchor1(vec3(joint.anchor_a))
-            .local_anchor2(vec3(joint.anchor_b))
-            .contacts_enabled(true);
-        physics.insert_impulse_joint(
-            handles[joint.a.as_str()],
-            handles[joint.b.as_str()],
-            spherical,
-        );
+        let data = if joint.is_revolute() {
+            let (axis_a, axis_b) = joint
+                .axes()
+                .ok_or_else(|| invalid("Missing validated hinge axes"))?;
+            GenericJointBuilder::new(JointAxesMask::LOCKED_REVOLUTE_AXES)
+                .local_anchor1(vec3(joint.anchor_a))
+                .local_anchor2(vec3(joint.anchor_b))
+                .local_axis1(axis_a)
+                .local_axis2(axis_b)
+                .contacts_enabled(true)
+                .build()
+        } else {
+            *SphericalJointBuilder::new()
+                .local_anchor1(vec3(joint.anchor_a))
+                .local_anchor2(vec3(joint.anchor_b))
+                .contacts_enabled(true)
+                .build()
+                .data()
+        };
+        physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
     }
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
     for tick in 1..=fixture.ticks {

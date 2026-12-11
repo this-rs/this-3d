@@ -3,6 +3,7 @@ import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
+import {PhysicsWorld} from '@this-rs/3d/physics';
 
 const input=readFileSync(new URL('../examples/native-conformance/fixture.json',import.meta.url));
 const fixture=JSON.parse(input);
@@ -285,3 +286,93 @@ test('native authored rotations and their collider response match public web eac
       compare(scaledNative,native,rotatedIds);
     }
   });
+
+const revoluteInput=readFileSync(new URL('../examples/native-conformance/revolute-joint.json',import.meta.url));
+const revoluteFixture=JSON.parse(revoluteInput);
+const revoluteIds=revoluteFixture.world.scene.nodes.map(n=>n.id);
+
+function assertRevolute(trace){
+  equal(trace.frames.length,40);
+  const localAnchor=[-.5,1,-.4];
+  const anchor=p=>rotatedVector(p.rotation,localAnchor).map((value,i)=>value+p.position[i]);
+  // Reference rigid-sphere pendulum about the world Z line. The projected
+  // pivot inertia is m*(.5² + 1² + 2*.2²/5); the +Z COM offset does not
+  // contribute to inertia about Z. Gravity torque/m = -g*(.5*cosθ+sinθ).
+  // Integrate this independent 1D equation at 100× the World tick rate.
+  const projectedInertia=.5**2+1+.4*.2**2, step=1/6000;
+  let angle=0, rate=0;
+  for(const {tick,poses:[pivot,link,sphericalPivot,spherical,free],despawned} of trace.frames){
+    deepEqual(despawned,[]);
+    near(anchor(link),pivot.position,1e-4,'joined hinge anchors');
+    near(anchor(spherical),sphericalPivot.position,1e-4,'spherical control stays attached too');
+    near(rotatedVector(pivot.rotation,[0,1,0]),[0,0,1],2e-6,'pivot local Y points along world Z');
+    near(rotatedVector(link.rotation,[0,0,1]),[0,0,1],2e-6,'hinge locks the other two angular axes');
+    near([link.position[2]],[.4],2e-6,'hinge keeps the axial offset');
+    const t=tick/60;
+    near(free.position,[6.5,4-.5*9.81*t*t,.4],.02,'unjointed sphere falls under gravity');
+    near(free.rotation,[0,0,0,1],2e-6,'unjointed sphere acquires no spin');
+    for(let i=0;i<100;i++){
+      rate-=9.81*(.5*Math.cos(angle)+Math.sin(angle))/projectedInertia*step;
+      angle+=rate*step;
+    }
+    const observed=2*Math.atan2(link.rotation[2],link.rotation[3]);
+    near([observed],[angle],.005,'hinge follows independent planar dynamics');
+  }
+  const last=trace.frames.at(-1).poses;
+  ok(last[1].position[0]<-.1,'joint must permit meaningful swing about the named axis');
+  ok(Math.abs(last[3].position[2]-.4)>.4,'spherical control moves out of the hinged plane under the same load');
+  ok(distance(rotatedVector(last[3].rotation,[0,0,1]),[0,0,1])>.4,'spherical control also rotates off axis');
+}
+
+test('revolute public World permits one-axis swing, unlike spherical and unjointed controls',async()=>{
+  assertRevolute(await webTrace(revoluteFixture));
+});
+
+test('native revolute hinge and independent physical controls match public Web each tick',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(revoluteInput),web=await webTrace(revoluteFixture);
+    assertRevolute(native);
+    assertRevolute(web);
+    compare(native,web,revoluteIds);
+  });
+
+test('revolute Web checkpoint resumes the constrained pose and receipts exactly',async()=>{
+  const world=await createWorld(revoluteFixture.world);
+  try{
+    for(let tick=0;tick<18;tick++)world.step();
+    const restored=await createWorld(revoluteFixture.world,{snapshot:world.checkpoint()});
+    try{
+      for(let tick=18;tick<40;tick++){
+        deepEqual(restored.step(),world.step());
+        for(const id of revoluteIds)deepEqual(restored.pose(id),world.pose(id));
+      }
+      deepEqual(restored.checkpoint(),world.checkpoint());
+    }finally{restored.dispose();}
+  }finally{world.dispose();}
+});
+
+test('malformed or unsupported authored hinge fails Web preflight before physics allocation',async t=>{
+  const create=t.mock.method(PhysicsWorld,'create',()=>{throw new Error('Physics allocation before hinge validation');});
+  for(const patch of [{axisA:[0,0,0]},{axisA:[0,0,1]},{axisB:[0,0,-1]},{axisB:[0,0,.9]},
+    {axisB:null},{axisB:undefined},{anchorB:[0,1,-.4]},{anchorB:[-.498,1,-.4]},
+    {axisB:[.0004,0,Math.sqrt(1-.0004**2)]},{motor:true},{limits:[0,1]}]){
+    const source=structuredClone(revoluteFixture.world);
+    Object.assign(source.simulation.joints[0],patch);
+    await rejects(createWorld(source),/Invalid (joint|revolute)|must initially align/);
+  }
+  const fixed=structuredClone(revoluteFixture.world);
+  fixed.simulation.bodies[1].mode='fixed';
+  await rejects(createWorld(fixed),/Invalid revolute joint endpoints/);
+  equal(create.mock.callCount(),0);
+});
+
+test('well-inside authored hinge alignment tolerances work in Web and the available native runner',async()=>{
+  const fixture=structuredClone(revoluteFixture);
+  fixture.ticks=1;
+  const hinge=fixture.world.simulation.joints[0];
+  hinge.anchorB[0]+=.0002;
+  hinge.axisB=[.00002,0,Math.sqrt(1-.00002**2)];
+  const web=await webTrace(fixture);
+  equal(web.frames[0].tick,1);
+  if(process.env.THIS_3D_NATIVE_RUNNER)compare(nativeTrace(JSON.stringify(fixture)),web,revoluteIds);
+});
