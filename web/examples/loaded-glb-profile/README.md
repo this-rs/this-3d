@@ -6,12 +6,14 @@ From `web/`, with the locked dependencies and a local Chrome already installed:
 npm ci --ignore-scripts --offline # only needed if node_modules is absent; requires a warm npm cache
 CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
 INSTANCES=192 CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
+RIGS=12 GPU_TIMING=1 GL_BACKEND=default CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
 GPU_TIMING=1 GL_BACKEND=default CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
 ```
 
 The runner starts an isolated loopback server and a fresh Chrome session. It
-permits local JS module imports at bootstrap and denies all further page
-requests. The source GLBs are generated locally, not downloaded. If Chrome is
+permits local JS module imports at bootstrap and no HTTP requests afterward.
+With rigs enabled, the only later browser requests are the locally decoded
+`blob:` images. The source GLBs are generated locally, not downloaded. If Chrome is
 not installed, omit `CHROME_PATH` to use an already installed Playwright
 Chromium. To see the workload, serve `web/` locally and visit
 `/examples/loaded-glb-profile/`. It runs once and shows the results.
@@ -50,11 +52,30 @@ Chromium. To see the workload, serve `web/` locally and visit
   check the reported renderer before interpreting timings. GPU memory
   is not measured.
 
+## Optional mixed textured/skinned load
+
+Set `RIGS=12` (range 4–24; default 0) or open
+`/examples/loaded-glb-profile/?rigs=12`. The same four static families and
+two-variant LOD rule share a view with independently decoded copies of an
+approved cloth GLB. The cloth contributes 3,185 vertices, 6,144 triangles,
+eight animated bones with blended neighboring weights, and one 128×128
+embedded checker per rig. Rig placements have their own bounded SceneV2
+shard and remain active in both profiles.
+
+Both static LOD modes sample the same rig ticks and speeds. The CPU
+`rigSamplingMs` series measures named clip sampling separately from
+`renderer.render()` submission. Renderer submission still includes Three's
+per-frame rig updates, and the optional GPU query includes the GPU work of
+drawing the skinned mesh. The browser observes warm checker pixels changing
+when only the rig pose changes, in an untimed check before the timed runs.
+The reported rig texture pixels are a decoded workload size, not GPU bytes.
+
 ## Optional WebGL elapsed queries
 
 Set `GPU_TIMING=1` or open `/examples/loaded-glb-profile/?gpu=1`.
 The original CPU and frame-interval passes run first, without queries. A
-separate warmed series in the same order wraps each measured render in a
+separate warmed series in the same order wraps each measured render,
+after any CPU rig pose sampling, in a
 [`TIME_ELAPSED_EXT` query](https://registry.khronos.org/webgl/extensions/EXT_disjoint_timer_query_webgl2/).
 The benchmark polls availability on later frames, gives unresolved queries
 up to 24 extra frames after submission ends, and deletes all queries. A
@@ -70,9 +91,11 @@ With SwiftShader it is a software graphics-backend elapsed value, not
 physical GPU work; use the reported renderer to interpret the number.
 
 The runner asserts scene structure, counts, sample presence and resource
-isolation, never a minimum FPS or maximum frame time. It does not cover
-texture uploads, skinned characters, effects, rapid LOD streaming, collisions,
-sandboxed pages without WebGL, or production performance. See [local
+isolation, never a minimum FPS or maximum frame time. The mixed option
+covers a small, preloaded rig and checker: it does not isolate first texture
+upload cost or represent character materials, large textures, effects,
+rapid LOD streaming, collisions, sandboxed pages without WebGL, or
+production performance. See [local
 results](RESULTS.md). The separate
 [LOD witness](../asset-variant-lod/README.md) checks visible switching and
 unchanged world receipts, not scale.
