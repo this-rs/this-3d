@@ -77,9 +77,11 @@ export type CompoundColliderPart = {
 };
 /** Non-nested compound of 1–16 parts attached to one rigid body. */
 export type RigidShape = PrimitiveRigidShape | {kind: 'compound'; parts: CompoundColliderPart[]};
+/** [membership, filter] unsigned 16-bit masks. Both sides must match for contact. */
+export type CollisionGroups = [membership: number, filter: number];
 export interface RigidBodySpec {
   position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
   fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
   /** [membership, filter] unsigned 16-bit masks for physical collision pairs; both directions must match. Defaults to all bits. */
-  collisionGroups?: [membership: number, filter: number];
+  collisionGroups?: CollisionGroups;
 }
