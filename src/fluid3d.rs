@@ -4,13 +4,15 @@
 //! (conservative but numerically diffusive), explicit centred viscous diffusion,
 //! a uniform body acceleration and a pressure projection. Time integration and
 //! splitting are first order. This is not a turbulence or free-surface model.
-//! No compressibility, scalar transport or moving bodies. The optional fixed-
-//! sphere penalty is experimental; it does not advance a rigid body.
+//! No compressibility or scalar transport. The optional, experimental sphere
+//! penalty supports a single prescribed or dynamic sphere in a periodic box.
 //!
 //! SI: lengths in metres, time in seconds, velocity in m/s, kinematic viscosity
 //! in m²/s. The projection potential is kinematic pressure integrated over time
 //! (m²/s), not pressure in pascals. All buffers are provided by the caller.
 
+mod moving_sphere;
+pub use moving_sphere::{CoupledPhysics, MovingSphere, SphereBody, SphereImpulse, SphereLoad};
 mod sphere;
 pub use sphere::FixedSphere;
 mod transport;
