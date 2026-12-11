@@ -4,12 +4,16 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,dirname}=require('node:path');
 const root=dirname(__dirname);
-const paths=/^\/(?:examples\/world-conformance\/(?:index\.html|trace\.mjs)|examples\/world-clearance\/trace\.mjs|src\/[a-z-]+\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/i;
+const paths=/^\/(?:examples\/(?:world-conformance|spatial-browser-contract)\/(?:index\.html|trace\.mjs)|node_modules\/three\/build\/three\.(?:module|core)\.js|examples\/world-clearance\/trace\.mjs|src\/(?:[a-z-]+|scene-v2)\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/i;
 
 async function main(){
   const {createWorld}=await import('@this-rs/3d/world');
   const {firstDifference,makeTrace}=await import('../examples/world-conformance/trace.mjs');
   const direct=await makeTrace(createWorld);
+  const {buildSceneV2}=await import('@this-rs/3d/scene-v2');
+  const {pickSceneObject}=await import('@this-rs/3d/three');
+  const {makeSpatialTrace,phases,pointerAt,viewport}=await import('../examples/spatial-browser-contract/trace.mjs');
+  const spatial=await makeSpatialTrace({createWorld,buildSceneV2,pickSceneObject});
   const {firstClearanceDifference,makeClearanceTrace}=await import('../examples/world-clearance/trace.mjs');
   const clearance=await makeClearanceTrace(createWorld);
   assert.equal(clearance.pass,true,'Node clearance route did not reach safely');
@@ -51,10 +55,32 @@ async function main(){
       const diff=firstClearanceDifference(clearance,trace);
       assert.equal(diff,null,label+' diverged: '+JSON.stringify(diff));
     }
+    const spatialPage=page;
+    await spatialPage.goto(origin+'/examples/spatial-browser-contract/index.html');
+    await spatialPage.waitForFunction(()=>typeof window.startSpatialWitness==='function',null,{timeout:8000}).catch(error=>{throw new Error('Spatial witness did not initialize: '+JSON.stringify({errors,forbidden}),{cause:error});});
+    assert.deepEqual(await spatialPage.locator('#viewport').boundingBox(),
+      {x:viewport.left,y:viewport.top,width:viewport.width,height:viewport.height});
+    for(const restoreAt of [[],[4,8]]){
+      await spatialPage.evaluate(restoreAt=>window.startSpatialWitness({restoreAt}),restoreAt);
+      const trace=[];
+      for(const {tick,points} of phases){
+        const position=await spatialPage.evaluate(tick=>window.stepSpatialWitness(tick),tick);
+        for(const target of points){
+          const {clientX,clientY}=pointerAt(target);
+          await spatialPage.mouse.click(clientX,clientY);
+        }
+        const clicks=await spatialPage.evaluate(()=>window.spatialClicks());
+        assert.equal(clicks.length,points.length);
+        for(const {trusted} of clicks)assert.equal(trusted,true,'expected browser-delivered pointerdown');
+        trace.push({position,probes:clicks.map(({probe})=>probe)});
+      }
+      assert.deepEqual(trace,spatial,'browser pointer witness at restore ticks '+restoreAt);
+      await spatialPage.evaluate(()=>window.disposeSpatialWitness());
+    }
     assert.deepEqual(errors,[]);
     assert.deepEqual(forbidden,[]);
     console.log(JSON.stringify({node:process.version,chrome:browser.version(),
-      ticks:direct.frames.length,clearance:{ticks:clearance.frames.length,route:clearance.selected,
+      ticks:direct.frames.length,spatial:{samples:phases.length*phases[0].points.length,firstDifference:null},clearance:{ticks:clearance.frames.length,route:clearance.selected,
         minimumSampledClearanceM:clearance.minimumClearance,checkpointTick:clearance.checkpointTick,firstDifference:null},compared:['Node','Chrome','Chrome restored at 0 and 80'],firstDifference:null}));
   }finally{await browser?.close();server.close();}
 }
