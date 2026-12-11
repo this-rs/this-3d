@@ -88,7 +88,9 @@ crate, and the core crate stays allocation-free and unchanged.
   evicting current chunks. Already evicted chunks retained by the caller are
   outside the cache budget. Positions, normals and UVs are bit-identical along
   shared borders, negative coordinates included. The count-only constructor
-  retains its existing behavior. See the [standalone terrain budget consumer](examples/terrain-budget-consumer).
+  retains its existing behavior. Use `TerrainChunks::update_windows` to
+  admit a deduplicated union of up to 16 interests under one cache budget.
+  See the [standalone terrain budget consumer](examples/terrain-budget-consumer).
 - `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
   built only through validating constructors, applied atomically. Duplicates and
   stale packets are ignored; a lost or reordered delta is reported so the host
