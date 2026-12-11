@@ -72,6 +72,10 @@
     "./shallow-water": {
       "types": "./src/shallow-water.d.ts",
       "import": "./src/shallow-water.js"
+    },
+    "./viscous-channel": {
+      "types": "./src/viscous-channel.d.ts",
+      "import": "./src/viscous-channel.js"
     }
   },
   "engines": {

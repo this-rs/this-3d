@@ -94,6 +94,10 @@
     "./shallow-water": {
       "types": "./web/src/shallow-water.d.ts",
       "import": "./web/src/shallow-water.js"
+    },
+    "./viscous-channel": {
+      "types": "./web/src/viscous-channel.d.ts",
+      "import": "./web/src/viscous-channel.js"
     }
   }
 }
