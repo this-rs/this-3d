@@ -32,6 +32,14 @@
     "./simulation": {
       "types": "./src/simulation.d.ts",
       "import": "./src/simulation.js"
+    },
+    "./world": {
+      "types": "./src/world.d.ts",
+      "import": "./src/world.js"
+    },
+    "./decisions": {
+      "types": "./src/decision-scheduler.d.ts",
+      "import": "./src/decision-scheduler.js"
     }
   },
   "engines": {

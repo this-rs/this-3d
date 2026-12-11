@@ -1,0 +1,221 @@
+import {PhysicsWorld} from './physics-api.js';
+import {MOTION_STEP} from './motion.js';
+import {validateSceneV2} from './scene-schema.js';
+
+export const WORLD_FORMAT='this.world/1';
+const SNAPSHOT_FORMAT='this.world.snapshot/1';
+const MAX_TICK=1_000_000;
+const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
+const list=(x,n,label)=>{if(!Array.isArray(x)||x.length>n)throw new TypeError(label+' exceeds limit or is not an array');return Array.from(x)};
+const object=(x,keys,label)=>{
+  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw new TypeError('Invalid '+label);
+};
+const int=(v,min,max)=>Number.isInteger(v)&&finite(v,min,max);
+const pos=v=>vec(v,3,-1000,1000);
+const pt=([x,y,z])=>({x,y,z});
+const xyz=({x,y,z})=>[x,y,z];
+
+function normalize(source){
+  object(source,['format','seed','scene','simulation'],'world');
+  if(source.format!==WORLD_FORMAT||!int(source.seed??0,0,0xffffffff))throw new TypeError('Invalid world format or seed');
+  validateSceneV2(source.scene);
+  const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
+  const sim=source.simulation??{};
+  object(sim,['gravity','actors','bodies','joints','paths','terrain'],'simulation');
+  const gravity=sim.gravity??[0,-9.81,0];
+  if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
+  const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
+  const entityIds=new Set(), bodySpecs=new Map();
+  for(const a of actors){
+    object(a,['id','radius','speed','sight','spawnJitter'],'actor');
+    if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
+      !finite(a.radius??.35,.05,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1))
+      throw new TypeError('Invalid actor '+a.id);
+    entityIds.add(a.id);
+  }
+  for(const b of bodies){
+    object(b,['id','mode','shape','velocity','density','friction','restitution'],'body');
+    if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
+       !['fixed','dynamic','kinematic'].includes(b.mode))throw new TypeError('Invalid body '+b.id);
+    object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
+    entityIds.add(b.id);bodySpecs.set(b.id,b);
+  }
+  const paths=list(sim.paths??[],64,'paths'), pathIds=new Set();
+  for(const path of paths){
+    object(path,['id','keys'],'path');
+    if(bodySpecs.get(path.id)?.mode!=='kinematic'||pathIds.has(path.id))throw new TypeError('Path requires unique kinematic body');
+    const keys=list(path.keys,256,'path keys');
+    if(!keys.length)throw new TypeError('Empty path');
+    let prior=-1;
+    for(const k of keys){
+      object(k,['tick','position'],'key');
+      if(!int(k.tick,prior+1,MAX_TICK)||!pos(k.position))throw new TypeError('Invalid path key');
+      prior=k.tick;
+    }
+    const start=sceneNodes.get(path.id).position??[0,0,0];
+    if(keys[0].tick!==0||start.some((v,i)=>v!==keys[0].position[i]))throw new TypeError('Path must start at the node position at tick 0');
+    pathIds.add(path.id);
+  }
+  const joints=list(sim.joints??[],64,'joints');
+  for(const j of joints){
+    object(j,['a','b','anchorA','anchorB'],'joint');
+    if(j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||!vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))
+      throw new TypeError('Invalid joint');
+  }
+  let terrain;
+  if(sim.terrain!==undefined){
+    const t=sim.terrain;
+    object(t,['vertices','triangles'],'terrain');
+    const v=list(t.vertices,196608,'terrain vertices'), ix=list(t.triangles,393216,'terrain indices');
+    if(v.length<9||v.length%3||!v.every(x=>finite(x,-1000,1000))||
+       !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
+    terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
+  }
+  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain};
+}
+
+function quaternion(node){
+  if(node.quaternion)return node.quaternion;
+  const [x,y,z]=(node.rotation??[0,0,0]).map(v=>v*Math.PI/360);
+  const [a,b,c]=[x,y,z].map(Math.cos),[s,t,u]=[x,y,z].map(Math.sin);
+  return [s*b*c+a*t*u,a*t*c-s*b*u,a*b*u+s*t*c,a*b*c-s*t*u];
+}
+
+function pathPosition(keys,tick){
+  if(tick>=keys.at(-1).tick)return keys.at(-1).position;
+  let lo=0,hi=keys.length-1;
+  while(hi-lo>1){const m=(lo+hi)>>1;if(keys[m].tick>tick)hi=m;else lo=m;}
+  const a=keys[lo],b=keys[hi],t=(tick-a.tick)/(b.tick-a.tick);
+  return a.position.map((v,i)=>v+(b.position[i]-v)*t);
+}
+
+// Headless authority: Three.js, DOM, LLM and memory are not dependencies.
+export async function createWorld(source,{snapshot,journalLimit=1024}={}){
+  if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
+  const document=structuredClone(source), cfg=normalize(document);
+  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain}=cfg;
+  // Canonical source remains an ordinary versioned JSON document; the Rapier
+  // checkpoint is a same-build optimization, not the durable event protocol.
+  const sourceKey=JSON.stringify(document);
+  if(snapshot&&(snapshot.format!==SNAPSHOT_FORMAT||snapshot.source!==sourceKey||
+    !Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK)))
+    throw new TypeError('Snapshot does not match world document');
+  const world=snapshot?await PhysicsWorld.restore(snapshot.physics):await PhysicsWorld.create({gravity:pt(gravity),terrain});
+  try {
+    let rng=(document.seed??0)||0x9e3779b9;
+    const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
+    const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
+    const knownBodies=new Set(bodies.map(b=>b.id));
+    if(snapshot){
+      for(const row of snapshot.actorVelocity){
+        if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
+        velocities.set(row[0],row[1]);
+      }
+      for(const row of list(snapshot.despawned??[],bodies.length,'snapshot tombstones')){
+        if(!row||!knownBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
+           !int(row.tick,1,world.tickCount)||!['below-world','outside-world'].includes(row.reason)||
+           !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
+        tombstones.set(row.id,structuredClone(row));
+      }
+      if(velocities.size!==actors.length||actors.some(a=>!world.pets.has(a.id))||
+         world.props.size+tombstones.size!==bodies.length||bodies.some(b=>!world.props.has(b.id)&&!tombstones.has(b.id)))
+        throw new TypeError('Snapshot body set does not match');
+    }else{
+      for(const a of actors){
+        const [x,y,z]=sceneNodes.get(a.id).position??[0,0,0], jitter=a.spawnJitter??0;
+        world.attachPetAtFeet(a.id,x+(random()-.5)*2*jitter,y,z+(random()-.5)*2*jitter,a.radius??.35);
+        velocities.set(a.id,0);
+      }
+      for(const spec of bodies){
+        const node=sceneNodes.get(spec.id);
+        world.addRigidBody(spec.id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
+      }
+      for(const j of joints)world.addSphericalJoint(j.a,j.b,j.anchorA,j.anchorB);
+    }
+    const ordered=actors.map(a=>a.id).sort(), all=[...ordered,...bodies.map(b=>b.id)];
+    const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
+    const reports=new Array(journalLimit);
+    const journalBase=world.tickCount;
+    let receiptCount=0;
+    let disposed=false;
+    const live=()=>{if(disposed)throw new Error('World disposed')};
+    const tickNow=()=>world.tickCount;
+    const pose=id=>{
+      live();const body=getBody(id);
+      if(!body)return undefined;
+      const p=body.translation(), {x,y,z,w}=body.rotation();
+      return {id,position:xyz(p),rotation:[x,y,z,w]};
+    };
+    const observe=id=>{
+      live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
+      const own=pose(id), origin=own.position, ownBody=getBody(id), visible=[];
+      // No raw world, memory, or other actor's intentions are exposed.
+      for(const targetId of all){
+        if(targetId===id)continue;
+        const target=pose(targetId);if(!target)continue;
+        const delta=target.position.map((v,i)=>v-origin[i]), distance=Math.hypot(...delta);
+        if(distance<1e-6||distance>(a.sight??8))continue;
+        const ray=new world.R.Ray(pt(origin),pt(delta.map(v=>v/distance)));
+        // Rapier's broadphase is not populated until its first step. At tick 0
+        // use the actual shapes, not a missing hit that would expose hidden entities.
+        let hit;
+        if(tickNow()===0){
+          world.world.propagateModifiedBodyPositionsToColliders();
+          world.world.forEachCollider(collider=>{
+            if(collider.isSensor()||collider.parent()?.handle===ownBody.handle)return;
+            const toi=collider.castRay(ray,distance,true);
+            if(toi>=0&&toi<(hit?.timeOfImpact??Infinity))hit={collider,timeOfImpact:toi};
+          });
+        }else hit=world.world.castRay(ray,distance,true,world.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,ownBody);
+        if(!hit||hit.collider.parent()?.handle===getBody(targetId)?.handle)visible.push(target);
+      }
+      return {tick:tickNow(),self:own,visible};
+    };
+    const step=(commands=[])=>{
+      live();
+      if(tickNow()>=MAX_TICK)throw new RangeError('World tick budget exceeded');
+      const current=tickNow(), input=new Map();
+      for(const c of list(commands,actors.length,'commands')){
+        object(c,['actor','observedAt','move'],'command');
+        if(!byActor.has(c.actor)||input.has(c.actor)||c.observedAt!==current||!vec(c.move,2,-1,1)||Math.hypot(...c.move)>1+1e-9)
+          throw new TypeError('Invalid or stale actor command');
+        input.set(c.actor,c.move.slice());
+      }
+      for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));
+      const planned=ordered.map(id=>{
+        const scale=(byActor.get(id).speed??2)*MOTION_STEP, [x,z]=input.get(id)??[0,0];
+        const vy=velocities.get(id)+gravity[1]*MOTION_STEP;
+        const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale);
+        velocities.set(id,movement.grounded?0:vy);
+        return {id,blocked:movement.blocked,grounded:movement.grounded};
+      });
+      const despawned=world.step().map(event=>({...event,tick:tickNow()}))
+        .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+      for(const event of despawned)tombstones.set(event.id,structuredClone(event));
+      const events=planned.map(p=>({...p,position:pose(p.id).position}));
+      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,move:input.get(actor)})),events,despawned};
+      if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
+      receiptCount++;
+      return receipt;
+    };
+    return {
+      get tick(){return tickNow()},pose,step,
+      removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
+      actor(id){
+        live();if(!byActor.has(id))throw new TypeError('Unknown actor');
+        return {observe:()=>observe(id),intent:(move,observedAt)=>({actor:id,observedAt,move})};
+      },
+      checkpoint(){
+        live();return {format:SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
+      },
+      get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
+      journal(){
+        live();
+        const length=Math.min(receiptCount,journalLimit);
+        return structuredClone(Array.from({length},(_,i)=>reports[(receiptCount-length+i)%journalLimit]));
+      },
+      dispose(){if(disposed)return;disposed=true;world.dispose();},
+    };
+  }catch(error){world.dispose();throw error;}
+}
