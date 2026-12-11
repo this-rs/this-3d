@@ -125,16 +125,15 @@ impl Grid {
 
     /// RMS cell divergence in 1/s. Fields must have the documented lengths.
     pub fn divergence_rms(&self, u: &[f64], v: &[f64], w: &[f64]) -> f64 {
-        let mut sum = 0.0;
+        let mut rms = ScaledRms::default();
         for k in 0..self.nz {
             for j in 0..self.ny {
                 for i in 0..self.nx {
-                    let d = self.divergence(u, v, w, i, j, k);
-                    sum += d * d;
+                    rms.push(self.divergence(u, v, w, i, j, k));
                 }
             }
         }
-        sqrt(sum / self.cell_count() as f64)
+        rms.finish(self.cell_count())
     }
 
     fn validate_fields(&self, u: &[f64], v: &[f64], w: &[f64]) -> Result<(), FluidError> {
@@ -214,8 +213,10 @@ impl Grid {
 
     /// Project velocities by conjugate gradients; returns iteration count.
     ///
-    /// Failure leaves all velocity fields unchanged. `options.tolerance` is RMS
-    /// divergence in 1/s. `max_cfl` is validated but projection does not use it.
+    /// Failure leaves all velocity fields unchanged. On success, the rounded
+    /// output faces satisfy `options.tolerance` (RMS divergence in 1/s).
+    /// Tolerances not attainable at floating-point precision may be rejected.
+    /// `max_cfl` is validated but projection does not use it.
     pub fn project(
         &self,
         u: &mut [f64],
@@ -281,24 +282,67 @@ impl Grid {
                 residual: sqrt(rr / n as f64),
             });
         }
-        // Preflight arithmetic before mutating any field.
-        for write in [false, true] {
-            for (axis, field) in [&mut *u, &mut *v, &mut *w].into_iter().enumerate() {
-                for k in 0..self.nz {
-                    for j in 0..self.ny {
-                        for i in 0..self.nx {
-                            let pos = [i, j, k];
-                            let c = self.cell_index(i, j, k);
-                            let d = self.adjacent_cell(pos, axis, false);
-                            let f = self.face_index(axis, pos);
-                            let next = field[f] - (p[c] - p[d]) / self.h;
-                            if !next.is_finite() {
-                                return Err(FluidError::NonFinite("projected velocity"));
-                            }
-                            if write {
-                                field[f] = next;
-                            }
+        // Reuse the three CG work vectors to stage the exact rounded,
+        // unique faces. The recursive residual only stops the iteration;
+        // it does not certify the divergence of these rounded velocities.
+        let mut candidates = [r, d, q];
+        for (axis, (input, candidate)) in [&*u, &*v, &*w]
+            .into_iter()
+            .zip(candidates.iter_mut())
+            .enumerate()
+        {
+            for k in 0..self.nz {
+                for j in 0..self.ny {
+                    for i in 0..self.nx {
+                        let pos = [i, j, k];
+                        let c = self.cell_index(i, j, k);
+                        let prev = self.adjacent_cell(pos, axis, false);
+                        let value = input[self.face_index(axis, pos)] - (p[c] - p[prev]) / self.h;
+                        if !value.is_finite() {
+                            return Err(FluidError::NonFinite("projected velocity"));
                         }
+                        candidate[c] = value;
+                    }
+                }
+            }
+        }
+        let mut measured = ScaledRms::default();
+        for k in 0..self.nz {
+            for j in 0..self.ny {
+                for i in 0..self.nx {
+                    let pos = [i, j, k];
+                    let c = self.cell_index(i, j, k);
+                    let difference = |axis: usize| {
+                        let upper = if pos[axis] + 1 == [self.nx, self.ny, self.nz][axis]
+                            && matches!(self.axes[axis], Axis::Walls { .. })
+                        {
+                            0.0
+                        } else {
+                            candidates[axis][self.adjacent_cell(pos, axis, true)]
+                        };
+                        upper - candidates[axis][c]
+                    };
+                    measured.push((difference(0) + difference(1) + difference(2)) / self.h);
+                }
+            }
+        }
+        let residual = measured.finish(n);
+        if !residual.is_finite() || residual > options.tolerance {
+            return Err(FluidError::NotConverged {
+                iterations,
+                residual,
+            });
+        }
+        for (axis, (field, candidate)) in [&mut *u, &mut *v, &mut *w]
+            .into_iter()
+            .zip(candidates)
+            .enumerate()
+        {
+            for k in 0..self.nz {
+                for j in 0..self.ny {
+                    for i in 0..self.nx {
+                        field[self.face_index(axis, [i, j, k])] =
+                            candidate[self.cell_index(i, j, k)];
                     }
                 }
             }
@@ -341,6 +385,38 @@ impl Grid {
                     out[c] = sum / (self.h * self.h);
                 }
             }
+        }
+    }
+}
+
+/// Scale before squaring so a small nonzero divergence does not become zero,
+/// and large finite values need not overflow just to compute their RMS.
+#[derive(Default)]
+struct ScaledRms {
+    scale: f64,
+    squares: f64,
+}
+
+impl ScaledRms {
+    fn push(&mut self, value: f64) {
+        let abs = value.abs();
+        if !abs.is_finite() {
+            self.scale = abs;
+        } else if abs > self.scale {
+            let ratio = self.scale / abs;
+            self.squares = 1.0 + self.squares * ratio * ratio;
+            self.scale = abs;
+        } else if abs > 0.0 && self.scale.is_finite() {
+            let ratio = abs / self.scale;
+            self.squares += ratio * ratio;
+        }
+    }
+
+    fn finish(self, count: usize) -> f64 {
+        if self.scale == 0.0 || !self.scale.is_finite() {
+            self.scale
+        } else {
+            self.scale * sqrt(self.squares / count as f64)
         }
     }
 }
