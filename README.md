@@ -40,6 +40,39 @@ Cargo resolves the package independently of the `this-rs/this` workspace.
 For local development, point the dependency at the root of this checkout instead.
 No crates.io release is configured.
 
+### Native mechanisms vs. structural load checks
+
+| | What the Rust implementation does |
+|---|---|
+| **Simulated** (`crates/native-world`, Rapier) | Advances rigid bodies at 60 Hz. A revolute joint rotates about one axis; a prismatic joint slides along one axis. Their optional stops and motors constrain the motion. Motorized dynamic endpoints stay awake even when the target speed is low. |
+| **Calculated, not simulated** (`this_3d::structures`, dependency-free `no_std`) | `beam_check`: midspan bending stress in a simply supported rectangular beam under self-weight and a central point load. `shear_check`: peak transverse shear stress at its supports. `column_check`: limiting load of a square, pin-ended column, the lesser of compressive capacity and Euler buckling (column self-weight omitted). |
+
+Supply lengths in metres, density in kg/m³, applied loads in N and material
+strengths and Young’s modulus in Pa. The load checks report signed margins
+(capacity minus demand, Pa or N); a negative margin does **not** bend or break a
+body, remove a joint or apply a force. They take loads from the caller, not
+from Rapier joint reactions. Motion is not a measurement of material strength
+or of motor energy. There is no fracture or cross-solver energy ledger here.
+
+For the native input contract, see [native mechanisms](docs/native-world-conformance.md#native-only-mechanisms).
+The shared Web fixtures still use their original conformance envelope;
+running a native motor does not establish parity with the Web backend. The
+Wasm motion ABI is unchanged; compiling the Rust code for wasm32 does not
+expose a browser mechanism API.
+
+To reproduce the external load checks, point Node at local **read-only**
+copies of the original laws. Regular Rust tests need neither checkout.
+
+```sh
+THIS_3D_REFERENCE_LAWS=/path/to/obrain-demo/app/world/laws.js \
+THIS_3D_REFERENCE_STRUCTURES=/path/to/this-3d-at-221e5ff/web/src/structures.js \
+cargo test --locked --offline -p this-3d --test structures_reference -- --ignored --nocapture
+```
+
+The first oracle covers bending and column failure modes. It has no shear
+law; the shear test compares the prototype separately and the Rust suite
+also checks the closed-form support reaction.
+
 ## Node or browser bundler
 
 ```sh
