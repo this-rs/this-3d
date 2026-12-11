@@ -35,7 +35,7 @@ fn unsupported_world_capabilities_are_rejected() {
         "unknown field",
     );
     rejected(
-        |d| d["world"]["simulation"]["bodies"][0]["shape"]["kind"] = json!("capsule"),
+        |d| d["world"]["simulation"]["bodies"][0]["shape"]["kind"] = json!("cylinder"),
         "unknown variant",
     );
     rejected(
@@ -227,4 +227,42 @@ fn revolute_preflight_rejects_bad_axis_frames_and_unsupported_constraints() {
             .to_string()
             .contains("Invalid native revolute joint")
     );
+}
+
+#[test]
+fn capsule_admits_bounded_segment_dimensions_and_rejects_unsupported_shape_properties() {
+    for (field, invalid_value) in [
+        ("halfHeight", json!(null)),
+        ("halfHeight", json!(0.0009)),
+        ("halfHeight", json!(100.001)),
+        ("radius", json!(0)),
+        ("radius", json!(100.001)),
+        ("axis", json!([0, 0, 1])),
+    ] {
+        rejected(
+            |d| {
+                let mut shape = json!({"kind":"capsule","radius":0.2,"halfHeight":0.5});
+                shape[field] = invalid_value.clone();
+                d["world"]["simulation"]["bodies"][0]["shape"] = shape;
+            },
+            if field == "axis" || field == "halfHeight" && invalid_value.is_null() {
+                "Unsupported or invalid native fixture JSON"
+            } else {
+                "Invalid or unsupported native body"
+            },
+        );
+    }
+    rejected(
+        |d| d["world"]["simulation"]["bodies"][0]["shape"] = json!({"kind":"capsule","radius":0.2}),
+        "missing field `halfHeight`",
+    );
+    for n in [0.001, 100.] {
+        let mut fixture = document();
+        fixture["ticks"] = json!(1);
+        fixture["world"]["scene"]["nodes"] = json!([{"id":"bound","position":[500,500,500],"primitive":{"kind":"sphere","radius":1}}]);
+        fixture["world"]["simulation"] = json!({"bodies":[
+            {"id":"bound","mode":"fixed","shape":{"kind":"capsule","radius":n,"halfHeight":n}}
+        ]});
+        run(&serde_json::to_vec(&fixture).unwrap()).unwrap();
+    }
 }

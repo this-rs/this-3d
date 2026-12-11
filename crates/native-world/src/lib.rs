@@ -104,6 +104,11 @@ enum Shape {
     Sphere {
         radius: f64,
     },
+    Capsule {
+        radius: f64,
+        #[serde(rename = "halfHeight")]
+        half_height: f64,
+    },
 }
 #[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -299,6 +304,10 @@ impl Document {
                     within(half_extents, 0.001, max)
                 }
                 Shape::Sphere { radius } => within([radius], 0.001, 100.),
+                Shape::Capsule {
+                    radius,
+                    half_height,
+                } => within([radius, half_height], 0.001, 100.),
             };
             if !nodes.contains_key(b.id.as_str())
                 || bodies.insert(b.id.as_str(), &b.mode).is_some()
@@ -451,6 +460,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         body = body.pose(nodes[b.id.as_str()].pose);
         let collider = match b.shape {
             Shape::Sphere { radius } => ColliderBuilder::ball(radius as f32),
+            Shape::Capsule {
+                radius,
+                half_height,
+            } => ColliderBuilder::capsule_y(half_height as f32, radius as f32),
             Shape::Box {
                 half_extents: [x, y, z],
             } => ColliderBuilder::cuboid(x as f32, y as f32, z as f32),
