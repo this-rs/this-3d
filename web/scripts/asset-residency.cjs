@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/asset-residency\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|examples\/loaded-glb-profile\/(?:rig|models)\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
+const files=/^\/(?:examples\/asset-residency\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|examples\/asset-witness\/banner\.mjs|examples\/loaded-glb-profile\/(?:rig|models)\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const backend=process.env.GL_BACKEND??'software';
 async function main(){
   assert.ok(['software','default'].includes(backend),'GL_BACKEND must be software or default');
@@ -28,7 +28,8 @@ async function main(){
     // Observe actual page-local URL lifetime without changing the loader.
     await page.addInitScript(()=>{
       const create=URL.createObjectURL,revoke=URL.revokeObjectURL,live=new Set();
-      let created=0,revoked=0;
+      const images=[];
+      let created=0,revoked=0,rejected=0;
       URL.createObjectURL=function(value){
         const url=create.call(URL,value);live.add(url);created++;return url;
       };
@@ -36,6 +37,19 @@ async function main(){
         revoke.call(URL,url);if(live.delete(url))revoked++;
       };
       window.residencyBlobAudit=()=>({created,revoked,live:live.size});
+      // Keep references through the scripted observations to distinguish
+      // explicit close() from a collector cleaning abandoned bitmaps.
+      window.startResidencyBitmapAudit=()=>{
+        const decode=window.createImageBitmap;
+        if(typeof decode==='function')window.createImageBitmap=async function(...args){
+          try{
+            const bitmap=await decode.apply(window,args);
+            images.push(bitmap);return bitmap;
+          }catch(error){rejected++;throw error;}
+        };
+      };
+      window.residencyBitmapAudit=()=>({sizes:images.map(image=>[image.width,image.height]),rejected,
+        blobs:window.residencyBlobAudit()});
     });
     const denied=[],loadRequests=[],errors=[];
     let sealed=false;
@@ -113,6 +127,56 @@ async function main(){
     assert.deepEqual(finished.peak,{instances:10,decodedBytes:909648,texturePixels:32768});
     assert.equal(finished.approved.length,5,'eviction does not change catalog approval');
     const postBootstrapBlobRequests=loadRequests.length;
+    // Use a fresh page lifetime for the fault path. The normal route above
+    // stays identical; its resource measurements do not include recovery.
+    sealed=false;
+    await page.goto(origin+'/examples/asset-residency/index.html?manual');
+    await page.waitForFunction(()=>window.residencyWitness,null,{timeout:8000});
+    await page.evaluate(()=>window.residencyWitness.prepareModules().then(()=>undefined));
+    loadRequests.length=0;sealed=true;
+    const recovery=await page.evaluate(()=>{
+      window.startResidencyBitmapAudit();
+      return window.residencyWitness.runRecovery(()=>window.residencyBitmapAudit());
+    });
+    const {admitted,failed,retry,recovered,released,eastCharge}=recovery;
+    const cold=[0,0],liveCloth=[128,128],liveFallback=[2,2];
+    assert.deepEqual(admitted,{sizes:[liveCloth,liveCloth],rejected:0,blobs:{created:2,revoked:2,live:0}});
+    assert.deepEqual(failed.ids,['b-center']);
+    assert.equal(failed.tokens['b-center'],recovery.first.tokens['b-center']);
+    assert.deepEqual(failed.resident,recovery.charge);
+    assert.deepEqual(failed.reserved,{instances:0,decodedBytes:0,texturePixels:0});
+    assert.match(failed.failure,/failed to decode embedded texture for asset fault-banner/);
+    assert.ok(failed.warmPixels>failed.withoutClothWarmPixels+100,'the overlapping cloth continues to render');
+    assert.ok(failed.counters.cpuGeometryBytes>0&&failed.counters.cpuGeometryBytes<recovery.first.counters.cpuGeometryBytes);
+    assert.deepEqual(failed.images,{sizes:[cold,liveCloth,cold],rejected:1,blobs:{created:4,revoked:4,live:0}},
+      'west and failed east cloth close while center bitmap remains live');
+    assert.deepEqual(retry.ids,['b-center','c-east']);
+    assert.deepEqual(retry.reserved,{instances:0,decodedBytes:0,texturePixels:0});
+    assert.ok(recovery.finished.approved.some(asset=>asset.id==='fault-banner')&&
+      recovery.finished.approved.some(asset=>asset.id==='retry-banner'),'fallback never changes catalog approval');
+    assert.equal(retry.tokens['b-center'],recovery.first.tokens['b-center']);
+    assert.equal(retry.counters.calls,recovery.first.counters.calls+1,'approved fallback is drawn, not merely selected');
+    assert.equal(retry.counters.triangles,recovery.first.counters.triangles+2);
+    assert.ok(eastCharge.instances>charge.instances&&eastCharge.decodedBytes>charge.decodedBytes);
+    const attempts=recovery.lifecycle.filter(row=>row.kind==='attempt');
+    assert.deepEqual(attempts.map(row=>row.asset),['fault-banner','retry-banner']);
+    for(const attempt of attempts){
+      assert.deepEqual(attempt.state.ids,['b-center']);
+      assert.deepEqual(attempt.state.reserved,eastCharge,'reserve the heavier sector before both attempts');
+      assert.deepEqual(attempt.before,failed.counters);
+      for(const field of Object.keys(recovery.budget))
+        assert.ok(attempt.state.resident[field]+attempt.state.reserved[field]<=recovery.budget[field]);
+    }
+    assert.deepEqual(recovered,{sizes:[cold,liveCloth,cold,liveCloth,liveFallback],rejected:1,
+      blobs:{created:6,revoked:6,live:0}});
+    assert.deepEqual(released,{sizes:[cold,cold,cold,cold,cold],rejected:1,blobs:{created:6,revoked:6,live:0}});
+    assert.deepEqual(recovery.finished.after,recovery.baseline);
+    assert.equal(loadRequests.length,6);
+    assert.ok(loadRequests.every(url=>url.startsWith('blob:'+origin+'/')));
+    assert.deepEqual(denied,[]);
+    const recoveryErrors=errors.splice(0);
+    assert.ok(recoveryErrors.every(e=>/couldn.t load texture|ERR_FILE_NOT_FOUND/i.test(e)),
+      JSON.stringify(recoveryErrors));
     // The same code also runs from the interactive page, not just its test hook.
     sealed=false;
     await page.goto(origin+'/examples/asset-residency/index.html');
@@ -122,7 +186,7 @@ async function main(){
     await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Camera: 24. Resident: b-center, c-east.'),null,{timeout:8000});
     assert.deepEqual(errors,[]);assert.deepEqual(denied,[]);
     console.log(JSON.stringify({version:browser.version(),backend,postBootstrapBlobRequests,
-      interactiveMove:true,externalRequests:denied.length,blobAudit,...result},null,2));
+      interactiveMove:true,externalRequests:denied.length,blobAudit,recovery,...result},null,2));
   }finally{await browser?.close();server.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
