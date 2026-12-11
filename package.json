@@ -66,6 +66,10 @@
     "./lab": {
       "types": "./web/src/lab.d.ts",
       "import": "./web/src/lab.js"
+    },
+    "./asset-animation": {
+      "types": "./web/src/asset-animation.d.ts",
+      "import": "./web/src/asset-animation.js"
     }
   }
 }

@@ -44,6 +44,10 @@
     "./lab": {
       "types": "./src/lab.d.ts",
       "import": "./src/lab.js"
+    },
+    "./asset-animation": {
+      "types": "./src/asset-animation.d.ts",
+      "import": "./src/asset-animation.js"
     }
   },
   "engines": {
