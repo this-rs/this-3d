@@ -107,6 +107,8 @@ export interface HydrostaticPlate2DOptions {
     initialDisplacement?: number;
     initialVelocity?: number;
   };
+  /** Re-evaluate the coupled source at 1, 2, 4 or 8 equal subdivisions of each 60 Hz tick; default 1. */
+  couplingSubsteps?: 1 | 2 | 4 | 8;
   snapshot?: HydrostaticPlate2DCheckpoint;
 }
 export interface HydrostaticPlate2DCheckpoint {
