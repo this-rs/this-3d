@@ -19,6 +19,21 @@ export type BodyWrench = {body: string; atTick: number} & (
   {force: Vec3Array; torque?: Vec3Array} | {force?: Vec3Array; torque: Vec3Array}
 );
 export type AppliedBodyWrench = {body: string; atTick: number; force: Vec3Array; torque: Vec3Array};
+/** Current trusted-host dynamic state; values are detached from the world. */
+export type RigidBodyKinematics = {
+  id: string;
+  tick: number;
+  /** Kilograms. */
+  mass: number;
+  /** World centre of mass in metres, not necessarily the body's authored origin. */
+  centerOfMass: Vec3Array;
+  /** World centre-of-mass velocity in m/s. */
+  linearVelocity: Vec3Array;
+  /** Right-handed world angular velocity in rad/s. */
+  angularVelocity: Vec3Array;
+  /** World effective inverse angular inertia, row-major, in 1/(kg·m²). */
+  worldInverseInertia: [Vec3Array, Vec3Array, Vec3Array];
+};
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
@@ -28,6 +43,7 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
+  rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number): Intent};

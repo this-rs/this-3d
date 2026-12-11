@@ -159,6 +159,21 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const p=body.translation(), {x,y,z,w}=body.rotation();
       return {id,position:xyz(p),rotation:[x,y,z,w]};
     };
+    const rigidBodyKinematics=id=>{
+      live();
+      if(!dynamicBodies.has(id))return undefined;
+      const body=world.props.get(id)?.body;
+      if(!body)return undefined;
+      const mass=body.mass();
+      const centerOfMass=xyz(body.worldCom());
+      const linearVelocity=xyz(body.linvel());
+      const angularVelocity=xyz(body.angvel());
+      // Rapier's JS matrix/vector objects may share scratch storage: copy before
+      // any next backend query. Expose a full ordinary row-major 3×3 matrix.
+      const {m11,m12,m13,m22,m23,m33}=body.effectiveWorldInvInertia();
+      return {id,tick:tickNow(),mass,centerOfMass,linearVelocity,angularVelocity,
+        worldInverseInertia:[[m11,m12,m13],[m12,m22,m23],[m13,m23,m33]]};
+    };
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
       const own=pose(id), origin=own.position, ownBody=getBody(id), visible=[];
@@ -264,7 +279,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,step,
+      get tick(){return tickNow()},pose,rigidBodyKinematics,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
