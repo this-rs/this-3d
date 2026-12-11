@@ -52,9 +52,11 @@ keep their actual accepted commands and model identity, not just their prompt.
 First paired example uses the exact JSON of the playable browser level. Hide only
 the target sensor result from the treatment
 controller. Both instances use identical initialization and rule, then measure
-physical distance to the target after a fixed horizon. This tests that a
-controlled change in input has a measured effect; it is not evidence that a
-creature learned or understood anything.
+physical distance to the target after a fixed horizon. The rule intentionally reacts to the masked value. The distance verifies that
+its command was executed by physics, not that the policy discovered a strategy.
+A negative control ignores the sensor; both arms then have the same trace.
+This is a pipeline and replay smoke test, not a result about an independently
+designed controller or evidence that a creature learned anything.
 
 ## Next acceptance: a world that its inhabitants can remember
 

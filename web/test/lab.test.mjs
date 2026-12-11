@@ -28,3 +28,12 @@ test('controller sees only its actor and cancellation stops an episode',async()=
     return [1,0];
   }},{signal:aborter.signal}),e=>e.name==='AbortError');
 });
+
+test('negative control: a sensor-blind controller produces the same trajectory in both arms',async()=>{
+  const result=await runPairedExperiment({...experiment,seeds:[4,10],policy:()=>()=>[0,-1]},{capture:true});
+  for(const p of result.pairs){
+    deepEqual(p.baseline.trace,p.variant.trace);
+    equal(p.deltas.targetDistance,0);
+    equal(p.deltas.blocked,0);
+  }
+});

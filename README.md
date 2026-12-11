@@ -179,5 +179,5 @@ headless lab. There is deliberately no external model or image URL loading.
 `@this-rs/3d/lab` runs a controller in a headless world, compares two sensor
 conditions at matching seeds, captures accepted inputs, and checks their replay.
 After installing the web dependencies, run `cd web && node examples/world-ablation.mjs`.
-The example measures a scripted controller under a sensor ablation; it does not
-claim trained or emergent behavior.
+The example is a pipeline smoke test with a deliberately sensor-sensitive
+script and a sensor-blind negative control. It does not evaluate learning.
