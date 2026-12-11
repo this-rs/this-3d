@@ -72,8 +72,9 @@ tolerances as above, including both accepted near-unit scales (0.99991 and
 constructing the Web and native bodies, so their magnitude does not stretch
 colliders or change contact geometry. The original source is still bound into
 a Web checkpoint; this does not migrate old physics snapshots or accept a
-different source document, even when it represents the same rotation. Direct
-`PhysicsWorld` and compound-part quaternion handling is outside this slice.
+different source document, even when it represents the same rotation. The Web
+physics adapter also normalizes accepted authored local collider rotations;
+compound shapes are still not part of the native adapter.
 This does not qualify complex rotated contacts or any authored rotational path.
 
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,

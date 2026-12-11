@@ -87,12 +87,7 @@ function normalize(source,assetCatalog){
 }
 
 function quaternion(node){
-  if(node.quaternion){
-    // Scene-v2 permits small encoding error around unit length; only its
-    // orientation should reach the solver (consistent with visual transforms).
-    const norm=Math.hypot(...node.quaternion);
-    return node.quaternion.map(value=>value/norm);
-  }
+  if(node.quaternion)return node.quaternion;
   const [x,y,z]=(node.rotation??[0,0,0]).map(v=>v*Math.PI/360);
   const [a,b,c]=[x,y,z].map(Math.cos),[s,t,u]=[x,y,z].map(Math.sin);
   return [s*b*c+a*t*u,a*t*c-s*b*u,a*b*u+s*t*c,a*b*c-s*t*u];
