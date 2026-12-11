@@ -1,6 +1,9 @@
-export interface HydrostaticPlateSupport {
-  /** Zero-based actuated cell, spanning the unit-width reach. */
-  cell: number;
+export type HydrostaticPlateSupport = (
+  /** Legacy full cell of a unit-width reach. */
+  {cell: number; interval?: never} |
+  /** Physical start and end in metres measured from the left reflecting wall. */
+  {cell?: never; interval: readonly [number, number]}
+) & {
   /** Kilograms. */
   mass: number;
   /** Metres relative to the authored local bed; default zero. */
@@ -15,7 +18,7 @@ export interface HydrostaticPlateSupport {
   initialDisplacement?: number;
   /** Upward m/s; default zero. */
   initialVelocity?: number;
-}
+};
 export interface HydrostaticPlateWater {
   depth: Float64Array;
   discharge: Float64Array;

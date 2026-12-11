@@ -22,7 +22,26 @@ function cells(input,n,field,lo,hi){
   return output;
 }
 
-// Single vertical bed patch under one cell of a reflecting unit-width reach.
+function plateFootprint(cell,interval,n,dx){
+  if(interval===undefined){
+    requireValue(Number.isInteger(cell)&&cell>=0&&cell<n,'actuated cell');
+    return {selection:cell,footprint:[{index:cell,fraction:1}]};
+  }
+  requireValue(cell===undefined&&Array.isArray(interval)&&interval.length===2,'exclusive plate cell or interval');
+  const start=interval[0],end=interval[1];
+  requireValue(bounded(start,0,n*dx)&&bounded(end,0,n*dx)&&end>start,'plate interval bounds');
+  // Compute overlap in grid coordinates. Full interior cells have weight
+  // exactly one; only the edges can be fractional. Do not select by centres.
+  const first=start/dx,last=end/dx,patch=[];
+  for(let index=0;index<n;index++){
+    const fraction=Math.min(index+1,last)-Math.max(index,first);
+    if(fraction>0)patch.push({index,fraction});
+  }
+  requireValue(patch.length>0,'nonempty plate footprint');
+  return {selection:[start,end],footprint:patch};
+}
+
+// One vertical bed plate, in one cell or a bounded physical interval.
 // A fixed-tick host co-simulation, not a moving-mesh 3-D fluid solver.
 export function createHydrostaticPlate1D(options){
   requireValue(optionsWithKeys(options,['cellWidth','gravity','density','bedElevation','depth','discharge','plate','snapshot']),
@@ -33,10 +52,10 @@ export function createHydrostaticPlate1D(options){
   requireValue(bounded(density,1,25_000),'density');
   const n=initialDepth?.length;
   requireValue(Number.isInteger(n)&&n>=3&&n<=256,'cell count');
-  requireValue(optionsWithKeys(plate,['cell','mass','restDisplacement','preload','stiffness','damping',
+  requireValue(optionsWithKeys(plate,['cell','interval','mass','restDisplacement','preload','stiffness','damping',
     'initialDisplacement','initialVelocity']),'mechanical options');
-  const {cell,mass,restDisplacement=0,preload=0,stiffness,damping,initialDisplacement=0,initialVelocity=0}=plate;
-  requireValue(Number.isInteger(cell)&&cell>=0&&cell<n,'actuated cell');
+  const {cell,interval,mass,restDisplacement=0,preload=0,stiffness,damping,initialDisplacement=0,initialVelocity=0}=plate;
+  const {selection,footprint}=plateFootprint(cell,interval,n,cellWidth);
   requireValue(bounded(mass,.1,100_000),'mass');
   requireValue(bounded(restDisplacement,-1,1)&&bounded(initialDisplacement,-1,1)&&
     bounded(initialVelocity,-.9,.9),'initial or rest pose');
@@ -47,7 +66,7 @@ export function createHydrostaticPlate1D(options){
   const q0=initialDischarge===undefined?new Float64Array(n):cells(initialDischarge,n,'discharge',-1e7,1e7);
   const bed=bedElevation===undefined?new Float64Array(n):cells(bedElevation,n,'bedElevation',-100,100);
   const config=JSON.stringify([cellWidth,gravity,density,[...h0],[...q0],[...bed],
-    cell,mass,restDisplacement,preload,stiffness,damping,initialDisplacement,initialVelocity]);
+    selection,mass,restDisplacement,preload,stiffness,damping,initialDisplacement,initialVelocity]);
   if(snapshot!==undefined){
     requireValue(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&snapshot.config===config,
       'checkpoint producer or configuration');
@@ -56,7 +75,11 @@ export function createHydrostaticPlate1D(options){
       'checkpoint state');
   }
 
-  const elevation=z=>{const output=bed.slice();output[cell]+=z;return output;};
+  const elevation=z=>{
+    const output=bed.slice();
+    for(const {index,fraction} of footprint)output[index]+=fraction*z;
+    return output;
+  };
   const source=(z,h,q)=>({cellWidth,gravity,boundary:'reflecting',bedElevation:elevation(z),depth:h,discharge:q});
   let tick=snapshot?.tick??0, displacement=snapshot?.displacement??initialDisplacement, velocity=snapshot?.velocity??initialVelocity;
   let waterWork=snapshot?.waterWork??0;
@@ -66,7 +89,7 @@ export function createHydrostaticPlate1D(options){
   // Authored initial discharge must remain meaningful even when restoring.
   if(snapshot!==undefined)createShallowWater1D(source(initialDisplacement,h0,q0));
   const weight=mass*gravity;
-  const load=h=>density*gravity*cellWidth*h;
+  const loadFactor=density*gravity*cellWidth;
   let disposed=false;
   const live=()=>{if(disposed)throw new Error('Hydrostatic plate disposed');};
 
@@ -85,7 +108,11 @@ export function createHydrostaticPlate1D(options){
   function step(atTick){
     live();
     requireValue(atTick===tick&&tick<MAX_TICK,'tick (stale or invalid)');
-    const downwardWaterLoad=load(depth[cell]);
+    // Match the stroke and bed raster exactly. The solver's generic
+    // actuated-cell diagnostic counts entire touched cells, not fractions.
+    let weightedDepth=0;
+    for(const {index,fraction} of footprint)weightedDepth+=fraction*depth[index];
+    const downwardWaterLoad=loadFactor*weightedDepth;
     const upwardSupportForce=preload-stiffness*(displacement-restDisplacement)-damping*velocity;
     const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;
     // Explicit load and semi-implicit mechanical displacement. A hard
@@ -95,7 +122,7 @@ export function createHydrostaticPlate1D(options){
     requireValue(bounded(nextVelocity,-.9,.9)&&bounded(nextDisplacement,-1,1),'predicted vertical speed or stroke');
     const offsets=new Float64Array(n);
     const stroke=nextDisplacement-displacement;
-    offsets[cell]=stroke;
+    for(const {index,fraction} of footprint)offsets[index]=fraction*stroke;
 
     // Reuse the common conservative bed-ramp solver over one accepted tick.
     // The local ramp clock starts at zero; depth/discharge are the committed

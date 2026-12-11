@@ -133,3 +133,128 @@ test('unsafe stroke and stale tick do not publish; producer and config fail befo
   panel.dispose();
   throws(()=>panel.state(),/disposed/);
 });
+
+const basin=8, width=1.3, uniformLoad=7651.8, mWide=1200, spring=20_000, damper=5500;
+const phases=[[3.17,4.47],[3.295,4.595]];
+const sharpSlope=density*gravity*(width*width/basin-width);
+const coarseAndFine=[-9303.3135,-9887.9895,-10174.4415,-10403.9955];
+function oracleWeights(n,[start,end]){
+  const dx=basin/n;
+  // Independent clipped edge-distance construction; also handles an interval
+  // entirely within one cell using the total interval width bound.
+  return Array.from({length:n},(_,i)=>Math.max(0,Math.min(1,
+    (end-i*dx)/dx,((i+1)*dx-start)/dx,(end-start)/dx)));
+}
+function lake(n,interval,z=0,preload=uniformLoad+mWide*gravity){
+  const fractions=oracleWeights(n,interval);
+  return {cellWidth:basin/n,gravity,density,
+    depth:fractions.map(fraction=>h+(width/basin-fraction)*z),
+    plate:{interval,mass:mWide,preload,stiffness:spring,damping:damper,initialDisplacement:z,restDisplacement:z}};
+}
+
+test('physical width gives 7651.8 N at either N=16 phase instead of counting whole touched cells',t=>{
+  for(const [index,interval] of phases.entries()){
+    const n=16, dx=basin/n, panel=setup(t,lake(n,interval));
+    const legacyWrongLoad=oracleWeights(n,interval).filter(value=>value>0).length*density*gravity*dx*h;
+    near(legacyWrongLoad,[8829,11772][index],1e-8);
+    near(panel.step(0).downwardWaterLoad,uniformLoad,1e-8);
+    const z=.01, displaced=setup(t,lake(n,interval,z));
+    const profile=displaced.state().bedElevation;
+    near(waterVolumeFor(profile,dx),width*z,1e-14);
+    profile.forEach((value,i)=>near(value,z*oracleWeights(n,interval)[i],1e-15));
+  }
+});
+
+const waterVolumeFor=(values,dx)=>values.reduce((sum,value)=>sum+value,0)*dx;
+test('held lake force matches exact raster slope; aligned control attains the sharp limit',t=>{
+  const z=.01;
+  for(const [index,n] of [16,32,64,128].entries()){
+    const dx=basin/n, intervals=index===0?[...phases,[3,4.5]]:[phases[0]];
+    for(const interval of intervals){
+      const fractions=oracleWeights(n,interval);
+      const physicalWidth=interval[1]-interval[0];
+      const slope=density*gravity*(physicalWidth**2/basin-dx*fractions.reduce((sum,f)=>sum+f*f,0));
+      const sharp=density*gravity*(physicalWidth**2/basin-physicalWidth);
+      ok(slope>=sharp-1e-9&&slope-sharp<=density*gravity*dx/2+1e-9,'fractional-edge bound');
+      const forces=[];
+      for(const pose of [-z,z]){
+        const preload=mWide*gravity+density*gravity*physicalWidth*h+slope*pose;
+        const options=lake(n,interval,pose,preload);
+        options.depth=fractions.map(f=>h+(physicalWidth/basin-f)*pose);
+        const panel=setup(t,options), initial=panel.state();
+        const receipt=panel.step(0);
+        forces.push(receipt.downwardWaterLoad);
+        near(receipt.netUpwardForce,0,1e-8);
+        for(let tick=1;tick<10;tick++)panel.step(tick);
+        near(panel.state().displacement,pose,1e-13);
+        near(panel.state().velocity,0,1e-12);
+        near(panel.state().waterWork,0,1e-9);
+        for(let i=0;i<n;i++){
+          near(panel.state().water.depth[i],initial.water.depth[i],1e-13);
+          near(panel.state().water.discharge[i],0,1e-13);
+        }
+      }
+      const measured=(forces[1]-forces[0])/(2*z);
+      near(measured,slope,2e-7);
+      if(interval===phases[0])near(measured,coarseAndFine[index],2e-7);
+      else if(interval===phases[1])near(measured,-8739.2385,2e-7);
+      else near(measured,sharp,2e-7);
+    }
+  }
+  near(sharpSlope,-10680.6375,2e-8);
+});
+
+test('release generates signed work and remote waves without volume drift, with exact restored receipts',t=>{
+  for(const n of [16,64]){
+    for(const [index,interval] of phases.entries()){
+      const dx=basin/n, fractions=oracleWeights(n,interval);
+      const delta=index===0?40:-40, options=lake(n,interval,0,uniformLoad+mWide*gravity+delta);
+      const released=setup(t,options);
+      let restored,wave=0,feedback=0;
+      for(let tick=0;tick<120;tick++){
+        const receipt=released.step(tick), current=released.state();
+        if(tick===0){
+          near(receipt.velocity,delta*dt/mWide,1e-13);
+          near(receipt.stroke,delta*dt**2/mWide,1e-13);
+          equal(Math.sign(receipt.waterStepWork),Math.sign(delta));
+          const endForce=density*gravity*dx*fractions.reduce((sum,f,i)=>sum+f*current.water.depth[i],0);
+          equal(receipt.substeps,1);
+          near(receipt.waterStepWork,receipt.stroke*(uniformLoad+endForce)/2,1e-11);
+        }
+        if(restored)deepEqual(restored.step(tick),receipt);
+        if(tick===38)restored=setup(t,{...options,snapshot:structuredClone(released.checkpoint())});
+        wave=Math.max(wave,...Array.from(current.water.discharge,(q,i)=>fractions[i]===0&&!fractions[i-1]&&!fractions[i+1]?Math.abs(q):0));
+        feedback=Math.max(feedback,Math.abs(receipt.downwardWaterLoad-uniformLoad));
+        near(waterVolumeFor(current.water.depth,dx),basin*h,1e-12);
+        near(waterVolumeFor(current.bedElevation,dx),width*current.displacement,1e-12);
+      }
+      ok(wave>1e-5,'release propagates a wave outside the plate');
+      ok(feedback>.1,'water pressure reacting on the plate changed');
+      equal(Math.sign(released.state().displacement),Math.sign(delta));
+      equal(Math.sign(released.state().waterWork),Math.sign(delta));
+      deepEqual(restored.checkpoint(),released.checkpoint());
+    }
+  }
+});
+
+test('cell spelling and exactly aligned interval are identical in state and receipts but bind different sources',t=>{
+  const one=setup(t,{...spec,plate:{...spec.plate,preload:equilibrium+10}});
+  const {cell:legacyCell,...rest}=spec.plate;
+  const interval=[legacyCell*cellWidth,(legacyCell+1)*cellWidth];
+  const options={...spec,plate:{...rest,preload:equilibrium+10,interval}};
+  const two=setup(t,options);
+  for(let tick=0;tick<45;tick++){
+    deepEqual(one.step(tick),two.step(tick));
+    deepEqual(one.state(),two.state());
+  }
+  throws(()=>createHydrostaticPlate1D({...options,snapshot:one.checkpoint()}),/checkpoint/);
+  const wrongPhase={...options,plate:{...options.plate,interval:[interval[0]+.01,interval[1]+.01]}};
+  throws(()=>createHydrostaticPlate1D({...wrongPhase,snapshot:two.checkpoint()}),/checkpoint/);
+  for(const invalid of [{...options.plate,cell:legacyCell},{...rest},{...rest,interval:[1,1]},
+    {...rest,interval:[-1,2]},{...rest,interval:[1,100]},{...rest,interval:[0,Infinity]},
+    {...rest,interval:[1,,]},{...rest,interval:new Float64Array(interval)}]){
+    throws(()=>createHydrostaticPlate1D({...spec,plate:invalid}),/hydrostatic plate/);
+  }
+  const short=setup(t,{...spec,plate:{...rest,interval:[5.05,5.15]}});
+  near(short.step(0).downwardWaterLoad,density*gravity*.1*h,1e-9);
+});
