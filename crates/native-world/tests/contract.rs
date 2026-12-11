@@ -352,3 +352,46 @@ fn aggregate_compound_proxy_limit_matches_web_at_1024() {
         "{error}"
     );
 }
+
+#[test]
+fn prismatic_rejects_bad_limits_axes_endpoints_and_reference_frames() {
+    const SLIDE: &[u8] =
+        include_bytes!("../../../web/examples/native-conformance/prismatic-joint.json");
+    for (field, value) in [
+        ("limits", json!(null)),
+        ("limits", json!([0.1, 0.7])),
+        ("limits", json!([0, 0.0001])),
+        ("limits", json!([-0.4, 101])),
+        ("limits", json!([0.7, -0.4])),
+        ("axis", json!([0, 0.9, 0])),
+        ("axis", json!([0, 0, 0])),
+        ("axisA", json!([0, 1, 0])),
+        ("anchorB", json!([0, 0, 0.01])),
+        ("motor", json!(true)),
+    ] {
+        let mut d: Value = serde_json::from_slice(SLIDE).unwrap();
+        d["world"]["simulation"]["joints"][0][field] = value;
+        let error = run(&serde_json::to_vec(&d).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("prismatic joint") || error.contains("invalid native fixture"),
+            "{field}: {error}"
+        );
+    }
+    for (path, value) in [
+        ("/world/scene/nodes/1/rotation", json!([89, 0, 0])),
+        ("/world/simulation/bodies/0/mode", json!("kinematic")),
+        ("/world/simulation/bodies/1/mode", json!("fixed")),
+    ] {
+        let mut d: Value = serde_json::from_slice(SLIDE).unwrap();
+        *d.pointer_mut(path).unwrap() = value;
+        assert!(
+            run(&serde_json::to_vec(&d).unwrap())
+                .unwrap_err()
+                .to_string()
+                .contains("prismatic joint"),
+            "{path}"
+        );
+    }
+}

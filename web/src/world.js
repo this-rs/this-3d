@@ -1,6 +1,6 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {PhysicsWorld,validateRevoluteJoint,validateRigidShape} from './physics.js';
+import {PhysicsWorld,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
@@ -70,14 +70,19 @@ function normalize(source,assetCatalog){
   }
   const joints=list(sim.joints??[],64,'joints');
   for(const j of joints){
-    const revolute=j?.kind==='revolute';
-    object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:['kind','a','b','anchorA','anchorB'],'joint');
-    if((!revolute&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||
+    const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
+    object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
+      prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
+    if((!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||
        !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
     if(revolute){
       if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
       const pose=id=>{const node=sceneNodes.get(id);return {position:node.position??[0,0,0],rotation:quaternion(node)};};
       validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,pose(j.a),pose(j.b));
+    }else if(prismatic){
+      if(bodySpecs.get(j.a).mode!=='fixed'||bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid prismatic joint endpoints');
+      const pose=id=>{const node=sceneNodes.get(id);return {position:node.position??[0,0,0],rotation:quaternion(node)};};
+      validatePrismaticJoint(j.anchorA,j.anchorB,j.axis,j.limits,pose(j.a),pose(j.b));
     }
   }
   let terrain;
@@ -155,7 +160,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         world.addRigidBody(spec.id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
       }
       for(const j of joints){
-        if(j.kind==='revolute')world.addRevoluteJoint(j.a,j.b,j.anchorA,j.anchorB,j.axisA,j.axisB);
+        if(j.kind==='prismatic')world.addPrismaticJoint(j.a,j.b,j.anchorA,j.anchorB,j.axis,j.limits);
+        else if(j.kind==='revolute')world.addRevoluteJoint(j.a,j.b,j.anchorA,j.anchorB,j.axisA,j.axisB);
         else world.addSphericalJoint(j.a,j.b,j.anchorA,j.anchorB);
       }
       world.refreshQueries();

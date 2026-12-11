@@ -556,3 +556,93 @@ test('same-build Web checkpoint continues the kinematic compound path and post-s
     }finally{restored.dispose();}
   }finally{direct.dispose();}
 });
+
+const railInput=readFileSync(new URL('../examples/native-conformance/prismatic-joint.json',import.meta.url));
+const railFixture=JSON.parse(railInput),railIds=railFixture.world.scene.nodes.map(n=>n.id);
+
+function assertRail(trace){
+  equal(trace.frames.length,60);
+  for(const frame of trace.frames){
+    const {tick,poses:[guidePlus,plus,guideMinus,minus,free]}=frame;
+    deepEqual(frame.despawned,[]);
+    near(guidePlus.position,[-2,7,0],2e-5,'fixed positive guide');
+    near(guideMinus.position,[2,7,0],2e-5,'fixed negative guide');
+    near(plus.position,[-2,8,Math.min(.7,2*tick/60)],2e-5,`positive rail at tick ${tick}`);
+    near(minus.position,[2,8,Math.max(-.4,-2*tick/60)],2e-5,`negative rail at tick ${tick}`);
+    near(rotatedVector(plus.rotation,[0,1,0]),[0,0,1],2e-5,'local +Y is world +Z');
+    near(rotatedVector(plus.rotation,[1,0,0]),[1,0,0],2e-5,'no rotation about the slider axis');
+    const t=tick/60;
+    near(free.position,[5,8-4.905*t*t,2*t],.025,'free body falls under the same transverse force');
+  }
+  ok(trace.frames.at(-1).poses[4].position[1]<3.2);
+}
+
+test('the public prismatic rail locks rotation and transverse gravity, reaching both signed stops',async()=>{
+  assertRail(await webTrace(railFixture));
+});
+
+test('native prismatic rail matches the public Web pose trace at unchanged tolerances',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(railInput),web=await webTrace(railFixture);
+    assertRail(native);
+    compare(native,web,railIds);
+  });
+
+test('prismatic World preflight rejects invalid endpoints, frames, axes and limits',async()=>{
+  for(const change of [
+    d=>d.simulation.joints[0].axis=[0,0,0],d=>d.simulation.joints[0].axis=[0,.9,0],
+    d=>d.simulation.joints[0].axis=[0,1,NaN],d=>d.simulation.joints[0].axisA=[0,1,0],
+    d=>d.simulation.joints[0].limits=[.01,.5],d=>d.simulation.joints[0].limits=[-.0001,.0001],
+    d=>d.simulation.joints[0].limits=[-.4,101],d=>d.simulation.joints[0].limits=[.7,-.4],
+    d=>d.simulation.joints[0].limits=[-.4,.7,1],d=>delete d.simulation.joints[0].limits,
+    d=>d.scene.nodes[1].rotation=[89,0,0],d=>d.simulation.joints[0].anchorB=[0,0,.01],
+    d=>d.simulation.bodies[0].mode='kinematic',
+    d=>d.simulation.joints[0].motor={speed:1},
+  ]){
+    const source=structuredClone(railFixture.world);change(source);
+    await rejects(createWorld(source),/Invalid (joint|prismatic)|Prismatic joint anchors/);
+  }
+});
+
+test('same-build Web slider replay rejects stale wrench batches and locks transverse force and torque',async()=>{
+  const direct=await createWorld(railFixture.world);
+  try{
+    for(let i=0;i<10;i++)direct.step();
+    const snapshot=direct.checkpoint(),restored=await createWorld(railFixture.world,{snapshot});
+    try{
+      const loads={wrenches:[{body:'plus',atTick:9,force:[2,1,0],torque:[0,0,.3]}]};
+      await rejects(Promise.resolve().then(()=>restored.step([],loads)),/stale/);
+      deepEqual(restored.checkpoint(),snapshot);
+      for(let tick=10;tick<60;tick++){
+        loads.wrenches[0].atTick=tick;
+        const receipt=direct.step([],loads);
+        deepEqual(restored.step(receipt.commands,{wrenches:receipt.wrenches}),receipt);
+        deepEqual(restored.pose('plus'),direct.pose('plus'));
+        const {position,rotation}=restored.pose('plus');
+        near(position,[-2,8,Math.min(.7,2*(tick+1)/60)],.002,'load does not change direction or limits');
+        near(rotatedVector(rotation,[1,0,0]),[1,0,0],.002,'load does not create roll');
+      }
+      deepEqual(restored.checkpoint(),direct.checkpoint());
+    }finally{restored.dispose();}
+  }finally{direct.dispose();}
+});
+
+test('direct physics rejects misaligned or unbounded sliders without allocating a joint',async()=>{
+  const physics=await PhysicsWorld.create({gravity:{x:0,y:0,z:0}});
+  try{
+    const shape={kind:'sphere',radius:.1};
+    physics.addRigidBody('guide',{position:[0,3,0],fixed:true,shape});
+    physics.addRigidBody('slide',{position:[0,4,0],shape});
+    const before=physics.checkpoint();
+    const bad=()=>physics.addPrismaticJoint('guide','slide',[0,0,0],[0,0,0],[1,0,0],[-1,1]);
+    await rejects(Promise.resolve().then(bad),/anchors and body frames/);
+    const reversed=()=>physics.addPrismaticJoint('slide','guide',[0,0,0],[0,1,0],[1,0,0],[-1,1]);
+    await rejects(Promise.resolve().then(reversed),/endpoints/);
+    const unlimited=()=>physics.addPrismaticJoint('guide','slide',[0,1,0],[0,0,0],[1,0,0],[-Infinity,1]);
+    await rejects(Promise.resolve().then(unlimited),/limits/);
+    deepEqual(physics.checkpoint(),before);
+    const joint=physics.addPrismaticJoint('guide','slide',[0,1,0],[0,0,0],[.99991,0,0],[-.4,.7]);
+    ok(joint.limitsEnabled());
+    near([joint.limitsMin(),joint.limitsMax()],[-.4,.7],2e-7,'stored f32 stops');
+  }finally{physics.dispose();}
+});

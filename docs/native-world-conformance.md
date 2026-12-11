@@ -129,7 +129,7 @@ compounds. It does not imply a failure of all capsule contacts.
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
-finite box floor, authored kinematic paths, and spherical or revolute impulse
+finite box floor, authored kinematic paths, and spherical, revolute or bounded prismatic impulse
 joints. Joint endpoints must be two distinct existing body IDs. Each local-space anchor component is bounded
 to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
 the public web path. A joint with omitted kind is spherical. A revolute joint
@@ -182,3 +182,31 @@ THIS_3D_NATIVE_RUNNER="$PWD/target/debug/this-3d-native-world" \
 Without `THIS_3D_NATIVE_RUNNER`, the Node test independently checks only the
 public web path and explicitly skips the native comparison; the dedicated
 native conformance CI supplies the binary.
+
+## Passive bounded prismatic joint
+
+A slider uses `{kind:'prismatic',a,b,anchorA,anchorB,axis,limits:[min,max]}`.
+The shared `axis` is expressed in each body's local frame, with finite
+components in [−1, 1] and unit norm within 0.0001 (normalized). For the
+compatible Web/Rust slice, A must be fixed, B dynamic, with distinct IDs.
+The two initial body frames must match within a sign-invariant quaternion
+chord of 0.0001 and world anchor locations within 1 mm; author them exactly
+aligned when portability matters. Stops are finite signed distances in
+metres, within [−100, 100], containing zero with at least 1 mm total travel.
+Signed displacement is B relative to A along the signed world image of
+`axis`. The joint permits only that translation and locks relative rotation.
+Web uses Rapier's prismatic descriptor with limits enabled; Rust locks the
+same degrees of freedom and limits local LinX. Contacts stay enabled.
+Stops are solver constraints with finite precision, not an exact clamp.
+No motors, differing local frames, kinematic or double-dynamic rails are
+admitted in this slice.
+
+`prismatic-joint.json` rotates local +Y onto world +Z. Positive and negative
+initial velocities reach the +0.7 m and −0.4 m stops while resisting
+transverse gravity, unlike the unjointed falling control. All 60 tested
+poses agree between public Web and native CLI within the existing position
+and sign-invariant orientation tolerances. An additional Web test restores
+a mid-travel checkpoint, verifies rejected inputs leave it unchanged, and
+replays accepted transverse force and torque through both stops. This is
+not a qualification of arbitrary loads, connected joint chains, or native
+snapshot/wrench replay.

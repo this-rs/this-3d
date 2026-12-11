@@ -66,6 +66,24 @@ export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
   return axes;
 }
 
+// The pinned Web backend accepts one shared local axis and locks all relative
+// rotation. Admit coincident anchors and matched body frames rather than snap.
+export function validatePrismaticJoint(anchorA,anchorB,axis,limits,first,second){
+  if(!tupleIn(limits,2,-100,100)||limits[0]>0||limits[1]<0||limits[1]-limits[0]<.001)
+    throw new TypeError('Invalid prismatic joint limits');
+  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100)||
+     !tupleIn(axis,3,-1,1)||Math.abs(Math.hypot(...axis)-1)>1e-4)
+    throw new TypeError('Invalid prismatic joint anchor or axis');
+  const a=unitRotation(first.rotation), b=unitRotation(second.rotation);
+  const chord=Math.min(l2([a.x,a.y,a.z,a.w],[b.x,b.y,b.z,b.w]),
+    l2([a.x,a.y,a.z,a.w],[-b.x,-b.y,-b.z,-b.w]));
+  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
+  if(chord>1e-4||l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)
+    throw new TypeError('Prismatic joint anchors and body frames must initially align');
+  const norm=Math.hypot(...axis);
+  return axis.map(value=>value/norm);
+}
+
 function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
@@ -340,6 +358,19 @@ export class PhysicsWorld{
     const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,pose(first),pose(second));
     return this.world.createImpulseJoint(
       this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
+  }
+  addPrismaticJoint(a,b,anchorA,anchorB,axis,limits){
+    const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
+    if(!first?.isFixed()||!second?.isDynamic())throw new TypeError('Invalid prismatic joint endpoints');
+    const pose=body=>{
+      const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
+      return {position,rotation:[x,y,z,w]};
+    };
+    const u=validatePrismaticJoint(anchorA,anchorB,axis,limits,pose(first),pose(second));
+    const joint=this.R.JointData.prismatic(point(anchorA),point(anchorB),point(u));
+    joint.limitsEnabled=true;
+    joint.limits=[...limits];
+    return this.world.createImpulseJoint(joint,first,second,true);
   }
   getRigidPose(id) {
     const body=this.props.get(id)?.body;
