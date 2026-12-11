@@ -8,8 +8,10 @@ import {
 import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
-import {assembledFootprint,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
+import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
+import {residencyAdmission} from './assembled-residency.js';
+export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
@@ -57,7 +59,7 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog,signal,decodePool,limits){
+async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
   const decode=assetDecodeScheduler(decodePool),assets=new Map();
@@ -87,9 +89,14 @@ async function buildWithAssets(source,assetCatalog,signal,decodePool,limits){
     }
     const {measure,...built}=assemble(source,assets,true);
     try{
-      const footprint=measure();
+      const resources=measure();
+      const footprint=assembledTotals(resources);
       requireAssembledFootprint(footprint,limits);
-      return {...built,assets,footprint};
+      signal?.throwIfAborted();
+      const release=admit?.(resources);
+      return {...built,assets,footprint,dispose(){
+        try{built.dispose();}finally{release?.();}
+      }};
     }catch(error){built.dispose();throw error;}
   }catch(error){discard(error);}
 }
@@ -103,9 +110,9 @@ function acceptBuiltScene(built,signal){
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits}={}){
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits));
+  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency));
   return acceptBuiltScene(built,signal);
 }
 
@@ -179,7 +186,7 @@ function assemble(source,assets,measure=false){
   }
   let disposed=false;
   return {scene,camera,target,objects,
-    ...(measure?{measure:()=>assembledFootprint(scene,[...materials.values(),fallback],textures.values())}:{}),
+    ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values())}:{}),
     dispose(){
     if(disposed)return;disposed=true;
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
@@ -194,34 +201,26 @@ export function mountSceneV2(canvas,source,options){
   return mountScene(canvas,source,buildSceneV2(source),options);
 }
 
-export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,...options}={}){
+export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
   signal?.throwIfAborted();
   const document=structuredClone(source);
-  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits));
+  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency));
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}){
-  let renderer;
-  try {renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});}
-  catch(error){built.dispose();throw error;}
-  const applyClearColor=()=>renderer.setClearColor(0x101827);
-  applyClearColor();
-  // Three rebuilds its background state on restore. This listener runs
-  // after the renderer's own listener and reapplies the mounted view color.
-  canvas.addEventListener('webglcontextrestored',applyClearColor);
-  renderer.shadowMap.enabled=(source.lights??[]).some(l=>l.castsShadow===true);
+  let renderer,detach=()=>{},listening=false;
   const labels=[];
-  if(overlay){
-    for(const node of source.nodes){
-      if(!node.label)continue;
-      const element=overlay.ownerDocument.createElement('span');
-      element.textContent=node.label;
-      Object.assign(element.style,{position:'absolute',pointerEvents:'none',transform:'translate(-50%, -50%)'});
-      element.dataset.sceneLabel=node.id;overlay.append(element);
-      labels.push([built.objects.get(node.id),element]);
-    }
-  }
+  const applyClearColor=()=>renderer.setClearColor(0x101827);
+  const cleanup=()=>{
+    try{
+      detach();
+      if(listening)canvas.removeEventListener('webglcontextrestored',applyClearColor);
+      for(const [,element] of labels)element.remove();
+      labels.length=0;
+      renderer?.dispose();
+    }finally{built.dispose();}
+  };
   const screen=new Vector3(),forward=new Vector3();
   const updateLabels=()=>{
     if(!labels.length)return;
@@ -238,7 +237,28 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
   };
   let stopped=false,aspect=1,sized=false,fitted=false,orthoHalf;
   const draw=()=>{require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);updateLabels();};
-  const detach=orbit?bindOrbit(canvas,built.camera,built.target,()=>{if(sized)draw()}):()=>{};
+  try{
+    renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
+    applyClearColor();
+    // Three rebuilds its background state on restore. This listener runs
+    // after the renderer's own listener and reapplies the mounted view color.
+    canvas.addEventListener('webglcontextrestored',applyClearColor);listening=true;
+    renderer.shadowMap.enabled=(source.lights??[]).some(l=>l.castsShadow===true);
+    if(overlay){
+      for(const node of source.nodes){
+        if(!node.label)continue;
+        const element=overlay.ownerDocument.createElement('span');
+        element.textContent=node.label;
+        Object.assign(element.style,{position:'absolute',pointerEvents:'none',transform:'translate(-50%, -50%)'});
+        element.dataset.sceneLabel=node.id;
+        labels.push([built.objects.get(node.id),element]);overlay.append(element);
+      }
+    }
+    detach=orbit?bindOrbit(canvas,built.camera,built.target,()=>{if(sized)draw()}):()=>{};
+  }catch(error){
+    cleanup();
+    throw error;
+  }
   const fit=()=>{
     require(!stopped,'renderer','disposed');
     fitted=frameScene(built.scene,built.camera,built.target,aspect);
@@ -270,9 +290,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
     render:draw,
     dispose(){
       if(stopped)return;
-      stopped=true;detach();canvas.removeEventListener('webglcontextrestored',applyClearColor);
-      for(const [,el] of labels)el.remove();
-      renderer.dispose();built.dispose();
+      stopped=true;cleanup();
     },
   };
 }

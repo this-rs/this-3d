@@ -18,8 +18,13 @@ export type BuiltAssetSceneV2=BuiltSceneV2<Object3D>&{
 export type AssetDecodePool={stats():{active:number;queued:number}};
 /** Maximum active GLBs (1–8, default 2) and waiting GLBs (0–64, default 16). */
 export function createAssetDecodePool(options?:{maxInFlight?:number;maxQueued?:number}):AssetDecodePool;
+/** Assembly-time ownership totals across live builds/mounts; not transient allocations. */
+export type AssembledSceneResidency={
+  stats():Readonly<AssembledSceneFootprint&{views:number}>;
+};
+export function createAssembledSceneResidency(limits?:Partial<AssembledSceneFootprint>):AssembledSceneResidency;
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
-export type AssetSceneBuildOptions=SceneAssetOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>};
+export type AssetSceneBuildOptions=SceneAssetOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
 export type MountedSceneOptions={overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
 type Mounted={
   resize(width:number,height:number,pixelRatio?:number):void;
