@@ -7,6 +7,7 @@ import {
 
 import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
+import {disposeAssetRoots} from './asset-scene-resources.js';
 export {validateSceneV2};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
@@ -49,22 +50,7 @@ export function buildSceneV2(source){
 }
 
 function disposeAssetScenes(assets){
-  const disposables=new Set(),images=new Set();
-  for(const {root} of assets.values())root.traverse(o=>{
-    if(o.geometry)disposables.add(o.geometry);
-    if(o.skeleton)disposables.add(o.skeleton);
-    if(!o.material)return;
-    for(const material of [o.material].flat()){
-      disposables.add(material);
-      for(const value of Object.values(material)){
-        if(!value?.isTexture)continue;
-        disposables.add(value);
-        if(typeof value.image?.close==='function')images.add(value.image);
-      }
-    }
-  });
-  for(const item of disposables)item.dispose();
-  for(const image of images)image.close();
+  disposeAssetRoots(Array.from(assets.values(),asset=>asset.root));
   assets.clear();
 }
 

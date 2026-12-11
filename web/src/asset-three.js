@@ -1,6 +1,7 @@
 import {LoadingManager} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {inspectLocalGlb} from './asset-catalog.js';
+import {disposeAssetRoots} from './asset-scene-resources.js';
 
 /**
  * Decode a fresh Three instance from catalog-owned GLB bytes.
@@ -34,9 +35,17 @@ export async function loadAssetGlb(catalog,id){
     if(embeddedDecodeFailed)throw decodeError();
     throw error;
   }
-  if(embeddedDecodeFailed)throw decodeError();
-  if(result.animations.length!==metadata.clips.length||
-     result.animations.some((clip,i)=>clip.name!==metadata.clips[i]))
-    throw new TypeError('Decoded animation names do not match approved catalog');
-  return result;
+  // A resolved parse hands us ownership even when an embedded texture failed
+  // and Three filled its map with null. Dispose successful sibling resources
+  // before rejecting. If parsing itself rejects, no result graph is available.
+  try{
+    if(embeddedDecodeFailed)throw decodeError();
+    if(result.animations.length!==metadata.clips.length||
+       result.animations.some((clip,i)=>clip.name!==metadata.clips[i]))
+      throw new TypeError('Decoded animation names do not match approved catalog');
+    return result;
+  }catch(error){
+    disposeAssetRoots(result.scenes);
+    throw error;
+  }
 }
