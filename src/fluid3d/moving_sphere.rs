@@ -2,8 +2,9 @@ use super::{Axis, Fields, Grid, Physics};
 use crate::fluid::{FluidError, StepOptions};
 
 /// Sharp immersed sphere sampled at MAC face centres. SI units throughout.
-/// The entire sphere must remain within the triply periodic box; the mask
-/// does not wrap across a periodic seam.
+/// The entire sphere must remain strictly inside the triply periodic box.
+/// Tangency to either boundary on any axis is rejected; the mask and lever
+/// arms do not wrap across a periodic seam.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MovingSphere {
     /// Centre from the box origin (m).
@@ -65,6 +66,7 @@ impl Grid {
     /// The predictor is relaxed implicitly towards `V + Ω × (x − centre)`
     /// at masked faces, followed by pressure projection. No drag law or
     /// confinement correction is used. Returns CG iterations and impulse.
+    /// Tangency or crossing returns `InvalidInput("moving sphere")`.
     /// Caller velocities are unchanged on error; scratch need not be.
     pub fn step_with_moving_sphere(
         &self,
@@ -91,6 +93,8 @@ impl Grid {
     /// transport conserves total linear momentum up to rounding and external
     /// loads, but a periodic box has no cut-independent angular momentum.
     /// Only the penalty's angular impulse is guaranteed to be reciprocal.
+    /// Both old and new poses must have positive clearance on all box sides;
+    /// touching a boundary is rejected, even when the velocity points inward.
     ///
     /// On error both `fields` and `body` are unchanged; scratch need not be.
     pub fn step_with_sphere_body(
@@ -148,9 +152,9 @@ impl Grid {
                 {
                     return Err(FluidError::NonFinite("sphere velocity"));
                 }
-                if !fits(self, next.sphere) {
+                if !self.sphere_is_strictly_inside(next.sphere.center, next.sphere.radius) {
                     return Err(FluidError::InvalidInput(
-                        "new sphere pose crosses box boundary",
+                        "new sphere pose touches or crosses box boundary",
                     ));
                 }
                 Ok(impulse)
@@ -175,7 +179,7 @@ impl Penalty {
         if grid.axes != [Axis::Periodic; 3]
             || !sphere.radius.is_finite()
             || sphere.radius < grid.h
-            || !fits(grid, sphere)
+            || !grid.sphere_is_strictly_inside(sphere.center, sphere.radius)
             || !sphere.relaxation.is_finite()
             || sphere.relaxation <= 0.0
             || !mass_per_face.is_finite()
@@ -272,11 +276,4 @@ impl Penalty {
         }
         Ok(impulse)
     }
-}
-
-fn fits(grid: &Grid, sphere: MovingSphere) -> bool {
-    [grid.nx, grid.ny, grid.nz]
-        .into_iter()
-        .zip(sphere.center)
-        .all(|(n, x)| x >= sphere.radius && x + sphere.radius <= n as f64 * grid.h)
 }

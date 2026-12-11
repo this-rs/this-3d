@@ -91,3 +91,13 @@ asymptotic order and does not model finite-Re interactions with the images.
 No moving-body dynamics, rotation or torque, terminal settling, free
 surface, turbulence closure, compressibility or unbounded flow simulation
 are covered.
+
+## Boundary eligibility
+
+Fixed spheres, like prescribed and dynamic spheres, must now have strictly
+positive clearance on all six box sides. Tangency is rejected symmetrically
+with `InvalidInput("fixed sphere")`, without changing caller fields. The
+previous inclusive fit check could omit the terminal periodic face and give
+different reactions at opposite tangencies. Interior numerics and the
+centred reference benchmark above are unchanged. See the
+[boundary contract and migration risks](moving-sphere-validation.md#boundary-contract-fixed-and-moving-spheres).
