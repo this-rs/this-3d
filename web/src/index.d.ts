@@ -48,7 +48,20 @@ export class PhysicsWorld {
   makeBall(id: ActorId, x: number, y: number, z: number, options?: {radius?: number; restitution?: number; kind?: string; density?: number}): unknown;
   getPosition(id: ActorId): Vector;
   footContact(id: ActorId, x: number, z: number, sole?: number): {height: number; relative: number; normal: Vector; body: unknown} | null;
+  addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
+  addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
+  getRigidPose(id: ActorId): {position: Vec3Array; rotation: QuaternionArray} | undefined;
   checkpoint(): Checkpoint;
   dispose(): void;
 }
 export function advanceFrame(world: PhysicsWorld, commands?: readonly Command[]): {tick: number; movements: Movement[]};
+
+export type Vec3Array = [number, number, number];
+export type QuaternionArray = [number, number, number, number];
+export type RigidShape = {kind: 'sphere'; radius: number}
+  | {kind: 'box'; halfExtents: Vec3Array}
+  | {kind: 'capsule'; radius: number; halfHeight: number};
+export interface RigidBodySpec {
+  position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
+  fixed?: boolean; density?: number; friction?: number; restitution?: number;
+}

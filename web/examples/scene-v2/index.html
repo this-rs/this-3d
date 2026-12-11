@@ -6,12 +6,12 @@
 body{max-width:60rem;margin:auto;padding:clamp(1rem,5vw,3rem)}
 h1{margin:.4rem 0;font-size:clamp(1.7rem,5vw,3rem)}
 p{color:#b4c3df} canvas{width:100%;display:block;aspect-ratio:16/10;border-radius:1rem}
-footer{padding:1rem 0}
+footer{padding:1rem 0} button{padding:.5rem 1rem;margin-right:.5rem}
 </style>
-<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
-<h1>Scene v2</h1><p>A mesh, a procedural material, a free camera. No game or server dependency.</p>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<h1>Scene v2</h1><p>A mesh, a procedural material, a free camera. Play to load the physics engine.</p>
 <canvas aria-label="Orange crystal above a checkered floor"></canvas>
-<footer id="status" role="status">Starting renderer…</footer>
+<footer><button id="play" disabled>Play</button><button id="restart" disabled>Replay</button> <span id="status" role="status">Starting renderer…</span></footer>
 <script type="module">
 import {mountSceneV2} from '../../src/scene-v2.js';
 import {scene} from './fixture.js';
@@ -21,7 +21,48 @@ try{
   const draw=()=>{view.resize(canvas.clientWidth,canvas.clientHeight,Math.min(devicePixelRatio,2));view.render();};
   draw();status.textContent='Rendered with WebGL';status.dataset.ready='true';
   const observer=new ResizeObserver(draw);observer.observe(canvas);
-  addEventListener('pagehide',()=>{observer.disconnect();view.dispose();},{once:true});
+  const play=document.querySelector('#play'), restart=document.querySelector('#restart');
+  const bodies=[{id:'crystal',shape:{kind:'sphere',radius:.47},restitution:.28}];
+  let simulation,start,create,running=false, busy=false, frameId, lastTime, closed=false;
+  play.disabled=false;
+  function animate(now){
+    if(!running)return;
+    const elapsed=lastTime===undefined?0:(now-lastTime)/1000;lastTime=now;
+    simulation.advance(elapsed);
+    view.render();
+    status.textContent='Tick '+simulation.tick+' · crystal Y '+view.objects.get('crystal').position.y.toFixed(2)+' m';
+    status.dataset.tick=simulation.tick;
+    frameId=requestAnimationFrame(animate);
+  }
+  const run=()=>{lastTime=undefined;running=true;play.textContent='Pause';frameId=requestAnimationFrame(animate);};
+  play.onclick=async()=>{
+    if(busy)return;
+    if(running){running=false;cancelAnimationFrame(frameId);play.textContent='Play';return;}
+    busy=true;play.disabled=true;
+    try{
+      if(!simulation){
+        ({createSceneSimulation:create}=await import('../../src/simulation.js'));
+        const value=await create(view,bodies);
+        if(closed){value.dispose();return;}
+        simulation=value;start=simulation.checkpoint();restart.disabled=false;
+      }
+      run();
+    }catch(error){status.textContent='Physics unavailable: '+error.message;}
+    finally{busy=false;play.disabled=false;}
+  };
+  restart.onclick=async()=>{
+    if(busy||!start)return;
+    busy=true;running=false;cancelAnimationFrame(frameId);play.disabled=restart.disabled=true;
+    try{
+      const value=await create(view,bodies,{checkpoint:start});
+      if(closed){value.dispose();return;}
+      simulation.dispose();simulation=value;run();
+    }catch(error){play.textContent='Play';status.textContent='Replay unavailable: '+error.message;}
+    finally{busy=false;play.disabled=restart.disabled=false;}
+  };
+  addEventListener('pagehide',()=>{
+    closed=true;running=false;cancelAnimationFrame(frameId);observer.disconnect();simulation?.dispose();view.dispose();
+  },{once:true});
 }catch(error){status.textContent='Scene unavailable: '+error.message;}
 </script>
 </html>
