@@ -62,6 +62,10 @@
     "./decisions": {
       "types": "./web/src/decision-scheduler.d.ts",
       "import": "./web/src/decision-scheduler.js"
+    },
+    "./lab": {
+      "types": "./web/src/lab.d.ts",
+      "import": "./web/src/lab.js"
     }
   }
 }

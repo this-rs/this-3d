@@ -40,6 +40,10 @@
     "./decisions": {
       "types": "./src/decision-scheduler.d.ts",
       "import": "./src/decision-scheduler.js"
+    },
+    "./lab": {
+      "types": "./src/lab.d.ts",
+      "import": "./src/lab.js"
     }
   },
   "engines": {

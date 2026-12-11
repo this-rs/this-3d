@@ -17,7 +17,7 @@
     ]
   },
   "simulation":{
-    "actors":[{"id":"pilot","speed":2,"sight":8},{"id":"observer","sight":8}],
+    "actors":[{"id":"pilot","speed":2,"sight":8,"spawnJitter":0.08},{"id":"observer","sight":8}],
     "bodies":[
       {"id":"wall","mode":"fixed","shape":{"kind":"box","halfExtents":[0.2,0.7,1.2]}},
       {"id":"goal","mode":"fixed","shape":{"kind":"sphere","radius":0.21}},
