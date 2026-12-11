@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import {createWorld, type BodyWrench, type WorldDocument} from '@this-rs/3d/world';
+import {createWorld, type BodyWrench, type SensorEvent, type WorldDocument} from '@this-rs/3d/world';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
 const scene: SceneV2 = {version: '2', nodes: [
+  {id: 'zone', position: [0,2,0], primitive: {kind: 'sphere', radius: .5}},
   {id: 'ball', position: [0,2,0], primitive: {kind: 'sphere', radius: .25}},
 ]};
 const document: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
+  {id: 'zone', mode: 'fixed', sensor: true, shape: {kind: 'sphere', radius: .5}},
   {id: 'ball', mode: 'dynamic', density: 600, collisionGroups: [0x8000, 0xffff], shape: {kind: 'sphere', radius: .25}},
 ]}};
 assert.equal(validateSceneV2(scene).version, '2');
@@ -23,6 +25,11 @@ if (false) {
     {id: 'ball', mode: 'dynamic', collisionGroups: [1], shape: {kind: 'sphere', radius: .25}},
   ]}};
   void malformed;
+  const dynamicSensor: WorldDocument = {format: 'this.world/1', scene, simulation: {bodies: [
+    // @ts-expect-error Sensors must be fixed, not dynamic.
+    {id: 'zone', mode: 'dynamic', sensor: true, shape: {kind: 'sphere', radius: .5}},
+  ]}};
+  void dynamicSensor;
 }
 
 const world = await createWorld(document);
@@ -34,7 +41,10 @@ try {
   assert.ok(state.mass > 30 && state.mass < 40);
   assert.deepEqual(state.centerOfMass, started.position);
   const force: BodyWrench = {body: 'ball', atTick: world.tick, force: [0,1,0]};
-  assert.deepEqual(world.step([], {wrenches: [force]}).wrenches?.[0]?.force, force.force);
+  const receipt=world.step([], {wrenches: [force]});
+  assert.deepEqual(receipt.wrenches?.[0]?.force, force.force);
+  const entry: SensorEvent | undefined=receipt.sensorEvents?.[0];
+  assert.deepEqual(entry,{sensor:'zone',body:'ball',kind:'enter'});
   for (let i=1; i<12; i++) world.step();
   const finished = world.pose('ball');
   assert.ok(finished && finished.position[1] < started.position[1]-.1);

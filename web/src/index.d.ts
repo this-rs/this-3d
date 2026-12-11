@@ -84,4 +84,6 @@ export interface RigidBodySpec {
   fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
   /** [membership, filter] unsigned 16-bit masks for physical collision pairs; both directions must match. Defaults to all bits. */
   collisionGroups?: CollisionGroups;
+  /** A non-solid fixed primitive. See WorldDocument for journal support. */
+  sensor?: true;
 }
