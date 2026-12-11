@@ -5,7 +5,7 @@
 //! hold bit-identical positions, normals and UVs along their shared border. That
 //! holds as long as the [`HeightField`] returns the same value for the same input.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -15,13 +15,15 @@ pub const GRID_LIMIT: i64 = 1 << 20;
 pub const MAX_CELLS: u32 = 256;
 pub const MAX_CHUNKS: usize = 4096;
 pub const MAX_RADIUS: u32 = 31;
+/// Maximum independent interest windows in one cache update.
+pub const MAX_WINDOWS: usize = 16;
 pub const MAX_HEIGHT: f64 = 1.0e12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ChunkError {
     /// `cells`, `cell_size` or the chunk budget is outside its documented range.
     InvalidSpec,
-    /// Non-finite centre or radius above [`MAX_RADIUS`].
+    /// Too many windows, a non-finite centre or radius above [`MAX_RADIUS`].
     InvalidRequest,
     /// The requested square or its staging overlap exceeds a cache budget.
     Budget,
@@ -265,7 +267,45 @@ pub struct TerrainByteLimits {
     pub max_staged_peak_bytes: u64,
 }
 
-/// A bounded synchronous working set around one point of interest.
+/// One requested square, with a centre in metres and radius in chunks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerrainWindow {
+    pub x: f64,
+    pub z: f64,
+    pub radius: u32,
+}
+
+#[derive(Clone, Copy)]
+struct WindowBounds {
+    min: ChunkCoord,
+    max: ChunkCoord,
+}
+
+impl WindowBounds {
+    fn new(
+        grid: GridSpec,
+        TerrainWindow { x, z, radius }: TerrainWindow,
+    ) -> Result<Self, ChunkError> {
+        let center = grid.chunk_at(x, z)?;
+        let r = radius as i32;
+        let min = ChunkCoord::new(center.x - r, center.z - r);
+        let max = ChunkCoord::new(center.x + r, center.z + r);
+        grid.check(min)?;
+        grid.check(max)?;
+        Ok(Self { min, max })
+    }
+
+    fn coords(self) -> impl Iterator<Item = ChunkCoord> {
+        (self.min.z..=self.max.z)
+            .flat_map(move |z| (self.min.x..=self.max.x).map(move |x| ChunkCoord::new(x, z)))
+    }
+
+    fn contains(self, c: &ChunkCoord) -> bool {
+        (self.min.x..=self.max.x).contains(&c.x) && (self.min.z..=self.max.z).contains(&c.z)
+    }
+}
+
+/// A bounded synchronous working set around one or more points of interest.
 #[derive(Debug)]
 pub struct TerrainChunks {
     grid: GridSpec,
@@ -349,17 +389,54 @@ impl TerrainChunks {
         if target > self.max_chunks {
             return Err(ChunkError::Budget);
         }
-        let center = self.grid.chunk_at(x, z)?;
-        let r = radius as i32;
-        let (min, max) = (
-            ChunkCoord::new(center.x - r, center.z - r),
-            ChunkCoord::new(center.x + r, center.z + r),
-        );
-        // Check the whole request before sampling anything.
-        self.grid.check(min)?;
-        self.grid.check(max)?;
-        let wanted =
-            |c: &ChunkCoord| (min.x..=max.x).contains(&c.x) && (min.z..=max.z).contains(&c.z);
+        let bounds = WindowBounds::new(self.grid, TerrainWindow { x, z, radius })?;
+        self.update_selected(target, bounds.coords(), |c| bounds.contains(c), field)
+    }
+
+    /// Keep the deduplicated union of up to [`MAX_WINDOWS`] interest squares.
+    ///
+    /// The empty slice evicts all chunks. Input order and duplicates do not
+    /// affect sample order or the diff; chunks are visited in row-major (z, x)
+    /// order. Bounds and shared budgets are checked before calling the field.
+    /// As with [`Self::update`], an error leaves the previous cache intact.
+    pub fn update_windows(
+        &mut self,
+        windows: &[TerrainWindow],
+        field: &impl HeightField,
+    ) -> Result<ChunkDiff, ChunkError> {
+        if windows.len() > MAX_WINDOWS
+            || windows
+                .iter()
+                .any(|w| w.radius > MAX_RADIUS || !w.x.is_finite() || !w.z.is_finite())
+        {
+            return Err(ChunkError::InvalidRequest);
+        }
+        let bounds = windows
+            .iter()
+            .map(|w| WindowBounds::new(self.grid, *w))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut union = BTreeSet::new();
+        for coord in bounds.into_iter().flat_map(WindowBounds::coords) {
+            if union.len() == self.max_chunks && !union.contains(&coord) {
+                return Err(ChunkError::Budget);
+            }
+            union.insert(coord);
+        }
+        self.update_selected(
+            union.len(),
+            union.iter().copied(),
+            |c| union.contains(c),
+            field,
+        )
+    }
+
+    fn update_selected(
+        &mut self,
+        target: usize,
+        coords: impl Iterator<Item = ChunkCoord>,
+        wanted: impl Fn(&ChunkCoord) -> bool,
+        field: &impl HeightField,
+    ) -> Result<ChunkDiff, ChunkError> {
         if let Some(limits) = self.limits {
             let reused = self.resident.keys().filter(|c| wanted(c)).count();
             let missing = target - reused;
@@ -384,12 +461,9 @@ impl TerrainChunks {
             }
         }
         let mut fresh = Vec::new();
-        for cz in min.z..=max.z {
-            for cx in min.x..=max.x {
-                let coord = ChunkCoord::new(cx, cz);
-                if !self.resident.contains_key(&coord) {
-                    fresh.push(TerrainChunk::generate(self.grid, coord, field)?);
-                }
+        for coord in coords {
+            if !self.resident.contains_key(&coord) {
+                fresh.push(TerrainChunk::generate(self.grid, coord, field)?);
             }
         }
         let stale: Vec<_> = self
