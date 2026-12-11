@@ -68,3 +68,55 @@ export interface SpatialWaterExchange1D {
 }
 
 export function createSpatialWaterExchange1D(options: SpatialWaterExchangeOptions): Promise<SpatialWaterExchange1D>;
+
+export type WaterXZ = readonly [number, number];
+export interface SpatialWaterExchange2DOptions {
+  nx: number;
+  nz: number;
+  /** Cell dimensions in metres. Grid is flat, reflecting, centred on (0,0). */
+  dx: number;
+  dz: number;
+  /** kg/m³ and kg respectively. */
+  density: number;
+  bodyMass: number;
+  /** Initial horizontal world position (m) and velocity (m/s). */
+  initialBodyPosition?: WaterXZ;
+  initialBodyVelocity?: WaterXZ;
+  /** Row-major cell averages, strictly wet. */
+  depth: readonly number[] | Float64Array;
+  dischargeX?: readonly number[] | Float64Array;
+  dischargeZ?: readonly number[] | Float64Array;
+  snapshot?: SpatialWaterExchange2DCheckpoint;
+}
+export interface SpatialWaterExchange2DCheckpoint {
+  readonly format: 'this-3d.spatial-water-exchange-2d/1';
+  readonly config: string;
+  readonly tick: number;
+  readonly world: WorldSnapshot;
+  readonly water: import('./shallow-water-2d.js').ShallowWater2DCheckpoint;
+}
+export interface SpatialWaterExchange2DState {
+  tick: number;
+  time: number;
+  bodyMass: number;
+  bodyPosition: [number,number];
+  bodyVelocity: [number,number];
+  water: Pick<import('./shallow-water-2d.js').ShallowWater2DState,'depth'|'dischargeX'|'dischargeZ'>;
+}
+export interface SpatialWaterExchange2DReceipt {
+  tick: number;
+  /** Row-major cells and bilinear weights at the actual pre-step COM. */
+  stencil: {cell:number;weight:number}[];
+  waterImpulse: [number,number];
+  bodyImpulse: [number,number];
+  measuredBodyImpulse: [number,number];
+  world: TickReceipt;
+}
+export interface SpatialWaterExchange2D {
+  state(): SpatialWaterExchange2DState;
+  checkpoint(): SpatialWaterExchange2DCheckpoint;
+  /** One atomic 60 Hz tick. The optional vector is the water impulse in N·s. */
+  step(atTick: number, waterImpulse?: WaterXZ): Promise<SpatialWaterExchange2DReceipt>;
+  dispose(): void;
+}
+export function createSpatialWaterExchange2D(options: SpatialWaterExchange2DOptions): Promise<SpatialWaterExchange2D>;

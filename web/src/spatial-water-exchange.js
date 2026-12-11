@@ -158,3 +158,5 @@ export async function createSpatialWaterExchange1D(options){
   }
   return Object.freeze({state,checkpoint,step,dispose});
 }
+
+export {createSpatialWaterExchange2D} from './spatial-water-exchange-2d.js';
