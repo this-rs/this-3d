@@ -58,10 +58,19 @@ export function advanceFrame(world: PhysicsWorld, commands?: readonly Command[])
 
 export type Vec3Array = [number, number, number];
 export type QuaternionArray = [number, number, number, number];
-export type RigidShape = {kind: 'sphere'; radius: number}
+export type PrimitiveRigidShape = {kind: 'sphere'; radius: number}
   | {kind: 'box'; halfExtents: Vec3Array}
   | {kind: 'capsule'; radius: number; halfHeight: number};
+export type CompoundColliderPart = {
+  shape: PrimitiveRigidShape;
+  /** Translation from the body origin, in metres. */
+  position?: Vec3Array;
+  /** Local unit quaternion, in x/y/z/w order. */
+  rotation?: QuaternionArray;
+};
+/** Non-nested compound of 1–16 parts attached to one rigid body. */
+export type RigidShape = PrimitiveRigidShape | {kind: 'compound'; parts: CompoundColliderPart[]};
 export interface RigidBodySpec {
   position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
-  fixed?: boolean; density?: number; friction?: number; restitution?: number;
+  fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
 }
