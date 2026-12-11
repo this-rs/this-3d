@@ -65,6 +65,8 @@ struct Simulation {
     bodies: Vec<Body>,
     #[serde(default)]
     paths: Vec<Path>,
+    #[serde(default)]
+    joints: Vec<Joint>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,6 +100,16 @@ enum Shape {
     Sphere {
         radius: f64,
     },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Joint {
+    a: String,
+    b: String,
+    #[serde(rename = "anchorA")]
+    anchor_a: [f64; 3],
+    #[serde(rename = "anchorB")]
+    anchor_b: [f64; 3],
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -161,6 +173,9 @@ impl Document {
         if self.scene.nodes.len() > 256 || sim.bodies.len() > 256 || sim.paths.len() > 64 {
             return Err(invalid("Native scene/body/path limit exceeded"));
         }
+        if sim.joints.len() > 64 {
+            return Err(invalid("Native joint limit exceeded (64)"));
+        }
         if sim.gravity[0] != 0. || sim.gravity[2] != 0. || !within([sim.gravity[1]], -100., 0.) {
             return Err(invalid("Expected downward Y gravity"));
         }
@@ -220,6 +235,19 @@ impl Document {
                     .any(|k| k.tick > MAX_WORLD_TICK || !within(k.position, -1000., 1000.))
             {
                 return Err(invalid(format!("Invalid native path: {}", p.id)));
+            }
+        }
+        for joint in &sim.joints {
+            if joint.a == joint.b
+                || !bodies.contains_key(joint.a.as_str())
+                || !bodies.contains_key(joint.b.as_str())
+                || !within(joint.anchor_a, -100., 100.)
+                || !within(joint.anchor_b, -100., 100.)
+            {
+                return Err(invalid(format!(
+                    "Invalid native spherical joint: {} to {}",
+                    joint.a, joint.b
+                )));
             }
         }
         Ok(nodes)
@@ -316,6 +344,17 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         .friction(b.friction as f32)
         .restitution(b.restitution as f32);
         handles.insert(b.id.as_str(), physics.insert(body, collider).0);
+    }
+    for joint in &sim.joints {
+        let spherical = SphericalJointBuilder::new()
+            .local_anchor1(vec3(joint.anchor_a))
+            .local_anchor2(vec3(joint.anchor_b))
+            .contacts_enabled(true);
+        physics.insert_impulse_joint(
+            handles[joint.a.as_str()],
+            handles[joint.b.as_str()],
+            spherical,
+        );
     }
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
     for tick in 1..=fixture.ticks {

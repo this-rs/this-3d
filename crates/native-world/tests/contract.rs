@@ -24,7 +24,7 @@ fn same_build_fresh_runs_produce_identical_trace() {
 
 #[test]
 fn unsupported_world_capabilities_are_rejected() {
-    for field in ["actors", "joints", "terrain"] {
+    for field in ["actors", "terrain"] {
         rejected(
             |doc| doc["world"]["simulation"][field] = json!([]),
             "unknown field",
@@ -105,4 +105,53 @@ fn visual_scene_limits_match_web_without_tightening_physics() {
     source["world"]["simulation"]["bodies"][0]["shape"]["radius"] = json!(0.001);
     source["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"][0] = json!(0.001);
     run(&serde_json::to_vec(&source).unwrap()).unwrap();
+}
+
+#[test]
+fn spherical_joint_rejects_bad_endpoints_and_anchors() {
+    let joint = json!({"a":"ball", "b":"landmark", "anchorA":[0,0,0], "anchorB":[0,0,0]});
+    for (field, value) in [
+        ("a", json!("landmark")),
+        ("b", json!("unknown")),
+        ("anchorA", json!([100.001, 0, 0])),
+        ("anchorB", json!([0, -100.001, 0])),
+    ] {
+        rejected(
+            |d| {
+                let mut bad = joint.clone();
+                bad[field] = value;
+                d["world"]["simulation"]["joints"] = json!([bad]);
+            },
+            "Invalid native spherical joint",
+        );
+    }
+    rejected(
+        |d| {
+            let mut bad = joint.clone();
+            bad["anchorA"] = json!([1, 2]);
+            d["world"]["simulation"]["joints"] = json!([bad]);
+        },
+        "expected an array of length 3",
+    );
+    rejected(
+        |d| {
+            let mut bad = joint.clone();
+            bad["motor"] = json!(true);
+            d["world"]["simulation"]["joints"] = json!([bad]);
+        },
+        "unknown field",
+    );
+}
+
+#[test]
+fn spherical_joint_limits_are_inclusive() {
+    let joint = json!({"a":"ball", "b":"landmark", "anchorA":[-100,0,0], "anchorB":[100,0,0]});
+    rejected(
+        |d| d["world"]["simulation"]["joints"] = json!(vec![joint.clone(); 65]),
+        "Native joint limit exceeded (64)",
+    );
+    let mut at_limit = document();
+    at_limit["ticks"] = json!(1);
+    at_limit["world"]["simulation"]["joints"] = json!(vec![joint; 64]);
+    run(&serde_json::to_vec(&at_limit).unwrap()).unwrap();
 }
