@@ -42,8 +42,10 @@ all set to zero. The open lane follows the independent ballistic positions
 and passes the slab's X range on tick 2; the other sphere stays on the entry
 side within 2 cm of the nominal contact centre (finite solver slop, not
 zero penetration). Native and web positions must agree to 20 µm on this
-fixture. This checks one axial sphere/box CCD case, not arbitrary collider
-pairs, grazing impacts, or general collision parity.
+fixture. This checks one axial high-speed sphere/box case, not arbitrary
+collider pairs, grazing impacts, or general collision parity. In a local web
+control, turning off the rigid body’s explicit CCD flag did not make this
+case tunnel; the fixture does not isolate a particular solver mechanism.
 
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based

@@ -142,11 +142,11 @@ function assertThinWall(trace){
   }
 }
 
-test('public web World stops a 96 m/s sphere at a 4 cm slab outside the floor',async()=>{
+test('public web World stops a 96 m/s sphere at a 4 cm slab above the floor',async()=>{
   assertThinWall(await webTrace(wallFixture));
 });
 
-test('native CCD agrees with the clear-lane and thin-wall web controls',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+test('native collision response agrees with the clear-lane and thin-wall web controls',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const native=nativeTrace(wallInput);
   assertThinWall(native);
   compare(native,await webTrace(wallFixture),['slab','stopped','open-lane']);
