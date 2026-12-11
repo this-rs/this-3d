@@ -3,6 +3,8 @@ export interface ShallowWaterBedMotion {
   offsets: readonly number[] | Float64Array;
   /** Ramp length in seconds. Thereafter the final bed is held. */
   duration: number;
+  /** Opt-in hydrostatic load/work diagnostic density, in kg/m³ (1–25000). */
+  hydrostaticDensity?: number;
 }
 export interface ShallowWaterOptions {
   /** Metres, on a uniform mesh. */
@@ -33,6 +35,20 @@ export interface ShallowWaterCheckpoint extends ShallowWaterState {
   format: 'this-3d.shallow-water/1';
   producer: string;
   config: string;
+  bedHydrostatics?: {workOnWater: number; initialMechanicalEnergy: number};
+}
+export interface ShallowWaterBedHydrostatics {
+  time: number;
+  /** Hydrostatic downward load magnitude over the whole bed, in N. */
+  totalDownwardLoad: number;
+  /** Load magnitude in N over cells with a nonzero prescribed stroke. */
+  actuatedDownwardLoad: number;
+  /** Accumulated signed hydrostatic work supplied by the bed, in J. */
+  workOnWater: number;
+  kineticEnergy: number;
+  potentialEnergy: number;
+  /** Mechanical energy change minus bed work, in J; not an exact dissipation ledger. */
+  energyResidual: number;
 }
 export interface ShallowWaterCellImpulse {
   /** Zero-based cell index. A cell may receive at most one impulse in a batch. */
@@ -53,6 +69,8 @@ export interface ShallowWater1D {
   state(): ShallowWaterState;
   /** Detached bed elevations at the committed time in metres. */
   bedElevation(): Float64Array;
+  /** Committed hydrostatic/energy diagnostics, only with hydrostaticDensity. */
+  bedHydrostatics(): ShallowWaterBedHydrostatics | undefined;
   checkpoint(): ShallowWaterCheckpoint;
   /** Advance the given seconds or throw without changing state. */
   advance(seconds: number, source?: ShallowWaterImpulseBatch): {time: number; substeps: number};
