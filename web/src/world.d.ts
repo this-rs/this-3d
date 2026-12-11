@@ -45,6 +45,20 @@ export type WorldRayHit = {
   /** Unit world-space surface normal, oriented against the ray. */
   normal: Vec3Array;
 };
+export type PointSpringSpec = {
+  body: string;
+  /** Material point in authored body-local metres, relative to the pose origin, not COM. */
+  localAnchor: readonly [number, number, number];
+  /** Target in world metres; optional target velocity is in world m/s. */
+  target: readonly [number, number, number];
+  targetVelocity?: readonly [number, number, number];
+  /** N/m and N·s/m respectively. */
+  stiffness: number;
+  damping: number;
+  /** Caps on the resulting force (N) and COM moment (N·m). */
+  maxForce: number;
+  maxTorque: number;
+};
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
@@ -55,6 +69,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
   rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
+  /** Sample a detached current-tick soft point handle; applies nothing. */
+  pointSpring(spec: PointSpringSpec): AppliedBodyWrench;
   /** Query authored simulation rigid bodies, not actors, terrain or renderables. */
   raycast(query: WorldRay): WorldRayHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
