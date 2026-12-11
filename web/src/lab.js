@@ -12,12 +12,12 @@ const asMeasure=value=>{
 
 // The host chooses policy and measurements. Policy receives only the actor's
 // observation, never host handles, worlds, or the name of the experiment arm.
-export async function runTrial({source,actor,seed,ticks,policy,observe,measure}, {capture=false,signal}={}){
+export async function runTrial({source,actor,seed,ticks,policy,observe,measure,assetCatalog}, {capture=false,signal}={}){
   if(typeof actor!=='string'||!unsigned(seed)||!Number.isInteger(ticks)||ticks<1||ticks>MAX_EPISODE||typeof policy!=='function')
     throw new TypeError('Invalid trial configuration');
   signal?.throwIfAborted();
   const document={...structuredClone(source),seed};
-  const world=await createWorld(document,{journalLimit:0});
+  const world=await createWorld(document,{journalLimit:0,assetCatalog});
   try {
     const port=world.actor(actor);
     const decide=await policy({seed});
@@ -65,10 +65,10 @@ export async function runPairedExperiment(config,{capture=false,signal}={}){
 
 // Reapply accepted inputs, not policy calls. Checks tick, intent receipts
 // and observable final state; it does not claim semantic equivalence between builds.
-export async function replayTrial(source,trial,{signal}={}){
+export async function replayTrial(source,trial,{signal,assetCatalog}={}){
   if(trial?.format!==TRIAL_FORMAT||!unsigned(trial.seed)||!Array.isArray(trial.trace)||
       trial.trace.length!==trial.ticks||trial.trace.length>MAX_EPISODE)throw new TypeError('Invalid captured trial');
-  const world=await createWorld({...structuredClone(source),seed:trial.seed},{journalLimit:0});
+  const world=await createWorld({...structuredClone(source),seed:trial.seed},{journalLimit:0,assetCatalog});
   try{
     for(const entry of trial.trace){
       signal?.throwIfAborted();

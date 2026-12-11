@@ -68,7 +68,29 @@ function localServer(){
     });
     assert.ok(differs,'shadow toggle must change WebGL pixels');
    }
-   console.log(viewport.width,'px: visible label, orbit, framing, command collision and replay passed'+(viewport.width===1024?' (shadow pixels differ)':''));
+   const pickPoint=await page.evaluate(async()=>{
+    const {mountSceneV2}=await import('/src/scene-v2.js');
+    const {pickSceneObject}=await import('/src/three.js');
+    const c=document.createElement('canvas');
+    Object.assign(c.style,{position:'fixed',left:'27px',top:'19px',width:'180px',height:'100px',zIndex:'1000'});
+    document.body.append(c);
+    const v=mountSceneV2(c,{version:'2',camera:{kind:'orthographic',position:[0,0,5]},
+      nodes:[{id:'interface-control',primitive:{kind:'box'}}]});
+    v.resize(180,100,2);v.render();
+    const rect=c.getBoundingClientRect();
+    c.addEventListener('pointerdown',e=>{
+      c.dataset.picked=pickSceneObject(v.camera,v.objects,{clientX:e.clientX,clientY:e.clientY,
+        rect:c.getBoundingClientRect()})?.id??'none';
+      v.dispose();
+    },{once:true});
+    c.id='picking-witness';
+    return {x:rect.left+rect.width/2,y:rect.top+rect.height/2,pixels:c.width,css:rect.width};
+   });
+   assert.equal(pickPoint.pixels,2*pickPoint.css);
+   await page.mouse.click(pickPoint.x,pickPoint.y);
+   assert.equal(await page.locator('#picking-witness').getAttribute('data-picked'),'interface-control');
+   assert.deepEqual(errors,[]);
+   console.log(viewport.width,'px: visible label, orbit, framing, command collision, replay and pointer selection passed'+(viewport.width===1024?' (shadow pixels differ)':''));
    await page.close();
   }
  }finally{await browser?.close();server.close();}

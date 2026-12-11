@@ -41,6 +41,7 @@ async function main(){
     await page.waitForFunction(()=>window.assetWitness,null,{timeout:8000}).catch(e=>{
       throw new Error('Witness startup failed: '+JSON.stringify({errors,denied}),{cause:e});
     });
+    await page.evaluate(()=>window.assetWitness.prepareModules().then(()=>undefined));
     sealed=true;
     const result=await page.evaluate(async()=>{
       // Report a bounded failure rather than hanging if a decoder never settles.

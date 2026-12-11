@@ -1,4 +1,4 @@
-import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Sphere, Vector3} from 'three';
+import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3} from 'three';
 
 /**
  * Replace explicitly opted-in static, single-material direct children by
@@ -72,4 +72,53 @@ export function terrainMesh({vertices, uv, triangles, cells}, material, span=32)
     root.add(patch);
   }
   return root;
+}
+
+/**
+ * Map a CSS-pixel pointer to the visible geometry of a registered scene node.
+ * The registration map belongs to the host (e.g. buildSceneV2(...).objects).
+ * This is render-side picking, not a physics query or an input handler.
+ */
+export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
+  if(!camera?.isPerspectiveCamera&&!camera?.isOrthographicCamera)
+    throw new TypeError('Expected a perspective or orthographic camera');
+  if(![clientX,clientY,rect?.left,rect?.top,rect?.width,rect?.height].every(Number.isFinite)||
+     rect.width<=0||rect.height<=0)throw new RangeError('Expected finite pointer and viewport dimensions');
+  const x=(clientX-rect.left)/rect.width,y=(clientY-rect.top)/rect.height;
+  if(x<0||x>1||y<0||y>1)return null;
+
+  const ids=new Map();
+  for(const [id,root] of objects){
+    if(typeof id!=='string'||!id||!root?.isObject3D||ids.has(root))
+      throw new TypeError('Expected unique scene objects keyed by nonempty IDs');
+    ids.set(root,id);
+  }
+  const meshes=[];
+  for(const root of ids.keys()){
+    let covered=false,hidden=false;
+    for(let p=root.parent;p;p=p.parent){
+      if(!p.visible){hidden=true;break;}
+      if(ids.has(p))covered=true;
+    }
+    if(covered||hidden)continue;
+    root.updateWorldMatrix(true,true);
+    root.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});
+  }
+  camera.updateWorldMatrix(true,false);
+  const ray=new Raycaster(),projected=new Vector3();
+  ray.layers.mask=camera.layers.mask;
+  ray.setFromCamera(new Vector2(2*x-1,1-2*y),camera);
+  for(const hit of ray.intersectObjects(meshes,false)){
+    const o=hit.object;
+    const material=Array.isArray(o.material)?o.material[hit.face?.materialIndex]:o.material;
+    if(!material?.visible||(material.transparent&&material.opacity===0))continue;
+    // Projection depth, not radial distance, matches the camera clip planes.
+    const z=projected.copy(hit.point).project(camera).z;
+    if(!Number.isFinite(z)||z < -1-1e-7||z > 1+1e-7)continue;
+    for(let ancestor=o;ancestor;ancestor=ancestor.parent){
+      if(ids.has(ancestor))return {id:ids.get(ancestor),distance:hit.distance,
+        point:hit.point.toArray(),...(hit.instanceId===undefined?{}:{instanceId:hit.instanceId})};
+    }
+  }
+  return null;
 }

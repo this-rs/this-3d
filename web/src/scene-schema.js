@@ -1,3 +1,5 @@
+import {isAssetCatalog,isAssetId} from './asset-catalog.js';
+
 const UNIT = ['metallic','roughness','opacity','alphaCutoff'];
 
 const keys = s => new Set(s.split(' '));
@@ -19,8 +21,8 @@ const addId = (map, row, p) => {id(row.id,p);require(!map.has(row.id),p,'duplica
 const isBool = v => typeof v === 'boolean';
 const isColor = v => (typeof v === 'string' && /^#?(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(v)) || vec(v,3,0,1);
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
-// explicitly; callers can add a separate asset policy instead of loading URLs.
-export function validateSceneV2(scene) {
+// explicitly. Catalog-only models are never resolved by URL.
+export function validateSceneV2(scene,{assetCatalog}={}) {
   record(scene,keys('version title caption camera lights materials textures nodes'),'scene');
   require(scene.version === '2','version','expected 2');
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
@@ -50,11 +52,16 @@ export function validateSceneV2(scene) {
     record(p,new Set(['kind',...names]),'primitive');
     for(const k of names)field(p[k],v=>num(v,.01,100),'primitive.'+k);
   };
-  let total=0,labels=0;
+  let total=0,labels=0,assets=0;
+  // Charge the full decoded budget per node even when IDs repeat. Each
+  // visual gets an independent scene graph and separate mutable rig.
+  const assetBudget={bytes:32*1024*1024,vertices:240_000,triangles:320_000,
+    decodedBytes:96*1024*1024,texturePixels:12*1024*1024};
+  const knownAssets=new Map();
   const sourceNodes=list(scene.nodes,256,'nodes');
   require(sourceNodes.length>0,'nodes','expected at least one node');
   for(const n of sourceNodes){
-    record(n,keys('id parent position rotation quaternion scale mesh primitive label material visible castsShadow receivesShadow'),'node');
+    record(n,keys('id parent position rotation quaternion scale mesh primitive asset label material visible castsShadow receivesShadow'),'node');
     for(const k of ['visible','castsShadow','receivesShadow']) field(n[k],isBool,'node.'+k);
     field(n.parent,v=>typeof v==='string','node.parent');
     field(n.position,v=>vec(v,3,-1000,1000),'node.position');
@@ -67,7 +74,26 @@ export function validateSceneV2(scene) {
       field(n.label,v=>typeof v==='string'&&v.trim().length>0&&v.length<=120,'node.label');
       require(++labels<=64,'labels','label budget exceeded');
     }
-    require((n.mesh!==undefined)!==(n.primitive!==undefined),'node','expected one mesh or primitive');
+    require([n.mesh,n.primitive,n.asset].filter(value=>value!==undefined).length===1,
+      'node','expected exactly one mesh, primitive or asset');
+    if(n.asset!==undefined){
+      require(isAssetId(n.asset),'node.asset','invalid catalog ID');
+      require(isAssetCatalog(assetCatalog),'node.asset','approved host asset catalog required');
+      require(n.material===undefined,'node.material','catalog assets keep their own materials');
+      let metadata=knownAssets.get(n.asset);
+      if(!metadata){
+        metadata=assetCatalog.metadata(n.asset);
+        require(metadata,'node.asset','unknown catalog ID');
+        knownAssets.set(n.asset,metadata);
+      }
+      require(++assets<=32,'node.asset','asset instance budget exceeded');
+      for(const field of Object.keys(assetBudget)){
+        assetBudget[field]-=metadata[field];
+        require(assetBudget[field]>=0,'node.asset','asset '+field+' budget exceeded');
+      }
+      addId(nodes,n,'node.id');
+      continue;
+    }
     if(n.primitive!==undefined){
       const p=n.primitive;
       switch(p?.kind){

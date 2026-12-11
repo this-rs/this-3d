@@ -1,11 +1,22 @@
-import type {Camera, Mesh, Scene, Vector3} from 'three';
-export type SceneV2 = {version: '2'; title?: string; caption?: string; nodes: unknown[];
-  camera?: object; lights?: object[]; materials?: object[]; textures?: object[]};
-export function validateSceneV2(source: unknown): SceneV2;
-export type BuiltSceneV2 = {scene: Scene; camera: Camera; target: Vector3; objects: Map<string,Mesh>; dispose(): void};
-export function buildSceneV2(source: unknown): BuiltSceneV2;
-export function mountSceneV2(canvas: HTMLCanvasElement, source: unknown, options?: {overlay?: HTMLElement; orbit?: boolean; autoFrame?: boolean}): BuiltSceneV2 & {
-  resize(width: number, height: number, pixelRatio?: number): void;
-  render(): void;
-  fit(): boolean;
+import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
+import type {SceneAssetOptions} from './scene-schema.js';
+export type {SceneV2, SceneAssetNode, SceneAssetOptions} from './scene-schema.js';
+export {validateSceneV2} from './scene-schema.js';
+
+export type BuiltSceneV2<T extends Object3D=Mesh> = {
+  scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;dispose():void;
 };
+export type BuiltAssetSceneV2=BuiltSceneV2<Object3D>&{
+  assets:ReadonlyMap<string,{root:Object3D;clips:AnimationClip[]}>;
+};
+export type MountedSceneOptions={overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
+type Mounted={
+  resize(width:number,height:number,pixelRatio?:number):void;
+  render():void;
+  fit():boolean;
+};
+export function buildSceneV2(source:unknown):BuiltSceneV2;
+export function mountSceneV2(canvas:HTMLCanvasElement,source:unknown,options?:MountedSceneOptions):BuiltSceneV2&Mounted;
+export function buildSceneV2WithAssets(source:unknown,options?:SceneAssetOptions):Promise<BuiltAssetSceneV2>;
+export function mountSceneV2WithAssets(canvas:HTMLCanvasElement,source:unknown,
+  options?:MountedSceneOptions&SceneAssetOptions):Promise<BuiltAssetSceneV2&Mounted>;
