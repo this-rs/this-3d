@@ -21,5 +21,8 @@ All 120 physics receipts and the final walker position must match a separate
 headless run. Once the modules load, the test denies routed requests;
 Chrome's network trace may only show a same-origin in-memory `blob:` decode.
 
-This is an explicit host binding in a demo, not new world or SceneV2 syntax,
-and not a claim that arbitrary GLBs or all browser/GPU combinations work.
+The versioned world document now declares its catalog-backed model with a
+SceneV2 `asset` ID and its separate collider with a simulation body. The host
+supplies the same catalog to `createWorld` and `mountSceneV2WithAssets`, and
+chooses which approved clip to play. This does not claim that arbitrary GLBs
+or all browser/GPU combinations work.

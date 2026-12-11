@@ -16,10 +16,10 @@ const pos=v=>vec(v,3,-1000,1000);
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
 
-function normalize(source){
+function normalize(source,assetCatalog){
   object(source,['format','seed','scene','simulation'],'world');
   if(source.format!==WORLD_FORMAT||!int(source.seed??0,0,0xffffffff))throw new TypeError('Invalid world format or seed');
-  validateSceneV2(source.scene);
+  validateSceneV2(source.scene,{assetCatalog});
   const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
   const sim=source.simulation??{};
   object(sim,['gravity','actors','bodies','joints','paths','terrain'],'simulation');
@@ -95,16 +95,19 @@ function pathPosition(keys,tick){
 }
 
 // Headless authority: Three.js, DOM, LLM and memory are not dependencies.
-export async function createWorld(source,{snapshot,journalLimit=1024}={}){
+export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
-  const document=structuredClone(source), cfg=normalize(document);
+  const document=structuredClone(source), cfg=normalize(document,assetCatalog);
   const {sceneNodes,actors,bodies,paths,joints,gravity,terrain}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
-  const sourceKey=JSON.stringify(document);
+  const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
+  const sourceKey=JSON.stringify(assetIds.length
+    ?[document,assetIds.map(id=>[id,assetCatalog.metadata(id).sha256])]
+    :document);
   if(snapshot&&(snapshot.format!==SNAPSHOT_FORMAT||snapshot.source!==sourceKey||
     !Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK)))
-    throw new TypeError('Snapshot does not match world document');
+    throw new TypeError('Snapshot does not match world document or asset catalog');
   const world=snapshot?await PhysicsWorld.restore(snapshot.physics):await PhysicsWorld.create({gravity:pt(gravity),terrain});
   try {
     let rng=(document.seed??0)||0x9e3779b9;

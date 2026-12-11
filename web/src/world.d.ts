@@ -1,5 +1,5 @@
 import type {Checkpoint, RigidShape, Vec3Array, QuaternionArray} from './index.js';
-import type {SceneV2} from './scene-v2.js';
+import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
@@ -19,7 +19,7 @@ export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array}[];despawned: Despawn[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/1'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
-export function createWorld(source: WorldDocument, options?: {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
+export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;

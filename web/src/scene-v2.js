@@ -42,9 +42,56 @@ function makePrimitive(p){
   }
 }
 
-// Creates scene data without requiring a DOM/GPU. The caller owns disposal.
+// Primitive and inline-mesh callers remain synchronous.
 export function buildSceneV2(source){
   validateSceneV2(source);
+  return assemble(source,new Map());
+}
+
+function disposeAssetScenes(assets){
+  const disposables=new Set(),images=new Set();
+  for(const {root} of assets.values())root.traverse(o=>{
+    if(o.geometry)disposables.add(o.geometry);
+    if(o.skeleton)disposables.add(o.skeleton);
+    if(!o.material)return;
+    for(const material of [o.material].flat()){
+      disposables.add(material);
+      for(const value of Object.values(material)){
+        if(!value?.isTexture)continue;
+        disposables.add(value);
+        if(typeof value.image?.close==='function')images.add(value.image);
+      }
+    }
+  });
+  for(const item of disposables)item.dispose();
+  for(const image of images)image.close();
+  assets.clear();
+}
+
+async function buildWithAssets(source,assetCatalog){
+  validateSceneV2(source,{assetCatalog});
+  const assets=new Map();
+  try{
+    if(source.nodes.some(n=>n.asset!==undefined)){
+      // Only asset-aware calls resolve the Three GLTF addon.
+      const {loadAssetGlb}=await import('./asset-three.js');
+      for(const node of source.nodes){
+        if(node.asset===undefined)continue;
+        const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset);
+        assets.set(node.id,{root,clips});
+      }
+    }
+    const built=assemble(source,assets);
+    return {...built,assets};
+  }catch(error){disposeAssetScenes(assets);throw error;}
+}
+
+// Catalog-only visual assets require an explicit asynchronous entry point.
+export async function buildSceneV2WithAssets(source,{assetCatalog}={}){
+  return buildWithAssets(structuredClone(source),assetCatalog);
+}
+
+function assemble(source,assets){
   const scene=new Scene(), objects=new Map(), geometries=new Set();
   const fallback=new MeshPhysicalMaterial({color:0xb8c6df,roughness:.65});
   const textures=new Map((source.textures??[]).map(t=>[t.id,proceduralTexture(t.procedural)]));
@@ -55,23 +102,33 @@ export function buildSceneV2(source){
     ...(m.doubleSided?{side:DoubleSide}:{}),map:textures.get(m.baseColorTexture)??null,
   })]));
   for(const spec of source.nodes){
-    const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive);
-    if(m){
-      geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
-      if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
-      const indices=Uint32Array.from(m.indices);
-      if(m.winding==='cw') for(let i=0;i<indices.length;i+=3) [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
-      geometry.setIndex(new Uint32BufferAttribute(indices,1));
-      if(m.normals)geometry.setAttribute('normal',new Float32BufferAttribute(m.normals,3));else geometry.computeVertexNormals();
+    const asset=assets.get(spec.id);
+    let visual;
+    if(asset){
+      visual=new Group();
+      visual.add(asset.root);
+      asset.root.traverse(o=>{
+        if(o.isMesh){o.castShadow=spec.castsShadow??false;o.receiveShadow=spec.receivesShadow??false;}
+      });
+    }else{
+      const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive);
+      if(m){
+        geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
+        if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
+        const indices=Uint32Array.from(m.indices);
+        if(m.winding==='cw')for(let i=0;i<indices.length;i+=3)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
+        geometry.setIndex(new Uint32BufferAttribute(indices,1));
+        if(m.normals)geometry.setAttribute('normal',new Float32BufferAttribute(m.normals,3));else geometry.computeVertexNormals();
+      }
+      geometries.add(geometry);
+      visual=new Mesh(geometry,materials.get(spec.material??m?.material)??fallback);
+      visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;
     }
-    geometries.add(geometry);
-    const mesh=new Mesh(geometry,materials.get(spec.material??m?.material)??fallback);
-    mesh.name=spec.id;mesh.position.fromArray(spec.position??[0,0,0]);
-    if(spec.quaternion)mesh.quaternion.fromArray(spec.quaternion).normalize();
-    else if(spec.rotation)mesh.rotation.set(...spec.rotation.map(x=>x*DEG),'XYZ');
-    if(Array.isArray(spec.scale))mesh.scale.fromArray(spec.scale);else mesh.scale.setScalar(spec.scale??1);
-    mesh.visible=spec.visible??true;mesh.castShadow=spec.castsShadow??false;mesh.receiveShadow=spec.receivesShadow??false;
-    objects.set(spec.id,mesh);
+    visual.name=spec.id;visual.position.fromArray(spec.position??[0,0,0]);
+    if(spec.quaternion)visual.quaternion.fromArray(spec.quaternion).normalize();
+    else if(spec.rotation)visual.rotation.set(...spec.rotation.map(x=>x*DEG),'XYZ');
+    if(Array.isArray(spec.scale))visual.scale.fromArray(spec.scale);else visual.scale.setScalar(spec.scale??1);
+    visual.visible=spec.visible??true;objects.set(spec.id,visual);
   }
   for(const spec of source.nodes) (objects.get(spec.parent)??scene).add(objects.get(spec.id));
   const c=source.camera??{};
@@ -106,14 +163,24 @@ export function buildSceneV2(source){
   return {scene,camera,target,objects,dispose(){
     if(disposed)return;disposed=true;
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
+    disposeAssetScenes(assets);
     for(const light of lamps.children)light.shadow?.dispose();
     objects.clear();scene.clear();
   }};
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{overlay,orbit=false,autoFrame=false}={}){
-  const built=buildSceneV2(source);
+export function mountSceneV2(canvas,source,options){
+  return mountScene(canvas,source,buildSceneV2(source),options);
+}
+
+export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,...options}={}){
+  const document=structuredClone(source);
+  const built=await buildWithAssets(document,assetCatalog);
+  return mountScene(canvas,document,built,options);
+}
+
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}){
   let renderer;
   try {renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});}
   catch(error){built.dispose();throw error;}
