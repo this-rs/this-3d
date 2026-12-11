@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: skinned banner and collision proxy</title>
+<style>
+  body{margin:1rem auto;max-width:42rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,480px);height:auto}
+  button{font:inherit;margin-top:1rem}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<h1>One banner, two sources of motion</h1>
+<p>The banner bends as its bone moves. The two fixed rails stop the blue walker, regardless of the visible banner. The same run without a renderer must produce identical receipts.</p>
+<canvas aria-label="Animated banner above rigid rails and a blue walker" width="480" height="300"></canvas>
+<button disabled>Run again</button>
+<p role="status">Preparing witness…</p>
+<script type="module" src="./witness.mjs"></script>
+</html>

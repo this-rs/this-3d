@@ -66,6 +66,22 @@
     "./lab": {
       "types": "./web/src/lab.d.ts",
       "import": "./web/src/lab.js"
+    },
+    "./assets": {
+      "types": "./web/src/asset-catalog.d.ts",
+      "import": "./web/src/asset-catalog.js"
+    },
+    "./assets/three": {
+      "types": "./web/src/asset-three.d.ts",
+      "import": "./web/src/asset-three.js"
+    },
+    "./asset-animation": {
+      "types": "./web/src/asset-animation.d.ts",
+      "import": "./web/src/asset-animation.js"
+    },
+    "./asset-lod": {
+      "types": "./web/src/asset-lod.d.ts",
+      "import": "./web/src/asset-lod.js"
     }
   }
 }
