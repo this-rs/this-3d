@@ -3,6 +3,8 @@
 //! This is a 1D lumped-mass model, not a 3D deformable solid. See
 //! `docs/axial-material-validation.md` for equations and validation limits.
 
+mod event;
+
 /// Homogeneous linear elastic material with separate signed failure limits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxialMaterial {
@@ -40,6 +42,8 @@ pub enum AxialError {
     TimeStepTooLarge,
     StrainOutsideModel,
     InitiallyFailed,
+    /// A signed threshold cannot be separated or timed within the event budget.
+    AmbiguousEvent,
     NumericalRange,
 }
 
@@ -60,11 +64,14 @@ pub enum AxialFailure {
     Compression,
 }
 
-/// End-of-step sampled failure, not a resolved crack or a threshold event time.
+/// First signed strength hit of the local constant-load 1D trajectory.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxialBreak {
     pub mode: AxialFailure,
+    /// Signed strength at disconnection (not the unbroken endpoint stress).
     pub trial_stress_pa: f64,
+    /// Enclosure of the first hitting time in seconds from the start of the step.
+    pub time_bracket_s: [f64; 2],
     /// Stored elastic energy transferred to an explicit irreversible sink.
     pub dissipated_energy_j: f64,
 }
@@ -134,6 +141,16 @@ fn check_projection(nodes: [f64; 2], relative: f64) -> Result<(), AxialError> {
     Ok(())
 }
 
+// A resolved state alone does not imply a resolved step: q can round from
+// q+0.6 ULP to q+1 ULP. Require twelve significant bits on each *nonzero*
+// relative change as well as the separate 26-bit endpoint requirement.
+fn check_increment(wanted: f64, actual: f64) -> Result<(), AxialError> {
+    if wanted != 0. && (!actual.is_finite() || (actual - wanted).abs() > wanted.abs() / 4096.) {
+        return Err(AxialError::NumericalRange);
+    }
+    Ok(())
+}
+
 /// Owned validated state. All rejected operations leave it bit-for-bit unchanged.
 /// Once broken, the two masses move freely; there is no healing or contact.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,6 +184,24 @@ fn check_roundoff(residual: f64, scale: f64) -> Result<(), AxialError> {
         return Err(AxialError::NumericalRange);
     }
     Ok(())
+}
+
+// Do not accept nonzero motion rounded entirely away in either mode.
+fn advance(x: f64, dx: f64) -> Result<f64, AxialError> {
+    let y = x + dx;
+    if !y.is_finite() || (dx != 0. && y == x) {
+        return Err(AxialError::NumericalRange);
+    }
+    Ok(y)
+}
+
+#[derive(Clone, Copy)]
+struct Load {
+    forces: [f64; 2],
+    net: f64,
+    relative: f64,
+    center_accel: f64,
+    reduced_mass: f64,
 }
 
 impl AxialSpec {
@@ -328,10 +363,10 @@ impl AxialMember {
     }
 
     /// Advance with constant signed external nodal forces in newtons over dt.
-    /// Uses an implicit midpoint linear solve, then samples the failure limit
-    /// (inclusive). Removes elastic energy into the sink with NO velocity jump.
-    /// The sample may overshoot a limit; within-step crossings are not located.
-    /// A step beyond max_strain is rejected even if it would have broken.
+    /// Enclose the first signed strength hit of the analytic intact trajectory,
+    /// or reject an undecidable step without publishing any part of it.
+    /// On a hit, remove stored energy without an impulse and finish the step
+    /// with the disconnected masses. See the validation document for budgets.
     pub fn step(&mut self, dt_s: f64, forces_n: [f64; 2]) -> Result<AxialStep, AxialError> {
         if !positive(dt_s) {
             return Err(AxialError::InvalidTimeStep);
@@ -339,8 +374,6 @@ impl AxialMember {
         if !forces_n.into_iter().all(f64::is_finite) {
             return Err(AxialError::InvalidLoad);
         }
-        let before = self.mechanical_energy_j()?;
-        let mut next = *self;
         let m = self.spec.masses_kg;
         let fraction = self.mass_fraction;
         let heavy = usize::from(m[1] > m[0]);
@@ -361,11 +394,14 @@ impl AxialMember {
             (net_force / m[heavy]) * fraction[heavy]
         };
         finite(&[center_accel, relative_force])?;
-        let q = self.displacement.relative;
-        let w = self.velocity.relative;
-        let intact = self.failure.is_none();
-        let mut denominator = 1.0;
-        if intact {
+        let load = Load {
+            forces: forces_n,
+            net: net_force,
+            relative: relative_force,
+            center_accel,
+            reduced_mass,
+        };
+        let hit = if self.failure.is_none() {
             let z2 = (dt_s * dt_s) * self.omega_squared_s2;
             if !positive(z2) {
                 return Err(AxialError::NumericalRange);
@@ -373,88 +409,172 @@ impl AxialMember {
             if z2 > 0.2 * 0.2 {
                 return Err(AxialError::TimeStepTooLarge);
             }
-            denominator += 0.25 * z2;
+            event::first_hit(
+                self.spec,
+                self.displacement.relative,
+                self.velocity.relative,
+                dt_s,
+                forces_n,
+            )?
+        } else {
+            None
+        };
+        let mut next = *self;
+        let mut report = next.segment(hit.map_or(dt_s, |v| v.time), load, hit)?;
+        if let Some(hit) = hit {
+            let remaining = dt_s - hit.time;
+            if remaining == dt_s {
+                return Err(AxialError::NumericalRange);
+            }
+            if remaining > 0. {
+                let tail = next.segment(remaining, load, None)?;
+                report.external_work_j += tail.external_work_j;
+                let before = self.mechanical_energy_j()?;
+                let after = next.mechanical_energy_j()?;
+                let loss = next.dissipated_energy_j;
+                report.energy_residual_j = (after - before) + loss - report.external_work_j;
+                check_roundoff(
+                    report.energy_residual_j,
+                    before + after + loss + report.external_work_j.abs(),
+                )?;
+            }
         }
-        // Solve for midpoint relative velocity, so dq never subtracts large
-        // positions or velocities. Free masses use the same solve with k=0.
-        let stiffness = if intact { self.stiffness_n_m } else { 0.0 };
-        // A common acceleration has no elastic effect. Subtract the spring
-        // force from the relative load, not from either (possibly huge) node load.
-        let relative_accel =
-            |extension: f64| (relative_force - stiffness * extension) / reduced_mass;
-        let w_mid = (w + (0.5 * dt_s) * relative_accel(q)) / denominator;
-        let dq = dt_s * w_mid;
-        let q_mid = q + 0.5 * dq;
-        let dv_center = dt_s * center_accel;
+        *self = next;
+        Ok(report)
+    }
+
+    // Only called on a scratch copy. Never expose an intermediate event state
+    // if the free tail, its projection, or either ledger fails.
+    fn segment(
+        &mut self,
+        dt_s: f64,
+        load: Load,
+        hit: Option<event::Hit>,
+    ) -> Result<AxialStep, AxialError> {
+        let before = self.mechanical_energy_j()?;
+        let m = self.spec.masses_kg;
+        let fraction = self.mass_fraction;
+        let q = self.displacement.relative;
+        let w = self.velocity.relative;
+        let intact = self.failure.is_none();
+        let k = if intact { self.stiffness_n_m } else { 0. };
+        let a = (load.relative - k * q) / load.reduced_mass;
+        let (dq, dw) = if intact {
+            event::increments(dt_s, w, a, self.omega_squared_s2)
+        } else {
+            (dt_s * (w + 0.5 * dt_s * a), dt_s * a)
+        };
+        // Zero after an underflow/cancellation is not proof of no change.
+        // Accept an identically stationary relative mode (and free constant
+        // velocity), but decline an unresolved nontrivial zero increment.
+        if (dq == 0. && (w != 0. || a != 0.)) || (dw == 0. && (a != 0. || (intact && w != 0.))) {
+            return Err(AxialError::NumericalRange);
+        }
+        let old_u = self.state.displacement_m;
+        let old_v = self.state.velocity_m_s;
+        let dv_center = dt_s * load.center_accel;
         let dx_center = dt_s * (self.velocity.center + 0.5 * dv_center);
-        finite(&[dq, q_mid, dx_center])?;
-        next.displacement.center += dx_center;
-        next.displacement.relative += dq;
-        next.velocity.center += dv_center;
-        next.velocity.relative += dt_s * relative_accel(q_mid);
-        let trial = next.response()?; // Check the physical domain before nodal projection.
-        next.state.displacement_m = next.displacement.nodes(fraction)?;
-        next.state.velocity_m_s = next.velocity.nodes(fraction)?;
-        if (dx_center != 0.0
-            && (next.displacement.center == self.displacement.center
-                || next.state.displacement_m == self.state.displacement_m))
-            || (dv_center != 0.0 && next.velocity.center == self.velocity.center)
+        self.displacement.center = advance(self.displacement.center, dx_center)?;
+        self.velocity.center = advance(self.velocity.center, dv_center)?;
+        let q1 = advance(q, dq)?;
+        self.velocity.relative = advance(w, dw)?;
+        let mut signed_strength = 0.;
+        let dq = if let Some(hit) = hit {
+            signed_strength = match hit.mode {
+                AxialFailure::Tension => self.spec.material.tensile_strength_pa,
+                AxialFailure::Compression => -self.spec.material.compressive_strength_pa,
+            };
+            // Store the extension at the boundary, not the overshot endpoint.
+            let boundary =
+                (signed_strength / self.spec.material.young_pa) * self.spec.rest_length_m;
+            if boundary == q
+                || !positive(dt_s)
+                || !(hit.velocity_range[0]..=hit.velocity_range[1])
+                    .contains(&self.velocity.relative)
+            {
+                return Err(AxialError::NumericalRange);
+            }
+            self.displacement.relative = boundary;
+            boundary - q
+        } else {
+            self.displacement.relative = q1;
+            dq
+        };
+        let trial = self.response()?;
+        self.state.displacement_m = self.displacement.nodes(fraction)?;
+        self.state.velocity_m_s = self.velocity.nodes(fraction)?;
+        if (dx_center != 0. && self.state.displacement_m == old_u)
+            || (dv_center != 0. && self.state.velocity_m_s == old_v)
         {
             return Err(AxialError::NumericalRange);
         }
-        let external_work_j = net_force * dx_center + relative_force * dq;
+        check_increment(dq, self.displacement.relative - q)?;
+        check_increment(dw, self.velocity.relative - w)?;
+        check_increment(
+            dq,
+            (self.state.displacement_m[1] - self.state.displacement_m[0]) - (old_u[1] - old_u[0]),
+        )?;
+        check_increment(
+            dw,
+            (self.state.velocity_m_s[1] - self.state.velocity_m_s[0]) - (old_v[1] - old_v[0]),
+        )?;
+        check_projection(self.state.displacement_m, self.displacement.relative)?;
+        check_projection(self.state.velocity_m_s, self.velocity.relative)?;
+        let mut u0 = 0.;
+        let mut u1 = 0.;
         let mut fracture = None;
-        let mut impulse = 0.0;
         if let Some(trial) = trial {
-            check_projection(next.state.displacement_m, next.displacement.relative)?;
-            check_projection(next.state.velocity_m_s, next.velocity.relative)?;
-            let nodes = next.state.displacement_m;
+            let nodes = self.state.displacement_m;
             let projected = self
                 .spec
                 .response(nodes[1] - nodes[0])
                 .map_err(|_| AxialError::NumericalRange)?;
-            let mode = self.spec.failure_at(trial.stress_pa);
-            if self.spec.failure_at(projected.stress_pa) != mode {
+            let mode = hit.map(|hit| hit.mode);
+            if self.spec.failure_at(trial.stress_pa) != mode
+                || self.spec.failure_at(projected.stress_pa) != mode
+            {
                 return Err(AxialError::NumericalRange);
             }
-            // A large rigid kinetic energy must not finance an internal-mode
-            // imbalance. The trial potential includes the energy of any break.
-            let relative_before =
-                (0.5 * reduced_mass * w) * w + self.spec.response(q)?.elastic_energy_j;
-            let w_next = next.velocity.relative;
-            let relative_after = (0.5 * reduced_mass * w_next) * w_next + trial.elastic_energy_j;
-            let relative_work = relative_force * dq;
-            let residual = (relative_after - relative_before) - relative_work;
-            let scale = relative_before + relative_after + relative_work.abs();
-            check_roundoff(residual, scale)?;
-            impulse = dt_s * (self.stiffness_n_m * q_mid);
-            if let Some(mode) = mode {
-                next.failure = Some(mode);
-                next.dissipated_energy_j += trial.elastic_energy_j;
+            u0 = self.spec.response(q)?.elastic_energy_j;
+            u1 = trial.elastic_energy_j;
+            if let Some(hit) = hit {
+                self.failure = Some(hit.mode);
+                self.dissipated_energy_j = u1;
                 fracture = Some(AxialBreak {
-                    mode,
-                    trial_stress_pa: trial.stress_pa,
-                    dissipated_energy_j: trial.elastic_energy_j,
+                    mode: hit.mode,
+                    trial_stress_pa: signed_strength,
+                    time_bracket_s: hit.bracket,
+                    dissipated_energy_j: u1,
                 });
             }
         }
-        let v = self.state.velocity_m_s;
-        let loss = fracture.map_or(0.0, |b| b.dissipated_energy_j);
-        let after = next.mechanical_energy_j()?;
+        let rel_before = (0.5 * load.reduced_mass * w) * w + u0;
+        let w1 = self.velocity.relative;
+        let rel_after = (0.5 * load.reduced_mass * w1) * w1 + u1;
+        let rel_work = load.relative * dq;
+        check_roundoff(
+            (rel_after - rel_before) - rel_work,
+            rel_before + rel_after + rel_work.abs(),
+        )?;
+        let external_work_j = load.net * dx_center + rel_work;
+        let after = self.mechanical_energy_j()?;
+        let loss = fracture.map_or(0., |b| b.dissipated_energy_j);
         let energy_residual_j = (after - before) + loss - external_work_j;
-        let momentum_residual = (next.momentum_kg_m_s()? - self.momentum_kg_m_s()?)
-            - dt_s * (forces_n[0] + forces_n[1]);
-        // Retain the whole-system ledger in addition to the relative-mode
-        // checks; neither budget is a modeling/energy-loss tolerance.
-        let energy_scale = before.abs() + after.abs() + loss.abs() + external_work_j.abs();
-        let momentum_scale = m[0] * (v[0].abs() + next.state.velocity_m_s[0].abs())
-            + m[1] * (v[1].abs() + next.state.velocity_m_s[1].abs())
-            + dt_s * (forces_n[0].abs() + forces_n[1].abs())
-            + 2.0 * impulse.abs();
-        check_roundoff(energy_residual_j, energy_scale)?;
-        check_roundoff(momentum_residual, momentum_scale)?;
-        finite(&[next.dissipated_energy_j])?;
-        *self = next;
+        check_roundoff(
+            energy_residual_j,
+            before + after + loss + external_work_j.abs(),
+        )?;
+        let p0 = m[0] * old_v[0] + m[1] * old_v[1];
+        let spring_impulse = if intact {
+            dt_s * load.relative - load.reduced_mass * dw
+        } else {
+            0.
+        };
+        let p_scale = m[0] * (old_v[0].abs() + self.state.velocity_m_s[0].abs())
+            + m[1] * (old_v[1].abs() + self.state.velocity_m_s[1].abs())
+            + dt_s * (load.forces[0].abs() + load.forces[1].abs())
+            + 2. * spring_impulse.abs();
+        check_roundoff((self.momentum_kg_m_s()? - p0) - dt_s * load.net, p_scale)?;
         Ok(AxialStep {
             external_work_j,
             fracture,

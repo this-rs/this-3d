@@ -15,11 +15,9 @@ fn failure_spec() -> AxialSpec {
     }
 }
 
-fn reaching_sample(q: f64) -> AxialMember {
-    // Solve the midpoint q endpoint for q0=0, omega=1 and h=1/8.
-    // Only prepares the threshold test; trajectory convergence has a separate
-    // continuous-time sinusoidal oracle below, not this discrete expression.
-    let relative_velocity = q * 8.0 * (1.0 + 1.0 / 256.0);
+fn reaching_endpoint(q: f64) -> AxialMember {
+    // Analytic intact q(t)=w0 sin(t) for omega=1.
+    let relative_velocity = q / 0.125_f64.sin();
     AxialMember::new(
         failure_spec(),
         AxialState {
@@ -36,22 +34,30 @@ fn inclusive_signed_failure_thresholds_and_no_premature_break() {
         (1.0 / 256.0, AxialFailure::Tension),
         (-1.0 / 512.0, AxialFailure::Compression),
     ] {
-        let mut below = reaching_sample(q * (1.0 - 1e-6));
+        let mut below = reaching_endpoint(q * (1.0 - 1e-6));
         assert_eq!(below.step(0.125, [0.0, 0.0]).unwrap().fracture, None);
         assert_eq!(below.failure(), None);
-        for factor in [1.0, 1.0 + 1e-6] {
-            let mut bar = reaching_sample(q * factor);
+        // A rounded oracle targeting equality at the right boundary is
+        // indistinguishable from a nearby miss: no invented event.
+        let mut endpoint = reaching_endpoint(q);
+        let before = endpoint;
+        assert_eq!(
+            endpoint.step(0.125, [0.; 2]),
+            Err(AxialError::AmbiguousEvent)
+        );
+        assert_eq!(endpoint, before);
+        for factor in [1.0 + 1e-9, 1.0 + 1e-6] {
+            let mut bar = reaching_endpoint(q * factor);
             let initial_e = bar.mechanical_energy_j().unwrap();
             let initial_p = bar.momentum_kg_m_s().unwrap();
             let report = bar.step(0.125, [0.0, 0.0]).unwrap();
             let broken = report.fracture.unwrap();
             assert_eq!(broken.mode, mode);
             assert_eq!(bar.failure(), Some(mode));
-            if factor == 1.0 {
-                assert_eq!(broken.trial_stress_pa, q); // EXACT equality, no tolerance.
-            }
-            close(broken.trial_stress_pa, q * factor);
-            close(broken.dissipated_energy_j, 0.5 * (q * factor).powi(2));
+            assert_eq!(broken.trial_stress_pa, q);
+            close(broken.dissipated_energy_j, 0.5 * q * q);
+            let root = (0.125_f64.sin() / factor).asin();
+            assert!((broken.time_bracket_s[0]..=broken.time_bracket_s[1]).contains(&root));
             close(
                 bar.mechanical_energy_j().unwrap() + bar.dissipated_energy_j(),
                 initial_e,
@@ -65,15 +71,20 @@ fn inclusive_signed_failure_thresholds_and_no_premature_break() {
 
 #[test]
 fn break_is_irreversible_and_free_continuation_does_not_inject_impulse() {
-    let mut bar = reaching_sample(1.0 / 256.0);
-    let mut unbroken_spec = failure_spec();
-    unbroken_spec.material.tensile_strength_pa = 0.008;
-    unbroken_spec.material.compressive_strength_pa = 0.008;
-    let mut twin = AxialMember::new(unbroken_spec, bar.state()).unwrap();
-    assert!(twin.step(0.125, [0.0, 0.0]).unwrap().fracture.is_none());
-    let fracture = bar.step(0.125, [0.0, 0.0]).unwrap().fracture.unwrap();
-    let at_break = bar.state();
-    assert_eq!(at_break, twin.state()); // Removing stiffness adds no velocity jump.
+    let threshold = 1. / 256.;
+    let mut bar = reaching_endpoint(1.1 * threshold);
+    let initial = bar.state().velocity_m_s;
+    let fracture = bar.step(0.125, [0.; 2]).unwrap().fracture.unwrap();
+    let at_break = bar.state(); // end of full step, after the free tail
+    let t = (threshold / (initial[1] - initial[0])).asin();
+    for (i, v0) in initial.into_iter().enumerate() {
+        let v_event = v0 * t.cos();
+        close(at_break.velocity_m_s[i], v_event);
+        close(
+            at_break.displacement_m[i],
+            v0 * t.sin() + (0.125 - t) * v_event,
+        );
+    }
     let p = bar.momentum_kg_m_s().unwrap();
     let e = bar.mechanical_energy_j().unwrap();
     // Broken pair has no stiffness/strain limit. This large free dt is allowed.
@@ -127,13 +138,24 @@ fn validity_and_timestep_boundaries_are_inclusive_not_strength_extensions() {
         Err(AxialError::TimeStepTooLarge)
     );
     assert_eq!(bar, copy);
-    let mut out_of_model = reaching_sample(0.011);
-    let copy = out_of_model;
+    // The hypothetical intact endpoint is outside the domain, but the
+    // real elastic segment ends earlier at a proved in-domain strength.
+    let mut early = reaching_endpoint(0.011);
     assert_eq!(
-        out_of_model.step(0.125, [0.0, 0.0]),
+        early.step(0.125, [0.; 2]).unwrap().fracture.unwrap().mode,
+        AxialFailure::Tension
+    );
+    assert!(early.response().unwrap().is_none());
+    assert_eq!(
+        AxialMember::new(
+            s,
+            AxialState {
+                displacement_m: [0., 0.011],
+                ..AxialState::default()
+            }
+        ),
         Err(AxialError::StrainOutsideModel)
     );
-    assert_eq!(out_of_model, copy); // No break or dissipation on rejection.
 }
 
 fn spec() -> AxialSpec {
@@ -234,13 +256,12 @@ fn actual_unloading_releases_stored_energy_into_motion_not_plastic_strain() {
     let expected = 0.002 * 10.0_f64.cos();
     assert!(
         ((bar.state().displacement_m[1] - bar.state().displacement_m[0]) - expected).abs()
-            <= 0.002 * 1.01 * 10.0 * 0.01_f64.powi(2) / 12.0 + 1e-14
+            <= 0.002 * 1000. * 32. * f64::EPSILON
     );
 }
 
 #[test]
-fn independent_forced_solution_converges_second_order_in_both_signs() {
-    let mut errors = Vec::new();
+fn independent_forced_solution_at_three_resolutions_in_both_signs() {
     for sign in [-1.0, 1.0] {
         for steps in [200, 400, 800] {
             let h = 1.0 / f64::from(steps);
@@ -257,19 +278,13 @@ fn independent_forced_solution_converges_second_order_in_both_signs() {
             let expected = sign * 0.002 * (1.0 - 10.0_f64.cos());
             let q = bar.state().displacement_m[1] - bar.state().displacement_m[0];
             let error = (q - expected).abs() / 0.002;
-            let bound = 1.01 * 10.0 * (10.0 * h).powi(2) / 12.0 + 1e-12;
+            let bound = 32. * f64::EPSILON * f64::from(steps);
             assert!(error <= bound, "h={h}: {error} > {bound}");
             close(bar.mechanical_energy_j().unwrap(), work);
             close(bar.momentum_kg_m_s().unwrap(), 0.0);
             println!(
                 "forced sign={sign}, dt={h}, normalized_error={error:.12e}, bound={bound:.12e}"
             );
-            errors.push(error);
-        }
-    }
-    for group in errors.chunks(3) {
-        for pair in group.windows(2) {
-            assert!((3.8..4.2).contains(&(pair[0] / pair[1])));
         }
     }
 }
@@ -413,7 +428,7 @@ fn rejected_steps_are_atomic_including_trial_strain_and_overflow() {
     for (dt, forces, expected) in [
         (0.021, [0.0, 0.0], AxialError::TimeStepTooLarge),
         (0.01, [f64::NAN, 0.0], AxialError::InvalidLoad),
-        (0.01, [-1e6, 1e6], AxialError::StrainOutsideModel),
+        (0.01, [-1e300, 1e300], AxialError::AmbiguousEvent),
     ] {
         let mut bar = original;
         assert_eq!(bar.step(dt, forces), Err(expected));
@@ -462,7 +477,7 @@ fn translated_oscillator_preserves_relative_motion_work_and_impulse() {
     let mut shifted = member(0.01);
     let h = 0.005;
     let f = 0.2;
-    let q1 = (0.5 * h * h * f) / (1.0 + 25.0 * h * h);
+    let q1 = f / 100. * (1. - (10.0_f64 * h).cos());
     for step in 0..200 {
         let a = origin.step(h, [-f, f]).unwrap();
         let b = shifted
@@ -502,10 +517,14 @@ fn unresolved_translated_fracture_is_rejected_atomically() {
     let r = origin.step(0.125, [0.0; 2]).unwrap();
     let broken = r.fracture.expect("resolved reference must break");
     assert_eq!(broken.mode, AxialFailure::Tension);
-    let q = 0.125 * (v[1] - v[0]) / (1.0 + 1.0 / 256.0);
-    assert_eq!(broken.trial_stress_pa, q);
-    assert_eq!(broken.dissipated_energy_j, 0.5 * q * q);
-    // Only the nodal projection at ~4096 m is rounded, not the sampled strain.
+    let strength = 1. / 256.;
+    let w = v[1] - v[0];
+    let t = (strength / w).asin();
+    assert_eq!(broken.trial_stress_pa, strength);
+    assert_eq!(broken.dissipated_energy_j, 0.5 * strength * strength);
+    assert!((broken.time_bracket_s[0]..=broken.time_bracket_s[1]).contains(&t));
+    // Free motion follows the threshold event, with no spring impulse.
+    let q = strength + (0.125 - t) * w * t.cos();
     let x = origin.state().displacement_m;
     assert!(((x[1] - x[0]) - q).abs() <= f64::EPSILON * 4096.0);
     assert_eq!(r.external_work_j, 0.0);
@@ -579,14 +598,13 @@ fn nodal_roundoff_may_not_change_a_near_threshold_decision_in_either_direction()
     let edge = 2.0_f64.powi(-8);
     let bump = 2.0_f64.powi(-55);
     for sign in [-1.0, 1.0] {
-        // At x=1 both q values project to exactly +/-edge. Even though the
-        // projected error is tiny, it may neither invent nor hide a fracture.
-        for (q_abs, strength, breaks) in [
-            (edge - bump, edge, false),
-            (edge + 2.0 * bump, edge + bump, true),
-        ] {
+        // At x=1 the near-threshold intact endpoint in the first case and the
+        // event boundary in the second both project to exactly +/-edge.
+        for (q_abs, strength, breaks) in
+            [(edge - bump, edge, false), (edge * 1.01, edge + bump, true)]
+        {
             let q = sign * q_abs;
-            let w = q * 8.0 * (1.0 + 1.0 / 256.0);
+            let w = q / 0.125_f64.sin();
             let mut s = failure_spec();
             s.material.tensile_strength_pa = strength;
             s.material.compressive_strength_pa = strength;
@@ -608,7 +626,7 @@ fn nodal_roundoff_may_not_change_a_near_threshold_decision_in_either_direction()
             let mut shifted = member(1.0);
             let before = shifted;
             assert_eq!(
-                shifted.step(0.125, [0.0; 2]),
+                shifted.step(0.125, [0.; 2]),
                 Err(AxialError::NumericalRange)
             );
             assert_eq!(shifted, before);
