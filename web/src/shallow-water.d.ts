@@ -1,8 +1,10 @@
 export interface ShallowWaterOptions {
-  /** Metres, on a uniform periodic mesh with a flat bed. */
+  /** Metres, on a uniform mesh with a flat bed. */
   cellWidth: number;
   /** Metres per second squared. Defaults to 9.81. */
   gravity?: number;
+  /** Both ends wrap (default) or are reflecting, impermeable walls. */
+  boundary?: 'periodic' | 'reflecting';
   /** Strictly wet cell-average depth, in metres. */
   depth: readonly number[] | Float64Array;
   /** Cell-average depth times horizontal velocity, in m²/s. Defaults to zero. */

@@ -246,7 +246,7 @@ For a reduced one-way hydrostatics and current model, see the [prescribed-fluid 
 ## Experimental fluid flow
 
 The optional `@this-rs/3d/shallow-water` entry evolves an independent
-wet, periodic 1D channel with conservative finite volumes. See the
+wet 1D channel with periodic or reflecting ends and conservative finite volumes. See the
 [solver and validation notes](docs/shallow-water-1d.md). It is not
 coupled to rigid bodies; use the prescribed-fluid sampler separately
 for hydrostatic forces in a fixed medium.
