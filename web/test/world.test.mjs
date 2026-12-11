@@ -48,3 +48,20 @@ test('bounded journal keeps an explicit first retained tick',async t=>{
   deepEqual(w.journal().map(e=>e.tick),[4,5]);
   equal(w.journalStartTick,4);
 });
+
+test('fallen bodies emit one despawn event and restored worlds keep its explanation',async t=>{
+  const source=structuredClone(lab);
+  source.scene.nodes.push({id:'falling',position:[18,1,0],mesh:{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}});
+  source.simulation.bodies.push({id:'falling',mode:'dynamic',shape:{kind:'sphere',radius:.1}});
+  const w=await createWorld(source);t.after(()=>w.dispose());
+  let event;
+  for(let i=0;i<100;i++){
+    const r=w.step();
+    if(r.despawned.length){equal(event,undefined);event=r.despawned[0];equal(event.tick,r.tick);}
+  }
+  equal(event.id,'falling');equal(event.reason,'below-world');
+  equal(w.pose('falling'),undefined);deepEqual(w.removal('falling'),event);
+  const reopened=await createWorld(source,{snapshot:w.checkpoint()});t.after(()=>reopened.dispose());
+  deepEqual(reopened.removal('falling'),event);
+  deepEqual(reopened.step(),w.step());
+});
