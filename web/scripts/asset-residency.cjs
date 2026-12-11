@@ -6,6 +6,22 @@ const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
 const files=/^\/(?:examples\/asset-residency\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|examples\/asset-witness\/banner\.mjs|examples\/loaded-glb-profile\/(?:rig|models)\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const backend=process.env.GL_BACKEND??'software';
+function evaluateWitness(page,phase){
+  return page.evaluate(async phase=>{
+    // Report a bounded failure rather than hanging if a decoder never settles.
+    let timer;
+    try{
+      const deadline=new Promise((_,fail)=>{
+        timer=setTimeout(()=>fail(new Error(`Residency ${phase} timed out after 120 seconds`)),120000);
+      });
+      if(phase==='recovery')window.startResidencyBitmapAudit();
+      const run=phase==='recovery'
+        ?window.residencyWitness.runRecovery(()=>window.residencyBitmapAudit())
+        :window.residencyWitness.run();
+      return await Promise.race([run,deadline]);
+    }finally{clearTimeout(timer);}
+  },phase);
+}
 async function main(){
   assert.ok(['software','default'].includes(backend),'GL_BACKEND must be software or default');
   const server=createServer(async(req,res)=>{
@@ -28,15 +44,16 @@ async function main(){
     // Observe actual page-local URL lifetime without changing the loader.
     await page.addInitScript(()=>{
       const create=URL.createObjectURL,revoke=URL.revokeObjectURL,live=new Set();
-      const images=[];
+      const images=[],issued=[];
       let created=0,revoked=0,rejected=0;
       URL.createObjectURL=function(value){
-        const url=create.call(URL,value);live.add(url);created++;return url;
+        const url=create.call(URL,value);live.add(url);issued.push(url);created++;return url;
       };
       URL.revokeObjectURL=function(url){
         revoke.call(URL,url);if(live.delete(url))revoked++;
       };
       window.residencyBlobAudit=()=>({created,revoked,live:live.size});
+      window.residencyBlobUrls=()=>issued.slice();
       // Keep references through the scripted observations to distinguish
       // explicit close() from a collector cleaning abandoned bitmaps.
       window.startResidencyBitmapAudit=()=>{
@@ -51,7 +68,7 @@ async function main(){
       window.residencyBitmapAudit=()=>({sizes:images.map(image=>[image.width,image.height]),rejected,
         blobs:window.residencyBlobAudit()});
     });
-    const denied=[],loadRequests=[],errors=[];
+    const denied=[],loadRequests=[],errors=[],resourceFailures=[],requestUrls=new Map();
     let sealed=false;
     await page.route('**/*',route=>{
       const url=route.request().url();
@@ -62,24 +79,22 @@ async function main(){
     });
     const cdp=await page.context().newCDPSession(page);
     await cdp.send('Network.enable');
-    cdp.on('Network.requestWillBeSent',({request})=>{if(sealed)loadRequests.push(request.url);});
-    page.on('pageerror',e=>errors.push(e.message));
-    page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+    cdp.on('Network.requestWillBeSent',({request,requestId})=>{
+      if(sealed){loadRequests.push(request.url);requestUrls.set(requestId,request.url);}
+    });
+    cdp.on('Network.loadingFailed',({requestId,errorText})=>{
+      if(sealed)resourceFailures.push({url:requestUrls.get(requestId),errorText});
+    });
+    page.on('pageerror',e=>errors.push({kind:'page',message:e.message}));
+    page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',message:m.text(),url:m.location().url});});
     await page.goto(origin+'/examples/asset-residency/index.html?manual');
     await page.waitForFunction(()=>window.residencyWitness,null,{timeout:8000}).catch(e=>{
       throw new Error('Witness startup failed: '+JSON.stringify({errors,denied}),{cause:e});
     });
     await page.evaluate(()=>window.residencyWitness.prepareModules().then(()=>undefined));
     sealed=true;
-    const result=await page.evaluate(async()=>{
-      // Report a bounded failure rather than hanging if a decoder never settles.
-      let timer;
-      try{
-        return await Promise.race([window.residencyWitness.run(),new Promise((_,fail)=>{
-          timer=setTimeout(()=>fail(new Error('Witness run timed out')),120000);
-        })]);
-      }finally{clearTimeout(timer);}
-    });
+    const result=await evaluateWitness(page,'nominal');
+    assert.deepEqual(resourceFailures,[]);
     assert.deepEqual(errors,[]);
     assert.deepEqual(denied,[],'no HTTP requests after module bootstrap');
     assert.ok(loadRequests.every(url=>url.startsWith('blob:'+origin+'/')),'textures come from page-local blobs');
@@ -134,10 +149,7 @@ async function main(){
     await page.waitForFunction(()=>window.residencyWitness,null,{timeout:8000});
     await page.evaluate(()=>window.residencyWitness.prepareModules().then(()=>undefined));
     loadRequests.length=0;sealed=true;
-    const recovery=await page.evaluate(()=>{
-      window.startResidencyBitmapAudit();
-      return window.residencyWitness.runRecovery(()=>window.residencyBitmapAudit());
-    });
+    const recovery=await evaluateWitness(page,'recovery');
     const {admitted,failed,retry,recovered,released,eastCharge}=recovery;
     const cold=[0,0],liveCloth=[128,128],liveFallback=[2,2];
     assert.deepEqual(admitted,{sizes:[liveCloth,liveCloth],rejected:0,blobs:{created:2,revoked:2,live:0}});
@@ -145,7 +157,7 @@ async function main(){
     assert.equal(failed.tokens['b-center'],recovery.first.tokens['b-center']);
     assert.deepEqual(failed.resident,recovery.charge);
     assert.deepEqual(failed.reserved,{instances:0,decodedBytes:0,texturePixels:0});
-    assert.match(failed.failure,/failed to decode embedded texture for asset fault-banner/);
+    assert.equal(failed.failure,'GLB: failed to decode embedded texture for asset fault-banner');
     assert.ok(failed.warmPixels>failed.withoutClothWarmPixels+100,'the overlapping cloth continues to render');
     assert.ok(failed.counters.cpuGeometryBytes>0&&failed.counters.cpuGeometryBytes<recovery.first.counters.cpuGeometryBytes);
     assert.deepEqual(failed.images,{sizes:[cold,liveCloth,cold],rejected:1,blobs:{created:4,revoked:4,live:0}},
@@ -174,9 +186,18 @@ async function main(){
     assert.equal(loadRequests.length,6);
     assert.ok(loadRequests.every(url=>url.startsWith('blob:'+origin+'/')));
     assert.deepEqual(denied,[]);
-    const recoveryErrors=errors.splice(0);
-    assert.ok(recoveryErrors.every(e=>/couldn.t load texture|ERR_FILE_NOT_FOUND/i.test(e)),
-      JSON.stringify(recoveryErrors));
+    // The failed stage creates two URLs after west and center. Its second
+    // image is the intentionally corrupt one; unrelated resource errors fail.
+    const issued=await page.evaluate(()=>window.residencyBlobUrls());
+    assert.deepEqual(loadRequests,issued);
+    const faultUrl=issued[failed.images.blobs.created-1];
+    const recoveryErrors=errors.splice(0),recoveryResourceFailures=resourceFailures.splice(0);
+    assert.ok(recoveryErrors.every(e=>e.kind==='console'&&(
+      e.message===`THREE.GLTFLoader: Couldn't load texture ${faultUrl}`||
+      (e.url===faultUrl&&e.message==='Failed to load resource: net::ERR_FILE_NOT_FOUND')
+    )),JSON.stringify(recoveryErrors));
+    assert.ok(recoveryResourceFailures.every(e=>e.url===faultUrl&&e.errorText==='net::ERR_FILE_NOT_FOUND'),
+      JSON.stringify(recoveryResourceFailures));
     // The same code also runs from the interactive page, not just its test hook.
     sealed=false;
     await page.goto(origin+'/examples/asset-residency/index.html');
@@ -184,7 +205,7 @@ async function main(){
     sealed=true;
     await page.getByRole('button',{name:'East'}).click();
     await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Camera: 24. Resident: b-center, c-east.'),null,{timeout:8000});
-    assert.deepEqual(errors,[]);assert.deepEqual(denied,[]);
+    assert.deepEqual(errors,[]);assert.deepEqual(denied,[]);assert.deepEqual(resourceFailures,[]);
     console.log(JSON.stringify({version:browser.version(),backend,postBootstrapBlobRequests,
       interactiveMove:true,externalRequests:denied.length,blobAudit,recovery,...result},null,2));
   }finally{await browser?.close();server.close();}
