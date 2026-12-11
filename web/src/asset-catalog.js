@@ -84,6 +84,7 @@ function inspect(bytes,limits){
     if(v.byteStride!==undefined&&(!int(v.byteStride,4,252)||v.byteStride%4))fail('invalid buffer stride');
     return {...v,offset};
   });
+  const reader=new DataView(bin.buffer,bin.byteOffset,bin.byteLength);
   let decodedBytes=0;
   const accessors=list(doc.accessors,limits.accessors,'accessors').map(a=>{
     object(a,'accessor');
@@ -97,6 +98,19 @@ function inspect(bytes,limits){
        stride<element||offset+(a.count-1)*stride+element>view.byteLength)fail('accessor exceeds view');
     decodedBytes+=a.count*element;
     if(decodedBytes>limits.decodedBytes)fail('decoded attribute budget');
+    for(const bounds of [a.min,a.max]){
+      if(bounds!==undefined&&(!Array.isArray(bounds)||bounds.length!==elements||
+         !bounds.every(Number.isFinite)))fail('invalid accessor bounds');
+    }
+    // Scan the decoded elements, not padding or adjacent interleaved attributes.
+    // The total work is bounded by the aggregate decoded-byte budget above.
+    if(a.componentType===5126){
+      for(let i=0,start=view.offset+offset;i<a.count;i++,start+=stride){
+        for(let j=0;j<elements;j++){
+          if(!Number.isFinite(reader.getFloat32(start+4*j,true)))fail('non-finite float accessor value');
+        }
+      }
+    }
     return {...a,offset,view,stride};
   });
   const images=list(doc.images,limits.images,'images');
@@ -116,7 +130,6 @@ function inspect(bytes,limits){
   const materials=list(doc.materials,128,'materials');
   let vertices=0,triangles=0,primitives=0,declaredPrimitives=0;
   const maxIndex=new Map();
-  const indexReader=new DataView(bin.buffer,bin.byteOffset,bin.byteLength);
   const meshes=list(doc.meshes,256,'meshes').map(m=>{
     const ps=list(m?.primitives,128,'primitives');
     if(!ps.length)fail('empty mesh');
@@ -140,8 +153,8 @@ function inspect(bytes,limits){
         if(!maxIndex.has(p.indices)){
           let highest=0;
           for(let i=0,offset=index.view.offset+index.offset;i<indexCount;i++,offset+=index.stride){
-            const n=index.componentType===5121?indexReader.getUint8(offset):index.componentType===5123?
-              indexReader.getUint16(offset,true):indexReader.getUint32(offset,true);
+            const n=index.componentType===5121?reader.getUint8(offset):index.componentType===5123?
+              reader.getUint16(offset,true):reader.getUint32(offset,true);
             highest=Math.max(highest,n);
           }
           maxIndex.set(p.indices,highest);
@@ -149,7 +162,8 @@ function inspect(bytes,limits){
         if(maxIndex.get(p.indices)>=pos.count)fail('triangle index out of bounds');
       }
       if(indexCount%3||indexCount<3)fail('invalid triangle count');
-      return {vertices:pos.count,triangles:indexCount/3};
+      const jointSets=Object.entries(attributes).filter(([name])=>/^JOINTS_\d+$/.test(name));
+      return {vertices:pos.count,triangles:indexCount/3,jointSets};
     });
   });
   const nodes=list(doc.nodes,limits.nodes,'nodes'), parents=new Map();
@@ -191,13 +205,42 @@ function inspect(bytes,limits){
   }
   if(!visibleGeometry||!primitives)fail('empty render geometry');
   const skins=list(doc.skins,32,'skins');
-  for(const n of nodes)if(n.skin!==undefined)item(skins,n.skin,'skin');
   for(const skin of skins){
-    for(const i of list(skin?.joints,128,'joints'))item(nodes,i,'joint');
-    if(skin?.skeleton!==undefined)item(nodes,skin.skeleton,'skeleton');
-    if(skin?.inverseBindMatrices!==undefined){
+    object(skin,'skin');
+    const joints=list(skin.joints,128,'joints');
+    if(!joints.length||new Set(joints).size!==joints.length)fail('skin needs unique joints');
+    for(const i of joints)item(nodes,i,'joint');
+    if(skin.skeleton!==undefined)item(nodes,skin.skeleton,'skeleton');
+    if(skin.inverseBindMatrices!==undefined){
       const a=item(accessors,skin.inverseBindMatrices,'inverse bind matrices');
-      if(a.type!=='MAT4'||a.count!==skin.joints?.length)fail('invalid inverse bind matrices');
+      if(a.type!=='MAT4'||a.count!==joints.length)fail('invalid inverse bind matrices');
+    }
+  }
+  // An accessor can be shared by multiple mesh primitives and nodes, but a
+  // joint slot indexes each using skin's own array, not the global nodes.
+  const maxJoint=new Map();
+  for(const node of nodes){
+    if(node.skin===undefined)continue;
+    const skin=item(skins,node.skin,'skin');
+    for(const {jointSets} of item(meshes,node.mesh,'skinned node mesh')){
+      if(!jointSets.some(([name])=>name==='JOINTS_0'))fail('skinned mesh needs JOINTS_0');
+      for(const [,index] of jointSets){
+        if(!maxJoint.has(index)){
+          const a=accessors[index];
+          if(a.type!=='VEC4'||![5121,5123].includes(a.componentType)||a.normalized===true)
+            fail('invalid joint accessor');
+          const component=COMPONENT[a.componentType];
+          let highest=0;
+          for(let i=0,start=a.view.offset+a.offset;i<a.count;i++,start+=a.stride){
+            for(let j=0;j<4;j++){
+              const offset=start+j*component;
+              highest=Math.max(highest,component===1?reader.getUint8(offset):reader.getUint16(offset,true));
+            }
+          }
+          maxJoint.set(index,highest);
+        }
+        if(maxJoint.get(index)>=skin.joints.length)fail('joint index out of bounds for using skin');
+      }
     }
   }
   const names=new Set(),checkedTimes=new Set();let animationKeys=0;
@@ -218,7 +261,7 @@ function inspect(bytes,limits){
       if(!checkedTimes.has(s.input)){
         let prev=-1;
         for(let i=0,offset=a.view.offset+a.offset;i<a.count;i++,offset+=a.stride){
-          const t=indexReader.getFloat32(offset,true);
+          const t=reader.getFloat32(offset,true);
           if(!Number.isFinite(t)||t<0||t<=prev)fail('invalid or unordered animation time');
           prev=t;
         }
@@ -248,9 +291,9 @@ export async function createAssetCatalog(records,limits={}){
     // Own a private copy before the asynchronous integrity check. Do not
     // retain references to mutable input or return catalog byte storage.
     const owned=Uint8Array.from(input);
-    const statistics=inspect(owned,bounded);
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
     if(actual!==sha256)fail('asset hash mismatch');
+    const statistics=inspect(owned,bounded);
     assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
   }
   return Object.freeze({

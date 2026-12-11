@@ -17,7 +17,24 @@ export async function loadAssetGlb(catalog,id){
     if(!url.startsWith('blob:'))throw new TypeError('Only local embedded resources are allowed');
     return url;
   });
-  const result=await new GLTFLoader(manager).parseAsync(bytes,'');
+  // GLTFLoader can report a failed image to the loading manager and still
+  // resolve with a material missing its map. Treat that as a failed asset.
+  let embeddedDecodeFailed=false;
+  manager.onError=url=>{
+    if(url.startsWith('blob:')){
+      embeddedDecodeFailed=true;
+      URL.revokeObjectURL(url);
+    }
+  };
+  const decodeError=()=>new TypeError('GLB: failed to decode embedded texture for asset '+id);
+  let result;
+  try{
+    result=await new GLTFLoader(manager).parseAsync(bytes,'');
+  }catch(error){
+    if(embeddedDecodeFailed)throw decodeError();
+    throw error;
+  }
+  if(embeddedDecodeFailed)throw decodeError();
   if(result.animations.length!==metadata.clips.length||
      result.animations.some((clip,i)=>clip.name!==metadata.clips[i]))
     throw new TypeError('Decoded animation names do not match approved catalog');
