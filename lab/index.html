@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Laboratoire d’agents · this-3d</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">◈</span> this-3d <span class="separator"></span><span class="product">Laboratoire d’agents</span></div>
+    <span class="engine-label"><i></i> SIMULATION LOCALE <span>·</span> 60 HZ</span>
+  </header>
+
+  <main>
+    <header class="heading">
+      <div>
+        <p class="eyebrow" id="scene-number">BANC D’ESSAI</p>
+        <h1 id="scene-title">Laboratoire d’agents</h1>
+        <p class="description" id="scene-description">Chargement du monde…</p>
+      </div>
+      <div class="scene-picker">
+        <label for="scene">Scène</label>
+        <select id="scene" data-control disabled></select>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <section class="viewport" aria-label="Vue 3D">
+        <div class="canvas-wrap" id="canvas-wrap">
+          <canvas id="view" tabindex="0" aria-label="Vue 3D interactive du terrain"></canvas>
+          <div class="viewport-overlay">
+            <span class="view-chip"><span aria-hidden="true">◎</span> <span id="camera-mode">Orbite libre</span></span>
+            <div class="camera-buttons">
+              <button id="zoom-in" data-control disabled type="button" aria-label="Zoom avant" title="Zoom avant">+</button>
+              <button id="zoom-out" data-control disabled type="button" aria-label="Zoom arrière" title="Zoom arrière">−</button>
+              <button id="reframe" data-control disabled type="button" aria-label="Recentrer la caméra" title="Recentrer la caméra">⌖</button>
+            </div>
+          </div>
+          <div class="scene-legend" id="scene-legend" aria-label="Légende des acteurs"></div>
+        </div>
+        <div class="viewport-help"><span>Glisser : orbite <b>·</b> Clic droit : déplacement <b>·</b> Molette : zoom</span><span><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> Pilotage</span></div>
+      </section>
+
+      <aside class="sidebar" aria-label="Contrôles du laboratoire">
+        <section class="panel">
+          <h2>Simulation</h2>
+          <div class="status-row"><span>Résultat</span><output id="result" class="status-badge" aria-live="polite">En attente</output></div>
+          <div class="metrics">
+            <div><span>Durée simulée</span><output id="duration">0,00 s</output></div>
+            <div><span>Pas exécutés</span><output id="ticks">0</output></div>
+          </div>
+          <div class="button-row">
+            <button type="button" id="play" class="primary" data-control disabled>Démarrer</button>
+            <button type="button" id="step" title="Exécuter exactement un pas" data-control disabled>+1 pas</button>
+            <button type="button" id="reset" title="Repartir de l’état initial" data-control disabled>Réinitialiser</button>
+          </div>
+          <label class="field-row" for="speed">Vitesse <select id="speed" data-control disabled><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        </section>
+
+        <section class="panel">
+          <h2>Acteurs et caméra</h2>
+          <label for="controller">Pilotage</label>
+          <select id="controller" data-control disabled></select>
+          <p class="hint">Flèches, ZQSD ou WASD. Les autres acteurs suivent leur script.</p>
+          <label for="camera">Suivi caméra</label>
+          <select id="camera" data-control disabled></select>
+          <label class="toggle"><input id="trails" data-control type="checkbox" checked disabled> Afficher les trajectoires</label>
+        </section>
+
+        <section class="panel">
+          <h2>Journal des commandes</h2>
+          <p class="hint" id="journal-status">Aucun état figé pour cette scène.</p>
+          <div class="button-row">
+            <button type="button" id="freeze" data-control disabled title="Figer le monde, sans l’arrêter">Figer</button>
+            <button type="button" id="restore" data-control disabled title="Revenir au pas figé">Restaurer</button>
+            <button type="button" id="replay" data-control disabled title="Relire les commandes journalisées depuis l’état initial">Rejouer</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
