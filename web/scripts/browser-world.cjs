@@ -91,6 +91,48 @@ function localServer(){
    assert.equal(await page.locator('#picking-witness').getAttribute('data-picked'),'interface-control');
    assert.deepEqual(errors,[]);
    console.log(viewport.width,'px: visible label, orbit, framing, command collision, replay and pointer selection passed'+(viewport.width===1024?' (shadow pixels differ)':''));
+   const external=[];
+   await page.route('**/*',route=>{
+    if(new URL(route.request().url()).origin===address)return route.continue();
+    external.push(route.request().url());return route.abort();
+   });
+   await page.goto(address+'/examples/point-handle/');
+   const receipt=page.locator('#receipt');
+   const state=name=>page.waitForFunction(value=>document.querySelector('#receipt').dataset.state===value,name,{timeout:15000});
+   const number=async key=>Number(await receipt.getAttribute('data-'+key));
+   await state('ready');
+   const start=await number('height');
+   assert.ok(await page.locator('[data-scene-label="payload"]').isVisible());
+   const canvasOnly=async()=>{
+    const labels=page.locator('#labels');
+    await labels.evaluate(node=>{node.style.visibility='hidden';});
+    try{return await page.locator('canvas').screenshot();}
+    finally{await labels.evaluate(node=>{node.style.visibility='';});}
+   };
+   const ground=await canvasOnly();
+   await page.getByRole('button',{name:'Lift',exact:true}).click();
+   await state('lifted');
+   assert.equal(await number('tick'),180);
+   const height=await number('height');
+   assert.ok(height>2.5&&height<2.6);
+   assert.ok(Math.abs((await number('force'))-64.21)<.2);
+   assert.notDeepEqual(await canvasOnly(),ground,'lift changes rendered pixels even with HUD hidden');
+   await page.getByRole('button',{name:'Release',exact:true}).click();
+   await state('released');
+   assert.equal(await number('tick'),195);
+   assert.equal(await number('force'),0);
+   const fallen=await number('height');
+   assert.ok(fallen<height-.25&&(await number('vertical-speed'))<-2.4);
+   await page.getByRole('button',{name:'Replay inputs'}).click();
+   await state('replayed exactly');
+   assert.equal(await number('height'),fallen);
+   await page.getByRole('button',{name:'Reset',exact:true}).click();
+   await state('ready');
+   assert.equal(await number('tick'),0);
+   assert.equal(await number('height'),start);
+   assert.deepEqual(external,[]);
+   assert.deepEqual(errors,[]);
+   console.log(viewport.width,'px: visible physical lift, release, exact input replay and reset passed');
    await page.close();
   }
  }finally{await browser?.close();server.close();}
