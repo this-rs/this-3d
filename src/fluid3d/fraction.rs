@@ -16,7 +16,7 @@ impl Grid {
     /// `dt` (s) is finite and nonnegative; for positive steps `dt/h` must be
     /// normal and finite. The sum of *outgoing* cell Courant numbers must not
     /// exceed `max_cfl` in (0,1]. Inputs and rounded candidates must lie in
-    /// [0,1]; no clipping, renormalization or subcycling. Mathematically balanced
+    /// `[0,1]`; no clipping, renormalization or subcycling. Mathematically balanced
     /// fluxes conserve volume on this closed grid, up to floating-point roundoff.
     pub fn advect_fraction(
         &self,
