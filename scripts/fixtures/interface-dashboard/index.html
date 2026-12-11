@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synthetic room telemetry</title>
+<style>
+  :root {color-scheme: dark; font: 16px system-ui; background: #101827; color: #eef4fc}
+  * {box-sizing: border-box}
+  body {margin: 0}
+  main {max-width: 720px; margin: auto; padding: 16px}
+  h1 {margin-top: 0; font-size: 1.6rem}
+  nav {display:flex; flex-wrap:wrap; gap:8px}
+  button {min-height:44px; padding: 8px 12px; border: 1px solid #87a1c9; border-radius: 6px; background:#1b2b45; color:inherit}
+  button[aria-pressed=true] {background:#33527d}
+  button:focus-visible {outline:3px solid #ffd080; outline-offset:3px}
+  canvas {display:block; width:100%; height:clamp(150px,40vw,260px); margin-block:12px; border:1px solid #87a1c9; border-radius:8px}
+  canvas[hidden] {display:none}
+  .rooms {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:12px}
+  .rooms section {border:1px solid #6882a9; border-radius:8px; padding:12px}
+  h2 {margin-top:0;font-size:1.15rem}
+  dt {font-weight:bold}
+  dd {margin:0 0 8px}
+</style>
+<main>
+<h1>Synthetic room telemetry</h1>
+<p>Read-only sample data. No live devices or controls.</p>
+<nav aria-label="Inspect a room">
+  <button type="button" id="select-amber" aria-pressed="true">Inspect Amber room</button>
+  <button type="button" id="select-blue" aria-pressed="false">Inspect Blue room</button>
+</nav>
+<p id="selection" role="status">Selected: Amber room</p>
+<p id="fallback" hidden>3D preview unavailable. Room readings and selection work below.</p>
+<canvas id="preview" aria-hidden="true" hidden></canvas>
+<div class="rooms">
+  <section aria-labelledby="amber-heading">
+    <h2 id="amber-heading">Amber room</h2>
+    <dl><dt>Light</dt><dd id="amber-light">Off</dd><dt>Temperature</dt><dd id="amber-sensor" aria-live="polite">21.3 °C (current)</dd></dl>
+  </section>
+  <section aria-labelledby="blue-heading">
+    <h2 id="blue-heading">Blue room</h2>
+    <dl><dt>Light</dt><dd id="blue-light">On</dd><dt>Temperature</dt><dd id="blue-sensor" aria-live="polite">19.8 °C (stale, last reading)</dd></dl>
+  </section>
+</div>
+</main>
+<script type="importmap">
+{"imports":{"@this-rs/3d/scene-v2":"/node_modules/@this-rs/3d/web/src/scene-v2.js","@this-rs/3d/three":"/node_modules/@this-rs/3d/web/src/three.js","three":"/node_modules/three/build/three.module.js"}}
+</script>
+<script type="module" src="./dashboard.mjs"></script>
+</html>
