@@ -49,4 +49,8 @@ jobs:
             cat "$profile_report"
             exit 1
           fi
+          if ! node scripts/asset-context-restore.cjs > "$profile_report"; then
+            cat "$profile_report"
+            exit 1
+          fi
         working-directory: web

@@ -170,7 +170,11 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
   let renderer;
   try {renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});}
   catch(error){built.dispose();throw error;}
-  renderer.setClearColor(0x101827);
+  const applyClearColor=()=>renderer.setClearColor(0x101827);
+  applyClearColor();
+  // Three rebuilds its background state on restore. This listener runs
+  // after the renderer's own listener and reapplies the mounted view color.
+  canvas.addEventListener('webglcontextrestored',applyClearColor);
   renderer.shadowMap.enabled=(source.lights??[]).some(l=>l.castsShadow===true);
   const labels=[];
   if(overlay){
@@ -229,6 +233,11 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
       built.camera.updateProjectionMatrix();
     },
     render:draw,
-    dispose(){if(stopped)return;stopped=true;detach();for(const [,el] of labels)el.remove();renderer.dispose();built.dispose();},
+    dispose(){
+      if(stopped)return;
+      stopped=true;detach();canvas.removeEventListener('webglcontextrestored',applyClearColor);
+      for(const [,el] of labels)el.remove();
+      renderer.dispose();built.dispose();
+    },
   };
 }
