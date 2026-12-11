@@ -2,6 +2,7 @@ name: Sphere drag reference
 on:
   pull_request:
     paths:
+      - 'examples/validate_moving_sphere.rs'
       - 'examples/validate_sphere_drag.rs'
       - 'src/fluid3d.rs'
       - 'src/fluid3d/**'
@@ -15,3 +16,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo run --locked --release --example validate_sphere_drag
+  moving-reference:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [settling, rotation]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --locked --release --example validate_moving_sphere -- ${{ matrix.case }}
