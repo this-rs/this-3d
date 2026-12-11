@@ -6,14 +6,14 @@ export type WorldDocument = {
   simulation?: {
     gravity?: Vec3Array;
     terrain?: {vertices: number[]; triangles: number[]};
-    actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number}[];
+    actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
     bodies?: {id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       velocity?: Vec3Array; density?: number; friction?: number; restitution?: number}[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array}[];
   };
 };
-export type Intent = {actor: string; observedAt: number; move: [number,number]};
+export type Intent = {actor: string; observedAt: number; move: [number,number]; jump?: boolean};
 /** One trusted-host wrench at the current, pre-step tick, in world-space N/N·m. */
 export type BodyWrench = {body: string; atTick: number} & (
   {force: Vec3Array; torque?: Vec3Array} | {force?: Vec3Array; torque: Vec3Array}
@@ -48,7 +48,7 @@ export type WorldRayHit = {
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]};
+export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/1'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
   readonly tick: number;
@@ -59,7 +59,7 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   raycast(query: WorldRay): WorldRayHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
-  actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number): Intent};
+  actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
   checkpoint(): WorldSnapshot;
   journal(): TickReceipt[];
   dispose(): void;

@@ -33,9 +33,10 @@ function normalize(source,assetCatalog){
   const entityIds=new Set(), bodySpecs=new Map();
   let colliderCount=actors.length;
   for(const a of actors){
-    object(a,['id','radius','speed','sight','spawnJitter'],'actor');
+    object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
     if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
-      !finite(a.radius??.35,.05,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1))
+      !finite(a.radius??.35,.05,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1)||
+      (a.jumpSpeed!==undefined&&(!finite(a.jumpSpeed,1,8)||gravity[1]===0)))
       throw new TypeError('Invalid actor '+a.id);
     entityIds.add(a.id);
   }
@@ -255,10 +256,11 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(tickNow()>=MAX_TICK)throw new RangeError('World tick budget exceeded');
       const current=tickNow(), input=new Map();
       for(const c of list(commands,actors.length,'commands')){
-        object(c,['actor','observedAt','move'],'command');
-        if(!byActor.has(c.actor)||input.has(c.actor)||c.observedAt!==current||!vec(c.move,2,-1,1)||Math.hypot(...c.move)>1+1e-9)
+        object(c,['actor','observedAt','move','jump'],'command');
+        if(!byActor.has(c.actor)||input.has(c.actor)||c.observedAt!==current||!vec(c.move,2,-1,1)||Math.hypot(...c.move)>1+1e-9||
+           (c.jump!==undefined&&typeof c.jump!=='boolean'))
           throw new TypeError('Invalid or stale actor command');
-        input.set(c.actor,c.move.slice());
+        input.set(c.actor,{move:c.move.slice(),...(c.jump===undefined?{}:{jump:c.jump})});
       }
       object(options,['wrenches'],'step options');
       const wrenches=[], seen=new Set();
@@ -274,11 +276,20 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       wrenches.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));
       const planned=ordered.map(id=>{
-        const scale=(byActor.get(id).speed??2)*MOTION_STEP, [x,z]=input.get(id)??[0,0];
-        const vy=velocities.get(id)+gravity[1]*MOTION_STEP;
+        const actor=byActor.get(id), command=input.get(id);
+        const scale=(actor.speed??2)*MOTION_STEP, [x,z]=command?.move??[0,0];
+        const priorVy=velocities.get(id);
+        let vy=priorVy+gravity[1]*MOTION_STEP, jump;
+        if(command?.jump===true){
+          if(actor.jumpSpeed===undefined)jump='disabled';
+          else if(priorVy>0||!world.hasSupport(id))jump='unsupported';
+          else{vy=actor.jumpSpeed;jump='launched';}
+        }
         const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale);
-        velocities.set(id,movement.grounded?0:vy);
-        return {id,blocked:movement.blocked,grounded:movement.grounded};
+        const grounded=vy<=0&&movement.grounded;
+        velocities.set(id,(grounded||movement.ceilingHit)?0:vy);
+        return {id,blocked:movement.blocked,grounded,
+          ...(jump===undefined?{}:{jump}),...(movement.ceilingHit?{ceilingHit:true}:{})};
       });
       const armed=[];
       let removed;
@@ -304,7 +315,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       for(const event of despawned)tombstones.set(event.id,structuredClone(event));
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
-      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,move:input.get(actor)})),events,despawned};
+      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(wrenches.length)receipt.wrenches=wrenches;
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
@@ -315,7 +326,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
-        return {observe:()=>observe(id),intent:(move,observedAt)=>({actor:id,observedAt,move})};
+        return {observe:()=>observe(id),intent:(move,observedAt,options={})=>({actor:id,observedAt,move,...(options.jump===undefined?{}:{jump:options.jump})})};
       },
       checkpoint(){
         live();return {format:SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
