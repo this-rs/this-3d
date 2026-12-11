@@ -1,4 +1,4 @@
-import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3} from 'three';
+import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3, Vector4, WebGLCoordinateSystem} from 'three';
 import {insidePickScene,pickRegistryState,transferPickBatch} from './scene-pick-registry.js';
 export {createScenePickRegistry} from './scene-pick-registry.js';
 
@@ -81,19 +81,68 @@ export function terrainMesh({vertices, uv, triangles, cells}, material, span=32)
   return root;
 }
 
+const checkCamera=camera=>{
+  if(!camera?.isPerspectiveCamera&&!camera?.isOrthographicCamera)
+    throw new TypeError('Expected a perspective or orthographic camera');
+};
+const checkWebGLCamera=camera=>{
+  checkCamera(camera);
+  if(camera.coordinateSystem!==WebGLCoordinateSystem||camera.reversedDepth)
+    throw new TypeError('Expected a standard non-reversed WebGL camera');
+};
+const validRect=rect=>[rect?.left,rect?.top,rect?.width,rect?.height].every(Number.isFinite)&&
+  rect.width>0&&rect.height>0&&Number.isFinite(rect.left+rect.width)&&Number.isFinite(rect.top+rect.height);
+function pointerNdc({clientX,clientY,rect}){
+  if(!validRect(rect)||![clientX,clientY].every(Number.isFinite))
+    throw new RangeError('Expected finite pointer and viewport dimensions');
+  const x=(clientX-rect.left)/rect.width,y=(clientY-rect.top)/rect.height;
+  return x<0||x>1||y<0||y>1?null:new Vector2(2*x-1,1-2*y);
+}
+function clientRaycaster(camera,ndc){
+  camera.updateWorldMatrix(true,false);
+  const ray=new Raycaster();
+  ray.layers.mask=camera.layers.mask;
+  ray.setFromCamera(ndc,camera);
+  return ray;
+}
+
+/** Project a world point into a full axis-aligned CSS viewport without testing occlusion. */
+export function projectScenePoint(camera,point,rect){
+  checkWebGLCamera(camera);
+  if(!validRect(rect))throw new RangeError('Expected finite viewport dimensions');
+  if(!Array.isArray(point)||point.length!==3||![point[0],point[1],point[2]].every(Number.isFinite))
+    throw new RangeError('Expected a finite world point');
+  camera.updateWorldMatrix(true,false);
+  const clip=new Vector4(point[0],point[1],point[2],1)
+    .applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix);
+  if(!Number.isFinite(clip.w)||clip.w<=0)return null;
+  const ndc=[clip.x/clip.w,clip.y/clip.w,clip.z/clip.w];
+  // Roundoff at a mathematical clip plane must not map outside the CSS rect.
+  if(ndc.some(v=>!Number.isFinite(v)||Math.abs(v)>1+1e-12))return null;
+  const [x,y,ndcDepth]=ndc.map(v=>Math.max(-1,Math.min(1,v)));
+  return {clientX:rect.left+((x+1)/2)*rect.width,clientY:rect.top+((1-y)/2)*rect.height,ndcDepth};
+}
+
+/** Construct the picking ray for a CSS pointer without intersecting the scene. */
+export function rayFromClientPoint(camera,pointer){
+  checkWebGLCamera(camera);
+  const ndc=pointerNdc(pointer);
+  if(!ndc)return null;
+  const {origin,direction}=clientRaycaster(camera,ndc).ray;
+  const o=origin.toArray(),d=direction.toArray();
+  return [...o,...d].every(Number.isFinite)&&direction.lengthSq()>0?{origin:o,direction:d}:null;
+}
+
 /**
  * Map a CSS-pixel pointer to the visible geometry of a registered scene node.
  * The registration map belongs to the host (e.g. buildSceneV2(...).objects).
  * A ScenePickRegistry additionally follows batch transfers and attached roots.
  * This is render-side picking, not a physics query or an input handler.
  */
-export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
-  if(!camera?.isPerspectiveCamera&&!camera?.isOrthographicCamera)
-    throw new TypeError('Expected a perspective or orthographic camera');
-  if(![clientX,clientY,rect?.left,rect?.top,rect?.width,rect?.height].every(Number.isFinite)||
-     rect.width<=0||rect.height<=0)throw new RangeError('Expected finite pointer and viewport dimensions');
-  const x=(clientX-rect.left)/rect.width,y=(clientY-rect.top)/rect.height;
-  if(x<0||x>1||y<0||y>1)return null;
+export function pickSceneObject(camera,objects,pointer){
+  checkCamera(camera);
+  const ndc=pointerNdc(pointer);
+  if(!ndc)return null;
 
   const registry=pickRegistryState(objects),ids=new Map();
   if(registry){
@@ -117,10 +166,7 @@ export function pickSceneObject(camera,objects,{clientX,clientY,rect}){
     root.updateWorldMatrix(true,true);
     root.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});
   }
-  camera.updateWorldMatrix(true,false);
-  const ray=new Raycaster(),projected=new Vector3();
-  ray.layers.mask=camera.layers.mask;
-  ray.setFromCamera(new Vector2(2*x-1,1-2*y),camera);
+  const ray=clientRaycaster(camera,ndc),projected=new Vector3();
   for(const hit of ray.intersectObjects(meshes,false)){
     const o=hit.object;
     const material=Array.isArray(o.material)?o.material[hit.face?.materialIndex]:o.material;

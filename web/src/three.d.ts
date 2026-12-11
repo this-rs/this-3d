@@ -9,7 +9,15 @@ export function instanceScenery(scene: Object3D, objects: Iterable<Mesh>, cellSi
   options?: {pickRegistry?: ScenePickRegistry}): InstancedMesh[];
 export function terrainMesh(grid: {vertices: Float32Array; uv: Float32Array; triangles: Uint32Array; cells: number},
   material: Material, span?: number): Group;
+/** Full axis-aligned viewport in client CSS pixels, typically canvas.getBoundingClientRect(). */
+export type SceneViewport = {left: number; top: number; width: number; height: number};
+export type ScenePointer = {clientX: number; clientY: number; rect: SceneViewport};
+export type SceneProjection = {clientX: number; clientY: number; ndcDepth: number};
+export type SceneClientRay = {origin: [number, number, number]; direction: [number, number, number]};
+/** Standard WebGL perspective/orthographic camera; null outside clip space. Does not test occlusion. */
+export function projectScenePoint(camera: Camera, point: readonly [number, number, number], rect: SceneViewport): SceneProjection | null;
+/** Same CSS pointer mapping as picking. Unit world-space ray, not clipped to the camera near/far planes. */
+export function rayFromClientPoint(camera: Camera, pointer: ScenePointer): SceneClientRay | null;
 export type ScenePick = {id: string; distance: number; point: [number, number, number]; instanceId?: number};
 export function pickSceneObject(camera: Camera,
-  objects: ReadonlyMap<string, Object3D> | ScenePickRegistry, pointer: {clientX: number; clientY: number;
-    rect: {left: number; top: number; width: number; height: number}}): ScenePick | null;
+  objects: ReadonlyMap<string, Object3D> | ScenePickRegistry, pointer: ScenePointer): ScenePick | null;
