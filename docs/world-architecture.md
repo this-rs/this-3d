@@ -24,6 +24,17 @@ a real Rapier execution path, not a document-only proposal.
   decides whether to revalidate an asynchronous intention or drop it; stale
   commands are rejected before the tick changes. Character positions denote
   feet in the authoring file and capsule centers in runtime poses.
+- Use `@this-rs/3d/decisions` for live, slow controllers: an actor-bound
+  observation ticket can return after later ticks within a bounded age and
+  after checking actor drift and any referenced target. Accepted movement
+  commits at the current tick; a separate receipt keeps the original observation
+  tick. Plans expire, stop at obstruction and yield to manual control. Pending
+  tickets are not durable; a restart requires fresh perception. In headless
+  synchronous experiments, simply await the policy before calling the next step
+  instead. Neither mode performs a live model call itself.
+- Despawn receipts are typed and survive a same-build restore as tombstones,
+  including the entity ID, last position, tick and reason. A removed body
+  is not a missing or unknown body.
 - Snapshots are for trusted, same-build restores and bind to the exact world
   document. For longer retention store the versioned document, concrete engine
   revision and ordered accepted command batches; the bounded journal is only

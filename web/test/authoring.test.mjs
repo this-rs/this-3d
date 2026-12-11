@@ -41,3 +41,15 @@ test('auto-frame covers distant geometry in portrait and landscape',async()=>{
     b.dispose();
   }
 });
+
+test('authored kinematic rotation is present in the authoritative world pose',async t=>{
+  const {createWorld}=await import('@this-rs/3d/world');
+  const {readFile}=await import('node:fs/promises');
+  const doc=JSON.parse(await readFile(new URL('../examples/world/world.json',import.meta.url)));
+  const world=await createWorld(doc);t.after(()=>world.dispose());
+  const marker=world.pose('marker');
+  ok(Math.abs(marker.rotation[2]+Math.SQRT1_2)<1e-6);
+  for(let i=0;i<60;i++)world.step();
+  ok(world.pose('marker').position[0]>marker.position[0]);
+  ok(Math.abs(world.pose('marker').rotation[2]+Math.SQRT1_2)<1e-6);
+});

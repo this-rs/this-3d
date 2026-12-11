@@ -59,6 +59,10 @@
       "types": "./web/src/world.d.ts",
       "import": "./web/src/world.js"
     },
+    "./decisions": {
+      "types": "./web/src/decision-scheduler.d.ts",
+      "import": "./web/src/decision-scheduler.js"
+    },
     "./lab": {
       "types": "./web/src/lab.d.ts",
       "import": "./web/src/lab.js"

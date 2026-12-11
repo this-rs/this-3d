@@ -1,4 +1,4 @@
-import {PhysicsWorld, advanceFrame} from './physics-api.js';
+import {PhysicsWorld} from './physics-api.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
@@ -105,13 +105,21 @@ export async function createWorld(source,{snapshot,journalLimit=1024}={}){
   try {
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
-    const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map();
+    const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
+    const knownBodies=new Set(bodies.map(b=>b.id));
     if(snapshot){
       for(const row of snapshot.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
         velocities.set(row[0],row[1]);
       }
-      if(velocities.size!==actors.length||actors.some(a=>!world.pets.has(a.id))||bodies.some(b=>!world.props.has(b.id)))
+      for(const row of list(snapshot.despawned??[],bodies.length,'snapshot tombstones')){
+        if(!row||!knownBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
+           !int(row.tick,1,world.tickCount)||!['below-world','outside-world'].includes(row.reason)||
+           !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
+        tombstones.set(row.id,structuredClone(row));
+      }
+      if(velocities.size!==actors.length||actors.some(a=>!world.pets.has(a.id))||
+         world.props.size+tombstones.size!==bodies.length||bodies.some(b=>!world.props.has(b.id)&&!tombstones.has(b.id)))
         throw new TypeError('Snapshot body set does not match');
     }else{
       for(const a of actors){
@@ -182,21 +190,24 @@ export async function createWorld(source,{snapshot,journalLimit=1024}={}){
         velocities.set(id,movement.grounded?0:vy);
         return {id,blocked:movement.blocked,grounded:movement.grounded};
       });
-      advanceFrame(world);
+      const despawned=world.step().map(event=>({...event,tick:tickNow()}))
+        .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+      for(const event of despawned)tombstones.set(event.id,structuredClone(event));
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
-      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,move:input.get(actor)})),events};
+      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,move:input.get(actor)})),events,despawned};
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
       return receipt;
     };
     return {
       get tick(){return tickNow()},pose,step,
+      removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
         return {observe:()=>observe(id),intent:(move,observedAt)=>({actor:id,observedAt,move})};
       },
       checkpoint(){
-        live();return {format:SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities]};
+        live();return {format:SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){

@@ -218,7 +218,20 @@ export class PhysicsWorld{
     const {x,y,z}=body.translation(), q=body.rotation();
     return {position:[x,y,z],rotation:[q.x,q.y,q.z,q.w]};
   }
-  step(){this.world.step();this.tickCount++;for(const [id,item] of this.props){const p=item.body.translation();if((p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4)||Math.hypot(p.x,p.z)>this.radius+6){this.world.removeRigidBody(item.body);this.props.delete(id)}}}
+  step(){
+    this.world.step();this.tickCount++;
+    const removed=[];
+    for(const [id,item] of this.props){
+      const p=item.body.translation();
+      const reason=p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4?'below-world':
+        Math.hypot(p.x,p.z)>this.radius+6?'outside-world':null;
+      if(reason){
+        this.world.removeRigidBody(item.body);this.props.delete(id);
+        removed.push({id,reason,position:[p.x,p.y,p.z]});
+      }
+    }
+    return removed;
+  }
   addActor(...args){return this.addPet(...args)}
   attachActorAtFeet(...args){return this.attachPetAtFeet(...args)}
   resizeActor(...args){return this.resizePet(...args)}
