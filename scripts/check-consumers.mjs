@@ -42,6 +42,11 @@ assert.equal(validateSceneV2(scene).nodes[0].id,'ball');
 const world=await createWorld(document);
 try{
   const start=world.pose('ball').position[1];
+  const hit=world.raycast({origin:[0,3,0],direction:[0,-2,0],maxDistance:2});
+  assert.equal(hit.id,'ball');
+  assert.equal(hit.tick,0);
+  assert.ok(Math.abs(hit.distance-.75)<1e-6);
+  assert.deepEqual(hit.normal,[0,1,0]);
   for(let i=0;i<12;i++)world.step();
   assert.ok(world.pose('ball').position[1]<start-.1);
   assert.equal(world.tick,12);
@@ -50,7 +55,7 @@ const fluid=samplePrescribedFluid({surfaceY:0,density:1000},
   {sphere:{center:[0,0,0],radius:.25},centerOfMass:[0,0,0]});
 assert.ok(Math.abs(fluid.submergedFraction-.5)<1e-12);
 assert.ok(fluid.force[1]>300&&fluid.force[1]<325);
-console.log('Installed headless consumer: 12 ticks, no Three.js, analytic immersion.');
+console.log('Installed headless consumer: 12 ticks, no Three.js, rigid ray query and analytic immersion.');
 `,{headless:true});
 
   npmConsumer('visual-consumer',[tarball,'three@0.183.2'],`

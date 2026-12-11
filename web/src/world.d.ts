@@ -34,6 +34,17 @@ export type RigidBodyKinematics = {
   /** World effective inverse angular inertia, row-major, in 1/(kg·m²). */
   worldInverseInertia: [Vec3Array, Vec3Array, Vec3Array];
 };
+/** Trusted-host finite ray in world space; direction need not be normalized. */
+export type WorldRay = {origin: Vec3Array; direction: Vec3Array; maxDistance: number};
+/** Nearest rigid body surface at the committed tick. Distances are in metres. */
+export type WorldRayHit = {
+  id: string;
+  tick: number;
+  distance: number;
+  position: Vec3Array;
+  /** Unit world-space surface normal, oriented against the ray. */
+  normal: Vec3Array;
+};
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world';position: Vec3Array};
@@ -44,6 +55,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
   rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
+  /** Query authored simulation rigid bodies, not actors, terrain or renderables. */
+  raycast(query: WorldRay): WorldRayHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number): Intent};
