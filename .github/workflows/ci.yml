@@ -36,4 +36,5 @@ jobs:
             node scripts/asset-witness.cjs
             node scripts/world-conformance.cjs
           fi
+          node scripts/asset-variant-lod.cjs
         working-directory: web
