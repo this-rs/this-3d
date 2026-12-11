@@ -4,13 +4,16 @@
 //! (conservative but numerically diffusive), explicit centred viscous diffusion,
 //! a uniform body acceleration and a pressure projection. Time integration and
 //! splitting are first order. This is not a turbulence or free-surface model.
-//! No compressibility or scalar transport. The optional, experimental sphere
+//! A separate [passive fraction transport](Grid::advect_fraction) reads prescribed
+//! MAC velocities; it does not change the pressure solve. No compressibility.
+//! The optional, experimental sphere
 //! penalty supports a single prescribed or dynamic sphere in a periodic box.
 //!
 //! SI: lengths in metres, time in seconds, velocity in m/s, kinematic viscosity
 //! in m²/s. The projection potential is kinematic pressure integrated over time
 //! (m²/s), not pressure in pascals. All buffers are provided by the caller.
 
+mod fraction;
 mod moving_sphere;
 pub use moving_sphere::{CoupledPhysics, MovingSphere, SphereBody, SphereImpulse, SphereLoad};
 mod sphere;

@@ -359,9 +359,10 @@ errors: plane Poiseuille from rest against the continuum parabola, mass-flux
 balance and local divergence over 64 physical steps, streamwise impulse from
 body forcing and viscous wall shear, and translation of a shear mode.
 The mass test integrates face fluxes of a constant-density fluid: it is **not**
-a dye-transport test. No turbulence closure, free surface, compressibility,
-transported scalar, moving solid or rigid-body feedback. A separate experimental
-fixed-sphere penalty and its reference gate are described below.
+a dye-transport test. A separate [passive volume-fraction transport](docs/fraction-transport-3d.md)
+reads prescribed MAC velocities, including sufficiently balanced projected fields.
+It does not feed back on pressure or momentum. No dynamic free surface, turbulence
+closure or compressibility. Experimental sphere coupling is described below.
 This module is independent of the inviscid 2D solver below.
 
 ### Experimental fixed-sphere reaction (periodic 3D only)
