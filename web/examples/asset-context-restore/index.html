@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>this-3d: restoring an approved animated GLB after WebGL context loss</title>
+<style>
+  body{margin:1rem auto;max-width:48rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,480px);height:auto}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<h1>Restore the same approved animated GLB</h1>
+<p>Chrome simulates context loss and restore. Drawing pauses; the headless world keeps advancing. The witness verifies the same checker at the held pose before synchronizing the view.</p>
+<canvas aria-label="Textured animated flag and walker" width="480" height="300"></canvas>
+<pre role="status">Preparing approved asset and world…</pre>
+<script type="module" src="./witness.mjs"></script>
+</html>
