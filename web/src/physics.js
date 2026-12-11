@@ -235,7 +235,7 @@ export class PhysicsWorld{
       density=1, friction=.6, restitution=0}=spec;
     if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
-       !tupleIn([density],1,.01,100)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
+       !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
     }
     const R=this.R, {parts,radius}=validateRigidShape(shape);
