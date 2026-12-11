@@ -6,7 +6,12 @@ export {validateSceneV2} from './scene-schema.js';
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;dispose():void;
 };
+/** CPU backing buffers and Three objects owned at assembly; not GPU memory. */
+export type AssembledSceneFootprint=Readonly<{
+  geometryBufferBytes:number;materials:number;textures:number;sourceTexels:number;
+}>;
 export type BuiltAssetSceneV2=BuiltSceneV2<Object3D>&{
+  footprint:AssembledSceneFootprint;
   assets:ReadonlyMap<string,{root:Object3D;clips:AnimationClip[]}>;
 };
 /** Host-owned capacity for GLB decode jobs; this does not count already built views or bytes. */
@@ -14,7 +19,7 @@ export type AssetDecodePool={stats():{active:number;queued:number}};
 /** Maximum active GLBs (1–8, default 2) and waiting GLBs (0–64, default 16). */
 export function createAssetDecodePool(options?:{maxInFlight?:number;maxQueued?:number}):AssetDecodePool;
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
-export type AssetSceneBuildOptions=SceneAssetOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool};
+export type AssetSceneBuildOptions=SceneAssetOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>};
 export type MountedSceneOptions={overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
 type Mounted={
   resize(width:number,height:number,pixelRatio?:number):void;

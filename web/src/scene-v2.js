@@ -8,6 +8,7 @@ import {
 import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
+import {assembledFootprint,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2};
@@ -56,7 +57,7 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog,signal,decodePool){
+async function buildWithAssets(source,assetCatalog,signal,decodePool,limits){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
   const decode=assetDecodeScheduler(decodePool),assets=new Map();
@@ -84,8 +85,12 @@ async function buildWithAssets(source,assetCatalog,signal,decodePool){
         signal?.throwIfAborted();
       }
     }
-    const built=assemble(source,assets);
-    return {...built,assets};
+    const {measure,...built}=assemble(source,assets,true);
+    try{
+      const footprint=measure();
+      requireAssembledFootprint(footprint,limits);
+      return {...built,assets,footprint};
+    }catch(error){built.dispose();throw error;}
   }catch(error){discard(error);}
 }
 
@@ -98,13 +103,13 @@ function acceptBuiltScene(built,signal){
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool}={}){
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool);
+  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits));
   return acceptBuiltScene(built,signal);
 }
 
-function assemble(source,assets){
+function assemble(source,assets,measure=false){
   const scene=new Scene(), objects=new Map(), geometries=new Set();
   const fallback=new MeshPhysicalMaterial({color:0xb8c6df,roughness:.65});
   const textures=new Map((source.textures??[]).map(t=>[t.id,proceduralTexture(t.procedural)]));
@@ -173,7 +178,9 @@ function assemble(source,assets){
     }
   }
   let disposed=false;
-  return {scene,camera,target,objects,dispose(){
+  return {scene,camera,target,objects,
+    ...(measure?{measure:()=>assembledFootprint(scene,[...materials.values(),fallback],textures.values())}:{}),
+    dispose(){
     if(disposed)return;disposed=true;
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
     disposeAssetScenes(assets);
@@ -187,10 +194,10 @@ export function mountSceneV2(canvas,source,options){
   return mountScene(canvas,source,buildSceneV2(source),options);
 }
 
-export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,...options}={}){
+export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,...options}={}){
   signal?.throwIfAborted();
   const document=structuredClone(source);
-  const built=await buildWithAssets(document,assetCatalog,signal,decodePool);
+  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits));
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
