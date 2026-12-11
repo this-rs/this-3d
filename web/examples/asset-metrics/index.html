@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>this-3d • render metrics</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+<style>
+:root{color-scheme:dark;font:16px system-ui} body{max-width:65rem;margin:auto;padding:1rem}
+canvas{width:100%;display:block} pre{white-space:pre-wrap}
+</style>
+<h1>Asset render metrics</h1>
+<p>Same synthetic geometry, layout and camera. Compare individual draw submission and static spatial batches.</p>
+<button id="run">Run both arms</button>
+<canvas aria-label="Synthetic static mesh benchmark"></canvas>
+<pre id="result" aria-live="polite">Ready</pre>
+<script type="module" src="./metrics.js"></script>
+</html>
