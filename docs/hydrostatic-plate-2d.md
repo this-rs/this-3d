@@ -78,3 +78,40 @@ water-volume error stays below 2×10⁻¹³ m³. Serialize/restore reproduces
 each receipt and state exactly for the same build. No claim for
 drying, steep free surfaces, general FSI or CFD, native 3D, or
 real-time throughput.
+
+## Optional coupling refinement
+
+Set `couplingSubsteps` to 2, 4 or 8 to re-evaluate the fluid load and
+the mechanical support between equal internal stages of the same
+public 60 Hz tick. The default 1 is the original split. Each stage
+uses its own constant midpoint bed for that stage's water CFL
+substeps, and its own committed-at-stage-start pressure. This does
+not introduce implicit coupling or pressure feedback at every
+water CFL interval. The outer step stages everything before commit.
+
+The receipt's initial load, support and net force still refer to the
+start of the outer tick; endpoint load/pose and net stroke refer to its
+end. The two work terms sum their stage contributions, and their sum
+is still the signed quadrature mismatch, not a closed energy balance.
+`substeps` totals the water CFL substeps, not the chosen number of
+coupling stages. An accepted tick uses at most 256 water CFL substeps
+across all stages. If a standalone stage pushes the total above that
+cap, the complete tick rejects; worst-case pre-rejection work is 511
+water substeps (255 previously staged plus a standalone stage's
+own cap of 256). The chosen refinement is bound to the checkpoint.
+The original outer-timestep support and stroke bounds still apply.
+
+Validation separates two references: (1) with a plate spanning the
+whole basin, the water stays uniform, and the damped mechanical
+oscillator and pressure work have closed forms; (2) a partial plate
+with a ±1 N preload perturbation uses independent RK4 integration
+of the continuous-time **linearized, fixed-grid** shallow-water and
+mechanical equations. At 0.25 s on the 13×9 fixture, refinement 1→8
+decreased absolute displacement error from about 1.09 µm to 0.166 µm,
+endpoint pressure-load error from 0.0299 N to 0.00363 N, and
+feedback-only work error from 0.419 µJ to 0.0593 µJ, on either sign.
+Feedback-only work subtracts baseline load times stroke; total
+pressure work is dominated by that baseline. This is a fixed-grid
+small-perturbation temporal test, not continuum spatial convergence
+or a guarantee of monotone error at all times. Volume, equal replay,
+and late-stage rejection are checked separately.

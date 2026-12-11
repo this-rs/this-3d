@@ -123,3 +123,124 @@ test('unsupported geometry or mechanics and foreign checkpoints fail without cha
   throws(()=>cfl.step(0),/CFL substep budget/);
   deepEqual(cfl.checkpoint(),beforeCFL);
 });
+
+test('coupling refinement improves the independent damped oscillator and constant-pressure work',()=>{
+  const k=options.plate.stiffness,c=options.plate.damping,elapsed=.25,ticks=15;
+  const alpha=c/(2*m),omega=Math.sqrt(k/m-alpha*alpha),force=rho*g*h0*basin;
+  const rectangle=[0,0,nx*dx,nz*dz];
+  for(const sign of [-1,1]){
+    let prev=Infinity;
+    for(const couplingSubsteps of [1,2,4,8]){
+      const added=sign*165,yInf=added/k;
+      const model=createHydrostaticPlate2D({...options,couplingSubsteps,
+        plate:{...options.plate,footprint:rectangle,preload:m*g+force+added}});
+      for(let tick=0;tick<ticks;tick++)model.step(tick);
+      const s=model.state(),envelope=Math.exp(-alpha*elapsed);
+      const y=yInf*(1-envelope*(Math.cos(omega*elapsed)+alpha/omega*Math.sin(omega*elapsed)));
+      const v=yInf*envelope*k/(m*omega)*Math.sin(omega*elapsed);
+      const error=Math.abs(s.displacement-y)+dt*Math.abs(s.velocity-v);
+      ok(error<.60*prev);prev=error;
+      near(s.waterWork,force*s.displacement,3e-13);
+      near(s.plateFluidWork,-s.waterWork,3e-13);
+      near(s.displacedVolume,basin*s.displacement,2e-15);
+      near(sum(s.water.depth)*dx*dz,basin*h0,2e-13);
+    }
+    ok(prev<3e-5,String(prev));
+  }
+  const stationary=createHydrostaticPlate2D({...options,couplingSubsteps:8});
+  for(let i=0;i<20;i++)near(stationary.step(i).stroke,0,1e-15);
+});
+
+// Independent continuous-time, small-amplitude limit of the fixed-grid
+// PDE and plate equations. Hydrostatic pressure uses a centred surface
+// gradient; Rusanov diffusion acts on the surface and on each discharge.
+// This reference does not invoke either product integrator or its split.
+function linearCoupledReference(f,added,tFinal){
+  const n=nx*nz,c=Math.sqrt(g*h0),steps=1200,T=tFinal/steps;
+  const force=rho*g*h0*dx*dz*sum(f),k=options.plate.stiffness,damping=options.plate.damping;
+  const lattice=(a,i)=>a[2+i]+f[i]*a[0];
+  const initial=new Float64Array(3*n+3),work=initial.length-1;
+  function rate(a){
+    const r=new Float64Array(a.length);
+    let loadChange=0;
+    for(let i=0;i<n;i++)loadChange+=f[i]*a[2+i];
+    loadChange*=rho*g*dx*dz;
+    r[0]=a[1];r[1]=(added-k*a[0]-damping*a[1]-loadChange)/m;
+    // Integrate only feedback work; the stationary component is force*y.
+    r[work]=loadChange*a[1];
+    for(let i=0;i<n;i++){
+      const x=i%nx,z=Math.floor(i/nx);
+      function addAxis(lo,hi,lowWall,highWall,normal,tangent,width){
+        const e=lattice(a,i),q=a[normal+i],p=a[tangent+i];
+        const eL=lattice(a,lo),eR=lattice(a,hi);
+        const qL=(lowWall?-1:1)*a[normal+lo],qR=(highWall?-1:1)*a[normal+hi];
+        const pL=a[tangent+lo],pR=a[tangent+hi];
+        r[2+i]+=(c*(eR-2*e+eL)-(qR-qL))/(2*width);
+        r[normal+i]+=(c*(qR-2*q+qL)-g*h0*(eR-eL))/(2*width);
+        r[tangent+i]+=c*(pR-2*p+pL)/(2*width);
+      }
+      addAxis(x===0?i:i-1,x===nx-1?i:i+1,x===0,x===nx-1,n+2,2*n+2,dx);
+      addAxis(z===0?i:i-nx,z===nz-1?i:i+nx,z===0,z===nz-1,2*n+2,n+2,dz);
+    }
+    return r;
+  }
+  let a=initial;
+  for(let j=0;j<steps;j++){
+    const A=rate(a),B=rate(a.map((x,i)=>x+T*A[i]/2)),C=rate(a.map((x,i)=>x+T*B[i]/2));
+    const D=rate(a.map((x,i)=>x+T*C[i]));
+    a=a.map((x,i)=>x+T*(A[i]+2*B[i]+2*C[i]+D[i])/6);
+  }
+  return {y:a[0],load:force+rho*g*dx*dz*sum(f.map((w,i)=>w*a[i+2])),work:a[work]};
+}
+
+test('split refinement approaches independent small-amplitude pressure and work; exact replay',t=>{
+  const horizon=15,elapsed=horizon*dt,f=fractions(options.plate.footprint);
+  for(const sign of [-1,1]){
+    const added=sign*1,reference=linearCoupledReference(f,added,elapsed);
+    let previous=[Infinity,Infinity,Infinity];
+    for(const couplingSubsteps of [1,2,4,8]){
+      const opts={...options,couplingSubsteps,plate:{...options.plate,preload:options.plate.preload+added}};
+      const model=createHydrostaticPlate2D(opts);
+      let receipt,resumed;
+      for(let i=0;i<horizon;i++){
+        receipt=model.step(i);
+        if(resumed)deepEqual(resumed.step(i),receipt);
+        if(i===7&&couplingSubsteps===8){
+          const snapshot=JSON.parse(JSON.stringify(model.checkpoint(),serialize));
+          resumed=createHydrostaticPlate2D({...opts,snapshot});
+          throws(()=>createHydrostaticPlate2D({...opts,couplingSubsteps:4,snapshot}),/checkpoint/);
+        }
+      }
+      if(resumed)deepEqual(resumed.checkpoint(),model.checkpoint());
+      const s=model.state();
+      near(sum(s.water.depth)*dx*dz,basin*h0,2e-13);
+      const work=s.waterWork-wet*s.displacement;
+      const error=[Math.abs(s.displacement-reference.y),Math.abs(receipt.endpointWaterLoad-reference.load),
+        Math.abs(work-reference.work)];
+      t.diagnostic(JSON.stringify({sign,couplingSubsteps,error,residual:s.waterWork+s.plateFluidWork}));
+      ok(error.every((e,i)=>e<.65*previous[i]),JSON.stringify({error,previous}));
+      previous=error;
+    }
+  }
+});
+
+test('default remains exact explicit one; a later budget failure never publishes early stages',()=>{
+  const moving={...options,plate:{...options.plate,preload:options.plate.preload+165}};
+  const a=createHydrostaticPlate2D(moving),b=createHydrostaticPlate2D({...moving,couplingSubsteps:1});
+  for(let i=0;i<30;i++)deepEqual(a.step(i),b.step(i));
+  deepEqual(a.checkpoint(),b.checkpoint());
+  for(const couplingSubsteps of [0,3,16,'2',null]){
+    throws(()=>createHydrostaticPlate2D({...options,couplingSubsteps}),/coupling substeps/);
+  }
+  const spacing=.02,fastDepth=1000,fastArea=nx*nz*spacing**2;
+  const fast={...options,dx:spacing,dz:spacing,depth:options.depth.map(()=>fastDepth),couplingSubsteps:8,
+    plate:{...options.plate,footprint:[0,0,nx*spacing,nz*spacing],preload:m*g+rho*g*fastDepth*fastArea}};
+  // An individual stage is admissible (~53 fluid steps); after four
+  // completed stages the fifth exceeds the maximum outer fluid budget.
+  const source=createShallowWater2D({nx,nz,dx:spacing,dz:spacing,gravity:g,boundary:'reflecting',depth:fast.depth});
+  const perStage=source.advance(dt/8).substeps;
+  ok(perStage*4<256&&perStage*5>256);
+  const model=createHydrostaticPlate2D(fast),before=model.checkpoint();
+  throws(()=>model.step(0),/CFL substep budget/);
+  deepEqual(model.checkpoint(),before);
+});
