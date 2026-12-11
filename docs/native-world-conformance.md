@@ -35,6 +35,18 @@ closure of the transformed world-space anchors within 0.00002 m, and actual
 back-and-forth motion. This fixture has no contact between the linked bodies;
 it does not establish parity for joint chains, contact-rich systems, or motors.
 
+A third fixture, `web/examples/native-conformance/thin-wall.json`, compares
+the same two 96 m/s spheres over eight fixed ticks. Only one lane has a 4 cm
+slab and the spheres are above the floor with gravity, friction and restitution
+all set to zero. The open lane follows the independent ballistic positions
+and passes the slab's X range on tick 2; the other sphere stays on the entry
+side within 2 cm of the nominal contact centre (finite solver slop, not
+zero penetration). Native and web positions must agree to 20 µm on this
+fixture. This checks one axial high-speed sphere/box case, not arbitrary
+collider pairs, grazing impacts, or general collision parity. In a local web
+control, turning off the rigid body’s explicit CCD flag did not make this
+case tunnel; the fixture does not isolate a particular solver mechanism.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based
 kinematic), downward Y gravity, the built-in finite box floor, and authored

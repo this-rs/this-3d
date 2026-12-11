@@ -118,3 +118,36 @@ test('native spherical joint matches the public web pendulum at each tick',{skip
   assertJointSwing(native);
   compare(native,await webTrace(jointFixture),['pivot','bob']);
 });
+
+const wallInput=readFileSync(new URL('../examples/native-conformance/thin-wall.json',import.meta.url));
+const wallFixture=JSON.parse(wallInput);
+
+function assertThinWall(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,8);
+  for(const [i,{tick,poses:[slab,stopped,openLane],despawned}] of trace.frames.entries()){
+    equal(tick,i+1);
+    deepEqual(despawned,[]);
+    deepEqual([slab.id,stopped.id,openLane.id],['slab','stopped','open-lane']);
+    near(slab.position,[0,3,0],2e-5,'fixed slab');
+    const withoutContact=-3+96*tick/60;
+    near(openLane.position,[withoutContact,3,4],2e-5,'ballistic clear-lane control');
+    if(tick===1)near(stopped.position,[withoutContact,3,0],2e-5,'before first intersection');
+    else{
+      // The contacting centre is nominally x = -(.02 + .12) = -.14 m.
+      // Permit finite solver slop rather than requiring exact zero overlap.
+      near(stopped.position,[-.14,3,0],.02,'sphere retained on entry side of slab');
+      ok(openLane.position[0]>.02,'the clear-lane centre already passed the entire slab');
+    }
+  }
+}
+
+test('public web World stops a 96 m/s sphere at a 4 cm slab above the floor',async()=>{
+  assertThinWall(await webTrace(wallFixture));
+});
+
+test('native collision response agrees with the clear-lane and thin-wall web controls',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(wallInput);
+  assertThinWall(native);
+  compare(native,await webTrace(wallFixture),['slab','stopped','open-lane']);
+});
