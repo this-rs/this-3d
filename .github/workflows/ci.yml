@@ -34,4 +34,5 @@ jobs:
             npm run test:browser
             node scripts/asset-witness.cjs
           fi
+          node scripts/asset-variant-lod.cjs
         working-directory: web
