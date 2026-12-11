@@ -6,18 +6,20 @@ import {createWorld} from '@this-rs/3d/world';
 
 const input=readFileSync(new URL('../examples/native-conformance/fixture.json',import.meta.url));
 const fixture=JSON.parse(input);
+const jointInput=readFileSync(new URL('../examples/native-conformance/spherical-joint.json',import.meta.url));
+const jointFixture=JSON.parse(jointInput);
 const ids=fixture.world.scene.nodes.map(n=>n.id);
 
-async function webTrace(){
-  const world=await createWorld(fixture.world,{journalLimit:0});
+async function webTrace(document=fixture){
+  const world=await createWorld(document.world,{journalLimit:0});
   try{
-    const frames=Array.from({length:fixture.ticks},()=>{
+    const frames=Array.from({length:document.ticks},()=>{
       const {tick,commands,events,despawned}=world.step();
       deepEqual(commands,[]);deepEqual(events,[]);
-      return {tick,poses:ids.map(id=>world.pose(id)??null),despawned};
+      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned};
     });
-    deepEqual(world.removal('outlier'),frames.flatMap(f=>f.despawned)[0]);
-    return {format:fixture.format,frames};
+    for(const event of frames.flatMap(f=>f.despawned))deepEqual(world.removal(event.id),event);
+    return {format:document.format,frames};
   }finally{world.dispose();}
 }
 function position(trace,id,tick){
@@ -51,14 +53,14 @@ function assertScenario(trace){
   ok(event.position[1]<-4);
   equal(position(trace,'outlier',120),null);
 }
-function compare(native,web){
+function compare(native,web,sceneIds=ids){
   equal(native.format,web.format);
   equal(native.frames.length,web.frames.length);
   for(const [i,frame] of native.frames.entries()){
     const ref=web.frames[i];equal(frame.tick,ref.tick);
     equal(frame.poses.length,ref.poses.length);
     for(const [j,p] of frame.poses.entries()){
-      const q=ref.poses[j], label=`tick ${frame.tick}, ${ids[j]}`;
+      const q=ref.poses[j], label=`tick ${frame.tick}, ${sceneIds[j]}`;
       if(p===null||q===null){equal(p,q,`missing pose at ${label}`);continue;}
       equal(p.id,q.id,label);
       near(p.position,q.position,p.id==='ball'?.01:2e-5,label+' position');
@@ -75,9 +77,44 @@ function compare(native,web){
 
 test('portable rigid fixture exercises the public web world',async()=>assertScenario(await webTrace()));
 
+function nativeTrace(input){
+  return JSON.parse(execFileSync(process.env.THIS_3D_NATIVE_RUNNER,[],{input,encoding:'utf8',timeout:10000}));
+}
 test('native CLI matches the public web world at each tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
-  const text=execFileSync(process.env.THIS_3D_NATIVE_RUNNER,[],{input,encoding:'utf8',timeout:10000});
-  const native=JSON.parse(text);
+  const native=nativeTrace(input);
   assertScenario(native);
   compare(native,await webTrace());
+});
+
+// Quaternion q rotates [0,y,0], expressed without depending on the renderer.
+function worldAnchor({position,rotation:[x,y,z,w]},localY){
+  return [
+    position[0]+2*(x*y-z*w)*localY,
+    position[1]+(1-2*(x*x+z*z))*localY,
+    position[2]+2*(y*z+x*w)*localY,
+  ];
+}
+function assertJointSwing(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,120);
+  for(const {tick,poses:[pivot,bob],despawned} of trace.frames){
+    deepEqual(despawned,[]);
+    near(pivot.position,[0,4,0],2e-5,`pivot at tick ${tick}`);
+    const a=worldAnchor(pivot,-.4),b=worldAnchor(bob,1.1);
+    near(b,a,2e-5,`world anchors at tick ${tick}`);
+  }
+  // With fixed pivot and no contact, the offset bob must swing in both
+  // directions under gravity, not merely be pinned in place or fall.
+  ok(trace.frames[29].poses[1].position[0]>.25);
+  ok(trace.frames[89].poses[1].position[0]<-.25);
+}
+
+test('spherical joint holds a local-anchor pendulum in the public web world',async()=>{
+  assertJointSwing(await webTrace(jointFixture));
+});
+
+test('native spherical joint matches the public web pendulum at each tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(jointInput);
+  assertJointSwing(native);
+  compare(native,await webTrace(jointFixture),['pivot','bob']);
 });

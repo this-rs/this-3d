@@ -1,0 +1,23 @@
+{
+  "format": "this-3d.native-conformance/1",
+  "ticks": 120,
+  "world": {
+    "format": "this.world/1",
+    "scene": {
+      "version": "2",
+      "nodes": [
+        {"id":"pivot","position":[0,4,0],"primitive":{"kind":"sphere","radius":0.2}},
+        {"id":"bob","position":[0,2.5,0],"primitive":{"kind":"sphere","radius":0.2}}
+      ]
+    },
+    "simulation": {
+      "bodies": [
+        {"id":"pivot","mode":"fixed","shape":{"kind":"sphere","radius":0.2}},
+        {"id":"bob","mode":"dynamic","shape":{"kind":"sphere","radius":0.2},"velocity":[0.9,0,0]}
+      ],
+      "joints": [
+        {"a":"pivot","b":"bob","anchorA":[0,-0.4,0],"anchorB":[0,1.1,0]}
+      ]
+    }
+  }
+}

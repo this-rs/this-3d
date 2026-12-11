@@ -27,13 +27,24 @@ for orientations. Separate checks against physically meaningful expected
 positions and the despawn boundary prevent matching-but-wrong traces from
 passing. Same-build Rust reruns of this fixture must also serialize identically.
 
+A second shared fixture, `web/examples/native-conformance/spherical-joint.json`,
+exercises a fixed pivot and a pendulum bob with two offset local anchors.
+Both runtimes are checked at each of 120 ticks for matching poses
+(0.00002 m and 0.0002 sign-invariant quaternion chord distance), independent
+closure of the transformed world-space anchors within 0.00002 m, and actual
+back-and-forth motion. This fixture has no contact between the linked bodies;
+it does not establish parity for joint chains, contact-rich systems, or motors.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 unrotated primitive box/sphere rigid bodies (fixed, dynamic, position-based
 kinematic), downward Y gravity, the built-in finite box floor, and authored
-kinematic paths. Static/kinematic box half-extents above 3 m are explicitly
+kinematic paths and spherical impulse joints. Joint endpoints must be two
+distinct existing body IDs. Each local-space anchor component is bounded
+to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
+the public web path. Static/kinematic box half-extents above 3 m are explicitly
 unsupported. All additional properties and capabilities are rejected, including
-actors/commands, joints, terrain, compound/capsule shapes, scene hierarchies,
-rotated bodies, assets, and rendering. There are no native snapshots, journals,
+actors/commands, other joint kinds and motors, terrain, compound/capsule shapes, scene hierarchies,
+authored rotations, assets, and rendering. There are no native snapshots, journals,
 queries, arbitrary event input, real-time driver or complete reusable world
 lifecycle yet. Byte, entity and tick caps bound the trace. This is not a
 registry release, a cross-backend determinism claim, a browser/GPU test, or
