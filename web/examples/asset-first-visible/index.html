@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: approved GLB time to first visible pixel</title>
+<style>
+  body{margin:1rem auto;max-width:48rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,720px);height:auto}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>Approved GLBs: first visible pixel</h1>
+<p>Two loads of the same sixteen approved assets. The second load uses the same catalog and WebGL renderer, but freshly decoded scene objects.</p>
+<canvas aria-label="Grid of loaded statues and checker cloth models" width="720" height="400"></canvas>
+<pre role="status">Preparing profile…</pre>
+<script type="module" src="./profile.mjs"></script>
+</html>
