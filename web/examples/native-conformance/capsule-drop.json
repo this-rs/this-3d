@@ -1,0 +1,22 @@
+{
+  "format":"this-3d.native-conformance/1",
+  "ticks":100,
+  "world":{
+    "format":"this.world/1",
+    "scene":{
+      "version":"2",
+      "nodes":[
+        {"id":"vertical","position":[-3,2,2],"primitive":{"kind":"sphere","radius":0.18}},
+        {"id":"horizontal","position":[0,2,2],"rotation":[0,0,90],"primitive":{"kind":"sphere","radius":0.18}},
+        {"id":"ball","position":[3,2,2],"primitive":{"kind":"sphere","radius":0.18}}
+      ]
+    },
+    "simulation":{
+      "bodies":[
+        {"id":"vertical","mode":"dynamic","shape":{"kind":"capsule","radius":0.18,"halfHeight":0.45},"friction":0},
+        {"id":"horizontal","mode":"dynamic","shape":{"kind":"capsule","radius":0.18,"halfHeight":0.45},"friction":0},
+        {"id":"ball","mode":"dynamic","shape":{"kind":"sphere","radius":0.18},"friction":0}
+      ]
+    }
+  }
+}

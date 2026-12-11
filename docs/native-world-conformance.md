@@ -88,8 +88,22 @@ joint swings out of plane; an unjointed body falls without rotation. Native
 and Web pose traces agree across the 40 ticks with the usual tolerances;
 same-build Web checkpoint continuation is compared exactly.
 
+The capsule fixtures add a straight segment along **body-local Y** dilated
+by a sphere of the authored radius. In `oriented-capsule.json`, a 0.6 m
+half-segment rotated onto world X catches a sphere at its analytically
+predicted lateral surface (centre at about z = −0.25 m). At the same lateral
+offset, the unrotated capsule and same-radius sphere leave the other two
+lanes ballistic. The 32 positions and orientations are checked in both
+runtimes. In `capsule-drop.json`, dynamic upright and horizontal capsules and
+a same-radius ball fall onto the built-in floor. The expected support height
+is `r + h |axisY|`: about 0.63 m upright and 0.18 m horizontal or spherical.
+The last 21 sampled ticks must be within 2 mm of the analytical heights, with
+cross-backend pose comparison over all 100 ticks. These do not qualify
+off-axis cap impacts, character capsules, compound capsule shapes,
+capsule-to-capsule contact or kinematic push parity for a moving capsule.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
-primitive box/sphere rigid bodies (fixed, dynamic, position-based
+primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
 finite box floor, authored kinematic paths, and spherical or revolute impulse
 joints. Joint endpoints must be two distinct existing body IDs. Each local-space anchor component is bounded
@@ -106,9 +120,13 @@ supported. The hinge test is not a qualification of arbitrary off-axis
 dynamics, contact-loaded hinges, or articulated chains. An initial orientation accepts either intrinsic XYZ Euler
 degrees (each in [-360, 360]) or [x,y,z,w] quaternion (components in [-1, 1],
 unit norm within 0.0001, normalized for the backend); both together or null
-are rejected. Path keys still only translate. Static/kinematic box half-extents
+are rejected. A physical capsule uses `{kind:'capsule', radius, halfHeight}`
+in metres, with each field in [0.001, 100]. `halfHeight` is half the straight
+segment only, not the half-total body length. Orientation comes exclusively
+from the body pose; there is no shape-axis property or capsule visual
+primitive in this adapter. Path keys still only translate. Static/kinematic box half-extents
 above 3 m are explicitly unsupported. Other rejected capabilities include
-actors/commands, other joint kinds and motors, terrain, compound/capsule shapes,
+actors/commands, other joint kinds and motors, terrain, compound shapes,
 scene hierarchies, authored rotational paths, assets and rendering. There are
 no native snapshots, journals,
 queries, arbitrary event input, real-time driver or complete reusable world

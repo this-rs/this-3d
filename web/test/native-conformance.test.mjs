@@ -376,3 +376,80 @@ test('well-inside authored hinge alignment tolerances work in Web and the availa
   equal(web.frames[0].tick,1);
   if(process.env.THIS_3D_NATIVE_RUNNER)compare(nativeTrace(JSON.stringify(fixture)),web,revoluteIds);
 });
+
+const capsuleInput=readFileSync(new URL('../examples/native-conformance/oriented-capsule.json',import.meta.url));
+const capsuleFixture=JSON.parse(capsuleInput);
+const capsuleIds=capsuleFixture.world.scene.nodes.map(n=>n.id);
+
+function assertOrientedCapsule(trace){
+  equal(trace.frames.length,32);
+  for(const [index,{tick,poses:[horizontal,vertical,sphere,stopped,verticalLane,sphereLane],despawned}] of trace.frames.entries()){
+    equal(tick,index+1);
+    deepEqual(despawned,[]);
+    near(horizontal.position,[0,4,0],2e-6,'fixed horizontal capsule origin');
+    near(vertical.position,[3,4,0],2e-6,'fixed vertical capsule origin');
+    near(sphere.position,[6,4,0],2e-6,'fixed sphere control origin');
+    near(rotatedVector(horizontal.rotation,[0,1,0]),[1,0,0],2e-6,'local capsule Y rotates onto world X');
+    near(rotatedVector(vertical.rotation,[0,1,0]),[0,1,0],2e-6,'unrotated capsule axis');
+    const ballistic=-1.2+tick*.1;
+    // At x offset .45 m, the vertical capsule and same-radius sphere
+    // are both laterally .45 m away from the probe line > .15+.1 m.
+    near(verticalLane.position,[3.45,4,ballistic],2e-5,'vertical capsule lane stays ballistic');
+    near(sphereLane.position,[6.45,4,ballistic],2e-5,'same-radius sphere lane stays ballistic');
+    if(tick<=9)near(stopped.position,[.45,4,ballistic],2e-5,'ballistic until the capsule face');
+    // By contrast the horizontal segment covers x=.45 within halfHeight=.6,
+    // giving nominal first contact at z = -(.15+.1).
+    else near(stopped.position,[.45,4,-.25],.006,'horizontal capsule side catches the sphere');
+  }
+  ok(trace.frames.at(-1).poses[4].position[2]>1.9);
+  ok(trace.frames.at(-1).poses[5].position[2]>1.9);
+}
+
+test('oriented authored capsule catches across its axial span while same-radius controls pass',async()=>{
+  assertOrientedCapsule(await webTrace(capsuleFixture));
+});
+test('native local-Y capsule geometry matches public Web, including both clear lanes',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(capsuleInput),web=await webTrace(capsuleFixture);
+    assertOrientedCapsule(native);
+    assertOrientedCapsule(web);
+    compare(native,web,capsuleIds);
+  });
+
+const capsuleDropInput=readFileSync(new URL('../examples/native-conformance/capsule-drop.json',import.meta.url));
+const capsuleDropFixture=JSON.parse(capsuleDropInput);
+const capsuleDropIds=capsuleDropFixture.world.scene.nodes.map(n=>n.id);
+
+function assertCapsuleDrop(trace){
+  equal(trace.frames.length,100);
+  for(const {tick,poses:[vertical,horizontal,ball],despawned} of trace.frames){
+    deepEqual(despawned,[]);
+    if(tick<=20){
+      const seconds=tick/60, freeHeight=2-.5*9.81*seconds**2;
+      for(const pose of [vertical,horizontal,ball])near([pose.position[1]],[freeHeight],.008,pose.id+' free fall');
+    }
+    if(tick>=80){
+      const verticalAxis=rotatedVector(vertical.rotation,[0,1,0]);
+      const horizontalAxis=rotatedVector(horizontal.rotation,[0,1,0]);
+      near(verticalAxis,[0,1,0],.001,'upright capsule');
+      near(horizontalAxis,[-1,0,0],.001,'flat capsule');
+      // Support function along Y of segment ±h on the body's local Y axis,
+      // dilated by a radius r ball. Floor's top is exactly world Y = 0.
+      near([vertical.position[1]],[.18+.45*Math.abs(verticalAxis[1])],.002,'upright capsule floor height');
+      near([horizontal.position[1]],[.18+.45*Math.abs(horizontalAxis[1])],.002,'flat capsule floor height');
+      near([ball.position[1]],[.18],.002,'same-radius ball floor height');
+      ok(vertical.position[1]-ball.position[1]>.44,'capsule is not treated as a sphere');
+    }
+  }
+}
+
+test('dynamic capsules settle to the analytic support elevation of a local segment dilated by a sphere',async()=>{
+  assertCapsuleDrop(await webTrace(capsuleDropFixture));
+});
+test('native dynamic capsule drops match both oriented Web support elevations frame by frame',
+  {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+    const native=nativeTrace(capsuleDropInput),web=await webTrace(capsuleDropFixture);
+    assertCapsuleDrop(native);
+    assertCapsuleDrop(web);
+    compare(native,web,capsuleDropIds);
+  });
