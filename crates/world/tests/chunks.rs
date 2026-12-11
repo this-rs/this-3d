@@ -340,3 +340,151 @@ fn legal_chunk_count_can_exceed_wasm32_byte_range_and_is_rejected_without_alloca
         assert_eq!(cache.resident_bytes(), 0);
     }
 }
+
+fn window(x: f64, z: f64, radius: u32) -> TerrainWindow {
+    TerrainWindow { x, z, radius }
+}
+
+#[test]
+fn overlapping_windows_match_reversed_and_duplicate_requests_in_generation_order() {
+    let grid = grid(2, 1.0);
+    let left = window(-0.2, 0.2, 1);
+    let right = window(0.2, 0.2, 1);
+    type SampleTrace = (ChunkDiff, Vec<TerrainChunk>, Vec<(u64, u64)>);
+    fn run(grid: GridSpec, ordered: &[TerrainWindow]) -> SampleTrace {
+        let records = std::cell::RefCell::new(Vec::new());
+        let sample = |x: f64, z: f64| {
+            records.borrow_mut().push((x.to_bits(), z.to_bits()));
+            field(x, z)
+        };
+        let mut cache = TerrainChunks::new(grid, 12).unwrap();
+        let diff = cache.update_windows(ordered, &sample).unwrap();
+        let data = cache.iter().cloned().collect();
+        (diff, data, records.into_inner())
+    }
+    let a = run(grid, &[left, right]);
+    let b = run(grid, &[right, left, right, left]);
+    assert_eq!(a, b);
+    assert_eq!(a.0.added.len(), 12);
+    assert_eq!(a.2.len(), 12 * 25);
+    assert_eq!(
+        a.0.added,
+        (-1..=1)
+            .flat_map(|z| (-2..=1).map(move |x| ChunkCoord::new(x, z)))
+            .collect::<Vec<_>>(),
+    );
+}
+
+#[test]
+fn disjoint_windows_share_one_budget_and_an_empty_union_evicts_in_order() {
+    let g = grid(2, 1.0);
+    let bytes = g.chunk_bytes() as u64;
+    let halo = g.halo_bytes() as u64;
+    let mut terrain = TerrainChunks::with_byte_limits(
+        g,
+        4,
+        TerrainByteLimits {
+            max_resident_bytes: 2 * bytes,
+            max_staged_peak_bytes: 3 * bytes + halo,
+        },
+    )
+    .unwrap();
+    let cases = [window(-6.0, -6.0, 0), window(10.0, 6.0, 0)];
+    let diff = terrain.update_windows(&cases, &field).unwrap();
+    assert_eq!(diff.added, [ChunkCoord::new(-3, -3), ChunkCoord::new(5, 3)]);
+    let retained = terrain.get(diff.added[0]).unwrap().vertices.as_ptr();
+    let never = |_, _| -> f64 { panic!("sampled a rejected union") };
+    // Same final count, but both new chunks would coexist with both old chunks.
+    assert_eq!(
+        terrain.update_windows(&[window(90.0, 90.0, 0), window(92.0, 90.0, 0)], &never),
+        Err(ChunkError::Budget)
+    );
+    // Three independently small valid windows exceed the *one* resident byte cap.
+    assert_eq!(
+        terrain.update_windows(&[cases[0], cases[1], window(90.0, 90.0, 0)], &never),
+        Err(ChunkError::Budget)
+    );
+    assert_eq!(terrain.resident_bytes(), 2 * bytes);
+    assert_eq!(
+        terrain.get(diff.added[0]).unwrap().vertices.as_ptr(),
+        retained
+    );
+    // Keep using the public single-window API after a union.
+    let shrink = terrain.update(cases[0].x, cases[0].z, 0, &never).unwrap();
+    assert_eq!(
+        (shrink.added.len(), shrink.removed[0].key.coord),
+        (0, diff.added[1])
+    );
+    assert_eq!(
+        terrain.get(diff.added[0]).unwrap().vertices.as_ptr(),
+        retained
+    );
+    let emptied = terrain.update_windows(&[], &never).unwrap();
+    assert_eq!(emptied.removed[0].key.coord, diff.added[0]);
+    assert!(terrain.is_empty());
+}
+
+#[test]
+fn windows_validate_before_generation_and_rollback_after_partial_stage() {
+    let mut terrain = TerrainChunks::new(grid(2, 1.0), 2).unwrap();
+    let base = window(0.1, 0.1, 0);
+    let never = |_, _| -> f64 { panic!("sampled invalid windows") };
+    for (windows, error) in [
+        (vec![base; MAX_WINDOWS + 1], ChunkError::InvalidRequest),
+        (
+            vec![base, window(f64::NAN, 1.0, 0)],
+            ChunkError::InvalidRequest,
+        ),
+        (
+            vec![base, window(1.0, 1.0, MAX_RADIUS + 1)],
+            ChunkError::InvalidRequest,
+        ),
+        (
+            vec![base, window((GRID_LIMIT - 4) as f64, 0.0, 2)],
+            ChunkError::OutOfGrid,
+        ),
+        (
+            vec![base, window(10.0, 0.0, 0), window(12.0, 0.0, 0)],
+            ChunkError::Budget,
+        ),
+    ] {
+        assert_eq!(terrain.update_windows(&windows, &never), Err(error));
+    }
+    assert!(terrain.is_empty());
+    assert_eq!(
+        terrain
+            .update_windows(&[base; MAX_WINDOWS], &field)
+            .unwrap()
+            .added
+            .len(),
+        1
+    );
+    let old = terrain
+        .get(ChunkCoord::new(0, 0))
+        .unwrap()
+        .vertices
+        .as_ptr();
+    let calls = Cell::new(0);
+    let broken = |x, z| {
+        calls.set(calls.get() + 1);
+        if calls.get() > 25 {
+            f64::NAN
+        } else {
+            field(x, z)
+        }
+    };
+    assert!(matches!(
+        terrain.update_windows(&[window(10.0, 0.0, 0), window(-10.0, 0.0, 0)], &broken),
+        Err(ChunkError::InvalidHeight { .. })
+    ));
+    assert_eq!(calls.get(), 26);
+    assert_eq!(
+        terrain
+            .get(ChunkCoord::new(0, 0))
+            .unwrap()
+            .vertices
+            .as_ptr(),
+        old
+    );
+    assert_eq!(terrain.len(), 1);
+}

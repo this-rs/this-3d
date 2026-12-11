@@ -43,3 +43,33 @@ queries between neighboring chunks or across multiple caches.
 
 This is a headless interest-window test, not a renderer or a measurement
 of process memory, allocator behavior, frame time, or GPU residency.
+
+## Several independently moving points of interest
+
+The same executable also exercises the public `update_windows` entry.
+Each `TerrainWindow` describes a centre in metres and a radius in chunks.
+The engine admits the union, not the enclosing rectangle and not a
+separate cache per centre. Duplicate windows and input ordering do not
+alter the result; generation and diffs are ordered by chunk (z, x).
+
+The initial pair covers 12 chunks rather than 18, with 4,332 height calls.
+One point then moves while the other stays: 12 allocations are reused
+and only three chunks are generated (1,083 calls). The 15 resident chunks
+account for 230,880 B; staging fits exactly at 233,768 B including one halo.
+A remote pair would fit as an empty-cache request but needs 418,472 B
+with the old set held: it is refused at zero calls without evicting.
+Moving the first point independently now evicts three old chunks and
+needs no generation. The empty slice releases the remaining 12 in order;
+two distant radius-zero points then use only two chunks, and final
+residency is zero.
+
+Across the three overlapping windows the consumer checks 952 bit-exact
+border-vertex pairs, including 51 between retained and fresh chunks.
+The WASM runner executes both this scenario and the single-window trace.
+The union is limited to 16 windows; its coordinate-set metadata and any
+returned buffers the consumer keeps are outside the geometry byte caps.
+There is no network interest routing, automatic eviction policy or
+renderer behavior in this API.
+
+For the same terrain API feeding actual browser geometry, see the
+[Three host](../../web/examples/terrain-union).

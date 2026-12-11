@@ -88,7 +88,9 @@ crate, and the core crate stays allocation-free and unchanged.
   evicting current chunks. Already evicted chunks retained by the caller are
   outside the cache budget. Positions, normals and UVs are bit-identical along
   shared borders, negative coordinates included. The count-only constructor
-  retains its existing behavior. See the [standalone terrain budget consumer](examples/terrain-budget-consumer).
+  retains its existing behavior. Use `TerrainChunks::update_windows` to
+  admit a deduplicated union of up to 16 interests under one cache budget.
+  See the [standalone terrain budget consumer](examples/terrain-budget-consumer).
 - `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
   built only through validating constructors, applied atomically. Duplicates and
   stale packets are ignored; a lost or reordered delta is reported so the host
@@ -359,9 +361,10 @@ errors: plane Poiseuille from rest against the continuum parabola, mass-flux
 balance and local divergence over 64 physical steps, streamwise impulse from
 body forcing and viscous wall shear, and translation of a shear mode.
 The mass test integrates face fluxes of a constant-density fluid: it is **not**
-a dye-transport test. No turbulence closure, free surface, compressibility,
-transported scalar, moving solid or rigid-body feedback. A separate experimental
-fixed-sphere penalty and its reference gate are described below.
+a dye-transport test. A separate [passive volume-fraction transport](docs/fraction-transport-3d.md)
+reads prescribed MAC velocities, including sufficiently balanced projected fields.
+It does not feed back on pressure or momentum. No dynamic free surface, turbulence
+closure or compressibility. Experimental sphere coupling is described below.
 This module is independent of the inviscid 2D solver below.
 
 ### Experimental fixed-sphere reaction (periodic 3D only)

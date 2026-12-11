@@ -115,3 +115,40 @@ pressure work is dominated by that baseline. This is a fixed-grid
 small-perturbation temporal test, not continuum spatial convergence
 or a guarantee of monotone error at all times. Volume, equal replay,
 and late-stage rejection are checked separately.
+
+## Spatial benchmark
+
+Run `node --test web/test/hydrostatic-plate-2d-spatial.test.mjs`.
+This witness keeps the 2.4×2 m basin, 0.73×0.61 m footprint, 0.65 m
+initial depth and mechanics fixed, with two distinct fractional
+placements and both signs of a 1 N perturbation about balanced preload.
+It varies the water grid from 12×10 to 96×80. In contrast with the
+fixed-grid temporal check above, its reference does not discretize the
+product's spatial fluxes. It solves the small-amplitude continuum
+equations in reflecting cosine modes, using closed-form rectangle
+overlap integrals. For nonzero mode (n,m), the depth coefficient obeys
+`h_nm'' = -ω_nm² (h_nm + f_nm*y)`, where `f_nm` is the footprint
+coefficient and `ω_nm² = gH[(nπ/Lx)² + (mπ/Lz)²]`. The zero mode is
+constant. Modal pressure feeds the plate equation, and feedback work
+integrates the load anomaly against plate velocity.
+
+At 0.4 s, the absolute X-mode error decreases from 0.337–0.409 µm to
+0.083–0.096 µm; Z mode from 0.144–0.207 µm to 0.055–0.071 µm. Load
+error falls from 0.179–0.194 N to 0.017–0.019 N and feedback-only work
+error from 6.53–6.88 µJ to 0.68–0.77 µJ. Work is measured against the
+same baseline load times stroke as in the temporal check. No favourable
+phase is assumed: at the second placement the coarse-to-middle Z error
+actually rises slightly. A throwaway mutant omitting the Z-direction bed
+flux fails the witness. Total-water-volume error is below 3×10⁻¹³ m³;
+plate/work signs and exact mid-run serialized resume also pass.
+
+For each sign and placement, changing the finest product grid from
+4 to 8 temporal subdivisions changes each reported observable by less
+than half its finest spatial-reference discrepancy. Changing the modal
+reference from 48 to 72 modes per direction (and 900 to 1200 integration
+steps) likewise moves each observable less than half that discrepancy.
+These sensitivity comparisons are not exact error partitions; the
+reference's feedback-work sensitivity itself approaches that half-error
+threshold. This supports a bounded low-amplitude convergence witness,
+not an inferred spatial order, sharp-edge validation, or accuracy
+certification for other sites, loads or times.
