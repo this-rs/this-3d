@@ -218,10 +218,17 @@ fn loaded_equilibrium_is_stationary_for_both_signs_and_unequal_masses() {
     for force in [-1.0, 1.0] {
         let s = AxialSpec {
             masses_kg: [1.0, 3.0],
-            ..spec()
+            rest_length_m: 1.,
+            area_m2: 1.,
+            material: AxialMaterial {
+                young_pa: 128.,
+                tensile_strength_pa: 1.2,
+                compressive_strength_pa: 1.1,
+                max_strain: 0.01,
+            },
         };
         let initial = AxialState {
-            displacement_m: [0.0, force / 100.0],
+            displacement_m: [0.0, force / 128.0],
             ..AxialState::default()
         };
         let mut bar = AxialMember::new(s, initial).unwrap();
@@ -229,7 +236,7 @@ fn loaded_equilibrium_is_stationary_for_both_signs_and_unequal_masses() {
             bar.step(0.001, [-force, force]).unwrap();
         }
         close(bar.state().displacement_m[0], 0.0);
-        close(bar.state().displacement_m[1], force / 100.0);
+        close(bar.state().displacement_m[1], force / 128.0);
         close(bar.state().velocity_m_s[0], 0.0);
         close(bar.state().velocity_m_s[1], 0.0);
         assert_eq!(bar.failure(), None);
@@ -556,7 +563,9 @@ fn rigid_boost_adds_only_net_force_work_even_with_unequal_masses() {
     assert_eq!(rigid.state().velocity_m_s, [h; 2]);
 
     for masses in [[2.0, 3.0], [3.0, 2.0]] {
-        for forces in [[-0.2, 0.2], [0.2, -0.2], [0.2, 0.3]] {
+        // Keep this boost test away from a rounded artificial equilibrium.
+        // The former [-0.2,0.2] fixture is now a separate rejection test.
+        for forces in [[-0.25, 0.25], [0.2, -0.2], [0.2, 0.3]] {
             let member = |speed| {
                 AxialMember::new(
                     AxialSpec {

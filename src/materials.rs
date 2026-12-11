@@ -4,6 +4,8 @@
 //! `docs/axial-material-validation.md` for equations and validation limits.
 
 mod event;
+mod exact;
+use core::cmp::Ordering;
 
 /// Homogeneous linear elastic material with separate signed failure limits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,7 +232,12 @@ impl AxialSpec {
         if ![max_stress, stiffness, omega2].into_iter().all(positive) {
             return Err(AxialError::NumericalRange);
         }
-        if m.tensile_strength_pa > max_stress || m.compressive_strength_pa > max_stress {
+        if [m.tensile_strength_pa, m.compressive_strength_pa]
+            .into_iter()
+            .any(|strength| {
+                exact::sign(&[&[strength], &[-m.young_pa, m.max_strain]]) == Ordering::Greater
+            })
+        {
             return Err(AxialError::InvalidSpec);
         }
         Ok((stiffness, omega2))
@@ -250,7 +257,11 @@ impl AxialSpec {
         if !strain.is_finite() {
             return Err(AxialError::NumericalRange);
         }
-        if strain.abs() > self.material.max_strain {
+        if exact::sign(&[
+            &[extension_m.abs()],
+            &[-self.rest_length_m, self.material.max_strain],
+        ]) == Ordering::Greater
+        {
             return Err(AxialError::StrainOutsideModel);
         }
         let stress_pa = self.material.young_pa * strain;
@@ -268,14 +279,61 @@ impl AxialSpec {
         })
     }
 
-    fn failure_at(self, stress: f64) -> Option<AxialFailure> {
-        if stress >= self.material.tensile_strength_pa {
+    // Decide from exact dyadic products, not the rounded diagnostic stress.
+    // The node version retains even a nonrepresentable subtraction u1-u0.
+    fn failure_at_nodes(self, nodes: [f64; 2]) -> Option<AxialFailure> {
+        let e = self.material.young_pa;
+        let l = self.rest_length_m;
+        if exact::sign(&[
+            &[e, nodes[1]],
+            &[-e, nodes[0]],
+            &[-self.material.tensile_strength_pa, l],
+        ]) != Ordering::Less
+        {
             Some(AxialFailure::Tension)
-        } else if stress <= -self.material.compressive_strength_pa {
+        } else if exact::sign(&[
+            &[e, nodes[1]],
+            &[-e, nodes[0]],
+            &[self.material.compressive_strength_pa, l],
+        ]) != Ordering::Greater
+        {
             Some(AxialFailure::Compression)
         } else {
             None
         }
+    }
+
+    fn failure_at_extension(self, q: f64) -> Option<AxialFailure> {
+        self.failure_at_nodes([0., q])
+    }
+
+    fn boundary(self, mode: AxialFailure) -> Result<f64, AxialError> {
+        let stress = match mode {
+            AxialFailure::Tension => self.material.tensile_strength_pa,
+            AxialFailure::Compression => -self.material.compressive_strength_pa,
+        };
+        let mut q = (stress / self.material.young_pa) * self.rest_length_m;
+        finite(&[q])?;
+        // Use the nearest representable boundary on the failed side. Prove
+        // adjacency as well as classification; underflow cannot overshoot it.
+        if self.failure_at_extension(q) != Some(mode) {
+            q = match mode {
+                AxialFailure::Tension => q.next_up(),
+                AxialFailure::Compression => q.next_down(),
+            };
+        }
+        finite(&[q])?;
+        let inside = match mode {
+            AxialFailure::Tension => q.next_down(),
+            AxialFailure::Compression => q.next_up(),
+        };
+        if !inside.is_finite()
+            || self.failure_at_extension(q) != Some(mode)
+            || self.failure_at_extension(inside).is_some()
+        {
+            return Err(AxialError::NumericalRange);
+        }
+        Ok(q)
     }
 }
 
@@ -293,8 +351,10 @@ impl AxialMember {
         let mass_fraction = mass_fractions(spec.masses_kg)?;
         let displacement = Modes::from_nodes(state.displacement_m, mass_fraction)?;
         let velocity = Modes::from_nodes(state.velocity_m_s, mass_fraction)?;
-        let response = spec.response(displacement.relative)?;
-        if spec.failure_at(response.stress_pa).is_some() {
+        spec.response(displacement.relative)?;
+        if spec.failure_at_nodes(state.displacement_m).is_some()
+            || spec.failure_at_extension(displacement.relative).is_some()
+        {
             return Err(AxialError::InitiallyFailed);
         }
         let member = Self {
@@ -384,8 +444,8 @@ impl AxialMember {
         let relative_force = if net_force == 0.0 {
             forces_n[1] // Exact, including a balanced elastic equilibrium.
         } else {
-            // Difference of specific loads: exactly equal accelerations
-            // produce no relative force, also for non-binary mass fractions.
+            // A rounded difference is only a numerical candidate. Exact zero
+            // proofs and interval increment checks below validate its use.
             reduced_mass * (acceleration[1] - acceleration[0])
         };
         let center_accel = if acceleration[0] == acceleration[1] {
@@ -406,7 +466,7 @@ impl AxialMember {
             if !positive(z2) {
                 return Err(AxialError::NumericalRange);
             }
-            if z2 > 0.2 * 0.2 {
+            if !exact::within_domain(self.spec, dt_s) {
                 return Err(AxialError::TimeStepTooLarge);
             }
             event::first_hit(
@@ -458,12 +518,17 @@ impl AxialMember {
         let w = self.velocity.relative;
         let intact = self.failure.is_none();
         let k = if intact { self.stiffness_n_m } else { 0. };
-        let a = (load.relative - k * q) / load.reduced_mass;
+        let a = if exact::acceleration_zero(self.spec, q, load.forces, intact) {
+            0.
+        } else {
+            (load.relative - k * q) / load.reduced_mass
+        };
         let (dq, dw) = if intact {
             event::increments(dt_s, w, a, self.omega_squared_s2)
         } else {
             (dt_s * (w + 0.5 * dt_s * a), dt_s * a)
         };
+        event::certify_increments(self.spec, q, w, dt_s, load.forces, intact, [dq, dw])?;
         // Zero after an underflow/cancellation is not proof of no change.
         // Accept an identically stationary relative mode (and free constant
         // velocity), but decline an unresolved nontrivial zero increment.
@@ -485,8 +550,7 @@ impl AxialMember {
                 AxialFailure::Compression => -self.spec.material.compressive_strength_pa,
             };
             // Store the extension at the boundary, not the overshot endpoint.
-            let boundary =
-                (signed_strength / self.spec.material.young_pa) * self.spec.rest_length_m;
+            let boundary = self.spec.boundary(hit.mode)?;
             if boundary == q
                 || !positive(dt_s)
                 || !(hit.velocity_range[0]..=hit.velocity_range[1])
@@ -525,13 +589,12 @@ impl AxialMember {
         let mut fracture = None;
         if let Some(trial) = trial {
             let nodes = self.state.displacement_m;
-            let projected = self
-                .spec
+            self.spec
                 .response(nodes[1] - nodes[0])
                 .map_err(|_| AxialError::NumericalRange)?;
             let mode = hit.map(|hit| hit.mode);
-            if self.spec.failure_at(trial.stress_pa) != mode
-                || self.spec.failure_at(projected.stress_pa) != mode
+            if self.spec.failure_at_extension(self.displacement.relative) != mode
+                || self.spec.failure_at_nodes(nodes) != mode
             {
                 return Err(AxialError::NumericalRange);
             }

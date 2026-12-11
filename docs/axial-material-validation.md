@@ -47,7 +47,10 @@ the exact 1D trajectory under constant loads, **not an interpolant through
 implicit-midpoint samples**. Midpoint preserves quadratic energy but advances
 phase by 2 atan(hω/2), not hω. The implementation uses bounded polynomial
 evaluations of the analytic functions, not exact real arithmetic. It retains
-hω≤0.2 on intact steps as an approximation-domain gate, not a stability limit.
+hω≤binary64(0.2) on intact steps as an approximation-domain gate, not a stability limit.
+The binary64 constant is the API boundary, with equality included (for example
+ω=1, h=0.2). The gate compares h²EA(m0+m1) with 0.2²Lm0m1 exactly,
+not rounded h² or EA, so subnormal multiplication cannot admit an excess.
 Disconnected nodes advance with constant acceleration, without a strain limit.
 No stiffness or extra impulse is applied after disconnection.
 
@@ -80,7 +83,9 @@ Reducing h or using a better-conditioned frame can help, but is no guarantee.
 
 At a proven hit use the bracket midpoint as the numerical event time, require
 the numerical relative velocity to lie in its enclosure over that bracket, place q
-at L*(signed strength/E), keep continuous velocity, debit U at the boundary,
+at the nearest binary64 extension on the failed side of L*(signed strength/E),
+prove that its adjacent inward neighbor is strictly intact, keep continuous velocity,
+debit U at that representable boundary,
 then integrate the free remainder under the same nodal forces. The reported
 `trial_stress_pa` is the **signed strength**, not an overshot endpoint.
 No max_strain violation is permitted during the elastic segment; a hypothetical
@@ -107,6 +112,54 @@ The projected intact endpoint and the modal state must also agree on the exact
 signed failure classification. No tolerance lowers either strength. One scratch
 copy covers both phases: failure of even the final projection rolls back time,
 state, stiffness and loss. A range error is not evidence that a fracture occurred.
+
+### Exact predicates and conservative numerical range
+
+Strength classification never uses the rounded diagnostic stress E*fl(q/L).
+It compares E*q with strength*L by exact signed dyadic products; for the public
+projection it compares E*u1−E*u0 directly, without rounding the subtraction.
+Construction checks both the exact public difference and the modal value.
+Spec strength validity and max_strain comparisons are exact as well. In
+particular E=L=7, q=±61/2^20 is initially failed even though its diagnostic
+stress rounds one ULP inside. A projected node pair at that limit cannot be
+published as intact. No epsilon moves a material limit.
+
+`materials/exact.rs` decodes each finite binary64 as an integer significand
+(<2^53) times 2^e, −1074≤e≤971. It multiplies up to five significands using
+u128 carries into five u64 limbs, then accumulates the positive and negative
+products separately from bit exponent −5370 in 166 limbs (10624 bits).
+Five-factor magnitudes are <2^5120, and at most four terms add fewer than
+two carry bits. Therefore the complete exponent span, including the minimum
+subnormal fifth power, fits without truncation. Zero/sign classification is
+integer-exact, including signed zeros and cancellations across the entire
+finite range. No allocation, native library, floating product, FMA or new
+no_std dependency is required by these predicates.
+
+A true zero relative acceleration is proved from the exact numerator
+
+    (f1*m0−f0*m1)*L − E*A*q*(m0+m1)
+
+(or f1*m0−f0*m1 on free segments). Equality of rounded f/m quotients,
+or of rounded Q and kq, is NOT proof. This identity also preserves a real
+common acceleration with unequal masses without introducing spurious strain.
+For all nontrivial candidate increments, the outward analytic enclosures of
+Δq and Δw must fit within **2^-14 times the candidate magnitude**; endpoint
+comparisons to this budget are themselves exact. A zero candidate requires
+an exact proof of the corresponding constant solution, not an enclosure
+containing zero. Overflow, underflow, cancellation or excessive enclosure
+width rejects atomically with NumericalRange, including after disconnection.
+This new input-to-increment certificate is stricter than, and additional to,
+the unchanged 2^-12 realized-change checks, 2^-26 projection checks,
+512 EPS energy/impulse ledgers, and first-hit budgets. The scalar response
+and evolution remain binary64 approximations, not arbitrary-precision dynamics.
+An unresolved physical mode is declined, never presented as exact equilibrium.
+
+Two former equilibrium test fixtures (E=100000,A=.002,L=2 with q=.01,F=1,
+and q=.002,F=.2) are not equilibria of their exact binary64 SI data. Their
+rounded residual force vanished. Those original inputs now have explicit
+atomic-rejection regressions; the stationary benchmark instead uses exact
+binary E=128,A=L=1,q=±1/128,F=±1 with unequal masses. This corrects the
+fixture, not the criteria. Large *exactly* common loads remain accepted.
 
 ## Validation budgets
 
@@ -146,7 +199,7 @@ phase roots for 150 combinations of initial data and equilibrium shifts.
 Reproduce from repository root (no dependencies added to the no_std core):
 
 ```sh
-cargo test --locked --test materials --test material_events -- --nocapture
+cargo test --locked --test materials --test material_events --test material_exact -- --nocapture
 cargo test --locked --workspace
 cargo check --locked --target wasm32-unknown-unknown
 cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -169,3 +222,34 @@ THIS_3D_REFERENCE_STRUCTURES=/tmp/this-3d-axial-reference/structures.mjs \
 To run both opt-in tests, also set THIS_3D_REFERENCE_LAWS to the independent
 Obrain checkout's app/world/laws.js (matter.js next to it), then run
 `cargo test --locked --test structures_reference -- --ignored --nocapture`.
+
+### Exact-input audit replay (2026-12-12 candidate)
+
+`tests/material_exact.rs` retains signed thresholds and adjacent ULPs at both
+construction and projection; massive loads with equal rounded but unequal
+real specific forces (real a=−1/240 m/s²); near-balanced spring loads;
+minimum-subnormal loads whose real strain is nonzero; and the rounded EA
+domain counterexample (real hω≈0.20049937655763422). Both signs and neighboring
+inputs are exercised. Out-of-domain input is TimeStepTooLarge; unresolved
+motion/projection is NumericalRange, always with full-state rollback. Tests
+also require genuine exact equilibrium, massive common acceleration and an
+in-domain subnormal-coefficient rest state to remain accepted.
+
+An external, independent MPFR_100 analytic oracle replayed the previous 762
+cases: 570 accepted (233 tension, 190 compression, 147 intact), 192 atomic
+rejections, no wrong classifications or true roots outside brackets (zero
+oracle slack). Maximum bracket/h=2.454e−14. Exact-rational recomputation of
+accepted momentum/energy residuals gave at most 0.608/1.217 EPS. This finite
+grid is evidence, not a proof over all trajectories. A separate seeded Python
+Fraction oracle checked 6002 sums of products across the full finite binary64
+exponent range, cancellations, zeros and subnormals against both debug and
+optimized exact predicates. Local drivers/logs are under
+`/private/tmp/pr106-exact-proof/`; these temporary paths are not a runtime or
+CI dependency. The MPFR driver uses real binary64 inputs and analytic sine,
+cosine and phase roots, not values generated by the production implementation.
+The three preceding event/representation regressions still give step 8 (not
+71), and atomic rejections for absorbed motion and unresolved free projection.
+
+PR #106 must remain draft until a **new independent exact-SHA review**. Green
+local tests or CI alone do not authorize a merge, nor establish general 3D
+fracture, global trajectory enclosures or production material calibration.

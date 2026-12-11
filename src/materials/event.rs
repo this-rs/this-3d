@@ -1,6 +1,7 @@
 //! Bounded first-hitting-time query for the constant-load axial IVP.
 //! A floating-point sample does NOT certify absence of an excursion.
-use super::{AxialError, AxialFailure, AxialSpec};
+use super::{AxialError, AxialFailure, AxialSpec, exact};
+use core::cmp::Ordering;
 
 // Closed enclosures of real arithmetic from binary64 inputs. A range failure
 // widens to the whole line, never to an optimistic finite bound.
@@ -65,6 +66,76 @@ pub(super) fn increments(h: f64, w: f64, a: f64, omega2: f64) -> (f64, f64) {
     let s = poly(z2, &S);
     let c = poly(z2, &C);
     ((h * w) * s + ((h * h) * a) * c, (h * a) * s - (w * z2) * c)
+}
+
+// A numerical zero is permitted only with an exact proof of the corresponding
+// constant solution. Otherwise the entire real increment enclosure must fit
+// within 2^-14 of the candidate. This is stricter than the unchanged 2^-12
+// guard on the realized modal/nodal change, and is not a strength tolerance.
+fn certify(value: f64, bound: I, zero_proven: bool) -> Result<(), AxialError> {
+    if ![value, bound.0, bound.1].into_iter().all(f64::is_finite) {
+        return Err(AxialError::NumericalRange);
+    }
+    if value == 0. {
+        return if zero_proven {
+            Ok(())
+        } else {
+            Err(AxialError::NumericalRange)
+        };
+    }
+    const BUDGET: f64 = 1. / 16384.;
+    if exact::sign(&[&[bound.1], &[-value], &[-value.abs(), BUDGET]]) == Ordering::Greater
+        || exact::sign(&[&[value], &[-bound.0], &[-value.abs(), BUDGET]]) == Ordering::Greater
+    {
+        return Err(AxialError::NumericalRange);
+    }
+    Ok(())
+}
+
+pub(super) fn certify_increments(
+    spec: AxialSpec,
+    q: f64,
+    w: f64,
+    h: f64,
+    f: [f64; 2],
+    intact: bool,
+    delta: [f64; 2],
+) -> Result<(), AxialError> {
+    let m = spec.masses_kg.map(I::pt);
+    let inverse = I::pt(1.).div_pos(m[0]).add(I::pt(1.).div_pos(m[1]));
+    let omega2 = if intact {
+        I::pt(spec.material.young_pa)
+            .mul(I::pt(spec.area_m2))
+            .div_pos(I::pt(spec.rest_length_m))
+            .mul(inverse)
+    } else {
+        I::pt(0.)
+    };
+    let zero = exact::acceleration_zero(spec, q, f, intact);
+    let external = if exact::acceleration_zero(spec, 0., f, false) {
+        I::pt(0.)
+    } else {
+        I::pt(f[1]).div_pos(m[1]).sub(I::pt(f[0]).div_pos(m[0]))
+    };
+    let a = if zero {
+        I::pt(0.)
+    } else {
+        external.sub(omega2.mul(I::pt(q)))
+    };
+    let t = I::pt(h);
+    let z2 = t.mul(t).mul(omega2);
+    if intact && (!z2.1.is_finite() || z2.1 > 0.041) {
+        return Err(AxialError::NumericalRange);
+    }
+    let (s, c) = if intact {
+        (poly_range(z2, &S), poly_range(z2, &C))
+    } else {
+        (I::pt(1.), I::pt(0.5))
+    };
+    let dq = t.mul(I::pt(w)).mul(s).add(t.mul(t.mul(a)).mul(c));
+    let dw = t.mul(a).mul(s).sub(I::pt(w).mul(z2).mul(c));
+    certify(delta[0], dq, zero && w == 0.)?;
+    certify(delta[1], dw, zero && (!intact || w == 0.))
 }
 
 struct Flow {
@@ -220,14 +291,18 @@ pub(super) fn first_hit(
     let e = I::pt(spec.material.young_pa);
     let len = I::pt(spec.rest_length_m);
     let omega2 = e.mul(I::pt(spec.area_m2)).div_pos(len).mul(inv_mass);
-    // Identical binary inputs describe the very same specific force; using
-    // two independent widened evaluations here would lose that identity.
-    let external = if f[0] == f[1] && spec.masses_kg[0] == spec.masses_kg[1] {
+    // Exact cross multiplication can prove equal specific forces, including
+    // unequal masses. Independent widened quotients would lose that identity.
+    let external = if exact::acceleration_zero(spec, 0., f, false) {
         I::pt(0.)
     } else {
         I::pt(f[1]).div_pos(m[1]).sub(I::pt(f[0]).div_pos(m[0]))
     };
-    let accel = external.sub(omega2.mul(I::pt(q)));
+    let accel = if exact::acceleration_zero(spec, q, f, true) {
+        I::pt(0.)
+    } else {
+        external.sub(omega2.mul(I::pt(q)))
+    };
     let t = I::pt(h);
     let ha = t.mul(accel);
     let flow = Flow {
