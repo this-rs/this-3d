@@ -1,6 +1,17 @@
+import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+
 // The raw world owns Rapier bodies. These records bind stable application IDs
 // to restored handles. Game saves and the neural policy have separate formats.
-export const CHECKPOINT_FORMAT = 'metagochi.physics/1';
+export const CHECKPOINT_FORMAT = 'metagochi.physics/2';
+
+export function assertPhysicsCheckpointProducer(saved) {
+  if (saved?.format !== CHECKPOINT_FORMAT) {
+    throw new TypeError('Unsupported physics checkpoint format; expected '+CHECKPOINT_FORMAT);
+  }
+  if (saved.producer !== CHECKPOINT_PRODUCER) {
+    throw new TypeError('Physics checkpoint producer does not match this build');
+  }
+}
 
 export function capturePhysics(physics) {
   const pets = Array.from(physics.pets, ([key, pet]) => ({
@@ -14,7 +25,7 @@ export function capturePhysics(physics) {
     anchor: anchor.handle, top: top.handle, bell: bell.handle
   }));
   return {
-    format: CHECKPOINT_FORMAT, bytes: physics.world.takeSnapshot(),
+    format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, bytes: physics.world.takeSnapshot(),
     tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints
   };
 }

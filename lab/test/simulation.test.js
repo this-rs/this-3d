@@ -136,3 +136,22 @@ test('la géométrie et le repère sont liés aux sauvegardes même si l’ID de
   assert.equal(create.mock.callCount(), 0);
   assert.equal(restore.mock.callCount(), 0);
 });
+
+test('le producteur physique de l’instantané est vérifié avant de lire les octets JSON', async t => {
+  const definition = scene('repere');
+  const original = await open(t, definition);
+  scripted(original);
+  const saved = fromJSON(original.checkpoint());
+  const restored = await open(t, definition, saved);
+  assert.deepEqual(restored.observe(), original.observe());
+  assert.equal(saved.format, 'this.3d.lab.checkpoint/3');
+  let reads = 0;
+  const wrong = {...saved, physics: {
+    format: saved.physics.format,
+    producer: 'ancien',
+    get bytes() { reads++; throw new Error('lecture des octets incompatibles'); },
+  }};
+  await assert.rejects(createSimulation(definition, wrong), /producer/);
+  await assert.rejects(createSimulation(definition, {...wrong, format: 'this.3d.lab.checkpoint/2'}), /Instantané incompatible/);
+  assert.equal(reads, 0);
+});

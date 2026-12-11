@@ -28,7 +28,8 @@ export interface WorldOptions {
 export interface Command {id: ActorId; dx: number; dy: number; dz: number}
 export interface Movement {id: ActorId; dy: number; grounded: boolean; ceilingHit: boolean; blocked: boolean; position: Vector}
 export interface Checkpoint {
-  format: 'metagochi.physics/1';
+  format: 'metagochi.physics/2';
+  readonly producer: string;
   bytes: Uint8Array;
   tick: number;
   floor: number;
@@ -40,6 +41,8 @@ export class PhysicsWorld {
   private constructor();
   static create(options?: WorldOptions): Promise<PhysicsWorld>;
   static restore(checkpoint: Checkpoint, options?: WorldOptions): Promise<PhysicsWorld>;
+  /** Validate only the version and producer before reading opaque or encoded bytes. */
+  static assertCheckpointProducer(checkpoint: unknown): void;
   readonly tickCount: number;
   /** Make colliders added since the last step visible to the next movement. */
   refreshQueries(): void;

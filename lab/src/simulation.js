@@ -1,7 +1,7 @@
 import {advanceFrame, MOTION_STEP, PhysicsWorld, SceneMotion} from '@this-rs/3d';
 
 export const JOURNAL_FORMAT = 'this.3d.lab.journal/2';
-export const CHECKPOINT_FORMAT = 'this.3d.lab.checkpoint/2';
+export const CHECKPOINT_FORMAT = 'this.3d.lab.checkpoint/3';
 
 const CAPSULE_FOOT_OFFSET = 0.22;
 const WAYPOINT_RADIUS = 0.16;
@@ -91,7 +91,11 @@ function sceneSignature(scene) {
 }
 
 function readCheckpoint(scene, signature, saved) {
-  if (saved?.format !== CHECKPOINT_FORMAT || saved.sceneId !== scene.id || saved.sceneSignature !== signature || !Array.isArray(saved.physics?.bytes)
+  if (saved?.format !== CHECKPOINT_FORMAT || saved.sceneId !== scene.id || saved.sceneSignature !== signature) {
+    throw new TypeError('Instantané incompatible avec cette scène.');
+  }
+  PhysicsWorld.assertCheckpointProducer(saved.physics);
+  if (!Array.isArray(saved.physics?.bytes)
     || !Number.isSafeInteger(saved.physics.tick) || saved.physics.tick < 0 || saved.physics.tick > scene.maxSteps
     || saved.frames?.length !== saved.physics.tick || saved.actors?.length !== scene.actors.length
     || !scene.actors.every(({id}, index) => saved.actors[index]?.id === id
