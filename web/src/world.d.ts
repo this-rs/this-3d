@@ -45,6 +45,24 @@ export type WorldRayHit = {
   /** Unit world-space surface normal, oriented against the ray. */
   normal: Vec3Array;
 };
+export type WorldBodyMode = 'fixed' | 'dynamic' | 'kinematic';
+export type WorldSphereOverlap = {
+  /** World centre and radius in metres. */
+  center: readonly [number, number, number];
+  radius: number;
+  mode?: WorldBodyMode;
+  /** Distinct IDs of authored bodies to omit. */
+  excludeBodyIds?: readonly string[];
+  /** Body hit limit, 1–256 (default 32). */
+  maxHits?: number;
+};
+export type WorldSphereOverlapResult = {
+  tick: number;
+  /** In lexical ID order; parts are zero-based authored indexes (0 for a primitive). */
+  hits: {id: string; mode: WorldBodyMode; parts: number[]}[];
+  /** True when at least one further matching body was omitted. */
+  truncated: boolean;
+};
 export type PointSpringSpec = {
   body: string;
   /** Material point in authored body-local metres, relative to the pose origin, not COM. */
@@ -73,6 +91,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   pointSpring(spec: PointSpringSpec): AppliedBodyWrench;
   /** Query authored simulation rigid bodies, not actors, terrain or renderables. */
   raycast(query: WorldRay): WorldRayHit | undefined;
+  /** Query authored simulation rigid bodies, not actors, implicit terrain or renderables. */
+  overlapSphere(query: WorldSphereOverlap): WorldSphereOverlapResult;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};

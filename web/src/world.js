@@ -6,7 +6,8 @@ import {validateSceneV2} from './scene-schema.js';
 export const WORLD_FORMAT='this.world/1';
 const SNAPSHOT_FORMAT='this.world.snapshot/1';
 const MAX_TICK=1_000_000;
-const RAY_LIMIT=10_000;
+const QUERY_LIMIT=10_000;
+const BODY_MODES=['fixed','dynamic','kinematic'];
 const MAX_WRENCH_MAGNITUDE=1_000_000;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
@@ -44,7 +45,7 @@ function normalize(source,assetCatalog){
   for(const b of bodies){
     object(b,['id','mode','shape','velocity','density','friction','restitution'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
-       !['fixed','dynamic','kinematic'].includes(b.mode))throw new TypeError('Invalid body '+b.id);
+       !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     // Retain the original union of allowed keys for standalone JSON primitives.
     if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
     colliderCount+=validateRigidShape(b.shape).parts.length;
@@ -119,7 +120,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
     const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
-    const knownBodies=new Set(bodies.map(b=>b.id));
+    const bodyModes=new Map(bodies.map(b=>[b.id,b.mode]));
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     if(snapshot){
       for(const row of snapshot.actorVelocity){
@@ -127,7 +128,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         velocities.set(row[0],row[1]);
       }
       for(const row of list(snapshot.despawned??[],bodies.length,'snapshot tombstones')){
-        if(!row||!knownBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
+        if(!row||!bodyModes.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
            !int(row.tick,1,world.tickCount)||!['below-world','outside-world'].includes(row.reason)||
            !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
         tombstones.set(row.id,structuredClone(row));
@@ -149,7 +150,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       world.refreshQueries();
     }
     const ordered=actors.map(a=>a.id).sort(), all=[...ordered,...bodies.map(b=>b.id)];
-    const rayBodyIds=bodies.map(b=>b.id).sort();
+    const bodyIds=bodies.map(b=>b.id).sort();
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
     const reports=new Array(journalLimit);
     const journalBase=world.tickCount;
@@ -189,8 +190,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       live();
       object(query,['origin','direction','maxDistance'],'world ray');
       const {origin,direction,maxDistance}=query;
-      if(!vec(origin,3,-RAY_LIMIT,RAY_LIMIT)||!vec(direction,3,-RAY_LIMIT,RAY_LIMIT)||
-         !finite(maxDistance,1e-6,RAY_LIMIT))throw new TypeError('Invalid world ray bounds');
+      if(!vec(origin,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||
+         !finite(maxDistance,1e-6,QUERY_LIMIT))throw new TypeError('Invalid world ray bounds');
       const length=Math.hypot(...direction);
       if(length<1e-9)throw new TypeError('Degenerate world ray direction');
       const unit=direction.map(value=>value/length);
@@ -198,7 +199,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       let nearest;
       // Use current collider transforms without mutating or relying on the
       // broad phase. Lexical ID and authored part order break exact TOI ties.
-      for(const id of rayBodyIds){
+      for(const id of bodyIds){
         const body=world.props.get(id)?.body;
         if(!body)continue;
         for(let i=0;i<body.numColliders();i++){
@@ -214,6 +215,37 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         }
       }
       return nearest;
+    };
+    const overlapSphere=query=>{
+      live();
+      object(query,['center','radius','mode','excludeBodyIds','maxHits'],'world sphere overlap');
+      const {center,radius,mode,excludeBodyIds=[],maxHits=32}=query;
+      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||
+         (mode!==undefined&&!BODY_MODES.includes(mode))||!int(maxHits,1,256))
+        throw new TypeError('Invalid world sphere overlap bounds or mode');
+      const excluded=new Set();
+      for(const id of list(excludeBodyIds,256,'sphere overlap exclusions')){
+        if(!bodyModes.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere overlap exclusion');
+        excluded.add(id);
+      }
+      const sphere=new world.R.Ball(radius), position=pt(center), identity={x:0,y:0,z:0,w:1};
+      const hits=[];
+      // Read committed colliders directly: no broad-phase refresh or mutation.
+      // One authored body per result, with stable part indexes and lexical IDs.
+      for(const id of bodyIds){
+        const bodyMode=bodyModes.get(id);
+        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const body=world.props.get(id)?.body;
+        if(!body)continue;
+        const parts=[];
+        for(let i=0;i<body.numColliders();i++){
+          if(!body.collider(i).intersectsShape(sphere,position,identity))continue;
+          if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
+          parts.push(i);
+        }
+        if(parts.length)hits.push({id,mode:bodyMode,parts});
+      }
+      return {tick:tickNow(),hits,truncated:false};
     };
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
@@ -330,7 +362,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,step,
+      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,overlapSphere,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
