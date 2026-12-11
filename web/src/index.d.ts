@@ -41,6 +41,8 @@ export class PhysicsWorld {
   static create(options?: WorldOptions): Promise<PhysicsWorld>;
   static restore(checkpoint: Checkpoint, options?: WorldOptions): Promise<PhysicsWorld>;
   readonly tickCount: number;
+  /** Make colliders added since the last step visible to the next movement. */
+  refreshQueries(): void;
   addActor(id: ActorId, x: number, z: number, radius?: number, elevation?: number): unknown;
   attachActorAtFeet(id: ActorId, x: number, y: number, z: number, radius: number): unknown;
   resizeActor(id: ActorId, radius: number, halfHeight?: number): void;

@@ -132,6 +132,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024}={}){
         world.addRigidBody(spec.id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
       }
       for(const j of joints)world.addSphericalJoint(j.a,j.b,j.anchorA,j.anchorB);
+      world.refreshQueries();
     }
     const ordered=actors.map(a=>a.id).sort(), all=[...ordered,...bodies.map(b=>b.id)];
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;

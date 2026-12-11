@@ -15,6 +15,7 @@ export function advanceFrame(physics, commands = []) {
     if (![dx, dy, dz].every(Number.isFinite)) throw new TypeError('Expected finite dx, dy and dz');
     seen.add(id);
   }
+  physics.refreshQueries();
   const movements = commands.map(({id, dx, dy, dz}) => ({
     id, ...physics.movePetDelta(id, dx, dy, dz)
   }));

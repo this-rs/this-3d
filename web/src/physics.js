@@ -5,6 +5,18 @@ import {bindCheckpoint, capturePhysics, CHECKPOINT_FORMAT} from './physics-check
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
 
+// Rapier's character shape cast drifts into large convex faces: an idle actor
+// sinks through a cuboid floor. Static boxes wider than this are closed triangle
+// meshes instead (outward winding, same size and thickness).
+const LARGE_HALF_EXTENT = 3;
+const BOX_FACES = [0,4,6,0,6,2, 1,3,7,1,7,5, 0,1,5,0,5,4, 2,6,7,2,7,3, 0,2,3,0,3,1, 4,5,7,4,7,6];
+function staticBox(R, [x,y,z]) {
+  if (Math.max(x,y,z) <= LARGE_HALF_EXTENT) return R.ColliderDesc.cuboid(x,y,z);
+  const corners = new Float32Array(24);
+  for (let i=0; i<8; i++) corners.set([i&1?x:-x, i&2?y:-y, i&4?z:-z], i*3);
+  return R.ColliderDesc.trimesh(corners, Uint32Array.from(BOX_FACES), R.TriMeshFlags.FIX_INTERNAL_EDGES);
+}
+
 export class PhysicsWorld{
   static async create(options){await RAPIER.init();return new PhysicsWorld(options)}
   static async restore(checkpoint, options) {
@@ -32,6 +44,8 @@ export class PhysicsWorld{
     this.props = new Map();
     this.constraints = [];
     this.tickCount = 0;
+    // Colliders added since the last step are invisible to shape casts.
+    this.queriesStale = !checkpoint;
     this.world = checkpoint ? RAPIER.World.restoreSnapshot(checkpoint.bytes) : new RAPIER.World(gravity);
     try {
       if (checkpoint) bindCheckpoint(this, checkpoint);
@@ -39,7 +53,7 @@ export class PhysicsWorld{
         this.world.timestep = 1/60;
         const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
         let floor;
-        if (!terrain) floor = RAPIER.ColliderDesc.cuboid(12,.25,12).setTranslation(0,-.25,0);
+        if (!terrain) floor = staticBox(RAPIER,[12,.25,12]).setTranslation(0,-.25,0);
         else {
           floor = RAPIER.ColliderDesc.trimesh(terrain.vertices,terrain.triangles,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES);
         }
@@ -70,7 +84,7 @@ export class PhysicsWorld{
     const hit=this.footContact(id,x,z,sole);
     return hit?hit.relative:null;
   }
-  addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.world.createCollider(this.R.ColliderDesc.cuboid(w,h,d),rb);return rb}
+  addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.world.createCollider(staticBox(this.R,[w,h,d]),rb);this.queriesStale=true;return rb}
   addPet(id,x,z,radius=.72,elevation=0){
     const highWater=elevation>this.maxElevation?this.waterAt(x,z):null;
     const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-this.groundHeight(x,z)):this.maxElevation;
@@ -82,7 +96,7 @@ export class PhysicsWorld{
     const height=.22+radius;
     const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
     const collider=this.world.createCollider(this.R.ColliderDesc.capsule(.2,radius).setFriction(.9),body);
-    this.pets.set(id,{body,collider,height,radius});return body;
+    this.pets.set(id,{body,collider,height,radius});this.queriesStale=true;return body;
   }
   resizePet(id,radius,halfHeight=.2){
     const pet=this.pets.get(id);
@@ -97,7 +111,7 @@ export class PhysicsWorld{
     pet.height=height;
     pet.radius=radius;
   }
-  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);return rb}
+  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
   hasSupport(id,position,support){
     const pet=this.pets.get(id);if(!pet)return false;
     const minNormal=Math.cos(this.controller.maxSlopeClimbAngle()),tolerance=this.controller.offset()+.009;
@@ -172,7 +186,7 @@ export class PhysicsWorld{
     if(this.props.has(id))throw new RangeError('Duplicate body ID');
     const rb=this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(x,y,z).setLinearDamping(.22).setAngularDamping(.3));
     this.world.createCollider(this.R.ColliderDesc.ball(radius).setRestitution(restitution).setDensity(density).setFriction(.7),rb);
-    this.props.set(id,{body:rb,radius,kind});return rb;
+    this.props.set(id,{body:rb,radius,kind});this.queriesStale=true;return rb;
   }
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
@@ -190,7 +204,8 @@ export class PhysicsWorld{
     if(shape?.kind==='sphere'&&valid([shape.radius],1,.001,100)){
       radius=shape.radius;collider=R.ColliderDesc.ball(radius);
     }else if(shape?.kind==='box'&&valid(shape.halfExtents,3,.001,100)){
-      radius=Math.max(...shape.halfExtents);collider=R.ColliderDesc.cuboid(...shape.halfExtents);
+      radius=Math.max(...shape.halfExtents);
+      collider=fixed||kinematic?staticBox(R,shape.halfExtents):R.ColliderDesc.cuboid(...shape.halfExtents);
     }else if(shape?.kind==='capsule'&&valid([shape.radius,shape.halfHeight],2,.001,100)){
       radius=shape.radius;collider=R.ColliderDesc.capsule(shape.halfHeight,radius);
     }else throw new TypeError('Invalid body shape');
@@ -203,6 +218,7 @@ export class PhysicsWorld{
       this.world.createCollider(collider.setDensity(density).setFriction(friction).setRestitution(restitution),body);
     }catch(error){this.world.removeRigidBody(body);throw error;}
     this.props.set(id,{body,radius,kind:shape.kind});
+    this.queriesStale=true;
     return body;
   }
   addSphericalJoint(a,b,anchorA,anchorB){
@@ -218,7 +234,15 @@ export class PhysicsWorld{
     const {x,y,z}=body.translation(), q=body.rotation();
     return {position:[x,y,z],rotation:[q.x,q.y,q.z,q.w]};
   }
-  step(){
+  // Fill the broad phase without advancing time, so that the first movement
+  // collides. Call before setting any kinematic target for the coming step.
+  refreshQueries(){
+    if(!this.queriesStale)return;
+    const dt=this.world.timestep;
+    this.world.timestep=0;this.world.step();this.world.timestep=dt;
+    this.queriesStale=false;
+  }
+  step(){this.queriesStale=false;
     this.world.step();this.tickCount++;
     const removed=[];
     for(const [id,item] of this.props){
