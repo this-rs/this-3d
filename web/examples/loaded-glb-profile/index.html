@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: loaded GLB scale profile</title>
+<style>
+  body{margin:1rem auto;max-width:62rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,960px);height:auto;background:#182638}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>Loaded GLB scale profile</h1>
+<p>Same camera and scene: all detailed models, then distance-based detail. Counts come from Three's render statistics. Timing is local, not a performance assertion.</p>
+<canvas aria-label="Grid of locally loaded tridimensional GLB models" width="960" height="640"></canvas>
+<pre role="status">Preparing profile…</pre>
+<script type="module" src="./profile.mjs"></script>
+</html>
