@@ -360,8 +360,31 @@ balance and local divergence over 64 physical steps, streamwise impulse from
 body forcing and viscous wall shear, and translation of a shear mode.
 The mass test integrates face fluxes of a constant-density fluid: it is **not**
 a dye-transport test. No turbulence closure, free surface, compressibility,
-transported scalar, moving/immersed solid, sphere drag or rigid-body feedback.
+transported scalar, moving solid or rigid-body feedback. A separate experimental
+fixed-sphere penalty and its reference gate are described below.
 This module is independent of the inviscid 2D solver below.
+
+### Experimental fixed-sphere reaction (periodic 3D only)
+
+`Grid::step_with_fixed_sphere` applies a first-order, implicit Brinkman damping
+inside a stationary binary sphere mask on each component's own MAC lattice.
+It reports the opposite of the removed fluid momentum per second (N) before
+projection. The mask is stair-stepped, not a surface reconstruction. No drag
+coefficient is input. Finite permeability and splitting cause slip and force
+error; the method does not compute torque or predict settling velocity.
+
+Run `cargo run --release --locked --offline --example validate_sphere_drag`
+to print the raw periodic reaction, the isolated-sphere estimate, and their
+errors versus the [Schiller–Naumann correlation, Eq. 7](https://doi.org/10.3390/computation9040040).
+The two isolated-reference checks (Re = 0.05 and 0.20) retain the 10% limit;
+successive drag averages must differ by <0.25%. The constant-flux pump imposes
+a superficial mean speed, not a force from the reference law.
+
+The solver returns **raw periodic drag**. Only this benchmark applies
+[Hasimoto’s simple-cubic Stokes mobility correction](https://doi.org/10.1017/S0022112059000222),
+an approximation at nonzero Reynolds number. Mesh, box-size, relaxation-time
+and steady-state evidence are in [the sphere-drag validation report](docs/sphere-drag-validation.md).
+The two checked Reynolds numbers do not establish an operating range.
 
 ## Rust 2D incompressible fluid (`this_3d::fluid`)
 
