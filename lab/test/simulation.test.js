@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {PhysicsWorld} from '@this-rs/3d';
 import {SCENES} from '../src/scenes.js';
 import {createSimulation, replaySimulation} from '../src/simulation.js';
 
@@ -96,4 +97,42 @@ test('les commandes hors contrat sont refusées sans avancer; un essai terminé 
   await assert.rejects(replaySimulation(scene('relief'), sim.journal()), /incompatible/);
   sim.dispose();
   assert.throws(() => sim.journal(), /fermé/);
+});
+
+test('la géométrie et le repère sont liés aux sauvegardes même si l’ID de scène ne change pas', async t => {
+  const definition = scene('contourner-u');
+  const original = await open(t, definition);
+  for (let i = 0; i < 60; i++) original.act({tick: i, actorId: 'pilote', move: [-1, 0]});
+  const saved = fromJSON(original.checkpoint());
+  const journal = fromJSON(original.journal());
+  const same = fromJSON(definition);
+  const reordered = Object.fromEntries(Object.entries(same).reverse());
+  const restored = await open(t, reordered, saved);
+  const replay = await replaySimulation(reordered, journal);
+  t.after(() => replay.dispose());
+  assert.deepEqual(restored.observe(), original.observe());
+  assert.deepEqual(replay.trajectory('pilote'), original.trajectory('pilote'));
+  assert.ok(original.observe().actors[0].position.x > -1.3, 'la paroi d’origine bloque le mouvement');
+
+  const movedWall = fromJSON(definition);
+  movedWall.obstacles[0].position[0] = -8;
+  const freshWallControl = await open(t, movedWall);
+  for (let i = 0; i < 60; i++) freshWallControl.act({tick: i, actorId: 'pilote', move: [-1, 0]});
+  assert.ok(freshWallControl.observe().actors[0].position.x < -2.2, 'sans la paroi d’origine le même mouvement passe');
+  const movedGoal = fromJSON(definition);
+  movedGoal.actors[0].goal.position[0] += 1;
+  const create = t.mock.method(PhysicsWorld, 'create', () => assert.fail('allocation avant validation du journal'));
+  const restore = t.mock.method(PhysicsWorld, 'restore', () => assert.fail('restauration avant validation de la scène'));
+  for (const changed of [movedWall, movedGoal]) {
+    assert.equal(changed.id, definition.id);
+    await assert.rejects(createSimulation(changed, saved), /Instantané incompatible/);
+    await assert.rejects(replaySimulation(changed, journal), /Journal incompatible/);
+    await assert.rejects(createSimulation(changed, undefined, {journal}), /Journal incompatible/);
+  }
+  const {sceneSignature: ignored1, ...oldCheckpoint} = saved;
+  const {sceneSignature: ignored2, ...oldJournal} = journal;
+  await assert.rejects(createSimulation(definition, {...oldCheckpoint, format: 'this.3d.lab.checkpoint/1'}), /Instantané incompatible/);
+  await assert.rejects(replaySimulation(definition, {...oldJournal, format: 'this.3d.lab.journal/1'}), /Journal incompatible/);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(restore.mock.callCount(), 0);
 });

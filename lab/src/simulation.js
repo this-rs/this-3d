@@ -1,7 +1,7 @@
 import {advanceFrame, MOTION_STEP, PhysicsWorld, SceneMotion} from '@this-rs/3d';
 
-export const JOURNAL_FORMAT = 'this.3d.lab.journal/1';
-export const CHECKPOINT_FORMAT = 'this.3d.lab.checkpoint/1';
+export const JOURNAL_FORMAT = 'this.3d.lab.journal/2';
+export const CHECKPOINT_FORMAT = 'this.3d.lab.checkpoint/2';
 
 const CAPSULE_FOOT_OFFSET = 0.22;
 const WAYPOINT_RADIUS = 0.16;
@@ -69,8 +69,29 @@ function spawn(world, scene) {
   world.refreshQueries();
 }
 
-function readCheckpoint(scene, saved) {
-  if (saved?.format !== CHECKPOINT_FORMAT || saved.sceneId !== scene.id || !Array.isArray(saved.physics?.bytes)
+// Canonical exact JSON identity, not a short hash or authentication. Array
+// order is part of the authored physics/controller contract; object key order
+// is not. Non-JSON numeric values must not alias null in a saved signature.
+function sceneSignature(scene) {
+  const ancestry = new Set();
+  function canonical(value) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value;
+    if (typeof value !== 'object' || ancestry.has(value) ||
+      (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype)) {
+      throw new TypeError('Scène non compatible JSON.');
+    }
+    ancestry.add(value);
+    const normalized = Array.isArray(value)
+      ? Array.from(value, canonical)
+      : Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
+    ancestry.delete(value);
+    return normalized;
+  }
+  return JSON.stringify(canonical(scene));
+}
+
+function readCheckpoint(scene, signature, saved) {
+  if (saved?.format !== CHECKPOINT_FORMAT || saved.sceneId !== scene.id || saved.sceneSignature !== signature || !Array.isArray(saved.physics?.bytes)
     || !Number.isSafeInteger(saved.physics.tick) || saved.physics.tick < 0 || saved.physics.tick > scene.maxSteps
     || saved.frames?.length !== saved.physics.tick || saved.actors?.length !== scene.actors.length
     || !scene.actors.every(({id}, index) => saved.actors[index]?.id === id
@@ -80,23 +101,36 @@ function readCheckpoint(scene, saved) {
   return structuredClone(saved);
 }
 
-/** Crée un essai à partir de la scène ou d'un instantané JSON local de la même scène. */
-export async function createSimulation(sceneDefinition, checkpoint) {
+function prepareTrial(sceneDefinition, checkpoint, journal) {
   const scene = structuredClone(sceneDefinition);
-  const saved = checkpoint === undefined ? undefined : readCheckpoint(scene, checkpoint);
+  const signature = sceneSignature(scene);
+  const saved = checkpoint === undefined ? undefined : readCheckpoint(scene, signature, checkpoint);
+  if (journal !== undefined && (journal?.format !== JOURNAL_FORMAT || journal.sceneId !== scene.id
+    || journal.sceneSignature !== signature || !Array.isArray(journal.frames) || journal.frames.length > scene.maxSteps)) {
+    throw new TypeError('Journal incompatible avec cette scène.');
+  }
+  return {scene, signature, saved, journal: journal === undefined ? undefined : structuredClone(journal)};
+}
+
+/** Crée un essai après validation de la scène exacte de l'instantané ou du journal. */
+export async function createSimulation(sceneDefinition, checkpoint, {journal} = {}) {
+  return openTrial(prepareTrial(sceneDefinition, checkpoint, journal));
+}
+
+async function openTrial({scene, signature, saved}) {
   const world = saved
     ? await PhysicsWorld.restore({...saved.physics, bytes: Uint8Array.from(saved.physics.bytes)}, WORLD_OPTIONS)
     : await PhysicsWorld.create(WORLD_OPTIONS);
   try {
     if (!saved) spawn(world, scene);
-    return createSession(world, scene, saved);
+    return createSession(world, scene, signature, saved);
   } catch (error) {
     world.dispose();
     throw error;
   }
 }
 
-function createSession(world, scene, saved) {
+function createSession(world, scene, signature, saved) {
   const actors = scene.actors.map((spec, index) => ({
     spec,
     pose: {...world.getPosition(spec.id), yaw: saved?.actors[index].yaw ?? 0},
@@ -207,6 +241,7 @@ function createSession(world, scene, saved) {
     return {
       format: CHECKPOINT_FORMAT,
       sceneId: scene.id,
+      sceneSignature: signature,
       physics: {...physics, bytes: Array.from(physics.bytes)},
       actors: actors.map(({spec, vy, blocked, grounded, waypoint, pose: {yaw}}, index) => {
         const offset = index * 4;
@@ -237,7 +272,7 @@ function createSession(world, scene, saved) {
     },
     journal() {
       assertOpen();
-      return {format: JOURNAL_FORMAT, sceneId: scene.id, frames: structuredClone(frames)};
+      return {format: JOURNAL_FORMAT, sceneId: scene.id, sceneSignature: signature, frames: structuredClone(frames)};
     },
     dispose() {
       if (disposed) return;
@@ -249,12 +284,11 @@ function createSession(world, scene, saved) {
 
 /** Repart du tick zéro et applique les déplacements effectivement journalisés. */
 export async function replaySimulation(scene, journal) {
-  if (journal?.format !== JOURNAL_FORMAT || journal.sceneId !== scene.id || !Array.isArray(journal.frames)) {
-    throw new TypeError('Journal incompatible avec cette scène.');
-  }
-  const simulation = await createSimulation(scene);
+  if (journal === undefined) throw new TypeError('Journal incompatible avec cette scène.');
+  const trial = prepareTrial(scene, undefined, journal);
+  const simulation = await openTrial(trial);
   try {
-    for (const frame of journal.frames) simulation.replayStep(frame);
+    for (const frame of trial.journal.frames) simulation.replayStep(frame);
     return simulation;
   } catch (error) {
     simulation.dispose();

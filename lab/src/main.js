@@ -85,7 +85,7 @@ async function swap(next, {checkpoint, journal, play = false} = {}) {
   held.clear();
   updateControls();
   try {
-    const prepared = await createSimulation(next, checkpoint);
+    const prepared = await createSimulation(next, checkpoint, {journal});
     if (data?.id !== next.id) {
       view.setScene(next);
       data = next;
