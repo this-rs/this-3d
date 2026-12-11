@@ -80,9 +80,15 @@ clients share. It is `no_std` + `alloc`, depends only on `libm` and the core
 crate, and the core crate stays allocation-free and unchanged.
 
 - `chunks`: terrain chunks generated on demand around a point, in a working set
-  bounded by a chunk count (`GridSpec::chunk_bytes` gives the size of one).
-  Positions, normals and UVs are bit-identical along shared borders, negative
-  coordinates included. A failed update changes nothing.
+  bounded by a chunk count. `TerrainChunks::with_byte_limits` also bounds
+  resident geometry and the staging peak: all old buffers, only new buffers,
+  and one temporary height halo when generating. `GridSpec::chunk_bytes`
+  and `GridSpec::halo_bytes` describe the payload charges, not process memory
+  or GPU allocation. Out-of-budget updates fail before sampling, without
+  evicting current chunks. Already evicted chunks retained by the caller are
+  outside the cache budget. Positions, normals and UVs are bit-identical along
+  shared borders, negative coordinates included. The count-only constructor
+  retains its existing behavior.
 - `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
   built only through validating constructors, applied atomically. Duplicates and
   stale packets are ignored; a lost or reordered delta is reported so the host

@@ -192,3 +192,151 @@ fn the_key_records_what_generated_the_chunk() {
     assert_ne!(a.key, b.key);
     assert_ne!(a.key, c.key);
 }
+
+#[test]
+fn byte_caps_count_only_new_geometry_and_one_halo_at_the_exact_peak() {
+    let grid = grid(2, 1.0);
+    let bytes = grid.chunk_bytes() as u64;
+    let halo = grid.halo_bytes() as u64;
+    assert_eq!((bytes, halo), (384, 200));
+    let calls = Cell::new(0);
+    let counted = |x, z| {
+        calls.set(calls.get() + 1);
+        field(x, z)
+    };
+
+    let make = |resident, staged_peak| {
+        TerrainChunks::with_byte_limits(
+            grid,
+            9,
+            TerrainByteLimits {
+                max_resident_bytes: resident,
+                max_staged_peak_bytes: staged_peak,
+            },
+        )
+        .unwrap()
+    };
+    let mut resident_short = make(9 * bytes - 1, u64::MAX);
+    assert_eq!(
+        resident_short.update(0.0, 0.0, 1, &counted),
+        Err(ChunkError::Budget)
+    );
+    let mut halo_short = make(9 * bytes, 9 * bytes + halo - 1);
+    assert_eq!(
+        halo_short.update(0.0, 0.0, 1, &counted),
+        Err(ChunkError::Budget)
+    );
+    assert_eq!(calls.get(), 0);
+
+    let mut peak_short = make(9 * bytes, 12 * bytes + halo - 1);
+    peak_short.update(0.0, 0.0, 1, &counted).unwrap();
+    let before = calls.get();
+    assert_eq!(
+        peak_short.update(2.0, 0.0, 1, &counted),
+        Err(ChunkError::Budget)
+    );
+    assert_eq!(calls.get(), before);
+
+    let mut exact = make(9 * bytes, 12 * bytes + halo);
+    exact.update(0.0, 0.0, 1, &counted).unwrap();
+    let retained = exact.get(ChunkCoord::new(0, 0)).unwrap().vertices.as_ptr();
+    let before = calls.get();
+    let shifted = exact.update(2.0, 0.0, 1, &counted).unwrap();
+    assert_eq!((shifted.added.len(), shifted.removed.len()), (3, 3));
+    assert_eq!(calls.get() - before, 3 * 25);
+    assert_eq!(exact.resident_bytes(), 9 * bytes);
+    assert_eq!(
+        exact.get(ChunkCoord::new(0, 0)).unwrap().vertices.as_ptr(),
+        retained
+    );
+    let before = calls.get();
+    assert_eq!(
+        exact.update(2.0, 0.0, 1, &counted),
+        Ok(ChunkDiff::default())
+    );
+    assert_eq!(calls.get(), before);
+    let keys: Vec<_> = exact.iter().map(|chunk| chunk.key).collect();
+    assert_eq!(
+        exact.update(24.0, 0.0, 1, &counted),
+        Err(ChunkError::Budget)
+    );
+    assert_eq!(calls.get(), before);
+    assert_eq!(
+        exact.iter().map(|chunk| chunk.key).collect::<Vec<_>>(),
+        keys
+    );
+    assert_eq!(
+        exact.get(ChunkCoord::new(0, 0)).unwrap().vertices.as_ptr(),
+        retained
+    );
+    assert_eq!(exact.clear().len(), 9);
+    assert_eq!(exact.resident_bytes(), 0);
+}
+
+#[test]
+fn exact_disjoint_staging_admits_and_a_later_bad_height_keeps_the_old_cache() {
+    let grid = grid(2, 1.0);
+    let bytes = grid.chunk_bytes() as u64;
+    let halo = grid.halo_bytes() as u64;
+    let mut cache = TerrainChunks::with_byte_limits(
+        grid,
+        9,
+        TerrainByteLimits {
+            max_resident_bytes: 9 * bytes,
+            max_staged_peak_bytes: 18 * bytes + halo,
+        },
+    )
+    .unwrap();
+    cache.update(0.0, 0.0, 1, &field).unwrap();
+    let old = cache.get(ChunkCoord::new(0, 0)).unwrap().vertices.as_ptr();
+    let calls = Cell::new(0);
+    let invalid = |x, z| {
+        calls.set(calls.get() + 1);
+        if calls.get() > 25 {
+            f64::NAN
+        } else {
+            field(x, z)
+        }
+    };
+    assert!(matches!(
+        cache.update(24.0, 0.0, 1, &invalid),
+        Err(ChunkError::InvalidHeight { .. })
+    ));
+    assert_eq!(calls.get(), 26);
+    assert_eq!(
+        cache.get(ChunkCoord::new(0, 0)).unwrap().vertices.as_ptr(),
+        old
+    );
+    let changed = cache.update(24.0, 0.0, 1, &field).unwrap();
+    assert_eq!(
+        (changed.added.len(), changed.removed.len(), cache.len()),
+        (9, 9, 9)
+    );
+    assert_eq!(cache.resident_bytes(), 9 * bytes);
+}
+
+#[test]
+fn legal_chunk_count_can_exceed_wasm32_byte_range_and_is_rejected_without_allocation() {
+    let grid = grid(MAX_CELLS, 1.0);
+    let count = u64::from(2 * MAX_RADIUS + 1).pow(2);
+    assert!(count <= MAX_CHUNKS as u64);
+    assert!(count * grid.chunk_bytes() as u64 > u64::from(u32::MAX));
+    let limit32 = u64::from(u32::MAX);
+    let never = |_, _| -> f64 { panic!("sampled a rejected request") };
+    for (resident, staged) in [(limit32, u64::MAX), (u64::MAX, limit32)] {
+        let mut cache = TerrainChunks::with_byte_limits(
+            grid,
+            MAX_CHUNKS,
+            TerrainByteLimits {
+                max_resident_bytes: resident,
+                max_staged_peak_bytes: staged,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cache.update(0.0, 0.0, MAX_RADIUS, &never),
+            Err(ChunkError::Budget)
+        );
+        assert_eq!(cache.resident_bytes(), 0);
+    }
+}
