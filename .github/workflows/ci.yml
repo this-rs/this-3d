@@ -38,4 +38,5 @@ jobs:
           fi
           node scripts/asset-variant-lod.cjs
           node scripts/asset-partial-cleanup.cjs
+          node scripts/asset-residency.cjs
         working-directory: web
