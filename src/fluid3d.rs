@@ -330,6 +330,14 @@ impl Grid {
     }
 
     fn laplacian(&self, x: &[f64], out: &mut [f64]) {
+        if self.axes == [Axis::Periodic; 3] {
+            self.periodic_laplacian(x, out);
+            return;
+        }
+        self.wall_aware_laplacian(x, out);
+    }
+
+    fn wall_aware_laplacian(&self, x: &[f64], out: &mut [f64]) {
         for k in 0..self.nz {
             for j in 0..self.ny {
                 for i in 0..self.nx {
@@ -343,6 +351,46 @@ impl Grid {
                     }
                     out[c] = sum / (self.h * self.h);
                 }
+            }
+        }
+    }
+
+    // Same stencil and summation order as the general operator. Resolve y/z
+    // wrap once per row and keep the x-interior sweep contiguous: the CG
+    // operator dominates the cost of resolving a sphere on finer grids.
+    fn periodic_laplacian(&self, x: &[f64], out: &mut [f64]) {
+        let scale = self.h * self.h;
+        let width = self.nx;
+        let last = width - 1;
+        let row = |j, k| {
+            let start = self.cell_index(0, j, k);
+            &x[start..start + width]
+        };
+        for k in 0..self.nz {
+            let km = if k == 0 { self.nz - 1 } else { k - 1 };
+            let kp = if k + 1 == self.nz { 0 } else { k + 1 };
+            for j in 0..self.ny {
+                let jm = if j == 0 { self.ny - 1 } else { j - 1 };
+                let jp = if j + 1 == self.ny { 0 } else { j + 1 };
+                let (xc, ym, yp, zm, zp) =
+                    (row(j, k), row(jm, k), row(jp, k), row(j, km), row(j, kp));
+                let at = |i, im, ip| {
+                    let c = xc[i];
+                    (0.0 + (c - xc[im])
+                        + (c - xc[ip])
+                        + (c - ym[i])
+                        + (c - yp[i])
+                        + (c - zm[i])
+                        + (c - zp[i]))
+                        / scale
+                };
+                let start = self.cell_index(0, j, k);
+                let out = &mut out[start..start + width];
+                out[0] = at(0, last, 1);
+                for (i, dst) in out.iter_mut().enumerate().take(last).skip(1) {
+                    *dst = at(i, i - 1, i + 1);
+                }
+                out[last] = at(last, last - 1, 0);
             }
         }
     }
@@ -364,4 +412,22 @@ fn sqrt(x: f64) -> f64 {
         t = next;
     }
     t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn periodic_laplacian_matches_general_operator() {
+        let grid = Grid::new(4, 5, 6, 0.13).unwrap();
+        let mut x = [0.; 120];
+        for (i, value) in x.iter_mut().enumerate() {
+            *value = ((i * 13 + 7) % 31) as f64 / 11.;
+        }
+        let (mut expected, mut actual) = ([0.; 120], [0.; 120]);
+        grid.wall_aware_laplacian(&x, &mut expected);
+        grid.periodic_laplacian(&x, &mut actual);
+        assert_eq!(expected.map(f64::to_bits), actual.map(f64::to_bits));
+    }
 }

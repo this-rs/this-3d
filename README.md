@@ -367,23 +367,18 @@ projection. The mask is stair-stepped, not a surface reconstruction. No drag
 coefficient is input. Finite permeability and splitting cause slip and force
 error; the method does not compute torque or predict settling velocity.
 
-Run `cargo run --release --locked --example validate_sphere_drag` to print the
-force, measured bulk Reynolds number, blockage, steady-window drift and raw
-relative errors against Stokes and the [Schiller–Naumann correlation, Eq. 7](https://doi.org/10.3390/computation9040040).
-The two unbounded-reference checks use a 10% limit; successive 50-step drag
-averages must differ by <0.25%. The constant-flux pump imposes a superficial
-mean speed, not a force from the reference law. With six cells across the
-sphere and 16 across the periodic box, D/L = 0.375 and the frontal area
-blockage is 11.04%. Periodic images increase drag; no confinement or effective
-radius correction is applied. These two cases are not a mesh or box-size
-convergence study. Passing the reaction/impulse unit test alone does not
-validate unbounded drag.
+Run `cargo run --release --locked --offline --example validate_sphere_drag`
+to print the raw periodic reaction, the isolated-sphere estimate, and their
+errors versus the [Schiller–Naumann correlation, Eq. 7](https://doi.org/10.3390/computation9040040).
+The two isolated-reference checks (Re = 0.05 and 0.20) retain the 10% limit;
+successive drag averages must differ by <0.25%. The constant-flux pump imposes
+a superficial mean speed, not a force from the reference law.
 
-**Current result: the unbounded-drag validation fails.** At Re = 0.05 and
-0.20, measured drag exceeds Schiller–Naumann by 50.447% and 46.338%
-respectively (limit 10%); successive force windows differ by 0.00025%.
-Confinement and mask/penalty discretization errors are not separated. This
-prototype is not a validated substitute for a single sphere in free space.
+The solver returns **raw periodic drag**. Only this benchmark applies
+[Hasimoto’s simple-cubic Stokes mobility correction](https://doi.org/10.1017/S0022112059000222),
+an approximation at nonzero Reynolds number. Mesh, box-size, relaxation-time
+and steady-state evidence are in [the sphere-drag validation report](docs/sphere-drag-validation.md).
+The two checked Reynolds numbers do not establish an operating range.
 
 ## Rust 2D incompressible fluid (`this_3d::fluid`)
 
