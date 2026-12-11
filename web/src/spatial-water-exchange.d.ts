@@ -26,6 +26,11 @@ export interface SpatialWaterExchangeOptions {
   depth: readonly number[] | Float64Array;
   /** Initial streamwise cell discharge in m²/s; default zero. */
   discharge?: readonly number[] | Float64Array;
+  /**
+   * Opt in to automatic local linear drag, in kg/s (0–1000).
+   * Omit for host-directed impulses; explicit impulses are rejected when set.
+   */
+  dragCoefficient?: number;
   /** Trusted same-build checkpoint with matching options. */
   snapshot?: SpatialWaterCheckpoint;
 }
@@ -45,7 +50,7 @@ export interface SpatialWaterReceipt {
   tick: number;
   /** Periodic cell under the body's pre-step centre. */
   cell: number;
-  /** Signed requested impulses in N·s. The World receives the opposite. */
+  /** Signed input or computed impulses in N·s. The World receives the opposite. */
   waterImpulse: number;
   bodyImpulse: number;
   /** Measured World body momentum change in N·s (subject to solver rounding). */
@@ -56,7 +61,8 @@ export interface SpatialWaterReceipt {
 export interface SpatialWaterExchange1D {
   state(): SpatialWaterState;
   checkpoint(): SpatialWaterCheckpoint;
-  /** Stage and publish one common 60 Hz tick; an explicitly supplied impulse requires a wet cell. */
+  /** Stage one common 60 Hz tick. Manual input requires a wet source;
+   * automatic drag vanishes over dry cells and does not accept a manual impulse. */
   step(atTick: number, waterImpulse?: number): Promise<SpatialWaterReceipt>;
   dispose(): void;
 }
