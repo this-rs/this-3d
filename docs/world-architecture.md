@@ -35,10 +35,11 @@ a real Rapier execution path, not a document-only proposal.
 - Despawn receipts are typed and survive a same-build restore as tombstones,
   including the entity ID, last position, tick and reason. A removed body
   is not a missing or unknown body.
-- Snapshots are for trusted, same-build restores and bind to the exact world
-  document. For longer retention store the versioned document, concrete engine
-  revision and ordered accepted command batches; the bounded journal is only
-  a convenience. Consume receipts as they arrive for long runs.
+- Snapshots are for trusted restores with a matching [engine checkpoint producer](checkpoint-producer.md)
+  and the exact world document. Old opaque formats are rejected; there is no
+  silent migration. For longer retention store the versioned document, concrete
+  engine revision and ordered accepted command batches; the bounded journal is
+  only a convenience. Consume receipts as they arrive for long runs.
 - Obrain is the substrate of **the embodied agent adapter**, not a dependency
   of every world. It is bound and scoped before the first turn. The character
   grows memories, hypotheses and habits within that scope; it cannot change

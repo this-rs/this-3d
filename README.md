@@ -71,8 +71,9 @@ asset is available; otherwise it returns the JS backend. Pass the engine to
 `new SceneMotion({engine, pose})`. Check `engine.backend` in diagnostics.
 There are no automatic network requests or global initialization. A checkpoint
 includes Rapier state and body handles, not the host's terrain callbacks. Restore
-using the same options and Rapier version. Checkpoints are trusted local data;
-same-runtime replay is tested, cross-platform bitwise equality is not claimed.
+using the same options and a matching [engine checkpoint producer](docs/checkpoint-producer.md).
+Checkpoints are trusted local data; same-runtime replay is tested, but
+cross-platform bitwise equality is not claimed.
 
 ## Scene v2 renderer (web)
 
