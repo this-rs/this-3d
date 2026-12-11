@@ -17,6 +17,9 @@ jobs:
       - run: cargo test --locked
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked -p this-3d-world
+      - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
+      - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings
       - run: node scripts/sync-package.mjs --check
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
