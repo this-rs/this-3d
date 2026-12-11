@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d world trace conformance</title>
+<script type="importmap">
+{"imports":{"@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}
+</script>
+<script type="module">
+import {createWorld} from '/src/world.js';
+import {makeTrace} from './trace.mjs';
+window.runWorldTrace = options => makeTrace(createWorld,options);
+</script>
