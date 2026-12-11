@@ -146,3 +146,5 @@ export function createHydrostaticPlate1D(options){
 
   return Object.freeze({state,checkpoint,step,dispose(){disposed=true;}});
 }
+
+export {createHydrostaticPlate2D} from './hydrostatic-plate-2d.js';

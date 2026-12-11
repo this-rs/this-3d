@@ -78,3 +78,82 @@ export interface HydrostaticPlate1D {
   dispose(): void;
 }
 export function createHydrostaticPlate1D(options: HydrostaticPlateOptions): HydrostaticPlate1D;
+
+export interface HydrostaticPlateWater2D {
+  depth: Float64Array;
+  dischargeX: Float64Array;
+  dischargeZ: Float64Array;
+}
+export interface HydrostaticPlate2DOptions {
+  nx: number;
+  nz: number;
+  /** Grid dimensions in metres per cell. Domain origin is the lower cell corner. */
+  dx: number;
+  dz: number;
+  gravity?: number;
+  density: number;
+  /** Row-major cell averages, strictly wet. */
+  depth: readonly number[] | Float64Array;
+  dischargeX?: readonly number[] | Float64Array;
+  dischargeZ?: readonly number[] | Float64Array;
+  plate: {
+    /** Physical rectangle [x0,z0,x1,z1] in metres, with positive overlap area. */
+    footprint: readonly [number,number,number,number];
+    mass: number;
+    stiffness: number;
+    damping: number;
+    preload?: number;
+    restDisplacement?: number;
+    initialDisplacement?: number;
+    initialVelocity?: number;
+  };
+  snapshot?: HydrostaticPlate2DCheckpoint;
+}
+export interface HydrostaticPlate2DCheckpoint {
+  readonly format: 'this-3d.hydrostatic-plate-2d/1';
+  readonly producer: string;
+  readonly config: string;
+  readonly tick: number;
+  readonly displacement: number;
+  readonly velocity: number;
+  readonly waterWork: number;
+  readonly plateFluidWork: number;
+  readonly water: HydrostaticPlateWater2D;
+}
+export interface HydrostaticPlate2DState {
+  tick: number;
+  time: number;
+  displacement: number;
+  velocity: number;
+  displacedVolume: number;
+  waterWork: number;
+  plateFluidWork: number;
+  bedElevation: Float64Array;
+  water: HydrostaticPlateWater2D;
+}
+export interface HydrostaticPlate2DReceipt {
+  tick: number;
+  atTick: number;
+  time: number;
+  downwardWaterLoad: number;
+  endpointWaterLoad: number;
+  upwardSupportForce: number;
+  weight: number;
+  netUpwardForce: number;
+  displacement: number;
+  velocity: number;
+  stroke: number;
+  displacedVolumeChange: number;
+  waterStepWork: number;
+  plateStepFluidWork: number;
+  exchangeResidual: number;
+  substeps: number;
+}
+export interface HydrostaticPlate2D {
+  state(): HydrostaticPlate2DState;
+  checkpoint(): HydrostaticPlate2DCheckpoint;
+  /** Accept exactly one World-sized 1/60 s reference step, or leave both states unchanged. */
+  step(atTick: number): HydrostaticPlate2DReceipt;
+  dispose(): void;
+}
+export function createHydrostaticPlate2D(options: HydrostaticPlate2DOptions): HydrostaticPlate2D;
