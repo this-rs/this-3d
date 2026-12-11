@@ -46,9 +46,11 @@ try{
   }
   const draw=()=>{
     for(const node of documentData.scene.nodes){
-      const pose=world.pose(node.id);if(!pose)continue;
-      const mesh=view.objects.get(node.id);mesh.position.fromArray(pose.position);
-      if(node.id!=='marker')mesh.quaternion.fromArray(pose.rotation);
+      const pose=world.pose(node.id),mesh=view.objects.get(node.id);
+      if(!pose){if(world.removal(node.id))mesh.visible=false;continue;}
+      mesh.visible=node.visible??true;
+      mesh.position.fromArray(pose.position);
+      mesh.quaternion.fromArray(pose.rotation);
     }
     const a=world.actor('pilot').observe(),b=world.actor('observer').observe();
     const seen=o=>o.visible.some(x=>x.id==='goal')?'target visible':'target hidden';
