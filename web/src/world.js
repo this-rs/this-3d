@@ -1,3 +1,4 @@
+import {samplePointSpring,validatePointSpring} from './point-spring.js';
 import {PhysicsWorld,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
@@ -177,6 +178,13 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return {id,tick:tickNow(),mass,centerOfMass,linearVelocity,angularVelocity,
         worldInverseInertia:[[m11,m12,m13],[m12,m22,m23],[m13,m23,m33]]};
     };
+    const pointSpring=spec=>{
+      live();
+      const spring=validatePointSpring(spec);
+      const state=rigidBodyKinematics(spring.body);
+      if(!state)throw new RangeError('Point spring needs a live dynamic body');
+      return samplePointSpring(spring,state,pose(spring.body));
+    };
     const raycast=query=>{
       live();
       object(query,['origin','direction','maxDistance'],'world ray');
@@ -322,7 +330,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,rigidBodyKinematics,raycast,step,
+      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
