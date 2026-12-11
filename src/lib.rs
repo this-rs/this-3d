@@ -1,7 +1,7 @@
 #![no_std]
 //! Fixed-tick simulation timing and allocation-free 3D pose sampling.
-pub mod structures;
 pub mod fluid;
+pub mod structures;
 
 pub const MOTION_STEP: f64 = 1.0 / 60.0;
 pub const MAX_STEPS: u32 = 5;
