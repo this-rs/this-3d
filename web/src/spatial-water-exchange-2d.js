@@ -21,16 +21,18 @@ function inputPair(input,name){
   return pair;
 }
 
-// Private isolated World and flat reflecting water. Host prescribes the
-// source; this is not a law for drag, buoyancy, or terrain contact.
+// Private isolated World and flat reflecting water: prescribed exchange,
+// or a frozen local linear-drag source. No buoyancy or terrain contact.
 export async function createSpatialWaterExchange2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
-    ['nx','nz','dx','dz','density','bodyMass','initialBodyPosition','initialBodyVelocity','depth','dischargeX','dischargeZ',
+    ['nx','nz','dx','dz','density','bodyMass','initialBodyPosition','initialBodyVelocity','depth','dischargeX','dischargeZ','dragCoefficient',
       'snapshot'].includes(k)),'options');
-  const {nx,nz,dx,dz,density,bodyMass,snapshot}=options;
+  const {nx,nz,dx,dz,density,bodyMass,dragCoefficient,snapshot}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,4)&&bounded(dz,.001,4),'cell dimensions');
   need(bounded(density,1,25_000)&&bounded(bodyMass,.01,25_000),'density or body mass');
+  const automatic=dragCoefficient!==undefined;
+  if(automatic)need(bounded(dragCoefficient,0,1000),'dragCoefficient');
   const position=inputPair(options.initialBodyPosition===undefined?[0,0]:options.initialBodyPosition,'initialBodyPosition');
   const velocity=inputPair(options.initialBodyVelocity===undefined?[0,0]:options.initialBodyVelocity,'initialBodyVelocity');
   need(norm(velocity)<=MAX_SPEED,'initialBodyVelocity');
@@ -53,8 +55,10 @@ export async function createSpatialWaterExchange2D(options){
   });
   const initialWater=makeWater(options.depth,options.dischargeX,options.dischargeZ);
   const initial=initialWater.state();
-  const config=JSON.stringify([nx,nz,dx,dz,density,bodyMass,position,velocity,
-    [...initial.depth],[...initial.dischargeX],[...initial.dischargeZ]]);
+  const configuration=[nx,nz,dx,dz,density,bodyMass,position,velocity,
+    [...initial.depth],[...initial.dischargeX],[...initial.dischargeZ]];
+  if(automatic)configuration.push({dragCoefficient});
+  const config=JSON.stringify(configuration);
   if(snapshot!==undefined){
     need(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
     assertWorldCheckpointProducer(snapshot.world);
@@ -97,27 +101,46 @@ export async function createSpatialWaterExchange2D(options){
     live();
     return {format:FORMAT,config,tick:world.tick,water:water.checkpoint(),world:world.checkpoint()};
   }
-  async function step(atTick,requestedImpulse=[0,0]){
+  async function step(atTick,requestedImpulse){
     live();
     need(!busy,'awaiting prior step');
     need(!cleanupFailed,'previous World cleanup failed');
     need(atTick===world.tick&&atTick<MAX_TICK,'tick (stale or invalid)');
-    const impulse=inputPair(requestedImpulse,'water impulse');
-    need(norm(impulse)<=10_000,'impulse magnitude');
-    const bodyImpulse=negate(impulse);
+    need(!automatic||requestedImpulse===undefined,'host impulse in automatic drag mode');
+    const prescribed=requestedImpulse===undefined?[0,0]:inputPair(requestedImpulse,'water impulse');
     busy=true;
     let stagedWorld;
     try{
       const body=readBody(world);
+      const {depth,dischargeX,dischargeZ}=water.state();
+      let impulse=prescribed;
+      if(automatic&&dragCoefficient>0){
+        let mobility=1/body.mass,sx=0,sz=0;
+        for(const {cell,weight} of body.stencil){
+          const h=depth[cell];
+          mobility+=weight*weight/(density*area*h);
+          // Weighted differences avoid a subtraction of near-equal aggregate
+          // velocities, and give exact zero when every cell co-moves.
+          sx+=weight*((h*body.velocity[0]-dischargeX[cell])/h);
+          sz+=weight*((h*body.velocity[1]-dischargeZ[cell])/h);
+        }
+        // Exact relaxation over a source substep with frozen masses, COM
+        // and weights. Scatter uses the transpose of the sampling operator.
+        const factor=-Math.expm1(-dragCoefficient*MOTION_STEP*mobility)/mobility;
+        impulse=[factor*sx,factor*sz];
+      }
+      need(norm(impulse)<=10_000,'impulse magnitude');
+      const bodyImpulse=negate(impulse);
       const predictedVelocity=body.velocity.map((v,i)=>v+bodyImpulse[i]/body.mass);
       need(norm(predictedVelocity)<=MAX_SPEED,'predicted body speed');
-      const {depth,dischargeX,dischargeZ}=water.state();
+      let fluidEnergyChange=0;
       for(const {cell,weight} of body.stencil){
         for(const [axis,discharge] of [dischargeX,dischargeZ].entries()){
           const before=discharge[cell],target=weight*impulse[axis];
           discharge[cell]=before+target/(density*area);
           const actual=(discharge[cell]-before)*density*area;
           need(Math.abs(actual-target)<=1e-8*Math.abs(impulse[axis]),'unrepresentable water impulse');
+          if(automatic)fluidEnergyChange+=actual*((before+discharge[cell])*.5/depth[cell]);
         }
       }
       // This autonomous solver starts at zero for each private source/flux
@@ -137,6 +160,12 @@ export async function createSpatialWaterExchange2D(options){
           return Math.abs(j-bodyImpulse[i])<=Math.min(.01*Math.abs(bodyImpulse[i]),BODY_ROUNDING_BUDGET*scale*body.mass);
         }),
       'unaccounted body momentum');
+      if(automatic){
+        // Use delta momentum times average velocity, rather than subtracting
+        // two large total energies. Only evaluate the split source, not flux.
+        const bodyEnergyChange=measured.reduce((sum,j,i)=>sum+j*(body.velocity[i]+next.velocity[i])*.5,0);
+        need(fluidEnergyChange+bodyEnergyChange<=0,'non-dissipative rounded drag source');
+      }
       const previousWorld=world;
       world=stagedWorld;
       water=stagedWater;

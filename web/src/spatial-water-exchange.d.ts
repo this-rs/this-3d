@@ -86,6 +86,8 @@ export interface SpatialWaterExchange2DOptions {
   depth: readonly number[] | Float64Array;
   dischargeX?: readonly number[] | Float64Array;
   dischargeZ?: readonly number[] | Float64Array;
+  /** Opt-in frozen-source linear drag, kg/s (0–1000). Explicit impulses are then rejected. */
+  dragCoefficient?: number;
   snapshot?: SpatialWaterExchange2DCheckpoint;
 }
 export interface SpatialWaterExchange2DCheckpoint {
@@ -115,7 +117,7 @@ export interface SpatialWaterExchange2DReceipt {
 export interface SpatialWaterExchange2D {
   state(): SpatialWaterExchange2DState;
   checkpoint(): SpatialWaterExchange2DCheckpoint;
-  /** One atomic 60 Hz tick. The optional vector is the water impulse in N·s. */
+  /** One atomic 60 Hz tick. The optional manual impulse in N·s is disallowed in automatic mode. */
   step(atTick: number, waterImpulse?: WaterXZ): Promise<SpatialWaterExchange2DReceipt>;
   dispose(): void;
 }

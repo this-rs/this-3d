@@ -121,3 +121,103 @@ test('rejects non-interior, dry, stale, malformed, incompatible and quantized-aw
   await rejects(model.step(0,[.2,.1]),/awaiting prior step/);
   equal((await committed).tick,1);
 });
+
+test('automatic drag matches analytic two-axis frozen-mass slip and energy, before flux',async t=>{
+  const opts={...defaults,dx:.8,dz:1.2,initialBodyPosition:[.24,.72],initialBodyVelocity:[.75,-.5],
+    depth:rows((x,z)=>.4+.03*x+.05*z),dischargeX:rows((x,z)=>.11*Math.cos(x-z)),
+    dischargeZ:rows((x,z)=>.09*Math.sin(x+z))};
+  for(const beta of [15,1000]){
+    const model=await createSpatialWaterExchange2D({...opts,dragCoefficient:beta});
+    t.after(()=>model.dispose());
+    const before=model.state(),mass=before.bodyMass,area=opts.dx*opts.dz;
+    const [x,z]=before.bodyPosition,[u,v]=before.bodyVelocity;
+    const cells=[12,13,17,18];
+    const fx=x/opts.dx,fz=z/opts.dz;
+    const weights=[(1-fx)*(1-fz),fx*(1-fz),(1-fx)*fz,fx*fz];
+    const fluids=before.water;
+    const hs=cells.map(i=>fluids.depth[i]);
+    const cellMasses=hs.map(h=>h*density*area);
+    const waterVelocities=cells.map((cell,i)=>[fluids.dischargeX[cell]/hs[i],fluids.dischargeZ[cell]/hs[i]]);
+    const slip=[u,v].map((speed,axis)=>speed-sum(waterVelocities.map((value,i)=>value[axis]*weights[i])));
+    const inverseMass=1/mass+sum(weights.map((w,i)=>w*w/cellMasses[i]));
+    const retained=Math.exp(-beta*dt*inverseMass);
+    const expected=slip.map(s=>s*(1-retained)/inverseMass);
+
+    const receipt=await model.step(0);
+    const after=model.state();
+    deepEqual(receipt.stencil.map(s=>s.cell),cells);
+    const beforeMomentum=[u,v].map((speed,axis)=>mass*speed+
+      sum(waterVelocities.map((values,i)=>cellMasses[i]*values[axis])));
+    const beforeEnergy=.5*(mass*(u*u+v*v)+sum(waterVelocities.map((w,i)=>cellMasses[i]*(w[0]**2+w[1]**2))));
+    for(let i=0;i<2;i++){
+      near(receipt.waterImpulse[i],expected[i],2e-15);
+      near(receipt.measuredBodyImpulse[i],-expected[i],2e-7);
+    }
+    const newFluidVelocity=waterVelocities.map((w,i)=>w.map((value,axis)=>value+weights[i]*expected[axis]/cellMasses[i]));
+    const afterMomentum=after.bodyVelocity.map((speed,axis)=>mass*speed+
+      sum(newFluidVelocity.map((values,i)=>cellMasses[i]*values[axis])));
+    const afterEnergy=.5*(mass*(after.bodyVelocity[0]**2+after.bodyVelocity[1]**2)+
+      sum(newFluidVelocity.map((w,i)=>cellMasses[i]*(w[0]**2+w[1]**2))));
+    const signedEnergyDelta=-(1-retained**2)*(slip[0]**2+slip[1]**2)/(2*inverseMass);
+    near(afterEnergy-beforeEnergy,signedEnergyDelta,2e-7);
+    ok(afterEnergy<beforeEnergy);
+    for(let axis=0;axis<2;axis++){
+      near(afterMomentum[axis],beforeMomentum[axis],2e-7);
+      const measuredSlip=after.bodyVelocity[axis]-sum(newFluidVelocity.map((w,i)=>w[axis]*weights[i]));
+      near(measuredSlip,slip[axis]*retained,2e-7);
+      ok(measuredSlip*slip[axis]>0&&Math.abs(measuredSlip)<Math.abs(slip[axis]));
+    }
+    for(let i=0;i<4;i++){
+      fluids.dischargeX[cells[i]]+=weights[i]*expected[0]/(density*area);
+      fluids.dischargeZ[cells[i]]+=weights[i]*expected[1]/(density*area);
+    }
+    const flux=standalone(fluids,opts);
+    flux.advance(dt);
+    nearWater(after.water,flux.state());
+    t.diagnostic(JSON.stringify({beta,retained,energyLost:beforeEnergy-afterEnergy,impulse:receipt.waterImpulse}));
+  }
+});
+
+test('automatic mode limits, exact locally co-moving zero, and configuration-bound replay',async t=>{
+  const opts={...defaults,initialBodyVelocity:[.25,-.125],depth:rows((x,z)=>.5+.01*x+.02*z)};
+  const equalVelocity={...opts,dischargeX:opts.depth.map(h=>h*.25),dischargeZ:opts.depth.map(h=>h*-.125)};
+  const equalFlow=await createSpatialWaterExchange2D({...equalVelocity,dragCoefficient:1000});
+  t.after(()=>equalFlow.dispose());
+  deepEqual((await equalFlow.step(0)).waterImpulse,[0,0]);
+
+  const zero=await createSpatialWaterExchange2D({...opts,dragCoefficient:0});
+  const manual=await createSpatialWaterExchange2D(opts);
+  t.after(()=>zero.dispose());t.after(()=>manual.dispose());
+  const initial=zero.checkpoint();
+  await rejects(zero.step(0,[0,0]),/host impulse/);
+  deepEqual(zero.checkpoint(),initial);
+  deepEqual(await zero.step(0),await manual.step(0));
+  deepEqual(zero.state(),manual.state());
+
+  for(const dragCoefficient of [-1,1001,NaN,null]){
+    await rejects(createSpatialWaterExchange2D({...opts,dragCoefficient}),/dragCoefficient/);
+  }
+  const enabled={...opts,dragCoefficient:3};
+  const base=await createSpatialWaterExchange2D(enabled);
+  t.after(()=>base.dispose());
+  for(let i=0;i<12;i++)await base.step(i);
+  const snapshot=base.checkpoint();
+  for(const dragCoefficient of [undefined,0,4]){
+    await rejects(createSpatialWaterExchange2D({...opts,dragCoefficient,snapshot}),/checkpoint/);
+  }
+  const resumed=await createSpatialWaterExchange2D({...enabled,snapshot});
+  t.after(()=>resumed.dispose());
+  for(let i=12;i<35;i++)deepEqual(await base.step(i),await resumed.step(i));
+  deepEqual(base.checkpoint(),resumed.checkpoint());
+});
+
+test('automatic drag rejects measured energy injection from f32 body rounding atomically',async t=>{
+  const model=await createSpatialWaterExchange2D({...defaults,dragCoefficient:1000,initialBodyVelocity:[.25,0],
+    dischargeX:defaults.depth.map(h=>(.25-6e-7)*h)});
+  t.after(()=>model.dispose());
+  const before=model.checkpoint();
+  // Frozen algebra predicts a tiny loss, but unequal rounded impulses in
+  // the laboratory frame would add about 1.6 nJ without the commit guard.
+  await rejects(model.step(0),/non-dissipative rounded drag/);
+  deepEqual(model.checkpoint(),before);
+});

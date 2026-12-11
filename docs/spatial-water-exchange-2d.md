@@ -1,8 +1,8 @@
-# Prescribed 2D water/World exchange
+# 2D water/World exchange
 
 `@this-rs/3d/spatial-water-exchange` exports
 `createSpatialWaterExchange2D`. The host commands a horizontal impulse
-to the water; one isolated unit cube in a private zero-gravity World
+to the water (or enables local drag); one isolated unit cube in a private zero-gravity World
 takes the opposite impulse at its centre of mass. SI units throughout.
 
 ```js
@@ -71,7 +71,44 @@ Tests reconstruct the post-source water fields independently, advance
 the standalone solver, and compare the transported fields; check both
 signs and an actual body impulse; exercise no-source baseline,
 exact moving checkpoint resume, and rejected speculative steps.
-This is one-way **prescription** of the exchange with reciprocal
-application, not a computed drag law, displacement, buoyancy,
-collision/free-surface coupling, 3D fluid dynamics, or a real-time
-throughput design.
+This module is not a displacement or buoyancy model, collision or
+free-surface coupling, 3D fluid dynamics, or a real-time throughput design.
+
+## Automatic local horizontal drag
+
+Set `dragCoefficient` to opt in (0–1,000 kg/s) and call
+`model.step(tick)` with no vector. Passing a vector, even zero, is an
+error in this mode. A coefficient of zero gives the baseline, but
+checkpoint identity still distinguishes it from manual mode. Omitting
+the option keeps the prescribed/zero source behaviour above.
+
+Freeze the actual body mass `M`, wet cell masses `m_i = ρ dx dz h_i`,
+and actual COM interpolation weights `w_i` for the *source split*.
+For horizontal slip `s = v_body - Σ w_i v_i` and scalar mobility
+`K = 1/M + Σ w_i²/m_i`, the water impulse is
+`J = (1 - exp(-dragCoefficient * K * dt)) * s/K`. The transpose of
+sampling scatters `w_i J` to the cells and the World receives `-J`.
+In exact arithmetic the split source preserves horizontal momentum
+and planar moment, shrinks slip by `exp(-dragCoefficient * K * dt)`
+without reversing it, and changes kinetic energy by
+`-(1 - exp(-2 * dragCoefficient * K * dt)) * |s|²/(2K)`.
+This is frozen local linear relaxation, not calibrated fluid resistance.
+
+Finite precision matters near co-motion: the water uses f64 and the
+World uses f32. The existing per-component impulse storage and body
+checks still apply, and automatic mode also rejects a positive measured
+source kinetic-energy change in the fixed World frame. It computes
+this from each actual momentum change times the corresponding mean of
+pre/post source velocities, without subtracting total energies.
+Commands close to co-motion may therefore fail atomically, not be
+clipped or silently converted to a different source. Exactly equal
+local velocity gives zero source impulse. The exact no-overshoot result
+describes the analytic split, not arbitrary rounding at zero slip.
+Neither that result nor the measured check applies after pressure/flux
+transport or to other reference frames with rounded net momentum.
+
+The nonuniform-depth test uses an independent frozen-mass oracle:
+15 and 1,000 kg/s retain respectively 0.882381 and 0.000238 of the
+pre-source slip (energy losses 0.114839 and 0.518686 J on that fixture).
+Standalone post-source transport, equal velocity, both components,
+same-configuration replay and rejected bounds are tested separately.
