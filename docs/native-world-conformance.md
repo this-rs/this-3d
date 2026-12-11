@@ -113,6 +113,19 @@ quaternion scales 0.99991 and 1.00009. The fixture does not qualify
 dynamic compound off-axis momentum or inertia, articulated compound
 chains, or compound-to-compound contact.
 
+`kinematic-compound.json` moves one rotated compound along a translating
+path while maintaining its root orientation. Both the rotated offset box
+and a second offset sphere contact their own dynamic probe after the
+root reaches x = −0.55 m at tick 30. The open gap at the root and a
+separate outer lane remain untouched. After the path clamps at tick 60,
+the probes retain the expected 3 m/s until the end of the 80-tick trace.
+All poses use the existing Web/native comparison tolerances, and Web
+checkpoint continuation during a push reproduces the receipts and coast
+exactly. A capsule-part trial produced a one-frame position difference
+of about 0.65 mm, beyond the comparator's 20 µm bound; this case is not
+qualified and capsule parts are explicitly rejected for kinematic
+compounds. It does not imply a failure of all capsule contacts.
+
 Native accepts only root scene-v2 box/sphere primitives with required dimensions,
 primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
 kinematic) with optional root orientation, downward Y gravity, the built-in
@@ -138,14 +151,16 @@ capsule part inherits its local pose as well. There is no shape-axis
 property or capsule visual primitive in this adapter. Path keys
 still only translate. Static/kinematic box half-extents
 above 3 m are explicitly unsupported. Fixed and dynamic compound bodies
-accept 1–16 attached box/sphere/capsule parts in authored order, with
+accept 1–16 attached box/sphere/capsule parts in authored order.
+Position-based kinematic compounds accept 1–16 box or sphere parts
+with optional translating paths. All parts use
 body-local translation (each component within ±100 m) and optional unit
 [x,y,z,w] quaternion (same 0.0001 tolerance as for the root). Every part
 uses the body's density, friction and restitution. The world admits at
 most 1024 authored colliders. Fixed-box half-extents above 3 m are
 unsupported for parts as for standalone boxes; legacy Web's large static
-mesh substitution is outside this native slice. Nested and kinematic
-compounds are explicitly rejected. Other rejected capabilities include
+mesh substitution is outside this native slice. Nested compounds and
+infinite planes are not supported. Other rejected capabilities include
 actors/commands, other joint kinds and motors, terrain, scene
 hierarchies, authored rotational paths, assets and rendering. There are
 no native snapshots, journals,
