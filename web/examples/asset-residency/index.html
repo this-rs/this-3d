@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>this-3d: selective GLB residency</title>
+<style>
+  body{margin:1rem auto;max-width:50rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  canvas{display:block;width:min(100%,720px);height:auto}
+  button{font:inherit;margin:.7rem .25rem .25rem 0}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>Three approved sectors, two resident</h1>
+<p>Move the camera. The host keeps the visible area's approved GLBs within a decoded-byte budget. Off-budget sectors are released before new assets decode.</p>
+<canvas aria-label="Gallery of colored solid models and animated checker cloth" width="720" height="360"></canvas>
+<button disabled data-x="0">West</button><button disabled data-x="12">Center</button><button disabled data-x="24">East</button>
+<pre role="status">Preparing approved assets…</pre>
+<script type="module" src="./witness.mjs"></script>
+</html>
