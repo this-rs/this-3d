@@ -74,9 +74,59 @@ includes Rapier state and body handles, not the host's terrain callbacks. Restor
 using the same options and Rapier version. Checkpoints are trusted local data;
 same-runtime replay is tested, cross-platform bitwise equality is not claimed.
 
+## Scene v2 renderer (web)
+
+`@this-rs/3d/scene-v2` accepts a deliberately strict, data-only subset of the
+[PO scene v2 contract](https://github.com/this-rs/project-orchestrator-frontend/blob/68e9354b6a56e8f6779e78f644a3e99b2b3b517a/docs/architecture/3d-general/01-scene-contract.md):
+inline indexed meshes, a parent graph, quaternion/Euler transforms, physical
+materials, procedural base-color textures, perspective/orthographic cameras,
+and ambient, directional and point lights. It does not import Rapier, load URLs,
+interpret legacy AST/catalogs, or claim full v2 compatibility. Unsupported
+payloads fail before a renderer or network request is created.
+
+```js
+import {mountSceneV2} from '@this-rs/3d/scene-v2';
+const view = mountSceneV2(canvas, sceneJson);
+view.resize(canvas.clientWidth, canvas.clientHeight);
+view.render();
+view.dispose();
+```
+
+With the web dependencies installed, serve `web/` locally and open
+`/examples/scene-v2/`. For a headless integration or custom renderer use
+`buildSceneV2(sceneJson)`; it produces Three.js scene data without touching the DOM.
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate
 from Metagochi V199. Motion regression tests compare backends and can also compare
 against the original V199 asset with `THIS_3D_REFERENCE_WASM=/path/to/asset npm test`.
 The original game, assets, credentials, data, and deployment files are not included.
+
+## Optional physics, animation and replay
+
+Scene JSON remains independent of the physics engine. Import
+`@this-rs/3d/simulation` only for an animated scene; then give each simulated
+root mesh an explicit, unscaled collider in world metres. Display geometry
+is not automatically treated as collision geometry.
+
+```js
+const {createSceneSimulation} = await import('@this-rs/3d/simulation');
+const bodies = [{id: 'crystal', shape: {kind: 'sphere', radius: 0.47}, restitution: 0.28}];
+const sim = await createSceneSimulation(view, bodies);
+const initial = sim.checkpoint();
+sim.advance(1 / 120); // elapsed seconds; 60 Hz simulation, interpolated visual transforms
+view.render();
+sim.dispose();
+
+const replay = await createSceneSimulation(view, bodies, {checkpoint: initial});
+replay.step();
+replay.sample(1); // exact current tick pose for an external frame renderer
+replay.dispose();
+```
+
+The Rapier layer supports fixed/dynamic spheres, boxes, capsules, and
+spherical joints. The animated adapter currently uses a flat test floor and
+root meshes; child-driven bodies and arbitrary mesh colliders are not implied.
+The maintained snapshot contract is same-version, trusted local replay.
+The browser demo provides Play, Pause and Replay, loading physics on demand.

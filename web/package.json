@@ -24,6 +24,14 @@
     "./three": {
       "types": "./src/three.d.ts",
       "import": "./src/three.js"
+    },
+    "./scene-v2": {
+      "types": "./src/scene-v2.d.ts",
+      "import": "./src/scene-v2.js"
+    },
+    "./simulation": {
+      "types": "./src/simulation.d.ts",
+      "import": "./src/simulation.js"
     }
   },
   "engines": {
