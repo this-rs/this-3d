@@ -27,19 +27,23 @@ function readCells(input, n, field) {
 // One unit-width, flat-bed Saint-Venant reach. Conservative
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
-  const { cellWidth, gravity = 9.81, boundary = 'periodic',
+  const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false,
     depth: initialDepth, discharge: initialDischarge } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
   requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
   requireRange(bounded(gravity, .001, 100), 'gravity');
   requireRange(boundary === 'periodic' || boundary === 'reflecting', 'boundary');
+  requireRange(typeof allowDry === 'boolean', 'allowDry');
   const reflecting = boundary === 'reflecting';
 
   let depth = readCells(initialDepth, n, 'depth');
   let discharge = initialDischarge === undefined ? new Float64Array(n) : readCells(initialDischarge, n, 'discharge');
-  const validateCell = (h, q) => requireRange(bounded(h, MIN_DEPTH, MAX_DEPTH) &&
-    bounded(q / h, -MAX_SPEED, MAX_SPEED), 'state bounds (wet depth and speed)');
+  const validateCell = allowDry
+    ? (h, q) => requireRange(bounded(h, 0, MAX_DEPTH) && (h === 0 ? q === 0 :
+      bounded(q / h, -MAX_SPEED, MAX_SPEED)), 'state bounds (nonnegative depth and admissible discharge)')
+    : (h, q) => requireRange(bounded(h, MIN_DEPTH, MAX_DEPTH) &&
+      bounded(q / h, -MAX_SPEED, MAX_SPEED), 'state bounds (wet depth and speed)');
   for (let i = 0; i < n; i++) validateCell(depth[i], discharge[i]);
   let time = 0;
 
@@ -61,13 +65,13 @@ export function createShallowWater1D(options) {
       requireRange(substeps < MAX_SUBSTEPS, 'CFL substep budget');
       let fastest = 0;
       for (let i = 0; i < n; i++) {
-        const u = q[i] / h[i];
+        const u = allowDry && h[i] === 0 ? 0 : q[i] / h[i];
         c[i] = Math.abs(u) + Math.sqrt(gravity * h[i]);
         f[i] = q[i] * u + .5 * gravity * h[i] ** 2;
         fastest = Math.max(fastest, c[i]);
       }
       const remaining = seconds - elapsed;
-      const dt = Math.min(remaining, CFL * cellWidth / fastest);
+      const dt = fastest === 0 ? remaining : Math.min(remaining, CFL * cellWidth / fastest);
       const ratio = dt / cellWidth;
       for (let i = 0; i < (reflecting ? n - 1 : n); i++) {
         const j = (i + 1) % n, a = Math.max(c[i], c[j]);
