@@ -54,6 +54,10 @@ async function main(){
     const rejected=await page.evaluate(()=>window.assetWitness.rejectInvalid());
     assert.match(rejected,/GLB.*header/i,'invalid signed asset must fail before loading');
     assert.deepEqual(errors,[]);
+    const textureFailure=await page.evaluate(()=>window.assetWitness.rejectInvalid({brokenImage:true}));
+    assert.match(textureFailure,/failed to decode embedded texture/i,'texture decode failure must reject loading');
+    // Three logs its expected loader failure; reject unrelated errors.
+    assert.ok(errors.every(error=>/couldn.t load texture|ERR_FILE_NOT_FOUND/i.test(error)),JSON.stringify(errors));
     assert.deepEqual(denied,[],'no routed resource request after startup or external request at any time');
     assert.ok(loadRequests.every(url=>url.startsWith('blob:'+origin+'/')),'no network request during asset decode/playback');
     assert.equal(result.blocked>0,true,'rail must stop the approaching walker');

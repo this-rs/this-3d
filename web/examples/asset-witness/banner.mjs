@@ -1,7 +1,7 @@
 // Original synthetic two-triangle banner and original 2x2 checker PNG.
 // The upper vertices are bound to a moving bone; the lower edge stays hinged.
 const png='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGP4ryL2/4gkAxADWQAu0gYrZWGgAwAAAABJRU5ErkJggg==';
-export function makeBanner(){
+export function makeBanner({brokenImage=false}={}){
   const views=[],accessors=[],parts=[];
   let size=0;
   function view(bytes){
@@ -33,7 +33,9 @@ export function makeBanner(){
   const indices=attribute([0,1,2,1,3,2],5123,'SCALAR',6);
   const bounds=attribute([0,1,2],5126,'SCALAR',3,{min:[0],max:[2]});
   const move=attribute([0,0,0,1.1,0,0,0,0,0],5126,'VEC3',3);
-  const bitmap=view(Uint8Array.from(atob(png),c=>c.charCodeAt(0)));
+  const pixels=Uint8Array.from(atob(png),c=>c.charCodeAt(0));
+  if(brokenImage)pixels.fill(0,41,60); // Damage only the synthetic image data.
+  const bitmap=view(pixels);
   const doc={
     asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
     nodes:[{name:'Cloth',mesh:0,skin:0},{name:'Hinge',children:[2]},{name:'Tip'}],

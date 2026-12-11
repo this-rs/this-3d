@@ -119,9 +119,9 @@ async function run({live=false}={}){
 
 const error=e=>{status.textContent=String(e);};
 button.onclick=()=>run({live:true}).catch(error);
-async function rejectInvalid(){
-  const bytes=makeBanner();
-  bytes[0]=0; // Synthetic mutation of the locally owned header, with a matching manifest digest.
+async function rejectInvalid({brokenImage=false}={}){
+  const bytes=makeBanner({brokenImage});
+  if(!brokenImage)bytes[0]=0; // Invalid header with a matching manifest digest.
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
   const sha256=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
   try{
