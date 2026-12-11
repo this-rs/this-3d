@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>this-3d: aborted asset mount leaves no stale view</title>
+<style>
+  body{margin:1rem auto;max-width:48rem;padding:0 1rem;font:1rem/1.5 system-ui;background:#f8fafc;color:#152338}
+  #viewport{position:relative;width:480px}
+  canvas{display:block}
+  #labels{position:absolute;inset:0;color:white}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
+<h1>An aborted asset mount cannot become the active view</h1>
+<p>The Chrome test pauses delivery of a real decoded bitmap, abandons that mount, and mounts its replacement on the same canvas.</p>
+<div id="viewport"><canvas width="480" height="300"></canvas><div id="labels"></div></div>
+<pre role="status">Ready for the offline acceptance runner.</pre>
+<script type="module" src="./witness.mjs"></script>
+</html>

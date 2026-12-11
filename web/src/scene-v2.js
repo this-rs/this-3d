@@ -54,7 +54,8 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog){
+async function buildWithAssets(source,assetCatalog,signal){
+  signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
   const assets=new Map();
   try{
@@ -63,18 +64,36 @@ async function buildWithAssets(source,assetCatalog){
       const {loadAssetGlb}=await import('./asset-three.js');
       for(const node of source.nodes){
         if(node.asset===undefined)continue;
+        signal?.throwIfAborted();
         const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset);
+        // Keep ownership even if the request was canceled during the decode.
+        // Three cannot interrupt that decode; release the result on settlement.
         assets.set(node.id,{root,clips});
+        signal?.throwIfAborted();
       }
     }
     const built=assemble(source,assets);
     return {...built,assets};
-  }catch(error){disposeAssetScenes(assets);throw error;}
+  }catch(error){
+    disposeAssetScenes(assets);
+    signal?.throwIfAborted();
+    throw error;
+  }
+}
+
+function acceptBuiltScene(built,signal){
+  if(signal?.aborted){
+    built.dispose();
+    signal.throwIfAborted();
+  }
+  return built;
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog}={}){
-  return buildWithAssets(structuredClone(source),assetCatalog);
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal}={}){
+  signal?.throwIfAborted();
+  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal);
+  return acceptBuiltScene(built,signal);
 }
 
 function assemble(source,assets){
@@ -160,10 +179,11 @@ export function mountSceneV2(canvas,source,options){
   return mountScene(canvas,source,buildSceneV2(source),options);
 }
 
-export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,...options}={}){
+export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,...options}={}){
+  signal?.throwIfAborted();
   const document=structuredClone(source);
-  const built=await buildWithAssets(document,assetCatalog);
-  return mountScene(canvas,document,built,options);
+  const built=await buildWithAssets(document,assetCatalog,signal);
+  return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}){
