@@ -174,6 +174,50 @@ export class PhysicsWorld{
     this.world.createCollider(this.R.ColliderDesc.ball(radius).setRestitution(restitution).setDensity(density).setFriction(.7),rb);
     this.props.set(id,{body:rb,radius,kind});return rb;
   }
+  // Render-neutral rigid bodies; snapshots persist their Rapier handles.
+  addRigidBody(id, spec) {
+    if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
+    const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, shape,
+      density=1, friction=.6, restitution=0}=spec;
+    const valid=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
+    if(!valid(position,3,-1000,1000)||!valid(velocity,3,-100,100)||!valid(rotation,4,-1,1)||
+       Math.abs(Math.hypot(...rotation)-1)>1e-4||typeof fixed!=='boolean'||
+       !valid([density],1,.01,100)||!valid([friction],1,0,1)||!valid([restitution],1,0,1)){
+      throw new TypeError('Invalid body parameters');
+    }
+    const R=this.R;
+    let collider,radius;
+    if(shape?.kind==='sphere'&&valid([shape.radius],1,.001,100)){
+      radius=shape.radius;collider=R.ColliderDesc.ball(radius);
+    }else if(shape?.kind==='box'&&valid(shape.halfExtents,3,.001,100)){
+      radius=Math.max(...shape.halfExtents);collider=R.ColliderDesc.cuboid(...shape.halfExtents);
+    }else if(shape?.kind==='capsule'&&valid([shape.radius,shape.halfHeight],2,.001,100)){
+      radius=shape.radius;collider=R.ColliderDesc.capsule(shape.halfHeight,radius);
+    }else throw new TypeError('Invalid body shape');
+    const [x,y,z,w]=rotation;
+    let desc=(fixed?R.RigidBodyDesc.fixed():R.RigidBodyDesc.dynamic())
+      .setTranslation(...position).setRotation({x,y,z,w});
+    if(!fixed)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
+    const body=this.world.createRigidBody(desc);
+    try{
+      this.world.createCollider(collider.setDensity(density).setFriction(friction).setRestitution(restitution),body);
+    }catch(error){this.world.removeRigidBody(body);throw error;}
+    this.props.set(id,{body,radius,kind:shape.kind});
+    return body;
+  }
+  addSphericalJoint(a,b,anchorA,anchorB){
+    const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
+    const vec=v=>Array.isArray(v)&&v.length===3&&Array.from(v).every(n=>Number.isFinite(n)&&Math.abs(n)<=100);
+    if(!first||!second||a===b||!vec(anchorA)||!vec(anchorB))throw new TypeError('Invalid spherical joint');
+    const point=([x,y,z])=>({x,y,z});
+    return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
+  }
+  getRigidPose(id) {
+    const body=this.props.get(id)?.body;
+    if(!body)return undefined;
+    const {x,y,z}=body.translation(), q=body.rotation();
+    return {position:[x,y,z],rotation:[q.x,q.y,q.z,q.w]};
+  }
   step(){this.world.step();this.tickCount++;for(const [id,item] of this.props){const p=item.body.translation();if((p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4)||Math.hypot(p.x,p.z)>this.radius+6){this.world.removeRigidBody(item.body);this.props.delete(id)}}}
   addActor(...args){return this.addPet(...args)}
   attachActorAtFeet(...args){return this.attachPetAtFeet(...args)}

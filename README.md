@@ -102,3 +102,31 @@ The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.j
 from Metagochi V199. Motion regression tests compare backends and can also compare
 against the original V199 asset with `THIS_3D_REFERENCE_WASM=/path/to/asset npm test`.
 The original game, assets, credentials, data, and deployment files are not included.
+
+## Optional physics, animation and replay
+
+Scene JSON remains independent of the physics engine. Import
+`@this-rs/3d/simulation` only for an animated scene; then give each simulated
+root mesh an explicit, unscaled collider in world metres. Display geometry
+is not automatically treated as collision geometry.
+
+```js
+const {createSceneSimulation} = await import('@this-rs/3d/simulation');
+const bodies = [{id: 'crystal', shape: {kind: 'sphere', radius: 0.47}, restitution: 0.28}];
+const sim = await createSceneSimulation(view, bodies);
+const initial = sim.checkpoint();
+sim.advance(1 / 120); // elapsed seconds; 60 Hz simulation, interpolated visual transforms
+view.render();
+sim.dispose();
+
+const replay = await createSceneSimulation(view, bodies, {checkpoint: initial});
+replay.step();
+replay.sample(1); // exact current tick pose for an external frame renderer
+replay.dispose();
+```
+
+The Rapier layer supports fixed/dynamic spheres, boxes, capsules, and
+spherical joints. The animated adapter currently uses a flat test floor and
+root meshes; child-driven bodies and arbitrary mesh colliders are not implied.
+The maintained snapshot contract is same-version, trusted local replay.
+The browser demo provides Play, Pause and Replay, loading physics on demand.
