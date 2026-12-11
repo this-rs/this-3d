@@ -259,3 +259,9 @@ restore, keep the original authored options (including initial `depth` and
 `discharge`), and pass the retained state as `snapshot`. Prefer structured
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
+
+## Chimie
+
+Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas encore couple au monde. `BURN_RATE` est un parametre arbitraire, pas une constante physique validee.
+
+La parite testee avec `scripts/chimie-parity.mjs` porte sur les cas echantillonnes seulement ; ce n’est pas une parite exhaustive. Si un gaz reactif est deja present, Rust le conserve dans la charge alors que la reference JS l’en retire ; les seuils de residus solides different egalement (1e-12 contre 1e-9 kg).
