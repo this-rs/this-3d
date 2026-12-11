@@ -6,7 +6,7 @@ export interface SpatialWaterCells {
 }
 
 export interface SpatialWaterCheckpoint {
-  readonly format: 'this-3d.spatial-water-exchange/1';
+  readonly format: 'this-3d.spatial-water-exchange/2';
   readonly config: string;
   readonly tick: number;
   readonly water: SpatialWaterCells;

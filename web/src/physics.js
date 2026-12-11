@@ -1,6 +1,7 @@
 import {ridersClearOfStep,clearsRiders} from './support-transport.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {bindCheckpoint, capturePhysics, CHECKPOINT_FORMAT} from './physics-checkpoint.js';
+import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
+import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 
 const MAX_COMPOUND_PARTS=16;
 const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
@@ -63,11 +64,18 @@ function staticBox(R, [x,y,z]) {
   return R.ColliderDesc.trimesh(corners, Uint32Array.from(BOX_FACES), R.TriMeshFlags.FIX_INTERNAL_EDGES);
 }
 
+function assertRapierVersion() {
+  const actual=RAPIER.version();
+  if(actual!==CHECKPOINT_RAPIER_VERSION)
+    throw new Error('Physics checkpoint requires Rapier '+CHECKPOINT_RAPIER_VERSION+'; loaded '+actual);
+}
+
 export class PhysicsWorld{
-  static async create(options){await RAPIER.init();return new PhysicsWorld(options)}
+  static async create(options){await RAPIER.init();assertRapierVersion();return new PhysicsWorld(options)}
+  // Also used by owners of JSON envelopes before copying encoded bytes.
+  static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
   static async restore(checkpoint, options) {
-    if (checkpoint?.format !== CHECKPOINT_FORMAT || !(checkpoint.bytes instanceof Uint8Array))
-      throw new TypeError('Expected a metagochi.physics/1 checkpoint with Uint8Array bytes');
+    assertPhysicsCheckpointProducer(checkpoint);
     await RAPIER.init();
     return new PhysicsWorld(options, checkpoint);
   }
@@ -92,7 +100,14 @@ export class PhysicsWorld{
     this.tickCount = 0;
     // Colliders added since the last step are invisible to shape casts.
     this.queriesStale = !checkpoint;
-    this.world = checkpoint ? RAPIER.World.restoreSnapshot(checkpoint.bytes) : new RAPIER.World(gravity);
+    if(checkpoint!==undefined){
+      // Check again after initialization and guard the direct JS constructor.
+      assertPhysicsCheckpointProducer(checkpoint);
+      assertRapierVersion();
+      const bytes=checkpoint.bytes;
+      if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
+      this.world=RAPIER.World.restoreSnapshot(bytes);
+    }else this.world=new RAPIER.World(gravity);
     try {
       if (checkpoint) bindCheckpoint(this, checkpoint);
       else {
@@ -115,7 +130,7 @@ export class PhysicsWorld{
     }
   }
 
-  checkpoint() { return capturePhysics(this); }
+  checkpoint() { assertRapierVersion(); return capturePhysics(this); }
 
   footContact=(id,x,z,sole=0)=>{
     const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.groundHeight(x,z);

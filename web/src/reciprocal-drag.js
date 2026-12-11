@@ -1,7 +1,8 @@
+import {assertWorldCheckpointProducer} from './world-checkpoint.js';
 import {MOTION_STEP} from './motion.js';
 import {createWorld} from './world.js';
 
-const FORMAT='this-3d.reciprocal-drag/1';
+const FORMAT='this-3d.reciprocal-drag/2';
 const BODY='body';
 const MAX_SPEED=100;
 
@@ -24,7 +25,9 @@ export async function createReciprocalDrag1D(options){
   const config=JSON.stringify([bodyMass,fluidMass,dragCoefficient,initialBodyVelocity,initialFluidVelocity]);
 
   if(snapshot!==undefined){
-    requireValue(snapshot?.format===FORMAT&&snapshot.config===config&&
+    requireValue(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
+    assertWorldCheckpointProducer(snapshot.world);
+    requireValue(
       bounded(snapshot.fluidMomentum,-fluidMass*(MAX_SPEED+.001),fluidMass*(MAX_SPEED+.001))&&
       Number.isInteger(snapshot.tick)&&snapshot.tick>=0&&snapshot.world?.physics?.tick===snapshot.tick,
     'checkpoint');

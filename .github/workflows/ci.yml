@@ -18,6 +18,7 @@ jobs:
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: node scripts/sync-package.mjs --check
+      - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
         working-directory: web
       - run: |

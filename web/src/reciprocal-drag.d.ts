@@ -1,7 +1,7 @@
 import type {TickReceipt, WorldSnapshot} from './world.js';
 
 export interface ReciprocalDragCheckpoint {
-  readonly format: 'this-3d.reciprocal-drag/1';
+  readonly format: 'this-3d.reciprocal-drag/2';
   readonly config: string;
   readonly tick: number;
   /** Streamwise fluid momentum, in kg·m/s. */

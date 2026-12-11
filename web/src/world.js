@@ -1,10 +1,10 @@
+import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
 import {PhysicsWorld,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 
 export const WORLD_FORMAT='this.world/1';
-const SNAPSHOT_FORMAT='this.world.snapshot/1';
 const MAX_TICK=1_000_000;
 const QUERY_LIMIT=10_000;
 const BODY_MODES=['fixed','dynamic','kinematic'];
@@ -112,9 +112,11 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
   const sourceKey=JSON.stringify(assetIds.length
     ?[document,assetIds.map(id=>[id,assetCatalog.metadata(id).sha256])]
     :document);
-  if(snapshot&&(snapshot.format!==SNAPSHOT_FORMAT||snapshot.source!==sourceKey||
-    !Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK)))
-    throw new TypeError('Snapshot does not match world document or asset catalog');
+  if(snapshot!==undefined){
+    assertWorldCheckpointProducer(snapshot);
+    if(snapshot.source!==sourceKey||!Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK))
+      throw new TypeError('Snapshot does not match world document or asset catalog');
+  }
   const world=snapshot?await PhysicsWorld.restore(snapshot.physics):await PhysicsWorld.create({gravity:pt(gravity),terrain});
   try {
     let rng=(document.seed??0)||0x9e3779b9;
@@ -434,7 +436,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         return {observe:()=>observe(id),intent:(move,observedAt,options={})=>({actor:id,observedAt,move,...(options.jump===undefined?{}:{jump:options.jump})})};
       },
       checkpoint(){
-        live();return {format:SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
+        live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){

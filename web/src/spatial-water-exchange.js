@@ -1,8 +1,9 @@
+import {assertWorldCheckpointProducer} from './world-checkpoint.js';
 import {MOTION_STEP} from './motion.js';
 import {createShallowWater1D} from './shallow-water.js';
 import {createWorld} from './world.js';
 
-const FORMAT='this-3d.spatial-water-exchange/1';
+const FORMAT='this-3d.spatial-water-exchange/2';
 const BODY='body';
 const MAX_SPEED=100;
 const MAX_TICK=1_000_000;
@@ -35,7 +36,9 @@ export async function createSpatialWaterExchange1D(options){
   const q0=discharge===undefined?new Float64Array(n):inputCells(discharge,n,'discharge');
   const config=JSON.stringify([cellWidth,density,bodyMass,initialBodyVelocity,[...h0],[...q0]]);
   if(snapshot!==undefined){
-    requireValue(snapshot?.format===FORMAT&&snapshot.config===config&&
+    requireValue(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
+    assertWorldCheckpointProducer(snapshot.world);
+    requireValue(
       Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&snapshot.tick===snapshot.world?.physics?.tick&&
       snapshot.water?.depth instanceof Float64Array&&snapshot.water?.discharge instanceof Float64Array,
     'checkpoint');
