@@ -48,8 +48,10 @@ iteration budget.
   `u_f - (p_b - p_a)/h` (gas `p` = 0), then staged and copied only after all
   checks pass.
 - Success requires the RMS divergence **over liquid cells** of the rounded
-  output faces to be at most `options.tolerance` (1/s). Failure leaves every
-  velocity field unchanged.
+  output faces to be at most `options.tolerance` (1/s). The final check uses
+  the same conservative upper-bound arithmetic as P0/P1, applied to all six
+  published face values before copying. The CG residual is not this bound.
+  Failure leaves every velocity field unchanged.
 
 ## Predeclared gates (fixed before any measurement)
 

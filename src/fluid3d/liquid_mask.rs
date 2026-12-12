@@ -4,7 +4,8 @@
 //! conjugate gradients. No interface transport, gravity or predictor.
 //! See `docs/liquid-mask-pressure-3d.md` for the admitted system and gates.
 
-use super::{Axis, Grid, ScaledRms, dot, sqrt};
+use super::liquid_pressure::{UpperRms, exact_sum, up_div};
+use super::{Axis, Grid, dot, sqrt};
 use crate::fluid::{FluidError, StepOptions};
 
 impl Grid {
@@ -130,7 +131,7 @@ impl Grid {
         }
 
         // Measure the rounded output divergence on liquid cells only.
-        let mut measured = ScaledRms::default();
+        let mut measured = UpperRms::default();
         for k in 0..self.nz {
             for j in 0..self.ny {
                 for i in 0..self.nx {
@@ -139,18 +140,23 @@ impl Grid {
                     if !liquid[c] {
                         continue;
                     }
-                    let difference = |axis: usize| {
-                        let upper = match self.masked_high_neighbour(pos, axis) {
-                            Some(cell) => candidates[axis][cell],
-                            None => 0.0,
-                        };
-                        upper - candidates[axis][c]
+                    let upper = |axis: usize| match self.masked_high_neighbour(pos, axis) {
+                        Some(cell) => candidates[axis][cell],
+                        None => 0.0,
                     };
-                    measured.push((difference(0) + difference(1) + difference(2)) / self.h);
+                    let (_, sum_bound) = exact_sum([
+                        upper(0),
+                        -candidates[0][c],
+                        upper(1),
+                        -candidates[1][c],
+                        upper(2),
+                        -candidates[2][c],
+                    ])?;
+                    measured.push(up_div(sum_bound, self.h)?)?;
                 }
             }
         }
-        let residual = measured.finish(liquid_count);
+        let residual = measured.finish(liquid_count)?;
         if !residual.is_finite() || residual > options.tolerance {
             return Err(FluidError::NotConverged {
                 iterations,

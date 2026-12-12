@@ -446,3 +446,39 @@ fn hydrostatic_column_predictor_is_cancelled() {
     eprintln!("hydrostatic column: iterations={iterations} max |v| after projection={worst:e}");
     assert!(worst <= 1e-9, "hydrostatic residual {worst}");
 }
+
+#[test]
+fn rejects_false_zero_in_published_face_divergence() {
+    let wall = Axis::Walls {
+        low: Slip::Free,
+        high: Slip::Free,
+    };
+    let h = 2f64.powi(-20);
+    let g = Grid::with_boundaries(3, 3, 3, h, [wall; 3]).unwrap();
+    let mut liquid = vec![false; g.cell_count()];
+    liquid[13] = true; // Center cell.
+    let mut u = vec![0.0; g.u_len()];
+    let mut v = vec![0.0; g.v_len()];
+    let mut w = vec![0.0; g.w_len()];
+    u[g.u_index(2, 1, 1)] = 1.0;
+    v[g.v_index(1, 2, 1)] = 2f64.powi(-54);
+    w[g.w_index(1, 1, 2)] = -1.0;
+    let bits = |f: &[f64]| f.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let before = (bits(&u), bits(&v), bits(&w));
+    // (1 + 2^-54) - 1 rounds to zero. The exact rounded-face incidence / h
+    // is 2^-34 / s, so zero iterations cannot certify these unchanged faces.
+    let err = g
+        .project_masked(
+            &mut u,
+            &mut v,
+            &mut w,
+            &liquid,
+            &mut vec![0.0; g.workspace_len()],
+            options(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, FluidError::NotConverged { iterations: 0, residual } if residual >= 2f64.powi(-34))
+    );
+    assert_eq!(before, (bits(&u), bits(&v), bits(&w)));
+}
