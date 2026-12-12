@@ -235,7 +235,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let renderer,detach=()=>{},listening=false;
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
-  const configureRenderer=()=>{
+  const applyClearColor=()=>{
     renderer.setClearColor(0x101827);
     renderer.shadowMap.enabled=shadows;
     if(high){
@@ -247,7 +247,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const cleanup=()=>{
     try{
       detach();
-      if(listening)canvas.removeEventListener('webglcontextrestored',configureRenderer);
+      if(listening)canvas.removeEventListener('webglcontextrestored',applyClearColor);
       for(const [,element] of labels)element.remove();
       labels.length=0;
       renderer?.dispose();
@@ -271,9 +271,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const draw=()=>{require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);updateLabels();};
   try{
     renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
-    configureRenderer();
+    applyClearColor();
     // Reapply view settings after Three rebuilds the renderer on restore.
-    canvas.addEventListener('webglcontextrestored',configureRenderer);listening=true;
+    canvas.addEventListener('webglcontextrestored',applyClearColor);listening=true;
     if(overlay){
       for(const node of source.nodes){
         if(!node.label)continue;

@@ -32,6 +32,16 @@ async function check(browser, viewport) {
     assert.equal(s.state,'ready',[...errors,...await page.locator('.error,#status').allTextContents()].join('\n'));
     const metrics=await control('comparison').evaluate(el=>({...el.dataset}));
     assert.ok(Number(metrics.total)>0);
+    const count=k=>Number(metrics[k]);
+    assert.equal(count('small')+count('moderate')+count('large'),count('changed'));
+    assert.equal(count('onLens')+count('outsideLens'),count('changed'));
+    assert.ok(count('onLens')<=count('lensTotal'));
+    assert.ok(count('outsideLens')<=count('total')-count('lensTotal'));
+    assert.equal(count('large')>0,count('max')>=16);
+    assert.equal(count('moderate')+count('large')>0,count('max')>=4);
+    const reported=await page.locator('.diagnostics dd').evaluateAll(items=>
+      items.map(item=>Number(item.textContent.replace(/\s/g,''))));
+    assert.deepEqual(reported,['small','moderate','large','onLens','outsideLens'].map(count));
     if(s.mode==='strict'){
       assert.equal(Number(metrics.changed),0,'Displayed RGBA drift '+JSON.stringify(metrics));
       assert.equal(metrics.max,'0');
@@ -124,6 +134,30 @@ async function check(browser, viewport) {
   console.log('Three raster vs Rust',raster.changed,'/',raster.total,'max',raster.max,'MAE',raster.mae);
   assert.ok(Number(raster.changed)>1000);
   assert.ok((await pixels('three')).some((v,i)=>i%4===0&&v>175));
+  const edge=await change(()=>control('replay-edge').click());
+  assert.equal(edge.mode,'raster');
+  assert.equal(await control('quality').inputValue(),'600');
+  assert.equal(await control('history').inputValue(),'0');
+  for(const kind of ['raster','gpu','strict']){
+    const frame=kind==='raster'?edge:await selectMode(kind);
+    assert.equal(frame.mode,kind);
+    assert.equal(frame.ior,'1.52');
+    assert.equal(frame.x,'0.8');
+    assert.equal(frame.transmission,'on');
+    assert.equal(frame.shape,'sphere');
+    assert.equal(frame.samples,'4');
+    assert.equal(frame.total,'240000');
+    assert.equal(frame.history,'0');
+    assert.equal(frame.lensTotal,edge.lensTotal);
+    assert.ok(Number(frame.lensTotal)>40000 && Number(frame.lensTotal)<80000);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    console.log('Off-axis sphere 1.52 x=+0.80 m 600x400 4x',kind,viewport.width,
+      'different',frame.changed,'/',frame.total,'max',frame.max,'MAE',frame.mae,
+      'Δ1–3',frame.small,'Δ4–15',frame.moderate,'Δ16+',frame.large,
+      'on lens',frame.onLens,'of',frame.lensTotal,'outside',frame.outsideLens);
+    if(kind==='gpu')closeToRust(frame);
+    if(kind==='strict')await exact();
+  }
   await change(()=>control('reset').click());
   await exact();
   await change(()=>control('quality').selectOption('336'));
@@ -178,6 +212,10 @@ async function check(browser, viewport) {
       await page.locator('#replay').click();
       await page.waitForFunction(()=>document.querySelector('#status').dataset.ior==='2.11');
       assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
+      await page.locator('#replay-edge').click();
+      await page.waitForFunction(()=>document.querySelector('#status').dataset.x==='0.8');
+      assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
+      assert.equal(await page.locator('#onLens').textContent(),'0');
     } finally { if(errors.length)console.error(errors);await page.close(); }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

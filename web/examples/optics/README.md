@@ -3,6 +3,12 @@
 La [scène SceneV2](./scene.json) contient une mire colorée derrière une sphère de verre.
 Cliquez sur **Essai à 2,11** pour placer la sphère à 0,09 m sur X avec un indice
 de 2,11 et un historique de 65 %. Glissez sur les images pour déplacer le verre.
+**Sphère à +0,80 m** conserve le mode sélectionné et restaure le second essai
+(indice 1,52, transmission, historique coupé, 600 × 400 et quatre échantillons).
+Les colonnes 1–3, 4–15 et 16+ classent chaque pixel différent par son plus grand
+écart de canal. Le premier objet rencontré par le rayon central Rust détermine
+si le pixel se trouve sur la forme ou en dehors. Les deux décompositions
+comptent tous les écarts, y compris les différences d’un seul niveau.
 
 ## Lancer
 

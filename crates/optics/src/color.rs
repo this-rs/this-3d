@@ -1,0 +1,166 @@
+//! Stateless colour evaluation and conservative reuse for a retained viewport.
+//! Neither path allocates a temporal history, depth or motion buffers.
+use crate::{Scene, encode_pixel, trace, validate_canvas};
+use glam::DVec3;
+
+#[derive(Default)]
+pub struct ColorRenderer {
+    prior: Option<Scene>,
+    layout: (u32, u32, u32),
+    pixels: Vec<u8>,
+    secondary: Vec<bool>,
+    traced: usize,
+}
+
+impl ColorRenderer {
+    /// Borrow the RGBA8 output until the next render. Invalid input leaves it intact.
+    pub fn render(&mut self, source: &str, width: u32, height: u32) -> Result<&[u8], String> {
+        self.render_with_samples(source, width, height, 1)
+    }
+
+    /// The same linear samples as Renderer, without retaining its optional guides.
+    pub fn render_with_samples(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+    ) -> Result<&[u8], String> {
+        self.draw(source, width, height, samples, true)?;
+        Ok(&self.pixels)
+    }
+
+    /// Number of fully recomputed pixels in the latest successful frame.
+    pub fn traced_pixels(&self) -> usize {
+        self.traced
+    }
+
+    fn draw(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        retain: bool,
+    ) -> Result<(), String> {
+        validate_canvas(width, height)?;
+        if !matches!(samples, 1 | 4) {
+            return Err("samples must be 1 or 4".into());
+        }
+        let scene = Scene::parse(source)?;
+        let n = (width * height) as usize;
+        let layout = (width, height, samples);
+        let dirty = self
+            .prior
+            .as_ref()
+            .filter(|_| self.layout == layout)
+            .and_then(|old| damage(old, &scene));
+        self.traced = 0;
+        if dirty == Some(EMPTY) {
+            return Ok(());
+        }
+        self.layout = layout;
+        self.pixels.resize(n * 4, 0);
+        if retain {
+            self.secondary.resize(n, false);
+        }
+        let (cx, cy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
+        // Expand by a pixel for subpixel coverage and outward rounding.
+        let bounds = dirty.map(|[x0, y0, x1, y1]| {
+            [
+                cx + x0 * cy - 1.,
+                cy - y1 * cy - 1.,
+                cx + x1 * cy + 1.,
+                cy - y0 * cy + 1.,
+            ]
+        });
+        for (i, pixel) in self.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = f64::from(i as u32 % width) + 0.5;
+            let y = f64::from(i as u32 / width) + 0.5;
+            if let Some([l, t, r, b]) = bounds
+                && (x < l || x > r || y < t || y > b)
+                && !self.secondary[i]
+            {
+                continue;
+            }
+            self.traced += 1;
+            let mut secondary = false;
+            let mut sample = |dx: f64, dy: f64| {
+                let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, cy);
+                let Some(hit) = hit else {
+                    return trace::sky();
+                };
+                let m = &scene.objects[hit.object].surface;
+                secondary |= m.transmit > 0. || m.metal > 0.;
+                scene.shade(ray, hit)
+            };
+            let linear = if samples == 1 {
+                sample(0., 0.)
+            } else {
+                let mut sum = DVec3::ZERO;
+                for dy in [0.25, -0.25] {
+                    for dx in [-0.25, 0.25] {
+                        sum += sample(dx, dy);
+                    }
+                }
+                sum * 0.25
+            };
+            if retain {
+                self.secondary[i] = secondary;
+            }
+            pixel.copy_from_slice(&encode_pixel(linear.as_vec3().to_array()));
+        }
+        self.prior = Some(scene);
+        Ok(())
+    }
+}
+
+pub(crate) const EMPTY: [f64; 4] = [
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+];
+
+// An opaque non-metallic primary hit depends on the viewer, direct lights and
+// their shadow casters. A changed non-caster can only affect this ray where
+// its old or new volume projects. Re-evaluate ALL pixels involving secondary
+// paths, even when the changed object itself remains entirely off camera.
+// Any change with global reach (including a shadow caster) forces a full pass.
+pub(crate) fn damage(old: &Scene, scene: &Scene) -> Option<[f64; 4]> {
+    if old.camera != scene.camera
+        || old.lights != scene.lights
+        || old.objects.len() != scene.objects.len()
+    {
+        return None;
+    }
+    let mut dirty = EMPTY;
+    for (a, b) in old.objects.iter().zip(&scene.objects) {
+        if a == b {
+            continue;
+        }
+        if a.casts || b.casts || a.name != b.name {
+            return None;
+        }
+        for obj in [a, b] {
+            let [l, b, r, t] = obj.projected_bounds(&scene.camera);
+            dirty[0] = dirty[0].min(l);
+            dirty[1] = dirty[1].min(b);
+            dirty[2] = dirty[2].max(r);
+            dirty[3] = dirty[3].max(t);
+        }
+    }
+    Some(dirty)
+}
+
+/// Single RGBA8 frame with one or four colour samples and no history.
+pub fn render_json_with_samples(
+    source: &str,
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> Result<Vec<u8>, String> {
+    let mut view = ColorRenderer::default();
+    view.draw(source, width, height, samples, false)?;
+    Ok(view.pixels)
+}

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "accel.rs"]
 mod accel;
+pub(crate) use accel::Candidates;
 
 const MAX_NODES: usize = 256;
 type Result<T> = std::result::Result<T, String>;
@@ -163,7 +164,7 @@ pub(crate) enum Shape {
     Cylinder,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Object {
     pub name: String,
     pub shape: Shape,
@@ -356,7 +357,7 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
     Ok(result)
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Camera {
     pub eye: V,
     pub forward: V,
@@ -401,6 +402,7 @@ pub(crate) struct Scene {
     /// Innermost medium wins for strictly nested glass.
     pub media: Vec<usize>,
     pub bvh: accel::Bvh,
+    pub primary: accel::Primary,
 }
 impl Scene {
     pub fn parse(source: &str) -> Result<Self> {
@@ -473,6 +475,7 @@ impl Scene {
         media.sort_by(|&a, &b| volume(a).total_cmp(&volume(b)));
         Ok(Self {
             bvh: accel::Bvh::build(&objects),
+            primary: accel::Primary::build(&objects, &camera),
             media,
             objects,
             camera,

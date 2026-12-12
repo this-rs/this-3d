@@ -1,7 +1,7 @@
 //! Stackless world-space BVH. Only the exact primitive tests decide hits.
 //! The leaf set is consumed in lexical order to preserve coincident-surface
 //! ownership and the order of floating-point shadow products.
-use super::{MAX_NODES, Object, Shape};
+use super::{Camera, MAX_NODES, Object, Shape};
 use crate::trace::Ray;
 use glam::DVec3 as V;
 
@@ -14,6 +14,17 @@ impl Candidates {
 
     pub fn contains(&self, i: usize) -> bool {
         self.0[i / 64] & (1 << (i % 64)) != 0
+    }
+
+    #[inline]
+    pub fn visit(self, mut f: impl FnMut(usize)) {
+        for (i, mut bits) in self.0.into_iter().enumerate() {
+            while bits != 0 {
+                let index = i * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                f(index);
+            }
+        }
     }
 
     pub fn indices(self) -> impl Iterator<Item = usize> {
@@ -231,6 +242,100 @@ impl Bvh {
     }
 }
 
+impl Object {
+    /// Conservative [left, bottom, right, top] in vertical half-viewport
+    /// units. Positive y is up. Project the eight corners of the padded world
+    /// box, where extrema of a perspective ratio with positive depth occur.
+    /// A box that reaches behind the eye may cover the whole viewport.
+    pub fn projected_bounds(&self, camera: &Camera) -> [f64; 4] {
+        // Tangent slopes of a sphere in horizontal and vertical camera slices.
+        // Tight coverage avoids the false positives around a curved silhouette.
+        if self.shape == Shape::Sphere && self.half.x == self.half.y && self.half.x == self.half.z {
+            let center = self.position - camera.eye;
+            let z = center.dot(camera.forward);
+            let r = self.half.x + 1e-8;
+            if z > r * 1.00001 {
+                let d = (z - r) * (z + r);
+                let slopes = |axis| {
+                    let a = center.dot(axis);
+                    let h = r * (a * a + d).sqrt();
+                    (
+                        (a * z - h) / (d * camera.tan),
+                        (a * z + h) / (d * camera.tan),
+                    )
+                };
+                let (l, r) = slopes(camera.right);
+                let (b, t) = slopes(camera.up);
+                return [l, b, r, t];
+            }
+        }
+        let b = Bounds::of(self);
+        let mut left = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        let mut bottom = f64::INFINITY;
+        let mut top = f64::NEG_INFINITY;
+        for x in [b.lo.x, b.hi.x] {
+            for y in [b.lo.y, b.hi.y] {
+                for z in [b.lo.z, b.hi.z] {
+                    let p = V::new(x, y, z) - camera.eye;
+                    let depth = p.dot(camera.forward);
+                    if depth <= 0. {
+                        return [
+                            f64::NEG_INFINITY,
+                            f64::NEG_INFINITY,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                        ];
+                    }
+                    let u = p.dot(camera.right) / (depth * camera.tan);
+                    let v = p.dot(camera.up) / (depth * camera.tan);
+                    left = left.min(u);
+                    right = right.max(u);
+                    bottom = bottom.min(v);
+                    top = top.max(v);
+                }
+            }
+        }
+        [left, bottom, right, top]
+    }
+}
+
+// Conservative screen-space bins for primary rays. Record horizontal and
+// vertical coverage independently to keep storage and build cost linear.
+pub(crate) struct Primary {
+    x: Vec<Candidates>,
+    y: Vec<Candidates>,
+}
+impl Primary {
+    const ROWS: usize = 128;
+    const COLS: usize = 256;
+    fn bin(s: f64, bins: usize) -> usize {
+        ((s * (Self::ROWS as f64 * 0.5) + bins as f64 * 0.5) as usize).min(bins - 1)
+    }
+    pub fn build(objects: &[Object], c: &Camera) -> Self {
+        let mut x = vec![Candidates::default(); Self::COLS];
+        let mut y = vec![Candidates::default(); Self::ROWS];
+        for (i, o) in objects.iter().enumerate() {
+            let [u0, v0, u1, v1] = o.projected_bounds(c);
+            for b in &mut x[Self::bin(u0, Self::COLS)..=Self::bin(u1, Self::COLS)] {
+                b.insert(i);
+            }
+            for b in &mut y[Self::bin(v0, Self::ROWS)..=Self::bin(v1, Self::ROWS)] {
+                b.insert(i);
+            }
+        }
+        Self { x, y }
+    }
+    #[inline]
+    pub fn at(&self, u: f64, v: f64) -> Candidates {
+        let mut hit = self.x[Self::bin(u, Self::COLS)];
+        for (x, y) in hit.0.iter_mut().zip(self.y[Self::bin(v, Self::ROWS)].0) {
+            *x &= y;
+        }
+        hit
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +367,13 @@ mod tests {
                 let expected = sample(&direct);
                 hits += usize::from(expected.is_some());
                 assert_eq!(sample(&fast), expected, "ray at ({x},{y})");
+                let primary =
+                    fast.primary_hit(ray, c.near, c.far, f64::from(x) / 20., f64::from(y) / 20.);
+                assert_eq!(
+                    primary.map(|h| (h.object, h.t)),
+                    expected.map(|(i, t, _)| (i, t)),
+                    "primary at ({x},{y})"
+                );
             }
         }
         assert!(hits > 0);
@@ -285,6 +397,29 @@ mod tests {
             ]
         });
         compare(&scene.to_string());
+    }
+
+    #[test]
+    fn screen_index_keeps_edge_rays_and_boxes_crossing_the_eye() {
+        let doc = json!({
+            "version":"2",
+            "camera":{"position":[0,0,0],"target":[0,0,-1],"fov":90},
+            "nodes":[
+                {"id":"a","primitive":{"kind":"sphere","radius":1},"position":[0,0,-2]},
+                {"id":"b","primitive":{"kind":"box"},"position":[5,0,-1]},
+                {"id":"c","primitive":{"kind":"cylinder"}}
+            ]
+        });
+        let s = Scene::parse(&doc.to_string()).unwrap();
+        let [l, b, r, t] = s.objects[0].projected_bounds(&s.camera);
+        let tangent = 1. / 3f64.sqrt();
+        assert!(l < -tangent && b < -tangent && r > tangent && t > tangent);
+        assert!(r < tangent + 1e-6);
+        for u in [-tangent, tangent, 5., 100.] {
+            assert!(s.primary.at(u, 0.).contains(2));
+            assert!(s.primary.at(u, 0.).contains(usize::from(u > 2.)));
+        }
+        assert!(!s.primary.at(0., 0.).contains(1));
     }
 
     #[test]

@@ -40,9 +40,10 @@ pub fn scene(
 ```
 
 Set `backend.set(Backend::Three)` or `backend.set(Backend::Rust)` to switch
-renderers. Width and height also accept signals. The host supplies the JSON
-string, for example from a scene selected in a `this-rs` app. The component
-does not subscribe to a particular data source or register descriptor types.
+renderers. Width, height and `samples` also accept signals. The host supplies
+the JSON string, for example from a scene selected in a `this-rs` app. The
+component does not subscribe to a particular data source or register descriptor
+types.
 
 ### Renderer contract
 
@@ -57,9 +58,13 @@ does not subscribe to a particular data source or register descriptor types.
   [example import map](examples/scene.html) resolves the modules. Asynchronous
   catalog assets need a separate host integration. No JavaScript renderer is
   loaded by the Rust-only view.
-- Changes to source, dimensions or backend release the previous mount. Reusing
-  a canvas within one backend preserves the context type. A backend switch
-  creates a new canvas. The component also disposes the mount on unmount.
+- Synchronous signal writes are coalesced by the effect. Identical JSON,
+  size, sample count and backend skip rendering. A change to one of these
+  inputs releases the previous adapter mount. The Rust view retains its
+  Canvas 2D context and the tracer's colour buffer between updates. The optical
+  Three adapter reuses its WebGL display across synchronous remounts on the
+  same canvas and frees it at the next microtask if left unmounted. A backend
+  switch replaces the canvas. Unmounting releases the view.
   An invalid document or failed mount clears the frame and displays an error as
   text. A custom mount that throws must free resources it allocated.
 - Native SSR emits a labeled placeholder without embedding the scene JSON.
@@ -68,11 +73,17 @@ does not subscribe to a particular data source or register descriptor types.
 ## Switch without changing optical rendering
 
 The optical adapter builds the Three.js scene, captures its live camera, lights,
-geometry and materials, then calls the same Rust function used by the direct
-view. It displays the newly computed RGBA frame through WebGL 2. Both paths
-use one sample per pixel, no temporal history and the same physical dimensions.
-They share a CPU tracer. The separate raster adapter approximates transmission
-in screen space and can produce different colours and ray paths.
+geometry and materials, then traces that snapshot with Rust. It displays
+the newly computed RGBA frame through WebGL 2. Both optical paths
+support one sample per pixel (default) or four spatial samples per pixel
+(`samples=4u32`), with no temporal history and the same physical dimensions.
+The four-sample option passes `4` as a fifth argument to the mount callback.
+Custom adapters must honor the requested count or throw if unsupported.
+The Rust view reuses pixels outside the region affected by a change when
+the tracer can prove they are unchanged. The Three fixture recomputes its
+whole frame. Both paths share a CPU tracer. The separate raster adapter
+approximates transmission in screen space and can produce different colours
+and ray paths.
 
 Expose `traceScene` as in [examples/scene.rs](examples/scene.rs) from the
 Leptos app. Use `this-3d-optics` as a direct path dependency in that client.
@@ -84,7 +95,9 @@ import init, {mount, traceScene} from '../target/browser/scene.js';
 import {createThreeOpticsMount} from '../three-optics.js';
 
 await init();
-const unmount = mount(root, JSON.stringify(doc), createThreeOpticsMount(traceScene));
+// The example's last two arguments configure its Step button and demo size.
+const unmount = mount(root, JSON.stringify(doc), createThreeOpticsMount(traceScene),
+  JSON.stringify(moved), false);
 ```
 
 The [optical subset](../../docs/hybrid-optics.md) applies to both paths. A
@@ -112,4 +125,11 @@ and the WebGL framebuffer for a glass sphere at index 2.11, at 160 × 120 and
 200 × 120. It also checks resize, invalid input, recovery, switching and disposal
 with both adapters. To inspect it manually after building, serve the repository
 root over local HTTP and open `/crates/leptos/examples/scene.html`. Append
-`?mode=raster` to try conventional Three.js rasterization.
+`?mode=raster` to try conventional Three.js rasterization at one sample.
+Append `?mode=demo` for the [striped lens](../../web/examples/optics/scene.json)
+at 600 × 400 with four samples. The smoke script builds the release WASM
+application. Use Step to move the lens, Repeat to issue an unchanged update
+and 1× / 4× to switch the spatial sampling count. Compare the direct and
+optical paths with the same resolution, sample count and signal sequence.
+Results for these CPU paths do not measure throughput for GPU ray tracing
+or rasterization.

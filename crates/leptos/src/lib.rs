@@ -5,6 +5,8 @@ use leptos::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
 mod canvas;
+#[cfg(all(target_arch = "wasm32", feature = "gpu"))]
+mod gpu;
 
 /// Select the renderer without changing the source document.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -12,12 +14,16 @@ pub enum Backend {
     /// Trace the supported SceneV2 subset directly in Rust, then paint RGBA8 pixels.
     #[default]
     Rust,
+    /// Run the analytical WebGL 2 shader directly from Rust/WASM.
+    #[cfg(feature = "gpu")]
+    RustGpu,
     /// Hand off to a host-provided synchronous JavaScript mount function.
     Three,
 }
 
 /// `(canvas, sceneJson, width, height) => dispose`. Use `three.js` for
 /// rasterization or `three-optics.js` for a shared Rust kernel and a WebGL display.
+/// Four-sample rendering passes the sample count as a fifth argument.
 #[cfg(target_arch = "wasm32")]
 pub type ThreeMount = js_sys::Function;
 
@@ -26,8 +32,8 @@ pub type ThreeMount = js_sys::Function;
 pub enum ThreeMount {}
 
 /// Display one versioned SceneV2 JSON string. Width and height are physical pixels.
-/// Changes to any of the four signals redraw the view. A renderer error is shown as
-/// text and clears the previous frame. Only a change of backend requires a new canvas.
+/// Set `samples` to 1 (default) or 4 for spatial antialiasing. Repeated inputs
+/// preserve the last frame. An error clears it and shows a message instead.
 ///
 /// ```
 /// use leptos::prelude::*;
@@ -43,6 +49,7 @@ pub fn SceneView(
     #[prop(into)] width: Signal<u32>,
     #[prop(into)] height: Signal<u32>,
     #[prop(optional, into)] backend: Signal<Backend>,
+    #[prop(default = Signal::from(1u32), into)] samples: Signal<u32>,
     #[prop(optional)] three: Option<ThreeMount>,
     #[prop(default = "Vue 3D".to_owned(), into)] label: String,
 ) -> impl IntoView {
@@ -50,9 +57,17 @@ pub fn SceneView(
     let status = RwSignal::new(Some(label.clone()));
 
     #[cfg(target_arch = "wasm32")]
-    canvas::bind(host, status, source, width, height, backend, three);
+    canvas::bind(
+        host,
+        status,
+        source,
+        (width, height),
+        samples,
+        backend,
+        three,
+    );
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = (source, width, height, backend, three);
+    let _ = (source, width, height, samples, backend, three);
 
     view! {
         <div class="vw-scene3d">

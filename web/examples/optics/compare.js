@@ -46,6 +46,30 @@ export function comparePixels(left,right){
   return {changed,maximum,mae:sum/left.length,delta};
 }
 
+// IDs are one-based lexical slots among visible nodes. The Rust centre ray
+// determines the first surface, even for a four-sample colour or a glass lens.
+// The background (ID 0) belongs outside the lens. Count every nonzero byte gap.
+export function locateDifferences(delta,ids,scene){
+  if(!(delta instanceof Uint8Array) || !(ids instanceof Uint32Array) || ids.length!==delta.length)
+    throw new RangeError('Expected one surface ID per pixel');
+  const visible=scene.nodes.filter(n=>n.visible!==false).map(n=>n.id).sort();
+  const lensId=visible.indexOf('lens')+1;
+  let small=0,moderate=0,large=0,onLens=0,outsideLens=0,lensTotal=0;
+  for(let i=0;i<delta.length;i++){
+    if(ids[i]>visible.length)throw new RangeError('Unknown surface ID');
+    const lens=lensId!==0 && ids[i]===lensId;
+    if(lens)lensTotal++;
+    const d=delta[i];
+    if(d===0)continue;
+    if(d<=3)small++;
+    else if(d<=15)moderate++;
+    else large++;
+    if(lens)onLens++;
+    else outsideLens++;
+  }
+  return {small,moderate,large,onLens,outsideLens,lensTotal};
+}
+
 export function inspectFrame(mode,frame,comparison) {
   const {rgba,depth,motion,color}=frame;
   if(mode==='color')return {pixels:rgba};

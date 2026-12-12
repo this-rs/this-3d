@@ -2,7 +2,7 @@ import {buildSceneV2,mountSceneV2,validateSceneV2} from '../../src/scene-v2.js';
 import {captureOpticsScene,mountOpticsDisplay} from '../../src/optics-three.js';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
 import {createOpticsRenderer} from '../../src/optics.js';
-import {comparePixels,experiment,inspectFrame} from './compare.js';
+import {comparePixels,experiment,inspectFrame,locateDifferences} from './compare.js';
 
 const byId=id=>document.getElementById(id);
 const [rust,guide,controls,ior,x,transmission,history,reset,status,quality,shape,comparison]=
@@ -10,6 +10,13 @@ const [rust,guide,controls,ior,x,transmission,history,reset,status,quality,shape
 const context=rust.getContext('2d',{alpha:false,willReadFrequently:true});
 const number=new Intl.NumberFormat('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const count=n=>n.toLocaleString('fr-FR');
+const diagnosticKeys=['small','moderate','large','onLens','outsideLens'];
+function clearComparison(message){
+  comparison.textContent=message;
+  for(const key of Object.keys(comparison.dataset))delete comparison.dataset[key];
+  for(const key of diagnosticKeys)byId(key).textContent='—';
+  byId('detail').textContent='';
+}
 const mode=()=>document.querySelector('[name=mode]:checked').value;
 const lifetime=new AbortController(), {signal}=lifetime;
 const renderers=new Map(), graphs=new Map();
@@ -199,9 +206,11 @@ async function draw(job){
     return;
   }
   const diff=comparePixels(left,context.getImageData(0,0,width,height).data);
+  const breakdown=locateDifferences(diff.delta,right.ids,scene);
   frame={width,height,kind,right,diff};
   Object.assign(comparison.dataset,{different:diff.changed>0,changed:diff.changed,total:width*height,
-    max:diff.maximum,mae:diff.mae});
+    max:diff.maximum,mae:diff.mae,...breakdown});
+  for(const key of diagnosticKeys)byId(key).textContent=count(breakdown[key]);
   comparison.textContent=count(diff.changed)+' / '+count(width*height)+' pixels différents';
   byId('detail').textContent='Écart maximal '+diff.maximum+' / 255 · '+width+' × '+height;
   inspect();
@@ -218,9 +227,7 @@ function originalForShape(shape){
 function fail(error){
   status.dataset.state='error';
   status.textContent=error.message;
-  comparison.textContent='Comparaison indisponible';
-  for(const key of Object.keys(comparison.dataset))delete comparison.dataset[key];
-  byId('detail').textContent='';
+  clearComparison('Comparaison indisponible');
   clearHistory=true;
 }
 async function pump(){
@@ -251,20 +258,21 @@ function request(cut){
   byId('blend').textContent=history.disabled?'Activez la parité stricte pour filtrer les deux images.':'Le filtre exclut le verre et le métal.';
   status.dataset.state='loading';
   status.textContent='Calcul en cours…';
-  comparison.textContent='Comparaison en cours…';
-  byId('detail').textContent='';
+  clearComparison('Comparaison en cours…');
   queued={kind,shape:shape.value,width,height:width*2/3,samples:width===336?1:4,
     x:x.valueAsNumber,ior:ior.valueAsNumber,transmission:transmission.checked,
     historyWeight:history.disabled?0:history.valueAsNumber,reset:!!(cut||clearHistory||queued?.reset)};
   clearHistory=false;
   requestAnimationFrame(pump);
 }
-function restore(replay){
-  document.querySelector(reference?'[name=mode][value=strict]':'[name=mode][value=raster]').checked=true;
+function restore(preset){
+  const high=preset==='high',edge=preset==='edge';
+  // Replay the off-axis sphere in any selected backend without changing it.
+  if(!edge)document.querySelector(reference?'[name=mode][value=strict]':'[name=mode][value=raster]').checked=true;
   transmission.checked=true;
-  x.value=replay ? .09 : 0;
-  ior.value=replay?2.11:1.52;
-  history.value=replay ? .65 : 0;
+  x.value=edge ? .8 : high ? .09 : 0;
+  ior.value=high?2.11:1.52;
+  history.value=high ? .65 : 0;
   guide.value='color';
   shape.value='sphere';
   quality.value='600';
@@ -287,8 +295,9 @@ async function start(){
     if(event.target===guide){inspect();return;}
     request(event.target!==x);
   },{signal});
-  reset.addEventListener('click',()=>restore(false),{signal});
-  byId('replay').addEventListener('click',()=>restore(true),{signal});
+  reset.addEventListener('click',()=>restore(),{signal});
+  byId('replay').addEventListener('click',()=>restore('high'),{signal});
+  byId('replay-edge').addEventListener('click',()=>restore('edge'),{signal});
   for(const area of document.querySelectorAll('.frame')){
     let drag;
     area.addEventListener('pointerdown',e=>{
@@ -305,7 +314,7 @@ async function start(){
     area.addEventListener('lostpointercapture',()=>{drag=undefined;},{signal});
   }
   controls.disabled=false;
-  restore(false);
+  restore();
 }
 window.addEventListener('pagehide',event=>{
   if(event.persisted)return;

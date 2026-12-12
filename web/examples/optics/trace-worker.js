@@ -7,8 +7,8 @@ self.onmessage=async({data:{wasm,scene,width,height,options,guides}})=>{
     const rgba=renderer.render(scene,width,height,options);
     const out={rgba};
     if(guides){
-      const {color,depth,motion}=renderer.guides();
-      Object.assign(out,{color,depth,motion});
+      const {color,depth,motion,ids}=renderer.guides();
+      Object.assign(out,{color,depth,motion,ids});
     }
     self.postMessage(out,Object.values(out).map(v=>v.buffer));
   } catch(error) {

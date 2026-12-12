@@ -43,6 +43,15 @@ canvas {display:block; width:100%; height:auto;aspect-ratio:3/2}
 #comparison {color:var(--mint); font-weight:600; font-variant-numeric:tabular-nums}
 #comparison[data-different=true] {color:var(--amber)}
 #detail {font:500 .8rem var(--mono);color:var(--muted)}
+.diagnostics {
+  display:grid; grid-template-columns:repeat(3,1fr) repeat(2,1.3fr);
+  margin:10px 0 8px; padding:9px 0; gap:0 12px;
+  border-block:1px solid var(--line); font-size:.8rem;
+}
+.diagnostics div {display:flex; align-items:baseline; gap:8px; justify-content:space-between}
+.diagnostics dt {color:var(--muted)}
+.diagnostics dd {margin:0; font:600 .81rem var(--mono); white-space:nowrap}
+.diagnostics div:nth-child(4) {padding-left:12px; border-left:1px solid var(--line)}
 #caption {font-size:.89rem; margin:5px 0 16px}
 .panel {padding:0 18px}
 .actions {border-bottom:1px solid var(--line); padding:10px 0; flex-wrap:wrap}
@@ -61,6 +70,7 @@ small {font-size:.79rem;display:block}
 footer {margin:16px 0 0;font-size:.81rem}
 a {color:var(--mint);white-space:nowrap;text-underline-offset:.2em}
 @media (max-width:860px) {
+  .diagnostics div {flex-direction:column; gap:2px}
   .sliders {grid-template-columns:1fr;gap:12px}
   .sliders>div {display:grid;grid-template-columns:1fr 1fr;gap:0 20px;align-items:center}
   small {grid-column:1/-1}
@@ -81,8 +91,16 @@ a {color:var(--mint);white-space:nowrap;text-underline-offset:.2em}
   button,select {font-size:.78rem}
   .panel {padding:0 12px}
   .actions label {gap:6px;font-size:.83rem}
+  .actions .tools {width:100%}
+  .presets button {flex-grow:1}
   .sliders>div {display:block}
   footer {align-items:start;flex-direction:column}
+}
+
+@media (max-width:560px) {
+  .diagnostics {grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px 12px}
+  .diagnostics div {grid-column:span 2}
+  .diagnostics div:nth-child(n+4) {grid-column:span 3; padding:0; border:0}
 }
 
 /* Give both surfaces equal, whole CSS pixel bounds on a 3:2 grid. */

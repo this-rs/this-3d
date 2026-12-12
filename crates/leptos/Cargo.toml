@@ -8,6 +8,14 @@ publish = false
 # Like this-ui, stay out of the server workspace and its dependency graph.
 [workspace]
 
+[features]
+gpu = [
+  "this-3d-optics/gpu",
+  "web-sys/WebGl2RenderingContext", "web-sys/WebGlProgram",
+  "web-sys/WebGlShader", "web-sys/WebGlUniformLocation",
+  "web-sys/WebGlContextAttributes", "web-sys/Event", "web-sys/EventTarget",
+]
+
 [dependencies]
 leptos = { version = "0.8", default-features = false }
 

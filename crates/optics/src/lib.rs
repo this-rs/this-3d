@@ -1,5 +1,11 @@
 //! CPU ray tracing for a closed subset of scene v2. No browser, GPU or model
 //! is required. The same code produces the optional WebAssembly renderer.
+mod color;
+#[cfg(feature = "gpu")]
+pub mod gpu;
+#[cfg(feature = "gpu")]
+mod scissor;
+pub use color::{ColorRenderer, render_json_with_samples};
 mod scene;
 pub mod temporal;
 mod trace;
@@ -60,11 +66,13 @@ const SRGB_THRESHOLDS: [f32; 255] = {
 
 /// Convert linear RGB into clamped sRGB RGBA8 for a canvas or image encoder.
 pub fn rgba8(color: &[[f32; 3]]) -> Vec<u8> {
+    color.iter().copied().flat_map(encode_pixel).collect()
+}
+
+#[inline]
+fn encode_pixel([r, g, b]: [f32; 3]) -> [u8; 4] {
     let encode = |v: f32| SRGB_THRESHOLDS.partition_point(|&threshold| threshold <= v) as u8;
-    color
-        .iter()
-        .flat_map(|&[r, g, b]| [encode(r), encode(g), encode(b), 255])
-        .collect()
+    [encode(r), encode(g), encode(b), 255]
 }
 
 fn validate_canvas(width: u32, height: u32) -> Result<(), String> {
@@ -75,6 +83,19 @@ fn validate_canvas(width: u32, height: u32) -> Result<(), String> {
 }
 
 impl Scene {
+    #[inline]
+    fn primary(&self, px: f64, py: f64, cy: f64) -> (Ray, f64, Option<trace::Hit>) {
+        let c = &self.camera;
+        let direction = (c.forward * (cy / c.tan) + c.right * px + c.up * py).normalize();
+        let ray = Ray {
+            origin: c.eye,
+            direction,
+        };
+        let cosine = direction.dot(c.forward);
+        let hit = self.primary_hit(ray, c.near / cosine, c.far / cosine, px / cy, py / cy);
+        (ray, cosine, hit)
+    }
+
     fn compatible(&self, old: &Scene) -> bool {
         self.lights == old.lights
             && self.objects.len() == old.objects.len()
@@ -104,20 +125,9 @@ impl Scene {
             previous_depth: vec![0.; n],
         };
         let mut history_mask = vec![0.; n];
-        let c = &self.camera;
         let cx = f64::from(width) * 0.5;
         let cy = f64::from(height) * 0.5;
-        let focal = cy / c.tan;
-        let primary = |px: f64, py: f64| {
-            let direction = (c.forward * focal + c.right * px + c.up * py).normalize();
-            let ray = Ray {
-                origin: c.eye,
-                direction,
-            };
-            let cosine = direction.dot(c.forward);
-            let hit = self.hit(ray, c.near / cosine, c.far / cosine);
-            (ray, cosine, hit)
-        };
+        let primary = |px, py| self.primary(px, py, cy);
         for y in 0..height {
             for x in 0..width {
                 let px = f64::from(x) + 0.5 - cx;
@@ -176,10 +186,7 @@ impl Scene {
 
 /// A single frame with no temporal state. Accepts scene v2 JSON directly.
 pub fn render_json(source: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
-    validate_canvas(width, height)?;
-    let scene = Scene::parse(source)?;
-    let (frame, _) = scene.trace(width, height, None, 1);
-    Ok(rgba8(&frame.color))
+    render_json_with_samples(source, width, height, 1)
 }
 
 /// Keep one renderer per independent camera or viewport.

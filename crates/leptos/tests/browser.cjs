@@ -3,8 +3,8 @@ const {resolve, extname} = require('node:path');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
-const files = /^\/(?:web\/(?:src|node_modules\/three\/build)\/[\w.-]+\.js|crates\/leptos\/(?:examples\/scene\.html|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
-const mime = {'.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm'};
+const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|node_modules\/three\/build)\/[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:scene\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
+const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm'};
 
 // Compare the pixels stored by each graphics context after presentation.
 async function pixels(canvas, webgl) {
@@ -28,16 +28,20 @@ function identical(a,b) {
   assert.equal(mismatch, -1, 'First Rust / WebGL mismatch at RGBA byte '+mismatch);
 }
 
+async function routeFiles(page) {
+  await page.route('**/*', route => {
+    const {origin, pathname} = new URL(route.request().url());
+    if (origin !== 'https://scene.test' || !files.test(pathname)) return route.abort();
+    return route.fulfill({path: resolve(root, '.'+pathname), contentType:mime[extname(pathname)]});
+  });
+}
+
 async function check(browser, strict) {
   const page = await browser.newPage({serviceWorkers:'block'});
   try {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.route('**/*', route => {
-      const {origin, pathname} = new URL(route.request().url());
-      if (origin !== 'https://scene.test' || !files.test(pathname)) return route.abort();
-      return route.fulfill({path: resolve(root, '.'+pathname), contentType:mime[extname(pathname)]});
-    });
+    await routeFiles(page);
     await page.goto('https://scene.test/crates/leptos/examples/scene.html'+(strict?'':'?mode=raster'));
     const click = name => page.getByRole('button', {name, exact:true}).click();
     const counts = (n, d) => page.locator(`main[data-mounts="${n}"][data-disposals="${d}"]`).waitFor({state:'attached'});
@@ -69,12 +73,90 @@ async function check(browser, strict) {
     await click('Three');
     await counts(4,3);
     if (strict) identical(restored,await pixels(canvas,true));
+    await click('Repeat');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await counts(4,3);
+    if (strict) {
+      await page.locator('#fine').click();
+      await counts(5,4);
+      const fine = await pixels(canvas,true);
+      assert.ok(!fine.equals(restored));
+      await click('Rust');
+      await counts(5,5);
+      identical(fine,await pixels(canvas,false));
+      const paints = await page.evaluate(async () => {
+        const c = document.querySelector('canvas'), ctx = c.getContext('2d');
+        const original = ctx.putImageData;
+        let paints = 0;
+        ctx.putImageData = function(...args) { ++paints; return original.apply(this,args); };
+        const frame = () => new Promise(requestAnimationFrame);
+        try {
+          document.querySelector('#repeat').click();
+          await frame();
+          const duplicates = paints;
+          for(let i=0;i<3;i++) document.querySelector('#step').click();
+          await frame();
+          return [duplicates, paints, c===document.querySelector('canvas')];
+        } finally { ctx.putImageData = original; }
+      });
+      assert.deepEqual(paints,[0,1,true]);
+      const moved = await pixels(canvas,false);
+      assert.ok(!moved.equals(fine));
+      await click('Three');
+      await counts(6,5);
+      identical(moved,await pixels(canvas,true));
+      await page.locator('#gpu').click();
+      await counts(6,6);
+      const gpu = await pixels(canvas,true);
+      assert.ok(gpu.some(x=>x>0));
+      await canvas.evaluate(async c => {
+        const gl = c.getContext('webgl2');
+        const ext = gl.getExtension('WEBGL_lose_context');
+        if(!ext) throw Error('Missing context loss extension');
+        const event = name=>new Promise((resolve,reject)=>{
+          const timeout=setTimeout(()=>reject(Error(name+' timeout')),10000);
+          c.addEventListener(name,()=>{clearTimeout(timeout);resolve()},{once:true});
+        });
+        const lost = event('webglcontextlost');
+        ext.loseContext();
+        await lost;
+        await new Promise(requestAnimationFrame);
+        const restored = event('webglcontextrestored');
+        ext.restoreContext();
+        await restored;
+      });
+      identical(gpu,await pixels(canvas,true));
+    }
     await click('Stop');
-    await counts(4,4);
+    await counts(strict?6:4,strict?6:4);
     assert.equal(await canvas.count(), 0);
     assert.deepEqual(errors, []);
     console.log(strict ? 'Leptos Rust ↔ Three, exact optical RGBA at 160×120 and 200×120'
       : 'Leptos Three raster smoke passed');
+  } finally { await page.close(); }
+}
+
+async function benchmark(browser) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  try {
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/scene.html?mode=demo');
+    await page.locator('main canvas').waitFor();
+    const results=await page.evaluate(async () => {
+      const module=await import('./benchmark.js');
+      return module.benchmark();
+    });
+    assert.equal(results.length,4);
+    for(const row of results){
+      console.log('Leptos 600x400 4x',row.mode,'median',row.median.toFixed(2),
+        'ms, max',row.max.toFixed(2),'ms, pair delta',row.changed,'samples',row.ms.map(x=>+x.toFixed(1)));
+      assert.equal(row.ms.length,8);
+      assert.ok(row.ms.every(x=>Number.isFinite(x)&&x>0));
+      assert.equal(row.changed,0,'Displayed pair drift in '+row.mode);
+    }
+    assert.deepEqual(errors,[]);
   } finally { await page.close(); }
 }
 
@@ -86,6 +168,7 @@ async function main() {
   try {
     await check(browser,true);
     await check(browser,false);
+    await benchmark(browser);
   } finally { await browser.close(); }
 }
 

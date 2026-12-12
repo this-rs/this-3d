@@ -1,5 +1,5 @@
 //! Analytic primary, shadow, reflected and transmitted rays in world metres.
-use crate::scene::{Light, Object, Scene, Shape, Surface};
+use crate::scene::{Candidates, Light, Object, Scene, Shape, Surface};
 use glam::DVec3 as V;
 
 const BIAS: f64 = 1e-8;
@@ -22,6 +22,7 @@ pub(crate) struct Hit {
 // Transform the parametric ray without renormalizing it. The parameter stays
 // in world metres even when nonuniform scale turns a sphere into an ellipsoid.
 impl Object {
+    #[inline(always)]
     fn contains(&self, point: V) -> bool {
         let p = self.local(point);
         match self.shape {
@@ -32,6 +33,7 @@ impl Object {
         }
     }
 
+    #[inline(always)]
     fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<(f64, V)> {
         let o = self.local(ray.origin);
         let d = self.to_local(ray.direction);
@@ -168,21 +170,31 @@ fn dielectric(i: V, normal: V, from: f64, to: f64) -> (f64, Option<V>) {
 }
 
 impl Scene {
-    pub fn hit(&self, ray: Ray, min: f64, mut max: f64) -> Option<Hit> {
+    pub fn hit(&self, ray: Ray, min: f64, max: f64) -> Option<Hit> {
+        self.closest(ray, min, max, self.bvh.along(ray, min, max))
+    }
+
+    /// The caller supplies its original sample coordinates in vertical
+    /// half-viewport units. Secondary rays still traverse the world BVH.
+    pub fn primary_hit(&self, ray: Ray, min: f64, max: f64, u: f64, v: f64) -> Option<Hit> {
+        self.closest(ray, min, max, self.primary.at(u, v))
+    }
+
+    fn closest(&self, ray: Ray, min: f64, mut max: f64, candidates: Candidates) -> Option<Hit> {
         let mut nearest: Option<Hit> = None;
-        for index in self.bvh.along(ray, min, max).indices() {
+        candidates.visit(|index| {
             let obj = &self.objects[index];
             // At a shared glass face, prefer the destination's entry surface.
             // This assigns its tint once, regardless of lexical object order.
-            let shared = nearest.is_some_and(|h| {
-                self.objects[h.object].surface.transmit > 0.
-                    && h.outward.dot(ray.direction) > 0.
-                    && obj.surface.transmit > 0.
-            });
+            let shared = obj.surface.transmit > 0.
+                && nearest.is_some_and(|h| {
+                    self.objects[h.object].surface.transmit > 0.
+                        && h.outward.dot(ray.direction) > 0.
+                });
             let limit = if shared { max.next_up() } else { max };
             if let Some((t, outward)) = obj.intersect(ray, min, limit) {
                 if t == max && outward.dot(ray.direction) >= 0. {
-                    continue;
+                    return;
                 }
                 max = t;
                 nearest = Some(Hit {
@@ -192,18 +204,27 @@ impl Scene {
                     outward,
                 });
             }
-        }
+        });
         nearest
     }
 
-    fn medium(&self, point: V) -> Option<Surface> {
+    #[inline(always)]
+    fn medium(&self, point: V) -> Option<&Surface> {
+        match self.media.as_slice() {
+            [] => return None,
+            [only] => {
+                let single = &self.objects[*only];
+                return single.contains(point).then_some(&single.surface);
+            }
+            _ => {}
+        }
         let candidates = self.bvh.media_at(point, self.media.len());
         self.media
             .iter()
             .filter(|&&i| candidates.contains(i))
             .map(|&i| &self.objects[i])
             .find(|o| o.contains(point))
-            .map(|o| o.surface)
+            .map(|o| &o.surface)
     }
 
     fn visibility(&self, ray: Ray) -> V {
@@ -214,7 +235,7 @@ impl Scene {
             let Some((first, n)) = object.intersect(ray, BIAS, f64::INFINITY) else {
                 continue;
             };
-            let m = object.surface;
+            let m = &object.surface;
             if m.transmit == 0. {
                 return V::ZERO;
             }
@@ -238,9 +259,11 @@ impl Scene {
 
     fn direct(&self, h: Hit, n: V, view: V) -> V {
         let object = &self.objects[h.object];
-        let m = object.surface;
+        let m = &object.surface;
         let mut sum = V::ZERO;
         let base = m.color * (1. - m.metal);
+        let gloss = (1. - m.roughness).powi(2);
+        let f0 = V::splat(((m.ior - 1.) / (m.ior + 1.)).powi(2)).lerp(m.color, m.metal);
         for light in &self.lights {
             let (l, power, shadow) = match *light {
                 Light::Ambient(power) => {
@@ -287,10 +310,10 @@ impl Scene {
             } else {
                 V::ONE
             };
-            let gloss = (1. - m.roughness).powi(2);
+
             let half = (l + view).normalize_or_zero();
             let spec = n.dot(half).max(0.).powf(4. + 124. * gloss) * gloss;
-            let f0 = V::splat(((m.ior - 1.) / (m.ior + 1.)).powi(2)).lerp(m.color, m.metal);
+
             sum += (base + f0 * spec * 8.) * cos * power * shadow;
         }
         sum / std::f64::consts::PI
@@ -308,7 +331,7 @@ impl Scene {
     }
 
     fn radiance(&self, d: V, h: Hit, remaining: usize, weight: f64) -> V {
-        let m = self.objects[h.object].surface;
+        let m = &self.objects[h.object].surface;
         let entering = d.dot(h.outward) < 0.;
         let normal = if entering { h.outward } else { -h.outward };
         let secondary = |dir: V, side: f64, contribution: f64| {

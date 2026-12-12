@@ -19,8 +19,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: |
           cargo fmt -p this-3d-optics -- --check
-          cargo test --locked -p this-3d-optics
-          cargo clippy --locked -p this-3d-optics --all-targets -- -D warnings
+          cargo test --locked -p this-3d-optics --features gpu
+          cargo clippy --locked -p this-3d-optics --features gpu --all-targets -- -D warnings
           cargo clippy --locked -p this-3d-optics --target wasm32-unknown-unknown --features web -- -D warnings
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
