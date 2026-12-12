@@ -2,6 +2,11 @@
 
 **Private/test-only, partial admission. NOT a basin or physical integrator.**
 
+This document and its companion evidence JSON retain the historical PR130
+qualification at `d93301e`. Later oracle-only signed-zero regressions are
+reported in [the follow-up](phase-producer-signed-zero-oracle.md); these archived
+source hashes and case counts are not a manifest of the updated oracle.
+
 Baseline `755f8048d32da335d9e3fbbc73de59b9c01db8ee`; spec-first commit
 `583cdd45d6dc8e69e806587a22322a189867fdde`; implementation
 `fa9a1eaee719b6f62bb15b5edb13a4013ca0596f`.

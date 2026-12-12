@@ -39,3 +39,28 @@ The original producer results and evidence JSON are historical PR130 records;
 their source hashes and 121-case counts are not a manifest of this follow-up.
 Report follow-up execution separately. This establishes oracle fidelity only,
 not a physical basin, general admission, or a new numerical algorithm.
+
+## Observed follow-up results
+
+On Rust 1.100.0 / macOS arm64, Node 24.4.1 and Python 3.15.2 (the separate
+red/green probe used Python 3.13.7):
+
+- Crossed controls: all 72 runtime calls succeed before and after the oracle
+  change. The old auditor falsely rejects 18 outputs; the corrected auditor
+  accepts all 72. Both new zero-sign corruptions reject at `rebuilt phi bits`.
+- Full updated qualifier: 125 fresh cases (79 accepted, 46 explicit rejections)
+  plus 20 boundary cases on three targets: **435 executions**, with all
+  **11 auditor corruption checks** passing. The original 484 input/output
+  packet files (121 inputs and their three-target outputs) are byte-identical
+  to the parent PR130 qualification; only the additional controls are new.
+- All old 900 certificate/witness cases per target still pass. Producer tests
+  are 5/5 in debug and release; old ledger tests are 6/6 in both profiles.
+  Format and all-target Clippy checks pass. No fresh full-workspace claim is
+  made for this oracle-only follow-up.
+
+The RED/GREEN records are retained under
+`/private/tmp/phase-producer-zero-dt-regression/`; the fresh complete run is
+under `/private/tmp/phase-producer-zero-dt-full/`, with its log at the same
+prefix plus `.log`. Local paths are supplemental evidence, not required to
+reproduce: run `sh scripts/phase-producer-qualify.sh` and
+`sh scripts/phase-ledger-qualify.sh` from this repository.
