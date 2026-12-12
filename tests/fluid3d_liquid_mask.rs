@@ -337,3 +337,49 @@ fn arbitrary_velocities_on_a_blob_are_projected_on_liquid() {
         }
     }
 }
+
+// Hydrostatic column: a uniform gravity predictor on the liquid y-faces must be
+// cancelled exactly by a linear pressure column. No gravity lives in the solver;
+// the predictor is prepared by the caller, as in the P0 qualification.
+#[test]
+fn hydrostatic_column_predictor_is_cancelled() {
+    let g = grid();
+    let mask = layered_mask();
+    let g_dt = 9.81 * 0.01; // m/s, one explicit gravity step
+    let mut u = vec![0.0; g.u_len()];
+    let mut v = vec![0.0; g.v_len()];
+    let mut w = vec![0.0; g.w_len()];
+    for k in 0..N {
+        for i in 0..N {
+            // Faces j = 1..=LIQUID_LAYERS touch at least one liquid cell; j = 0 is a wall.
+            for j in 1..=LIQUID_LAYERS {
+                v[g.v_index(i, j, k)] = -g_dt;
+            }
+        }
+    }
+    let before = v.clone();
+    let mut scratch = vec![0.0; g.workspace_len()];
+    let iterations = g
+        .project_masked(&mut u, &mut v, &mut w, &mask, &mut scratch, options())
+        .expect("hydrostatic column must converge");
+
+    let mut worst: f64 = 0.0;
+    for k in 0..N {
+        for i in 0..N {
+            for j in 0..=LIQUID_LAYERS {
+                worst = worst.max(v[g.v_index(i, j, k)].abs());
+            }
+            // Gas-gas faces above the surface keep their input bits (zero here).
+            for j in LIQUID_LAYERS + 1..=N {
+                let f = g.v_index(i, j, k);
+                assert_eq!(v[f].to_bits(), before[f].to_bits());
+            }
+        }
+    }
+    assert!(
+        u.iter().chain(&w).all(|x| x.abs() <= 1e-9),
+        "horizontal velocity must stay zero"
+    );
+    eprintln!("hydrostatic column: iterations={iterations} max |v| after projection={worst:e}");
+    assert!(worst <= 1e-9, "hydrostatic residual {worst}");
+}

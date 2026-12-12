@@ -91,6 +91,11 @@ Run with `cargo test --locked --test fluid3d_liquid_mask -- --nocapture`.
 | --- | ---: | ---: | ---: |
 | Exact oracle, bottom 8 layers liquid | 13 | 8.95e-13 1/s | 4.21e-12 1/s |
 | Arbitrary velocities, spherical liquid blob | see test log | 9.47e-13 1/s | 2.82e-12 1/s |
+| Hydrostatic column, uniform gravity predictor g·dt on liquid y-faces | 8 | — | max residual \|v\| 4.2e-17 m/s |
+
+The hydrostatic column has no gravity in the solver: the caller prepares the
+predictor `v = -g dt` on liquid-touching y-faces and the projection must cancel it
+with a linear pressure column; horizontal faces must stay zero.
 
 Gate 5 is the RMS gate. The RMS value is close to the 1e-12 limit (about 0.9
 of it); the max value is larger and is not gated. Rejections in the
