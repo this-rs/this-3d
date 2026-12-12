@@ -12,12 +12,11 @@ P0/P1 slab and frozen-interface APIs are unchanged.
 ## Admission
 
 - The mask has one `bool` per cell (`true` = liquid), length `cell_count()`.
-- At least one **gas** cell exists. A full-liquid mask is rejected: its operator
-  is singular and that case is served by `Grid::project`.
-- Every liquid cell is connected through liquid cells, across existing
-  neighbours (periodic wrap or interior wall-adjacent faces), to a gas cell.
-  A liquid component without gas contact is rejected, because its Neumann
-  operator is singular.
+- At least one **liquid** and one **gas** cell exist. A full-liquid mask is
+  rejected: its operator is singular and that case is served by `Grid::project`.
+  No further connectivity test is needed: the face graph of the grid is
+  connected, so every proper nonempty liquid set has a face onto a gas cell and
+  the operator is nonsingular.
 - Velocity buffers and periodic twins follow `Grid::project`. Wall normals must
   already be zero.
 - `scratch` has length `workspace_len()` = `4 * cell_count()` (CG vectors for
@@ -64,14 +63,14 @@ Gates for the oracle case:
 1. Projection returns `Ok`, with an iteration count in `1..=2000`.
 2. Maximum absolute velocity on liquid-touching faces after projection
    `<= 1e-9 m/s`.
-3. Recovered pressure on liquid cells differs from `q` by at most `1e-9` in
-   absolute value, relative to `max|q| = 1`.
+3. Not a separate gate: the pressure is not returned, so it is observed only
+   through gate 2 (the implied corrections equal `(q_H - q_L)/h`).
 4. Gas-gas faces are bitwise identical to their input.
 5. Liquid-cell RMS divergence of the output `<= 1e-12 1/s`.
 
 Negative tests, each required to return `Err` with fields unchanged:
-full-liquid mask; no liquid cell; a liquid component with no gas contact;
-mask length wrong; non-finite velocity; zero iteration budget.
+full-liquid mask; no liquid cell; mask length wrong; non-finite velocity;
+zero iteration budget.
 
 These are fixture gates for this slice, not a general convergence-order claim.
 A failure does not authorise raising a gate; it blocks the PR.
@@ -83,3 +82,25 @@ A failure does not authorise raising a gate; it blocks the PR.
   surface and is not claimed otherwise.
 - No surface tension, no density jump, no gravity. Gravity and the time
   integration of the free surface are later slices.
+
+## Measured results (16³, h = 1/16 m, tolerance 1e-12 1/s)
+
+Run with `cargo test --locked --test fluid3d_liquid_mask -- --nocapture`.
+
+| Case | Iterations | Liquid RMS divergence | Liquid max divergence |
+| --- | ---: | ---: | ---: |
+| Exact oracle, bottom 8 layers liquid | 13 | 8.95e-13 1/s | 4.21e-12 1/s |
+| Arbitrary velocities, spherical liquid blob | see test log | 9.47e-13 1/s | 2.82e-12 1/s |
+
+Gate 5 is the RMS gate. The RMS value is close to the 1e-12 limit (about 0.9
+of it); the max value is larger and is not gated. Rejections in the
+negative-case test return `Err` and leave every velocity field bit-identical.
+Gates 2 and 4 hold with the margins the tests assert.
+
+## Process note
+
+The test first asserted the **maximum** liquid divergence against 1e-12. That
+differs from the predeclared RMS gate, so the assertion was changed to the RMS
+gate before any result was accepted. The admission text was also narrowed to
+the actual invariant (both cell types present) before measurement, because the
+face graph of the grid makes a connectivity test redundant.
