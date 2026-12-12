@@ -56,6 +56,45 @@ impl Grid {
         max_cfl: f64,
         scratch: &mut [f64],
     ) -> Result<(), FluidError> {
+        self.donor_cell::<true>(fraction, faces, dt, max_cfl, scratch)
+    }
+
+    pub(crate) fn matches_closed_box(&self, size: [usize; 3], spacing: f64) -> bool {
+        size == [self.nx, self.ny, self.nz]
+            && spacing == self.h
+            && self
+                .axes
+                .iter()
+                .all(|axis| matches!(axis, super::Axis::Walls { .. }))
+    }
+
+    // The field solver validates concentration bounds on input and again on
+    // the staged values before diffusion. Concentrations need not lie in [0,1].
+    pub(crate) fn concentration_candidate(
+        &self,
+        concentration: &[f64],
+        velocity: [&[f64]; 3],
+        dt: f64,
+        max_cfl: f64,
+        scratch: &mut [f64],
+    ) -> Result<(), FluidError> {
+        self.donor_cell::<false>(
+            concentration,
+            FractionVelocity::Prescribed(velocity),
+            dt,
+            max_cfl,
+            scratch,
+        )
+    }
+
+    fn donor_cell<const FRACTION: bool>(
+        &self,
+        scalar: &[f64],
+        faces: FractionVelocity<'_>,
+        dt: f64,
+        max_cfl: f64,
+        scratch: &mut [f64],
+    ) -> Result<(), FluidError> {
         let (velocity, exact_balance) = match faces {
             FractionVelocity::Prescribed(velocity) => (velocity, false),
             FractionVelocity::Balanced(proof) => (proof.velocity(), true),
@@ -72,7 +111,7 @@ impl Grid {
         }
         self.validate_fields(velocity[0], velocity[1], velocity[2])?;
         for (field, found) in [
-            ("fraction", fraction.len()),
+            ("fraction", scalar.len()),
             ("fraction scratch", scratch.len()),
         ] {
             if found != self.cell_count() {
@@ -83,7 +122,7 @@ impl Grid {
                 });
             }
         }
-        if !fraction.iter().all(|c| (0.0..=1.0).contains(c)) {
+        if FRACTION && !scalar.iter().all(|c| (0.0..=1.0).contains(c)) {
             return Err(FluidError::InvalidInput("fraction outside [0,1]"));
         }
 
@@ -92,7 +131,7 @@ impl Grid {
                 for i in 0..self.nx {
                     let pos = [i, j, k];
                     let idx = self.cell_index(i, j, k);
-                    let center = fraction[idx];
+                    let center = scalar[idx];
                     let mut net_speed = 0.0;
                     let mut peak: f64 = 0.0;
                     let mut outgoing = 0.0;
@@ -111,14 +150,14 @@ impl Grid {
                         // retained and received liquid separate: at unit CFL
                         // a tiny incoming fraction must survive a full donor.
                         if l > 0.0 {
-                            let donor = fraction[self.adjacent_cell(pos, axis, false)];
+                            let donor = scalar[self.adjacent_cell(pos, axis, false)];
                             incoming += l * donor;
                             if exact_balance {
                                 incoming_void += l * (1.0 - donor);
                             }
                         }
                         if r < 0.0 {
-                            let donor = fraction[self.adjacent_cell(pos, axis, true)];
+                            let donor = scalar[self.adjacent_cell(pos, axis, true)];
                             incoming += -r * donor;
                             if exact_balance {
                                 incoming_void += -r * (1.0 - donor);
@@ -142,7 +181,7 @@ impl Grid {
                     } else {
                         1.0 - (retained * (1.0 - center) + incoming_void)
                     };
-                    if !(0.0..=1.0).contains(&next) {
+                    if FRACTION && !(0.0..=1.0).contains(&next) {
                         return Err(FluidError::InvalidInput("unbounded fraction candidate"));
                     }
                     scratch[idx] = next;

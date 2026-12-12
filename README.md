@@ -1,7 +1,7 @@
 # this-3d
 
-Small 3D runtime extracted from Metagochi V199. The Rust crate has no dependencies
-or renderer. It provides fixed-step timing (60 Hz, at most five catch-up ticks)
+A modular 3D runtime extracted from Metagochi V199. The dependency-free Rust
+core provides fixed-step timing (60 Hz, at most five catch-up ticks)
 and allocation-free interpolation of packed `x, y, z, yaw` poses. Distances are
 metres, Y is up, and yaw is in radians. A browser can load the same Rust math as
 a small WASM asset, or use the compatible JavaScript implementation.
@@ -17,6 +17,32 @@ included.
 Project-specific scenery, meshes, procedural development, learned behavior,
 Obrain memory, accounts and saves stay with the game. this-descriptor validates
 game entities separately; the renderer and physics don't require it.
+
+## Play a coupled simulation
+
+The [vivarium](web/examples/vivarium/README.md) combines a player-controlled
+drone, a movable source, reversible reaction and diffusion on a 3D grid and
+18 schooling animals. One [document](web/examples/vivarium/scenario.json)
+drives the browser and the headless experiments.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd web
+npm ci --ignore-scripts
+npm run vivarium
+```
+
+Open [the local scene](http://127.0.0.1:8030/examples/vivarium/). Press Space
+to pick up the beacon and use the arrows to move it. The launcher uses
+Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
+
+| Entry | Responsibility |
+| --- | --- |
+| [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
+| [grip](docs/world-grip.md) | Pick up, carry and release eligible rigid bodies with a bounded spring. |
+| [school](docs/school.md) | Turn neighbours and a local gradient into steering forces. |
+| [embodiment](docs/embodiment.md) | Persist scoped observations through Obrain and read them from this-rs. |
+| [this_3d::field](src/field.rs) | Run native diffusion and exchange, optionally driven by [3D MAC velocities](src/field/transport.rs). |
 
 ## Rust
 
@@ -222,8 +248,9 @@ world.dispose();
 
 See [the world architecture](docs/world-architecture.md) and run
 `node examples/world-lab.mjs 100` from `web/` for the seeded,
-headless validation scene. Regions, navigation, game-specific rules and
-live agent/memory adapters are separate work.
+headless validation scene. The [actor memory adapter](docs/embodiment.md)
+is optional. Navigation, game rules, inference and account management remain
+with the host.
 
 ## Installing from Git (no npm registry release)
 

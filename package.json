@@ -114,6 +114,22 @@
     "./shallow-water-2d": {
       "types": "./web/src/shallow-water-2d.d.ts",
       "import": "./web/src/shallow-water-2d.js"
+    },
+    "./coupled-world": {
+      "types": "./web/src/coupled-world.d.ts",
+      "import": "./web/src/coupled-world.js"
+    },
+    "./grip": {
+      "types": "./web/src/grip.d.ts",
+      "import": "./web/src/grip.js"
+    },
+    "./school": {
+      "types": "./web/src/school.d.ts",
+      "import": "./web/src/school.js"
+    },
+    "./embodiment": {
+      "types": "./web/src/embodiment.d.ts",
+      "import": "./web/src/embodiment.js"
     }
   }
 }

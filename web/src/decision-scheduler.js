@@ -50,7 +50,7 @@ export function createDecisionScheduler(world,{maxAgeTicks=300,maxPlanTicks=60,m
         },
       };
     },
-    step(manual=[]){
+    step(manual=[],options={}){
       if(!Array.isArray(manual))throw new TypeError('Expected manual commands array');
       const manualIds=new Set(manual.map(c=>c?.actor)), commands=[...manual], prepared=[];
       for(const [actor,entry] of active){
@@ -60,7 +60,7 @@ export function createDecisionScheduler(world,{maxAgeTicks=300,maxPlanTicks=60,m
         if(!reason)commands.push(row.port.intent(plan.move,world.tick));
       }
       const decisionTick=world.tick;
-      const receipt=world.step(commands);
+      const receipt=world.step(commands,options);
       const decisions=[];
       for(const actor of manualIds){
         const waiting=pending.get(actor);

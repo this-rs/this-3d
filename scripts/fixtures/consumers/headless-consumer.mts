@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
+import {createDecisionScheduler} from '@this-rs/3d/decisions';
+import {createGrip} from '@this-rs/3d/grip';
+import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
+import {createSchool} from '@this-rs/3d/school';
 import {createWorld, type BodyWrench, type SensorEvent, type WorldDocument} from '@this-rs/3d/world';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
@@ -69,3 +74,20 @@ const channel = createShallowWater1D({cellWidth: 1, depth: [1,1,1]});
 channel.advance(1/60);
 assert.deepEqual(channel.state().depth, new Float64Array([1,1,1]));
 console.log('Installed strict TypeScript headless consumer: 12 ticks, no Three.js, kinematics, wrench and fluids.');
+
+// Exercise the composition surface without installing Three or an Obrain server.
+assert.deepEqual(createSchool()([]),[]);
+async function coupled(source: CoupledDocument, wasm: Uint8Array, store: PerceptStore) {
+  const simulation = await createCoupledWorld(source,{wasm});
+  try {
+    const actor = 'pilot';
+    const grip = createGrip(simulation,{actor,bodies:['beacon']});
+    const memory = bindActorMemory(simulation,{worldId:'tank',sessionId:'a',actorId:actor,store});
+    await memory.remember();
+    const {wrenches} = grip.sample({observedAt:simulation.tick,body:'beacon',offset:[0,1,0]});
+    createDecisionScheduler(simulation).step([],{wrenches});
+    const concentration: number | undefined = simulation.sample([0,1,0])?.concentration[0];
+    return {snapshot:simulation.checkpoint(),concentration};
+  } finally { simulation.dispose(); }
+}
+assert.equal(typeof coupled,'function');
