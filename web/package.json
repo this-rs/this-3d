@@ -112,6 +112,14 @@
     "./optics": {
       "types": "./src/optics.d.ts",
       "import": "./src/optics.js"
+    },
+    "./optics/three": {
+      "types": "./src/optics-three.d.ts",
+      "import": "./src/optics-three.js"
+    },
+    "./optics/gpu": {
+      "types": "./src/optics-gpu.d.ts",
+      "import": "./src/optics-gpu.js"
     }
   },
   "engines": {
@@ -121,8 +129,9 @@
     "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node scripts/browser-world.cjs && node scripts/optics.cjs",
-    "optics": "bash ../wasm/build.sh --optics && python3 -m http.server 8031 --bind 127.0.0.1"
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node scripts/browser-world.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs",
+    "optics": "bash ../wasm/build.sh --optics && python3 -m http.server 8031 --bind 127.0.0.1",
+    "optics:offline": "bash ../wasm/build.sh --optics && node scripts/optics-offline.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"
@@ -141,6 +150,7 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "esbuild": "0.28.2",
     "playwright-core": "1.66.0",
     "three": "0.187.0"
   }

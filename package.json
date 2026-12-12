@@ -134,6 +134,14 @@
     "./optics": {
       "types": "./web/src/optics.d.ts",
       "import": "./web/src/optics.js"
+    },
+    "./optics/three": {
+      "types": "./web/src/optics-three.d.ts",
+      "import": "./web/src/optics-three.js"
+    },
+    "./optics/gpu": {
+      "types": "./web/src/optics-gpu.d.ts",
+      "import": "./web/src/optics-gpu.js"
     }
   }
 }

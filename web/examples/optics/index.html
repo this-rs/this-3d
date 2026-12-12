@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Optique · This 3D</title>
+  <title>Optique · this-3d</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
@@ -11,66 +11,91 @@
 <body>
   <main>
     <header>
-      <span class="brand">
+      <div class="brand">
         <svg viewBox="0 0 42 32" width="42" height="32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="21" cy="16" r="13"/>
           <path d="M0 9 H10 L32 23 H42 M0 23 H10 L32 9 H42 M0 16 H42" stroke="#f4f3df"/>
         </svg>
-        This 3D <span>/</span> Optique
-      </span>
-      <span id="status" role="status" data-state="loading">Chargement…</span>
+        this-3d <span>/</span> <h1>Optique</h1>
+      </div>
+      <div id="status" role="status" data-state="loading">Chargement…</div>
     </header>
 
-    <h1>Une sphère, deux rendus</h1>
-    <p class="lead">Déplacez la sphère et suivez les bandes colorées à travers le verre. Les deux vues partagent la même scène et la même caméra.</p>
-
-    <div class="views">
-      <figure>
-        <figcaption><strong>Three.js</strong><span>WebGL 2</span></figcaption>
-        <canvas id="three" width="336" height="224" aria-label="Réfraction dans la vue Three.js"></canvas>
-        <p>Le matériau décale la lecture de l’image selon l’indice et l’épaisseur indiquée.</p>
-      </figure>
-      <figure>
-        <figcaption>
-          <strong>Rust <span>WASM</span></strong>
-          <select id="guide" disabled aria-label="Vue Rust">
-            <option value="color">Image finale</option>
-            <option value="depth">Profondeur</option>
-            <option value="motion">Mouvement</option>
-            <option value="difference">Écart temporel</option>
-          </select>
-        </figcaption>
-        <canvas id="rust" width="336" height="224" aria-label="Tracé de rayons calculé par Rust"></canvas>
-        <p>Le moteur suit les rayons à l’entrée et à la sortie de la sphère.</p>
-      </figure>
-    </div>
-
     <fieldset id="controls" disabled aria-label="Expérience de réfraction">
-      <div class="actions">
-        <label><input id="transmission" type="checkbox" checked> Transmission</label>
-        <button id="reset" type="button">Réinitialiser</button>
+      <div class="toolbar">
+        <div class="switch" aria-label="Calcul de la vue Three.js" role="radiogroup">
+          <label><input type="radio" name="mode" value="strict" checked><span>Parité stricte</span></label>
+          <label><input type="radio" name="mode" value="gpu"><span>Rayons GPU</span></label>
+          <label><input type="radio" name="mode" value="raster"><span>Rastérisation</span></label>
+        </div>
+        <div class="tools">
+          <select id="quality" aria-label="Résolution et anticrénelage">
+            <option value="336">Rapide · 336 × 224</option>
+            <option value="600" selected>Fin · 600 × 400 · 4×</option>
+            <option value="900">Détail · 900 × 600 · 4×</option>
+          </select>
+          <button id="reset" type="button" title="Rétablir les réglages initiaux">Réinitialiser</button>
+        </div>
       </div>
-      <div class="sliders">
-        <div>
-          <label for="ior">Indice de réfraction <output for="ior" id="index-value"></output></label>
-          <input type="range" id="ior" min="1" max="2.33" step="0.01" value="1.52" aria-describedby="ref">
-          <small id="ref">Air ≈ 1 · Eau ≈ 1,33 · Verre ≈ 1,52</small>
+
+      <div class="views">
+        <figure>
+          <figcaption><strong>Three.js</strong><span id="method">Scène 3D → Rust → WebGL 2</span></figcaption>
+          <div class="frame"><canvas id="three" width="600" height="400" aria-label="Rendu de la scène Three.js"></canvas></div>
+        </figure>
+        <figure>
+          <figcaption><strong>Rust <span>WASM</span></strong>
+            <select id="guide" aria-label="Vue Rust">
+              <option value="color">Image finale</option>
+              <option value="delta">Écart entre rendus</option>
+              <option value="depth">Profondeur</option>
+              <option value="motion">Mouvement</option>
+              <option value="difference">Écart temporel</option>
+            </select>
+          </figcaption>
+          <div class="frame"><canvas id="rust" width="600" height="400" aria-label="Tracé de rayons du document SceneV2"></canvas></div>
+        </figure>
+      </div>
+      <div class="verdict">
+        <strong id="comparison">Comparaison en attente</strong>
+        <span id="detail"></span>
+      </div>
+      <p id="caption">Deux calculs indépendants utilisent le même traceur Rust. La vue de gauche lit les objets Three.js, celle de droite lit le document JSON.</p>
+
+      <div class="panel">
+        <div class="actions">
+          <div class="tools">
+            <select id="shape" aria-label="Forme du verre">
+              <option value="sphere">Sphère</option>
+              <option value="cylinder">Cylindre</option>
+              <option value="slab">Lame inclinée</option>
+            </select>
+            <label><input id="transmission" type="checkbox" checked> Transmission</label>
+          </div>
+          <button type="button" id="replay">Essai à 2,11</button>
         </div>
-        <div>
-          <label for="position">Position horizontale <output for="position" id="position-value"></output></label>
-          <input type="range" id="position" min="-0.8" max="0.8" step="0.01" value="0">
-          <small>Faites passer la sphère devant une bande rouge.</small>
-        </div>
-        <div>
-          <label for="history">Historique Rust <output for="history" id="history-value"></output></label>
-          <input type="range" id="history" min="0" max="0.95" step="0.05" value="0" aria-describedby="blend">
-          <small id="blend">Pour voir son effet, sélectionnez « Écart temporel » dans la vue Rust. Le filtre ignore le verre et le métal.</small>
+        <div class="sliders">
+          <div>
+            <label for="ior">Indice de réfraction <output for="ior" id="index-value">1,52</output></label>
+            <input type="range" id="ior" min="1" max="2.33" step="0.01" value="1.52" aria-describedby="ref">
+            <small id="ref">Air ≈ 1 · Eau ≈ 1,33 · Verre ≈ 1,52</small>
+          </div>
+          <div>
+            <label for="position">Position horizontale <output for="position" id="position-value">0,00 m</output></label>
+            <input type="range" id="position" min="-0.8" max="0.8" step="0.01" value="0">
+            <small>Glissez sur une image pour déplacer le verre.</small>
+          </div>
+          <div>
+            <label for="history">Historique <output for="history" id="history-value">0 %</output></label>
+            <input type="range" id="history" min="0" max="0.95" step="0.05" value="0" aria-describedby="blend">
+            <small id="blend">Le filtre exclut le verre et le métal.</small>
+          </div>
         </div>
       </div>
     </fieldset>
     <footer>
-      <p>Le mélange temporel Rust est déterministe, sans modèle neuronal.</p>
-      <a href="./scene.json">Scène JSON ↗</a>
+      <span>Les écarts sont mesurés sur les images finales en RGBA 8 bits.</span>
+      <a href="./scene.json" download="scene.json">Scène JSON ↓</a>
     </footer>
   </main>
   <script type="module" src="./main.js"></script>

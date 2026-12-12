@@ -1,202 +1,275 @@
-import {createOpticsRenderer} from '../../src/optics.js';
-import {validateSceneV2} from '../../src/scene-schema.js';
+import {buildSceneV2,mountSceneV2,validateSceneV2} from '../../src/scene-v2.js';
+import {captureOpticsScene,mountOpticsDisplay} from '../../src/optics-three.js';
+import {mountGpuOptics} from '../../src/optics-gpu.js';
+import {comparePixels,experiment,inspectFrame} from './compare.js';
 
 const byId=id=>document.getElementById(id);
-const [three,rust,guide,controls,ior,x,transmission,history,reset,status]=
-  ['three','rust','guide','controls','ior','position','transmission','history','reset','status'].map(byId);
-const {width,height}=rust;
+const [rust,guide,controls,ior,x,transmission,history,reset,status,quality,shape,comparison]=
+  ['rust','guide','controls','ior','position','transmission','history','reset','status','quality','shape','comparison'].map(byId);
+const context=rust.getContext('2d',{alpha:false,willReadFrequently:true});
 const number=new Intl.NumberFormat('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const count=n=>n.toLocaleString('fr-FR');
+const mode=()=>document.querySelector('[name=mode]:checked').value;
 const lifetime=new AbortController(), {signal}=lifetime;
-let gpu, cpu, frameId, frame=0, clearHistory=true;
-let original, context, rgba;
+const renderers=new Map();
+let original,reference,adapter,frame,queued,busy=false,sequence=0,clearHistory=true;
+const captions={
+  strict:'Deux calculs indépendants utilisent le même traceur Rust. La vue de gauche lit les objets Three.js, celle de droite lit le document JSON.',
+  gpu:'À gauche, un shader WebGL 2 trace ses propres rayons. Les calculs en simple précision peuvent diverger sur les silhouettes et les reflets.',
+  raster:'À gauche, le matériau physique de Three.js échantillonne une image de fond. Il estime le trajet dans le verre à partir de son épaisseur.',
+  depth:'La profondeur de la première surface va du clair au sombre, de 3 à 9 m sur l’axe de la caméra.',
+  motion:'Déplacez la forme. Le vecteur pointe vers le pixel précédent, à gauche en turquoise et à droite en orange.',
+  delta:'Les différences entre les deux images finales apparaissent en orange, amplifiées 16 fois. Le compteur utilise les valeurs originales.',
+};
+const method={strict:'Scène 3D → Rust → WebGL 2',gpu:'Rayons · WebGL 2',raster:'Matériau physique · WebGL 2'};
 
 async function local(path) {
   const response=await fetch(path,{signal});
   if(!response.ok)throw new Error('Fichier introuvable — '+path);
   return response;
 }
-function dispose() {
-  lifetime.abort();
-  cancelAnimationFrame(frameId);
-  gpu?.dispose();
-  cpu?.dispose();
-}
-function unavailable(canvas,error) {
-  const message=canvas.nextElementSibling;
-  message.className='error';
-  message.textContent='Vue indisponible — '+error.message;
-  canvas.hidden=true;
-  if(canvas===three) {
-    gpu?.dispose();
-    gpu=undefined;
-  } else {
-    cpu?.dispose();
-    cpu=undefined;
-    history.disabled=guide.disabled=true;
-  }
-}
-function fail(error) {
-  dispose();
-  controls.disabled=guide.disabled=true;
-  status.dataset.state='error';
-  status.textContent='Erreur — '+error.message;
-}
 
-const captions={
-  color:rust.nextElementSibling.textContent,
-  depth:'La profondeur de la première surface va du clair au sombre, de 3 à 9 m sur l’axe de la caméra.',
-  motion:'Déplacez la sphère. Le vecteur pointe vers le pixel précédent, à gauche en turquoise et à droite en orange.',
-};
-
-// Mirror the Rust rgba8 transfer curve, including its f32 rounding.
-const f=Math.fround;
-function srgb(v) {
-  const s=v<=f(.0031308) ? f(f(12.92)*v)
-    : f(f(f(1.055)*f(Math.min(1,v)**f(1/2.4)))-f(.055));
-  return Math.round(f(255*s));
-}
-
-// Highlight the largest absolute sRGB channel difference. A faint rendering
-// of the scene locates the subject even when every pixel is unchanged.
-function difference(image,color) {
-  let changed=0;
-  for(let i=0,j=0;i<color.length;i+=3,j+=4) {
-    const delta=Math.max(
-      Math.abs(srgb(color[i])-rgba[j]),
-      Math.abs(srgb(color[i+1])-rgba[j+1]),
-      Math.abs(srgb(color[i+2])-rgba[j+2]),
-    );
-    if(delta>0)changed++;
-    const strength=Math.min(1,96*delta/255);
-    const base=(rgba[j]+rgba[j+1]+rgba[j+2])/14*(1-strength);
-    image.data[j]=base+255*strength;
-    image.data[j+1]=base+155*strength;
-    image.data[j+2]=base+72*strength;
-    image.data[j+3]=255;
-  }
-  const count=changed.toLocaleString('fr-FR')+(changed>1?' pixels modifiés':' pixel modifié');
-  return count+' en orange (écart ×96). Coupez la transmission, réglez l’historique à 95 % puis déplacez la sphère.';
-}
-
-// Diagnostics read the most recent committed guides. Switching views must
-// preserve the displacement of the last pair of rendered frames.
-function presentRust() {
-  const mode=guide.value;
-  const image=new ImageData(width,height);
-  let caption=captions[mode];
-  if(mode==='color')image.data.set(rgba);
-  else if(mode==='difference')caption=difference(image,cpu.guides().color);
-  else {
-    const {motion,depth}=cpu.guides();
-    for(let i=0;i<depth.length;i++) {
-      const j=4*i;
-      if(mode==='depth') {
-        const d=depth[i]>0?Math.max(0,Math.min(1,(9-depth[i])/6)):0;
-        image.data[j]=225*d;
-        image.data[j+1]=245*d;
-        image.data[j+2]=255*d;
-      } else {
-        const dx=motion[2*i],dy=motion[2*i+1];
-        const weight=Math.min(1,Math.hypot(dx,dy)/3);
-        const base=(rgba[j]+rgba[j+1]+rgba[j+2])/14*(1-weight);
-        image.data[j]=base+(dx<0?72:255)*weight;
-        image.data[j+1]=base+(dx<0?240:139)*weight;
-        image.data[j+2]=base+(dx<0?220:64)*weight;
-      }
-      image.data[j+3]=255;
-    }
-  }
-  context.putImageData(image,0,0);
-  rust.nextElementSibling.textContent=caption;
-}
-
-function draw() {
-  frameId=undefined;
-  const scene=structuredClone(original);
-  const lens=scene.nodes.find(n=>n.id==='lens');
-  const glass=scene.materials.find(m=>m.id===lens.material);
-  lens.position[0]=x.valueAsNumber;
-  glass.ior=ior.valueAsNumber;
-  if(!transmission.checked) {
-    glass.transmission=0;
-    delete glass.thickness;
-    delete glass.attenuationColor;
-    delete glass.attenuationDistance;
-  }
-  validateSceneV2(scene);
-  if(gpu) {
-    try {
-      // Reuse the GPU scene. Its attenuation uniforms are inactive when
-      // transmission is zero. Three recompiles when that threshold changes.
-      const object=gpu.objects.get(lens.id);
-      object.position.fromArray(lens.position);
-      object.material.ior=glass.ior;
-      object.material.transmission=glass.transmission;
-      object.material.thickness=glass.thickness??0;
-      gpu.render();
-    } catch(error) { unavailable(three,error); }
-  }
-  if(cpu) {
-    try {
-      rgba=cpu.render(scene,width,height,{historyWeight:history.valueAsNumber,reset:clearHistory});
-      clearHistory=false;
-      presentRust();
-      guide.disabled=false;
-    } catch(error) { unavailable(rust,error); }
-  }
-  if(!gpu && !cpu) throw new Error('Aucun moteur disponible.');
-  Object.assign(status.dataset,{state:cpu&&gpu?'ready':'partial',frame:++frame,
-    ior:glass.ior,x:lens.position[0],transmission:transmission.checked?'on':'off'});
-  status.textContent=cpu&&gpu?'Calcul local':cpu?'Rust seul':'Three.js seul';
-}
-
-function requestDraw(resetHistory) {
-  clearHistory ||= resetHistory;
-  ior.disabled=!transmission.checked;
-  byId('index-value').value=number.format(ior.valueAsNumber);
-  byId('position-value').value=number.format(x.valueAsNumber)+' m';
-  byId('history-value').value=Math.round(history.valueAsNumber*100)+' %';
-  if(frameId===undefined)frameId=requestAnimationFrame(()=>{
-    try { draw(); } catch(error) { fail(error); }
+// At most one outstanding job per worker. No shared image or temporal state.
+function tracer(wasm){
+  const worker=new Worker(new URL('./trace-worker.js',import.meta.url),{type:'module'});
+  let active,failed;
+  worker.onmessage=({data})=>{
+    if(data.error)active.reject(new Error(data.error));
+    else active.resolve(data);
+    active=undefined;
+  };
+  worker.onerror=event=>{
+    failed=new Error(event.message||'Le moteur WASM ne répond pas.');
+    active?.reject(failed);
+  };
+  signal.addEventListener('abort',()=>worker.terminate(),{once:true});
+  return (scene,width,height,options,guides=false)=>new Promise((resolve,reject)=>{
+    if(failed)return reject(failed);
+    if(active)return reject(new Error('Calcul en cours.'));
+    active={resolve,reject};
+    worker.postMessage({wasm,scene,width,height,options,guides});
+    wasm=undefined;
   });
 }
 
-async function start() {
-  original=validateSceneV2(await (await local('./scene.json')).json());
-  const [webgl,wasm]=await Promise.allSettled([
-    import('../../src/scene-v2.js'),
-    local('../../build/optics.wasm').then(r=>r.arrayBuffer()).then(b=>createOpticsRenderer(new Uint8Array(b))),
+function readRaster(canvas){
+  const gl=canvas.getContext('webgl2');
+  if(gl.isContextLost())throw new Error('Contexte WebGL perdu.');
+  const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+  const raw=new Uint8Array(w*h*4), result=new Uint8Array(raw.length);
+  gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,raw);
+  for(let y=0;y<h;y++)result.set(raw.subarray(y*w*4,(y+1)*w*4),(h-y-1)*w*4);
+  return result;
+}
+
+// Keep one context per backend. Their buffer, antialias and preservation
+// settings differ and cannot be changed after the context is created.
+function target(kind){
+  let entry=renderers.get(kind);
+  const old=byId('three');
+  if(!entry){
+    const canvas=old.cloneNode(false);
+    canvas.addEventListener('webglcontextrestored',()=>{if(mode()===kind)request(true);},{signal});
+    const display=kind==='strict'?mountOpticsDisplay(canvas):kind==='gpu'?mountGpuOptics(canvas):null;
+    entry={canvas,display};
+    renderers.set(kind,entry);
+  }
+  if(old!==entry.canvas)old.replaceWith(entry.canvas);
+  return entry;
+}
+
+function presentLeft(job,scene,live,output){
+  const {kind,width,height,samples}=job;
+  const entry=target(kind);
+  if(kind==='raster'){
+    // Reuse the renderer while the lens moves, including its shadow map.
+    if(!entry.display||entry.shape!==job.shape){
+      entry.display?.dispose();
+      entry.display=mountSceneV2(entry.canvas,scene,{quality:'high'});
+      entry.shape=job.shape;
+    }
+    const lens=entry.display.objects.get('lens');
+    lens.position.x=job.x;
+    const glass=scene.materials.find(m=>m.id==='glass');
+    const material=lens.material;
+    material.ior=glass.ior;
+    material.transmission=glass.transmission;
+    material.thickness=glass.thickness??0;
+    // Starting the raster view opaque must not lose the glass tint later.
+    if(glass.transmission>0){
+      material.attenuationColor.set(glass.attenuationColor);
+      material.attenuationDistance=glass.attenuationDistance;
+    }
+    entry.display.resize(width,height,1);
+    entry.display.render();
+    return readRaster(entry.canvas);
+  }
+  if(kind==='strict')entry.display.present(output.rgba,width,height);
+  else entry.display.render(live,width,height,{samples});
+  return entry.display.readPixels();
+}
+
+function inspect(){
+  if(!frame)return;
+  const {width,height,kind,right,diff}=frame;
+  if(!diff&&guide.value==='delta')guide.value='color';
+  const {pixels,changed}=inspectFrame(guide.value,right,diff);
+  context.putImageData(new ImageData(pixels,width,height),0,0);
+  byId('caption').textContent=guide.value==='difference'
+    ?count(changed)+' pixels modifiés par l’historique (écart ×96). Coupez la transmission, activez l’historique puis déplacez la forme.'
+    :captions[guide.value]??captions[kind];
+}
+
+async function draw(job){
+  const {kind,width,height,samples,reset,historyWeight}=job;
+  const scene=experiment(original,job);
+  const source=originalForShape(job.shape);
+  const built=buildSceneV2(source);
+  let live;
+  try {
+    const lens=built.objects.get('lens');
+    lens.position.x=job.x;
+    lens.material.ior=job.ior;
+    lens.material.transmission=Number(job.transmission);
+    live=captureOpticsScene(built,source);
+  } finally { built.dispose(); }
+  const opts={reset,samples,historyWeight};
+  const [direct,converted]=await Promise.allSettled([
+    reference?.(scene,width,height,opts,true),
+    kind==='strict'?adapter?.(live,width,height,opts):null,
   ]);
-  if(signal.aborted) {
-    if(wasm.status==='fulfilled')wasm.value.dispose();
+  if(signal.aborted||queued)return;
+  const right=direct.value;
+  let left,why=direct.reason??converted.reason;
+  try {
+    if(kind!=='strict'||converted.value)left=presentLeft(job,scene,live,converted.value);
+  } catch(error) {why=error;}
+  byId('three').hidden=!left;
+  rust.hidden=!right;
+  guide.disabled=!right;
+  if(!right&&!left)throw why??new Error('Aucun moteur disponible.');
+  if(right){
+    if(rust.width!==width||rust.height!==height){rust.width=width;rust.height=height;}
+    context.putImageData(new ImageData(right.rgba,width,height),0,0);
+  }
+  byId('method').textContent=method[kind];
+  guide.querySelector('[value=delta]').disabled=!right||!left;
+  if(!right||!left){
+    frame=right?{width,height,kind,right}:undefined;
+    inspect();
+    clearHistory=true;
+    fail(why??new Error('Module WASM indisponible.'));
+    status.dataset.state='partial';
+    byId('caption').textContent=right?'Rust seul · vue Three.js indisponible.':'Three.js seul · vue Rust indisponible.';
     return;
   }
-  try {
-    if(webgl.status==='rejected')throw webgl.reason;
-    gpu=webgl.value.mountSceneV2(three,original);
-    gpu.resize(width,height);
-    three.addEventListener('webglcontextrestored',()=>gpu?.render(),{signal});
-  } catch(error) { unavailable(three,error); }
-  try {
-    if(wasm.status==='rejected')throw wasm.reason;
-    cpu=wasm.value;
-    context=rust.getContext('2d');
-    if(!context)throw new Error('Canvas 2D indisponible.');
-    guide.addEventListener('change',presentRust,{signal});
-  } catch(error) { unavailable(rust,error); }
-  const lens=original.nodes.find(n=>n.id==='lens');
-  function restore() {
-    x.value=lens.position[0];
-    ior.value=original.materials.find(m=>m.id===lens.material).ior;
-    history.value=0;
-    transmission.checked=true;
-    guide.value='color';
-    requestDraw(true);
-  }
-  controls.addEventListener('input',event=>requestDraw(event.target!==x),{signal});
-  reset.addEventListener('click',restore,{signal});
-  controls.disabled=false;
-  restore();
+  const diff=comparePixels(left,context.getImageData(0,0,width,height).data);
+  frame={width,height,kind,right,diff};
+  Object.assign(comparison.dataset,{different:diff.changed>0,changed:diff.changed,total:width*height,
+    max:diff.maximum,mae:diff.mae});
+  comparison.textContent=count(diff.changed)+' / '+count(width*height)+' pixels différents';
+  byId('detail').textContent='Écart maximal '+diff.maximum+' / 255 · '+width+' × '+height;
+  inspect();
+  Object.assign(status.dataset,{state:'ready',frame:++sequence,mode:kind,ior:job.ior,x:job.x,
+    transmission:job.transmission?'on':'off',shape:job.shape,samples,history:historyWeight});
+  status.textContent=diff.changed===0?'Images identiques':'Écart mesuré';
 }
-window.addEventListener('pagehide',event=>{if(!event.persisted)dispose();},{signal});
+
+function originalForShape(shape){
+  return experiment(original,{shape,x:0,ior:1.52,transmission:true});
+}
+
+function fail(error){
+  status.dataset.state='error';
+  status.textContent=error.message;
+  comparison.textContent='Comparaison indisponible';
+  for(const key of Object.keys(comparison.dataset))delete comparison.dataset[key];
+  byId('detail').textContent='';
+  clearHistory=true;
+}
+async function pump(){
+  if(busy||!queued||signal.aborted)return;
+  busy=true;
+  const job=queued;
+  queued=undefined;
+  try{await draw(job);}
+  catch(error){
+    if(queued)queued.reset=true;
+    else fail(error);
+  }
+  finally{
+    busy=false;
+    if(queued)requestAnimationFrame(pump);
+  }
+}
+function request(cut){
+  const kind=mode(), width=Number(quality.value);
+  ior.disabled=!transmission.checked;
+  history.disabled=kind!=='strict';
+  byId('index-value').value=number.format(ior.valueAsNumber);
+  byId('position-value').value=number.format(x.valueAsNumber)+' m';
+  byId('history-value').value=history.disabled?'Désactivé':Math.round(history.valueAsNumber*100)+' %';
+  byId('blend').textContent=history.disabled?'Activez la parité stricte pour filtrer les deux images.':'Le filtre exclut le verre et le métal.';
+  status.dataset.state='loading';
+  status.textContent='Calcul en cours…';
+  comparison.textContent='Comparaison en cours…';
+  byId('detail').textContent='';
+  queued={kind,shape:shape.value,width,height:width*2/3,samples:width===336?1:4,
+    x:x.valueAsNumber,ior:ior.valueAsNumber,transmission:transmission.checked,
+    historyWeight:history.disabled?0:history.valueAsNumber,reset:!!(cut||clearHistory||queued?.reset)};
+  clearHistory=false;
+  requestAnimationFrame(pump);
+}
+function restore(replay){
+  document.querySelector(reference?'[name=mode][value=strict]':'[name=mode][value=raster]').checked=true;
+  transmission.checked=true;
+  x.value=replay ? .09 : 0;
+  ior.value=replay?2.11:1.52;
+  history.value=replay ? .65 : 0;
+  guide.value='color';
+  shape.value='sphere';
+  quality.value='600';
+  request(true);
+}
+async function start(){
+  original=validateSceneV2(await (await local('./scene.json')).json());
+  try {
+    const wasm=new Uint8Array(await (await local('../../build/optics.wasm')).arrayBuffer());
+    if(!WebAssembly.validate(wasm))throw new Error('Module WASM invalide.');
+    reference=tracer(wasm);
+    adapter=tracer(wasm);
+  } catch {
+    reference=adapter=undefined;
+    document.querySelector('[name=mode][value=strict]').disabled=true;
+  }
+  if(signal.aborted)return;
+  controls.addEventListener('input',event=>{
+    if(event.target===guide){inspect();return;}
+    request(event.target!==x);
+  },{signal});
+  reset.addEventListener('click',()=>restore(false),{signal});
+  byId('replay').addEventListener('click',()=>restore(true),{signal});
+  for(const area of document.querySelectorAll('.frame')){
+    let drag;
+    area.addEventListener('pointerdown',e=>{
+      if(!e.isPrimary||e.button!==0||controls.disabled)return;
+      area.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,x:e.clientX,initial:x.valueAsNumber};
+    },{signal});
+    area.addEventListener('pointermove',e=>{
+      if(drag?.id!==e.pointerId)return;
+      const previous=x.value;
+      x.value=drag.initial+4.8*(e.clientX-drag.x)/area.clientWidth;
+      if(x.value!==previous)request(false);
+    },{signal});
+    area.addEventListener('lostpointercapture',()=>{drag=undefined;},{signal});
+  }
+  controls.disabled=false;
+  restore(false);
+}
+window.addEventListener('pagehide',event=>{
+  if(event.persisted)return;
+  lifetime.abort();
+  for(const {display} of renderers.values())display?.dispose();
+},{signal});
 start().catch(error=>{if(!signal.aborted)fail(error);});

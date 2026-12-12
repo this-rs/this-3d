@@ -3,6 +3,10 @@ use glam::{DQuat, DVec3 as V, EulerRot};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "accel.rs"]
+mod accel;
+
+const MAX_NODES: usize = 256;
 type Result<T> = std::result::Result<T, String>;
 
 fn check(ok: bool, message: &str) -> Result<()> {
@@ -165,17 +169,35 @@ pub(crate) struct Object {
     pub shape: Shape,
     pub position: V,
     pub rotation: DQuat,
+    aligned: bool,
     pub half: V,
     pub surface: Surface,
     pub casts: bool,
     pub receives: bool,
 }
 impl Object {
+    #[inline]
     pub fn local(&self, point: V) -> V {
-        (self.rotation.conjugate() * (point - self.position)) / self.half
+        self.to_local(point - self.position)
+    }
+    #[inline]
+    pub fn to_local(&self, direction: V) -> V {
+        (if self.aligned {
+            direction
+        } else {
+            self.rotation.conjugate() * direction
+        }) / self.half
+    }
+    #[inline]
+    pub fn rotate(&self, direction: V) -> V {
+        if self.aligned {
+            direction
+        } else {
+            self.rotation * direction
+        }
     }
     pub fn world(&self, point: V) -> V {
-        self.position + self.rotation * (point * self.half)
+        self.position + self.rotate(point * self.half)
     }
     fn parse(node: &Value, materials: &BTreeMap<&str, Surface>, fallback: Surface) -> Result<Self> {
         object(
@@ -251,6 +273,7 @@ impl Object {
             shape,
             position: position(node, "position", V::ZERO)?,
             rotation,
+            aligned: rotation == DQuat::IDENTITY,
             half,
             surface,
             casts: flag(node, "castsShadow", false)?,
@@ -377,6 +400,7 @@ pub(crate) struct Scene {
     pub objects: Vec<Object>,
     /// Innermost medium wins for strictly nested glass.
     pub media: Vec<usize>,
+    pub bvh: accel::Bvh,
 }
 impl Scene {
     pub fn parse(source: &str) -> Result<Self> {
@@ -409,7 +433,7 @@ impl Scene {
             )?;
         }
         let fallback = Surface::parse(&json!({"baseColor":"#b8c6df"}))?;
-        let nodes = array(&doc, "nodes", 256)?;
+        let nodes = array(&doc, "nodes", MAX_NODES)?;
         check(!nodes.is_empty(), "expected at least one node")?;
         let mut names = BTreeSet::new();
         let mut labels = 0;
@@ -448,6 +472,7 @@ impl Scene {
         };
         media.sort_by(|&a, &b| volume(a).total_cmp(&volume(b)));
         Ok(Self {
+            bvh: accel::Bvh::build(&objects),
             media,
             objects,
             camera,

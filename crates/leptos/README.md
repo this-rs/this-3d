@@ -51,11 +51,12 @@ does not subscribe to a particular data source or register descriptor types.
   with each dimension between 1 and 4096. Use the supported SceneV2 subset
   for switching, for example a perspective camera and a sphere with hex color.
 - **Three** calls a synchronous JavaScript function
-  `(canvas, jsonString, width, height) => dispose`. The [adapter](three.js)
-  uses `@this-rs/3d/scene-v2` and `three` from the web package and renders one
-  frame at pixel ratio 1. A bundler or the [example import map](examples/scene.html)
-  resolves the modules. Asynchronous catalog assets need a separate host
-  integration. No JavaScript renderer is loaded by the Rust-only view.
+  `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
+  for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
+  for matching glass and reflections. A bundler or the
+  [example import map](examples/scene.html) resolves the modules. Asynchronous
+  catalog assets need a separate host integration. No JavaScript renderer is
+  loaded by the Rust-only view.
 - Changes to source, dimensions or backend release the previous mount. Reusing
   a canvas within one backend preserves the context type. A backend switch
   creates a new canvas. The component also disposes the mount on unmount.
@@ -63,6 +64,32 @@ does not subscribe to a particular data source or register descriptor types.
   text. A custom mount that throws must free resources it allocated.
 - Native SSR emits a labeled placeholder without embedding the scene JSON.
   The included browser example uses client-side mounting (CSR).
+
+## Switch without changing optical rendering
+
+The optical adapter builds the Three.js scene, captures its live camera, lights,
+geometry and materials, then calls the same Rust function used by the direct
+view. It displays the newly computed RGBA frame through WebGL 2. Both paths
+use one sample per pixel, no temporal history and the same physical dimensions.
+They share a CPU tracer. The separate raster adapter approximates transmission
+in screen space and can produce different colours and ray paths.
+
+Expose `traceScene` as in [examples/scene.rs](examples/scene.rs) from the
+Leptos app. Use `this-3d-optics` as a direct path dependency in that client.
+The trace function reuses the WASM application, with no second binary to load.
+Pass the generated callback as the `three` prop.
+
+```js
+import init, {mount, traceScene} from '../target/browser/scene.js';
+import {createThreeOpticsMount} from '../three-optics.js';
+
+await init();
+const unmount = mount(root, JSON.stringify(doc), createThreeOpticsMount(traceScene));
+```
+
+The [optical subset](../../docs/hybrid-optics.md) applies to both paths. A
+failed capture or unsupported scene surfaces as a view error. The host can
+choose the raster adapter explicitly for a wider set of primitives.
 
 ## Run the fixture
 
@@ -80,7 +107,9 @@ bash crates/leptos/smoke.sh
 
 Alternatively, set `CHROME_PATH` to an installed Chrome executable. The smoke
 script builds the WASM fixture and serves only its local files through
-Playwright request interception. It checks Rust pixels, WebGL context creation,
-resize, invalid input, recovery, switching and disposal. To inspect it manually
-after building, serve the repository root over local HTTP and open
-`/crates/leptos/examples/scene.html`.
+Playwright request interception. It compares every RGBA byte read from Canvas 2D
+and the WebGL framebuffer for a glass sphere at index 2.11, at 160 × 120 and
+200 × 120. It also checks resize, invalid input, recovery, switching and disposal
+with both adapters. To inspect it manually after building, serve the repository
+root over local HTTP and open `/crates/leptos/examples/scene.html`. Append
+`?mode=raster` to try conventional Three.js rasterization.

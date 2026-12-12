@@ -34,7 +34,7 @@ impl Object {
 
     fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<(f64, V)> {
         let o = self.local(ray.origin);
-        let d = (self.rotation.conjugate() * ray.direction) / self.half;
+        let d = self.to_local(ray.direction);
         let inside = |t: f64| t >= min && t < max;
         let (t, normal) = match self.shape {
             Shape::Plane => {
@@ -118,7 +118,7 @@ impl Object {
                 best?
             }
         };
-        let outward = self.rotation * (normal / self.half).try_normalize()?;
+        let outward = self.rotate((normal / self.half).try_normalize()?);
         let angle = ray.direction.dot(outward);
         if self.surface.transmit > 0. {
             // Grazing contact with no interior chord is not an interface.
@@ -170,7 +170,8 @@ fn dielectric(i: V, normal: V, from: f64, to: f64) -> (f64, Option<V>) {
 impl Scene {
     pub fn hit(&self, ray: Ray, min: f64, mut max: f64) -> Option<Hit> {
         let mut nearest: Option<Hit> = None;
-        for (index, obj) in self.objects.iter().enumerate() {
+        for index in self.bvh.along(ray, min, max).indices() {
+            let obj = &self.objects[index];
             // At a shared glass face, prefer the destination's entry surface.
             // This assigns its tint once, regardless of lexical object order.
             let shared = nearest.is_some_and(|h| {
@@ -196,8 +197,10 @@ impl Scene {
     }
 
     fn medium(&self, point: V) -> Option<Surface> {
+        let candidates = self.bvh.media_at(point, self.media.len());
         self.media
             .iter()
+            .filter(|&&i| candidates.contains(i))
             .map(|&i| &self.objects[i])
             .find(|o| o.contains(point))
             .map(|o| o.surface)
@@ -206,10 +209,8 @@ impl Scene {
     fn visibility(&self, ray: Ray) -> V {
         // Straight shadow rays approximate transmissive blockers. No caustics.
         let mut factor = V::ONE;
-        for object in &self.objects {
-            if !object.casts {
-                continue;
-            }
+        for index in self.bvh.shadows(ray, BIAS).indices() {
+            let object = &self.objects[index];
             let Some((first, n)) = object.intersect(ray, BIAS, f64::INFINITY) else {
                 continue;
             };

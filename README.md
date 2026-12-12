@@ -25,8 +25,10 @@ and a striped target. From the repository root, run `rustup target add wasm32-un
 `npm ci --prefix web --ignore-scripts` and `npm --prefix web run optics`.
 Open [the demo](http://127.0.0.1:8031/examples/optics/) and move the index from 1 to 1.52.
 
-The [optics guide](docs/hybrid-optics.md) covers native CPU ray tracing,
-WASM, material properties, motion and temporal history. The optional
+For a standalone HTML file, use `npm --prefix web run optics:offline`.
+The [optics guide](docs/hybrid-optics.md) covers strict pixel comparison using
+a shared Rust tracer, an independent WebGL 2 ray shader, high-quality Three.js
+rasterization, native CPU tracing, WASM and temporal history. The optional
 [Leptos 0.8 view](crates/leptos/README.md) embeds the scene in a this-ui client
 and lets the host choose Rust or Three.js.
 

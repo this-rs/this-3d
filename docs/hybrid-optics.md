@@ -63,6 +63,68 @@ signal change. The optional Three adapter owns a WebGL context. A backend
 switch replaces the canvas. Server rendering emits an accessible placeholder.
 See [the this-ui integration example](../crates/leptos/README.md).
 
+## Matching a live Three scene and a Rust scene
+
+The default comparison uses two independent WASM instances and two histories.
+The left path reads a live Three scene including camera orientation, transforms,
+analytic geometry parameters, materials and lights. The right path reads the
+document directly. Both use the same Rust transport and display encoding.
+A raw Three shader transfers the first result to WebGL without resampling or
+a second colour transform. The demo reads the WebGL framebuffer and Canvas 2D
+bytes. One unequal channel counts as one changed pixel. The comparison ends
+before browser compositing, CSS scaling and monitor colour management.
+
+```js
+import {buildSceneV2} from '@this-rs/3d/scene-v2';
+import {mountThreeOptics} from '@this-rs/3d/optics/three';
+import {createOpticsRenderer} from '@this-rs/3d/optics';
+
+const built = buildSceneV2(source);
+const tracer = await createOpticsRenderer(trustedWasmBytes);
+const display = mountThreeOptics(canvas, built, source, tracer);
+try {
+  built.objects.get('lens').material.ior = 2.11;
+  display.render(600, 400, {samples:4});
+  const actual = display.readPixels();
+} finally {
+  display.dispose();
+  tracer.dispose();
+  built.dispose();
+}
+```
+
+Keep the original source for capture. The viewport determines camera aspect.
+Unsupported edits such as custom vertex buffers, shader materials, scene
+hierarchies or procedural textures are rejected. The example uses
+`captureOpticsScene` and `mountOpticsDisplay` separately to run the expensive
+trace in a worker. For a strict Leptos switch, use `createThreeOpticsMount`
+with the same native Rust function linked into the app.
+
+## Independent GPU rendering
+
+```js
+import {mountGpuOptics} from '@this-rs/3d/optics/gpu';
+
+const gpu = mountGpuOptics(canvas);
+try {
+  gpu.render(scene, 600, 400, {samples:4});
+  const actual = gpu.readPixels();
+} finally {
+  gpu.dispose();
+}
+```
+
+The WebGL 2 fragment program computes its own intersections, transmission,
+reflection and shadows in floating point. No Rust runtime or CPU image is
+needed. The GPU subset admits up to 24 analytic primitives, 8 lights and one
+visible closed transmitting solid. It uses no temporal history or hardware
+ray-tracing extensions. Its shader precision and surface offsets differ from
+the CPU implementation. Silhouettes and secondary paths may disagree.
+The demo reports actual differences and never patches GPU output.
+For interactive rasterization pass `{quality:'high'}` to `mountSceneV2` to
+increase tessellation, shadow resolution and texture filtering. Its glass
+still uses the screen-space material model.
+
 ## Ray paths and limits
 
 Earlier releases passed an IOR to a physical material with zero transmission.
@@ -80,7 +142,11 @@ meshes, parents, catalog assets, textures, alpha cutouts, alpha blending or
 transmitting planes return errors. The same document can be richer when
 used only with Three.js.
 
-* Each centre sample casts a primary ray. Smooth dielectric boundaries use
+* The default casts a ray through the centre. Set `samples:4` in JavaScript
+  or use Rust `Renderer::render_with_samples` with a final argument of 4 for
+  four quarter-pixel offsets averaged in linear light. The centre ray still
+  supplies geometric guides. Mixed coverage excludes temporal reuse.
+  Both Rust targets use the same inverse sRGB thresholds for byte decisions. Smooth dielectric boundaries use
   Snell refraction, unpolarized Fresnel reflectance and total internal reflection.
   The exterior has index 1. The smallest containing volume supplies the medium
   in nested solids. Use disjoint or strictly nested volumes. Arbitrary overlaps,
@@ -96,7 +162,9 @@ used only with Three.js.
   is approximate. Shadow rays use straight paths with blocker tint and
   attenuation. They omit bending, Fresnel loss and caustics. There is no
   spectral dispersion, diffuse global illumination, volumetric scattering,
-  microfacet sampling, acceleration structure, RTX or GPU ray dispatch.
+  microfacet sampling or RTX dispatch. Above three primitives the CPU uses
+  a stackless bounding volume hierarchy (BVH) with exact shape intersections.
+  Candidate hits remain in lexical order to preserve equal-distance ties.
 * The recursion limit is six secondary bounces and paths below a relative
   weight of 0.00001 are dropped. Use this for small previews and comparisons.
   Work scales with pixels, primitives, lights and ray branches. The synchronous
@@ -141,6 +209,7 @@ cargo test --locked -p this-3d-optics
 cargo test --locked --manifest-path crates/leptos/Cargo.toml
 npm --prefix web test
 npm --prefix web run test:browser
+npm --prefix web run optics:offline
 bash crates/leptos/smoke.sh
 ```
 

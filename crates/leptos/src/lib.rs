@@ -16,7 +16,8 @@ pub enum Backend {
     Three,
 }
 
-/// `(canvas, sceneJson, width, height) => dispose`. See the supplied `three.js` adapter.
+/// `(canvas, sceneJson, width, height) => dispose`. Use `three.js` for
+/// rasterization or `three-optics.js` for a shared Rust kernel and a WebGL display.
 #[cfg(target_arch = "wasm32")]
 pub type ThreeMount = js_sys::Function;
 

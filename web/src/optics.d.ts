@@ -1,18 +1,23 @@
 import type {SceneV2} from './scene-schema.js';
 
+/** Map one linear Float32 guide channel to clamped sRGB8, using the renderer's transfer curve. */
+export function encodeSrgbByte(linear: number): number;
+
 export type OpticsOptions = {
   /** Fraction of valid history to blend, 0 to 0.95. Default 0. */
   historyWeight?: number;
   /** Discard temporal history, for example on a camera cut. */
   reset?: boolean;
+  /** 1 centre sample (default) or 4 stratified samples in linear space. Changes reset history. */
+  samples?: 1 | 4;
 };
 
 export type OpticsGuides = {
-  /** Raw linear RGB before temporal filtering, three floats per pixel. */
+  /** Spatially averaged linear RGB before temporal filtering, three floats per pixel. */
   color: Float32Array;
-  /** Camera-forward depth in metres. Zero denotes the background. */
+  /** Centre-ray camera-forward depth in metres. Zero denotes the background. */
   depth: Float32Array;
-  /** First-hit IDs from 1 in lexical visible-node order. Zero denotes background. */
+  /** Centre-ray first-hit IDs from 1 in lexical visible-node order. Zero denotes background. */
   ids: Uint32Array;
   /** Current to previous pixel displacement in XY pairs, right and down positive. */
   motion: Float32Array;

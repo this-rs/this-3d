@@ -1,6 +1,7 @@
 import {
   AmbientLight, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide,
-  Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial, NearestFilter, OrthographicCamera,
+  Float32BufferAttribute, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshPhysicalMaterial,
+  NearestFilter, OrthographicCamera, PCFShadowMap,
   LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, SRGBColorSpace, Scene, SphereGeometry,
   Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
@@ -26,7 +27,13 @@ function attenuationColor(value){
   return c.setRGB(Math.max(c.r,1e-8),Math.max(c.g,1e-8),Math.max(c.b,1e-8));
 }
 
-function proceduralTexture(spec){
+// Quality is a host decision. It does not change the document, camera or materials.
+function highQuality(quality='standard'){
+  require(quality==='standard'||quality==='high','quality','expected standard or high');
+  return quality==='high';
+}
+
+function proceduralTexture(spec,high){
   const n=128, bytes=new Uint8Array(n*n*4), scale=spec.scale??8;
   const a=toColor(spec.colorA??spec.color), b=toColor(spec.colorB??'262f42'), color=new Color();
   for(let y=0;y<n;y++) for(let x=0;x<n;x++){
@@ -35,28 +42,33 @@ function proceduralTexture(spec){
     bytes.set([Math.round(color.r*255),Math.round(color.g*255),Math.round(color.b*255),255],4*(y*n+x));
   }
   const t=new DataTexture(bytes,n,n);
-  t.colorSpace=SRGBColorSpace;t.minFilter=NearestFilter;t.magFilter=NearestFilter;t.needsUpdate=true;
+  t.colorSpace=SRGBColorSpace;
+  t.generateMipmaps=high;
+  t.minFilter=high?LinearMipmapLinearFilter:NearestFilter;
+  t.magFilter=high?LinearFilter:NearestFilter;
+  if(high)t.anisotropy=4;
+  t.needsUpdate=true;
   return t;
 }
 
-function makePrimitive(p){
+function makePrimitive(p,high){
   switch(p.kind){
     case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
-    case 'sphere': return new SphereGeometry(p.radius??.5,24,16);
-    case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,24);
+    case 'sphere': return new SphereGeometry(p.radius??.5,high?128:24,high?80:16);
+    case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,high?96:24);
     case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
     case 'arrow': {
       const l=p.length??1,r=p.radius??l*.035;
-      return new LatheGeometry([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]].map(a=>new Vector2(...a)),16);
+      return new LatheGeometry([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]].map(a=>new Vector2(...a)),high?48:16);
     }
     default: throw new TypeError('Unsupported primitive');
   }
 }
 
 // Primitive and inline-mesh callers remain synchronous.
-export function buildSceneV2(source){
+export function buildSceneV2(source,{quality}={}){
   validateSceneV2(source);
-  return assemble(source,new Map());
+  return assemble(source,new Map(),highQuality(quality));
 }
 
 function disposeAssetScenes(assets){
@@ -64,7 +76,7 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit){
+async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit,high){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
   const decode=assetDecodeScheduler(decodePool),assets=new Map();
@@ -92,7 +104,7 @@ async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admi
         signal?.throwIfAborted();
       }
     }
-    const {measure,...built}=assemble(source,assets,true);
+    const {measure,...built}=assemble(source,assets,high,true);
     try{
       const resources=measure();
       const footprint=assembledTotals(resources);
@@ -115,16 +127,16 @@ function acceptBuiltScene(built,signal){
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency}={}){
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency,quality}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency));
+  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(quality));
   return acceptBuiltScene(built,signal);
 }
 
-function assemble(source,assets,measure=false){
+function assemble(source,assets,high,measure=false){
   const scene=new Scene(), objects=new Map(), geometries=new Set();
   const fallback=new MeshPhysicalMaterial({color:0xb8c6df,roughness:.65});
-  const textures=new Map((source.textures??[]).map(t=>[t.id,proceduralTexture(t.procedural)]));
+  const textures=new Map((source.textures??[]).map(t=>[t.id,proceduralTexture(t.procedural,high)]));
   const materials=new Map((source.materials??[]).map(m=>[m.id,new MeshPhysicalMaterial({
     color:toColor(m.baseColor),metalness:m.metallic??0,roughness:m.roughness??.65,
     emissive:toColor(m.emissive??'000000'),emissiveIntensity:m.emissiveIntensity??1,ior:m.ior??1.5,
@@ -143,7 +155,7 @@ function assemble(source,assets,measure=false){
         if(o.isMesh){o.castShadow=spec.castsShadow??false;o.receiveShadow=spec.receivesShadow??false;}
       });
     }else{
-      const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive);
+      const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive,high);
       if(m){
         geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
         if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
@@ -184,7 +196,10 @@ function assemble(source,assets,measure=false){
       if(l.castsShadow){
         const extent=l.shadowExtent??8;
         light.castShadow=true;light.position.multiplyScalar(Math.max(1,extent/5));
-        light.shadow.mapSize.set(1024,1024);light.shadow.normalBias=.018;
+        const size=high?2048:1024;
+        light.shadow.mapSize.set(size,size);
+        // Keep the high-quality normal offset near one shadow texel in world units.
+        light.shadow.normalBias=high?2*extent/size:.018;
         Object.assign(light.shadow.camera,{left:-extent,right:extent,bottom:-extent,top:extent,near:.1,far:extent*4+10});
         light.shadow.camera.updateProjectionMatrix();
       }
@@ -204,25 +219,35 @@ function assemble(source,assets,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,options){
-  return mountScene(canvas,source,buildSceneV2(source),options);
+export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
   signal?.throwIfAborted();
   const document=structuredClone(source);
-  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency));
+  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(options.quality));
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality}={}){
+  const high=quality==='high';
   let renderer,detach=()=>{},listening=false;
   const labels=[];
-  const applyClearColor=()=>renderer.setClearColor(0x101827);
+  const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
+  const configureRenderer=()=>{
+    renderer.setClearColor(0x101827);
+    renderer.shadowMap.enabled=shadows;
+    if(high){
+      // Three's screen-space transmission samples the full drawing buffer.
+      renderer.transmissionResolutionScale=1;
+      renderer.shadowMap.type=PCFShadowMap;
+    }
+  };
   const cleanup=()=>{
     try{
       detach();
-      if(listening)canvas.removeEventListener('webglcontextrestored',applyClearColor);
+      if(listening)canvas.removeEventListener('webglcontextrestored',configureRenderer);
       for(const [,element] of labels)element.remove();
       labels.length=0;
       renderer?.dispose();
@@ -246,11 +271,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
   const draw=()=>{require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);updateLabels();};
   try{
     renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
-    applyClearColor();
-    // Three rebuilds its background state on restore. This listener runs
-    // after the renderer's own listener and reapplies the mounted view color.
-    canvas.addEventListener('webglcontextrestored',applyClearColor);listening=true;
-    renderer.shadowMap.enabled=(source.lights??[]).some(l=>l.castsShadow===true);
+    configureRenderer();
+    // Reapply view settings after Three rebuilds the renderer on restore.
+    canvas.addEventListener('webglcontextrestored',configureRenderer);listening=true;
     if(overlay){
       for(const node of source.nodes){
         if(!node.label)continue;
@@ -273,8 +296,12 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false}={}
     return fitted;
   };
   return {...built,fit,
-    resize(width,height,pixelRatio=1){
+    resize(width,height,pixelRatio){
       require(!stopped,'renderer','disposed');
+      if(pixelRatio===undefined){
+        const dpr=high?canvas.ownerDocument?.defaultView?.devicePixelRatio:1;
+        pixelRatio=Number.isFinite(dpr)?Math.min(2,Math.max(1,dpr)):1;
+      }
       require(num(width,1,4096)&&num(height,1,4096)&&num(pixelRatio,.25,2),'viewport','unsupported size');
       renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
       const previousAspect=aspect;

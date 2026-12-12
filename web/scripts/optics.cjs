@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
 const {resolve, extname} = require('node:path');
+const {pathToFileURL} = require('node:url');
 const origin = 'https://optics.test';
 const types = {'.html':'text/html','.js':'text/javascript','.json':'application/json',
   '.css':'text/css','.wasm':'application/wasm'};
@@ -11,7 +12,7 @@ async function check(browser, viewport) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type()==='error') errors.push(m.text()); });
-  await page.route('**/*', route => {
+  await page.context().route('**/*', route => {
     const url = new URL(route.request().url());
     const allowed = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/optics\.wasm)$/;
     if (url.origin !== origin || !allowed.test(url.pathname)) {
@@ -29,7 +30,13 @@ async function check(browser, viewport) {
     }, previous);
     const s = await state();
     assert.equal(s.state,'ready',[...errors,...await page.locator('.error,#status').allTextContents()].join('\n'));
-    return s;
+    const metrics=await control('comparison').evaluate(el=>({...el.dataset}));
+    assert.ok(Number(metrics.total)>0);
+    if(s.mode==='strict'){
+      assert.equal(Number(metrics.changed),0,'Displayed RGBA drift '+JSON.stringify(metrics));
+      assert.equal(metrics.max,'0');
+    }
+    return {...s,...metrics};
   }
   async function change(action) {
     const {frame} = await state();
@@ -64,11 +71,64 @@ async function check(browser, viewport) {
   assert.equal(initial.transmission,'on');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   for (const id of ['three','rust']) {
-    assert.deepEqual(await control(id).evaluate(c=>[c.width,c.height]),[336,224]);
+    assert.deepEqual(await control(id).evaluate(c=>[c.width,c.height]),[600,400]);
   }
+  // Independently read the real presented surfaces. A compare counter alone
+  // would miss a stale texture, wrong Y axis, second sRGB pass or bad alpha.
+  async function exact(){
+    const result=await page.evaluate(()=>{
+      const a=document.getElementById('three'),b=document.getElementById('rust');
+      const gl=a.getContext('webgl2'),w=b.width,h=b.height;
+      const bytes=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+      const ref=b.getContext('2d').getImageData(0,0,w,h).data;
+      let changed=0, energy=0;
+      for(let y=0;y<h;y++)for(let x=0;x<w*4;x++){
+        if(bytes[(h-1-y)*w*4+x]!==ref[y*w*4+x])changed++;
+        if(x%4!==3)energy+=ref[y*w*4+x];
+      }
+      return {changed,energy};
+    });
+    assert.ok(result.energy>100000);
+    assert.equal(result.changed,0);
+  }
+  await exact();
   const glass = await both();
+  const replay=await change(()=>control('replay').click());
+  assert.equal(replay.ior,'2.11');
+  assert.equal(replay.x,'0.09');
+  assert.equal(replay.history,'0.65');
+  await exact();
+  changed(glass,await both(),'high-index replay');
+  const selectMode=kind=>change(()=>page.locator('input[value="'+kind+'"]').check());
+  const gpu=await selectMode('gpu');
+  assert.ok(await control('history').isDisabled());
+  function closeToRust(frame){
+    console.log('GPU vs Rust',frame.shape,frame.changed,'/',frame.total,'max',frame.max,'MAE',frame.mae);
+    assert.equal(frame.mode,'gpu');
+    assert.ok(Number(frame.mae)<.08 && Number(frame.changed)/Number(frame.total)<.008,
+      'GPU image drift '+JSON.stringify(frame));
+  }
+  closeToRust(gpu);
+  if(viewport.width>600) {
+    for(const shape of ['cylinder','slab','sphere']){
+      const current=await change(()=>control('shape').selectOption(shape));
+      closeToRust(current);
+    }
+    await control('guide').selectOption('delta');
+    await control('guide').selectOption('color');
+  }
+  const raster=await selectMode('raster');
+  assert.equal(raster.mode,'raster');
+  console.log('Three raster vs Rust',raster.changed,'/',raster.total,'max',raster.max,'MAE',raster.mae);
+  assert.ok(Number(raster.changed)>1000);
+  assert.ok((await pixels('three')).some((v,i)=>i%4===0&&v>175));
+  await change(()=>control('reset').click());
+  await exact();
+  await change(()=>control('quality').selectOption('336'));
   assert.equal((await change(()=>control('ior').press('Home'))).ior,'1');
   const matched = await both();
+  await exact();
   changed(glass,matched,'index of refraction');
   assert.equal((await change(()=>control('transmission').uncheck())).transmission,'off');
   assert.ok(await control('ior').isDisabled());
@@ -78,6 +138,7 @@ async function check(browser, viewport) {
   assert.equal(await control('history').inputValue(),'0.95');
   assert.equal((await change(()=>control('position').press('End'))).x,'0.8');
   changed(opaque,await both(),'lens motion');
+  await exact();
   await control('guide').selectOption('motion');
   const motion = await pixels('rust');
   assert.ok(motion.some((r,i)=>i%4===0 && r<100 && motion[i+1]>200 && motion[i+2]>180),
@@ -101,5 +162,18 @@ async function check(browser, viewport) {
   });
   try {
     for (const size of [{width:1024,height:740},{width:390,height:844}]) await check(browser,size);
+    const page=await browser.newPage({offline:true});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+    await page.goto(pathToFileURL(resolve(__dirname,'../build/Optique.html')).href);
+    try {
+      await page.waitForFunction(()=>['ready','error'].includes(document.querySelector('#status').dataset.state));
+      assert.equal(await page.locator('#status').getAttribute('data-state'),'ready',
+        await page.locator('#status').textContent());
+      assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
+      assert.deepEqual(errors,[]);
+      console.log('Offline file:// strict comparison OK');
+    } finally { if(errors.length)console.error(errors);await page.close(); }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

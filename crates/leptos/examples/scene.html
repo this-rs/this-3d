@@ -6,26 +6,41 @@
 <script type="importmap">
 {"imports":{
   "three":"../../../web/node_modules/three/build/three.module.js",
-  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js"
+  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js",
+  "@this-rs/3d/optics/three":"../../../web/src/optics-three.js"
 }}
 </script>
 <main data-mounts="0" data-disposals="0"></main>
 <button id="stop" disabled>Stop</button>
+<p id="method"></p>
 <script type="module">
-import init, {mount} from '../target/browser/scene.js';
+import init, {mount, traceScene} from '../target/browser/scene.js';
 import {mountThree} from '../three.js';
+import {createThreeOpticsMount} from '../three-optics.js';
 
 const doc = {
   version: '2',
   camera: {kind: 'perspective', position: [0,0,4], target: [0,0,0]},
-  materials: [{id: 'orange', baseColor: '#f04f21'}],
-  nodes: [{id: 'ball', material: 'orange', primitive: {kind: 'sphere', radius: 1}}],
+  materials: [
+    {id:'glass', transmission:1, thickness:2, ior:2.11, roughness:0.03,
+      attenuationColor:'#b3ecff', attenuationDistance:4},
+    {id:'orange', baseColor:'#f04f21', emissive:'#f04f21', emissiveIntensity:0.5},
+  ],
+  nodes: [
+    {id:'ball', material:'glass', position:[0.09,0,0], primitive:{kind:'sphere', radius:1}},
+    {id:'target', material:'orange', position:[0.25,0.2,-2],
+      primitive:{kind:'box', width:2.1, height:2, depth:0.1}},
+  ],
 };
 await init();
 const root = document.querySelector('main');
 const stop = document.querySelector('#stop');
+const raster = new URLSearchParams(location.search).get('mode') === 'raster';
+document.querySelector('#method').textContent = raster
+  ? 'Three.js uses rasterized materials.' : 'Both backends use the Rust optical kernel.';
+const adapter = raster ? mountThree : createThreeOpticsMount(traceScene);
 const unmount = mount(root, JSON.stringify(doc), (...args) => {
-  const dispose = mountThree(...args);
+  const dispose = adapter(...args);
   ++root.dataset.mounts;
   return () => { dispose(); ++root.dataset.disposals; };
 });

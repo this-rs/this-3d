@@ -1,68 +1,61 @@
-# Une sphère, deux rendus
+# Optique · comparer les pixels
 
-Le même [document SceneV2](./scene.json) alimente deux images de 336 × 224 pixels.
-Les deux vues partagent la caméra, l’éclairage et la géométrie.
-Le rendu Three.js utilise WebGL 2. Le tracé de rayons Rust tourne dans le
-navigateur via WebAssembly et dépose ses pixels dans un canevas 2D indépendant.
+La [scène SceneV2](./scene.json) contient une mire colorée derrière une sphère de verre.
+Cliquez sur **Essai à 2,11** pour placer la sphère à 0,09 m sur X avec un indice
+de 2,11 et un historique de 65 %. Glissez sur les images pour déplacer le verre.
 
 ## Lancer
 
-Depuis la racine du dépôt, avec Node 22 ou plus récent, Rust stable et Python 3.
+Depuis la racine du dépôt avec Node 22+, Rust stable et Python 3.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cd web
-npm ci --ignore-scripts
-npm run optics
+npm ci --prefix web --ignore-scripts
+npm --prefix web run optics
 ```
 
 Ouvrez [la comparaison locale](http://127.0.0.1:8031/examples/optics/).
-La commande compile le moteur Rust puis sert les fichiers locaux. Pour
-compiler le module seul, lancez `bash wasm/build.sh --optics` depuis la racine.
+Après une mise à jour, relancez la commande pour recompiler le WASM.
+
+Pour transporter la démo, lancez `npm --prefix web run optics:offline` puis
+ouvrez `web/build/Optique.html` dans un navigateur moderne avec WebGL 2.
+Ce fichier embarque les scripts, les deux workers, Three.js, le WASM, les styles
+et le JSON. Il fonctionne sans serveur et sans connexion.
+
+## Trois modes
+
+| Vue de gauche | Calcul | Comparaison avec la vue Rust |
+| --- | --- | --- |
+| Parité stricte | Capture des objets Three.js, calcul dans une instance Rust/WASM dédiée et présentation WebGL 2 | Objectif de zéro pixel différent. Chaque vue a son propre calcul et son propre historique. |
+| Rayons GPU | Shader GLSL indépendant, intersections et réfraction aux deux interfaces | Une précision différente peut déplacer des silhouettes ou des reflets. L’écart réel reste visible. |
+| Rastérisation | Matériau physique Three.js haute qualité et ombres filtrées | Le fond est échantillonné à partir d’une épaisseur estimée. Un indice élevé peut masquer des bandes entières. |
+
+La droite trace le document JSON dans un worker Rust/WASM et affiche le résultat
+par Canvas 2D. Le compteur relit les deux tampons d’image à leur résolution de
+calcul, avant le redimensionnement CSS. Une différence de 1 sur un seul canal RGBA
+suffit à compter le pixel. Aucun seuil ne masque les erreurs. Aucune image de
+référence ne remplace les pixels du GPU. Si une vue échoue, la comparaison
+devient indisponible.
 
 ## Expériences
 
-1. **Réfraction.** Ramenez l’indice à 1 puis rétablissez 1,52. Cherchez
-   les bandes rouges à travers la sphère. À indice égal à celui du milieu
-   extérieur, la lumière passe sans déviation. La teinte dépend également
-   de l’absorption. Coupez la transmission pour rendre la sphère opaque.
-2. **Profondeur.** Choisissez « Profondeur » dans la vue Rust. Le dégradé
-   représente la profondeur de la première surface sur l’axe de la caméra,
-   du clair à 3 m au sombre à 9 m. Même transparente, la sphère est la
-   première surface rencontrée.
-3. **Mouvement.** Choisissez « Mouvement », puis modifiez la position
-   horizontale. Les pixels turquoise retrouvent leur position précédente
-   à gauche, les pixels orange à droite. La couleur sature au-delà de
-   trois pixels de déplacement. Les vecteurs suivent la surface de la
-   sphère et ignorent le mouvement apparent des bandes réfractées.
-4. **Écart temporel.** Sélectionnez cette vue, coupez la transmission,
-   réglez l’historique à 95 % puis déplacez la sphère. Les pixels orange
-   indiquent où le mélange change l’image affichée. Les différences sont
-   faibles sur cette scène. Comparez avec « Image finale », puis réactivez
-   la transmission et déplacez à nouveau la sphère.
+- **Géométrie** — Comparez la sphère, le cylindre et la lame inclinée à 32°.
+  Le cylindre concentre les bandes suivant un seul axe. La lame produit un
+  déplacement latéral. Une garde de 1 mm évite les faces confondues avec le sol.
+- **Échantillonnage** — Le calcul rapide utilise un rayon central par pixel.
+  Les réglages Fin et Détail moyennent quatre échantillons en lumière linéaire
+  pour les deux traceurs. Le mode rastérisé dépend du MSAA du navigateur.
+- **Écart entre rendus** — Les pixels orange représentent le maximum de l’écart
+  des canaux, amplifié 16 fois. Le compteur utilise les valeurs originales.
+- **Profondeur** — Le dégradé suit la première surface sur l’axe de la caméra,
+  du clair à 3 m au sombre à 9 m. Le verre reste la première surface.
+- **Mouvement** — Le vecteur pointe vers la position précédente du même point
+  de la surface. Le turquoise indique la gauche et l’orange la droite.
+- **Écart temporel** — En mode strict, coupez la transmission, réglez
+  l’historique à 95 % et déplacez la forme. L’orange amplifie 96 fois les écarts
+  avec l’image brute. Les métaux, le verre et les contours à couverture mixte
+  sont exclus du mélange. Un changement de vue diagnostique conserve les données.
+  Les modes GPU et rastérisé comparent les images sans filtre temporel.
 
-## Lire l’écart temporel
-
-Le calcul compare deux versions de la **même** image, avant et après
-filtrage temporel. Pour chaque pixel, la démo convertit la couleur brute
-en sRGB 8 bits et retient le plus grand écart absolu des trois canaux avec
-le rendu filtré. L’intensité orange amplifie cet écart 96 fois et sature à
-partir de trois niveaux. Le fond gris sert de repère. Le compteur indique
-le nombre de pixels dont au moins un canal change après quantification.
-
-Le curseur limite le poids de l’image précédente. Le moteur vérifie l’identité
-et la profondeur de la surface reprojetée. Il exclut le verre et le métal
-du mélange, car les objets réfractés ou réfléchis peuvent se déplacer
-différemment de la première surface touchée. Avec la sphère transparente,
-il est donc normal que le compteur reste à zéro.
-
-Tout réglage autre que la position réinitialise l’historique. Changer de
-vue affiche les données déjà calculées et conserve la dernière paire
-d’images. Ce traitement fonctionne sans IA.
-
-## Comparer les moteurs
-
-Three.js échantillonne l’image disponible à l’écran avec une épaisseur
-de 2,06 m. Le moteur Rust suit les intersections avec la surface courbe et
-calcule le trajet dans le verre. La comparaison vise à rendre ces différences
-visibles. Les deux méthodes ne garantissent pas des couleurs identiques.
+Les [interfaces réutilisables](../../../docs/hybrid-optics.md) et
+[l’adaptateur Leptos](../../../crates/leptos/README.md) fonctionnent en dehors de la démo.

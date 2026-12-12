@@ -34,10 +34,25 @@ pub extern "C" fn optics_input(len: usize) -> *mut u8 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn optics_render(w: u32, h: u32, weight: f32, reset: u32) -> *const u8 {
+    optics_render_samples_v1(w, h, weight, reset, 1)
+}
+
+/// Optional extension of ABI 1. The original entry point stays single-sample.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_render_samples_v1(
+    w: u32,
+    h: u32,
+    weight: f32,
+    reset: u32,
+    samples: u32,
+) -> *const u8 {
     STATE.with_borrow_mut(|s| {
         let result = std::str::from_utf8(&s.input)
             .map_err(|e| e.to_string())
-            .and_then(|source| s.renderer.render(source, w, h, weight, reset != 0));
+            .and_then(|source| {
+                s.renderer
+                    .render_with_samples(source, w, h, weight, reset != 0, samples)
+            });
         match result {
             Ok(pixels) => {
                 s.error.clear();

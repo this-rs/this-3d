@@ -1,5 +1,22 @@
 import {validateSceneV2} from './scene-schema.js';
 
+// Match Rust's inverse half-byte thresholds on the Float32 colour guides.
+const thresholds = Float64Array.from({length:255}, (_,i) => {
+  const s = (i + .5) / 255;
+  return s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4;
+});
+
+export function encodeSrgbByte(linear) {
+  const v = Math.fround(linear);
+  let lo = 0, hi = thresholds.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (thresholds[mid] <= v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 const required = [
   'optics_abi', 'optics_input', 'optics_render', 'optics_error', 'optics_error_len',
   'optics_color', 'optics_depth', 'optics_ids', 'optics_motion', 'optics_previous_depth', 'optics_clear',
@@ -31,9 +48,12 @@ export async function createOpticsRenderer(wasm) {
       if (![width,height].every(x => Number.isInteger(x) && x >= 1 && x <= 4096) ||
           width * height > 1048576) throw new RangeError('Invalid optics dimensions');
       if (!options || Object.getPrototypeOf(options) !== Object.prototype ||
-          Object.keys(options).some(k => k !== 'historyWeight' && k !== 'reset'))
+          Object.keys(options).some(k => k !== 'historyWeight' && k !== 'reset' && k !== 'samples'))
         throw new TypeError('Invalid optics options');
-      const {historyWeight = 0, reset = false} = options;
+      const {historyWeight = 0, reset = false, samples = 1} = options;
+      if (samples !== 1 && samples !== 4) throw new RangeError('Optics samples must be 1 or 4');
+      if (samples === 4 && typeof api.optics_render_samples_v1 !== 'function')
+        throw new Error('Optics WASM lacks 4× sampling support. Rebuild optics.wasm.');
       if (!Number.isFinite(historyWeight) || historyWeight < 0 || historyWeight > .95 ||
           typeof reset !== 'boolean') throw new RangeError('Invalid optics history parameters');
 
@@ -44,7 +64,9 @@ export async function createOpticsRenderer(wasm) {
       const ptr = api.optics_input(bytes.length);
       if (!ptr) failed();
       new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
-      const rgba = api.optics_render(width, height, historyWeight, Number(reset));
+      const rgba = samples === 1
+        ? api.optics_render(width, height, historyWeight, Number(reset))
+        : api.optics_render_samples_v1(width, height, historyWeight, Number(reset), samples);
       if (!rgba) failed();
       pixels = width * height;
       // Allocation and rendering can grow WASM memory. Never cache or expose a view.

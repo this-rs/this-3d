@@ -10,7 +10,8 @@ use scene::Scene;
 use trace::Ray;
 
 /// Raw, unfiltered primary-surface evidence, row-major from the top left.
-/// Linear RGB can exceed one. Depth is camera-forward Z in metres.
+/// Linear RGB is the spatial sample average and can exceed one. Depth, IDs
+/// and motion always follow the centre ray. Depth is camera-forward Z in metres.
 /// Motion is current-to-previous displacement in pixels (right and down).
 /// IDs start at 1 in lexical visible-node order. Background ID and Z are zero.
 /// Zero previous depth marks a missing or invalid reprojection.
@@ -24,16 +25,42 @@ pub struct Frame {
     pub previous_depth: Vec<f32>,
 }
 
+// Each threshold is the first linear f32 rounding to the next sRGB byte.
+// Invert the half-byte boundaries once, at compile time. On the curved branch
+// compare linear^5 to normalized_sRGB^12 (2.4 = 12/5) to avoid platform powf
+// variability, including in the last bit at rounding boundaries.
+const SRGB_THRESHOLDS: [f32; 255] = {
+    let mut result = [0.; 255];
+    let mut i = 0;
+    while i < 255 {
+        let s = (i as f64 + 0.5) / 255.;
+        let normalized = (s + 0.055) / 1.055;
+        let cube = normalized * normalized * normalized;
+        let boundary = cube * cube * cube * cube;
+        let (mut lo, mut hi) = (0, 1_f32.to_bits());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let v = f32::from_bits(mid) as f64;
+            let below = if s <= 0.04045 {
+                v * 12.92 < s
+            } else {
+                v * v * v * v * v < boundary
+            };
+            if below {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        result[i] = f32::from_bits(lo);
+        i += 1;
+    }
+    result
+};
+
 /// Convert linear RGB into clamped sRGB RGBA8 for a canvas or image encoder.
 pub fn rgba8(color: &[[f32; 3]]) -> Vec<u8> {
-    let encode = |v: f32| {
-        let srgb = if v <= 0.0031308 {
-            12.92 * v
-        } else {
-            1.055 * v.min(1.).powf(1. / 2.4) - 0.055
-        };
-        (srgb * 255.).round() as u8
-    };
+    let encode = |v: f32| SRGB_THRESHOLDS.partition_point(|&threshold| threshold <= v) as u8;
     color
         .iter()
         .flat_map(|&[r, g, b]| [encode(r), encode(g), encode(b), 255])
@@ -59,7 +86,13 @@ impl Scene {
                     && a.receives == b.receives
             })
     }
-    fn trace(&self, width: u32, height: u32, previous: Option<&Self>) -> Frame {
+    fn trace(
+        &self,
+        width: u32,
+        height: u32,
+        previous: Option<&Self>,
+        samples: u32,
+    ) -> (Frame, Vec<f32>) {
         let n = (width * height) as usize;
         let mut frame = Frame {
             width,
@@ -70,25 +103,53 @@ impl Scene {
             motion: vec![[0.; 2]; n],
             previous_depth: vec![0.; n],
         };
+        let mut history_mask = vec![0.; n];
         let c = &self.camera;
         let cx = f64::from(width) * 0.5;
         let cy = f64::from(height) * 0.5;
         let focal = cy / c.tan;
+        let primary = |px: f64, py: f64| {
+            let direction = (c.forward * focal + c.right * px + c.up * py).normalize();
+            let ray = Ray {
+                origin: c.eye,
+                direction,
+            };
+            let cosine = direction.dot(c.forward);
+            let hit = self.hit(ray, c.near / cosine, c.far / cosine);
+            (ray, cosine, hit)
+        };
         for y in 0..height {
             for x in 0..width {
                 let px = f64::from(x) + 0.5 - cx;
                 let py = cy - (f64::from(y) + 0.5);
-                let direction = (c.forward * focal + c.right * px + c.up * py).normalize();
-                let ray = Ray {
-                    origin: c.eye,
-                    direction,
-                };
-                let cosine = direction.dot(c.forward);
-                let Some(hit) = self.hit(ray, c.near / cosine, c.far / cosine) else {
+                let i = (y * width + x) as usize;
+                let (ray, cosine, hit) = primary(px, py);
+                let mut uniform = true;
+                if samples == 4 {
+                    // Independent 2×2 stratified colour samples, even if the
+                    // centre ray misses. Average radiance before sRGB encoding.
+                    let mut sum = glam::DVec3::ZERO;
+                    for dy in [0.25, -0.25] {
+                        for dx in [-0.25, 0.25] {
+                            let (subray, _, subhit) = primary(px + dx, py + dy);
+                            uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
+                            sum += subhit.map_or_else(trace::sky, |h| self.shade(subray, h));
+                        }
+                    }
+                    frame.color[i] = (sum * 0.25).as_vec3().to_array();
+                }
+                let Some(hit) = hit else {
                     continue;
                 };
-                let i = (y * width + x) as usize;
-                frame.color[i] = self.shade(ray, hit).as_vec3().to_array();
+                if samples == 1 {
+                    frame.color[i] = self.shade(ray, hit).as_vec3().to_array();
+                }
+                // Secondary paths and mixed coverage do not track a single
+                // surface. Exclude these pixels from both halves of reprojection.
+                let surface = self.objects[hit.object].surface;
+                if uniform && surface.transmit == 0. && surface.metal == 0. {
+                    history_mask[i] = 1.;
+                }
                 frame.depth[i] = (hit.t * cosine) as f32;
                 frame.ids[i] = hit.object as u32 + 1;
                 if let Some(old) = previous {
@@ -109,7 +170,7 @@ impl Scene {
                 }
             }
         }
-        frame
+        (frame, history_mask)
     }
 }
 
@@ -117,7 +178,8 @@ impl Scene {
 pub fn render_json(source: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
     validate_canvas(width, height)?;
     let scene = Scene::parse(source)?;
-    Ok(rgba8(&scene.trace(width, height, None).color))
+    let (frame, _) = scene.trace(width, height, None, 1);
+    Ok(rgba8(&frame.color))
 }
 
 /// Keep one renderer per independent camera or viewport.
@@ -126,6 +188,7 @@ pub struct Renderer {
     scene: Option<Scene>,
     last: Option<Frame>,
     history: temporal::History,
+    last_samples: u32,
 }
 impl Renderer {
     /// Last successfully rendered raw image and motion guides.
@@ -148,7 +211,24 @@ impl Renderer {
         history_weight: f32,
         reset: bool,
     ) -> Result<Vec<u8>, String> {
+        self.render_with_samples(source, width, height, history_weight, reset, 1)
+    }
+
+    /// Trace one centre sample or four stratified samples per pixel.
+    /// A sampling change automatically discards incompatible temporal history.
+    pub fn render_with_samples(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+    ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
+        if !matches!(samples, 1 | 4) {
+            return Err("samples must be 1 or 4".into());
+        }
         if !(0.0..=0.95).contains(&history_weight) {
             return Err("invalid history weight".into());
         }
@@ -160,26 +240,10 @@ impl Renderer {
         let previous = self
             .scene
             .as_ref()
-            .filter(|s| !reset && same_size && scene.compatible(s));
-        let frame = scene.trace(width, height, previous);
-        // Secondary paths do not follow the motion of the first surface.
-        // Never reuse a previous image of glass or reflective metal there.
-        let mask: Vec<_> = frame
-            .ids
-            .iter()
-            .map(|&id| {
-                if id == 0 {
-                    return 0.;
-                }
-                let s = scene.objects[id as usize - 1].surface;
-                if s.transmit > 0. || s.metal > 0. {
-                    0.
-                } else {
-                    1.
-                }
-            })
-            .collect();
+            .filter(|s| !reset && same_size && self.last_samples == samples && scene.compatible(s));
+        let (frame, mask) = scene.trace(width, height, previous, samples);
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
+        self.last_samples = samples;
         self.scene = Some(scene);
         self.last = Some(frame);
         Ok(rgba8(&resolved))
