@@ -5,7 +5,10 @@
 //! a uniform body acceleration and a pressure projection. Time integration and
 //! splitting are first order. This is not a turbulence or free-surface model.
 //! A separate [passive fraction transport](Grid::advect_fraction) reads prescribed
-//! MAC velocities; it does not change the pressure solve. No compressibility.
+//! MAC velocities. [`Grid::step_with_fraction`] stages the physical step, corrects
+//! its rounded face fluxes to exact local balance under an explicit velocity
+//! correction budget, and transports a passive fraction on those same faces.
+//! Neither path models interface pressure. No compressibility.
 //! The optional, experimental sphere
 //! penalty supports a single prescribed or dynamic sphere in a periodic box.
 //!
@@ -13,7 +16,9 @@
 //! in m²/s. The projection potential is kinematic pressure integrated over time
 //! (m²/s), not pressure in pascals. All buffers are provided by the caller.
 
+mod flux;
 mod fraction;
+pub use flux::{FluxOptions, FluxReport};
 mod moving_sphere;
 pub use moving_sphere::{CoupledPhysics, MovingSphere, SphereBody, SphereImpulse, SphereLoad};
 mod sphere;
@@ -69,12 +74,12 @@ impl Grid {
             .iter()
             .all(|n| (MIN_CELLS..=MAX_CELLS).contains(n));
         let spacing_ok = h > 0.0 && h <= MAX_SPACING;
-        // Three face vectors + four CG vectors fit in at most 8N entries
-        // because each axis has at least three cells.
+        // The atomic velocity+fraction step needs at most 13N entries:
+        // two sets of faces (each <= 4N) plus five scalar vectors.
         let capacity = nx
             .checked_mul(ny)
             .and_then(|n| n.checked_mul(nz))
-            .and_then(|n| n.checked_mul(8));
+            .and_then(|n| n.checked_mul(13));
         if !dimensions_ok || !spacing_ok || capacity.is_none() {
             return Err(FluidError::InvalidGrid);
         }

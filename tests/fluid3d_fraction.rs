@@ -322,3 +322,51 @@ fn local_balance_summed_outflow_and_rounded_candidate_are_separate_gates() {
         FluidError::InvalidInput("unbounded fraction candidate")
     );
 }
+
+#[test]
+fn rounded_zero_is_not_an_exact_balance_certificate_for_prescribed_faces() {
+    let g = Grid::new(3, 3, 3, 1.0).unwrap();
+    let vals: [[f64; 3]; 3] = [
+        [-0.7001439405185668, -0.7888922384715742, 0.5875821108141808],
+        [
+            -0.48732455285779275,
+            -0.7529570932362846,
+            0.8901330025498035,
+        ],
+        [1.1874684933763595, 1.5418493317078588, -1.4777151133639845],
+    ];
+    // Independent exact integer oracle: every input is an integer times
+    // 2^-54, and its scaled integer fits i128 without rounding or overflow.
+    // The usual f64 reduction hides nonzero +/-2^-52 residuals.
+    for (q, exact) in [0_i128, -4, 4].into_iter().enumerate() {
+        let mut rounded = 0.0;
+        let mut integer = 0_i128;
+        for axis in vals {
+            rounded += axis[(q + 1) % 3] - axis[q];
+            integer += (axis[(q + 1) % 3] * (1_u64 << 54) as f64) as i128
+                - (axis[q] * (1_u64 << 54) as f64) as i128;
+        }
+        assert_eq!(rounded, 0.0);
+        assert_eq!(integer, exact);
+    }
+    let mut f = faces(&g, [0.0; 3]);
+    for k in 0..3 {
+        for j in 0..3 {
+            for i in 0..=3 {
+                f[0][g.u_index(i, j, k)] = vals[0][(i + j + k) % 3];
+                f[1][g.v_index(j, i, k)] = vals[1][(i + j + k) % 3];
+                f[2][g.w_index(j, k, i)] = vals[2][(i + j + k) % 3];
+            }
+        }
+    }
+    assert_eq!(g.divergence_rms(&f[0], &f[1], &f[2]), 0.0);
+    let mut c = vec![1.0; g.cell_count()];
+    let mut scratch = vec![f64::NAN; g.cell_count()];
+    // q=0 stages normally, q=1 produces the historical candidate 1+ULP.
+    assert_eq!(
+        advance(&g, &mut c, &f, 0.18000286460662743, &mut scratch),
+        Err(FluidError::InvalidInput("unbounded fraction candidate"))
+    );
+    assert!(c.iter().all(|x| x.to_bits() == 1.0_f64.to_bits()));
+    assert_eq!(scratch[0], 1.0_f64.next_down());
+}
