@@ -172,8 +172,48 @@ impl Grid {
                 }
             }
         }
-        self.copy_end_faces(u, v, w);
+        self.copy_liquid_end_faces(u, v, w, liquid);
         Ok(iterations)
+    }
+
+    // Periodic seam twins are copied only where the seam face touches liquid.
+    // A gas-gas seam keeps both of its input representations (admission
+    // accepts `+0.0 == -0.0`, so an unconditional copy would change bits).
+    // Wall faces have no twin and are never written.
+    fn copy_liquid_end_faces(&self, u: &mut [f64], v: &mut [f64], w: &mut [f64], liquid: &[bool]) {
+        if self.axes[0] == Axis::Periodic {
+            for k in 0..self.nz {
+                for j in 0..self.ny {
+                    if liquid[self.cell_index(0, j, k)]
+                        || liquid[self.cell_index(self.nx - 1, j, k)]
+                    {
+                        u[self.u_index(self.nx, j, k)] = u[self.u_index(0, j, k)];
+                    }
+                }
+            }
+        }
+        if self.axes[1] == Axis::Periodic {
+            for k in 0..self.nz {
+                for i in 0..self.nx {
+                    if liquid[self.cell_index(i, 0, k)]
+                        || liquid[self.cell_index(i, self.ny - 1, k)]
+                    {
+                        v[self.v_index(i, self.ny, k)] = v[self.v_index(i, 0, k)];
+                    }
+                }
+            }
+        }
+        if self.axes[2] == Axis::Periodic {
+            for j in 0..self.ny {
+                for i in 0..self.nx {
+                    if liquid[self.cell_index(i, j, 0)]
+                        || liquid[self.cell_index(i, j, self.nz - 1)]
+                    {
+                        w[self.w_index(i, j, self.nz)] = w[self.w_index(i, j, 0)];
+                    }
+                }
+            }
+        }
     }
 
     // Cell across the low face of `pos` along `axis`, if that face is interior

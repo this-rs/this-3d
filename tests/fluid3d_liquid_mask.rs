@@ -117,6 +117,63 @@ fn oracle_velocities(g: &Grid, mask: &[bool], q: &[f64]) -> (Vec<f64>, Vec<f64>,
     (u, v, w)
 }
 
+// Gate 4, in full: every face whose two sides are gas (or a wall face next to a
+// gas cell) keeps its input bits, INCLUDING the periodic high twins i = N, k = N.
+fn assert_gas_faces_unchanged(
+    g: &Grid,
+    mask: &[bool],
+    after: (&[f64], &[f64], &[f64]),
+    before: (&[f64], &[f64], &[f64]),
+) {
+    let gas = |i: usize, j: usize, k: usize| !mask[cell(i % N, j, k % N)];
+    for k in 0..N {
+        for j in 0..N {
+            for i in 0..=N {
+                // u face i sits between cells i-1 and i (periodic in x).
+                if gas(i + N - 1, j, k) && gas(i, j, k) {
+                    let f = g.u_index(i, j, k);
+                    assert_eq!(
+                        after.0[f].to_bits(),
+                        before.0[f].to_bits(),
+                        "u face {i},{j},{k}"
+                    );
+                }
+            }
+        }
+    }
+    for k in 0..N {
+        for i in 0..N {
+            for j in 0..=N {
+                // v face j sits between cells j-1 and j; j = 0 and j = N are walls.
+                let low_gas = j == 0 || gas(i, j - 1, k);
+                let high_gas = j == N || gas(i, j, k);
+                if low_gas && high_gas {
+                    let f = g.v_index(i, j, k);
+                    assert_eq!(
+                        after.1[f].to_bits(),
+                        before.1[f].to_bits(),
+                        "v face {i},{j},{k}"
+                    );
+                }
+            }
+        }
+    }
+    for j in 0..N {
+        for i in 0..N {
+            for k in 0..=N {
+                if gas(i, j, k + N - 1) && gas(i, j, k) {
+                    let f = g.w_index(i, j, k);
+                    assert_eq!(
+                        after.2[f].to_bits(),
+                        before.2[f].to_bits(),
+                        "w face {i},{j},{k}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // Returns (RMS, max-abs) of the cell divergence over liquid cells, in 1/s.
 fn liquid_divergence(g: &Grid, mask: &[bool], u: &[f64], v: &[f64], w: &[f64]) -> (f64, f64) {
     let (mut sum_sq, mut worst, mut count) = (0.0_f64, 0.0_f64, 0usize);
@@ -186,31 +243,8 @@ fn exact_oracle_is_recovered_on_liquid_touching_faces() {
         "liquid-touching residual {worst_liquid_face}"
     );
 
-    // Gate 4: gas-gas faces are bitwise unchanged.
-    for k in 0..N {
-        for j in 0..N {
-            for i in 0..N {
-                let high = cell(i, j, k);
-                let low_x = cell((i + N - 1) % N, j, k);
-                if !mask[low_x] && !mask[high] {
-                    let f = g.u_index(i, j, k);
-                    assert_eq!(u[f].to_bits(), before.0[f].to_bits());
-                }
-                if j > 0 {
-                    let low_y = cell(i, j - 1, k);
-                    if !mask[low_y] && !mask[high] {
-                        let f = g.v_index(i, j, k);
-                        assert_eq!(v[f].to_bits(), before.1[f].to_bits());
-                    }
-                }
-                let low_z = cell(i, j, (k + N - 1) % N);
-                if !mask[low_z] && !mask[high] {
-                    let f = g.w_index(i, j, k);
-                    assert_eq!(w[f].to_bits(), before.2[f].to_bits());
-                }
-            }
-        }
-    }
+    // Gate 4: gas-gas faces are bitwise unchanged, periodic twins included.
+    assert_gas_faces_unchanged(&g, &mask, (&u, &v, &w), (&before.0, &before.1, &before.2));
 
     // Gate 5: liquid-cell divergence of the output is within the tolerance.
     let (rms_div, max_div) = liquid_divergence(&g, &mask, &u, &v, &w);
@@ -251,9 +285,7 @@ fn rejects_without_changing_fields() {
         assert!(result.is_err(), "{name} must be rejected");
         assert_eq!(u.len(), u_in.len());
         assert!(
-            u.iter()
-                .zip(&u_in)
-                .all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())),
+            u.iter().zip(&u_in).all(|(a, b)| a.to_bits() == b.to_bits()),
             "{name} changed u"
         );
         assert!(v.iter().zip(&v0).all(|(a, b)| a.to_bits() == b.to_bits()));
@@ -318,24 +350,59 @@ fn arbitrary_velocities_on_a_blob_are_projected_on_liquid() {
     }
     let gas_before = (u.clone(), v.clone(), w.clone());
     let mut scratch = vec![0.0; g.workspace_len()];
-    g.project_masked(&mut u, &mut v, &mut w, &mask, &mut scratch, options())
+    let iterations = g
+        .project_masked(&mut u, &mut v, &mut w, &mask, &mut scratch, options())
         .expect("blob projection must converge");
 
     let (rms, max) = liquid_divergence(&g, &mask, &u, &v, &w);
-    eprintln!("blob liquid divergence rms={rms:e} max={max:e}");
+    eprintln!("blob liquid divergence rms={rms:e} max={max:e} iterations={iterations}");
     assert!(rms <= 1e-12, "blob RMS divergence {rms}");
+    assert_gas_faces_unchanged(
+        &g,
+        &mask,
+        (&u, &v, &w),
+        (&gas_before.0, &gas_before.1, &gas_before.2),
+    );
+}
 
-    for k in 0..N {
-        for j in 0..N {
-            for i in 0..N {
-                let high = cell(i, j, k);
-                if !mask[high] && !mask[cell((i + N - 1) % N, j, k)] {
-                    let f = g.u_index(i, j, k);
-                    assert_eq!(u[f].to_bits(), gas_before.0[f].to_bits());
-                }
-            }
-        }
-    }
+// Review counterexample on a4e9485: admission accepts `+0.0 == -0.0` on a
+// periodic seam, and an unconditional twin copy then rewrote the sign bit of a
+// gas-gas high twin. Both representations must survive on every gas-gas seam.
+#[test]
+fn signed_zero_gas_seam_twins_keep_their_bits() {
+    let g = grid();
+    let mask = layered_mask();
+    let mut u = vec![0.0; g.u_len()];
+    let mut v = vec![0.0; g.v_len()];
+    let mut w = vec![0.0; g.w_len()];
+    // Gas row j = 9: high twin -0.0 against a +0.0 low twin, and the reverse.
+    u[g.u_index(N, 9, 0)] = -0.0;
+    u[g.u_index(0, 9, 1)] = -0.0;
+    w[g.w_index(3, 12, N)] = -0.0;
+    w[g.w_index(4, 12, 0)] = -0.0;
+    let before = (u.clone(), v.clone(), w.clone());
+    let mut scratch = vec![0.0; g.workspace_len()];
+
+    g.project_masked(&mut u, &mut v, &mut w, &mask, &mut scratch, options())
+        .expect("a signed-zero gas seam is admitted");
+
+    assert_eq!(u[g.u_index(N, 9, 0)].to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(u[g.u_index(0, 9, 1)].to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(w[g.w_index(3, 12, N)].to_bits(), (-0.0_f64).to_bits());
+    assert_eq!(w[g.w_index(4, 12, 0)].to_bits(), (-0.0_f64).to_bits());
+    assert_gas_faces_unchanged(&g, &mask, (&u, &v, &w), (&before.0, &before.1, &before.2));
+
+    // A liquid-touching seam still gets a consistent pair of twins.
+    let mut u2 = vec![0.0; g.u_len()];
+    u2[g.u_index(N, 2, 0)] = -0.0; // row j = 2 is liquid
+    let mut v2 = vec![0.0; g.v_len()];
+    let mut w2 = vec![0.0; g.w_len()];
+    g.project_masked(&mut u2, &mut v2, &mut w2, &mask, &mut scratch, options())
+        .expect("liquid seam admitted");
+    assert_eq!(
+        u2[g.u_index(N, 2, 0)].to_bits(),
+        u2[g.u_index(0, 2, 0)].to_bits()
+    );
 }
 
 // Hydrostatic column: a uniform gravity predictor on the liquid y-faces must be
@@ -357,7 +424,7 @@ fn hydrostatic_column_predictor_is_cancelled() {
             }
         }
     }
-    let before = v.clone();
+    let before = (u.clone(), v.clone(), w.clone());
     let mut scratch = vec![0.0; g.workspace_len()];
     let iterations = g
         .project_masked(&mut u, &mut v, &mut w, &mask, &mut scratch, options())
@@ -369,13 +436,9 @@ fn hydrostatic_column_predictor_is_cancelled() {
             for j in 0..=LIQUID_LAYERS {
                 worst = worst.max(v[g.v_index(i, j, k)].abs());
             }
-            // Gas-gas faces above the surface keep their input bits (zero here).
-            for j in LIQUID_LAYERS + 1..=N {
-                let f = g.v_index(i, j, k);
-                assert_eq!(v[f].to_bits(), before[f].to_bits());
-            }
         }
     }
+    assert_gas_faces_unchanged(&g, &mask, (&u, &v, &w), (&before.0, &before.1, &before.2));
     assert!(
         u.iter().chain(&w).all(|x| x.abs() <= 1e-9),
         "horizontal velocity must stay zero"

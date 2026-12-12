@@ -40,7 +40,10 @@ iteration budget.
 
 ## Output and validation
 
-- Faces with both sides gas are **bitwise unchanged**. Wall faces stay zero.
+- Faces with both sides gas are **bitwise unchanged**, including both periodic
+  seam twins: a seam twin is copied only where the seam face touches liquid.
+  Admission accepts `+0.0 == -0.0` on a seam, so an unconditional copy would
+  rewrite a sign bit. Wall faces are never written.
 - Liquid-touching faces are rewritten from the input as
   `u_f - (p_b - p_a)/h` (gas `p` = 0), then staged and copied only after all
   checks pass.
@@ -90,7 +93,7 @@ Run with `cargo test --locked --test fluid3d_liquid_mask -- --nocapture`.
 | Case | Iterations | Liquid RMS divergence | Liquid max divergence |
 | --- | ---: | ---: | ---: |
 | Exact oracle, bottom 8 layers liquid | 13 | 8.95e-13 1/s | 4.21e-12 1/s |
-| Arbitrary velocities, spherical liquid blob | see test log | 9.47e-13 1/s | 2.82e-12 1/s |
+| Arbitrary velocities, spherical liquid blob | 58 | 9.47e-13 1/s | 2.82e-12 1/s |
 | Hydrostatic column, uniform gravity predictor g·dt on liquid y-faces | 8 | — | max residual \|v\| 4.2e-17 m/s |
 
 The hydrostatic column has no gravity in the solver: the caller prepares the
@@ -103,6 +106,20 @@ negative-case test return `Err` and leave every velocity field bit-identical.
 Gates 2 and 4 hold with the margins the tests assert.
 
 ## Process note
+
+Independent review of `a4e9485` (read-only, session `3d937b17`): **NO-GO**. The
+projection ended with the shared `copy_end_faces`, which copies every periodic
+low twin onto its high twin. Admission accepts `low == high`, true for
+`+0.0 == -0.0`, so a gas-gas seam twin holding `-0.0` was rewritten to `+0.0`
+and the bitwise gas-gas contract was broken. Fix: copy seam twins only on
+liquid-touching seams (`copy_liquid_end_faces`); wall faces are never written.
+A regression test reproduces the reviewer's counterexample
+(`u[u_index(16, 9, 0)] = -0.0`) and fails on `a4e9485`, passes after the fix.
+The review also found gate 4 under-tested (seam twins `i = N`, `k = N` skipped;
+blob checked on `u` only; NaN rejection compared loosely): the gas-face check is
+now one helper over all three fields and all seam twins, and rejection compares
+bits. The reviewer could not run `cargo test`/`clippy` in its sandbox; those
+runs on the fixed SHA are the author's and the CI's until the next review.
 
 The test first asserted the **maximum** liquid divergence against 1e-12. That
 differs from the predeclared RMS gate, so the assertion was changed to the RMS
