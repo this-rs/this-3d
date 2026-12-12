@@ -140,6 +140,7 @@ def generate(path,verify=False):
     original=make_case(model(4,1,Q(1,2)),'dynamic')
     for fault in range(1,13):c=copy.deepcopy(original);c['fault']=fault;cases[f'fault-{fault}']=c
     c=copy.deepcopy(original);c['epoch']=1;cases['epoch']=c
+    c=make_case(model(4,1,Q(1,2)),'underflow');c['acc']=[1e-200 if f['axis']==0 else 0.0 for f in c['g']['faces']];cases['energy-underflow']=c
     for name,c in cases.items():
       if verify:assert (path/(name+'.bin')).read_bytes()==packet(c),('packet provenance',name)
       else:(path/(name+'.bin')).write_bytes(packet(c))
@@ -164,6 +165,8 @@ def decode(blob):
     return dict(code=0,F=f,P=p,iterations=it,faces=faces,cells=cells,a=arrays,r=list(map(Q,report)))
 
 def audit(c,d,reference=True):
+    if c['kind']=='underflow':
+        assert d['code']==6,'underflow must not certify zero energy';return dict(negative=True)
     if c['fault'] or c['epoch']:
         assert d['code']==(4 if c['epoch'] else 21+(c['fault']-1)%6);return dict(negative=True)
     if c['kind']=='fresh' and d['code'] in (6,7,8):return dict(partial_rejection=d['code'])

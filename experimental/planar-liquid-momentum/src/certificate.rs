@@ -68,10 +68,9 @@ impl Interval {
     }
     pub(crate) fn square(self) -> Self {
         let a = self.abs();
-        Self {
-            lo: endpoint(a.lo * a.lo, false),
-            hi: endpoint(a.hi * a.hi, true),
-        }
+        // Reuse product guards: a nonzero normal endpoint can square to zero.
+        // Such underflow is rejection, never a false exact-zero enclosure.
+        a * a
     }
 }
 impl Add for Interval {

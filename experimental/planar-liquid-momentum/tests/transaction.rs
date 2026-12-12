@@ -128,3 +128,26 @@ fn force_revision_must_match_source_revision() {
     assert_eq!(result, Err(Error::Epoch));
     assert_eq!(before, out.bits());
 }
+
+#[test]
+fn nonzero_normal_energy_underflow_must_not_certify_as_zero() {
+    let c = fractions();
+    let g = geometry(&c);
+    let j = vec![0.0; g.face_count()];
+    let a: Vec<_> = (0..g.face_count())
+        .map(|i| {
+            if g.face(i).unwrap().component == 0 {
+                1e-200
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let mut out = Owned::new(&g);
+    let before = out.bits();
+    assert_eq!(
+        out.call(&g, &j, &a, Fault::None, 17, 2000),
+        Err(Error::Arithmetic)
+    );
+    assert_eq!(before, out.bits());
+}
