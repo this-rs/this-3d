@@ -130,3 +130,24 @@ They change neither the certificate kernel nor a production contract:
 * Record upstream pressure rejections without asserting that a solver must
   forever reject the two initially unsupported tighter cases. All successful
   pressure outputs remain subject to the same phase budgets and oracle.
+
+### Tightness counterexample and signed outward reduction
+
+The extended suite on `382aa22` failed its unchanged 32*EPSILON tightness
+gate on `exp-612`. The exact sum is `-0x1.77af6fd70b0a8p-31`, represented by
+the expansion `[0x1.2051e9eb00000p-48, -0x1.77b0000000000p-31]`.
+Summing component magnitudes is conservative but loses cancellation: its
+upper/exact-magnitude ratio was 1.0000117103695196. This is a quality failure,
+not evidence of an underestimated error or an unbounded accepted phase.
+
+Before rerunning the suite, the private `Expansion::abs_upper` correction is
+specified as follows: orient every component by the already certified exact
+expansion sign, then add signed components from largest to smallest using
+the same general TwoSum-directed upward addition. A directed upward step
+encloses its exact signed partial sum; induction therefore encloses the
+absolute exact sum at completion. Retain all normal/range guards and capacity
+rejections. Do not change the stored face ledger, candidate, six budgets,
+phase admission rules or the 32*EPSILON test gate. The gate checks this packet
+corpus; no universal relative-tightness theorem is claimed for arbitrary
+expansions. This is a private arithmetic change requiring a new exact-head
+review and native debug/release/WASM qualification, not a production change.
