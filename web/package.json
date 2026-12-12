@@ -92,15 +92,32 @@
     "./shallow-water-2d": {
       "types": "./src/shallow-water-2d.d.ts",
       "import": "./src/shallow-water-2d.js"
+    },
+    "./coupled-world": {
+      "types": "./src/coupled-world.d.ts",
+      "import": "./src/coupled-world.js"
+    },
+    "./grip": {
+      "types": "./src/grip.d.ts",
+      "import": "./src/grip.js"
+    },
+    "./school": {
+      "types": "./src/school.d.ts",
+      "import": "./src/school.js"
+    },
+    "./embodiment": {
+      "types": "./src/embodiment.d.ts",
+      "import": "./src/embodiment.js"
     }
   },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash ../wasm/build.sh && node --test test/*.test.mjs",
+    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && node --test test/*.test.mjs",
+    "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "node scripts/browser-world.cjs"
+    "test:browser": "bash ../wasm/build.sh --field && node scripts/browser-world.cjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"

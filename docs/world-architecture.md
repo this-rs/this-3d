@@ -40,12 +40,12 @@ a real Rapier execution path, not a document-only proposal.
   silent migration. For longer retention store the versioned document, concrete
   engine revision and ordered accepted command batches; the bounded journal is
   only a convenience. Consume receipts as they arrive for long runs.
-- Obrain is the substrate of **the embodied agent adapter**, not a dependency
-  of every world. It is bound and scoped before the first turn. The character
-  grows memories, hypotheses and habits within that scope; it cannot change
-  world facts, the substrate's schema or its own authority. This PR does not
-  add that adapter or call a model. Baseline scripted controllers precede LLM
-  comparisons so physics, memory and inference can be evaluated independently.
+- The optional [actor memory adapter](embodiment.md) records observations
+  under a host-provisioned world, session and actor. The restart example
+  verifies recall through Obrain and includes a this-rs reader. The host
+  owns authentication, memory retention, hypotheses and model calls.
+- [Coupled worlds](coupled-world.md) wrap the same World document and add
+  a scalar field and optional steering. The host retains global field access.
 - Neither replay nor an observational wall test proves scientific realism or
   cross-platform determinism. The lab example checks properties of this
   particular scene across seeds, not learning or intelligence.
@@ -70,7 +70,7 @@ A negative control ignores the sensor; both arms then have the same trace.
 This is a pipeline and replay smoke test, not a result about an independently
 designed controller or evidence that a creature learned anything.
 
-## Next acceptance: a world that its inhabitants can remember
+## Extending actor memory beyond stored observations
 
 1. **Boot without discovery.** Provision the actor's Obrain identity and
    authorized source namespace before starting this-harness. The agent can
@@ -92,5 +92,5 @@ designed controller or evidence that a creature learned anything.
    to the original evidence. Compare against memory-disabled and sight-masked
    conditions. No shared omniscient context or fixture leaks.
 
-That is the bridge from playable worlds to an embodied AI lab, not a claim
-that this PR invokes this-harness, Obrain or a hosted model.
+The restart fixture covers stored perceptions and readback. Live this-harness
+turns, belief revision and the full transfer experiment remain host work.

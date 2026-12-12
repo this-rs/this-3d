@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Le banc lumineux · This 3D</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="brand">
+        <svg width="37" height="22" viewBox="0 0 37 22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M2 3 12 11 2 19ZM12 11Q23-5 35 11Q23 27 12 11Z"/>
+          <circle cx="27" cy="10" r="1"/>
+        </svg>
+        This 3D <span>/</span> Vivarium
+      </span>
+      <span id="status">Chargement…</span>
+    </header>
+    <h1>Le banc lumineux</h1>
+    <p>Déplacez la balise avec le drone. Les poissons remontent le gradient du traceur A.</p>
+    <div class="workspace">
+      <section class="tank" aria-label="Simulation 3D">
+        <canvas aria-label="Un banc de poissons dorés, un drone blanc et une balise turquoise"></canvas>
+        <div class="transport">
+          <button id="toggle" type="button" disabled>Pause</button>
+          <button id="step" type="button" disabled>Pas suivant</button>
+          <button id="reset" type="button" disabled>Réinitialiser</button>
+        </div>
+      </section>
+      <aside>
+        <section class="measure">
+          <h2>Dans l’eau</h2>
+          <dl>
+            <div class="a"><dt>Traceur A</dt><dd id="a">—</dd></div>
+            <div class="b"><dt>Produit B</dt><dd id="b">—</dd></div>
+          </dl>
+          <label><input id="field" type="checkbox" checked> Carte au fond du bassin</label>
+          <p>La balise émet 28 unités de A par seconde. A et B diffusent et se convertissent l’un en l’autre.</p>
+        </section>
+        <section class="controls">
+          <h2>Piloter le drone</h2>
+          <div class="pad">
+            <button type="button" data-key="ArrowLeft" aria-label="Gauche">←</button>
+            <button type="button" data-key="ArrowUp" aria-label="Haut">↑</button>
+            <button type="button" data-key="ArrowDown" aria-label="Bas">↓</button>
+            <button type="button" data-key="ArrowRight" aria-label="Droite">→</button>
+          </div>
+          <div class="grab">
+            <button type="button" id="grip" disabled>Saisir la balise</button>
+            <span id="hint" role="status">Approchez-vous à moins de 2,5 m.</span>
+          </div>
+          <p>Flèches ou ZQSD pour se déplacer, espace pour saisir ou lâcher.</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

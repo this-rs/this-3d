@@ -158,6 +158,38 @@ function localServer(){
    assert.deepEqual(external,[]);
    assert.deepEqual(errors,[]);
    console.log(viewport.width,'px: physical selection, lift of either body, release, exact replay and reset passed');
+   await page.goto(address+'/examples/vivarium/');
+   const status=page.locator('#status');
+   const metric=async key=>Number(await status.getAttribute('data-'+key));
+   await page.waitForFunction(()=>Number(document.querySelector('#status').dataset.tick)>1);
+   await page.locator('#toggle').click();
+   const paused=await metric('tick');
+   await page.locator('#step').click();
+   assert.equal(await metric('tick'),paused+1);
+   await page.locator('#grip').click();
+   assert.equal(await status.getAttribute('data-grip'),'holding');
+   const startX=await metric('x');
+   if(viewport.width===390)await page.locator('[data-key="ArrowRight"]').click();
+   else {
+    await page.keyboard.down('ArrowRight');
+    await page.locator('#step').click();
+    await page.keyboard.up('ArrowRight');
+   }
+   assert.ok(await metric('x')>startX);
+   await page.locator('#grip').click();
+   assert.equal(await status.getAttribute('data-grip'),'released');
+   assert.ok(Math.abs((await metric('total'))-8-(await metric('tick'))*28/60)<1e-8);
+   const tank=page.locator('canvas');
+   const mapped=await tank.screenshot();
+   await page.locator('#field').uncheck();
+   assert.notDeepEqual(await tank.screenshot(),mapped,'rendered field responds while physics is paused');
+   await page.locator('#reset').click();
+   await page.waitForFunction(()=>document.querySelector('#status').dataset.tick==='0');
+   assert.equal(await metric('total'),8);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   assert.deepEqual(external,[]);
+   assert.deepEqual(errors,[]);
+   console.log(viewport.width,'px: coupled field pixels, isolated ticks, drone, grip and reset passed');
    await page.close();
   }
  }finally{await browser?.close();server.close();}

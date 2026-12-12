@@ -13,6 +13,7 @@ normalized, or decoded as current.
 | Direct `PhysicsWorld.checkpoint` | `metagochi.physics/2` with `producer` | Rejected before opaque bytes |
 | `World.checkpoint` | `this.world.snapshot/2` with the inner physics checkpoint | Rejected |
 | Reciprocal drag and spatial water exchange | `this-3d.reciprocal-drag/2` and `this-3d.spatial-water-exchange/2` | Rejected, including a foreign inner World spliced into a current envelope |
+| [Coupled world](coupled-world.md) | `this.coupled.snapshot/1` with inner World checkpoint, field values and field WASM digest | Rejected |
 | Desktop lab saved state | `this.3d.lab.checkpoint/3` with the inner physics checkpoint | Rejected before converting JSON byte arrays |
 
 The ordinary `this.world/1` document and desktop lab command journal formats
