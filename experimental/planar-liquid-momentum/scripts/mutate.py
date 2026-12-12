@@ -20,5 +20,5 @@ for name,file,old,new,expected,gate in mutations:
         r=subprocess.run(command,capture_output=True,timeout=60);assert r.returncode==0,(name,r.stderr.decode())
     r=subprocess.run([str(exe)],input=packet,capture_output=True,timeout=60);assert r.returncode==0,(name,r.stderr.decode());(directory/'result.bin').write_bytes(r.stdout)
     code=struct.unpack('<d',r.stdout[:8])[0];assert code==expected,(name,code,expected)
-    results.append(dict(mutation=name,gate=gate,error_code=code,rollback='all output/report fields bitwise'))
+    results.append(dict(mutation=name,gate=gate,error_code=code,rollback='rejected before stage output construction' if expected==1 else 'all output/report fields bitwise'))
 (out/'RESULT.json').write_text(json.dumps(results,indent=2)+'\n');print(json.dumps(results,indent=2))

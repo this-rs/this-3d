@@ -26,6 +26,10 @@ fn run(b:&[u8])->Vec<u8>{
     let old_report=report_bits(report);let old:Vec<_>=arrays.iter().flatten().map(|x|x.to_bits()).collect();
     let result=apply(&mut arrays,&mut report,fault);
     if let Err(e)=result {assert_eq!(old,arrays.iter().flatten().map(|x|x.to_bits()).collect::<Vec<_>>());assert_eq!(old_report,report_bits(report));append(&mut out,error(e) as f64);return out;}
+    assert_eq!(report.geometry_epoch,spec.geometry_epoch);
+    assert_eq!(report.source_revision,23);
+    assert_eq!(report.impulse_interval_dt.to_bits(),dt.to_bits());
+    assert_eq!(report.pressure_kind,PressureKind::FrozenGeometryMultiplier);
     append(&mut out,0.0);append(&mut out,f as f64);append(&mut out,p as f64);append(&mut out,report.iterations as f64);
     for i in 0..f{let x=g.face(i).unwrap();append(&mut out,x.mass);append(&mut out,x.aperture);interval(&mut out,x.mass_exact);interval(&mut out,x.aperture_exact);}
     for c in 0..p{let x=g.cell(c).unwrap();append(&mut out,x.volume);interval(&mut out,x.volume_exact);interval(&mut out,x.centroid_from_wall);}
