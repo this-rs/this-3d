@@ -15,7 +15,8 @@ or exact zero, including expansion intermediates, outward endpoints and unit
 conversion; otherwise reject. No tolerance on bounds. Dimensions at least two
 in each direction; x fastest. Face ID 3*cell+axis denotes the cell's positive
 face. Periodic terminal wraps to zero once and matches its low twin bitwise.
-Closed walls have zero normal speed on both ends. High wall slots are inert.
+Closed walls require zero normal speed in both stored end slots. Both slots
+are validated; neither carries a transport degree of freedom after validation.
 Validate every array, budget, theta, speed, boundary and fraction even at dt=0.
 
 For nonzero speed choose upstream d by sign. Store exactly once per face
@@ -66,11 +67,15 @@ or C write before every check passes. Scratch may be dirty on failure.
 * Re-run perturbed pressure fixtures (periodic x/z, wall y, unit cube,
   n=8/16/32, dt=.01, gravity -9.81, amplitude .001, CG cap 2000,
   tolerances 1e-8/1e-12/1e-14). No manufactured output on CG failure.
-  On the seven supported fields, nonsaturated C=.5, theta=1, max CFL 1,
+  On each successful pressure field, nonsaturated C=.5, theta=1, max CFL 1,
   W and Wmax ceilings zero, P/D/E/L ceilings 64 machine eps m3 each.
-  Retain seven saturated negatives; report this kernel's rejection, not
-  cap/stagnation of an iteration that does not exist. The RFC prototype
-  failed to admit all seven; do not tune the method to change that result.
+  At the initial head seven saturated counterparts reject. Retain their
+  independently reconstructed rational rejection causes, not a requirement
+  that every future pressure implementation must produce the same failures.
+  A future bounded field may pass. Report this kernel's rejection, not
+  cap/stagnation of an iteration that does not exist. Do not tune the kernel
+  or pressure options to change the result, and never manufacture a velocity
+  field when pressure itself rejects.
 * Keep root regressions, fmt and clippy. No physical interface, phase-momentum,
   multi-step basin, convergence, completeness or real-time qualification.
 
@@ -78,8 +83,8 @@ or C write before every check passes. Scratch may be dirty on failure.
 
 From the repository root, install the `wasm32-unknown-unknown` Rust target
 and use `sh scripts/phase-ledger-qualify.sh` (Python 3.9+ and Node).
-The script prints the directory containing the input packets, native answers,
-and answers obtained by instantiating the optimized Rust WASM in Node.
+The script prints the directory containing the input packets, debug/optimized
+native answers, and answers from the optimized Rust WASM executed in Node.
 The independent Python Fraction oracle uses the *low* periodic storage copy,
 reverses traversal and visits axes separately. It rounds from exact rationals
 at each candidate/reference RN boundary. It checks every shared face, both
@@ -97,3 +102,31 @@ absolute expansion components are summed upward, and exact power-of-two
 scalings are recognized only in the supported exponent range. A rejection
 can mean that a physical quantity was too large *or* that this implementation
 could not certify it. In particular P is a bound, not a measured physical error.
+
+## Review-driven qualification hardening
+
+The following checks are fixed before executing the extended packet suite.
+They change neither the certificate kernel nor a production contract:
+
+* Reconstruct exact physical CFL, stored donor inventory, local R(q) and the
+  rounded candidate from packet inputs for rejected numerical cases too.
+  Imported saturated/rotated pressure packets must not pass merely by returning
+  a hard-coded error. Independently validate the rejection cause. A budget
+  predecessor may reject a conservative certificate rather than exceed the
+  exact physical quantity: use an otherwise identical accepted, rationally
+  audited certificate as the explicit witness in that boundary test.
+* Execute the same packets in a nonoptimized native binary, an optimized native
+  binary and actual WASM, then require byte-identical answers from all three.
+* Exercise all six row faces on a nonzero 2 cubed periodic grid; separately
+  reject unequal nonzero periodic twins and a nonzero high wall end slot.
+* Exercise a 17-component nonoverlapping expansion (powers separated by 54
+  exponents, from -480 through 384) to require capacity rejection.
+* Add 128 deterministic dense-mantissa cancellation rows and their reversals,
+  plus 20 signed midpoint/tie rows. For accepted expansion packets require the
+  absolute upper to be at most (1 + 32*EPSILON)*abs(exact sum), with an exactly
+  zero upper for an exactly zero sum. This tightness check has allowance for
+  the 16-term expansion reduction; it is not a new acceptance tolerance in the
+  kernel. A failure blocks the hardening, rather than enlarging that allowance.
+* Record upstream pressure rejections without asserting that a solver must
+  forever reject the two initially unsupported tighter cases. All successful
+  pressure outputs remain subject to the same phase budgets and oracle.
