@@ -166,7 +166,11 @@ def audit_network(b, r):
         cap = min(p, math.floor((Q(b['eta'])-floor_loss)/DELTA))
         # Independent exact rational division vs runtime residue comparison.
         require(cap >= 0, 'negative cap')
-        expected_phi = math.copysign(float(phi), b['c'][u]) if speed else 0.
+        # Fraction preserves the RN magnitude but erases signed zero. The
+        # moving-face chain has sign(dt) XOR sign(C): h and abs(speed) are
+        # nonnegative. Inactive faces keep their canonical +0 amount.
+        sign = (uint(b['dt']) ^ uint(b['c'][u])) >> 63
+        expected_phi = math.copysign(float(phi), -1. if sign else 1.) if speed else 0.
         require(binary([r['phi'][f]]) == binary([expected_phi]), 'rebuilt phi bits')
         withheld = r['withheld'][f]
         arc(u, v, cap, withheld, 1)
@@ -283,6 +287,14 @@ def corpus():
     b = box(); b['c'] = [-0.]*8
     edge(b, (0, 0, 0), 0, .25)
     put('moving-negative-zero', b)
+    # Cross source signs independently of Fraction's zero normalization.
+    for dt_name, dt in [('positive', 0.), ('negative', -0.)]:
+        for phase_name, phase in [('positive', 0.), ('negative', -0.), ('occupied', .5)]:
+            for speed_name, speed in [('positive', .25), ('negative', -.25),
+                                      ('positive-zero', 0.), ('negative-zero', -0.)]:
+                b = box(); b['dt'] = dt; b['c'] = [phase]*8
+                edge(b, (0, 0, 0), 0, speed)
+                put(f'zero-dt-{dt_name}-phase-{phase_name}-speed-{speed_name}', b)
     b = box(); b['c'][0] = float.fromhex('0x1.0000000000000p-1022')
     put('min-normal-no-transport', b)
     b = box(); b['c'][0] = 2.**-1022
@@ -476,6 +488,17 @@ def main():
         mutations.append('signed-zero-phi')
     else:
         raise AssertionError('signed-zero phi mutation escaped')
+    for phase in ['occupied', 'negative']:
+        name = f'zero-dt-negative-phase-{phase}-speed-positive'
+        altered = copy.deepcopy(checked[name])
+        altered['phi'][0] = -altered['phi'][0]
+        try:
+            audit_success(cases[name][0], altered)
+        except ValueError as error:
+            require(str(error) == 'rebuilt phi bits', 'wrong zero-sign mutation gate')
+            mutations.append('signed-zero-dt-'+phase)
+        else:
+            raise AssertionError('dt/C signed-zero phi mutation escaped')
     hashes = {str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest()
               for p in sorted(out.rglob('*.bin'))}
     report = dict(cases=len(cases), boundary_cases=len(boundaries), targets=3,
