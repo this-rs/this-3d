@@ -89,3 +89,33 @@ loss must be charged/reported, never advertised as relative fidelity. Existing
 large-grid speed, gravity balance, interface geometry/kinematics, phase-momentum,
 energy and physical basin qualification remain OPEN. Draft PR only; parent reviews
 and merges. Task/design/review/post-CI states are not completed by this work.
+
+## Implementation refinements within the frozen contract
+
+The fixed-size slices use exactly F=3N padded face arcs (stationary arcs have
+zero capacity); thus exactly10N residual arcs, and a full Dijkstra scans no more
+than that per augmentation. Precheck visits only the six geometric incidences
+of each cell; it does not omit moving zero-phase faces. Global potential updates
+assign the largest finite distance to unreachable nodes, maintaining feasible
+reduced costs even across unreachable/reachable boundaries. The postsolve audit
+checks every residual edge plus every source/sink capacity and primal balance.
+Zero q uses the signed zero of `0*phi` for bitwise reconstruction (theta is +0);
+zero amounts are still skipped by the unchanged candidate program.
+
+The producer accepts no supplied theta. The harness is allowed to allocate and
+decode trusted test packets; the producer and unchanged certifier also compile
+as a standalone no_std library. The 288KiB payload limit is computed from actual
+`size_of` on each target, so the one payload-measurement word is excluded from
+cross-target byte identity. ALL other output bytes, including errors, work,
+network evidence, theta, C and report, must be identical. No external VM stack,
+allocator, input storage or harness buffers are misreported as producer payload.
+
+Local stack accounting uses conservative sums of every emitted assembly frame
+in the standalone harness compilation unit (including unused-on-producer-path
+frames). Producer/certificate paths have no recursion or dynamic stack arrays.
+This is a static frame bound, not an observed high-water mark. Native assembly
+counts fixed sp/rsp reservations and register saves; WASM counts linear stack
+reservations separately from engine-managed value/call stacks. After initial
+assembly inspection, regression ceilings are256KiB native /16KiB WASM linear
+stack; no prior failure is hidden by these ceilings. Actual sizes and compiler
+identity belong in the qualification report, not this mathematical contract.
