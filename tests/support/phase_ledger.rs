@@ -72,9 +72,15 @@ impl Expansion {
         }
     }
     pub fn abs_upper(&self) -> Result<f64> {
+        // The exact sign is known from the nonoverlapping expansion. Orient
+        // its signed terms, rather than summing magnitudes and destroying
+        // cancellation between adjacent components. Every upward addition
+        // encloses its signed exact partial sum, including negative terms.
+        let negative = self.sign() == Ordering::Less;
         self.terms[..self.len]
             .iter()
-            .try_fold(0., |s, e| up_add(s, e.abs()))
+            .rev()
+            .try_fold(0., |s, &e| up_add(s, if negative { -e } else { e }))
     }
 }
 fn difference_upper(a: f64, b: f64) -> Result<f64> {

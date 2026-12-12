@@ -5,6 +5,30 @@ use phase_ledger::*;
 use this_3d::fluid::{FluidError, StepOptions};
 use this_3d::fluid3d::{Axis, Grid, Slip};
 
+#[test]
+fn expansion_absolute_upper_keeps_signed_cancellation() {
+    // Dense packet exp-612: component magnitudes lose cancellation by 1.17e-5.
+    // Exact input bits keep this regression independent of decimal conversion.
+    let large = f64::from_bits(0x5d3f_f118_11c9_8f03);
+    let tiny = f64::from_bits(0x3e07_7af6_fd70_b0a8);
+    let middle = f64::from_bits(0x4057_ee0e_54b7_14de);
+    for sign in [-1., 1.] {
+        let mut sum = Expansion::default();
+        for x in [-large, -tiny, -middle, middle, large] {
+            sum.add(sign * x).unwrap();
+        }
+        assert_eq!(
+            sum.sign(),
+            if sign < 0. {
+                core::cmp::Ordering::Greater
+            } else {
+                core::cmp::Ordering::Less
+            }
+        );
+        assert_eq!(sum.abs_upper().unwrap().to_bits(), tiny.to_bits());
+    }
+}
+
 fn exercise(c: &mut [f64], p: Inputs) -> Result<Report, Error> {
     let n = c.len();
     let mut report = [-17.; 6];
