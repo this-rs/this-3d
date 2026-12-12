@@ -1,0 +1,120 @@
+[
+  {
+    "feasible": true,
+    "augmentations": 3,
+    "cost": 0,
+    "price": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "residual_arcs": 9,
+    "denominator": 4,
+    "network_withheld": "0",
+    "prequantized_withheld": "0",
+    "witness": [
+      {
+        "fid": 0,
+        "donor": 0,
+        "receiver": 1,
+        "phi": "1/4",
+        "q": "1/4"
+      },
+      {
+        "fid": 1,
+        "donor": 1,
+        "receiver": 2,
+        "phi": "1/4",
+        "q": "1/4"
+      },
+      {
+        "fid": 2,
+        "donor": 2,
+        "receiver": 0,
+        "phi": "1/4",
+        "q": "1/4"
+      }
+    ],
+    "final": [
+      "1",
+      "1",
+      "1"
+    ],
+    "name": "cycle3",
+    "W": "0"
+  },
+  {
+    "feasible": true,
+    "augmentations": 5,
+    "cost": 3,
+    "price": [
+      -2,
+      -1,
+      0,
+      -3,
+      -3,
+      0
+    ],
+    "residual_arcs": 15,
+    "denominator": 8,
+    "network_withheld": "3/8",
+    "prequantized_withheld": "0",
+    "witness": [
+      {
+        "fid": 0,
+        "donor": 0,
+        "receiver": 1,
+        "phi": "1/4",
+        "q": "1/8"
+      },
+      {
+        "fid": 1,
+        "donor": 1,
+        "receiver": 2,
+        "phi": "1/4",
+        "q": "1/8"
+      },
+      {
+        "fid": 2,
+        "donor": 2,
+        "receiver": 3,
+        "phi": "1/8",
+        "q": "1/8"
+      },
+      {
+        "fid": 3,
+        "donor": 3,
+        "receiver": 0,
+        "phi": "1/4",
+        "q": "1/8"
+      }
+    ],
+    "final": [
+      "1",
+      "1",
+      "1",
+      "1"
+    ],
+    "name": "cycle4",
+    "W": "3/8"
+  },
+  {
+    "name": "bottleneck-zero-W",
+    "feasible": false,
+    "sent": 31,
+    "want": 32,
+    "cut": [
+      3,
+      4
+    ]
+  },
+  {
+    "name": "documented-controls",
+    "cycle_half_W": "3/8",
+    "cycle_half_L": "0",
+    "receiver_unlimited": "5/4",
+    "receiver_manual": "1"
+  }
+]

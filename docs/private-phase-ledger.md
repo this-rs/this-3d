@@ -151,3 +151,30 @@ phase admission rules or the 32*EPSILON test gate. The gate checks this packet
 corpus; no universal relative-tightness theorem is claimed for arbitrary
 expansions. This is a private arithmetic change requiring a new exact-head
 review and native debug/release/WASM qualification, not a production change.
+
+## Frozen saturated feasibility witnesses
+
+`tests/fixtures/phase-feasibility/SPEC.md` and the committed historical
+inputs, certificates and hashes were frozen before the new replay measurements.
+They retain previously discovered numerical outcomes, not fresh predictions.
+The private suite replays three prescribed n=8 saturated fields with theta
+values, three theta=1 rejection controls, three C=0.5 controls and S0-B.
+The unchanged kernel still receives theta, never direct q. The portable
+stdlib-only checker audits packet/metadata identity and provenance, primal
+capacity/conservation and residual reduced-cost certificates in exact rational
+arithmetic, as well as output, rollback and representation regressions. The
+existing 890-packet suite remains a separate required qualification.
+
+Ideal exact q, rounded ideal q and theta-product-realizable lattice q are
+different representations. The fixed lattice 2^-52 has an explicit per-face
+loss and is only optimal within its restricted network, not globally in the
+ideal problem; for the strictest fixture its loss is roughly 41.5 times the
+ideal optimum. The six ceilings are numerical experimental limits, not
+physical tolerances. Prescribed historical pressure fields must not be
+regenerated or retuned to keep these regressions green.
+
+These tests establish neither a basin nor phase-momentum, interface, energy,
+duration or grid-refinement correctness; they do not generalize to n16/n32 or
+arbitrary C. A split applied after a 2^-60 predictor perturbation has already
+rounded away cannot recover it; the h versus h/2 interface geometry remains
+unresolved. No public API or production solver is provided by this suite.

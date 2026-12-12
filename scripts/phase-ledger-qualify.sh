@@ -11,3 +11,9 @@ rustc --edition 2024 -Dwarnings -O tests/support/phase_harness.rs -o "$out/nativ
 rustc --edition 2024 -Dwarnings -O --crate-type cdylib --target wasm32-unknown-unknown \
     tests/support/phase_harness.rs -o "$out/ledger.wasm"
 python3 scripts/phase-ledger-oracle.py "$out"
+mkdir -p "$out/frozen-debug" "$out/frozen-release" "$out/frozen-wasm"
+frozen=tests/fixtures/phase-feasibility/packets
+"$out/native-debug" "$frozen" "$out/frozen-debug"
+"$out/native" "$frozen" "$out/frozen-release"
+node scripts/phase-ledger-wasm.mjs "$out/ledger.wasm" "$frozen" "$out/frozen-wasm"
+python3 scripts/phase-feasibility-check.py "$out/frozen-debug" "$out/frozen-release" "$out/frozen-wasm"

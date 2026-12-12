@@ -6,6 +6,63 @@ use this_3d::fluid::{FluidError, StepOptions};
 use this_3d::fluid3d::{Axis, Grid, Slip};
 
 #[test]
+fn frozen_saturated_witness_packets() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/phase-feasibility/packets");
+    let mut files = std::fs::read_dir(root)
+        .unwrap()
+        .map(|x| x.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files.len(), 10);
+    for path in files {
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len() % 8, 0);
+        let values = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|chunk| f64::from_le_bytes(*chunk))
+            .collect::<Vec<_>>();
+        assert_eq!(values[0], 0.);
+        let dims = [values[1] as usize, values[2] as usize, values[3] as usize];
+        let periodic = [values[4] == 1., values[5] == 1., values[6] == 1.];
+        let n = dims.iter().product::<usize>();
+        let mut c = values[16..16 + n].to_vec();
+        let start = 16 + n;
+        let sizes = dims.map(|d| n + n / d);
+        let a = start + sizes[0];
+        let b = a + sizes[1];
+        let end = b + sizes[2];
+        assert_eq!(values.len(), end + 3 * n);
+        let inputs = Inputs {
+            dims,
+            periodic,
+            dt: values[7],
+            h: values[8],
+            max_cfl: values[9],
+            ceilings: values[10..16].try_into().unwrap(),
+            speed: [&values[start..a], &values[a..b], &values[b..end]],
+            theta: Some(&values[end..]),
+        };
+        let result = exercise(&mut c, inputs);
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with("theta1-negative") {
+            assert_eq!(result, Err(Error::Ledger), "{name}");
+        } else {
+            let report = result.unwrap();
+            assert!(report.iter().zip(inputs.ceilings).all(|(&x, cap)| x <= cap));
+            if name == "cg-8-1e-14-lattice52" {
+                let mut tightened = inputs;
+                tightened.ceilings[0] = 0.;
+                let mut original = values[16..16 + n].to_vec();
+                assert_eq!(exercise(&mut original, tightened), Err(Error::Budget(0)));
+            }
+        }
+    }
+}
+
+#[test]
 fn expansion_absolute_upper_keeps_signed_cancellation() {
     // Dense packet exp-612: component magnitudes lose cancellation by 1.17e-5.
     // Exact input bits keep this regression independent of decimal conversion.
