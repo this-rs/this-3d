@@ -1,10 +1,11 @@
 import {AmbientLight,BufferAttribute,BufferGeometry,DirectionalLight,Mesh,MeshLambertMaterial,
   OrthographicCamera,Scene,WebGLRenderer} from 'three';
 
-const dimensions=[640,420],side=17;
+import {chunkOffsets,copyChunk,openTerrain,side} from './buffers.mjs';
+
+const dimensions=[640,420];
 const canvas=document.querySelector('canvas'),status=document.querySelector('[role=status]');
 const key=(x,z)=>x+','+z;
-const capacities=[side*side*3,side*side*3,side*side*2,(side-1)**2*6];
 function payload(asset,channel){
   const view=channel===0?asset.geometry.attributes.position.array:
     channel===1?asset.geometry.attributes.normal.array:
@@ -32,7 +33,7 @@ function compareSeams(entries){
 }
 
 async function run(){
-  const {instance:{exports:terrain}}=await WebAssembly.instantiateStreaming(fetch('/terrain.wasm'));
+  const terrain=await openTerrain();
   const renderer=new WebGLRenderer({canvas,antialias:false});
   renderer.setSize(...dimensions,false);renderer.setClearColor(0x101827);
   const scene=new Scene(),camera=new OrthographicCamera(-62,62,46,-46,.1,220);
@@ -65,28 +66,15 @@ async function run(){
     let copiedBytes=0;
     for(let i=0;i<terrain.terrain_count();i++){
       const x=terrain.terrain_coord(i,0),z=terrain.terrain_coord(i,1),id=key(x,z);
-      const offsets=capacities.map((_,c)=>terrain.terrain_ptr(i,c)>>>0);
+      const offsets=chunkOffsets(terrain,i);
       next.add(id);
       const held=entries.get(id);
       if(held){
         if(!offsets.every((p,j)=>p===held.offsets[j]))throw new Error('Rust replaced a reused chunk');
         retained.push(id);continue;
       }
-      const bytes=terrain.memory.buffer;
-      const arrays=capacities.map((len,c)=>{
-        if(!offsets[c]||terrain.terrain_items(i,c)!==len)throw new Error('Invalid terrain array shape');
-        // A copy, not a view retained across memory growth or a cache update.
-        const ArrayType=c===3?Uint32Array:Float32Array;
-        const source=new ArrayType(bytes,offsets[c],len);
-        const owned=source.slice();
-        copiedBytes+=owned.byteLength;
-        return owned;
-      });
-      if(arrays.some(array=>array.buffer===bytes))throw new Error('Expected independent host-owned arrays');
-      const positions=arrays[0],last=(side*side-1)*3;
-      if(positions[0]!==x*(side-1)||positions[2]!==z*(side-1)||
-          positions[last]!==(x+1)*(side-1)||positions[last+2]!==(z+1)*(side-1))
-        throw new Error('Transferred coordinates do not match chunk '+id);
+      const arrays=copyChunk(terrain,i,x,z,offsets);
+      copiedBytes+=arrays.reduce((total,array)=>total+array.byteLength,0);
       const geometry=new BufferGeometry();
       geometry.setAttribute('position',new BufferAttribute(arrays[0],3));
       geometry.setAttribute('normal',new BufferAttribute(arrays[1],3));
@@ -110,7 +98,7 @@ async function run(){
       const status=terrain.terrain_apply(phase);
       const transfer=sync();
       let cpuBytes=0;
-      for(const {mesh} of entries.values())for(let c=0;c<capacities.length;c++)cpuBytes+=payload(mesh,c).byteLength;
+      for(const {mesh} of entries.values())for(let c=0;c<4;c++)cpuBytes+=payload(mesh,c).byteLength;
       const drawn=frame();
       if(name==='expand')expanded=drawn.rgba;
       if(name==='denied')unchangedAfterDenial=equalPixels(expanded,drawn.rgba);
