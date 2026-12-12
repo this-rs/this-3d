@@ -26,8 +26,8 @@ const bundle=await build({
   stdin:{contents:entry,resolveDir:resolve(app,'examples'),sourcefile:'scene.js'},
   bundle:true,format:'esm',target:'es2022',platform:'browser',write:false,minify:true,
   legalComments:'inline',metafile:true,
+  nodePaths:[resolve(web,'node_modules')],
   alias:{
-    'three':resolve(web,'node_modules/three/build/three.module.js'),
     '@this-rs/3d/scene-v2':resolve(web,'src/scene-v2.js'),
     '@this-rs/3d/optics/three':resolve(web,'src/optics-three.js'),
   },

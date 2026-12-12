@@ -184,6 +184,29 @@ impl Scene {
     }
 }
 
+/// First-surface evidence for a GPU comparison, without tracing colour, shadows
+/// or secondary paths. The first width × height words are IDs and the rest
+/// store the bits of the corresponding f32 camera depths.
+pub fn primary_surfaces(source: &str, width: u32, height: u32) -> Result<Vec<u32>, String> {
+    validate_canvas(width, height)?;
+    let scene = Scene::parse(source)?;
+    let mut buffer = vec![0; (width * height) as usize * 2];
+    let (ids, depth) = buffer.split_at_mut((width * height) as usize);
+    let (cx, cy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
+    for y in 0..height {
+        for x in 0..width {
+            let px = f64::from(x) + 0.5 - cx;
+            let py = cy - (f64::from(y) + 0.5);
+            if let (_, cosine, Some(hit)) = scene.primary(px, py, cy) {
+                let i = (y * width + x) as usize;
+                ids[i] = hit.object as u32 + 1;
+                depth[i] = ((hit.t * cosine) as f32).to_bits();
+            }
+        }
+    }
+    Ok(buffer)
+}
+
 /// A single frame with no temporal state. Accepts scene v2 JSON directly.
 pub fn render_json(source: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
     render_json_with_samples(source, width, height, 1)

@@ -6,6 +6,7 @@ import {build} from 'esbuild';
 
 const web=resolve(import.meta.dirname,'..');
 const demo=resolve(web,'examples/optics');
+const leptos=resolve(web,'build/leptos');
 const source=name=>readFile(resolve(demo,name),'utf8');
 
 function replace(text,pattern,value) {
@@ -14,15 +15,36 @@ function replace(text,pattern,value) {
   return text.replace(pattern,()=>value);
 }
 
+// Replace wasm-bindgen's default URL with actual bytes. init() still follows
+// its normal async path, without fetching a relative file or passing a legacy
+// argument to the generated initializer. The served build is untouched.
+const inlineLeptos={
+  name:'inline-leptos',
+  setup(builder) {
+    builder.onLoad({filter:/scene\.js$/},async({path})=>{
+      if(path!==resolve(leptos,'scene.js'))return;
+      const glue=await readFile(path,'utf8');
+      const code=replace(glue,/new URL\(\s*(['"])scene_bg\.wasm\1\s*,\s*import\.meta\.url\s*\)/,'embeddedWasm');
+      return {
+        contents:"import embeddedWasm from './scene_bg.wasm';\n"+code,
+        resolveDir:leptos,
+      };
+    });
+  },
+};
+
 async function bundle(name,contents,format='esm') {
   const result=await build({
     stdin:{contents,sourcefile:name,resolveDir:demo},
     bundle:true,platform:'browser',format,target:'es2022',
     write:false,metafile:true,minify:true,legalComments:'inline',
+    loader:{'.wasm':'binary'},plugins:[inlineLeptos],
   });
   const outputs=Object.values(result.metafile.outputs);
   if(outputs.length!==1||outputs[0].imports.length)
     throw new Error('Unexpected external assets for '+name);
+  if(name==='main.js'&&!Object.keys(outputs[0].inputs).some(path=>path.endsWith('scene_bg.wasm')))
+    throw new Error('Offline optics must include the Leptos WASM binary');
   return result.outputFiles[0].text;
 }
 

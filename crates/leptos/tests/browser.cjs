@@ -148,7 +148,7 @@ async function benchmark(browser) {
     await page.locator('main canvas').waitFor({state:'attached'});
     await page.locator('#measure').click();
     await page.waitForFunction(()=>!document.querySelector('#results').hidden &&
-      !document.querySelector('#measure').disabled, null, {timeout:300000});
+      !document.querySelector('#measure').disabled, null, {timeout:600000});
     const report=await page.locator('#report').innerText();
     assert.ok(!report.includes('unavailable'),report);
     const results=await page.locator('tbody tr').evaluateAll(rows=>rows.map(row=>{

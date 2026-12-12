@@ -69,3 +69,22 @@ fn one_shot_and_incremental_match_guides_with_eye_inside_glass() {
     assert!(view.render(DEMO, 0, 20).is_err());
     assert!(view.render_with_samples(DEMO, 2, 2, 2).is_err());
 }
+
+#[test]
+fn gpu_diagnostics_match_the_full_tracer() {
+    let (w, h) = (100, 70);
+    let data = this_3d_optics::primary_surfaces(DEMO, w, h).unwrap();
+    let mut tracer = Renderer::default();
+    tracer.render_with_samples(DEMO, w, h, 0., true, 4).unwrap();
+    let frame = tracer.guides().unwrap();
+    let (ids, depth) = data.split_at((w * h) as usize);
+    assert_eq!(ids, frame.ids);
+    assert!(
+        depth
+            .iter()
+            .copied()
+            .map(f32::from_bits)
+            .eq(frame.depth.iter().copied())
+    );
+    assert!(this_3d_optics::primary_surfaces(DEMO, 0, h).is_err());
+}

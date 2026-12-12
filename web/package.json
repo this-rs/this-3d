@@ -129,9 +129,9 @@
     "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node scripts/browser-world.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs",
-    "optics": "bash ../wasm/build.sh --optics && python3 -m http.server 8031 --bind 127.0.0.1",
-    "optics:offline": "bash ../wasm/build.sh --optics && node scripts/optics-offline.mjs"
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs",
+    "optics": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && python3 -m http.server 8031 --bind 127.0.0.1",
+    "optics:offline": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/optics-offline.mjs && node scripts/leptos-offline.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"

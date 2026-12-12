@@ -34,6 +34,7 @@ For the browser example, install the WASM target, then run these commands.
 rustup target add wasm32-unknown-unknown
 cd web
 npm ci --ignore-scripts
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 npm run optics
 ```
 
@@ -127,7 +128,11 @@ needed. The GPU subset admits up to 24 analytic primitives, 8 lights and one
 visible closed transmitting solid. It uses no temporal history or hardware
 ray-tracing extensions. Its shader precision and surface offsets differ from
 the CPU implementation. Silhouettes and secondary paths may disagree.
-The demo reports actual differences and never patches GPU output.
+The GPU comparison runs the common ray shader in two WebGL 2 contexts.
+Three.js prepares the left uniforms. Leptos and Rust prepare the right uniforms
+from JSON. Both raster views use Three.js, with the right one hosted by Leptos.
+Select **Comparer au CPU Rust** to compare either method with the CPU trace
+at the same resolution. The demo never patches GPU output.
 For interactive rasterization pass `{quality:'high'}` to `mountSceneV2` to
 increase tessellation, shadow resolution and texture filtering. Its glass
 still uses the screen-space material model.

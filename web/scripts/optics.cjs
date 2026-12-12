@@ -6,15 +6,86 @@ const origin = 'https://optics.test';
 const types = {'.html':'text/html','.js':'text/javascript','.json':'application/json',
   '.css':'text/css','.wasm':'application/wasm'};
 
+// The right canvas displays top-down RGBA. Read back the left WebGL surface
+// independently and account for its bottom-up rows. Reject blank image pairs.
+async function exact(page) {
+  const result=await page.evaluate(()=>{
+    const a=document.getElementById('three'),b=document.getElementById('rust');
+    const w=b.width,h=b.height;
+    if(a.width!==w||a.height!==h)throw Error('Mismatched surface dimensions');
+    const ref=b.getContext('2d').getImageData(0,0,w,h).data;
+    const captures=window.__opticsPair?.captures;
+    let bytes;
+    if(captures){
+      if(captures.size!==2||!captures.has(a))throw Error('Expected two independent WebGL readbacks');
+      bytes=captures.get(a);
+      const peer=[...captures.entries()].find(([canvas])=>canvas!==a)[1];
+      if(bytes.length!==ref.length||peer.length!==ref.length)throw Error('Wrong framebuffer dimensions');
+      const mismatch=bytes.findIndex((v,i)=>v!==peer[i]);
+      if(mismatch>=0)throw Error('Paired WebGL mismatch at RGBA byte '+mismatch);
+    }else{
+      const gl=a.getContext('webgl2');
+      bytes=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+      if(gl.getError()!==gl.NO_ERROR)throw Error('WebGL readback failed');
+    }
+    let changed=0, energy=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w*4;x++){
+      if(bytes[(h-1-y)*w*4+x]!==ref[y*w*4+x])changed++;
+      if(x%4!==3)energy+=ref[y*w*4+x];
+    }
+    return {changed,energy,pixels:w*h};
+  });
+  assert.ok(result.energy>100000);
+  assert.equal(result.changed,0);
+  return result.pixels;
+}
+
+// Raster contexts can discard their drawing buffers immediately after
+// presentation. Take a separate read into fresh bytes while each default
+// framebuffer is still valid. Do not alter the renderer or reuse its arrays.
+async function paired(page,mode,action){
+  await page.evaluate(()=>{
+    const proto=WebGL2RenderingContext.prototype;
+    const read=proto.readPixels, captures=new Map();
+    window.__opticsPair={captures,restore(){proto.readPixels=read;delete window.__opticsPair;}};
+    proto.readPixels=function(...args){
+      const result=read.apply(this,args);
+      const [x,y,w,h,format,type]=args;
+      if(x===0 && y===0 && w===this.drawingBufferWidth && h===this.drawingBufferHeight &&
+        format===this.RGBA && type===this.UNSIGNED_BYTE && !this.getParameter(this.READ_FRAMEBUFFER_BINDING)){
+        const bytes=new Uint8Array(w*h*4);
+        read.call(this,0,0,w,h,format,type,bytes);
+        if(this.getError()!==this.NO_ERROR)throw Error('Paired WebGL readback failed');
+        captures.set(this.canvas,bytes);
+      }
+      return result;
+    };
+  });
+  try {
+    const frame=await action();
+    assert.equal(frame.mode,mode);
+    assert.equal(frame.reference,'pair');
+    assert.equal(frame.changed,'0');
+    assert.equal(frame.max,'0');
+    const pixels=await exact(page);
+    assert.equal(pixels,Number(frame.total));
+    console.log('Three.js ↔ Leptos',mode,'exact RGBA in two contexts and on the display',
+      pixels,'pixels, IOR',frame.ior,'x',frame.x);
+    return frame;
+  } finally {await page.evaluate(()=>window.__opticsPair.restore());}
+}
+
 // Exercise real module resolution, fetch, WebGL and WASM without a network or server.
 async function check(browser, viewport) {
   const page = await browser.newPage({viewport});
+  page.setDefaultTimeout(120000); // Paired GPU draws can run in software on CI.
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type()==='error') errors.push(m.text()); });
   await page.context().route('**/*', route => {
     const url = new URL(route.request().url());
-    const allowed = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/optics\.wasm)$/;
+    const allowed = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
     if (url.origin !== origin || !allowed.test(url.pathname)) {
       errors.push(url.href);
       return route.abort();
@@ -42,7 +113,9 @@ async function check(browser, viewport) {
     const reported=await page.locator('.diagnostics dd').evaluateAll(items=>
       items.map(item=>Number(item.textContent.replace(/\s/g,''))));
     assert.deepEqual(reported,['small','moderate','large','onLens','outsideLens'].map(count));
-    if(s.mode==='strict'){
+    const cpu=s.mode==='strict'||await control('cpu-reference').isChecked();
+    assert.equal(s.reference,cpu?'cpu':'pair');
+    if(s.mode==='strict'||s.reference==='pair'){
       assert.equal(Number(metrics.changed),0,'Displayed RGBA drift '+JSON.stringify(metrics));
       assert.equal(metrics.max,'0');
     }
@@ -84,39 +157,29 @@ async function check(browser, viewport) {
   for (const id of ['three','rust']) {
     assert.deepEqual(await control(id).evaluate(c=>[c.width,c.height]),[600,400]);
   }
-  // Independently read the real presented surfaces. A compare counter alone
-  // would miss a stale texture, wrong Y axis, second sRGB pass or bad alpha.
-  async function exact(){
-    const result=await page.evaluate(()=>{
-      const a=document.getElementById('three'),b=document.getElementById('rust');
-      const gl=a.getContext('webgl2'),w=b.width,h=b.height;
-      const bytes=new Uint8Array(w*h*4);
-      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
-      const ref=b.getContext('2d').getImageData(0,0,w,h).data;
-      let changed=0, energy=0;
-      for(let y=0;y<h;y++)for(let x=0;x<w*4;x++){
-        if(bytes[(h-1-y)*w*4+x]!==ref[y*w*4+x])changed++;
-        if(x%4!==3)energy+=ref[y*w*4+x];
-      }
-      return {changed,energy};
-    });
-    assert.ok(result.energy>100000);
-    assert.equal(result.changed,0);
-  }
-  await exact();
+  await exact(page);
   const glass = await both();
   const replay=await change(()=>control('replay').click());
   assert.equal(replay.ior,'2.11');
   assert.equal(replay.x,'0.09');
   assert.equal(replay.history,'0.65');
-  await exact();
+  await exact(page);
   changed(glass,await both(),'high-index replay');
   const selectMode=kind=>change(()=>page.locator('input[value="'+kind+'"]').check());
+  assert.ok(!await control('cpu-reference').isChecked());
+  await paired(page,'raster',()=>selectMode('raster'));
+  const raster=await change(()=>control('cpu-reference').check());
+  assert.equal(raster.mode,'raster');
+  assert.equal(raster.reference,'cpu');
+  console.log('Three raster vs Rust',raster.changed,'/',raster.total,'max',raster.max,'MAE',raster.mae);
+  assert.ok(Number(raster.changed)>1000);
+  assert.ok((await pixels('three')).some((v,i)=>i%4===0&&v>175));
   const gpu=await selectMode('gpu');
   assert.ok(await control('history').isDisabled());
   function closeToRust(frame){
     console.log('GPU vs Rust',frame.shape,frame.changed,'/',frame.total,'max',frame.max,'MAE',frame.mae);
     assert.equal(frame.mode,'gpu');
+    assert.equal(frame.reference,'cpu');
     assert.ok(Number(frame.mae)<.08 && Number(frame.changed)/Number(frame.total)<.008,
       'GPU image drift '+JSON.stringify(frame));
   }
@@ -129,17 +192,11 @@ async function check(browser, viewport) {
     await control('guide').selectOption('delta');
     await control('guide').selectOption('color');
   }
-  const raster=await selectMode('raster');
-  assert.equal(raster.mode,'raster');
-  console.log('Three raster vs Rust',raster.changed,'/',raster.total,'max',raster.max,'MAE',raster.mae);
-  assert.ok(Number(raster.changed)>1000);
-  assert.ok((await pixels('three')).some((v,i)=>i%4===0&&v>175));
   const edge=await change(()=>control('replay-edge').click());
-  assert.equal(edge.mode,'raster');
+  assert.equal(edge.mode,'gpu');
   assert.equal(await control('quality').inputValue(),'600');
   assert.equal(await control('history').inputValue(),'0');
-  for(const kind of ['raster','gpu','strict']){
-    const frame=kind==='raster'?edge:await selectMode(kind);
+  function reportEdge(frame,kind){
     assert.equal(frame.mode,kind);
     assert.equal(frame.ior,'1.52');
     assert.equal(frame.x,'0.8');
@@ -150,20 +207,34 @@ async function check(browser, viewport) {
     assert.equal(frame.history,'0');
     assert.equal(frame.lensTotal,edge.lensTotal);
     assert.ok(Number(frame.lensTotal)>40000 && Number(frame.lensTotal)<80000);
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
-    console.log('Off-axis sphere 1.52 x=+0.80 m 600x400 4x',kind,viewport.width,
+    console.log('Off-axis sphere 1.52 x=+0.80 m 600x400 4x',kind,frame.reference,viewport.width,
       'different',frame.changed,'/',frame.total,'max',frame.max,'MAE',frame.mae,
       'Δ1–3',frame.small,'Δ4–15',frame.moderate,'Δ16+',frame.large,
       'on lens',frame.onLens,'of',frame.lensTotal,'outside',frame.outsideLens);
-    if(kind==='gpu')closeToRust(frame);
-    if(kind==='strict')await exact();
   }
+  reportEdge(edge,'gpu');
+  closeToRust(edge);
+  const rasterEdge=await selectMode('raster');
+  assert.equal(rasterEdge.reference,'cpu');
+  assert.ok(Number(rasterEdge.changed)>1000);
+  reportEdge(rasterEdge,'raster');
+  const matchedRaster=await paired(page,'raster',()=>change(()=>control('cpu-reference').uncheck()));
+  reportEdge(matchedRaster,'raster');
+  if(viewport.width>600)reportEdge(await paired(page,'gpu',()=>selectMode('gpu')),'gpu');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  reportEdge(await selectMode('strict'),'strict');
+  await exact(page);
   await change(()=>control('reset').click());
-  await exact();
+  await exact(page);
   await change(()=>control('quality').selectOption('336'));
+  if(viewport.width<=600){
+    const small=await paired(page,'gpu',()=>selectMode('gpu'));
+    assert.equal(Number(small.total),336*224);
+    await selectMode('strict');
+  }
   assert.equal((await change(()=>control('ior').press('Home'))).ior,'1');
   const matched = await both();
-  await exact();
+  await exact(page);
   changed(glass,matched,'index of refraction');
   assert.equal((await change(()=>control('transmission').uncheck())).transmission,'off');
   assert.ok(await control('ior').isDisabled());
@@ -173,7 +244,7 @@ async function check(browser, viewport) {
   assert.equal(await control('history').inputValue(),'0.95');
   assert.equal((await change(()=>control('position').press('End'))).x,'0.8');
   changed(opaque,await both(),'lens motion');
-  await exact();
+  await exact(page);
   await control('guide').selectOption('motion');
   const motion = await pixels('rust');
   assert.ok(motion.some((r,i)=>i%4===0 && r<100 && motion[i+1]>200 && motion[i+2]>180),
@@ -198,6 +269,7 @@ async function check(browser, viewport) {
   try {
     for (const size of [{width:1024,height:740},{width:390,height:844}]) await check(browser,size);
     const page=await browser.newPage({offline:true});
+    page.setDefaultTimeout(120000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
@@ -216,6 +288,19 @@ async function check(browser, viewport) {
       await page.waitForFunction(()=>document.querySelector('#status').dataset.x==='0.8');
       assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
       assert.equal(await page.locator('#onLens').textContent(),'0');
+      await paired(page,'raster',async()=>{
+        const before=await page.locator('#status').getAttribute('data-frame');
+        await page.locator('input[value="raster"]').check();
+        await page.waitForFunction(previous=>{
+          const {frame,state}=document.querySelector('#status').dataset;
+          return Number(frame)>previous||state==='partial'||state==='error';
+        },Number(before));
+        const frame=await page.evaluate(()=>({...document.querySelector('#status').dataset,
+          ...document.querySelector('#comparison').dataset}));
+        assert.equal(frame.state,'ready',await page.locator('#status').textContent());
+        return frame;
+      });
+      assert.deepEqual(errors,[]);
     } finally { if(errors.length)console.error(errors);await page.close(); }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

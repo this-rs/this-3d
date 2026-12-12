@@ -16,12 +16,14 @@ Depuis la racine du dépôt avec Node 22+, Rust stable et Python 3.
 
 ```sh
 rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 npm ci --prefix web --ignore-scripts
 npm --prefix web run optics
 ```
 
 Ouvrez [la comparaison locale](http://127.0.0.1:8031/examples/optics/).
-Après une mise à jour, relancez la commande pour recompiler le WASM.
+Après une mise à jour, relancez la commande pour recompiler les modules Rust et Leptos.
+Le CLI wasm-bindgen doit correspondre à la version indiquée ci-dessus.
 
 Pour transporter la démo, lancez `npm --prefix web run optics:offline` puis
 ouvrez `web/build/Optique.html` dans un navigateur moderne avec WebGL 2.
@@ -32,18 +34,27 @@ le fil principal. Dans ce cas, les commandes attendent la fin du calcul.
 
 ## Trois modes
 
-| Vue de gauche | Calcul | Comparaison avec la vue Rust |
+Par défaut, le sélecteur modifie **les deux vues** et compare deux calculs
+indépendants de la même méthode, sans transfert d’image entre eux.
+
+| Mode | À gauche | À droite |
 | --- | --- | --- |
-| Parité stricte | Capture des objets Three.js, calcul dans une instance Rust/WASM dédiée et présentation WebGL 2 | Objectif de zéro pixel différent. Chaque vue a son propre calcul et son propre historique. |
-| Rayons GPU | Shader GLSL indépendant, intersections et réfraction aux deux interfaces | Une précision différente peut déplacer des silhouettes ou des reflets. L’écart réel reste visible. |
-| Rastérisation | Matériau physique Three.js haute qualité et ombres filtrées | Le fond est échantillonné à partir d’une épaisseur estimée. Un indice élevé peut masquer des bandes entières. |
+| Parité stricte | Capture des objets Three.js, puis traceur Rust et présentation WebGL 2 | Document JSON et traceur Rust dans une autre instance WASM |
+| Rayons GPU | Three.js envoie les paramètres du shader WebGL 2 | Leptos utilise RustGpu, qui prépare les paramètres et pilote WebGL 2 en Rust avec le même shader |
+| Rastérisation | Matériau physique du graphe Three.js | Leptos monte son propre rendu Three.js avec le même matériau, le même éclairage et une autre carte d’ombres |
 
-Dans les modes GPU et rastérisé, la scène de gauche peut suivre les commandes
-pendant le calcul de la référence. Le compteur attend la même image des deux
-côtés et ignore les requêtes obsolètes.
+**Comparer au CPU Rust** remplace seulement la vue de droite par la référence
+CPU. Cette option sert à quantifier les erreurs de chaque approximation.
+La précision GPU peut changer certains pixels. Le verre rastérisé estime
+l’épaisseur traversée et échantillonne une image de fond, ce qui peut déformer
+fortement les bandes. Deux rendus rastérisés identiques peuvent donc donner
+une réfraction très différente du traceur.
 
-La droite trace le document JSON en Rust/WASM et affiche le résultat
-par Canvas 2D. Le compteur relit les deux tampons d’image à leur résolution de
+L’image de droite provient de son propre tampon, présenté dans un Canvas 2D.
+Les vues appariées utilisent le premier impact du rayon central pour calculer
+les zones et la profondeur, sans recalculer la couleur sur CPU. Les données de
+mouvement et l’historique restent spécifiques au traceur CPU.
+Le compteur relit les deux tampons d’image à leur résolution de
 calcul, avant le redimensionnement CSS. Une différence de 1 sur un seul canal RGBA
 suffit à compter le pixel. Aucun seuil ne masque les erreurs. Aucune image de
 référence ne remplace les pixels du GPU. Si une vue échoue, la comparaison

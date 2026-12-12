@@ -22,10 +22,13 @@ game entities separately; the renderer and physics don't require it.
 
 [Compare the two renderers](web/examples/optics/README.md) with a glass lens
 and a striped target. From the repository root, run `rustup target add wasm32-unknown-unknown`,
+`cargo install wasm-bindgen-cli --version 0.2.130 --locked`,
 `npm ci --prefix web --ignore-scripts` and `npm --prefix web run optics`.
 Open [the demo](http://127.0.0.1:8031/examples/optics/) and move the index from 1 to 1.52.
 
-For a standalone HTML file, use `npm --prefix web run optics:offline`.
+The mode selector updates both views. Select **Comparer au CPU Rust** to
+inspect differences between methods. Run `npm --prefix web run optics:offline`
+to build `web/build/Optique.html` and the timing demo `web/build/Leptos.html`.
 The [optics guide](docs/hybrid-optics.md) covers strict pixel comparison using
 a shared Rust tracer, an independent WebGL 2 ray shader, high-quality Three.js
 rasterization, native CPU tracing, WASM and temporal history. The optional

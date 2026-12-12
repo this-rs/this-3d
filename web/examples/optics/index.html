@@ -23,12 +23,13 @@
 
     <fieldset id="controls" disabled aria-label="Expérience de réfraction">
       <div class="toolbar">
-        <div class="switch" aria-label="Calcul de la vue Three.js" role="radiogroup">
+        <div class="switch" aria-label="Méthode de rendu des deux vues" role="radiogroup">
           <label><input type="radio" name="mode" value="strict" checked><span>Parité stricte</span></label>
           <label><input type="radio" name="mode" value="gpu"><span>Rayons GPU</span></label>
           <label><input type="radio" name="mode" value="raster"><span>Rastérisation</span></label>
         </div>
         <div class="tools">
+          <label id="cpu-control" hidden><input type="checkbox" id="cpu-reference">Comparer au CPU Rust</label>
           <select id="quality" aria-label="Résolution et anticrénelage">
             <option value="336">Rapide · 336 × 224</option>
             <option value="600" selected>Fin · 600 × 400 · 4×</option>
@@ -44,8 +45,8 @@
           <div class="frame"><canvas id="three" width="600" height="400" aria-label="Rendu de la scène Three.js"></canvas></div>
         </figure>
         <figure>
-          <figcaption><strong>Rust <span>WASM</span></strong>
-            <select id="guide" aria-label="Vue Rust">
+          <figcaption><strong id="driver">Rust · CPU</strong>
+            <select id="guide" aria-label="Vue de droite">
               <option value="color">Image finale</option>
               <option value="delta">Écart entre rendus</option>
               <option value="depth">Profondeur</option>
@@ -53,7 +54,7 @@
               <option value="difference">Écart temporel</option>
             </select>
           </figcaption>
-          <div class="frame"><canvas id="rust" width="600" height="400" aria-label="Tracé de rayons du document SceneV2"></canvas></div>
+          <div class="frame"><canvas id="rust" width="600" height="400" aria-label="Rendu du document SceneV2"></canvas></div>
         </figure>
       </div>
       <div class="verdict">
