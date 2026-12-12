@@ -19,8 +19,10 @@ fn frozen_saturated_witness_packets() {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len() % 8, 0);
         let values = bytes
-            .chunks_exact(8)
-            .map(|chunk| f64::from_le_bytes(chunk.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|chunk| f64::from_le_bytes(*chunk))
             .collect::<Vec<_>>();
         assert_eq!(values[0], 0.);
         let dims = [values[1] as usize, values[2] as usize, values[3] as usize];
