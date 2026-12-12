@@ -8,6 +8,7 @@ import struct
 import sys
 from fractions import Fraction as F
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent / 'tests/fixtures/phase-feasibility'
 EPS = F(1, 2**52)
@@ -23,8 +24,8 @@ def same(a, b):
     return struct.pack('<d', a) == struct.pack('<d', b)
 
 
-def integrity(path):
-    manifest = ROOT / 'MANIFEST.sha256'
+def integrity(path, root=ROOT):
+    manifest = root / 'MANIFEST.sha256'
     require(hashlib.sha256(manifest.read_bytes()).hexdigest() ==
             '126f938ec976626b6130df314ce8e3750e31d39e955636fb5f8aabb3136f7644',
             'manifest hash mismatch')
@@ -32,7 +33,7 @@ def integrity(path):
     for line in manifest.read_text().splitlines():
         digest, name = line.split('  ', 1)
         expected[name] = digest
-    name = path.relative_to(ROOT).as_posix()
+    name = path.relative_to(root).as_posix()
     require(name in expected, 'missing hash: ' + name)
     require(hashlib.sha256(path.read_bytes()).hexdigest() == expected[name],
             'hash mismatch: ' + name)
@@ -294,12 +295,18 @@ def mutations():
     integrity(path)
     proof = json.loads(path.read_text())
     b = load_packet(prefix + '-lattice52')
-    baseline = path.read_bytes()
-    def checked_hash(data, original):
-        require(hashlib.sha256(data).digest() == hashlib.sha256(original).digest(), 'hash mismatch')
-    expect_failure('proof hash', lambda: checked_hash(baseline + b'!', baseline))
-    packet = (ROOT / 'packets' / (prefix + '-lattice52')).read_bytes()
-    expect_failure('packet hash', lambda: checked_hash(packet + b'!', packet))
+    # Exercise the actual manifest-bound validator, not a second hash helper.
+    # Only disposable copies are corrupted; committed fixture bytes stay frozen.
+    with TemporaryDirectory(prefix='phase-feasibility-mutations-') as directory:
+        temporary = Path(directory)
+        (temporary / 'MANIFEST.sha256').write_bytes((ROOT / 'MANIFEST.sha256').read_bytes())
+        for label, original in (
+                ('proof hash', path),
+                ('packet hash', ROOT / 'packets' / (prefix + '-lattice52'))):
+            corrupted = temporary / original.relative_to(ROOT)
+            corrupted.parent.mkdir(parents=True, exist_ok=True)
+            corrupted.write_bytes(original.read_bytes() + b'!')
+            expect_failure(label, lambda p=corrupted: integrity(p, temporary))
     def bad(mutator):
         w = copy.deepcopy(proof)
         mutator(w)
@@ -309,10 +316,10 @@ def mutations():
     expect_failure('endpoint', lambda: bad(lambda w: w['witness'][0].__setitem__('donor', -1)))
     expect_failure('q', lambda: bad(lambda w: w['witness'][0].__setitem__('q', '-1')))
     expect_failure('primal balance', lambda: bad(lambda w: w['final'].__setitem__(0, '1/2')))
-    # This passes individual arc capacity and reduced-cost checks, but violates
-    # the internal node equation, so it directly exercises conservation.
+    # Source and sink totals, capacities and residual costs all pass. Only the
+    # two disconnected internal balances fail, isolating that conservation gate.
     expect_failure('network conservation', lambda: check_network(
-        1, [(1, 0, F(1), F(1), 0), (0, 2, F(1), F(0), 0)], F(1), [0, 0, 0]))
+        2, [(2, 0, F(1), F(1), 0), (1, 3, F(1), F(1), 0)], F(1), [0, 0, 0, 0]))
     expect_failure('noninteger price', lambda: bad(lambda w: w['price'].__setitem__(0, 0.5)))
     expect_failure('negative residual', lambda: bad(lambda w: w['price'].__setitem__(0, 10**9)))
     invalid = copy.deepcopy(b)
