@@ -108,16 +108,21 @@
     "./embodiment": {
       "types": "./src/embodiment.d.ts",
       "import": "./src/embodiment.js"
+    },
+    "./optics": {
+      "types": "./src/optics.d.ts",
+      "import": "./src/optics.js"
     }
   },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && node --test test/*.test.mjs",
+    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && node scripts/browser-world.cjs"
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node scripts/browser-world.cjs && node scripts/optics.cjs",
+    "optics": "bash ../wasm/build.sh --optics && python3 -m http.server 8031 --bind 127.0.0.1"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"

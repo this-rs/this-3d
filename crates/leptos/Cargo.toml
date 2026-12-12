@@ -1,0 +1,30 @@
+[package]
+name = "this-3d-leptos"
+version = "0.1.0"
+edition = "2024"
+description = "Leptos 0.8 SceneV2 view with a Rust renderer or an injected Three.js mount"
+publish = false
+
+# Like this-ui, stay out of the server workspace and its dependency graph.
+[workspace]
+
+[dependencies]
+leptos = { version = "0.8", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptos = { version = "0.8", default-features = false, features = ["csr"] }
+this-3d-optics = { path = "../optics" }
+js-sys = "0.3"
+send_wrapper = "0.6"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+  "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement",
+  "HtmlDivElement", "HtmlElement", "ImageData", "Node",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+leptos = { version = "0.8", default-features = false, features = ["ssr"] }
+
+[[example]]
+name = "scene"
+crate-type = ["cdylib"]

@@ -1,0 +1,16 @@
+[package]
+name = "this-3d-optics"
+version = "0.1.0"
+edition = "2024"
+description = "Portable scene-v2 ray tracing and temporal reconstruction"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+glam = "0.33"
+serde_json = "1.0"
+
+[features]
+web = []

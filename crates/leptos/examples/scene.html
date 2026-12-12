@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SceneV2 · Leptos</title>
+<link rel="icon" href="data:,">
+<script type="importmap">
+{"imports":{
+  "three":"../../../web/node_modules/three/build/three.module.js",
+  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js"
+}}
+</script>
+<main data-mounts="0" data-disposals="0"></main>
+<button id="stop" disabled>Stop</button>
+<script type="module">
+import init, {mount} from '../target/browser/scene.js';
+import {mountThree} from '../three.js';
+
+const doc = {
+  version: '2',
+  camera: {kind: 'perspective', position: [0,0,4], target: [0,0,0]},
+  materials: [{id: 'orange', baseColor: '#f04f21'}],
+  nodes: [{id: 'ball', material: 'orange', primitive: {kind: 'sphere', radius: 1}}],
+};
+await init();
+const root = document.querySelector('main');
+const stop = document.querySelector('#stop');
+const unmount = mount(root, JSON.stringify(doc), (...args) => {
+  const dispose = mountThree(...args);
+  ++root.dataset.mounts;
+  return () => { dispose(); ++root.dataset.disposals; };
+});
+stop.onclick = () => { unmount(); stop.disabled = true; };
+stop.disabled = false;
+</script>
+</html>

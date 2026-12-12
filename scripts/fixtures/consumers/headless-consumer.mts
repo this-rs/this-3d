@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
+import {createOpticsRenderer} from '@this-rs/3d/optics';
 import {createGrip} from '@this-rs/3d/grip';
 import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
 import {createSchool} from '@this-rs/3d/school';
@@ -10,6 +11,11 @@ import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
+await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
+const lens: SceneV2 = {version:'2', materials:[
+  {id:'clear', ior:1.55, transmission:1, thickness:1, attenuationColor:[0.5,1,1], attenuationDistance:3}
+], nodes:[{id:'lens', material:'clear', primitive:{kind:'sphere'}}]};
+assert.equal(validateSceneV2(lens).version,'2');
 const scene: SceneV2 = {version: '2', nodes: [
   {id: 'probe', position: [-1,2,.74], primitive: {kind: 'sphere', radius: .25}},
   {id: 'zone', position: [0,2,0], primitive: {kind: 'sphere', radius: .5}},

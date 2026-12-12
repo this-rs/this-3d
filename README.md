@@ -18,6 +18,18 @@ Project-specific scenery, meshes, procedural development, learned behavior,
 Obrain memory, accounts and saves stay with the game. this-descriptor validates
 game entities separately; the renderer and physics don't require it.
 
+## Render the same scene in Three.js and Rust
+
+[Compare the two renderers](web/examples/optics/README.md) with a glass lens
+and a striped target. From the repository root, run `rustup target add wasm32-unknown-unknown`,
+`npm ci --prefix web --ignore-scripts` and `npm --prefix web run optics`.
+Open [the demo](http://127.0.0.1:8031/examples/optics/) and move the index from 1 to 1.52.
+
+The [optics guide](docs/hybrid-optics.md) covers native CPU ray tracing,
+WASM, material properties, motion and temporal history. The optional
+[Leptos 0.8 view](crates/leptos/README.md) embeds the scene in a this-ui client
+and lets the host choose Rust or Three.js.
+
 ## Play a coupled simulation
 
 The [vivarium](web/examples/vivarium/README.md) combines a player-controlled

@@ -130,6 +130,10 @@
     "./embodiment": {
       "types": "./web/src/embodiment.d.ts",
       "import": "./web/src/embodiment.js"
+    },
+    "./optics": {
+      "types": "./web/src/optics.d.ts",
+      "import": "./web/src/optics.js"
     }
   }
 }

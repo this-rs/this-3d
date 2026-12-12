@@ -19,7 +19,12 @@ const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const toColor = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#') ? v : '#' + (v ?? 'ffffff'));
 const tuple = v => new Vector3(...v);
 const DEG = Math.PI / 180;
-const UNIT = ['metallic','roughness','opacity','alphaCutoff'];
+// The transmission shader takes -log(color). Keep every uploaded channel
+// positive even for fully absorbing colours or values that round to zero.
+function attenuationColor(value){
+  const c=toColor(value);
+  return c.setRGB(Math.max(c.r,1e-8),Math.max(c.g,1e-8),Math.max(c.b,1e-8));
+}
 
 function proceduralTexture(spec){
   const n=128, bytes=new Uint8Array(n*n*4), scale=spec.scale??8;
@@ -123,6 +128,8 @@ function assemble(source,assets,measure=false){
   const materials=new Map((source.materials??[]).map(m=>[m.id,new MeshPhysicalMaterial({
     color:toColor(m.baseColor),metalness:m.metallic??0,roughness:m.roughness??.65,
     emissive:toColor(m.emissive??'000000'),emissiveIntensity:m.emissiveIntensity??1,ior:m.ior??1.5,
+    transmission:m.transmission??0,thickness:m.thickness??0,
+    attenuationColor:attenuationColor(m.attenuationColor),attenuationDistance:m.attenuationDistance??Infinity,
     opacity:m.opacity??1,transparent:(m.opacity??1)<1,alphaTest:m.alphaCutoff??0,
     ...(m.doubleSided?{side:DoubleSide}:{}),map:textures.get(m.baseColorTexture)??null,
   })]));

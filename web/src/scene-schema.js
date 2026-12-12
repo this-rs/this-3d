@@ -1,6 +1,6 @@
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
 
-const UNIT = ['metallic','roughness','opacity','alphaCutoff'];
+const UNIT = ['metallic','roughness','opacity','alphaCutoff','transmission'];
 
 const keys = s => new Set(s.split(' '));
 const require = (ok, path, detail) => {if (!ok) throw new TypeError(path + ': ' + detail)};
@@ -39,11 +39,26 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
     addId(textures,t,'texture.id');
   }
   for (const m of list(scene.materials ?? [],64,'materials')) {
-    record(m,keys('id baseColor metallic roughness opacity alphaCutoff emissive emissiveIntensity ior doubleSided baseColorTexture'),'material');
+    record(m,keys('id baseColor metallic roughness opacity alphaCutoff emissive emissiveIntensity ior doubleSided baseColorTexture '+
+      'transmission thickness attenuationColor attenuationDistance'),'material');
     for(const k of UNIT) field(m[k],v=>num(v,0,1),'material.'+k);
     for(const k of ['baseColor','emissive']) field(m[k],isColor,'material.'+k);
     field(m.emissiveIntensity,v=>num(v,0,64),'material.emissiveIntensity');
     field(m.ior,v=>num(v,1,2.333),'material.ior');
+    field(m.thickness,v=>num(v,0,100),'material.thickness');
+    field(m.attenuationColor,isColor,'material.attenuationColor');
+    field(m.attenuationDistance,v=>num(v,1e-6,1e6),'material.attenuationDistance');
+    if(m.transmission>0){
+      require((m.opacity??1)===1&&(m.metallic??0)===0&&(m.alphaCutoff??0)===0,
+        'material.transmission','requires opacity 1, metallic 0 and alphaCutoff 0');
+    }else{
+      require(m.thickness===undefined&&m.attenuationColor===undefined&&m.attenuationDistance===undefined,
+        'material.transmission','thickness and attenuation require positive transmission');
+    }
+    if(m.attenuationColor!==undefined||m.attenuationDistance!==undefined){
+      require(m.thickness>0&&m.attenuationColor!==undefined&&m.attenuationDistance!==undefined,
+        'material.attenuation','supply attenuationColor and attenuationDistance with positive thickness');
+    }
     field(m.doubleSided,isBool,'material.doubleSided');
     field(m.baseColorTexture,v=>textures.has(v),'material.baseColorTexture');
     addId(materials,m,'material.id');

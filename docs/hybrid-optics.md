@@ -1,0 +1,150 @@
+# Hybrid optics
+
+The scene is the interface. One SceneV2 document can be rendered by Three.js,
+a native Rust process or the Rust library compiled to WASM. The engine can run
+headless without a GPU, a browser or a model. Physics ray queries still belong
+to the collision world. They never supply optical hits.
+
+![Native Rust output of the striped target viewed through a glass sphere](optics.png)
+
+This is the native renderer's output at 672 × 448 with an index of 1.52. To
+change one parameter at a time, open the [interactive comparison](../web/examples/optics/README.md).
+The controls also show primary depth, motion and the change in displayed colour
+after temporal filtering.
+
+| Host | Entry | Use |
+| --- | --- | --- |
+| WebGL 2 | [SceneV2](../web/src/scene-v2.js) | Interactive rasterization, meshes, materials, lights, shadows, optional camera controls. |
+| Rust | [this-3d-optics](../crates/optics/src/lib.rs) | Trace geometry on CPU, export pixels or inspect unfiltered buffers. |
+| JS with WASM | [@this-rs/3d/optics](../web/src/optics.d.ts) | Same Rust algorithm with per-instance state. No Three.js import. |
+| this-rs client | [Leptos 0.8 SceneView](../crates/leptos/README.md) | Bind a JSON signal and switch between Rust and a host-provided Three mount. |
+
+## Run it
+
+From the repository root, render to a fresh binary PPM file on the CPU.
+
+```sh
+cargo run --locked --release -p this-3d-optics --example render -- \
+  web/examples/optics/scene.json 672 448 lens.ppm
+```
+
+For the browser example, install the WASM target, then run these commands.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd web
+npm ci --ignore-scripts
+npm run optics
+```
+
+Open [the local comparison](http://127.0.0.1:8031/examples/optics/).
+For an application build, run `bash wasm/build.sh --optics` at the repository
+root and deploy `web/build/optics.wasm` with your own static resources. The npm
+entry takes bytes explicitly and never loads code named by a scene.
+
+```js
+import {createOpticsRenderer} from '@this-rs/3d/optics';
+
+const view = await createOpticsRenderer(trustedWasmBytes);
+try {
+  const pixels = view.render(scene, 336, 224, {reset:true});
+  ctx.putImageData(new ImageData(pixels, 336, 224), 0, 0);
+  const updated = view.render(nextScene, 336, 224, {historyWeight:0.7});
+  const {color, depth, ids, motion, previousDepth} = view.guides();
+  ctx.putImageData(new ImageData(updated, 336, 224), 0, 0);
+} finally {
+  view.dispose();
+}
+```
+
+The Leptos view invokes the Rust crate directly in its WASM application.
+It needs no separate optics binary. Its Rust path renders a fresh image per
+signal change. The optional Three adapter owns a WebGL context. A backend
+switch replaces the canvas. Server rendering emits an accessible placeholder.
+See [the this-ui integration example](../crates/leptos/README.md).
+
+## Ray paths and limits
+
+Earlier releases passed an IOR to a physical material with zero transmission.
+Positive `transmission` now opts in to glass. In Three.js, `thickness` approximates
+the path used to sample a rendered background. Objects outside the view may
+be missing. Its rasterized shadows and layering differ from the CPU path.
+
+Rust intersects analytic spheres, boxes, capped cylinders and finite opaque
+planes. Positions and distances are metres. Local XYZ rotations are degrees,
+quaternions are XYZW, and nonuniform scales transform both rays and normals.
+Use root-level primitives, a perspective camera and ambient, directional or
+point lights. Use hex sRGB or linear RGB triples. Only one directional light
+can cast shadows. Labels are metadata. Unsupported forms such as inline
+meshes, parents, catalog assets, textures, alpha cutouts, alpha blending or
+transmitting planes return errors. The same document can be richer when
+used only with Three.js.
+
+* Each centre sample casts a primary ray. Smooth dielectric boundaries use
+  Snell refraction, unpolarized Fresnel reflectance and total internal reflection.
+  The exterior has index 1. The smallest containing volume supplies the medium
+  in nested solids. Use disjoint or strictly nested volumes. Arbitrary overlaps,
+  coincident surfaces and sub-bias geometry are outside the model.
+* Transmission mixes direct shading and dielectric transport per interface.
+  Base colour tints entry. The Rust tracer uses actual interior distances,
+  regardless of the Three thickness hint. A linear attenuation colour C over
+  distance D multiplies radiance by C raised per channel to path length / D.
+  The camera near plane starts the visible path. An internal reflection starts
+  a fresh segment. Testable examples include a clear bubble and an internal
+  emitter in tinted glass.
+* Metals reflect scene rays with roughness-dependent strength. Local shading
+  is approximate. Shadow rays use straight paths with blocker tint and
+  attenuation. They omit bending, Fresnel loss and caustics. There is no
+  spectral dispersion, diffuse global illumination, volumetric scattering,
+  microfacet sampling, acceleration structure, RTX or GPU ray dispatch.
+* The recursion limit is six secondary bounces and paths below a relative
+  weight of 0.00001 are dropped. Use this for small previews and comparisons.
+  Work scales with pixels, primitives, lights and ray branches. The synchronous
+  call can block the UI. Prefer a worker for expensive scenes and Three.js
+  for continuous interaction. The hard limits of 512 KiB per scene, 256 nodes,
+  64 materials, 16 lights, 4096 per side and 1,048,576 pixels limit input and
+  memory. They do not guarantee a frame time.
+
+## What carries over from DLSS 5
+
+[NVIDIA's research description](https://research.nvidia.com/labs/adlr/DLSS5/)
+describes an image-space diffusion model conditioned on the rendered image,
+motion, temporal state and art direction. [NVIDIA's developer reply](https://forums.developer.nvidia.com/t/official-dlss-5-neural-rendering-plugin-access-for-unreal-engine-5-8-2/382731)
+reported restricted SDK access in November 2026. This project implements a
+portable way to produce and consume frame data and a deterministic filter.
+It contains no NVIDIA SDK, trained model, neural appearance synthesis, frame
+generation, super resolution or vendor-specific inference.
+
+* `Renderer::guides()` exposes unfiltered scene-linear RGB, primary camera Z,
+  surface ID, current-to-previous XY displacement in pixels and the previous
+  camera Z predicted from the same material point. Buffers are row-major
+  from top left. Positive XY means right and down. Background depth and
+  ID are zero. IDs are one-based lexical slots in the visible node list.
+  Linear colour can exceed 1. The displayed bytes are clamped sRGB RGBA8.
+* [History](../crates/optics/src/temporal.rs) reprojects, tests surface ID and
+  depth, samples surviving taps and clamps history to the current local colour
+  range. It accepts a per-pixel mask. The built-in renderer excludes glass
+  and metal because first-hit motion cannot describe a secondary ray path.
+  Keep a separate renderer per view. Pass `reset` on cuts, teleports and ID
+  reuse. Size, visibility, shape kind, material and lighting changes invalidate
+  history automatically. The default weight is zero. The renderer caps it at
+  0.95. The filter keeps the original resolution.
+* For scientific comparisons use the unfiltered data. Keep any future learned
+  presentation stage separate from solver state, measurements, agent memory,
+  UI and labels. A future accelerator would require an explicit mapping to
+  the target runtime, licences and validation on supported hardware.
+
+## Checks
+
+```sh
+cargo test --locked -p this-3d-optics
+cargo test --locked --manifest-path crates/leptos/Cargo.toml
+npm --prefix web test
+npm --prefix web run test:browser
+bash crates/leptos/smoke.sh
+```
+
+Browser checks need Chromium. The Leptos fixture also needs the matching
+wasm-bindgen CLI. [Setup instructions](../crates/leptos/README.md) include
+the pinned version. The JS runtime fingerprint changes with the new source.
+Replay existing checkpoints with their original producer.
