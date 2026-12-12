@@ -1,0 +1,30 @@
+name: Bounded frozen interface pressure qualification
+on:
+  push:
+    paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_interface.rs', 'tests/data/liquid-interface-rational.txt', 'scripts/liquid-interface-oracle.py', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-interface-pressure.yml']
+  pull_request:
+    paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_interface.rs', 'tests/data/liquid-interface-rational.txt', 'scripts/liquid-interface-oracle.py', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-interface-pressure.yml']
+permissions:
+  contents: read
+jobs:
+  pressure-p1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy,rustfmt
+      - run: git rev-parse HEAD && rustc -Vv
+      - run: python3 scripts/liquid-interface-oracle.py --check
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked --lib
+      - run: cargo test --locked --test fluid3d_liquid_interface
+      - run: cargo test --locked --release --test fluid3d_liquid_interface -- --include-ignored --nocapture
+      - run: cargo check --locked --target wasm32-unknown-unknown --lib
+      - run: cargo build --locked --release --target wasm32-unknown-unknown --lib
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
