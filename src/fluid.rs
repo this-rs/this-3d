@@ -2,8 +2,9 @@
 //!
 //! Units are SI and every quantity is `f64`: lengths in m, times in s, velocities
 //! in m/s, mass in kg, forces in N. Dye is an areal concentration in kg/m², so the
-//! dissolved mass of the grid is `Σ dye · h²` in kg. The projection pressure is a
-//! kinematic pressure times the step (m²/s²): the update subtracts `∇p` (m/s).
+//! dissolved mass of the grid is `Σ dye · h²` in kg. The projection solves for
+//! step-integrated kinematic pressure (m²/s): its gradient is the velocity
+//! correction (m/s).
 //!
 //! Staggered layout (index space, x fastest):
 //! - `u(i, j)`, `0 ≤ i ≤ nx`, `0 ≤ j < ny`: the x-face at the left of cell `(i, j)`,

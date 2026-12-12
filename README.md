@@ -149,8 +149,9 @@ trusted. Other limits:
   same values (use `libm`) and they agree on `GridSpec`, seed and generator
   version.
 - Chunk positions are `f32` world coordinates; a renderer far from the origin
-  needs a floating origin. There is one resolution (no LOD) and one point of
-  interest per cache.
+  needs a floating origin. There is one resolution (no LOD). The single-interest
+  update takes one point; `update_windows` admits up to 16 interests under the
+  same cache budget.
 - The authority must raise the incarnation when it reuses an ID, and change the
   `world` number when ticks restart.
 - No Bevy adapter yet, and this is not a physics checkpoint or an MMO.

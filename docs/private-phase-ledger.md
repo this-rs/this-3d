@@ -98,8 +98,9 @@ N rows (six face indices + length), N staged f64; local expansion capacity 16.
 Rows contain nonzero-speed faces only and are built in ascending face ID.
 Caller-prescribed theta, when present, has 3N entries. Work is O(N);
 there is no sweep count or convergence claim. Bounds can be conservative:
-absolute expansion components are summed upward, and exact power-of-two
-scalings are recognized only in the supported exponent range. A rejection
+sign-oriented expansion components are reduced in reverse order with directed
+upward addition, preserving signed cancellation. Exact power-of-two scalings
+are recognized only in the supported exponent range. A rejection
 can mean that a physical quantity was too large *or* that this implementation
 could not certify it. In particular P is a bound, not a measured physical error.
 
