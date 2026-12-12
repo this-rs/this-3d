@@ -8,7 +8,7 @@ from array import array
 from copy import deepcopy
 from fractions import Fraction as F
 from itertools import permutations, product
-from math import inf, nextafter, prod
+from math import inf, ldexp, nextafter, prod
 from pathlib import Path
 import random
 import subprocess
@@ -153,6 +153,110 @@ def audit(box, out):
     return exact
 
 
+def attempted_ledger(box):
+    """Rebuild an attempt from INPUTS even when no shared-q output is published.
+
+    This uses exact phase amounts and independently rounded individual steps,
+    not the kernel's rejection code or expansion/certificate implementation.
+    """
+    c, d = list(map(F, box.c)), box.dims
+    rows = [[] for _ in c]
+    dt, h = F(box.dt), F(box.h)
+    scale = F(float(dt/h))
+    withheld = face_max = reference = F(0)
+    for a in (2, 1, 0):
+        for high in product(*(reversed(range(l)) for l in d)):
+            if not box.periodic[a] and high[a] == 0:
+                continue
+            low = list(high)
+            low[a] = (low[a]-1) % d[a]
+            speed = box.f[a][box.slot(high, a)]
+            if speed == 0:
+                continue
+            i, j = index(low, d), index(high, d)
+            fid = 3*i+a
+            if speed < 0:
+                i, j = j, i
+            u = F(abs(speed))
+            weight = dt*u/h
+            phi = F(float(F(float(scale*u))*c[i]))
+            q = F(float(phi*F(box.t[fid] if box.t else 1.)))
+            rows[i].append((fid, -1, phi, q, weight))
+            rows[j].append((fid, 1, phi, q, weight))
+            withheld += phi-q
+            face_max = max(face_max, phi-q)
+            reference += abs(phi-weight*c[i])
+    physical_cfl, inventory, rq_rows, candidates = [], [], [], []
+    e = l = F(0)
+    for i, row in enumerate(rows):
+        outgoing = [t for t in row if t[1] < 0]
+        physical_cfl.append(sum((t[4] for t in outgoing), F(0)))
+        inventory.append(sum((t[2] for t in outgoing), F(0)))
+        rq = c[i] + sum((sign*q for _, sign, _, q, _ in row), F(0))
+        rp = c[i] + sum((sign*phi for _, sign, phi, _, _ in row), F(0))
+        candidate = float(box.c[i])
+        for _, sign, _, q, _ in sorted(row, key=lambda t: (t[1], t[0])):
+            if q:
+                candidate = float(F(candidate)+sign*q)
+        rq_rows.append(rq)
+        candidates.append(F(candidate))
+        e += abs(F(candidate)-rq)
+        l += abs(F(candidate)-rp)
+    exact = [v*h**3 for v in (withheld, face_max, reference, withheld+reference, e, l)]
+    return c, physical_cfl, inventory, rq_rows, candidates, exact
+
+
+def audit_rejection(box, status, certificate_witness=None):
+    if status == 3:
+        # Both ends are inspected, including unequal NONZERO periodic twins.
+        bad = False
+        for a in range(3):
+            transverse = [range(v) if k != a else (0,) for k, v in enumerate(box.dims)]
+            for low in product(*transverse):
+                high = list(low)
+                high[a] = box.dims[a]
+                lo, hi = box.f[a][box.slot(low, a)], box.f[a][box.slot(high, a)]
+                bad |= (binary([lo]) != binary([hi])) if box.periodic[a] else (lo != 0 or hi != 0)
+        assert bad, "Boundary rejection needs an actual bad stored boundary"
+        return
+    if status not in (5, 6, 7, 8, 10, 11, 12, 13, 14, 15):
+        # Literal invalid-input/unsupported-range fixtures remain separate
+        # admission tests, not numerical-ledger rejection classifications.
+        return
+    c, cfl, inventory, rq, candidate, exact = attempted_ledger(box)
+    if status == 5:
+        assert any(w > F(box.cfl) for w in cfl), "No exact physical CFL violation"
+    elif status == 6:
+        assert any(w > v for w, v in zip(inventory, c)), "No exact donor-inventory violation"
+    elif status in (7, 8):
+        assert all(w <= F(box.cfl) for w in cfl)
+        assert all(w <= v for w, v in zip(inventory, c))
+        # Match the first canonical cell's certificate failure, not a
+        # hard-coded expectation for all saturated pressure outputs.
+        first = next((7 if not 0 <= r <= 1 else 8
+                      for r, v in zip(rq, candidate)
+                      if not 0 <= r <= 1 or not 0 <= v <= 1), None)
+        assert first == status, ("No independent cause for rejection", status, first)
+    else:
+        k = status-10
+        assert all(0 <= r <= 1 and 0 <= v <= 1 for r, v in zip(rq, candidate))
+        if exact[k] <= F(box.b[k]):
+            # A ceiling can reject a conservative certificate, not the exact
+            # physical quantity. This witness was accepted and rationally
+            # audited with identical inputs and only its ceilings different.
+            assert certificate_witness is not None, ("Missing conservative-certificate witness", k)
+            assert F(certificate_witness[k]) > F(box.b[k])
+
+
+def check_row_capacity_box():
+    box = Box((2, 2, 2), (True,)*3)
+    box.dt = .5
+    for low in product(range(2), repeat=3):
+        for a in range(3):
+            box.edge(low, a, 1./16.)
+    return box
+
+
 def suite():
     cases = {}
     def add(name, box, status=0):
@@ -251,6 +355,14 @@ def suite():
     zero.c[0] = 1.01
     add("bad-fraction", zero, 2)
 
+    six = check_row_capacity_box()
+    add("six-nonzero-faces-periodic-2", six)
+    six.f[0][six.slot((2, 0, 0), 0)] = 1./8.
+    add("nonzero-periodic-twins-unequal", six, 3)
+    high_wall = Box((2, 2, 2))
+    high_wall.f[2][high_wall.slot((0, 0, 2), 2)] = .125
+    add("high-wall-only-nonzero", high_wall, 3)
+
     # Rounded state is unchanged in both cells; exact R differs by one q
     # at either end. Neither rounded R nor signed net drift can certify E.
     residual = Box()
@@ -324,30 +436,33 @@ def suite():
                         y_axis = perm.index(1)
                         for pos in product(range(n), repeat=3):
                             mapped.c[index(pos, mapped.dims)] = float(pos[y_axis] < n//2)
-                        add("sat-"+name, mapped, 7)
+                        add("sat-"+name, mapped, None)
             model.c = [float(i//n%n<n//2) for i in range(n**3)]
-            add("sat-"+path.name, model, 7)
-    assert sum(k.startswith("cg-") for k in cases) == 7
+            add("sat-"+path.name, model, None)
+    assert 7 <= sum(k.startswith("cg-") for k in cases) <= 9
     return cases
 
 
-def batch(root, cases, expansion):
+def batch(root, cases, expansion, certificate_witness=None):
     input_dir = root/"input"
     native = root/"native"
+    debug = root/"native-debug"
     wasm = root/"wasm"
-    for folder in (input_dir, native, wasm):
+    for folder in (input_dir, native, debug, wasm):
         folder.mkdir(parents=True)
     for name, (box, _) in cases.items():
         (input_dir/name).write_bytes(box.packet())
     for name, (values, _) in expansion.items():
         (input_dir/name).write_bytes(binary([1, *values]))
     subprocess.run([ROOT/"native", input_dir, native], check=True)
+    subprocess.run([ROOT/"native-debug", input_dir, debug], check=True)
     subprocess.run(["node", "scripts/phase-ledger-wasm.mjs", ROOT/"ledger.wasm",
                     input_dir, wasm], check=True)
     observed = {}
     for packet in sorted(input_dir.iterdir()):
         name = packet.name
         data = (native/name).read_bytes()
+        assert data == (debug/name).read_bytes(), ("debug/release mismatch", name)
         assert data == (wasm/name).read_bytes(), ("native/WASM mismatch", name)
         out = decode(data)
         if name in expansion:
@@ -357,11 +472,16 @@ def batch(root, cases, expansion):
                 value = sum(map(F, values))
                 assert out[1] == (value > 0) - (value < 0)
                 assert F(out[2]) >= abs(value)
+                assert F(out[2]) <= abs(value)*(1+32*F(sys.float_info.epsilon)), ("loose expansion upper", name)
             continue
         model, expected = cases[name]
-        assert out[0] == expected, (name, out[0], expected)
-        if expected != 0:
+        if expected is not None:
+            assert out[0] == expected, (name, out[0], expected)
+        else:
+            assert out[0] in (0, 7, 8), ("Unexpected saturated-field admission error", name, out[0])
+        if out[0] != 0:
             assert binary(out[1:7]) == binary(SENTINEL) and binary(out[7:]) == binary(model.c)
+            audit_rejection(model, int(out[0]), certificate_witness)
             continue
         exact = audit(model, out)
         if name == "hidden-residual":
@@ -397,10 +517,23 @@ def arithmetic():
         row = [a, b, -a, c, -b]
         rng.shuffle(row)
         rows.extend([row, row[::-1]])
+    # Dense mantissas and exact cancellation, not only isolated powers of two.
+    for _ in range(128):
+        a, b, c = [ldexp(1+rng.getrandbits(52)/2.**52, rng.randrange(-500, 501))
+                   * rng.choice([-1, 1]) for _ in range(3)]
+        row = [a, b, -a, c, -b]
+        rng.shuffle(row)
+        rows.extend([row, row[::-1]])
+    for exponent in [-200, -20, 0, 20, 200]:
+        even = ldexp(1.3, exponent)
+        half = ldexp(1., exponent-53)
+        for leading in [even, nextafter(even, inf)]:
+            rows.extend([[leading, half, -leading], [leading, -half, -leading]])
     ex = {f"exp-{k}": (v, 0) for k, v in enumerate(rows)}
     for k, v in enumerate([[5e-324], [sys.float_info.max]*2,
                             [sys.float_info.min, -nextafter(sys.float_info.min, inf)]]):
         ex[f"range-{k}"] = (v, 4)
+    ex["capacity-17"] = ([2.**k for k in range(-480, 385, 54)], 4)
     return ex
 
 
@@ -430,7 +563,7 @@ def main():
         b = deepcopy(probe)
         b.b[i] = nextafter(v, 0.)
         boundary[f"predecessor-{i}"] = b, 10+i
-    batch(work/"ceilings", boundary, {})
+    batch(work/"ceilings", boundary, {}, limits)
 
 
 if __name__ == "__main__":
