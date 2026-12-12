@@ -45,3 +45,37 @@ Counts measure owned geometry payloads and Three object lifetimes, not
 WASM linear-memory capacity, allocator reclamation to the OS, physical
 VRAM or performance. The source fixture is synthetic. Browser CI checks
 structural invariants with no timing or cross-device pixel thresholds.
+
+## Collision and rendering at one shared border
+
+Reuse the compiled consumer above, and run:
+
+```sh
+TERRAIN_WITNESS=contact CHROME_PATH=/path/to/chrome node web/scripts/terrain-union.cjs
+```
+
+This separate witness copies adjacent 16×16-cell chunks from Rust WASM
+(30,784 bytes), checks all 17 shared vertices bit-for-bit across position,
+normal and UV, then clears the Rust cache before using the owned copies.
+Three renders two meshes. The public `@this-rs/3d/physics` adapter uses the
+same positions and indices in one concatenated static trimesh; duplicate
+border vertices are not welded. In an installed package, point
+`TERRAIN_ENGINE_ROOT` at its `web/src` module directory and, if necessary,
+`TERRAIN_RAPIER` at its pinned Rapier `dist/rapier.mjs`.
+
+Five down-rays check the left, right and exact seam at x=16 m. Three's
+geometry rays and Rapier contacts agree within 0.00001 m; sampled pixels on
+both sides of the seam and at its center are terrain-colored. Under explicit
+tick commands a capsule crosses without losing support or reporting a
+block near the seam. The renderer moves a simple red marker bound to the
+capsule pose, drawing it before, during and after crossing. All 110 steps
+and support observations match an independent headless physics instance.
+
+As a negative control the browser renders the same two chunks, but the
+physics world omits the right chunk. The initial framebuffer matches
+byte-for-byte, the right-side physical rays miss, and the capsule loses
+support despite the visible right-hand surface. There is no collision
+hot-swap here: the full and control colliders are each built once from
+the transferred arrays. This checks one synthetic height field, one
+crossing and one software raster backend, not general terrain collision
+robustness, GPU memory, or mobile/Safari behavior.

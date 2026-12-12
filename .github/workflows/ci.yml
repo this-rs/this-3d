@@ -98,6 +98,10 @@ jobs:
             cat "$profile_report"
             exit 1
           fi
+          if ! TERRAIN_WITNESS=contact node scripts/terrain-union.cjs > "$profile_report"; then
+            cat "$profile_report"
+            exit 1
+          fi
         working-directory: web
   lab:
     runs-on: ubuntu-latest
