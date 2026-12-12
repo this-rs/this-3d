@@ -146,3 +146,14 @@ jobs:
             (cd web && npx playwright-core install --with-deps chromium)
           fi
           bash crates/leptos/smoke.sh
+          bash wasm/build.sh --optics
+          node web/scripts/optics-offline.mjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: this-3d-optics
+          path: |
+            web/build/Optique.html
+            web/build/Leptos.html
+          if-no-files-found: error
+          retention-days: 14

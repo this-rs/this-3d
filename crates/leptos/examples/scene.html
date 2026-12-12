@@ -84,12 +84,13 @@ document.querySelector('#method').textContent = raster
 const adapter = raster ? mountThree : createThreeOpticsMount(traceScene);
 const moved = structuredClone(doc);
 moved.nodes[0].position[0] = 0.8;
-const unmount = mount(root, JSON.stringify(doc), (...args) => {
+const start = () => mount(root, JSON.stringify(doc), (...args) => {
   const dispose = adapter(...args);
   ++root.dataset.mounts;
   return () => { dispose(); ++root.dataset.disposals; };
 }, JSON.stringify(moved), demo);
-stop.onclick = () => { unmount(); stop.disabled = true; };
+let unmount = start();
+stop.onclick = () => { unmount(); unmount = null; stop.disabled = true; };
 stop.disabled = false;
 
 async function measure() {
@@ -102,11 +103,14 @@ async function measure() {
   try {
     await new Promise(resolve => requestAnimationFrame(resolve));
     const {benchmark} = await import('./benchmark.js');
-    const rows = await benchmark();
+    const rows = await benchmark((name,i) => {
+      report.textContent = 'Measuring ' + name + ' · ' + (i+1) + ' / 8. Keep this tab visible.';
+    },doc);
     const table = document.querySelector('table');
-    for (const {mode,median,max,changed} of rows) {
+    for (const {mode,median,max,changed,ms} of rows) {
       const row = table.tBodies[0].insertRow();
       row.dataset.match = String(changed === 0);
+      row.dataset.timings = JSON.stringify(ms);
       for (const value of [mode,median.toFixed(2),max.toFixed(2),changed])
         row.insertCell().textContent = String(value);
     }
@@ -123,9 +127,15 @@ if (demo) {
   const button = document.querySelector('#measure');
   button.hidden = false;
   // Always start with the authored scene, full 4× sampling and original size.
-  button.onclick = () => location.search = '?mode=demo&benchmark=1';
+  button.onclick = () => {
+    unmount?.();
+    unmount = start();
+    document.querySelector('tbody').replaceChildren();
+    document.querySelector('table').hidden = true;
+    measure();
+  };
   if (query.get('benchmark') === '1') {
-    history.replaceState(null, '', '?mode=demo');
+    if (location.protocol !== 'file:') history.replaceState(null, '', '?mode=demo');
     await measure();
   }
 }

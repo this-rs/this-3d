@@ -72,25 +72,7 @@ fn gpu_bounds(o: &Object, c: &Camera) -> [f64; 4] {
     [l - e, b - e, r + e, t + e]
 }
 
-/// Returns [x,y,width,height] in framebuffer pixels. The caller invalidates
-/// the target independently on size, sampling or context changes.
-pub(crate) fn scissor(old: &Scene, scene: &Scene, width: u32, height: u32) -> [i32; 4] {
-    match damage(old, scene) {
-        Some(EMPTY) => return [0; 4],
-        None => return [0, 0, width as i32, height as i32],
-        Some(_) => {}
-    }
-    // Reproject both changed footprints using GPU tolerances. Include every
-    // potential secondary-ray origin, even for an off-camera edit.
-    let mut bounds = EMPTY;
-    for (before, after) in old.objects.iter().zip(&scene.objects) {
-        if before != after {
-            union(&mut bounds, gpu_bounds(before, &scene.camera));
-            union(&mut bounds, gpu_bounds(after, &scene.camera));
-        } else if after.surface.metal > 0. || after.surface.transmit > 0. {
-            union(&mut bounds, gpu_bounds(after, &scene.camera));
-        }
-    }
+fn pixels(bounds: [f64; 4], width: u32, height: u32) -> [i32; 4] {
     let [l, b, r, t] = bounds;
     let (w, h) = (f64::from(width), f64::from(height));
     // Include all quarter-pixel sub-samples and round outwards. Do not flip
@@ -106,6 +88,90 @@ pub(crate) fn scissor(old: &Scene, scene: &Scene, width: u32, height: u32) -> [i
     }
 }
 
+fn enclosing([x, y, w, h]: [i32; 4], [u, v, a, b]: [i32; 4]) -> [i32; 4] {
+    let (l, bottom) = (x.min(u), y.min(v));
+    let right = (x + w).max(u + a);
+    let top = (y + h).max(v + b);
+    [l, bottom, right - l, top - bottom]
+}
+
+// Between consecutive horizontal edges, the same rectangles are active.
+// Fill one span per band. This can bridge gaps along X but never shades
+// the same pixel twice. Bound draw calls by joining cheap neighbours.
+fn bands(rects: &[[i32; 4]]) -> Vec<[i32; 4]> {
+    let mut edges = Vec::with_capacity(2 * rects.len());
+    for &[_, y, _, h] in rects {
+        edges.extend([y, y + h]);
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    let mut out = Vec::new();
+    for pair in edges.windows(2) {
+        let (y, top) = (pair[0], pair[1]);
+        let span = rects
+            .iter()
+            .copied()
+            .filter(|&[_, b, _, h]| b < top && b + h > y)
+            .reduce(enclosing);
+        if let Some([x, _, w, _]) = span {
+            out.push([x, y, w, top - y]);
+        }
+    }
+    let area = |r: [i32; 4]| r[2] * r[3];
+    while out.len() > 1 {
+        let (i, extra) = out
+            .windows(2)
+            .enumerate()
+            .map(|(i, pair)| {
+                let (a, b) = (pair[0], pair[1]);
+                (i, area(enclosing(a, b)) - area(a) - area(b))
+            })
+            .min_by_key(|&(_, extra)| extra)
+            .unwrap();
+        if out.len() <= 4 && extra != 0 {
+            break;
+        }
+        out[i] = enclosing(out[i], out[i + 1]);
+        out.remove(i + 1);
+    }
+    out
+}
+
+/// Bottom-up [x, y, width, height] in framebuffer pixels. The caller handles
+/// canvas size, sampling and context changes. Include all potential secondary
+/// ray origins even when the changed object itself remains offscreen.
+pub(crate) fn regions(old: &Scene, scene: &Scene, width: u32, height: u32) -> Vec<[i32; 4]> {
+    match damage(old, scene) {
+        Some(EMPTY) => return Vec::new(),
+        None => return vec![[0, 0, width as i32, height as i32]],
+        Some(_) => {}
+    }
+    let mut rects = Vec::new();
+    let mut add = |o: &Object| {
+        let rect = pixels(gpu_bounds(o, &scene.camera), width, height);
+        if rect != [0; 4] {
+            rects.push(rect);
+        }
+    };
+    for (before, after) in old.objects.iter().zip(&scene.objects) {
+        if before != after {
+            add(before);
+            add(after);
+        } else if after.surface.metal > 0. || after.surface.transmit > 0. {
+            add(after);
+        }
+    }
+    bands(&rects)
+}
+
+#[cfg(test)]
+fn scissor(old: &Scene, scene: &Scene, width: u32, height: u32) -> [i32; 4] {
+    regions(old, scene, width, height)
+        .into_iter()
+        .reduce(enclosing)
+        .unwrap_or([0; 4])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +184,41 @@ mod tests {
 
     fn demo() -> Value {
         serde_json::from_str(include_str!("../../../web/examples/optics/scene.json")).unwrap()
+    }
+
+    fn covers(rects: &[[i32; 4]], x: i32, y: i32) -> bool {
+        rects
+            .iter()
+            .any(|&[u, v, a, d]| x >= u && x < u + a && y >= v && y < v + d)
+    }
+
+    #[test]
+    fn lens_motion_keeps_wide_ground_separate() {
+        let a = demo();
+        let mut b = a.clone();
+        b["nodes"][0]["position"][0] = json!(0.80);
+        let old = Scene::parse(&a.to_string()).unwrap();
+        let new = Scene::parse(&b.to_string()).unwrap();
+        let redraw = regions(&old, &new, 600, 400);
+        assert_eq!(redraw, [[0, 0, 600, 205], [167, 205, 371, 119]]);
+        assert_eq!(redraw, regions(&new, &old, 600, 400));
+    }
+
+    #[test]
+    fn complex_bands_remain_disjoint_bounded_and_cover_every_input_pixel() {
+        let input: Vec<_> = (0..18)
+            .map(|i| [(i * 3) % 23, i * 4, 5 + i % 4, 1 + i % 6])
+            .collect();
+        let redraw = bands(&input);
+        assert!(redraw.len() <= 4);
+        assert!(redraw.windows(2).all(|p| p[0][1] + p[0][3] <= p[1][1]));
+        for [l, b, w, h] in input {
+            for y in b..b + h {
+                for x in l..l + w {
+                    assert!(covers(&redraw, x, y));
+                }
+            }
+        }
     }
 
     #[test]
@@ -144,7 +245,9 @@ mod tests {
         let [x, y, w, h] = rect(&a, &b, 600, 400);
         assert_eq!([x, y, w], [0, 0, 600]);
         assert!((300..360).contains(&h), "{h}");
-        let [l, bottom, w, h] = rect(&a, &b, 93, 61);
+        let old = Scene::parse(&a.to_string()).unwrap();
+        let new = Scene::parse(&b.to_string()).unwrap();
+        let redraw = regions(&old, &new, 93, 61);
         let render =
             |s: &Value| crate::render_json_with_samples(&s.to_string(), 93, 61, 4).unwrap();
         let prior = render(&a);
@@ -153,7 +256,7 @@ mod tests {
         for i in 0..93 * 61 {
             let x = (i % 93) as i32;
             let y = 60 - (i / 93) as i32;
-            if x < l || x >= l + w || y < bottom || y >= bottom + h {
+            if !covers(&redraw, x, y) {
                 assert_eq!(&prior[i * 4..i * 4 + 4], &current[i * 4..i * 4 + 4]);
             }
         }

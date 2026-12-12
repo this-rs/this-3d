@@ -54,13 +54,13 @@ impl GpuScene {
     }
 
     /// The caller can only supply the last successfully presented frame on this canvas.
-    pub fn scissor(&self, previous: Option<&Self>) -> [i32; 4] {
+    pub fn regions(&self, previous: Option<&Self>) -> Vec<[i32; 4]> {
         if let Some(old) = previous
             && (old.width, old.height, old.samples) == (self.width, self.height, self.samples)
         {
-            return crate::scissor::scissor(&old.scene, &self.scene, self.width, self.height);
+            return crate::scissor::regions(&old.scene, &self.scene, self.width, self.height);
         }
-        [0, 0, self.width as i32, self.height as i32]
+        vec![[0, 0, self.width as i32, self.height as i32]]
     }
 
     /// Pack flat vec4 arrays on the stack, with no JS scene graph or per-object calls.
@@ -172,10 +172,10 @@ mod tests {
             count += 1;
         });
         assert_eq!(count, 20);
-        assert_eq!(scene.scissor(None), [0, 0, 600, 400]);
-        assert_eq!(scene.scissor(Some(&scene)), [0; 4]);
+        assert_eq!(scene.regions(None), [[0, 0, 600, 400]]);
+        assert!(scene.regions(Some(&scene)).is_empty());
         let old = GpuScene::parse(DEMO, 600, 400, 1).unwrap();
-        assert_eq!(scene.scissor(Some(&old)), [0, 0, 600, 400]);
+        assert_eq!(scene.regions(Some(&old)), [[0, 0, 600, 400]]);
         assert!(GpuScene::parse(DEMO, 600, 400, 3).is_err());
     }
 }

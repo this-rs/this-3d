@@ -51,6 +51,13 @@ types.
   RGBA image to Canvas 2D. Use small previews. The maximum is 1,048,576 pixels,
   with each dimension between 1 and 4096. Use the supported SceneV2 subset
   for switching, for example a perspective camera and a sphere with hex color.
+- **RustGpu** is opt-in. Enable `features = ["gpu"]` on the Leptos crate and
+  select `Backend::RustGpu` to run a WebGL 2 shader directly from Rust/WASM
+  without Three.js. This path supports up to 24 visible primitives, eight
+  lights and one glass volume. It retains the frame and redraws up to four
+  affected bands when safe. After context restoration it redraws the
+  latest valid scene. Errors appear in the view status. Its floating-point
+  results may differ from the CPU path.
 - **Three** calls a synchronous JavaScript function
   `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
   for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
@@ -128,8 +135,29 @@ root over local HTTP and open `/crates/leptos/examples/scene.html`. Append
 `?mode=raster` to try conventional Three.js rasterization at one sample.
 Append `?mode=demo` for the [striped lens](../../web/examples/optics/scene.json)
 at 600 × 400 with four samples. The smoke script builds the release WASM
-application. Use Step to move the lens, Repeat to issue an unchanged update
+application with the optional `gpu` feature. Use Step to move the lens, Repeat to issue an unchanged update
 and 1× / 4× to switch the spatial sampling count. Compare the direct and
 optical paths with the same resolution, sample count and signal sequence.
 Results for these CPU paths do not measure throughput for GPU ray tracing
 or rasterization.
+
+## Compare the two CPU and two GPU paths
+
+In `?mode=demo`, choose **Run benchmark**. This resets the scene to its
+initial resolution and sampling settings. Keep the tab visible. The table
+reports elapsed milliseconds including pixel readback for eight lens moves
+per path, after warm-up. It also shows the largest number of different
+pixels observed in one frame for each comparison.
+
+- CPU compares the direct Rust view against Three scene capture, a full
+  Rust CPU trace and WebGL presentation.
+- GPU compares Rust WebGL submission against the Three.js WebGL renderer
+  using the same analytic ray shader. This measures a different workload
+  from the conventional Three.js material in `?mode=raster`.
+
+Each pair has its own reference. The benchmark makes no CPU-to-GPU
+pixel equivalence claim. Results depend on the scene, WebGL driver, machine
+and browser. The CI browser uses SwiftShader software rendering.
+After building the example with the smoke script, run
+`node web/scripts/leptos-offline.mjs` from the repository root to bundle
+the demo and benchmark as `web/build/Leptos.html`.

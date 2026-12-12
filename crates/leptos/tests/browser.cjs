@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const {resolve, extname} = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {execFileSync} = require('node:child_process');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
@@ -137,17 +139,22 @@ async function check(browser, strict) {
 }
 
 async function benchmark(browser) {
-  const page=await browser.newPage({serviceWorkers:'block'});
+  execFileSync(process.execPath,['web/scripts/leptos-offline.mjs'],{cwd:root,stdio:'inherit'});
+  const page=await browser.newPage({offline:true,serviceWorkers:'block'});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   try {
-    await routeFiles(page);
-    await page.goto('https://scene.test/crates/leptos/examples/scene.html?mode=demo');
-    await page.locator('main canvas').waitFor();
-    const results=await page.evaluate(async () => {
-      const module=await import('./benchmark.js');
-      return module.benchmark();
-    });
+    await page.goto(pathToFileURL(resolve(root,'web/build/Leptos.html')).href);
+    await page.locator('main canvas').waitFor({state:'attached'});
+    await page.locator('#measure').click();
+    await page.waitForFunction(()=>!document.querySelector('#results').hidden &&
+      !document.querySelector('#measure').disabled, null, {timeout:300000});
+    const report=await page.locator('#report').innerText();
+    assert.ok(!report.includes('unavailable'),report);
+    const results=await page.locator('tbody tr').evaluateAll(rows=>rows.map(row=>{
+      const [mode,median,max,changed]=Array.from(row.cells,cell=>cell.textContent);
+      return {mode,median:+median,max:+max,changed:+changed,ms:JSON.parse(row.dataset.timings)};
+    }));
     assert.equal(results.length,4);
     for(const row of results){
       console.log('Leptos 600x400 4x',row.mode,'median',row.median.toFixed(2),

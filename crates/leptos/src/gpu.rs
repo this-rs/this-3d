@@ -114,8 +114,8 @@ impl Program {
         if self.gl.drawing_buffer_width() != width || self.gl.drawing_buffer_height() != height {
             return Err("Dimensions du tampon WebGL incompatibles.".into());
         }
-        let [x, y, w, h] = scene.scissor(previous);
-        if w == 0 || h == 0 {
+        let regions = scene.regions(previous);
+        if regions.is_empty() {
             return Ok(());
         }
         let mut result = Ok(());
@@ -126,8 +126,10 @@ impl Program {
         });
         result?;
         self.gl.viewport(0, 0, width, height);
-        self.gl.scissor(x, y, w, h);
-        self.gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+        for [x, y, w, h] in regions {
+            self.gl.scissor(x, y, w, h);
+            self.gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+        }
         Ok(())
     }
 }

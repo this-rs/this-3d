@@ -58,9 +58,16 @@ try {
 ```
 
 The Leptos view invokes the Rust crate directly in its WASM application.
-It needs no separate optics binary. Its Rust path renders a fresh image per
-signal change. The optional Three adapter owns a WebGL context. A backend
-switch replaces the canvas. Server rendering emits an accessible placeholder.
+It needs no separate optics binary. The direct Rust CPU view keeps one
+colour buffer, skips unchanged inputs and avoids computing motion and depth
+guides. On local edits it retraces the old and new projected bounds and
+all pixels with secondary rays. Camera, light and shadow caster changes
+force a full update. The optional `gpu` feature adds `Backend::RustGpu`,
+which drives the same WebGL 2 shader as the Three GPU path directly from
+Rust. It limits work to up to four disjoint bands for local edits and
+repaints the complete frame on context restoration. The optional Three
+adapter owns a separate WebGL context. A backend switch replaces the canvas.
+Server rendering emits an accessible placeholder.
 See [the this-ui integration example](../crates/leptos/README.md).
 
 ## Matching a live Three scene and a Rust scene

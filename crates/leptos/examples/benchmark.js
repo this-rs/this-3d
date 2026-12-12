@@ -29,8 +29,8 @@ function compare(top,other,flipped) {
   return changed;
 }
 
-export async function benchmark() {
-  const source=await (await fetch('../../../web/examples/optics/scene.json')).json();
+export async function benchmark(progress=()=>{},doc) {
+  const source=doc ? structuredClone(doc) : await (await fetch('../../../web/examples/optics/scene.json')).json();
   const lens=source.nodes.find(n=>n.id==='lens');
   const nativeCanvas=document.createElement('canvas');
   const threeGpu=mountGpuOptics(nativeCanvas);
@@ -52,7 +52,8 @@ export async function benchmark() {
     await settle();
     // Two passes in opposite order. Each block contains one warm-up pair and
     // four actual changes. Every block ends in the initial position.
-    for(const run of [...series,...series.toReversed()]) {
+    for(const [index,run] of [...series,...series.toReversed()].entries()) {
+      progress(run.mode,index);
       run.activate();
       await settle();
       const canvas=run.direct?nativeCanvas:current();
