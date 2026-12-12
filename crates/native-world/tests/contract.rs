@@ -493,3 +493,65 @@ fn classic_sensor_free_trace_omits_the_new_field() {
         assert!(frame.get("sensorEvents").is_none());
     }
 }
+
+#[test]
+fn native_ray_queries_are_bounded_and_fail_closed() {
+    let ray = json!({"id":"query","tick":0,"origin":[0,3,0],"direction":[0,-1,0],"maxDistance":20});
+    for (field, value) in [
+        ("id", json!("")),
+        ("tick", json!(121)),
+        ("origin", json!([10001, 0, 0])),
+        ("direction", json!([0, 0, 0])),
+        ("direction", json!([1e-10, 0, 0])),
+        ("maxDistance", json!(0.)),
+        ("maxDistance", json!(10000.1)),
+    ] {
+        rejected(
+            |d| {
+                let mut malformed = ray.clone();
+                malformed[field] = value;
+                d["rays"] = json!([malformed]);
+            },
+            "Invalid or duplicate native ray",
+        );
+    }
+    rejected(
+        |d| d["rays"] = json!([ray, ray]),
+        "Invalid or duplicate native ray",
+    );
+    rejected(
+        |d| d["rays"] = json!(vec![ray.clone(); 65]),
+        "ray query budget",
+    );
+    rejected(
+        |d| {
+            let mut malformed = ray.clone();
+            malformed["unrecognized"] = json!(true);
+            d["rays"] = json!([malformed]);
+        },
+        "unknown field",
+    );
+
+    let mut admitted = document();
+    admitted["rays"] = json!(
+        (0..64)
+            .map(|i| {
+                let mut query = ray.clone();
+                query["id"] = json!(format!("ray-{i:02}"));
+                query
+            })
+            .collect::<Vec<_>>()
+    );
+    let trace =
+        serde_json::to_value(run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap();
+    assert_eq!(trace["rays"].as_array().unwrap().len(), 64);
+}
+
+#[test]
+fn omitting_rays_and_using_an_empty_query_list_leave_trace_identical() {
+    let mut d = document();
+    d["rays"] = json!([]);
+    let a = serde_json::to_vec(&run(FIXTURE).unwrap()).unwrap();
+    let b = serde_json::to_vec(&run(&serde_json::to_vec(&d).unwrap()).unwrap()).unwrap();
+    assert_eq!(a, b);
+}

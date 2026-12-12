@@ -1,0 +1,9 @@
+[package]
+name = "this-3d-interface-geometry"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Isolated no_std unit-cube/plane geometry prototype, not a fluid solver"
+
+# Deliberately separate: no parent manifest, lockfile or public API is changed.
+[workspace]

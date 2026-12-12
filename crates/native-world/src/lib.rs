@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod joints;
+mod rays;
 mod sensors;
 use joints::JointSpec;
+use rays::{RaySample, RaySpec};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
@@ -34,6 +36,8 @@ struct Fixture {
     format: String,
     ticks: u32,
     world: Document,
+    #[serde(default)]
+    rays: Vec<RaySpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -449,6 +453,8 @@ impl Document {
 pub struct Trace {
     format: &'static str,
     frames: Vec<Frame>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    rays: Vec<RaySample>,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
@@ -517,6 +523,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         return Err(invalid("Unsupported native fixture format or tick count"));
     }
     let PreparedWorld { nodes, joints } = fixture.world.validate(format == MECHANISMS)?;
+    let mut ray_schedule = rays::schedule(&fixture.rays, fixture.ticks)?;
     let sim = &fixture.world.simulation;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
@@ -585,6 +592,14 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
     }
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
+    let mut rays = Vec::with_capacity(fixture.rays.len());
+    if let Some(initial) = ray_schedule.remove(&0) {
+        rays.extend(
+            initial
+                .into_iter()
+                .map(|ray| ray.sample(&physics, &handles)),
+        );
+    }
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
@@ -641,6 +656,13 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 sensor_events.push(event);
             }
         }
+        if let Some(queries) = ray_schedule.remove(&tick) {
+            rays.extend(
+                queries
+                    .into_iter()
+                    .map(|ray| ray.sample(&physics, &handles)),
+            );
+        }
         frames.push(Frame {
             tick,
             poses,
@@ -648,5 +670,9 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             sensor_events,
         });
     }
-    Ok(Trace { format, frames })
+    Ok(Trace {
+        format,
+        frames,
+        rays,
+    })
 }
