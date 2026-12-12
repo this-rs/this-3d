@@ -8,7 +8,9 @@
 //! MAC velocities. [`Grid::step_with_fraction`] stages the physical step, corrects
 //! its rounded face fluxes to exact local balance under an explicit velocity
 //! correction budget, and transports a passive fraction on those same faces.
-//! Neither path models interface pressure. No compressibility.
+//! Neither path models interface pressure. A separate experimental
+//! [`Grid::project_liquid_slab`] projects pressure on a frozen full-cell slab
+//! only, without transport, F2 correction or interface motion. No compressibility.
 //! The optional, experimental sphere
 //! penalty supports a single prescribed or dynamic sphere in a periodic box.
 //!
@@ -18,7 +20,9 @@
 
 mod flux;
 mod fraction;
+mod liquid_pressure;
 pub use flux::{FluxOptions, FluxReport};
+pub use liquid_pressure::{PressureFields, PressureOptions, PressureReport};
 mod moving_sphere;
 pub use moving_sphere::{CoupledPhysics, MovingSphere, SphereBody, SphereImpulse, SphereLoad};
 mod sphere;
