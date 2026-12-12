@@ -1,0 +1,163 @@
+# this-3d-leptos
+
+`SceneView` embeds a SceneV2 document in a Leptos 0.8 application. This crate
+owns a separate Cargo workspace, like `this-ui`. Adding the view to the client
+does not add Leptos or Three.js to the engine's server workspace.
+
+## Using the view
+
+Add `this-3d-leptos` as a path dependency in your client and use its existing
+Leptos 0.8 dependency. For a Rust-only view, omit `backend` and `three`.
+
+```rust
+use leptos::prelude::*;
+use this_3d_leptos::SceneView;
+
+#[component]
+fn Preview(source: RwSignal<String>) -> impl IntoView {
+    view! { <SceneView source=source width=256u32 height=144u32 label="Preview" /> }
+}
+```
+
+A `this-ui` client can compose the same view in a section. Supply the callback
+from the browser entry point, as in [examples/scene.rs](examples/scene.rs).
+
+```rust
+use leptos::prelude::*;
+use this_3d_leptos::{Backend, SceneView, ThreeMount};
+
+#[cfg(target_arch = "wasm32")]
+pub fn scene(
+    source: RwSignal<String>,
+    backend: RwSignal<Backend>,
+    three: ThreeMount,
+) -> AnyView {
+    this_ui::section("Optique", view! {
+        <SceneView source=source width=256u32 height=144u32
+            backend=backend label="Prisme" three=three />
+    })
+}
+```
+
+Set `backend.set(Backend::Three)` or `backend.set(Backend::Rust)` to switch
+renderers. Width, height and `samples` also accept signals. The host supplies
+the JSON string, for example from a scene selected in a `this-rs` app. The
+component does not subscribe to a particular data source or register descriptor
+types.
+
+### Renderer contract
+
+- **Rust** runs [this-3d-optics](../optics) synchronously in WASM and copies the
+  RGBA image to Canvas 2D. Use small previews. The maximum is 1,048,576 pixels,
+  with each dimension between 1 and 4096. Use the supported SceneV2 subset
+  for switching, for example a perspective camera and a sphere with hex color.
+- **RustGpu** is opt-in. Enable `features = ["gpu"]` on the Leptos crate and
+  select `Backend::RustGpu` to run a WebGL 2 shader directly from Rust/WASM
+  without Three.js. This path supports up to 24 visible primitives, eight
+  lights and one glass volume. It retains the frame and redraws up to four
+  affected bands when safe. After context restoration it redraws the
+  latest valid scene. Errors appear in the view status. Its floating-point
+  results may differ from the CPU path.
+- **Three** calls a synchronous JavaScript function
+  `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
+  for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
+  for matching glass and reflections. A bundler or the
+  [example import map](examples/scene.html) resolves the modules. Asynchronous
+  catalog assets need a separate host integration. No JavaScript renderer is
+  loaded by the Rust-only view.
+- Synchronous signal writes are coalesced by the effect. Identical JSON,
+  size, sample count and backend skip rendering. A change to one of these
+  inputs releases the previous adapter mount. The Rust view retains its
+  Canvas 2D context and the tracer's colour buffer between updates. The optical
+  Three adapter reuses its WebGL display across synchronous remounts on the
+  same canvas and frees it at the next microtask if left unmounted. A backend
+  switch replaces the canvas. Unmounting releases the view.
+  An invalid document or failed mount clears the frame and displays an error as
+  text. A custom mount that throws must free resources it allocated.
+- Native SSR emits a labeled placeholder without embedding the scene JSON.
+  The included browser example uses client-side mounting (CSR).
+
+## Switch without changing optical rendering
+
+The optical adapter builds the Three.js scene, captures its live camera, lights,
+geometry and materials, then traces that snapshot with Rust. It displays
+the newly computed RGBA frame through WebGL 2. Both optical paths
+support one sample per pixel (default) or four spatial samples per pixel
+(`samples=4u32`), with no temporal history and the same physical dimensions.
+The four-sample option passes `4` as a fifth argument to the mount callback.
+Custom adapters must honor the requested count or throw if unsupported.
+The Rust view reuses pixels outside the region affected by a change when
+the tracer can prove they are unchanged. The Three fixture recomputes its
+whole frame. Both paths share a CPU tracer. The separate raster adapter
+approximates transmission in screen space and can produce different colours
+and ray paths.
+
+Expose `traceScene` as in [examples/scene.rs](examples/scene.rs) from the
+Leptos app. Use `this-3d-optics` as a direct path dependency in that client.
+The trace function reuses the WASM application, with no second binary to load.
+Pass the generated callback as the `three` prop.
+
+```js
+import init, {mount, traceScene} from '../target/browser/scene.js';
+import {createThreeOpticsMount} from '../three-optics.js';
+
+await init();
+// The example's last two arguments configure its Step button and demo size.
+const unmount = mount(root, JSON.stringify(doc), createThreeOpticsMount(traceScene),
+  JSON.stringify(moved), false);
+```
+
+The [optical subset](../../docs/hybrid-optics.md) applies to both paths. A
+failed capture or unsupported scene surfaces as a view error. The host can
+choose the raster adapter explicitly for a wider set of primitives.
+
+## Run the fixture
+
+Run these commands from the repository root with a stable Rust toolchain and
+Node installed. The CLI version below matches this crate's lockfile.
+
+```sh
+cargo test --locked --manifest-path crates/leptos/Cargo.toml
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+npm ci --prefix web
+web/node_modules/.bin/playwright-core install chromium
+bash crates/leptos/smoke.sh
+```
+
+Alternatively, set `CHROME_PATH` to an installed Chrome executable. The smoke
+script builds the WASM fixture and serves only its local files through
+Playwright request interception. It compares every RGBA byte read from Canvas 2D
+and the WebGL framebuffer for a glass sphere at index 2.11, at 160 × 120 and
+200 × 120. It also checks resize, invalid input, recovery, switching and disposal
+with both adapters. To inspect it manually after building, serve the repository
+root over local HTTP and open `/crates/leptos/examples/scene.html`. Append
+`?mode=raster` to try conventional Three.js rasterization at one sample.
+Append `?mode=demo` for the [striped lens](../../web/examples/optics/scene.json)
+at 600 × 400 with four samples. The smoke script builds the release WASM
+application with the optional `gpu` feature. Use Step to move the lens, Repeat to issue an unchanged update
+and 1× / 4× to switch the spatial sampling count. Compare the direct and
+optical paths with the same resolution, sample count and signal sequence.
+Results for these CPU paths do not measure throughput for GPU ray tracing
+or rasterization.
+
+## Compare the two CPU and two GPU paths
+
+In `?mode=demo`, choose **Run benchmark**. This resets the scene to its
+initial resolution and sampling settings. Keep the tab visible. The table
+reports elapsed milliseconds including pixel readback for eight lens moves
+per path, after warm-up. It also shows the largest number of different
+pixels observed in one frame for each comparison.
+
+- CPU compares the direct Rust view against Three scene capture, a full
+  Rust CPU trace and WebGL presentation.
+- GPU compares Rust WebGL submission against the Three.js WebGL renderer
+  using the same analytic ray shader. This measures a different workload
+  from the conventional Three.js material in `?mode=raster`.
+
+Each pair has its own reference. The benchmark makes no CPU-to-GPU
+pixel equivalence claim. Results depend on the scene, WebGL driver, machine
+and browser. The CI browser uses SwiftShader software rendering.
+After building the example with the smoke script, run
+`node web/scripts/leptos-offline.mjs` from the repository root to bundle
+the demo and benchmark as `web/build/Leptos.html`.

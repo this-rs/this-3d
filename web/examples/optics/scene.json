@@ -1,0 +1,40 @@
+{
+  "version": "2",
+  "camera": {"kind":"perspective","position":[0,1.85,5.2],"target":[0,1.1,0],"fov":34},
+  "lights": [
+    {"kind":"ambient","color":"#d9eaff","intensity":1.25},
+    {"kind":"directional","direction":[3,-5,-3],"color":"#fff0d4","intensity":2.65,"castsShadow":true,"shadowExtent":5},
+    {"kind":"directional","direction":[-4,-2,3],"color":"#b9efff","intensity":1.7}
+  ],
+  "materials": [
+    {"id":"glass","baseColor":"#ffffff","transmission":1,"roughness":0.03,"ior":1.52,"thickness":2.06,"attenuationColor":"#b3ecff","attenuationDistance":4},
+    {"id":"slate","baseColor":"#354556","metallic":0.18,"roughness":0.34},
+    {"id":"ink","baseColor":"#112235","roughness":0.68},
+    {"id":"mint","baseColor":"#2abdbc","emissive":"#34e9de","emissiveIntensity":0.44,"roughness":0.45},
+    {"id":"porcelain","baseColor":"#ffefcc","emissive":"#fff9de","emissiveIntensity":0.40,"roughness":0.35},
+    {"id":"flame","baseColor":"#f85625","emissive":"#ff5222","emissiveIntensity":0.36,"roughness":0.48},
+    {"id":"bronze","baseColor":"#e79150","metallic":0.6,"roughness":0.22},
+    {"id":"cobalt","baseColor":"#1c63cb","metallic":0.08,"roughness":0.24}
+  ],
+  "nodes": [
+    {"id":"lens","material":"glass","position":[0,1.03,0],"primitive":{"kind":"sphere","radius":1.03}},
+    {"id":"ground","material":"slate","primitive":{"kind":"plane","width":16,"depth":16},"receivesShadow":true},
+    {"id":"panel","material":"ink","position":[0,2.4,-2.5],"primitive":{"kind":"box","width":12,"height":4.8,"depth":0.1}},
+    {"id":"strip-01","material":"mint","position":[-3,1.62,-2.37],"primitive":{"kind":"box","width":0.12,"height":3.24,"depth":0.05}},
+    {"id":"strip-02","material":"porcelain","position":[-2.69,1.55,-2.37],"primitive":{"kind":"box","width":0.10,"height":3.10,"depth":0.05}},
+    {"id":"strip-03","material":"mint","position":[-2.22,1.42,-2.37],"primitive":{"kind":"box","width":0.46,"height":2.84,"depth":0.05}},
+    {"id":"strip-04","material":"mint","position":[-1.60,1.27,-2.37],"primitive":{"kind":"box","width":0.21,"height":2.54,"depth":0.05}},
+    {"id":"strip-05","material":"porcelain","position":[-1.08,1.14,-2.37],"primitive":{"kind":"box","width":0.31,"height":2.28,"depth":0.05}},
+    {"id":"strip-06","material":"flame","position":[-0.54,1.06,-2.37],"primitive":{"kind":"box","width":0.33,"height":2.12,"depth":0.05}},
+    {"id":"strip-07","material":"porcelain","position":[-0.13,1.02,-2.37],"primitive":{"kind":"box","width":0.09,"height":2.04,"depth":0.05}},
+    {"id":"strip-08","material":"mint","position":[0.28,1.08,-2.37],"primitive":{"kind":"box","width":0.23,"height":2.16,"depth":0.05}},
+    {"id":"strip-09","material":"mint","position":[0.71,1.20,-2.37],"primitive":{"kind":"box","width":0.07,"height":2.40,"depth":0.05}},
+    {"id":"strip-10","material":"porcelain","position":[1.10,1.35,-2.37],"primitive":{"kind":"box","width":0.29,"height":2.70,"depth":0.05}},
+    {"id":"strip-11","material":"flame","position":[1.70,1.48,-2.37],"primitive":{"kind":"box","width":0.44,"height":2.96,"depth":0.05}},
+    {"id":"strip-12","material":"flame","position":[2.18,1.60,-2.37],"primitive":{"kind":"box","width":0.09,"height":3.20,"depth":0.05}},
+    {"id":"strip-13","material":"porcelain","position":[2.62,1.70,-2.37],"primitive":{"kind":"box","width":0.24,"height":3.40,"depth":0.05}},
+    {"id":"strip-14","material":"mint","position":[3.18,1.81,-2.37],"primitive":{"kind":"box","width":0.43,"height":3.62,"depth":0.05}},
+    {"id":"block","material":"cobalt","position":[-1.91,0.36,-1.02],"primitive":{"kind":"box","width":0.66,"height":0.72,"depth":0.66},"castsShadow":true},
+    {"id":"orb","material":"bronze","position":[1.69,0.27,0.72],"primitive":{"kind":"sphere","radius":0.27},"castsShadow":true}
+  ]
+}

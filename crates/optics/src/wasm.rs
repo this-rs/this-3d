@@ -1,0 +1,99 @@
+//! One synchronous renderer per standalone, unshared WASM instance.
+//! This feature stays disabled for Rust consumers such as the Leptos view.
+use crate::Renderer;
+use std::cell::RefCell;
+use std::ptr::{null, null_mut};
+
+#[derive(Default)]
+struct State {
+    renderer: Renderer,
+    input: Vec<u8>,
+    output: Vec<u8>,
+    error: String,
+}
+
+thread_local! { static STATE:RefCell<State>=RefCell::default(); }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_abi() -> u32 {
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_input(len: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|s| {
+        s.input.clear();
+        if !(1..=524288).contains(&len) {
+            s.error = "expected 1..524288 input bytes".into();
+            return null_mut();
+        }
+        s.input.resize(len, 0);
+        s.input.as_mut_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_render(w: u32, h: u32, weight: f32, reset: u32) -> *const u8 {
+    optics_render_samples_v1(w, h, weight, reset, 1)
+}
+
+/// Optional extension of ABI 1. The original entry point stays single-sample.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_render_samples_v1(
+    w: u32,
+    h: u32,
+    weight: f32,
+    reset: u32,
+    samples: u32,
+) -> *const u8 {
+    STATE.with_borrow_mut(|s| {
+        let result = std::str::from_utf8(&s.input)
+            .map_err(|e| e.to_string())
+            .and_then(|source| {
+                s.renderer
+                    .render_with_samples(source, w, h, weight, reset != 0, samples)
+            });
+        match result {
+            Ok(pixels) => {
+                s.error.clear();
+                s.output = pixels;
+                s.output.as_ptr()
+            }
+            Err(why) => {
+                s.error = why;
+                null()
+            }
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_error() -> *const u8 {
+    STATE.with_borrow(|s| s.error.as_ptr())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_error_len() -> usize {
+    STATE.with_borrow(|s| s.error.len())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_clear() {
+    STATE.with_borrow_mut(|s| *s = State::default());
+}
+
+macro_rules! buffer {
+    ($name:ident, $field:ident, $t:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name() -> *const $t {
+            STATE.with_borrow(|s| {
+                s.renderer
+                    .guides()
+                    .map_or(null(), |f| f.$field.as_ptr().cast())
+            })
+        }
+    };
+}
+buffer!(optics_color, color, f32);
+buffer!(optics_ids, ids, u32);
+buffer!(optics_depth, depth, f32);
+buffer!(optics_previous_depth, previous_depth, f32);
+buffer!(optics_motion, motion, f32);

@@ -1,0 +1,247 @@
+use super::{Backend, ThreeMount};
+use leptos::prelude::*;
+use send_wrapper::SendWrapper;
+use std::{cell::Cell, rc::Rc};
+use this_3d_optics::ColorRenderer;
+use wasm_bindgen::{Clamped, JsCast, JsValue};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData};
+
+enum Driver {
+    Rust(CanvasRenderingContext2d, Box<ColorRenderer>),
+    #[cfg(feature = "gpu")]
+    RustGpu(Box<crate::gpu::GpuView>),
+    Three(Option<js_sys::Function>),
+}
+
+impl Driver {
+    fn backend(&self) -> Backend {
+        match self {
+            Self::Rust(..) => Backend::Rust,
+            #[cfg(feature = "gpu")]
+            Self::RustGpu(..) => Backend::RustGpu,
+            Self::Three(..) => Backend::Three,
+        }
+    }
+
+    fn release_adapter(&mut self) {
+        if let Self::Three(dispose) = self
+            && let Some(dispose) = dispose.take()
+        {
+            // A host disposal exception must never prevent removal.
+            let _ = dispose.call0(&JsValue::UNDEFINED);
+        }
+    }
+}
+
+// One lease per mounted view. Its owner outlives individual effect executions.
+struct View {
+    canvas: HtmlCanvasElement,
+    driver: Driver,
+    json: String,
+    size: (u32, u32, u32),
+}
+
+impl View {
+    fn new(
+        host: &web_sys::HtmlDivElement,
+        mode: Backend,
+        status: RwSignal<Option<String>>,
+    ) -> Result<Self, String> {
+        #[cfg(not(feature = "gpu"))]
+        let _ = status;
+        let canvas = host
+            .owner_document()
+            .ok_or("Document indisponible.")?
+            .create_element("canvas")
+            .map_err(message)?
+            .dyn_into::<HtmlCanvasElement>()
+            .map_err(|_| "Canvas indisponible.")?;
+        let driver = match mode {
+            Backend::Three => Driver::Three(None),
+            #[cfg(feature = "gpu")]
+            Backend::RustGpu => {
+                let mut gpu = Box::new(crate::gpu::GpuView::new(&canvas)?);
+                gpu.on_restore(move |result| {
+                    status.try_set(result.err());
+                });
+                Driver::RustGpu(gpu)
+            }
+            Backend::Rust => {
+                let context = canvas
+                    .get_context("2d")
+                    .map_err(message)?
+                    .ok_or("Contexte 2D indisponible.")?
+                    .dyn_into::<CanvasRenderingContext2d>()
+                    .map_err(|_| "Contexte 2D incompatible.")?;
+                Driver::Rust(context, Box::default())
+            }
+        };
+        host.append_child(&canvas).map_err(message)?;
+        Ok(Self {
+            canvas,
+            driver,
+            json: String::new(),
+            size: (0, 0, 0),
+        })
+    }
+
+    fn update(
+        &mut self,
+        source: Signal<String>,
+        width: u32,
+        height: u32,
+        samples: u32,
+        three: Option<&ThreeMount>,
+    ) -> Result<bool, String> {
+        let changed = source.with(|json| {
+            if *json == self.json {
+                return false;
+            }
+            // Reuse the backing allocation and release the signal lock
+            // before calling a potentially re-entrant host adapter.
+            self.json.clone_from(json);
+            true
+        });
+        if !changed && self.size == (width, height, samples) {
+            return Ok(false);
+        }
+        self.driver.release_adapter();
+        // Assigning either canvas dimension clears the backing store.
+        if self.size.0 != width {
+            self.canvas.set_width(width);
+        }
+        if self.size.1 != height {
+            self.canvas.set_height(height);
+        }
+        self.size = (width, height, samples);
+        match &mut self.driver {
+            #[cfg(feature = "gpu")]
+            Driver::RustGpu(gpu) => gpu.render(&self.json, width, height, samples)?,
+            Driver::Rust(ctx, renderer) => {
+                let pixels = renderer.render_with_samples(&self.json, width, height, samples)?;
+                // Borrow the current WASM buffer only through putImageData.
+                // A cached view would become detached on WASM memory growth.
+                let data =
+                    ImageData::new_with_u8_clamped_array_and_sh(Clamped(pixels), width, height)
+                        .map_err(message)?;
+                ctx.put_image_data(&data, 0., 0.).map_err(message)?;
+            }
+            Driver::Three(dispose) => {
+                *dispose = Some(mount_three(
+                    three,
+                    &self.canvas,
+                    &self.json,
+                    width,
+                    height,
+                    samples,
+                )?);
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.driver.release_adapter();
+        self.canvas.remove();
+    }
+}
+
+pub(crate) fn bind(
+    host: NodeRef<leptos::html::Div>,
+    status: RwSignal<Option<String>>,
+    source: Signal<String>,
+    (width, height): (Signal<u32>, Signal<u32>),
+    samples: Signal<u32>,
+    backend: Signal<Backend>,
+    three: Option<ThreeMount>,
+) {
+    let active = Rc::new(Cell::new(None::<View>));
+    let lease = SendWrapper::new(active.clone());
+    on_cleanup(move || drop(lease.take().take()));
+
+    // Leptos schedules one effect for synchronous signal writes. Read their
+    // latest values together, then skip an unchanged input before tracing.
+    Effect::new(move |_| {
+        let Some(host) = host.get() else {
+            active.take();
+            return;
+        };
+        let (w, h, mode) = (width.get(), height.get(), backend.get());
+        if !(1..=4096).contains(&w)
+            || !(1..=4096).contains(&h)
+            || (mode != Backend::Three && w * h > 1_048_576)
+        {
+            active.take();
+            status.set(Some("Dimensions de la vue hors limites.".into()));
+            return;
+        }
+        let n = samples.get();
+        if !matches!(n, 1 | 4) {
+            active.take();
+            status.set(Some("Choisissez 1 ou 4 échantillons par pixel.".into()));
+            return;
+        }
+        let current = active.take().filter(|v| v.driver.backend() == mode);
+        let result = current
+            .map_or_else(|| View::new(&host, mode, status), Ok)
+            .and_then(|mut view| {
+                let changed = view.update(source, w, h, n, three.as_ref())?;
+                Ok((view, changed))
+            });
+        match result {
+            Ok((view, changed)) => {
+                active.set(Some(view));
+                if changed && status.with_untracked(Option::is_some) {
+                    status.set(None);
+                }
+            }
+            Err(error) => status.set(Some(error)),
+        }
+    });
+}
+
+fn mount_three(
+    three: Option<&ThreeMount>,
+    canvas: &HtmlCanvasElement,
+    json: &str,
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> Result<js_sys::Function, String> {
+    let mount = three.ok_or("Adaptateur Three.js manquant.")?;
+    let json = JsValue::from_str(json);
+    let result = if samples == 1 {
+        mount.call4(
+            &JsValue::UNDEFINED,
+            canvas,
+            &json,
+            &width.into(),
+            &height.into(),
+        )
+    } else {
+        mount.call5(
+            &JsValue::UNDEFINED,
+            canvas,
+            &json,
+            &width.into(),
+            &height.into(),
+            &samples.into(),
+        )
+    };
+    result
+        .map_err(message)?
+        .dyn_into::<js_sys::Function>()
+        .map_err(|_| "Three.js doit fournir une fonction de libération.".into())
+}
+
+fn message(value: JsValue) -> String {
+    if let Some(error) = value.dyn_ref::<js_sys::Error>() {
+        error.message().into()
+    } else {
+        value
+            .as_string()
+            .unwrap_or_else(|| "Échec du rendu 3D.".into())
+    }
+}

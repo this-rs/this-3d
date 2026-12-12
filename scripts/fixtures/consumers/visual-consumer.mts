@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
+import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
+import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
 import type {Object3D} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
+
+const model=validateGpuOpticsScene({version:'2', nodes:[{id:'bead',primitive:{kind:'sphere'}}]});
+const qualityView=buildSceneV2(model,{quality:'high'});
+try {
+  assert.deepEqual(captureOpticsScene(qualityView,model),model);
+  assert.equal(typeof mountThreeOptics,'function');
+} finally { qualityView.dispose(); }
 
 const view = buildSceneV2({version: '2', camera: {kind: 'orthographic', position: [0,0,5]},
   nodes: [{id: 'interface-knob', primitive: {kind: 'box'}}]});

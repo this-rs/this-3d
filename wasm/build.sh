@@ -2,6 +2,15 @@
 set -euo pipefail
 export LC_ALL=C
 root="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "${1:-}" == --optics ]]; then
+  out="${2:-"$root/web/build/optics.wasm"}"
+  target="${CARGO_TARGET_DIR:-"$root/target"}"
+  mkdir -p "$(dirname "$out")"
+  cargo build --manifest-path "$root/Cargo.toml" --locked --release --target-dir "$target" \
+    -p this-3d-optics --lib --features web --target wasm32-unknown-unknown
+  cp "$target/wasm32-unknown-unknown/release/this_3d_optics.wasm" "$out"
+  exit
+fi
 module=motion
 asset=this_3d
 if [[ "${1:-}" == --field ]]; then

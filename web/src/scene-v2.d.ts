@@ -23,15 +23,18 @@ export type AssembledSceneResidency={
   stats():Readonly<AssembledSceneFootprint&{views:number}>;
 };
 export function createAssembledSceneResidency(limits?:Partial<AssembledSceneFootprint>):AssembledSceneResidency;
+/** High quality increases curved primitive detail, filters textures and doubles directional shadow resolution. */
+export type SceneQualityOptions={quality?:'standard'|'high'};
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
-export type AssetSceneBuildOptions=SceneAssetOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
-export type MountedSceneOptions={overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
+export type AssetSceneBuildOptions=SceneAssetOptions&SceneQualityOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
+export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
 type Mounted={
+  /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;
   render():void;
   fit():boolean;
 };
-export function buildSceneV2(source:unknown):BuiltSceneV2;
+export function buildSceneV2(source:unknown,options?:SceneQualityOptions):BuiltSceneV2;
 export function mountSceneV2(canvas:HTMLCanvasElement,source:unknown,options?:MountedSceneOptions):BuiltSceneV2&Mounted;
 export function buildSceneV2WithAssets(source:unknown,options?:AssetSceneBuildOptions):Promise<BuiltAssetSceneV2>;
 export function mountSceneV2WithAssets(canvas:HTMLCanvasElement,source:unknown,

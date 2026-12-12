@@ -14,9 +14,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
       - run: cargo test --locked
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: |
+          cargo fmt -p this-3d-optics -- --check
+          cargo test --locked -p this-3d-optics --features gpu
+          cargo clippy --locked -p this-3d-optics --features gpu --all-targets -- -D warnings
+          cargo clippy --locked -p this-3d-optics --target wasm32-unknown-unknown --features web -- -D warnings
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings
@@ -31,7 +39,7 @@ jobs:
         working-directory: web
       - run: |
           npm install --no-package-lock --no-save --ignore-scripts three@0.183.2
-          node --test test/authoring.test.mjs test/scene-v2.test.mjs test/three.test.mjs test/picking.test.mjs
+          node --test test/authoring.test.mjs test/scene-v2.test.mjs test/three.test.mjs test/picking.test.mjs test/transmission.test.mjs test/quality.test.mjs test/optics*.test.mjs
         working-directory: web
       - run: |
           if command -v google-chrome >/dev/null; then
@@ -119,3 +127,36 @@ jobs:
         working-directory: lab
       - run: npm ci --no-audit --no-fund && npm test && npm run build
         working-directory: lab
+  leptos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - run: |
+          cargo test --locked --manifest-path crates/leptos/Cargo.toml
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
+          bash crates/leptos/smoke.sh
+          bash wasm/build.sh --optics
+          node web/scripts/optics-offline.mjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: this-3d-optics
+          path: |
+            web/build/Optique.html
+            web/build/Leptos.html
+          if-no-files-found: error
+          retention-days: 14

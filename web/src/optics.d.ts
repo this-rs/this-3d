@@ -1,0 +1,40 @@
+import type {SceneV2} from './scene-schema.js';
+
+/** Map one linear Float32 guide channel to clamped sRGB8, using the renderer's transfer curve. */
+export function encodeSrgbByte(linear: number): number;
+
+export type OpticsOptions = {
+  /** Fraction of valid history to blend, 0 to 0.95. Default 0. */
+  historyWeight?: number;
+  /** Discard temporal history, for example on a camera cut. */
+  reset?: boolean;
+  /** 1 centre sample (default) or 4 stratified samples in linear space. Changes reset history. */
+  samples?: 1 | 4;
+};
+
+export type OpticsGuides = {
+  /** Spatially averaged linear RGB before temporal filtering, three floats per pixel. */
+  color: Float32Array;
+  /** Centre-ray camera-forward depth in metres. Zero denotes the background. */
+  depth: Float32Array;
+  /** Centre-ray first-hit IDs from 1 in lexical visible-node order. Zero denotes background. */
+  ids: Uint32Array;
+  /** Current to previous pixel displacement in XY pairs, right and down positive. */
+  motion: Float32Array;
+  /** Predicted depth in the previous view, zero when unavailable. */
+  previousDepth: Float32Array;
+};
+
+export type OpticsRenderer = {
+  /**
+   * Return a copy of top-to-bottom sRGB RGBA8 pixels for the supported SceneV2 subset.
+   * Each dimension must be 1..4096, with a total of at most 1,048,576 pixels.
+   */
+  render(scene: SceneV2, width: number, height: number, options?: OpticsOptions): Uint8ClampedArray<ArrayBuffer>;
+  /** Copies of the last successful frame buffers in the same row order. */
+  guides(): OpticsGuides;
+  dispose(): void;
+};
+
+/** Supply trusted optics WASM bytes. Each instance has its own temporal history. */
+export function createOpticsRenderer(wasm: Uint8Array): Promise<OpticsRenderer>;

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Optics · Leptos · This 3D</title>
+<style>
+  :root {color-scheme:dark; font:15px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {max-width:900px; margin:auto; padding:clamp(14px,4vw,36px)}
+  header,main,footer {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+  header {justify-content:space-between; margin-bottom:18px}
+  h1 {margin:0; font-size:clamp(1.5rem,4vw,2rem); letter-spacing:-.04em}
+  h2 {font-size:1.15rem; margin-bottom:6px}
+  small {font:600 .81rem ui-monospace,monospace; color:#6fe2d7; letter-spacing:.11em}
+  p {color:#b4c7d2; margin:.6em 0}
+  main {justify-content:center; padding:16px; background:#101f2a; border:1px solid #2e414e; border-radius:14px}
+  button {padding:.6em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit;
+    background:#182d3b; font:500 .92rem system-ui; cursor:pointer}
+  button:enabled:hover,button[aria-pressed=true] {border-color:#6fe2d7; color:#6fe2d7}
+  button:disabled,[aria-disabled=true] button {opacity:.55; cursor:default}
+  button:focus-visible {outline:2px solid #ffab66; outline-offset:3px}
+  #measure {background:#6fe2d7; color:#0e2029; font-weight:650}
+  .vw-scene3d {flex-basis:100%; min-width:0; margin-top:10px; text-align:center}
+  canvas {display:block; margin:auto; max-width:100%; height:auto}
+  footer {justify-content:space-between; padding:10px 0}
+  [role=status] {color:#ffbc83}
+  table {width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums}
+  th,td {padding:.6em .3em; text-align:right; border-bottom:1px solid #2e414e}
+  th:first-child,td:first-child {text-align:left}
+  tr[data-match=true] td:last-child {color:#6fe2d7}
+  tr[data-match=false] td:last-child {color:#ffbc83}
+  @media(max-width:550px){table {font-size:.8rem} main{padding:10px}}
+</style>
+<link rel="icon" href="data:,">
+<script type="importmap">
+{"imports":{
+  "three":"../../../web/node_modules/three/build/three.module.js",
+  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js",
+  "@this-rs/3d/optics/three":"../../../web/src/optics-three.js"
+}}
+</script>
+<header>
+  <div><small>THIS 3D / LEPTOS</small><h1>Optical rendering</h1></div>
+  <button id="measure" hidden>Run benchmark</button>
+</header>
+<main data-mounts="0" data-disposals="0"></main>
+<footer><p id="method"></p><button id="stop" disabled>Stop</button></footer>
+<section id="results" aria-live="polite" hidden>
+  <h2>Lens movement · 600 × 400 · 4× sampling</h2>
+  <p id="report"></p>
+  <table hidden>
+    <thead><tr><th>Path</th><th>Median (ms)</th><th>Max (ms)</th><th>Different pixels</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+<script type="module">
+import init, {mount, traceScene} from '../target/browser/scene.js';
+import {mountThree} from '../three.js';
+import {createThreeOpticsMount} from '../three-optics.js';
+
+const query = new URLSearchParams(location.search);
+const mode = query.get('mode');
+const demo = mode === 'demo';
+const doc = demo ? await (await fetch('../../../web/examples/optics/scene.json')).json() : {
+  version: '2',
+  camera: {kind: 'perspective', position: [0,0,4], target: [0,0,0]},
+  materials: [
+    {id:'glass', transmission:1, thickness:2, ior:2.11, roughness:0.03,
+      attenuationColor:'#b3ecff', attenuationDistance:4},
+    {id:'orange', baseColor:'#f04f21', emissive:'#f04f21', emissiveIntensity:0.5},
+  ],
+  nodes: [
+    {id:'ball', material:'glass', position:[0.09,0,0], primitive:{kind:'sphere', radius:1}},
+    {id:'target', material:'orange', position:[0.25,0.2,-2],
+      primitive:{kind:'box', width:2.1, height:2, depth:0.1}},
+  ],
+};
+await init();
+const root = document.querySelector('main');
+const stop = document.querySelector('#stop');
+const raster = mode === 'raster';
+document.querySelector('#method').textContent = raster
+  ? 'Three uses rasterized materials. Use 1× sampling.'
+  : 'Rust and Three share the CPU tracer. Rust GPU uses a WebGL shader.';
+const adapter = raster ? mountThree : createThreeOpticsMount(traceScene);
+const moved = structuredClone(doc);
+moved.nodes[0].position[0] = 0.8;
+const start = () => mount(root, JSON.stringify(doc), (...args) => {
+  const dispose = adapter(...args);
+  ++root.dataset.mounts;
+  return () => { dispose(); ++root.dataset.disposals; };
+}, JSON.stringify(moved), demo);
+let unmount = start();
+stop.onclick = () => { unmount(); unmount = null; stop.disabled = true; };
+stop.disabled = false;
+
+async function measure() {
+  const button = document.querySelector('#measure');
+  const report = document.querySelector('#report');
+  document.querySelector('#results').hidden = false;
+  report.textContent = 'Measuring CPU and GPU paths. Keep this tab visible.';
+  root.inert = true;
+  button.disabled = stop.disabled = true;
+  try {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const {benchmark} = await import('./benchmark.js');
+    const rows = await benchmark((name,i) => {
+      report.textContent = 'Measuring ' + name + ' · ' + (i+1) + ' / 8. Keep this tab visible.';
+    },doc);
+    const table = document.querySelector('table');
+    for (const {mode,median,max,changed,ms} of rows) {
+      const row = table.tBodies[0].insertRow();
+      row.dataset.match = String(changed === 0);
+      row.dataset.timings = JSON.stringify(ms);
+      for (const value of [mode,median.toFixed(2),max.toFixed(2),changed])
+        row.insertCell().textContent = String(value);
+    }
+    table.hidden = false;
+    report.textContent = 'Eight edits per path, including pixel readback. The first pair compares CPU frames, the second compares GPU frames. Differences are the maximum pixel count per pair against its Rust reference.';
+  } catch (error) {
+    report.textContent = 'Benchmark unavailable. '+error.message;
+  } finally {
+    button.disabled = stop.disabled = root.inert = false;
+  }
+}
+
+if (demo) {
+  const button = document.querySelector('#measure');
+  button.hidden = false;
+  // Always start with the authored scene, full 4× sampling and original size.
+  button.onclick = () => {
+    unmount?.();
+    unmount = start();
+    document.querySelector('tbody').replaceChildren();
+    document.querySelector('table').hidden = true;
+    measure();
+  };
+  if (query.get('benchmark') === '1') {
+    if (location.protocol !== 'file:') history.replaceState(null, '', '?mode=demo');
+    await measure();
+  }
+}
+</script>
+</html>
