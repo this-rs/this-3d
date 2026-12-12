@@ -15,9 +15,10 @@ async function webTrace(document=fixture){
   const world=await createWorld(document.world,{journalLimit:0});
   try{
     const frames=Array.from({length:document.ticks},()=>{
-      const {tick,commands,events,despawned}=world.step();
+      const {tick,commands,events,despawned,sensorEvents}=world.step();
       deepEqual(commands,[]);deepEqual(events,[]);
-      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned};
+      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned,
+        ...(sensorEvents?{sensorEvents}:{})};
     });
     for(const event of frames.flatMap(f=>f.despawned))deepEqual(world.removal(event.id),event);
     return {format:document.format,frames};
@@ -59,6 +60,7 @@ function compare(native,web,sceneIds=ids){
   equal(native.frames.length,web.frames.length);
   for(const [i,frame] of native.frames.entries()){
     const ref=web.frames[i];equal(frame.tick,ref.tick);
+    deepEqual(frame.sensorEvents,ref.sensorEvents,`sensorEvents at tick ${frame.tick}`);
     equal(frame.poses.length,ref.poses.length);
     for(const [j,p] of frame.poses.entries()){
       const q=ref.poses[j], label=`tick ${frame.tick}, ${sceneIds[j]}`;
@@ -716,4 +718,109 @@ test('direct PhysicsWorld rejects invalid masks without consuming the body ID',a
     }
     physics.addRigidBody('ball',{...spec,collisionGroups:[0,65535]});
   }finally{physics.dispose();}
+});
+
+const sensorsInput=readFileSync(new URL('../examples/native-conformance/sensors.json',import.meta.url));
+const sensorsFixture=JSON.parse(sensorsInput);
+function assertSensorScenario(trace){
+  const flattened=trace.frames.flatMap(frame=>(frame.sensorEvents??[]).map(event=>({tick:frame.tick,...event})));
+  const expected=[
+    [1,'a-drop-zone','drop','enter'],[1,'z-drop-zone','drop','enter'],
+    [3,'a-drop-zone','drop','exit'],[3,'z-drop-zone','drop','exit'],
+    [24,'kin-zone','dual','enter'],[24,'probe','probe-ball','enter'],
+    [37,'kin-zone','dual','exit'],[37,'probe','probe-ball','exit'],
+  ].map(([tick,sensor,body,kind])=>({tick,sensor,body,kind}));
+  // X travels from -2 to +2 at 4 m/s. Box + sphere reach .43 m from center;
+  // the sideways capsule + compound sphere reach .15+sqrt(.28²-.05²)
+  // = .4255 m. The adjacent commit samples straddle both analytic thresholds.
+  deepEqual(flattened,expected);
+  const x=id=>trace.frames.at(-1).poses.find(p=>p?.id===id).position[0];
+  for(const id of ['probe-ball','filtered-ball','dual'])ok(Math.abs(x(id)-2)<2e-5);
+  ok(Math.abs(x('solid-ball')+.43)<.005);
+}
+test('portable sensor fixture distinguishes traversable, filtered and solid controls',async()=>{
+  assertSensorScenario(await webTrace(sensorsFixture));
+});
+test('native sampled sensors match Web pose transitions on every accepted tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(sensorsInput);
+  assertSensorScenario(native);
+  compare(native,await webTrace(sensorsFixture),sensorsFixture.world.scene.nodes.map(n=>n.id));
+});
+
+test('the installed Web sensor scenario resumes from an occupied sampled checkpoint',async()=>{
+  const doc=sensorsFixture.world,world=await createWorld(doc);
+  let replay;
+  try{
+    for(let i=0;i<28;i++)world.step();
+    replay=await createWorld(doc,{snapshot:world.checkpoint()});
+    const receipts=[];
+    for(let i=28;i<60;i++){
+      const expected=world.step();
+      deepEqual(replay.step(),expected);
+      for(const {id} of doc.scene.nodes)deepEqual(replay.pose(id),world.pose(id));
+      receipts.push(...(expected.sensorEvents??[]));
+    }
+    deepEqual(receipts.map(e=>e.kind),['exit','exit']);
+  }finally{world.dispose();replay?.dispose();}
+});
+
+const rayInput=readFileSync(new URL('../examples/native-conformance/rays.json',import.meta.url));
+const rayFixture=JSON.parse(rayInput);
+const specsInOrder=rayFixture.rays.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
+function assertRayGeometry(rays){
+  const expected=[
+    ['before-lift',0,null],['blocked-range',0,null],['gap',0,null],
+    ['inside',0,['compound',.4,[.4,4,2],[-1,0,0]]],
+    ['side',0,['compound',2.6,[-.4,4,2],[-1,0,0]]],
+    ['tie',0,['a-tie',2.75,[-.25,3,-4],[-1,0,0]]],
+    ['ball-part',3,['compound',2.75,[-.25,2,2],[-1,0,0]]],
+    ['floor',3,null],['later',4,['lift',.75,[3.75,3,9],[-1,0,0]]],
+  ];
+  equal(rays.length,expected.length);
+  for(const [i,[id,tick,hit]] of expected.entries()){
+    const actual=rays[i];
+    equal(actual.id,id);equal(actual.tick,tick);
+    if(!hit){equal(actual.hit,null,id);continue;}
+    const [body,distance,position,normal]=hit;
+    equal(actual.hit.id,body,id);equal(actual.hit.tick,tick,id);
+    ok(Math.abs(actual.hit.distance-distance)<2e-6,id);
+    near(actual.hit.position,position,2e-6,id+' hit position');
+    near(actual.hit.normal,normal,2e-6,id+' face normal');
+  }
+}
+async function webRaySamples(){
+  const world=await createWorld(rayFixture.world);
+  try{
+    const rays=[];
+    for(const {id,tick,...query} of specsInOrder){
+      while(world.tick<tick)world.step();
+      rays.push({id,tick,hit:world.raycast(query)??null});
+    }
+    const restored=await createWorld(rayFixture.world,{snapshot:world.checkpoint()});
+    try{
+      const {id,tick,...query}=specsInOrder.at(-1);
+      deepEqual({id,tick,hit:restored.raycast(query)},rays.at(-1));
+    }finally{restored.dispose();}
+    return rays;
+  }finally{world.dispose();}
+}
+test('World ray geometry checks rotated compound gap, lexical tie, sensor, floor and live motion',async()=>{
+  assertRayGeometry(await webRaySamples());
+});
+test('native ray fixture matches Web committed collider geometry without mutating poses',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(rayInput);
+  const {rays,...unqueried}=rayFixture;
+  deepEqual(native.frames,nativeTrace(JSON.stringify(unqueried)).frames);
+  assertRayGeometry(native.rays);
+  const web=await webRaySamples();
+  for(const [i,nativeSample] of native.rays.entries()){
+    const webSample=web[i];
+    equal(nativeSample.id,webSample.id);equal(nativeSample.tick,webSample.tick);
+    if(!webSample.hit){equal(nativeSample.hit,null);continue;}
+    equal(nativeSample.hit.id,webSample.hit.id);
+    const label='cross-backend '+webSample.id;
+    ok(Math.abs(nativeSample.hit.distance-webSample.hit.distance)<5e-6,label+' distance');
+    near(nativeSample.hit.position,webSample.hit.position,5e-6,label+' position');
+    near(nativeSample.hit.normal,webSample.hit.normal,2e-6,label+' normal');
+  }
 });

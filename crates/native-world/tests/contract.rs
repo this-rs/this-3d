@@ -395,3 +395,163 @@ fn prismatic_rejects_bad_limits_axes_endpoints_and_reference_frames() {
         );
     }
 }
+
+#[test]
+fn sensors_validate_shape_endpoint_flags_budget_and_transit() {
+    // Fixture body 2 is a fixed box; 0 is dynamic.
+    for (value, message) in [
+        (json!(false), "fixed primitive"),
+        (json!(null), "expected a boolean"),
+        (json!("yes"), "expected a boolean"),
+    ] {
+        rejected(
+            |d| d["world"]["simulation"]["bodies"][2]["sensor"] = value,
+            message,
+        );
+    }
+    rejected(
+        |d| d["world"]["simulation"]["bodies"][0]["sensor"] = json!(true),
+        "fixed primitive",
+    );
+    rejected(
+        |d| {
+            d["world"]["simulation"]["bodies"][2]["shape"] =
+                json!({"kind":"compound","parts":[{"shape":{"kind":"sphere","radius":0.2}}]});
+            d["world"]["simulation"]["bodies"][2]["sensor"] = json!(true);
+        },
+        "fixed primitive",
+    );
+    rejected(
+        |d| {
+            let b = &mut d["world"]["simulation"]["bodies"][2];
+            b["sensor"] = json!(true);
+            b["transit"] = json!("kinematic-sphere");
+        },
+        "unknown field",
+    );
+    rejected(
+        |d| {
+            let world = &mut d["world"]["simulation"];
+            world["bodies"][2]["sensor"] = json!(true);
+            let id = world["bodies"][2]["id"].clone();
+            world["joints"] = json!([{"a":id,"b":"ball","anchorA":[0,0,0],"anchorB":[0,0,0]}]);
+        },
+        "sensor may not be a joint endpoint",
+    );
+}
+
+#[test]
+fn native_sensor_caps_bound_admission_and_complete_trace_size() {
+    let shape = json!({"kind":"sphere","radius":0.2});
+    let mut nodes = Vec::new();
+    let mut bodies = Vec::new();
+    let mut paths = Vec::new();
+    let n_scene = |id: &str, x: f64| json!({"id":id,"position":[x,2,0],"primitive":shape});
+    for n in 0..16 {
+        let id = format!("zone-{n}");
+        nodes.push(n_scene(&id, 0.));
+        bodies.push(json!({"id":id,"mode":"fixed","sensor":true,"shape":shape}));
+    }
+    for n in 0..17 {
+        let id = format!("probe-{n}");
+        nodes.push(n_scene(&id, 1.));
+        bodies.push(json!({"id":id,"mode":"kinematic","shape":shape}));
+        let keys: Vec<_> = (0..256)
+            .map(|tick| json!({"tick":tick,"position":[1 - tick % 2,2,0]}))
+            .collect();
+        paths.push(json!({"id":id,"keys":keys}));
+    }
+    let mut d = json!({"format":"this-3d.native-conformance/1","ticks":1,"world":{
+        "format":"this.world/1","scene":{"version":"2","nodes":nodes},
+        "simulation":{"gravity":[0,0,0],"bodies":bodies,"paths":paths}
+    }});
+    let run_doc = |doc: &Value| run(&serde_json::to_vec(doc).unwrap());
+    let one = serde_json::to_value(run_doc(&d).unwrap()).unwrap();
+    assert_eq!(
+        one["frames"][0]["sensorEvents"].as_array().unwrap().len(),
+        16 * 17
+    );
+    d["ticks"] = json!(255);
+    let error = run_doc(&d).unwrap_err().to_string();
+    assert!(error.contains("sensor-event budget"), "{error}");
+    d["world"]["scene"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .push(n_scene("zone-extra", 0.));
+    d["world"]["simulation"]["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"zone-extra","mode":"fixed","sensor":true,"shape":shape}));
+    let error = run_doc(&d).unwrap_err().to_string();
+    assert!(error.contains("sensor budget"), "{error}");
+}
+
+#[test]
+fn classic_sensor_free_trace_omits_the_new_field() {
+    let trace = serde_json::to_value(run(FIXTURE).unwrap()).unwrap();
+    for frame in trace["frames"].as_array().unwrap() {
+        assert!(frame.get("sensorEvents").is_none());
+    }
+}
+
+#[test]
+fn native_ray_queries_are_bounded_and_fail_closed() {
+    let ray = json!({"id":"query","tick":0,"origin":[0,3,0],"direction":[0,-1,0],"maxDistance":20});
+    for (field, value) in [
+        ("id", json!("")),
+        ("tick", json!(121)),
+        ("origin", json!([10001, 0, 0])),
+        ("direction", json!([0, 0, 0])),
+        ("direction", json!([1e-10, 0, 0])),
+        ("maxDistance", json!(0.)),
+        ("maxDistance", json!(10000.1)),
+    ] {
+        rejected(
+            |d| {
+                let mut malformed = ray.clone();
+                malformed[field] = value;
+                d["rays"] = json!([malformed]);
+            },
+            "Invalid or duplicate native ray",
+        );
+    }
+    rejected(
+        |d| d["rays"] = json!([ray, ray]),
+        "Invalid or duplicate native ray",
+    );
+    rejected(
+        |d| d["rays"] = json!(vec![ray.clone(); 65]),
+        "ray query budget",
+    );
+    rejected(
+        |d| {
+            let mut malformed = ray.clone();
+            malformed["unrecognized"] = json!(true);
+            d["rays"] = json!([malformed]);
+        },
+        "unknown field",
+    );
+
+    let mut admitted = document();
+    admitted["rays"] = json!(
+        (0..64)
+            .map(|i| {
+                let mut query = ray.clone();
+                query["id"] = json!(format!("ray-{i:02}"));
+                query
+            })
+            .collect::<Vec<_>>()
+    );
+    let trace =
+        serde_json::to_value(run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap();
+    assert_eq!(trace["rays"].as_array().unwrap().len(), 64);
+}
+
+#[test]
+fn omitting_rays_and_using_an_empty_query_list_leave_trace_identical() {
+    let mut d = document();
+    d["rays"] = json!([]);
+    let a = serde_json::to_vec(&run(FIXTURE).unwrap()).unwrap();
+    let b = serde_json::to_vec(&run(&serde_json::to_vec(&d).unwrap()).unwrap()).unwrap();
+    assert_eq!(a, b);
+}

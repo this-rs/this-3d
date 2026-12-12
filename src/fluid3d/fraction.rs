@@ -1,5 +1,14 @@
 use super::Grid;
+use super::flux::BalancedFlux;
 use crate::fluid::FluidError;
+
+// Prescribed faces never acquire a certificate from a rounded zero reduction.
+// Only flux::balance_flux can construct BalancedFlux; its immutable borrow
+// keeps the certified faces unchanged until the candidate has been staged.
+pub(super) enum FractionVelocity<'a> {
+    Prescribed([&'a [f64]; 3]),
+    Balanced(BalancedFlux<'a>),
+}
 
 impl Grid {
     /// Advect a passive cell-average liquid volume fraction (dimensionless) by one
@@ -26,6 +35,31 @@ impl Grid {
         max_cfl: f64,
         scratch: &mut [f64],
     ) -> Result<(), FluidError> {
+        self.fraction_candidate(
+            fraction,
+            FractionVelocity::Prescribed(velocity),
+            dt,
+            max_cfl,
+            scratch,
+        )?;
+        fraction.copy_from_slice(scratch);
+        Ok(())
+    }
+
+    // Stage without publishing so an integrated velocity+fraction step can
+    // keep both fields atomic. The caller owns the single scalar candidate.
+    pub(super) fn fraction_candidate(
+        &self,
+        fraction: &[f64],
+        faces: FractionVelocity<'_>,
+        dt: f64,
+        max_cfl: f64,
+        scratch: &mut [f64],
+    ) -> Result<(), FluidError> {
+        let (velocity, exact_balance) = match faces {
+            FractionVelocity::Prescribed(velocity) => (velocity, false),
+            FractionVelocity::Balanced(proof) => (proof.velocity(), true),
+        };
         if !dt.is_finite() || dt < 0.0 {
             return Err(FluidError::InvalidTimeStep);
         }
@@ -63,6 +97,7 @@ impl Grid {
                     let mut peak: f64 = 0.0;
                     let mut outgoing = 0.0;
                     let mut incoming = 0.0;
+                    let mut incoming_void = 0.0;
                     for (axis, face) in velocity.iter().enumerate() {
                         let mut high = pos;
                         high[axis] += 1;
@@ -76,10 +111,18 @@ impl Grid {
                         // retained and received liquid separate: at unit CFL
                         // a tiny incoming fraction must survive a full donor.
                         if l > 0.0 {
-                            incoming += l * fraction[self.adjacent_cell(pos, axis, false)];
+                            let donor = fraction[self.adjacent_cell(pos, axis, false)];
+                            incoming += l * donor;
+                            if exact_balance {
+                                incoming_void += l * (1.0 - donor);
+                            }
                         }
                         if r < 0.0 {
-                            incoming += -r * fraction[self.adjacent_cell(pos, axis, true)];
+                            let donor = fraction[self.adjacent_cell(pos, axis, true)];
+                            incoming += -r * donor;
+                            if exact_balance {
+                                incoming_void += -r * (1.0 - donor);
+                            }
                         }
                     }
                     if !net_speed.is_finite() || net_speed.abs() > (16.0 * f64::EPSILON) * peak {
@@ -88,7 +131,17 @@ impl Grid {
                     if outgoing > max_cfl {
                         return Err(FluidError::CflExceeded { cfl: outgoing });
                     }
-                    let next = (1.0 - outgoing) * center + incoming;
+                    let retained = 1.0 - outgoing;
+                    let liquid = retained * center + incoming;
+                    // Preserve historical F1 evaluation/rejection for ALL
+                    // prescribed faces, even when net_speed rounds to zero.
+                    // Only F2's exact dyadic certificate licenses the void
+                    // identity near full cells; no clipping or tolerance change.
+                    let next = if liquid <= 0.5 || !exact_balance {
+                        liquid
+                    } else {
+                        1.0 - (retained * (1.0 - center) + incoming_void)
+                    };
                     if !(0.0..=1.0).contains(&next) {
                         return Err(FluidError::InvalidInput("unbounded fraction candidate"));
                     }
@@ -96,7 +149,6 @@ impl Grid {
                 }
             }
         }
-        fraction.copy_from_slice(scratch);
         Ok(())
     }
 }

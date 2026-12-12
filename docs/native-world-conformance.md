@@ -290,3 +290,31 @@ other spheres halt near the nominal −0.3 m contact centre. The fixture
 checks every tick on Web and native (20 µm position, 0.0002 sign-invariant
 quaternion chord), and Web checkpoint/replay resumes before the impact.
 This does not qualify every contact shape or backend combination.
+
+## Committed ray probes
+
+The native fixture envelope optionally accepts up to 64 `rays` entries
+`{id, tick, origin, direction, maxDistance}`; the world document is unchanged.
+Use a unique valid ID per probe and a tick from zero to the fixture's final
+tick. Tick zero queries the authored pose; later ticks query committed poses
+after despawns. Vectors are bounded to ±10,000, direction length must be at
+least `1e-9`, and distance is in `[1e-6, 10000]` metres. The direction is
+normalized before casting. All probes validate before simulation.
+
+The native trace adds optional `rays` sorted by tick then lexical ID, each
+`{id, tick, hit}`, with `hit: null` for no intersection. A hit matches the
+public Web `World.raycast` shape `{id, tick, distance, position, normal}`,
+where the hit ID is the authored body ID and the normalized surface normal
+faces against the ray. Both cast actual collider surfaces, excluding the
+built-in floor and sensor bodies and without solver collision-mask filtering.
+The query is read-only. Exact ties choose lexical body ID, then original
+compound-part order. Starts inside a collider query its exit surface.
+
+The shared `web/examples/native-conformance/rays.json` independently tests a
+rotated compound flank and through-gap miss, transformed sphere, exact tie,
+sensor filtering, range, the floor exclusion, and a kinematic body moving into
+the ray between ticks 0 and 4. In this fixture, Web and native positions and
+distances agree within 5 µm, and normals within 2e−6 Euclidean difference.
+A Web checkpoint reproduces the final committed hit. Unqueried native frames
+are unchanged. Near-tangent contacts and near-tied surfaces can disagree
+across backend builds; this is not native terrain, sweep, overlap or replay.
