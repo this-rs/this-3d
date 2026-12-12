@@ -61,7 +61,8 @@ impl Default for PressureOptions {
 /// Diagnostics of this successful call, not a reusable transport certificate.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PressureReport {
-    /// Number of active full liquid cells; zero means no liquid pressure.
+    /// Number of active cell centres (full cells in P0, centre-domain in P1);
+    /// zero means no liquid pressure.
     pub liquid_cells: usize,
     /// PCG iterations actually performed.
     pub iterations: u32,
@@ -454,7 +455,7 @@ impl Grid {
         }
         Ok(())
     }
-    fn pressure_incidence(
+    pub(super) fn pressure_incidence(
         &self,
         u: &[f64],
         v: &[f64],
@@ -533,10 +534,10 @@ impl Slab<'_> {
     }
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
     compensated(a.iter().zip(b).map(|(x, y)| x * y))
 }
-fn compensated(values: impl Iterator<Item = f64>) -> f64 {
+pub(super) fn compensated(values: impl Iterator<Item = f64>) -> f64 {
     let (mut sum, mut error) = (0.0_f64, 0.0_f64);
     for value in values {
         let next = sum + value;
@@ -549,7 +550,7 @@ fn compensated(values: impl Iterator<Item = f64>) -> f64 {
     }
     sum + error
 }
-fn remove_mean(x: &mut [f64]) -> f64 {
+pub(super) fn remove_mean(x: &mut [f64]) -> f64 {
     let mean = compensated(x.iter().copied()) / x.len() as f64;
     for v in x {
         *v -= mean;
@@ -567,7 +568,7 @@ fn rms(x: &[f64]) -> f64 {
 // Grow-expansion using general TwoSum, NOT pre-rounded pair differences.
 // IEEE binary64 round-to-nearest, gradual underflow; reject any overflow.
 // At most six terms; the expansion represents the exact real input sum.
-fn exact_sum(values: [f64; 6]) -> Result<(f64, f64), FluidError> {
+pub(super) fn exact_sum(values: [f64; 6]) -> Result<(f64, f64), FluidError> {
     let mut e = [0.0; 6];
     let mut len = 0;
     for mut q in values {
@@ -606,7 +607,7 @@ fn up_add(a: f64, b: f64) -> Result<f64, FluidError> {
     let r = a + b;
     up_nonzero(r, a != 0.0 || b != 0.0)
 }
-fn up_div(a: f64, b: f64) -> Result<f64, FluidError> {
+pub(super) fn up_div(a: f64, b: f64) -> Result<f64, FluidError> {
     up_nonzero(a / b, a != 0.0)
 }
 fn up_mul(a: f64, b: f64) -> Result<f64, FluidError> {
@@ -625,12 +626,12 @@ fn up_nonzero(x: f64, nonzero: bool) -> Result<f64, FluidError> {
     Ok(upper)
 }
 #[derive(Default)]
-struct UpperRms {
+pub(super) struct UpperRms {
     scale: f64,
     squares: f64,
 }
 impl UpperRms {
-    fn push(&mut self, a: f64) -> Result<(), FluidError> {
+    pub(super) fn push(&mut self, a: f64) -> Result<(), FluidError> {
         if a > self.scale {
             let r = up_div(self.scale, a)?;
             self.squares = up_add(1.0, up_mul(self.squares, up_mul(r, r)?)?)?;
@@ -641,7 +642,7 @@ impl UpperRms {
         }
         Ok(())
     }
-    fn finish(self, n: usize) -> Result<f64, FluidError> {
+    pub(super) fn finish(self, n: usize) -> Result<f64, FluidError> {
         if self.scale == 0.0 {
             return Ok(0.0);
         }
