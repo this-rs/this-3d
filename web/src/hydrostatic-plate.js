@@ -148,3 +148,5 @@ export function createHydrostaticPlate1D(options){
 }
 
 export {createHydrostaticPlate2D} from './hydrostatic-plate-2d.js';
+
+export {createHydrostaticPlatePair2D} from './hydrostatic-plate-pair-2d.js';
