@@ -5,6 +5,8 @@ on:
       - 'tests/fluid3d_phase_ledger.rs'
       - 'tests/support/phase_*.rs'
       - 'scripts/phase-ledger-*'
+      - 'scripts/phase-feasibility-*'
+      - 'tests/fixtures/phase-feasibility/**'
       - 'docs/private-phase-ledger.md'
       - 'src/fluid3d.rs'
       - 'src/fluid3d/**'
