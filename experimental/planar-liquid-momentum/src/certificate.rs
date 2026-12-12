@@ -353,3 +353,15 @@ pub(crate) fn certify(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod interval_regressions {
+    use super::*;
+    #[test]
+    fn square_of_nonzero_normal_must_not_underflow_to_exact_zero() {
+        assert_eq!(
+            Interval::point(1e-200).square().checked(),
+            Err(Error::Arithmetic)
+        );
+    }
+}
