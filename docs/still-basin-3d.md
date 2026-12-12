@@ -112,3 +112,18 @@ a fraction above one. Do not assert scratch contents after rejection.
 `cargo test --locked --release --test fluid3d_still_basin -- --nocapture`
 
 The S0 result must never be reported as completion of the basin integrator.
+
+## Observed S0 results
+
+On macOS arm64 with Rust 1.100.0, both debug and release pass all four tests.
+The 16 cubed hydrostatic case takes 8 pressure iterations, leaves maximum
+speed 4.163336342344337e-17 m/s, and has 1024 liquid cells failing F1's local
+balance gate. F1 rejects at both tested time steps with C unchanged, while
+the previously projected velocities remain committed.
+
+The exact two-cell case passes all binary64 equality assertions: initially
+zero gas incidence becomes ten failing gas cells despite exactly zero liquid
+incidence. Both zero-flow controls preserve 0.5 m3 of liquid with zero measured
+drift after 64 advances; they are controls without gravity, not hydrostatic
+qualification. CI runs the new test in release as well as in the existing
+debug suite. No wall-clock timing gate is used.

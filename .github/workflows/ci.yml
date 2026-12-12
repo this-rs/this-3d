@@ -18,6 +18,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
       - run: cargo test --locked
+      - run: cargo test --locked --release --test fluid3d_still_basin
       - run: cargo check --locked --target wasm32-unknown-unknown
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: |

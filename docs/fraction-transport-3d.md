@@ -5,7 +5,10 @@ transports cell averages on the **existing** uniform 3D MAC grid. Both scalar
 slices are exactly `grid.cell_count()` entries long, x fastest. Supply the
 same face layout as `Grid::step`, but as immutable slices. This is a separate
 call: if it rejects a velocity from an earlier fluid step, that earlier step
-is **not** rolled back. There is no liquid mask in the pressure solve.
+is **not** rolled back. This passive API does not couple transport to
+liquid-masked pressure. The separate `project_masked` call does not imply F1
+admission; see [the still-basin prerequisite characterization](still-basin-3d.md)
+for the different divergence and rollback contracts.
 
 ## Flux contract
 
