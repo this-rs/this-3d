@@ -24,8 +24,12 @@ def same(a, b):
 
 
 def integrity(path):
+    manifest = ROOT / 'MANIFEST.sha256'
+    require(hashlib.sha256(manifest.read_bytes()).hexdigest() ==
+            '126f938ec976626b6130df314ce8e3750e31d39e955636fb5f8aabb3136f7644',
+            'manifest hash mismatch')
     expected = {}
-    for line in (ROOT / 'MANIFEST.sha256').read_text().splitlines():
+    for line in manifest.read_text().splitlines():
         digest, name = line.split('  ', 1)
         expected[name] = digest
     name = path.relative_to(ROOT).as_posix()
@@ -94,24 +98,25 @@ def faces(b):
     n = math.prod(dims)
     out = {}
     scale = F(float(F(b['dt']) / F(b['h'])))
-    for a in range(3):
+    # Enumerate receiver-side low faces in reverse order, independently of
+    # the kernel's forward high-face traversal. Check both seam copies first.
+    for a in range(2, -1, -1):
         shape = list(dims)
         shape[a] += 1
-        for i in range(n):
-            low = [i % dims[0], i // dims[0] % dims[1], i // (dims[0]*dims[1])]
-            high = low.copy()
-            high[a] += 1
+        for j in range(n-1, -1, -1):
+            high = [j % dims[0], j // dims[0] % dims[1], j // (dims[0]*dims[1])]
             v = b['f'][a][idx(high, shape)]
-            if high[a] == dims[a]:
+            if high[a] == 0:
                 twin = high.copy()
-                twin[a] = 0
+                twin[a] = dims[a]
                 if b['per'][a]:
                     require(same(v, b['f'][a][idx(twin, shape)]), 'periodic twin mismatch')
-                    high[a] = 0
                 else:
                     require(v == 0 and b['f'][a][idx(twin, shape)] == 0, 'nonzero boundary')
                     continue
-            j = idx(high, dims)
+            low = high.copy()
+            low[a] = (low[a]-1) % dims[a]
+            i = idx(low, dims)
             donor, receiver = (i, j) if v >= 0 else (j, i)
             weight = F(b['dt']) * abs(F(v)) / F(b['h'])
             ideal = weight * F(b['c'][donor])
@@ -119,6 +124,20 @@ def faces(b):
             if v:
                 out[3*i+a] = (donor, receiver, phi, ideal, weight)
     return out
+
+
+def check_network(n, arcs, total, prices):
+    balance = [F(0)] * (n+2)
+    for u, v, cap, flow, cost in arcs:
+        require(0 <= flow <= cap, 'primal arc capacity')
+        balance[u] -= flow
+        balance[v] += flow
+        if flow < cap:
+            require(cost + prices[u] - prices[v] >= 0, 'negative forward residual cost')
+        if flow > 0:
+            require(-cost + prices[v] - prices[u] >= 0, 'negative reverse residual cost')
+    require(balance[n] == -total and balance[n+1] == total and
+            all(x == 0 for x in balance[:n]), 'primal conservation')
 
 
 def check_witness(b, witness, lattice):
@@ -174,19 +193,9 @@ def check_witness(b, witness, lattice):
             'scaled objective mismatch')
     total = sum(map(F, b['c']))
     require(sum(inventories) == total and all(x >= 0 for x in pre) and sum(pre) == total, 'supply')
-    balance = [F(0)] * (n+2)
     for i in range(n):
         arcs.extend(((n, i, F(1), inventories[i], 0), (i, n+1, pre[i], pre[i], 0)))
-    for u, v, cap, flow, cost in arcs:
-        require(0 <= flow <= cap, 'primal arc capacity')
-        balance[u] -= flow
-        balance[v] += flow
-        if flow < cap:
-            require(cost + prices[u] - prices[v] >= 0, 'negative forward residual cost')
-        if flow > 0:
-            require(-cost + prices[v] - prices[u] >= 0, 'negative reverse residual cost')
-    require(balance[n] == -total and balance[n+1] == total and
-            all(x == 0 for x in balance[:n]), 'primal conservation')
+    check_network(n, arcs, total, prices)
     if lattice:
         candidate = []
         for old, row in zip(b['c'], rows):
@@ -249,7 +258,9 @@ def audit_output(name, b, raw):
     fs, values, rq, candidate, metrics, drift = diagnostics(b)
     if name.endswith('theta1-negative'):
         require(len(out) == 7+n and out[0] == 7, 'expected ledger rejection')
-        require(any(not 0 <= x <= 1 for x in rq), 'no negative ledger cause')
+        first = next((7 if not 0 <= r <= 1 else 8 for r, c in zip(rq, candidate)
+                      if not 0 <= r <= 1 or not 0 <= c <= 1), None)
+        require(first == 7, 'earlier candidate or missing ledger cause')
         require(all(same(x, -17.) for x in out[1:7]) and
                 all(same(x, y) for x, y in zip(out[7:], b['c'])), 'rollback')
         return
@@ -298,6 +309,10 @@ def mutations():
     expect_failure('endpoint', lambda: bad(lambda w: w['witness'][0].__setitem__('donor', -1)))
     expect_failure('q', lambda: bad(lambda w: w['witness'][0].__setitem__('q', '-1')))
     expect_failure('primal balance', lambda: bad(lambda w: w['final'].__setitem__(0, '1/2')))
+    # This passes individual arc capacity and reduced-cost checks, but violates
+    # the internal node equation, so it directly exercises conservation.
+    expect_failure('network conservation', lambda: check_network(
+        1, [(1, 0, F(1), F(1), 0), (0, 2, F(1), F(0), 0)], F(1), [0, 0, 0]))
     expect_failure('noninteger price', lambda: bad(lambda w: w['price'].__setitem__(0, 0.5)))
     expect_failure('negative residual', lambda: bad(lambda w: w['price'].__setitem__(0, 10**9)))
     invalid = copy.deepcopy(b)
@@ -343,6 +358,7 @@ def main():
         load_packet(p.name)
     # Original exported pressure fixtures differed only in experimental budgets;
     # reconstruct their exact bytes and check the recorded historical digests.
+    integrity(ROOT / 'inputs.sha256')
     source_hashes = {}
     for line in (ROOT / 'inputs.sha256').read_text().splitlines():
         digest, name = line.split('  ', 1)
