@@ -70,3 +70,6 @@ The union is limited to 16 windows; its coordinate-set metadata and any
 returned buffers the consumer keeps are outside the geometry byte caps.
 There is no network interest routing, automatic eviction policy or
 renderer behavior in this API.
+
+For the same terrain API feeding actual browser geometry, see the
+[Three host](../../web/examples/terrain-union).

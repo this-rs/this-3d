@@ -410,3 +410,6 @@ pub extern "C" fn verify_terrain_union() -> u32 {
 fn public_window_union_contract() {
     assert_eq!(run_union().seam_comparisons, 952);
 }
+
+#[cfg(target_arch = "wasm32")]
+mod browser;

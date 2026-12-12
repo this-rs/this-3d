@@ -15,9 +15,10 @@ async function webTrace(document=fixture){
   const world=await createWorld(document.world,{journalLimit:0});
   try{
     const frames=Array.from({length:document.ticks},()=>{
-      const {tick,commands,events,despawned}=world.step();
+      const {tick,commands,events,despawned,sensorEvents}=world.step();
       deepEqual(commands,[]);deepEqual(events,[]);
-      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned};
+      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned,
+        ...(sensorEvents?{sensorEvents}:{})};
     });
     for(const event of frames.flatMap(f=>f.despawned))deepEqual(world.removal(event.id),event);
     return {format:document.format,frames};
@@ -59,6 +60,7 @@ function compare(native,web,sceneIds=ids){
   equal(native.frames.length,web.frames.length);
   for(const [i,frame] of native.frames.entries()){
     const ref=web.frames[i];equal(frame.tick,ref.tick);
+    deepEqual(frame.sensorEvents,ref.sensorEvents,`sensorEvents at tick ${frame.tick}`);
     equal(frame.poses.length,ref.poses.length);
     for(const [j,p] of frame.poses.entries()){
       const q=ref.poses[j], label=`tick ${frame.tick}, ${sceneIds[j]}`;
@@ -716,4 +718,48 @@ test('direct PhysicsWorld rejects invalid masks without consuming the body ID',a
     }
     physics.addRigidBody('ball',{...spec,collisionGroups:[0,65535]});
   }finally{physics.dispose();}
+});
+
+const sensorsInput=readFileSync(new URL('../examples/native-conformance/sensors.json',import.meta.url));
+const sensorsFixture=JSON.parse(sensorsInput);
+function assertSensorScenario(trace){
+  const flattened=trace.frames.flatMap(frame=>(frame.sensorEvents??[]).map(event=>({tick:frame.tick,...event})));
+  const expected=[
+    [1,'a-drop-zone','drop','enter'],[1,'z-drop-zone','drop','enter'],
+    [3,'a-drop-zone','drop','exit'],[3,'z-drop-zone','drop','exit'],
+    [24,'kin-zone','dual','enter'],[24,'probe','probe-ball','enter'],
+    [37,'kin-zone','dual','exit'],[37,'probe','probe-ball','exit'],
+  ].map(([tick,sensor,body,kind])=>({tick,sensor,body,kind}));
+  // X travels from -2 to +2 at 4 m/s. Box + sphere reach .43 m from center;
+  // the sideways capsule + compound sphere reach .15+sqrt(.28²-.05²)
+  // = .4255 m. The adjacent commit samples straddle both analytic thresholds.
+  deepEqual(flattened,expected);
+  const x=id=>trace.frames.at(-1).poses.find(p=>p?.id===id).position[0];
+  for(const id of ['probe-ball','filtered-ball','dual'])ok(Math.abs(x(id)-2)<2e-5);
+  ok(Math.abs(x('solid-ball')+.43)<.005);
+}
+test('portable sensor fixture distinguishes traversable, filtered and solid controls',async()=>{
+  assertSensorScenario(await webTrace(sensorsFixture));
+});
+test('native sampled sensors match Web pose transitions on every accepted tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(sensorsInput);
+  assertSensorScenario(native);
+  compare(native,await webTrace(sensorsFixture),sensorsFixture.world.scene.nodes.map(n=>n.id));
+});
+
+test('the installed Web sensor scenario resumes from an occupied sampled checkpoint',async()=>{
+  const doc=sensorsFixture.world,world=await createWorld(doc);
+  let replay;
+  try{
+    for(let i=0;i<28;i++)world.step();
+    replay=await createWorld(doc,{snapshot:world.checkpoint()});
+    const receipts=[];
+    for(let i=28;i<60;i++){
+      const expected=world.step();
+      deepEqual(replay.step(),expected);
+      for(const {id} of doc.scene.nodes)deepEqual(replay.pose(id),world.pose(id));
+      receipts.push(...(expected.sensorEvents??[]));
+    }
+    deepEqual(receipts.map(e=>e.kind),['exit','exit']);
+  }finally{world.dispose();replay?.dispose();}
 });
