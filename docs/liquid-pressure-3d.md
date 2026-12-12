@@ -72,7 +72,8 @@ SPD. `x^T S x = sum_LL(xL-xR)^2 + 2 sum_surface xL²`.
 Physical closed-component compatibility follows from **paired unique faces**
 and exact zero exterior walls. There is no source API, arbitrary mask or hidden
 incompatible-source correction. The rounded full RHS can have a nonzero mean
-because of local arithmetic; only this numerical mean is removed and reported,
+because of local arithmetic; only this numerical mean is removed from the search
+residual and reported,
 not classified as incompatible physics. PCG and Jacobi are projected onto the
 one mean-zero subspace. This does not implement a general multi-component
 solver: adding masks/sources requires per-component compatibility, gauges and
@@ -89,8 +90,11 @@ zero, arithmetic overflow or lost nonzero underflow rejects. The report's RMS
 and Linf are **conservative upper bounds**, not exact equality certificates.
 The Newton square-root's final two successors guard its rounding. No F1/F2
 certificate is produced. RHS formation and actual face diagnostics are separate;
-the true b-Sq is recomputed before accepting the solver target. A fixed
-32-iteration restart prevents relying indefinitely on a recursive residual.
+the original true b-Sq is recomputed at EVERY iteration on the actual stored
+physical potential, including its rounding. Only search directions are normalized
+by RHS scale. No final potential rescaling can invalidate an internal stopping
+criterion. A fixed 32-iteration restart limits conjugacy drift; no recursive
+residual is used to declare convergence.
 
 All faces and absolute pressures are staged. Any options/length/geometry,
 boundary, scale, iteration, conversion or late actual-face failure leaves **all

@@ -76,7 +76,7 @@ pub struct PressureReport {
     pub divergence_rms_upper: f64,
     /// Conservative Linf enclosure of those same divergences (1/s).
     pub divergence_max_upper: f64,
-    /// Removed numerical mean of the full-liquid dimensionless RHS (m²/s).
+    /// Numerical mean of the full-liquid RHS of dimensionless S (m²/s).
     /// Physical compatibility is established from the paired faces/zero walls,
     /// not from a tolerance on a rounded sum of cell divergences.
     pub rhs_mean_removed: f64,
@@ -236,31 +236,29 @@ impl Grid {
             }
         }
         if scale > 0.0 {
-            for x in b.iter_mut() {
-                *x /= scale;
-            }
             if !anchored {
                 // The admitted graph is ONE connected closed component. Every
                 // physical face has two opposite incidences and each wall is 0.
-                // Only local formation/multiplication roundoff is removed here.
-                report.rhs_mean_removed = remove_mean(b) * scale;
+                // Keep the original formed RHS for the true residual. Only the
+                // search residual and Jacobi are projected onto the quotient.
+                report.rhs_mean_removed = compensated(b.iter().copied()) / count as f64;
             }
-            r.copy_from_slice(b);
-            slab.precondition(r, z);
-            d.copy_from_slice(z);
-            let mut rz = dot(r, z);
             let target = o.solver_tolerance * h2 / scale;
             if !target.is_normal() {
                 return Err(FluidError::InvalidInput("unrepresentable pressure target"));
             }
+            d.fill(0.0);
+            let mut previous_rz = 0.0;
             loop {
-                // True residual, independently recomputed; no success from a
-                // recursive CG residual alone, or a squared norm underflow.
+                // q is ALWAYS the actual physical potential used by the final
+                // gradient. Scaling q only after a normalized solve can change
+                // its residual at publication. Normalize search directions,
+                // never the stored pressure, and test the original b-S*q.
                 slab.apply(q, ad);
                 for c in 0..count {
-                    r[c] = b[c] - ad[c];
+                    r[c] = (b[c] - ad[c]) / h2;
                 }
-                report.algebraic_rms = rms(r) * scale / h2;
+                report.algebraic_rms = rms(r);
                 if !report.algebraic_rms.is_finite() {
                     return Err(FluidError::NonFinite("pressure residual"));
                 }
@@ -273,12 +271,25 @@ impl Grid {
                         residual: report.algebraic_rms,
                     });
                 }
-                // A fixed restart interval bounds recursive drift. At a restart
-                // use the actual residual and projected Jacobi, not an F2 field.
-                if report.iterations > 0 && report.iterations.is_multiple_of(32) {
-                    slab.precondition(r, z);
-                    d.copy_from_slice(z);
-                    rz = dot(r, z);
+                for c in 0..count {
+                    r[c] = (b[c] - ad[c]) / scale;
+                }
+                if !anchored {
+                    remove_mean(r);
+                }
+                slab.precondition(r, z);
+                let rz = dot(r, z);
+                // Fixed restarts, same budget and no changed convergence gate.
+                let beta = if report.iterations.is_multiple_of(32) {
+                    0.0
+                } else {
+                    rz / previous_rz
+                };
+                for c in 0..count {
+                    d[c] = z[c] + beta * d[c];
+                }
+                if !anchored {
+                    remove_mean(d);
                 }
                 slab.apply(d, ad);
                 let curvature = dot(d, ad);
@@ -290,33 +301,13 @@ impl Grid {
                 }
                 let alpha = rz / curvature;
                 for c in 0..count {
-                    q[c] += alpha * d[c];
-                    r[c] -= alpha * ad[c];
+                    q[c] += scale * (alpha * d[c]);
                 }
                 if !anchored {
                     remove_mean(q);
-                    remove_mean(r);
                 }
-                slab.precondition(r, z);
-                let next = dot(r, z);
-                let beta = next / rz;
-                for c in 0..count {
-                    d[c] = z[c] + beta * d[c];
-                }
-                if !anchored {
-                    remove_mean(d);
-                }
-                rz = next;
+                previous_rz = rz;
                 report.iterations += 1;
-            }
-            for x in q.iter_mut() {
-                let scaled = *x * scale;
-                if *x != 0.0 && scaled == 0.0 {
-                    return Err(FluidError::InvalidInput(
-                        "unrepresentable pressure potential",
-                    ));
-                }
-                *x = scaled;
             }
         }
         if !q.iter().all(|x| x.is_finite()) {
