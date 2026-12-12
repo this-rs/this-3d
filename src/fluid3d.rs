@@ -23,6 +23,7 @@
 mod flux;
 mod fraction;
 mod liquid_interface;
+mod liquid_mask;
 mod liquid_pressure;
 pub use flux::{FluxOptions, FluxReport};
 pub use liquid_interface::LiquidInterface;
