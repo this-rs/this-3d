@@ -108,28 +108,40 @@ fn s0_b_real_pressure() {
 #[test]
 fn f1_differential() {
     let g = Grid::new(3, 3, 3, 1.).unwrap();
-    let mut f = faces(g);
-    f[0].fill(0.1);
-    let p = Inputs {
-        dims: [3; 3],
-        periodic: [true; 3],
-        dt: 1.,
-        h: 1.,
-        max_cfl: 1.,
-        theta: None,
-        ceilings: [1.; 6],
-        speed: f.each_ref().map(Vec::as_slice),
-    };
-    let mut c: Vec<_> = (0..27)
-        .map(|i| if i % 3 == 1 { 0.2 } else { 0.1 })
-        .collect();
-    let mut old = c.clone();
-    g.advect_fraction(&mut old, p.speed, p.dt, 1., &mut [0.; 27])
-        .unwrap();
-    export("f1", p, &c);
-    exercise(&mut c, p).unwrap();
-    assert_eq!(old[2].to_bits(), 0x3fbc28f5c28f5c2a);
-    assert_eq!(c[2].to_bits(), 0x3fbc28f5c28f5c29);
+    for (name, speed, dt) in [("f1", 0.1, 1.), ("f1-dyadic-speed", 0.25, 0.1)] {
+        let mut f = faces(g);
+        f[0].fill(speed);
+        let p = Inputs {
+            dims: [3; 3],
+            periodic: [true; 3],
+            dt,
+            h: 1.,
+            max_cfl: 1.,
+            theta: None,
+            ceilings: [1.; 6],
+            speed: f.each_ref().map(Vec::as_slice),
+        };
+        let mut c: Vec<_> = (0..27)
+            .map(|i| if i % 3 == 1 { 0.2 } else { 0.1 })
+            .collect();
+        let mut old = c.clone();
+        g.advect_fraction(&mut old, p.speed, p.dt, 1., &mut [0.; 27])
+            .unwrap();
+        export(name, p, &c);
+        if let Some(dir) = std::env::var_os("PHASE_LEDGER_FIXTURES") {
+            let bytes: Vec<_> = old.iter().copied().flat_map(f64::to_le_bytes).collect();
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("{name}.old")),
+                bytes,
+            )
+            .unwrap();
+        }
+        exercise(&mut c, p).unwrap();
+        if name == "f1" {
+            assert_eq!(old[2].to_bits(), 0x3fbc28f5c28f5c2a);
+            assert_eq!(c[2].to_bits(), 0x3fbc28f5c28f5c29);
+        }
+    }
 }
 #[test]
 fn rejected_shapes_including_checked_dimension_overflow() {

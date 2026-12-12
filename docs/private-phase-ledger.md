@@ -73,3 +73,27 @@ or C write before every check passes. Scratch may be dirty on failure.
   failed to admit all seven; do not tune the method to change that result.
 * Keep root regressions, fmt and clippy. No physical interface, phase-momentum,
   multi-step basin, convergence, completeness or real-time qualification.
+
+## Running the private qualification
+
+From the repository root, install the `wasm32-unknown-unknown` Rust target
+and use `sh scripts/phase-ledger-qualify.sh` (Python 3.9+ and Node).
+The script prints the directory containing the input packets, native answers,
+and answers obtained by instantiating the optimized Rust WASM in Node.
+The independent Python Fraction oracle uses the *low* periodic storage copy,
+reverses traversal and visits axes separately. It rounds from exact rationals
+at each candidate/reference RN boundary. It checks every shared face, both
+inventories, all six upper bounds and bitwise agreement on publication/rollback.
+The WASM ABI exists only in this test build. Pressure runs natively to generate
+velocity inputs, never inside the certifier. Reoriented CG packets transform an
+existing projection; they are not independent re-solves of transformed problems.
+
+Storage (N cells): 3N padded face slots (donor index + three f64),
+N rows (six face indices + length), N staged f64; local expansion capacity 16.
+Rows contain nonzero-speed faces only and are built in ascending face ID.
+Caller-prescribed theta, when present, has 3N entries. Work is O(N);
+there is no sweep count or convergence claim. Bounds can be conservative:
+absolute expansion components are summed upward, and exact power-of-two
+scalings are recognized only in the supported exponent range. A rejection
+can mean that a physical quantity was too large *or* that this implementation
+could not certify it. In particular P is a bound, not a measured physical error.
