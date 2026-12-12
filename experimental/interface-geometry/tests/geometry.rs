@@ -98,6 +98,31 @@ fn two_component_triangular_area_and_dominant_axis_slab() {
 }
 
 #[test]
+fn rounded_support_is_not_a_topology_certificate() {
+    // For a*x+b*y+z <= t with a+b <= t <= 1, no column is clipped:
+    // the missing thickness integrates to (1-t) + (a+b)/2. Work in the
+    // missing volume; forming 1 - 2^-54 in f64 would round away the witness.
+    let slab_deficit = |a: f64, b: f64, t: f64| (1.0 - t) + (a + b) * 0.5;
+    let q = 2.0_f64.powi(-54);
+    let plane = CubePlane::new([q, q, 1.0]).unwrap();
+    assert_eq!(plane.support(), 1.0);
+    let fraction = plane.fraction(1.0).unwrap();
+    assert_eq!(fraction, 1.0);
+    let absolute_error = (slab_deficit(q, q, 1.0) - (1.0 - fraction)).abs();
+    assert_eq!(absolute_error, q);
+    assert!(absolute_error <= FORWARD_TOL);
+
+    // Conversely, conservative rejection is possible even when rounding
+    // the true fraction to nearest gives an interior binary64 value.
+    let plane = CubePlane::new([0.0, 2.0 * q, 1.0]).unwrap();
+    let t = f64::from_bits(1.0_f64.to_bits() - 1);
+    let deficit = slab_deficit(0.0, 2.0 * q, t);
+    assert_eq!(deficit, 3.0 * q);
+    assert_eq!(1.0 - deficit, f64::from_bits(t.to_bits() - 1));
+    assert_eq!(plane.fraction(t), Err(Error::UnresolvedVolume));
+}
+
+#[test]
 fn exact_rational_inclusion_exclusion_oracle() {
     let mut cases = 0;
     let mut unresolved = 0;

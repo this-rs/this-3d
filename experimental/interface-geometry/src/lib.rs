@@ -23,7 +23,7 @@ pub enum Error {
     NonFiniteOffset,
     /// The requested fraction is not finite and in [0, 1].
     InvalidFraction,
-    /// An interior volume rounded to zero/full, or the inverse residual failed.
+    /// An interior evaluation produced a numerical endpoint, or the inverse residual failed.
     UnresolvedVolume,
     /// A finite-arithmetic geometry invariant failed; no repair is attempted.
     Arithmetic,
@@ -102,14 +102,18 @@ impl CubePlane {
         self.normal
     }
 
-    /// Rounded sum of absolute scaled components; full-volume endpoint.
+    /// Rounded sum of absolute scaled components; the numerical full-volume endpoint.
+    /// It can differ from the exact sum even for an exactly representable normal.
     pub fn support(self) -> f64 {
         self.support
     }
 
-    /// Fraction retained below the corner offset. Finite offsets outside the
-    /// support give the exact geometrically empty/full result, not a repair.
-    /// Interior volumes that round to an endpoint are explicitly rejected.
+    /// Approximate retained volume fraction, not an exact plane/cube intersection test.
+    /// For finite offsets, `offset <= 0` returns zero and `offset >= self.support()`
+    /// returns one. The latter uses the rounded support, so a geometrically
+    /// partial cut can return one. Strictly between these numerical endpoints,
+    /// a computed zero or one gives [`Error::UnresolvedVolume`], even if the
+    /// exact volume would round to an interior value.
     pub fn fraction(self, offset: f64) -> Result<f64, Error> {
         if !offset.is_finite() {
             return Err(Error::NonFiniteOffset);
@@ -139,7 +143,8 @@ impl CubePlane {
 
     /// Reconstruct an offset for a known direction and fraction.
     ///
-    /// Endpoints choose support planes (not unique physical interfaces).
+    /// Fractions zero and one choose offsets zero and the rounded support,
+    /// respectively; these are numerical conventions, not interface certificates.
     /// Bisection stops at an exact lower-tail fraction hit, or an offset bracket
     /// no wider than `16*EPSILON*midpoint`, or adjacent representable offsets.
     /// The returned offset is independently re-evaluated by [`Self::fraction`].

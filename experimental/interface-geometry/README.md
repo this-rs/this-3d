@@ -41,10 +41,14 @@ have a meaningful absolute threshold. Any finite nonzero scale, even wholly
 subnormal, is accepted; a nonzero component that would become zero during
 rescaling is explicitly rejected, not silently deleted.
 
-Offsets `t<=0` and `t>=S` select empty/full support endpoints; finite offsets
-outside the cube are permitted. `S` and the rescaled coefficients are binary64
-rounded values. Corner/support arithmetic itself is not exact real arithmetic;
-the validation bound below is **absolute**, not bitwise geometric exactness.
+Distinguish the exact sum `S` of the stored coefficient magnitudes from
+`s = support()`, its binary64 approximation. For finite offsets, `t<=0` returns zero and
+`t>=s` returns one. The latter is a numerical endpoint, **not proof that the
+cube is full**. For example, take `n=[q,q,1]`, `q=2^-54`, and `t=1`.
+The support rounds to 1, but the omitted thickness above each `(x,y)` is
+`q(x+y)`: its integral over the square is exactly `q`. Thus `Ok(1)` differs
+from the real volume by only `2^-54` while missing a genuine cut. The forward
+tests measure **absolute volume error**, not exact intersection topology.
 NaN and infinity are rejected in all inputs. Signed zero normal components are
 ordinary zero; an all-zero normal is invalid.
 
@@ -70,9 +74,9 @@ duplicated. Triangulate the convex polygon as a fan; each triangle contributes
 `area * (h0+h1+h2)/3`. This is exact for an affine height in real arithmetic.
 
 There is **no division by a small normal component or product**. Exact zero
-components require no dimension-switch epsilon. Use `V(t)=1-V(S-t)` above half
-support, and the exact central-symmetry value `1/2` at its midpoint. Lower-half
-subtraction involves only bounded integrals; the small near-corner volume does
+components require no dimension-switch epsilon. In real arithmetic symmetry
+gives `V(t)=1-V(S-t)` and `V(S/2)=1/2`; the code uses the rounded `s` in both.
+Lower-half subtraction involves only bounded integrals; the small near-corner volume does
 not come from subtracting nearly full cubes. No trigonometry, square/cube roots,
 generic 3D polyhedron topology, third-party numerical library, or heap storage
 is needed.
@@ -86,7 +90,7 @@ claim to implement or match their optimized analytic inverse or performance.
 ## Inverse, stopping rules and precision limits
 
 Given a direction and `C` in `[0,1]`, `reconstruct(C)` bisects the lower tail
-`min(C,1-C)` on `[0,S/2]`. In exact arithmetic this continuous volume is strictly
+`min(C,1-C)` on `[0,s/2]`. In exact arithmetic the volume is strictly
 increasing in the interior, so the root is unique. Stop on an exact computed
 fraction hit, adjacent representable offsets, or a bracket width no greater than
 `16*EPSILON*midpoint`. A hard limit of **1100** evaluations also covers
@@ -99,11 +103,15 @@ proof of all binary64 roundoff. Independent oracles separately check that
 function below. Numerical non-monotonicity is not repaired; a failed check
 returns an error.
 
-For `C=0`, `1/2`, `1`, the chosen offsets are `0`, `S/2`, `S`. Empty/full cells
-do not have a unique interface: this is only an endpoint convention.
+For `C=0`, `1/2`, `1`, the chosen offsets are `0`, `s/2`, `s`. A zero
+reported residual certifies agreement with the forward method at that offset,
+not the exact position of a physical interface.
 There is no clipping, epsilon deletion, parameter fitting or changed tolerance
-after a measurement. A computed interior volume that rounds to exactly zero or
-one returns `UnresolvedVolume`; arithmetic/inverse failures are explicit too.
+after a measurement. For `0<t<s`, a computed zero or one returns
+`UnresolvedVolume`. This rejection need not mean the exact volume would round
+to an endpoint: for `n=[0,2^-53,1]` and the binary64 predecessor of 1, the
+exact deficit is `3*2^-54` and the correctly rounded volume is still below 1.
+Arithmetic/inverse failures are explicit too.
 E.g. diagonal `n=[1,1,1]`, `t=2.999999` has a nonzero deficit approximately
 `1.667e-19`, smaller than a binary64 ULP next to 1, and is **rejected**, not
 accepted as full. `t=1e-200` underflows the diagonal volume and is rejected.
@@ -128,11 +136,11 @@ Before implementation/measurement, PO note
 | Largest allowed sampled monotonic decrease | `2e-14` |
 | Inverse actual forward absolute residual | `64*EPSILON` |
 
-Nine integration tests cover all axes/signs, the diagonal simplex and
+Ten integration tests cover all axes/signs, the diagonal simplex and
 Irwin–Hall CDF, two-component triangle, dominant-axis slab, independent known
 inverse offsets, normal scaling/subnormals/extreme aspect ratios, corners and
-one-ULP neighbors, exact empty/full, NaN/infinity, explicit underflow rejection,
-complement symmetry, coordinate permutations and sampled monotonicity.
+one-ULP neighbors, rounded vs. geometric endpoints, NaN/infinity, explicit
+underflow rejection, complement symmetry, coordinate permutations and sampled monotonicity.
 
 `tools/rational_oracle.py` uses **Python standard-library exact fractions**, not
 the production polygon formula. For the `d` nonzero weights it evaluates
