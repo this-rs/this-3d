@@ -763,3 +763,64 @@ test('the installed Web sensor scenario resumes from an occupied sampled checkpo
     deepEqual(receipts.map(e=>e.kind),['exit','exit']);
   }finally{world.dispose();replay?.dispose();}
 });
+
+const rayInput=readFileSync(new URL('../examples/native-conformance/rays.json',import.meta.url));
+const rayFixture=JSON.parse(rayInput);
+const specsInOrder=rayFixture.rays.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
+function assertRayGeometry(rays){
+  const expected=[
+    ['before-lift',0,null],['blocked-range',0,null],['gap',0,null],
+    ['inside',0,['compound',.4,[.4,4,2],[-1,0,0]]],
+    ['side',0,['compound',2.6,[-.4,4,2],[-1,0,0]]],
+    ['tie',0,['a-tie',2.75,[-.25,3,-4],[-1,0,0]]],
+    ['ball-part',3,['compound',2.75,[-.25,2,2],[-1,0,0]]],
+    ['floor',3,null],['later',4,['lift',.75,[3.75,3,9],[-1,0,0]]],
+  ];
+  equal(rays.length,expected.length);
+  for(const [i,[id,tick,hit]] of expected.entries()){
+    const actual=rays[i];
+    equal(actual.id,id);equal(actual.tick,tick);
+    if(!hit){equal(actual.hit,null,id);continue;}
+    const [body,distance,position,normal]=hit;
+    equal(actual.hit.id,body,id);equal(actual.hit.tick,tick,id);
+    ok(Math.abs(actual.hit.distance-distance)<2e-6,id);
+    near(actual.hit.position,position,2e-6,id+' hit position');
+    near(actual.hit.normal,normal,2e-6,id+' face normal');
+  }
+}
+async function webRaySamples(){
+  const world=await createWorld(rayFixture.world);
+  try{
+    const rays=[];
+    for(const {id,tick,...query} of specsInOrder){
+      while(world.tick<tick)world.step();
+      rays.push({id,tick,hit:world.raycast(query)??null});
+    }
+    const restored=await createWorld(rayFixture.world,{snapshot:world.checkpoint()});
+    try{
+      const {id,tick,...query}=specsInOrder.at(-1);
+      deepEqual({id,tick,hit:restored.raycast(query)},rays.at(-1));
+    }finally{restored.dispose();}
+    return rays;
+  }finally{world.dispose();}
+}
+test('World ray geometry checks rotated compound gap, lexical tie, sensor, floor and live motion',async()=>{
+  assertRayGeometry(await webRaySamples());
+});
+test('native ray fixture matches Web committed collider geometry without mutating poses',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(rayInput);
+  const {rays,...unqueried}=rayFixture;
+  deepEqual(native.frames,nativeTrace(JSON.stringify(unqueried)).frames);
+  assertRayGeometry(native.rays);
+  const web=await webRaySamples();
+  for(const [i,nativeSample] of native.rays.entries()){
+    const webSample=web[i];
+    equal(nativeSample.id,webSample.id);equal(nativeSample.tick,webSample.tick);
+    if(!webSample.hit){equal(nativeSample.hit,null);continue;}
+    equal(nativeSample.hit.id,webSample.hit.id);
+    const label='cross-backend '+webSample.id;
+    ok(Math.abs(nativeSample.hit.distance-webSample.hit.distance)<5e-6,label+' distance');
+    near(nativeSample.hit.position,webSample.hit.position,5e-6,label+' position');
+    near(nativeSample.hit.normal,webSample.hit.normal,2e-6,label+' normal');
+  }
+});
