@@ -1,0 +1,264 @@
+{
+  "cases": 101,
+  "boundary_cases": 20,
+  "targets": 3,
+  "status_counts": {
+    "0": 55,
+    "4": 5,
+    "22": 2,
+    "32": 5,
+    "21": 20,
+    "25": 1,
+    "26": 1,
+    "27": 1,
+    "28": 1,
+    "24": 1,
+    "23": 1,
+    "31": 2,
+    "33": 1,
+    "34": 1,
+    "5": 1,
+    "3": 2,
+    "29": 1
+  },
+  "maxima": {
+    "aug": 531,
+    "graph": 2718720,
+    "heap": 8873902,
+    "audit": 5632,
+    "products": 48384,
+    "peak": 512,
+    "payload": 283202
+  },
+  "timings_seconds": {
+    "fresh-native-debug": 10.278689166530967,
+    "fresh-native": 0.4560159994289279,
+    "fresh-wasm": 0.2919137077406049,
+    "boundaries-native-debug": 0.020885041914880276,
+    "boundaries-native": 0.01035266648977995,
+    "boundaries-wasm": 0.07550691533833742
+  },
+  "mutations": [
+    "q",
+    "phi",
+    "capacity",
+    "conservation",
+    "dual",
+    "theta",
+    "candidate",
+    "budget",
+    "signed-zero-phi"
+  ],
+  "successes": {
+    "negative-zero": {
+      "exact": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 0,
+      "erased_faces": 0
+    },
+    "moving-negative-zero": {
+      "exact": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 0,
+      "erased_faces": 0
+    },
+    "min-normal-no-transport": {
+      "exact": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "0",
+        "0"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 0,
+      "erased_faces": 0
+    },
+    "49-1": {
+      "exact": [
+        "9/4294967296",
+        "3/4294967296",
+        "0",
+        "9/4294967296",
+        "0",
+        "3/2147483648"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 4,
+      "erased_faces": 0
+    },
+    "fresh-saturated": {
+      "exact": [
+        "3/549755813888",
+        "1/549755813888",
+        "0",
+        "3/549755813888",
+        "0",
+        "1/274877906944"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 4,
+      "erased_faces": 0
+    },
+    "carry-nonzero-drift": {
+      "exact": [
+        "0",
+        "0",
+        "0",
+        "0",
+        "1/18014398509481984",
+        "1/18014398509481984"
+      ],
+      "drift": "1/18014398509481984",
+      "carries": 3,
+      "positive_faces": 1,
+      "erased_faces": 0
+    },
+    "nonbinary-physical-reference": {
+      "exact": [
+        "76894496280866068543753830574261312653585766729920063921/7067388259113537318333190002971674063309935587502475832486424805170479104",
+        "76894496280866068543753830574261312653585766729920063921/7067388259113537318333190002971674063309935587502475832486424805170479104",
+        "3197034831661348308153696242916723961657338289/7067388259113537318333190002971674063309935587502475832486424805170479104",
+        "38447248142031551687707589441207504448251245345788701105/3533694129556768659166595001485837031654967793751237916243212402585239552",
+        "0",
+        "76894496280866068543753830574261312653585766729920063921/3533694129556768659166595001485837031654967793751237916243212402585239552"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 1,
+      "erased_faces": 0
+    },
+    "n8-nearfull": {
+      "exact": [
+        "27555005661/19342813113834066795298816",
+        "881459/37778931862957161709568",
+        "17113518483522318450763680639064097/6129982163463555433433388108601236734474956488734408704",
+        "8732546979883210784880525437923770472481/6129982163463555433433388108601236734474956488734408704",
+        "0",
+        "44901906191/19342813113834066795298816"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 743,
+      "erased_faces": 0
+    },
+    "n8-mixed": {
+      "exact": [
+        "818334517/4835703278458516698824704",
+        "130941/302231454903657293676544",
+        "55271769662654856400164553175541031/49039857307708443467467104868809893875799651909875269632",
+        "8298953205069888231168429721862941648167/49039857307708443467467104868809893875799651909875269632",
+        "25/9223372036854775808",
+        "930649001/9671406556917033397649408"
+      ],
+      "drift": "25/9223372036854775808",
+      "carries": 48,
+      "positive_faces": 768,
+      "erased_faces": 0
+    },
+    "n8-subgrid": {
+      "exact": [
+        "1943611386522096964149/696898287454081973172991196020261297061888",
+        "8671949601334551/680564733841876926926749214863536422912",
+        "664251330503963843/6129982163463555433433388108601236734474956488734408704",
+        "17096186554871033787806329740784835/6129982163463555433433388108601236734474956488734408704",
+        "0",
+        "48439259254070595651/348449143727040986586495598010130648530944"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 768,
+      "erased_faces": 768
+    },
+    "n8-saturated": {
+      "exact": [
+        "55110308485/38685626227668133590597632",
+        "3525837/151115727451828646838272",
+        "647536908052276547/340282366920938463463374607431768211456",
+        "484756047453546888111427/340282366920938463463374607431768211456",
+        "0",
+        "44901914371/19342813113834066795298816"
+      ],
+      "drift": "0",
+      "carries": 0,
+      "positive_faces": 743,
+      "erased_faces": 0
+    }
+  },
+  "scope": "Private partial producer, not completeness, relative fidelity, pressure or physics",
+  "baseline": "755f8048d32da335d9e3fbbc73de59b9c01db8ee",
+  "spec_commit": "583cdd45d6dc8e69e806587a22322a189867fdde",
+  "implementation_commit": "fa9a1eaee719b6f62bb15b5edb13a4013ca0596f",
+  "stack": {
+    "native-debug": {
+      "emitted_functions": 818,
+      "sum_bytes": 65264,
+      "largest_frame_bytes": 7328,
+      "bound_bytes": 262144
+    },
+    "native-release": {
+      "emitted_functions": 33,
+      "sum_bytes": 5008,
+      "largest_frame_bytes": 2560,
+      "bound_bytes": 262144
+    },
+    "wasm": {
+      "frames": 11,
+      "sum_bytes": 1616,
+      "largest_frame_bytes": 768,
+      "bound_bytes": 16384
+    }
+  },
+  "payload_wasm512": 268866,
+  "root_tests": {
+    "passed": 158,
+    "failed": 0,
+    "ignored": 5
+  },
+  "producer_tests_each_native_profile": 5,
+  "old_certificate_packets_each_target": 900,
+  "compiler": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: aarch64-apple-darwin\nrelease: 1.100.0\nLLVM version: 23.1.5\nv24.4.1\nPython 3.15.2\n",
+  "strengthened_oracle_python": "3.13.7",
+  "protected_sha256": {
+    "tests/support/phase_ledger.rs": "053cc39dab02292c5339dea0f12aae161cb3b8b1cca3dee9eea1439227476a0c",
+    "tests/support/phase_harness.rs": "2ac8ab14bf6be1b262e2cbd1edee23cfa96cd448f2c36dd6acd8473a4a683cef"
+  },
+  "source_sha256": {
+    "tests/support/phase_producer.rs": "fb711c78555f7786f60742f49b137cab46c9af9ec9ebb437a75523bcaacd5bef",
+    "tests/support/phase_producer_harness.rs": "5be778447e7adf4d40c65793d6f74eda21403286028955a36d96561d56a9ae58",
+    "tests/support/producer_storage.rs": "351d242e58d40bab7959c13a83b37e089e7985aec22bec9c6bfd636cb0a21228",
+    "tests/fluid3d_phase_producer.rs": "a1ee55e0d023642409b31de696204d820f0856608f7fffa083e38397feaec8b9",
+    "scripts/phase-producer-oracle.py": "c74818ce67802fe61113ae7e54a8cdd86ba3fbf2893825a385def530c9c7b6bb",
+    "scripts/phase-producer-qualify.sh": "58030b766d53b9fe09adb3a34d1d1ab03ec697cab96d09cf15a1e13f4bd03f1c",
+    "scripts/phase-producer-stack.py": "4fb60d7e109e3f7b88a0dd603fbf40f8bfdafad82649905d37aa65d6255aeec5",
+    ".github/workflows/private-phase-ledger.yml": "9da965ce1ee888d2985d6b365a48e0baa93b29306ab5db2c5e6cfa901de9cd84"
+  },
+  "artifact_sha256": {
+    "native-debug": "c8a3f2f386c6f5c3313e8e3df05c21d9dd980d17a6032fc66ac9fbd6e5ff1042",
+    "native": "dcc3a52b591cdc5ba60e1ddccacda27ac5cf95faab57bd0e2ec5efc988142016",
+    "producer.wasm": "c98dcb7170c0688513371221e72a8fa0c9df5f71185032bbd295ee01451d2577",
+    "producer-summary.json": "7b686a71b63bf2db33ca71eaa6d8d35942ae27b7b929645409db42a97fb2bcdb",
+    "qualification.log": "d2a31a5509073a4127855b08553e60d88d47dc9619d0e9c81cc10d997b77540b",
+    "full-checks.log": "a3317d2258c0d6591e6b2dc81f54b6af82e4a8bce3840bd86f1f00c18b3c34ec"
+  }
+}
