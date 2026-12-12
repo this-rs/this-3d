@@ -14,10 +14,10 @@ function replace(text,pattern,value) {
   return text.replace(pattern,()=>value);
 }
 
-async function bundle(name,contents) {
+async function bundle(name,contents,format='esm') {
   const result=await build({
     stdin:{contents,sourcefile:name,resolveDir:demo},
-    bundle:true,platform:'browser',format:'esm',target:'es2022',
+    bundle:true,platform:'browser',format,target:'es2022',
     write:false,metafile:true,minify:true,legalComments:'inline',
   });
   const outputs=Object.values(result.metafile.outputs);
@@ -35,10 +35,12 @@ if(!WebAssembly.validate(wasm))throw new Error('Invalid optics WASM');
 JSON.parse(scene);
 const sceneUrl='data:application/json;base64,'+Buffer.from(scene).toString('base64');
 const wasmUrl='data:application/wasm;base64,'+wasm.toString('base64');
-const worker=await bundle('trace-worker.js',workerSource);
+// A module worker from a file URL has an opaque origin in Chromium.
+// The self-contained classic worker has no imports or CORS dependency.
+const worker=await bundle('trace-worker.js',workerSource,'iife');
 let main=replace(entry,/(['"])\.\/scene\.json\1/g,JSON.stringify(sceneUrl));
 main=replace(main,/(['"])\.\.\/\.\.\/build\/optics\.wasm\1/g,JSON.stringify(wasmUrl));
-main=replace(main,/new URL\(\s*(['"])\.\/trace-worker\.js\1\s*,\s*import\.meta\.url\s*\)/g,'offlineWorkerURL');
+main=replace(main,/new Worker\(new URL\('\.\/trace-worker\.js',import\.meta\.url\),\{type:'module'\}\)/g,'new Worker(offlineWorkerURL)');
 // Keep one Blob URL for every worker launch, including backend switches.
 const js=await bundle('main.js',`
   const offlineWorkerURL=URL.createObjectURL(new Blob([${JSON.stringify(worker)}],{type:'text/javascript'}));
@@ -48,7 +50,7 @@ const js=await bundle('main.js',`
 if(/<\/script/i.test(js)||/<\/style/i.test(css)||licence.includes('-->'))
   throw new Error('Unsafe inline HTML boundary');
 
-const csp="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src data:";
+const csp="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src data:";
 let html=replace(template,/<meta charset="utf-8">/,
   `<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="${csp}">`);
 html=replace(html,/<link rel="stylesheet" href="\.\/style\.css">/,`<style>\n${css}</style>`);

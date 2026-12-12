@@ -26,7 +26,7 @@ async function check(browser, viewport) {
   async function ready(previous = 0) {
     await page.waitForFunction(frame => {
       const {state, frame:next} = document.querySelector('#status').dataset;
-      return state==='error' || Number(next)>frame;
+      return state==='error'||state==='partial'||Number(next)>frame;
     }, previous);
     const s = await state();
     assert.equal(s.state,'ready',[...errors,...await page.locator('.error,#status').allTextContents()].join('\n'));
@@ -67,6 +67,7 @@ async function check(browser, viewport) {
   await page.goto(origin+'/examples/optics/index.html');
   const initial = await ready();
   assert.equal(initial.ior,'1.52');
+  assert.equal(initial.execution,'workers');
   assert.equal(initial.x,'0');
   assert.equal(initial.transmission,'on');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
@@ -173,7 +174,10 @@ async function check(browser, viewport) {
         await page.locator('#status').textContent());
       assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
       assert.deepEqual(errors,[]);
-      console.log('Offline file:// strict comparison OK');
+      console.log('Offline file:// strict comparison OK',await page.locator('#status').getAttribute('data-execution'));
+      await page.locator('#replay').click();
+      await page.waitForFunction(()=>document.querySelector('#status').dataset.ior==='2.11');
+      assert.equal(await page.locator('#comparison').getAttribute('data-changed'),'0');
     } finally { if(errors.length)console.error(errors);await page.close(); }
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,6 +1,7 @@
 import {buildSceneV2,mountSceneV2,validateSceneV2} from '../../src/scene-v2.js';
 import {captureOpticsScene,mountOpticsDisplay} from '../../src/optics-three.js';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
+import {createOpticsRenderer} from '../../src/optics.js';
 import {comparePixels,experiment,inspectFrame} from './compare.js';
 
 const byId=id=>document.getElementById(id);
@@ -11,7 +12,7 @@ const number=new Intl.NumberFormat('fr-FR',{minimumFractionDigits:2,maximumFract
 const count=n=>n.toLocaleString('fr-FR');
 const mode=()=>document.querySelector('[name=mode]:checked').value;
 const lifetime=new AbortController(), {signal}=lifetime;
-const renderers=new Map();
+const renderers=new Map(), graphs=new Map();
 let original,reference,adapter,frame,queued,busy=false,sequence=0,clearHistory=true;
 const captions={
   strict:'Deux calculs indépendants utilisent le même traceur Rust. La vue de gauche lit les objets Three.js, celle de droite lit le document JSON.',
@@ -31,24 +32,44 @@ async function local(path) {
 
 // At most one outstanding job per worker. No shared image or temporal state.
 function tracer(wasm){
-  const worker=new Worker(new URL('./trace-worker.js',import.meta.url),{type:'module'});
-  let active,failed;
-  worker.onmessage=({data})=>{
-    if(data.error)active.reject(new Error(data.error));
-    else active.resolve(data);
-    active=undefined;
-  };
-  worker.onerror=event=>{
-    failed=new Error(event.message||'Le moteur WASM ne répond pas.');
-    active?.reject(failed);
-  };
-  signal.addEventListener('abort',()=>worker.terminate(),{once:true});
+  let worker,active,sent=false,localRenderer;
+  // Browsers may forbid worker creation in sandboxed local documents.
+  // Keep the same WASM algorithm and separate instances in that case.
+  async function fallback(){
+    const task=active;
+    if(!task)return;
+    try{
+      localRenderer??=await createOpticsRenderer(wasm);
+      const {scene,width,height,options,guides}=task;
+      const rgba=localRenderer.render(scene,width,height,options);
+      task.resolve(guides?{rgba,...localRenderer.guides()}:{rgba});
+    } catch(error){task.reject(error);}
+    finally{active=undefined;}
+  }
+  try {
+    worker=new Worker(new URL('./trace-worker.js',import.meta.url),{type:'module'});
+    worker.onmessage=({data})=>{
+      if(data.error)active.reject(new Error(data.error));
+      else active.resolve(data);
+      active=undefined;
+    };
+    worker.onerror=event=>{
+      event.preventDefault();
+      worker.terminate();
+      worker=undefined;
+      status.dataset.execution='local';
+      if(sent&&active&&!active.options.reset)active.options={...active.options,reset:true};
+      clearHistory=true;
+      fallback();
+    };
+  } catch { status.dataset.execution='local'; }
+  signal.addEventListener('abort',()=>{worker?.terminate();localRenderer?.dispose();},{once:true});
   return (scene,width,height,options,guides=false)=>new Promise((resolve,reject)=>{
-    if(failed)return reject(failed);
     if(active)return reject(new Error('Calcul en cours.'));
-    active={resolve,reject};
-    worker.postMessage({wasm,scene,width,height,options,guides});
-    wasm=undefined;
+    active={resolve,reject,scene,width,height,options,guides};
+    if(!worker){fallback();return;}
+    worker.postMessage({wasm:sent?undefined:wasm,scene,width,height,options,guides});
+    sent=true;
   });
 }
 
@@ -120,19 +141,33 @@ function inspect(){
     :captions[guide.value]??captions[kind];
 }
 
+function prepare(job){
+  job.scene=experiment(original,job);
+  let graph=graphs.get(job.shape);
+  if(!graph){
+    const source=originalForShape(job.shape);
+    graph={source,built:buildSceneV2(source)};
+    graphs.set(job.shape,graph);
+  }
+  const lens=graph.built.objects.get('lens');
+  lens.position.x=job.x;
+  lens.material.ior=job.ior;
+  lens.material.transmission=Number(job.transmission);
+  job.live=captureOpticsScene(graph.built,graph.source);
+  // GPU interaction runs at the browser's pace, independent of the CPU queue.
+  // Publish a verdict only after both views finish the exact same request.
+  if(job.kind!=='strict'){
+    try {
+      job.left=presentLeft(job,job.scene,job.live);
+      byId('three').hidden=false;
+      byId('method').textContent=method[job.kind];
+      status.textContent='Référence en cours…';
+    } catch(error){job.problem=error;}
+  }
+}
+
 async function draw(job){
-  const {kind,width,height,samples,reset,historyWeight}=job;
-  const scene=experiment(original,job);
-  const source=originalForShape(job.shape);
-  const built=buildSceneV2(source);
-  let live;
-  try {
-    const lens=built.objects.get('lens');
-    lens.position.x=job.x;
-    lens.material.ior=job.ior;
-    lens.material.transmission=Number(job.transmission);
-    live=captureOpticsScene(built,source);
-  } finally { built.dispose(); }
+  const {kind,width,height,samples,reset,historyWeight,scene,live}=job;
   const opts={reset,samples,historyWeight};
   const [direct,converted]=await Promise.allSettled([
     reference?.(scene,width,height,opts,true),
@@ -140,9 +175,9 @@ async function draw(job){
   ]);
   if(signal.aborted||queued)return;
   const right=direct.value;
-  let left,why=direct.reason??converted.reason;
+  let left=job.left,why=direct.reason??converted.reason??job.problem;
   try {
-    if(kind!=='strict'||converted.value)left=presentLeft(job,scene,live,converted.value);
+    if(kind==='strict'&&converted.value)left=presentLeft(job,scene,live,converted.value);
   } catch(error) {why=error;}
   byId('three').hidden=!left;
   rust.hidden=!right;
@@ -172,7 +207,8 @@ async function draw(job){
   inspect();
   Object.assign(status.dataset,{state:'ready',frame:++sequence,mode:kind,ior:job.ior,x:job.x,
     transmission:job.transmission?'on':'off',shape:job.shape,samples,history:historyWeight});
-  status.textContent=diff.changed===0?'Images identiques':'Écart mesuré';
+  status.textContent=(diff.changed===0?'Images identiques':'Écart mesuré')+
+    (status.dataset.execution==='local'?' · calcul local':'');
 }
 
 function originalForShape(shape){
@@ -188,9 +224,12 @@ function fail(error){
   clearHistory=true;
 }
 async function pump(){
-  if(busy||!queued||signal.aborted)return;
-  busy=true;
+  if(!queued||signal.aborted)return;
   const job=queued;
+  try { if(!job.scene)prepare(job); }
+  catch(error){queued=undefined;fail(error);return;}
+  if(busy)return;
+  busy=true;
   queued=undefined;
   try{await draw(job);}
   catch(error){
@@ -236,6 +275,7 @@ async function start(){
   try {
     const wasm=new Uint8Array(await (await local('../../build/optics.wasm')).arrayBuffer());
     if(!WebAssembly.validate(wasm))throw new Error('Module WASM invalide.');
+    status.dataset.execution='workers';
     reference=tracer(wasm);
     adapter=tracer(wasm);
   } catch {
@@ -271,5 +311,6 @@ window.addEventListener('pagehide',event=>{
   if(event.persisted)return;
   lifetime.abort();
   for(const {display} of renderers.values())display?.dispose();
+  for(const {built} of graphs.values())built.dispose();
 },{signal});
 start().catch(error=>{if(!signal.aborted)fail(error);});

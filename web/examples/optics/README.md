@@ -20,7 +20,9 @@ Après une mise à jour, relancez la commande pour recompiler le WASM.
 Pour transporter la démo, lancez `npm --prefix web run optics:offline` puis
 ouvrez `web/build/Optique.html` dans un navigateur moderne avec WebGL 2.
 Ce fichier embarque les scripts, les deux workers, Three.js, le WASM, les styles
-et le JSON. Il fonctionne sans serveur et sans connexion.
+et le JSON. Il fonctionne sans serveur et sans connexion. Si le navigateur
+bloque les workers locaux, les deux instances WASM peuvent aussi calculer sur
+le fil principal. Dans ce cas, les commandes attendent la fin du calcul.
 
 ## Trois modes
 
@@ -30,7 +32,11 @@ et le JSON. Il fonctionne sans serveur et sans connexion.
 | Rayons GPU | Shader GLSL indépendant, intersections et réfraction aux deux interfaces | Une précision différente peut déplacer des silhouettes ou des reflets. L’écart réel reste visible. |
 | Rastérisation | Matériau physique Three.js haute qualité et ombres filtrées | Le fond est échantillonné à partir d’une épaisseur estimée. Un indice élevé peut masquer des bandes entières. |
 
-La droite trace le document JSON dans un worker Rust/WASM et affiche le résultat
+Dans les modes GPU et rastérisé, la scène de gauche peut suivre les commandes
+pendant le calcul de la référence. Le compteur attend la même image des deux
+côtés et ignore les requêtes obsolètes.
+
+La droite trace le document JSON en Rust/WASM et affiche le résultat
 par Canvas 2D. Le compteur relit les deux tampons d’image à leur résolution de
 calcul, avant le redimensionnement CSS. Une différence de 1 sur un seul canal RGBA
 suffit à compter le pixel. Aucun seuil ne masque les erreurs. Aucune image de
