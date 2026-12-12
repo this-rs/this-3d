@@ -159,3 +159,34 @@ export interface HydrostaticPlate2D {
   dispose(): void;
 }
 export function createHydrostaticPlate2D(options: HydrostaticPlate2DOptions): HydrostaticPlate2D;
+
+type PlatePair<T> = [T, T];
+export interface HydrostaticPlatePair2DOptions extends Omit<HydrostaticPlate2DOptions, 'plate'|'snapshot'> {
+  /** Exactly two footprints with disjoint interiors and no shared raster cell, in author order. */
+  plates: readonly [HydrostaticPlate2DOptions['plate'], HydrostaticPlate2DOptions['plate']];
+  snapshot?: HydrostaticPlatePair2DCheckpoint;
+}
+export interface HydrostaticPlatePair2DCheckpoint {
+  readonly format: 'this-3d.hydrostatic-plate-pair-2d/1';
+  readonly producer: string;
+  readonly config: string;
+  readonly tick: number;
+  readonly plates: PlatePair<Pick<HydrostaticPlate2DState,'displacement'|'velocity'|'waterWork'|'plateFluidWork'>>;
+  readonly water: HydrostaticPlateWater2D;
+}
+export interface HydrostaticPlatePair2DState extends Omit<HydrostaticPlate2DState,
+  'displacement'|'velocity'|'waterWork'|'plateFluidWork'> {
+  /** Includes each plate's own displacement volume and work. */
+  plates: PlatePair<HydrostaticPlatePair2DCheckpoint['plates'][number] & {displacedVolume:number}>;
+}
+export interface HydrostaticPlatePair2DReceipt extends Pick<HydrostaticPlate2DReceipt,'tick'|'atTick'|'time'|'substeps'> {
+  plates: PlatePair<Omit<HydrostaticPlate2DReceipt,'tick'|'atTick'|'time'|'substeps'>>;
+}
+export interface HydrostaticPlatePair2D {
+  state(): HydrostaticPlatePair2DState;
+  checkpoint(): HydrostaticPlatePair2DCheckpoint;
+  /** Stage both plates and the common reflecting basin atomically. */
+  step(atTick:number): HydrostaticPlatePair2DReceipt;
+  dispose(): void;
+}
+export function createHydrostaticPlatePair2D(options:HydrostaticPlatePair2DOptions):HydrostaticPlatePair2D;
