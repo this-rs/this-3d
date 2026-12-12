@@ -1,0 +1,8 @@
+[package]
+name = "this-3d-planar-liquid-momentum"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Experimental frozen-geometry fitted planar liquid momentum stage, not a time integrator"
+
+[workspace]
