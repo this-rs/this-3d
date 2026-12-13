@@ -56,3 +56,16 @@ callbacks, desktop app code, generated bundles, generated motion WASM outside
 lock integrity and runtime version are not a hash of the actually loaded
 JavaScript/WASM artifact or an attestation; even a matching producer does not
 make forged, modified, corrupt or externally supplied checkpoint bytes safe.
+
+## Provenance of generated files
+
+The repository marks the generated producer module and root npm manifest with
+`linguist-generated=true` in `.gitattributes`. Regenerate them with
+`node scripts/checkpoint-producer.mjs` and `node scripts/sync-package.mjs`
+respectively. `web/package.json` is the input, not a generated output.
+A short hand-written entry point such as `web/src/index.js` is not generated.
+
+This metadata is for tooling and reviewers. It neither changes the checkpoint
+producer nor removes either file from the runtime dependencies. An indexer
+can use the metadata for an opt-in view of hand-written source without
+erasing the structural dependency edges.

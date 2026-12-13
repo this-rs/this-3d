@@ -1,0 +1,4 @@
+# Fully generated outputs. Hand-written entry points and source manifests
+# intentionally remain unmarked.
+/package.json linguist-generated=true
+/web/src/checkpoint-producer-generated.js linguist-generated=true
