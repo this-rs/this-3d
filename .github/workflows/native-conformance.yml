@@ -19,3 +19,11 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: web
       - run: THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node --test web/test/native-conformance.test.mjs
+      - run: node --test web/test/native-first-difference.test.mjs
+      - run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
+          THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node web/scripts/abi-runtime-witness.mjs
