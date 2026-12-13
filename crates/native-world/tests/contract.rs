@@ -35,7 +35,7 @@ fn unsupported_world_capabilities_are_rejected() {
         "unknown field",
     );
     rejected(
-        |d| d["world"]["simulation"]["bodies"][0]["shape"]["kind"] = json!("cylinder"),
+        |d| d["world"]["simulation"]["bodies"][0]["shape"]["kind"] = json!("cone"),
         "unknown variant",
     );
     rejected(
@@ -704,4 +704,19 @@ fn native_sphere_sweeps_are_bounded_and_fail_closed() {
     assert_eq!(samples.len(), 64);
     assert_eq!(samples[0]["id"], "probe-00");
     assert_eq!(samples[63]["id"], "probe-63");
+}
+
+#[test]
+fn explicit_cylinder_shape_rejects_bad_dimensions_and_visual_spelling() {
+    for shape in [
+        json!({"kind":"cylinder","radius":0.0009,"halfHeight":1}),
+        json!({"kind":"cylinder","radius":1,"halfHeight":100.1}),
+        json!({"kind":"cylinder","radius":1,"halfHeight":1,"halfExtents":[1,1,1]}),
+        json!({"kind":"cylinder","radius":1,"height":2}),
+    ] {
+        rejected(
+            |d| d["world"]["simulation"]["bodies"][0]["shape"] = shape,
+            "native",
+        );
+    }
 }

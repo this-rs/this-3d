@@ -141,6 +141,11 @@ enum Shape {
         #[serde(rename = "halfHeight")]
         half_height: f64,
     },
+    Cylinder {
+        radius: f64,
+        #[serde(rename = "halfHeight")]
+        half_height: f64,
+    },
     Compound {
         parts: Vec<ColliderPart>,
     },
@@ -175,6 +180,10 @@ impl Shape {
             Self::Capsule {
                 radius,
                 half_height,
+            }
+            | Self::Cylinder {
+                radius,
+                half_height,
             } => within([radius, half_height], 0.001, 100.),
             Self::Compound { .. } => false,
         }
@@ -190,6 +199,10 @@ impl Shape {
                 half_height as f32,
                 radius as f32,
             )),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => Ok(ColliderBuilder::cylinder(half_height as f32, radius as f32)),
             Self::Box {
                 half_extents: [x, y, z],
             } => Ok(ColliderBuilder::cuboid(x as f32, y as f32, z as f32)),
