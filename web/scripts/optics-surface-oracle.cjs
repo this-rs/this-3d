@@ -1,10 +1,9 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
-const {resolve, extname, join} = require('node:path');
+const {resolve, join} = require('node:path');
 const {readFile, mkdir, writeFile} = require('node:fs/promises');
 const origin = 'https://optics-surfaces.test';
-const files = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
-const types = {'.html':'text/html','.js':'text/javascript','.json':'application/json','.css':'text/css','.wasm':'application/wasm'};
+const {opticsRoute} = require('./support/optics-route.cjs');
 const width = 336, height = 224;
 const toleranceM = .015;
 
@@ -44,18 +43,11 @@ async function runCase(browser, authored, name, destination, {transmissive=true,
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(installReadback);
-    await page.context().route('**/*',route=>{
-      const url=new URL(route.request().url());
-      if(url.origin!==origin||!files.test(url.pathname)||route.request().method()!=='GET'){
-        errors.push(url.href);
-        return route.abort();
-      }
-      if(forceFront && url.pathname==='/examples/optics/near-face.js')
-        return route.fulfill({contentType:'text/javascript',body:'export function sphereLensSide(mesh, lens, camera, authoredSide) { return authoredSide; }'});
-      if(url.pathname==='/examples/optics/scene.json')
-        return route.fulfill({json:authored});
-      return route.fulfill({path:resolve(__dirname,'..','.'+url.pathname),contentType:types[extname(url.pathname)]});
-    });
+    await page.context().route('**/*', opticsRoute(origin,errors,pathname=>{
+      if(forceFront && pathname==='/examples/optics/near-face.js')
+        return {contentType:'text/javascript',body:'export function sphereLensSide(mesh, lens, camera, authoredSide) { return authoredSide; }'};
+      if(pathname==='/examples/optics/scene.json')return {json:authored};
+    }));
     let sequence=0;
     async function ready() {
       await page.waitForFunction(old=>{

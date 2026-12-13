@@ -198,3 +198,19 @@ the normal on a double-sided back face, but the stock screen-space
 transmission shader still uses `1 / ior`. True exit-side refraction and
 total internal reflection would require a distinct optical model. The ray
 and raster colour frames should not be expected to agree.
+
+### Browser evidence boundaries
+
+- `web/scripts/optics.cjs` checks the real UI, independently reads displayed
+  frames, and exercises the offline page. The CPU reference uses the Rust
+  tracer compiled to WASM.
+- `web/scripts/optics-live-pair.cjs` checks live Three.js and Rust/Leptos GPU
+  submissions, byte parity for their shared shader, and separately measures
+  browser draw/readback costs.
+- `web/scripts/optics-surface-oracle.cjs` checks raster-versus-ray behavior at
+  selected surfaces, including an independently overridden control. These
+  methods are not expected to agree at every pixel.
+
+Those three probes share only the synthetic-origin route fixture under
+`web/scripts/support/`. It serves known local assets and does not provide
+images, metrics, or expectations to any probe.

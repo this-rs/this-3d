@@ -1,10 +1,9 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
-const {resolve, extname} = require('node:path');
+const {resolve} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const origin = 'https://optics.test';
-const types = {'.html':'text/html','.js':'text/javascript','.json':'application/json',
-  '.css':'text/css','.wasm':'application/wasm'};
+const {opticsRoute} = require('./support/optics-route.cjs');
 
 // The right canvas displays top-down RGBA. Read back the left WebGL surface
 // independently and account for its bottom-up rows. Reject blank image pairs.
@@ -83,15 +82,7 @@ async function check(browser, viewport) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type()==='error') errors.push(m.text()); });
-  await page.context().route('**/*', route => {
-    const url = new URL(route.request().url());
-    const allowed = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
-    if (url.origin !== origin || !allowed.test(url.pathname)) {
-      errors.push(url.href);
-      return route.abort();
-    }
-    return route.fulfill({path:resolve(__dirname, '..', '.'+url.pathname), contentType:types[extname(url.pathname)]});
-  });
+  await page.context().route('**/*', opticsRoute(origin,errors));
   const control = id => page.locator('#'+id);
   const state = () => control('status').evaluate(s => ({...s.dataset}));
   async function ready(previous = 0) {
