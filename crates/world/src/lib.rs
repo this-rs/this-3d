@@ -4,5 +4,6 @@
 extern crate alloc;
 
 pub mod chunks;
+pub mod input;
 pub mod replication;
 pub mod sync;
