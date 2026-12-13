@@ -67,7 +67,9 @@ export type Vec3Array = [number, number, number];
 export type QuaternionArray = [number, number, number, number];
 export type PrimitiveRigidShape = {kind: 'sphere'; radius: number}
   | {kind: 'box'; halfExtents: Vec3Array}
-  | {kind: 'capsule'; radius: number; halfHeight: number};
+  | {kind: 'capsule'; radius: number; halfHeight: number}
+  /** Local Y axis, flat ends at ±halfHeight; SI dimensions, 0.001–100 m each. */
+  | {kind: 'cylinder'; radius: number; halfHeight: number};
 export type CompoundColliderPart = {
   shape: PrimitiveRigidShape;
   /** Translation from the body origin, in metres. */
