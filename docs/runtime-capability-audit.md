@@ -34,10 +34,12 @@ assuming parity across all backends.
 - **Fluids.** The plate paths are prescribed/staged vertical boundary
   workloads; the spatial water exchange transfers horizontal momentum with
   a Rapier body. Dimension alone does not determine the laws, source stencil,
-  contact or conservation. Start with shared report shape and pure footprint
-  or budget helpers only after an exact replay comparison. Keep independent
-  analytical/flux oracles. A web source refactor can change the checkpoint
-  producer even without a numeric change: report that boundary before merge.
+  contact or conservation. The interval, single rectangle and paired plates
+  share the same internal grid-coverage kernel: separate each axis and cross
+  only nonzero weights while preserving z-major order. The water and load
+  staging remain separate, as do the analytical/flux oracles. This source
+  change rotates the checkpoint producer; previous web checkpoints remain
+  intentionally incompatible even when numerical payloads match.
 - **Optics.** Rust is CPU/WASM tracer; the JS GPU path and Rust GPU host already
   share [the shader](../web/src/optics-shader.js). Three scene adaptation,
   raster depth and ray tracing are distinct responsibilities. First unify
