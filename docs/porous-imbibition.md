@@ -76,3 +76,26 @@ This is not a tilted geometry, a grid-resolved aperture or a 3D free-surface
 solver. The outlet coefficient is assumed, not calibrated; finite apertures
 need separate partially submerged geometry checks. No change to World,
 the renderer, package exports or checkpoint format.
+
+## Finite aperture witness
+
+The point outlet is not a suitable model for a partially submerged breach.
+`cargo run --locked --example rectangular_outlet` uses a vertical 30 × 5 mm
+opening with an atmospheric downstream side and an ideal unit discharge
+coefficient. Integrate the ideal local velocity over the submerged strips of
+the aperture. This is a reduced hydraulic boundary: the coefficient of a real
+opening depends on geometry, as discussed in the
+[USBR Water Measurement Manual](https://www.usbr.gov/tsc/techreferences/mands/wmm/chap02_08.html).
+Contraction, viscosity at the opening, surface tension and downstream back
+pressure are not validated here.
+
+With the lowest quarter wet the initial flow is 3.915115 mL/s; center-only
+sampling yields zero. Independent midpoint quadrature of the full aperture
+checks partial and full submergence. A separate implicit tank step reproduces
+the partial-depth analytical solution, with final-depth errors 8.18, 2.07
+and 0.52 micrometres at 32, 128 and 512 steps over four seconds. The
+closed-wall, dry and zero-gravity controls do not discharge. The example
+does not replace the point outlet in the porous witness, nor resolve mesh
+cuts or jet motion; it establishes a test to demand of those future paths.
+
+`cargo test --locked --example rectangular_outlet -- --nocapture`
