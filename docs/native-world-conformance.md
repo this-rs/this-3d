@@ -318,3 +318,36 @@ distances agree within 5 µm, and normals within 2e−6 Euclidean difference.
 A Web checkpoint reproduces the final committed hit. Unqueried native frames
 are unchanged. Near-tangent contacts and near-tied surfaces can disagree
 across backend builds; this is not native terrain, sweep, overlap or replay.
+
+### Scheduled sphere overlaps
+
+An optional `overlapSpheres` list schedules up to 64 read-only sphere
+queries in the native fixture, separate from rays and sensor events.
+Each entry takes a unique `id`, a committed `tick` (0 through the final
+tick), and the Web `World.overlapSphere` arguments: `center`, `radius`,
+optional `mode`, optional `excludeBodyIds`, and optional `maxHits`.
+The position components are bounded to ±10,000 m, radius to
+0.001–10,000 m, and the hit limit to 1–256 bodies (default 32).
+Exclusions are at most 256 distinct authored body IDs.
+
+Each optional output sample is `{id,tick,hits,truncated}` in tick then
+lexical query order. Each hit is `{id,mode,parts}` in lexical body order;
+parts are zero-based authored collider indices. Truncation indicates
+an additional intersecting **body**, not an omitted part of a returned
+body. Native checks the actual current collider shapes and poses;
+it ignores the implicit floor, sensors, and physics collision masks.
+Native fixed/kinematic boxes within the shared size bound are solid
+cuboids. This does not expand native admission to Web large boxes
+beyond 3 m half extents.
+
+`web/examples/native-conformance/sphere-overlaps.json` contains an
+independent geometric witness for a rotated compound's occupied parts,
+gap and outside controls, filtering/truncation, solid box containment,
+and committed kinematic motion. The exactly representable axial
+sphere–sphere tangency at separation 0.375 m is a hit on both backends;
+0.374/0.376 m are opposite controls. Near arbitrary transformed
+tangencies, floating-point results can differ across backends; there
+is no additional geometric tolerance. Native queried/unqueried frames
+match exactly and Web checkpoints remain unmodified. This is a sampled
+sphere-overlap contract, not arbitrary shape-query, sweep, or native
+checkpoint parity.
