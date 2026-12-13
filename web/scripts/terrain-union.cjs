@@ -7,7 +7,8 @@ const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
 const wasm=resolve(process.env.TERRAIN_WASM??resolve(root,'../examples/terrain-budget-consumer/target/wasm32-unknown-unknown/debug/terrain_budget_consumer.wasm'));
 const three=resolve(process.env.TERRAIN_THREE_ROOT??resolve(root,'node_modules/three'));
-const contact=process.env.TERRAIN_WITNESS==='contact';
+const mode=process.env.TERRAIN_WITNESS??'union';
+const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement'}[mode];
 const engine=resolve(process.env.TERRAIN_ENGINE_ROOT??resolve(root,'src'));
 const rapier=resolve(process.env.TERRAIN_RAPIER??resolve(root,'node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs'));
 const files=/^\/(?:terrain\.wasm|rapier\.mjs|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
@@ -71,7 +72,47 @@ function verifyContact(r){
   assert.equal(r.controlFinal.red,0);
   assert.ok(r.controlFinal.terrainPixels>5000);
 }
+function verifyReplacement(r){
+  assert.deepEqual([r.bytes,r.sourceReleased],[30784,0]);
+  assert.deepEqual([r.held.id,r.held.tick,r.held.rightSupport],['old',12,null]);
+  assert.equal(r.bad,'Terrain replay diverged at tick 1');
+  assert.deepEqual(r.afterBad,r.held);
+  assert.deepEqual(r.beforeRollback,r.held);
+  assert.deepEqual([r.rolledBack,r.again],[true,false]);
+  assert.equal(r.advanced.tick,13);
+  assert.notDeepEqual(r.advanced.pose,r.held.pose);
+  assert.equal(r.stale,'Terrain candidate became stale');
+  assert.deepEqual(r.afterStale,r.advanced);
+  assert.deepEqual(r.prepared,r.advanced);
+  for(const key of ['badSameFrame','rollbackSameFrame','staleSameFrame','prepareSameFrame','historyCapSameFrame'])
+    assert.equal(r[key],true,key);
+  assert.deepEqual([r.published.id,r.published.tick],['committed',13]);
+  assert.deepEqual(r.published.pose,r.advanced.pose);
+  assert.equal(r.advanced.rightSupport,null);
+  assert.ok(r.published.rightSupport>2);
+  assert.deepEqual([r.before.draws,r.before.greenRight,r.publishedFrame.draws],[2,0,3]);
+  assert.ok(r.publishedFrame.greenRight>10000);
+  assert.deepEqual(r.retiredBeforeDispose,{id:'old',disposed:false,released:0});
+  assert.deepEqual(r.retiredAfterDispose,{id:'old',disposed:true,released:2});
+  assert.ok(r.crossing?.pose.x>=16&&r.crossing.pose.x<16.06);
+  assert.ok(r.crossing.receipt.tick>60&&r.crossing.receipt.tick<85);
+  assert.equal(r.crossing.receipt.movements[0].grounded,true);
+  assert.equal(r.crossing.receipt.movements[0].blocked,false);
+  assert.ok(r.crossing.frame.red>50&&r.crossing.frame.greenRight>10000);
+  assert.ok(r.crossing.frame.centroid-r.publishedFrame.centroid>80);
+  assert.ok(r.finalFrame.centroid-r.crossing.frame.centroid>80);
+  assert.deepEqual([r.final.tick,r.controlFinal.tick],[138,138]);
+  assert.ok(r.final.pose.x>18&&r.controlFinal.pose.x>18);
+  assert.equal(r.end.receipt.movements[0].grounded,true);
+  assert.ok(r.final.pose.y-r.controlFinal.pose.y>1.5&&r.unsupported>50);
+  assert.equal(r.controlFinal.rightSupport,null);
+  assert.equal(r.afterHistoryCap,'Terrain replay history unavailable');
+  assert.equal(r.historyLength,128);
+  assert.deepEqual(r.cleanup,[['old',2],['bad',2],['rolled-back',3],['stale',3],['committed',3],['control',2]]
+    .map(([id,released])=>({id,released,disposed:true})));
+}
 async function main(){
+  assert.ok(['union','contact','replacement'].includes(mode),'Unsupported terrain witness');
   const wasmBytes=await readFile(wasm); // Pin this local artifact for all requests in the run.
   const sha256=createHash('sha256').update(wasmBytes).digest('hex');
   const server=createServer(async(req,res)=>{
@@ -104,19 +145,19 @@ async function main(){
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
     page.on('response',response=>{if(response.url()===origin+'/terrain.wasm')wasmStatuses.push(response.status());});
-    await page.goto(origin+'/examples/terrain-union/'+(contact?'contact':'index')+'.html?manual');
-    await page.waitForFunction(witness=>window[witness],contact?'terrainContact':'terrainUnion',{timeout:8000});
+    await page.goto(origin+'/examples/terrain-union/'+(mode==='union'?'index':mode)+'.html?manual');
+    await page.waitForFunction(witness=>window[witness],witness,{timeout:8000});
     const result=await page.evaluate(async witness=>{
       let timer;
       try{
         const deadline=new Promise((_,fail)=>{timer=setTimeout(()=>fail(new Error('Terrain witness timed out')),30000);});
         return await Promise.race([window[witness].run(),deadline]);
       }finally{clearTimeout(timer);}
-    },contact?'terrainContact':'terrainUnion');
+    },witness);
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
     assert.deepEqual(wasmStatuses,[200]);
-    (contact?verifyContact:verify)(result);
-    console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(contact?{engine,rapier}:{}),wasmStatuses,...result},null,2));
+    ({union:verify,contact:verifyContact,replacement:verifyReplacement})[mode](result);
+    console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(mode==='union'?{}:{engine,rapier}),wasmStatuses,...result},null,2));
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
