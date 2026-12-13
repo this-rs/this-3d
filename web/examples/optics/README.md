@@ -115,3 +115,60 @@ This is a fixed-order diagnostic of the real application, not an isolated
 framework or GPU throughput benchmark. The runner explicitly uses SwiftShader
 software WebGL with no asynchronous GPU-time measurement; it makes no hardware,
 CPU-vs-GPU, raster-vs-ray or generalized performance claim. Raw samples are printed.
+
+### Same method versus realism: surface oracle
+
+From `web/`, with both WASM builds from `npm run optics` already present:
+
+```sh
+CHROME_PATH=/path/to/chromium node scripts/optics-surface-oracle.cjs build/surface-oracle
+```
+
+This drives the ordinary optics page with the keyboard to move the sphere to
++0.80 m. The second page changes just the authored near plane to 4.8 m. Both
+use the same perspective camera (34° vertical FOV), scene, 336 × 224 image
+grid, IOR 1.52, transmission on and no temporal history. The live ray pass
+uses one centre ray; the live raster pass retains its usual multisampling
+(the actual sample count is printed). This is **not** a matched antialias
+benchmark. Both optical colour paths ultimately transfer linear RGB to sRGB,
+with no additional exposure or tone mapping: the ray shader clamps and
+encodes its own result, while Three uses its default no-tone-mapping, sRGB
+output. Materials, background, shadows, BRDF and transmission are not the
+same: Three samples a rendered image with an approximate path length; the
+analytic ray shader traces interfaces and secondary rays. Identical transfer
+does not make their lighting equations equivalent.
+
+The script first tests **Three versus Leptos within each live method**, using
+the unmodified production colour framebuffers. It then measures GPU rays
+versus raster, with Rust CPU rays as a separate colour control. To tell which
+pixels were already different *before shading*, a separate 1× WebGL pass
+renders the same high-detail Three geometry, transforms, camera, front-face
+policy and clipping, but writes IDs and camera-forward depths instead of
+materials. The reference is Rust's analytic centre-ray ID and depth
+(not a captured GPU depth buffer). ID/depth are diagnostic, not hidden
+modifications of either live colour path.
+
+Depth is compared only on matching nonzero IDs, with a 15 mm test threshold
+for this fixture, not a generalized error bound. Pixels within one pixel
+(Chebyshev distance) of an ID discontinuity in either input form the edge
+band; all other pixels are counted as lens or other interior. Optional raw
+masks are top-down, 336 × 224 × 4 bytes, no header or alpha premultiplication:
+R=ID mismatch (0/255), G=matching-ID depth gap above 15 mm (0/255),
+B=maximum absolute RGBA byte gap in live colour, fourth byte=region label
+(192=edge, 224=lens interior, 255=other interior). Colour gaps are retained
+in all regions and are not subtracted away when interpreting coverage.
+Changing only diagnostic FOV by +4° must break the depth gate; a two-sided
+diagnostic isolates the effect of back-face culling at the near plane.
+
+With Chromium 158 and SwiftShader, the two hosts agreed byte-for-byte within
+each method on both scenes. GPU rays versus raster disagreed at 75,203 of
+75,264 pixels normally, despite no interior ID disagreement and maximum
+matching-ID depth error of 4.28 mm on the lens interior. GPU versus Rust CPU
+rays differed at 1 pixel (2 under clipping), by at most 1/255. Cutting
+through the sphere revealed 12,600 lens-interior ID mismatches in the
+front-face diagnostic. Allowing both sides recovered all lens-interior IDs
+but left 7 same-ID lens depth errors above 15 mm and also changed some other
+surface IDs. This is evidence of a visibility-policy difference, **not** a
+reason to silently render the live raster pass double-sided. Neither method
+is validated against measured optical data here. This probe records no timing
+and makes no performance, browser portability, or hardware GPU claim.
