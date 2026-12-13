@@ -161,3 +161,19 @@ test('capture refuses unsupported effects, custom geometry buffers, stale topolo
   t.after(()=>partial.dispose());
   throws(()=>captureOpticsScene(built,source),/primitive/);
 });
+
+test('capture retains an authored XY quad and does not accept a mismatched plane buffer', async t=>{
+  const source={version:'2',nodes:[{id:'panel',primitive:{kind:'quad',width:2,height:3},
+    rotation:[0,31,28],scale:[1.4,.65,4]}]};
+  const panel=build(t,source);
+  deepEqual(captureOpticsScene(panel,source),source);
+  const renderer=await createOpticsRenderer(wasm);
+  t.after(()=>renderer.dispose());
+  renderer.render(captureOpticsScene(panel,source),64,48);
+  const guides=renderer.guides();
+  panel.objects.get('panel').geometry.rotateX(-Math.PI/2);
+  throws(()=>captureOpticsScene(panel,source),/modified geometry/);
+  const fresh=build(t,source);
+  renderer.render(captureOpticsScene(fresh,source),64,48,{reset:true});
+  deepEqual(renderer.guides(),guides);
+});
