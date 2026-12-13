@@ -53,3 +53,7 @@ This solver is independent of the shallow-water and rigid-world
 modules. It does not model 2D/3D CFD, advection, inlet or outlet
 physics, moving interfaces, turbulence, arbitrary geometry, or
 fluid forces on bodies.
+
+See the [inclined film witness](../web/examples/inclined-film/README.md)
+for a fixed-depth, shear-free interface obtained by reflection and
+verified against independent transient and steady solutions.
