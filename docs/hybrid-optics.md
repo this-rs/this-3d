@@ -145,7 +145,10 @@ the path used to sample a rendered background. Objects outside the view may
 be missing. Its rasterized shadows and layering differ from the CPU path.
 
 Rust intersects analytic spheres, boxes, capped cylinders and finite opaque
-planes. Positions and distances are metres. Local XYZ rotations are degrees,
+planes. The Rust scene reader (CPU and Leptos GPU) also accepts the SceneV2
+quad: centered in local XY, front normal +Z, width on X and height on Y.
+The original plane remains XZ/+Y. Three.js raster accepts both; the JS-only
+analytic adapter still accepts plane but not quad. Positions and distances are metres. Local XYZ rotations are degrees,
 quaternions are XYZW, and nonuniform scales transform both rays and normals.
 Use root-level primitives, a perspective camera and ambient, directional or
 point lights. Use hex sRGB or linear RGB triples. Only one directional light
