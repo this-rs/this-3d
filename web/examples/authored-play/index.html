@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Authored level replay</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin: 20px; font: 16px system-ui; background: #101827; color: white; }
+h1 { margin: 0 0 12px; line-height: 36px; }
+canvas { display: block; width: 320px; height: 240px; }
+button, output { margin-top: 12px; }
+</style>
+<h1>Authored level replay</h1>
+<canvas aria-label="Training yard"></canvas>
+<button disabled id="play">Play recipe</button>
+<button disabled id="replay">Replay accepted inputs</button>
+<output id="status">Loading</output>
+<script type="module" src="/viewer.js"></script>
+</html>
