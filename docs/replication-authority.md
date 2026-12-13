@@ -42,7 +42,13 @@ resumable authority checkpoint; restart with a fresh world ID.
 
 The host owns simulation, access policy, interest management, transport,
 wire decoding, authentication, rate limiting, and binding acknowledgements
-to their peers. Only supply poses every receiver is allowed to see. One
+to their peers. A cursor is only a hint, not proof: supplying the current
+tick can suppress a needed update, and supplying a different retained tick
+can yield an unusable delta. On uncertain client state call `packet_for(None)`
+and arrange a client reset if the run or applied state is no longer known.
+Ticks alone never identify a frame; two authorities must not share a run ID
+in the same session, even if they have identical ticks. Only supply poses
+every receiver is allowed to see. One
 authority does not implement per-client visibility, replication of gameplay
 inputs or events, or prediction and resimulation. Render snapshots are not
 local opaque physics checkpoints.

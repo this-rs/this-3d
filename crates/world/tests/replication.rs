@@ -192,3 +192,34 @@ fn limits_do_not_partially_advance() {
         tick + 1
     );
 }
+
+#[test]
+fn same_tick_in_a_different_run_is_not_an_acknowledged_baseline() {
+    let point = |x| vec![pose("piece", 0, x)];
+    let a = StateAuthority::new(Snapshot::new(1, 21, point(-7.0)).unwrap(), 2).unwrap();
+    let mut b = StateAuthority::new(Snapshot::new(2, 20, point(-1.0)).unwrap(), 2).unwrap();
+    b.commit(21, point(5.0)).unwrap();
+
+    let mut client = StateClient::new();
+    client
+        .receive(a.packet_for(None).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(client.cursor(), Some(Cursor { world: 1, tick: 21 }));
+    let before = client.snapshot().unwrap().clone();
+    let fresh = b.packet_for(client.cursor()).unwrap().unwrap();
+    assert!(matches!(fresh, Packet::Snapshot(_)));
+    assert_eq!(client.receive(fresh.clone()).unwrap(), Receipt::OtherWorld);
+    assert_eq!(client.snapshot(), Some(&before));
+
+    client.reset();
+    assert_eq!(client.receive(fresh).unwrap(), Receipt::Applied);
+    assert_eq!(client.snapshot(), Some(b.latest()));
+    assert_eq!(client.cursor(), Some(Cursor { world: 2, tick: 21 }));
+    assert!(b.packet_for(client.cursor()).unwrap().is_none());
+
+    let previous = Some(Cursor { world: 2, tick: 20 });
+    let stale = b.packet_for(previous).unwrap().unwrap();
+    assert!(matches!(stale, Packet::Delta(_)));
+    assert_eq!(client.receive(stale).unwrap(), Receipt::Stale);
+    assert_eq!(client.cursor(), Some(Cursor { world: 2, tick: 21 }));
+}
