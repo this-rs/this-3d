@@ -1,6 +1,7 @@
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater1D} from './shallow-water.js';
+import {axisCoverage} from './hydrostatic-footprint.js';
 
 const FORMAT='this-3d.hydrostatic-plate/1';
 const MAX_TICK=1_000_000;
@@ -30,13 +31,7 @@ function plateFootprint(cell,interval,n,dx){
   requireValue(cell===undefined&&Array.isArray(interval)&&interval.length===2,'exclusive plate cell or interval');
   const start=interval[0],end=interval[1];
   requireValue(bounded(start,0,n*dx)&&bounded(end,0,n*dx)&&end>start,'plate interval bounds');
-  // Compute overlap in grid coordinates. Full interior cells have weight
-  // exactly one; only the edges can be fractional. Do not select by centres.
-  const first=start/dx,last=end/dx,patch=[];
-  for(let index=0;index<n;index++){
-    const fraction=Math.min(index+1,last)-Math.max(index,first);
-    if(fraction>0)patch.push({index,fraction});
-  }
+  const patch=axisCoverage(start,end,n,dx);
   requireValue(patch.length>0,'nonempty plate footprint');
   return {selection:[start,end],footprint:patch};
 }

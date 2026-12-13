@@ -1,6 +1,7 @@
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
+import {rectangleCoverage} from './hydrostatic-footprint.js';
 
 const FORMAT='this-3d.hydrostatic-plate-2d/1';
 const MAX_TICK=1_000_000;
@@ -30,12 +31,8 @@ export function createHydrostaticPlate2D(options){
   need(stiffness*dt*dt/mass<=.1&&damping*dt/mass<=.5,'support rate for fixed tick');
   need(bounded(restDisplacement,-1,1)&&bounded(initialDisplacement,-1,1)&&bounded(initialVelocity,-.9,.9),
     'initial or rest pose');
-  const n=nx*nz,area=dx*dz,patch=[];
-  const xa=x0/dx,xb=x1/dx,za=z0/dz,zb=z1/dz;
-  for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
-    const xf=Math.min(x+1,xb)-Math.max(x,xa),zf=Math.min(z+1,zb)-Math.max(z,za);
-    if(xf>0&&zf>0)patch.push({index:x+z*nx,fraction:xf*zf});
-  }
+  const n=nx*nz,area=dx*dz;
+  const patch=rectangleCoverage(footprint,nx,nz,dx,dz);
   need(patch.length>0,'nonempty raster footprint');
   const plateArea=area*patch.reduce((s,p)=>s+p.fraction,0);
   function elevation(displacement){
