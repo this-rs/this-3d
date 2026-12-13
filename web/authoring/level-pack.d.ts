@@ -1,5 +1,5 @@
-import type {AssetCatalog} from './asset-catalog.js';
-import type {WorldDocument} from './world.js';
+import type {AssetCatalog} from '../src/asset-catalog.js';
+import type {WorldDocument} from '../src/world.js';
 
 export const LEVEL_PACK_FORMAT: 'this.level-pack/1';
 export type LevelPackSource = {id: string; document: WorldDocument};

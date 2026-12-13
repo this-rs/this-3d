@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {mkdtemp, rename, rm, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
-import {createAssetCatalog, isAssetCatalog, isAssetId} from './asset-catalog.js';
-import {validateSceneV2} from './scene-schema.js';
-import {createWorld} from './world.js';
+import {createAssetCatalog, isAssetCatalog, isAssetId} from '../src/asset-catalog.js';
+import {validateSceneV2} from '../src/scene-schema.js';
+import {createWorld} from '../src/world.js';
 
 export const LEVEL_PACK_FORMAT = 'this.level-pack/1';
 const MAX_LEVELS = 8;

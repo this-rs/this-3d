@@ -24,7 +24,8 @@
   },
   "files": [
     "web/src",
-    "web/examples"
+    "web/examples",
+    "web/authoring"
   ],
   "exports": {
     ".": {
@@ -52,8 +53,8 @@
       "import": "./web/src/scene-editor.js"
     },
     "./level-pack": {
-      "types": "./web/src/level-pack.d.ts",
-      "import": "./web/src/level-pack.js"
+      "types": "./web/authoring/level-pack.d.ts",
+      "node": "./web/authoring/level-pack.js"
     },
     "./scene-schema": {
       "types": "./web/src/scene-schema.d.ts",
