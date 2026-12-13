@@ -25,6 +25,10 @@
       "types": "./src/three.d.ts",
       "import": "./src/three.js"
     },
+    "./scene-editor": {
+      "types": "./src/scene-editor.d.ts",
+      "import": "./src/scene-editor.js"
+    },
     "./scene-schema": {
       "types": "./src/scene-schema.d.ts",
       "import": "./src/scene-schema.js"

@@ -47,6 +47,10 @@
       "types": "./web/src/three.d.ts",
       "import": "./web/src/three.js"
     },
+    "./scene-editor": {
+      "types": "./web/src/scene-editor.d.ts",
+      "import": "./web/src/scene-editor.js"
+    },
     "./scene-schema": {
       "types": "./web/src/scene-schema.d.ts",
       "import": "./web/src/scene-schema.js"
