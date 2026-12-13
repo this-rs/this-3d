@@ -1,9 +1,7 @@
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
-const {resolve, extname} = require('node:path');
 const origin = 'https://optics-live.test';
-const files = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
-const types = {'.html':'text/html','.js':'text/javascript','.json':'application/json','.css':'text/css','.wasm':'application/wasm'};
+const {opticsRoute} = require('./support/optics-route.cjs');
 const width = 600, height = 400;
 
 // Instrument only the browser's real comparison UI; no detached benchmark
@@ -156,14 +154,7 @@ async function main() {
     const errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(installProbe);
-    await page.context().route('**/*',route=>{
-      const url=new URL(route.request().url());
-      if(url.origin!==origin||!files.test(url.pathname)||route.request().method()!=='GET'){
-        errors.push(url.href);
-        return route.abort();
-      }
-      return route.fulfill({path:resolve(__dirname,'..','.'+url.pathname),contentType:types[extname(url.pathname)]});
-    });
+    await page.context().route('**/*', opticsRoute(origin,errors));
     const slider=page.locator('#position');
     const frame=()=>page.locator('#status').evaluate(el=>({...el.dataset}));
     const ready=async previous=>{
