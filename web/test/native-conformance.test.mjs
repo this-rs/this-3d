@@ -871,3 +871,78 @@ test('native scheduled sphere overlaps match Web without mutating native frames'
   assertOverlapGeometry(native.overlapSpheres);
   deepEqual(native.overlapSpheres,await webOverlapSamples());
 });
+
+const sweepInput=readFileSync(new URL('../examples/native-conformance/sphere-sweeps.json',import.meta.url));
+const sweepFixture=JSON.parse(sweepInput);
+const sweepSpecs=sweepFixture.sweepSpheres.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
+function assertSweepGeometry(samples){
+  // Axial contacts follow expanded planes, off-axis ball uses a 3-4-5
+  // triangle on the Minkowski ball (R=.35, z=.21, upstream x=-.28).
+  const minusX=[-1,0,0],oracle={
+    'true-overlap-wins':['omega',0,0,[-.5000005,5.25,-8],null],
+    'near-gap-cast':['alpha',0,0,[-.5000005,5.25,-8],minusX],
+    side:['compound',0,2.5,[-.5,4,2],minusX],
+    'oblique-ball':['compound',1,1.72,[-.28,2,2.21],[-.8,0,.6]],
+    'tangent-start':['compound',1,0,[.375,2,2],null],
+    'inside-out':['compound',1,0,[.3,2,2],null],
+    'bounded-inside':['large',0,0,[16,8,2],null],
+    tie:['a-tie',0,2.625,[-.375,3,-4],minusX],
+    excluded:['z-tie',0,2.625,[-.375,3,-4],minusX],
+    later:['lift',0,.625,[3.625,3,9],minusX],
+    thin:['slab',0,1.88,[-.12,3,5],minusX],
+  };
+  equal(samples.length,sweepSpecs.length);
+  for(const [i,{id,tick,maxDistance}] of sweepSpecs.entries()){
+    const s=samples[i],expected=oracle[id];
+    equal(s.id,id);equal(s.tick,tick);
+    if(!expected){equal(s.hit,null,id);continue;}
+    const [target,part,distance,center,normal]=expected;
+    equal(s.hit.id,target,id);equal(s.hit.part,part,id);equal(s.hit.tick,tick);
+    equal(s.hit.mode,id==='later'?'kinematic':'fixed');
+    equal(s.hit.initialOverlap,normal===null);
+    ok(s.hit.distance<=maxDistance&&Math.abs(s.hit.distance-distance)<(id==='side'?5e-4:1e-5),id+' distance');
+    near(s.hit.center,center,id==='side'?5e-4:1e-5,id+' center');
+    if(normal)near(s.hit.normal,normal,id==='side'?1.5e-3:id==='near-gap-cast'?6e-4:2e-5,id+' normal');
+    else equal(s.hit.normal,null);
+  }
+}
+async function webSweepSamples(){
+  const world=await createWorld(sweepFixture.world);
+  try{
+    const samples=[];
+    for(const {id,tick,...query} of sweepSpecs){
+      while(world.tick<tick)world.step();
+      const checkpoint=world.checkpoint();
+      samples.push({id,tick,hit:world.sweepSphere(query)??null});
+      deepEqual(world.checkpoint(),checkpoint);
+    }
+    const restored=await createWorld(sweepFixture.world,{snapshot:world.checkpoint()});
+    try{
+      const {id,tick,...query}=sweepSpecs.find(q=>q.id==='later');
+      deepEqual({id,tick,hit:restored.sweepSphere(query)},samples.find(q=>q.id===id));
+    }finally{restored.dispose();}
+    return samples;
+  }finally{world.dispose();}
+}
+test('World sweep geometry checks analytic impacts and real initial overlap',async()=>{
+  assertSweepGeometry(await webSweepSamples());
+});
+test('native scheduled sphere sweeps match Web committed geometry without changing native frames',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(sweepInput);
+  const {sweepSpheres,...unqueried}=sweepFixture;
+  deepEqual(native.frames,nativeTrace(JSON.stringify(unqueried)).frames);
+  assertSweepGeometry(native.sweepSpheres);
+  const web=await webSweepSamples();
+  for(const [i,nativeSample] of native.sweepSpheres.entries()){
+    const expected=web[i];
+    equal(nativeSample.id,expected.id);equal(nativeSample.tick,expected.tick);
+    if(!expected.hit){equal(nativeSample.hit,null);continue;}
+    const {distance,center,normal,...keys}=nativeSample.hit;
+    const {distance:d,center:c,normal:n,...other}=expected.hit;
+    deepEqual(keys,other);
+    ok(Math.abs(distance-d)<1e-5,nativeSample.id+' distance');
+    near(center,c,1e-5,nativeSample.id+' center');
+    if(n)near(normal,n,nativeSample.id==='side'?1.5e-3:nativeSample.id==='near-gap-cast'?6e-4:3e-5,nativeSample.id+' normal');
+    else equal(normal,null);
+  }
+});

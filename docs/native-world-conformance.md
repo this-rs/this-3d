@@ -351,3 +351,38 @@ is no additional geometric tolerance. Native queried/unqueried frames
 match exactly and Web checkpoints remain unmodified. This is a sampled
 sphere-overlap contract, not arbitrary shape-query, sweep, or native
 checkpoint parity.
+
+### Scheduled sphere sweeps
+
+The optional `sweepSpheres` list schedules up to 64 current-pose
+queries, with unique `id`, committed `tick`, `center`, `radius`,
+`direction`, `maxDistance`, optional `mode` and at most 256 distinct
+`excludeBodyIds`. The finite centre/direction components are bounded
+to ±10,000, radius to 0.001–10,000 m, maximum travel to
+0.000001–10,000 m, and direction length must be at least 10⁻⁹. A result
+is `{id,tick,hit}` with `hit:null` or
+`{id,mode,part,tick,distance,center,initialOverlap,normal}`.
+
+The native runner checks the actual narrow-phase shapes of authored
+colliders, not bounding volumes. It ignores sensors, the implicit
+floor and collision masks. Committed target poses stay frozen for
+this query. True starting intersection wins over numerical zero
+cast time and has no unique normal. Otherwise the earliest hit wins;
+exact ties follow lexical body IDs then authored part order. The
+reported travel cannot exceed the caller's original bound even when
+the f32 backend bound rounds upward. It does not change physics,
+predict moving targets, or add checkpoint support to this runner.
+
+The shared fixture `web/examples/native-conformance/sphere-sweeps.json`
+uses independent plane and expanded-sphere travel, a thin slab, a
+compound's real hole, filtered controls, the post-commit kinematic pose,
+and an analytic sphere tangency and nearby miss. A positive 0.5 µm
+gap that casts at numerical zero also checks starting-overlap priority.
+Queried vs unqueried native frames match, as do active/restored Web
+results and pre-/post-query checkpoints. On the rotated compound
+face the travel was about 2.500330 m vs geometric 2.500000 m on
+**both** backends; their returned normals differed by about 0.00113
+in unit-vector norm. This fixture uses separate documented gates
+(0.5 mm travel versus geometry and 0.0015 unit-vector error for this
+face); it is parity evidence, not universal TOI accuracy or
+cross-backend agreement at other tangencies.

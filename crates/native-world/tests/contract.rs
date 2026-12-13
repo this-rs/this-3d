@@ -631,3 +631,77 @@ fn native_sphere_overlaps_are_bounded_and_fail_closed() {
     assert_eq!(samples[0]["id"], "probe-00");
     assert_eq!(samples[63]["id"], "probe-63");
 }
+
+#[test]
+fn native_sphere_sweeps_are_bounded_and_fail_closed() {
+    let probe = json!({"id":"query","tick":0,"center":[0,3,0],"radius":1,"direction":[0,-1,0],"maxDistance":2});
+    for (field, value) in [
+        ("id", json!("")),
+        ("tick", json!(121)),
+        ("center", json!([10001, 0, 0])),
+        ("radius", json!(0.0009)),
+        ("radius", json!(10000.1)),
+        ("direction", json!([0, 0, 0])),
+        ("direction", json!([0, 1e-10, 0])),
+        ("direction", json!([0, 10001, 0])),
+        ("maxDistance", json!(0)),
+        ("maxDistance", json!(10000.1)),
+        ("excludeBodyIds", json!(["not-in-fixture"])),
+    ] {
+        rejected(
+            |d| {
+                let mut query = probe.clone();
+                query[field] = value;
+                d["sweepSpheres"] = json!([query]);
+            },
+            "Invalid or duplicate native sphere sweep",
+        );
+    }
+    rejected(
+        |d| d["sweepSpheres"] = json!([probe, probe]),
+        "Invalid or duplicate native sphere sweep",
+    );
+    rejected(
+        |d| d["sweepSpheres"] = json!(vec![probe.clone(); 65]),
+        "sphere sweep query budget",
+    );
+    rejected(
+        |d| {
+            let id = d["world"]["simulation"]["bodies"][0]["id"].clone();
+            let mut query = probe.clone();
+            query["excludeBodyIds"] = json!([id, id]);
+            d["sweepSpheres"] = json!([query]);
+        },
+        "Invalid or duplicate native sphere sweep",
+    );
+    rejected(
+        |d| {
+            let mut q = probe.clone();
+            q["unexpected"] = json!(0);
+            d["sweepSpheres"] = json!([q]);
+        },
+        "unknown field",
+    );
+    let mut admitted = document();
+    admitted["sweepSpheres"] = json!([]);
+    assert_eq!(
+        serde_json::to_vec(&run(FIXTURE).unwrap()).unwrap(),
+        serde_json::to_vec(&run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap()
+    );
+    admitted["sweepSpheres"] = json!(
+        (0..64)
+            .rev()
+            .map(|i| {
+                let mut q = probe.clone();
+                q["id"] = json!(format!("probe-{i:02}"));
+                q
+            })
+            .collect::<Vec<_>>()
+    );
+    let trace =
+        serde_json::to_value(run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap();
+    let samples = trace["sweepSpheres"].as_array().unwrap();
+    assert_eq!(samples.len(), 64);
+    assert_eq!(samples[0]["id"], "probe-00");
+    assert_eq!(samples[63]["id"], "probe-63");
+}
