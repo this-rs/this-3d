@@ -21,8 +21,17 @@ const scene = editor.snapshot(); // Save or render the detached document in the 
 - Apply one to 256 patches, at most one patch per existing node. Transforms
   are parent-local and use SceneV2 units and bounds. Omission leaves a field
   untouched, null removes it. Setting Euler rotation replaces quaternion
-  and vice versa; never provide both. This version cannot change topology,
-  asset IDs, materials, geometry, animation or physics.
+  and vice versa; never provide both. This API never changes IDs,
+  materials, geometry, animation or physics.
+- `applyTopology(revision, operations)` validates one batch of up to 256
+  distinct node IDs. Add a box or sphere with a caller-supplied unused ID,
+  optional parent-local position, and optional existing parent/material IDs;
+  or remove an existing box or sphere. No mesh/asset import, automatic
+  reparenting, or cascade. A parent with surviving children is refused;
+  when supported, list every removed child explicitly in the same batch.
+  Final references are validated regardless of operation order. The
+  remaining document must still satisfy all SceneV2 admission bounds.
+  Topology edits and transform edits use the same undo/redo history.
 - The complete candidate passes the existing SceneV2 validator, with the
   same host-owned catalog if supplied. Any rejected batch keeps the document,
   revision, undo and redo unchanged. One accepted batch creates one history
@@ -36,4 +45,9 @@ const scene = editor.snapshot(); // Save or render the detached document in the 
   or a continuous-drag performance guarantee; commit a completed gesture as
   a single batch rather than committing each pointer event.
 
-Try `node web/examples/scene-editor.mjs` from the checkout.
+Try `node web/examples/scene-editor.mjs` or the [browser workbench](scene-workbench.md).
+The source/export is authored JSON, not a physical checkpoint. When embedding
+a changed scene into a World, the host must revalidate body, actor, path and
+joint bindings before using it. This editor neither retargets nor removes them.
+The existing producer seal is regenerated for changes under `web/src`; old
+physical snapshots with another producer remain incompatible, with no migration.
