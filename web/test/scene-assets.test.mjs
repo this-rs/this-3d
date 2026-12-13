@@ -2,6 +2,7 @@ import {deepEqual,equal,ok,rejects,throws} from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {createAssetCatalog} from '@this-rs/3d/assets';
+import {createSceneEditor} from '@this-rs/3d/scene-editor';
 import {validateSceneV2} from '@this-rs/3d/scene-schema';
 import {buildSceneV2,buildSceneV2WithAssets} from '@this-rs/3d/scene-v2';
 import {runTrial,replayTrial} from '@this-rs/3d/lab';
@@ -110,4 +111,21 @@ test('world uses explicit compound proxies, snapshots pin used digests, and lab 
   const trial=await runTrial({source:worldDocument,assetCatalog:catalog,actor:'walker',seed:7,ticks:20,
     policy:()=>()=>[1,0]},{capture:true});
   deepEqual(await replayTrial(worldDocument,trial,{assetCatalog:catalog}),{matched:true,tick:20});
+});
+
+test('a saved editor transform reaches the real catalog-backed renderer without changing the model',async()=>{
+  const assetCatalog=await createAssetCatalog([model('marker')]);
+  const editor=createSceneEditor(scene,{assetCatalog});
+  const metadata=assetCatalog.metadata('marker');
+  editor.apply(0,[{id:'gate',position:[3,0,0]}]);
+  const saved=JSON.parse(JSON.stringify(editor.snapshot()));
+  const built=await buildSceneV2WithAssets(saved,{assetCatalog});
+  try {
+    deepEqual(built.objects.get('gate').position.toArray(),[3,0,0]);
+    deepEqual(built.objects.get('decor').position.toArray(),[0,1,0]);
+    deepEqual(assetCatalog.metadata('marker'),metadata);
+    editor.undo(1);
+    deepEqual(editor.snapshot(),scene);
+    deepEqual(built.objects.get('gate').position.toArray(),[3,0,0]);
+  } finally {built.dispose();}
 });

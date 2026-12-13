@@ -6,6 +6,7 @@ import {createGrip} from '@this-rs/3d/grip';
 import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
 import {createSchool} from '@this-rs/3d/school';
 import {createWorld, type BodyWrench, type SensorEvent, type WorldDocument} from '@this-rs/3d/world';
+import {createSceneEditor} from '@this-rs/3d/scene-editor';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
@@ -16,6 +17,17 @@ const lens: SceneV2 = {version:'2', materials:[
   {id:'clear', ior:1.55, transmission:1, thickness:1, attenuationColor:[0.5,1,1], attenuationDistance:3}
 ], nodes:[{id:'lens', material:'clear', primitive:{kind:'sphere'}}]};
 assert.equal(validateSceneV2(lens).version,'2');
+const editor = createSceneEditor(lens);
+assert.equal(editor.apply(0,[{id:'lens',position:[1,0,0]}]),1);
+assert.deepEqual(editor.snapshot().nodes,[{id:'lens',material:'clear',primitive:{kind:'sphere'},position:[1,0,0]}]);
+assert.equal(editor.undo(1),2);
+assert.deepEqual(editor.snapshot(),lens);
+assert.equal(editor.redo(2),3);
+if (false) {
+  // @ts-expect-error The same patch cannot specify both rotation representations.
+  editor.apply(3,[{id:'lens',rotation:[0,0,0],quaternion:[0,0,0,1]}]);
+}
+
 const scene: SceneV2 = {version: '2', nodes: [
   {id: 'probe', position: [-1,2,.74], primitive: {kind: 'sphere', radius: .25}},
   {id: 'zone', position: [0,2,0], primitive: {kind: 'sphere', radius: .5}},
