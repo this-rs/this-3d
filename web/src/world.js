@@ -157,6 +157,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
     const authoredBodies=new Map(bodies.map(b=>[b.id,b]));
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
+    const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));
+    const hostRemovable=id=>dynamicBodies.has(id)&&!jointEndpoints.has(id);
     if(snapshot){
       for(const row of snapshot.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
@@ -164,7 +166,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       for(const row of list(snapshot.despawned??[],bodies.length,'snapshot tombstones')){
         if(!row||!authoredBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
-           !int(row.tick,1,world.tickCount)||!['below-world','outside-world'].includes(row.reason)||
+           !int(row.tick,1,world.tickCount)||!['below-world','outside-world','host-request'].includes(row.reason)||
+           (row.reason==='host-request'&&!hostRemovable(row.id))||
            !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
         tombstones.set(row.id,structuredClone(row));
       }
@@ -452,7 +455,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           throw new TypeError('Invalid or stale actor command');
         input.set(c.actor,{move:c.move.slice(),...(c.jump===undefined?{}:{jump:c.jump})});
       }
-      object(options,['wrenches'],'step options');
+      object(options,['wrenches','despawns'],'step options');
       const wrenches=[], seen=new Set();
       for(const command of list(options.wrenches===undefined?[]:options.wrenches,dynamicBodies.size,'wrenches')){
         object(command,['body','atTick','force','torque'],'wrench');
@@ -464,6 +467,16 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         wrenches.push({body,atTick,force:force?.map(x=>x||0)??zero(),torque:torque?.map(x=>x||0)??zero()});
       }
       wrenches.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
+      const despawns=[], removing=new Set();
+      for(const command of list(options.despawns===undefined?[]:options.despawns,32,'host despawns')){
+        object(command,['body','atTick'],'host despawn');
+        const {body,atTick}=command;
+        if(!hostRemovable(body)||!world.props.has(body)||removing.has(body)||seen.has(body)||atTick!==current)
+          throw new TypeError('Invalid, conflicting or stale host despawn');
+        removing.add(body);
+        despawns.push({body,atTick});
+      }
+      despawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const transitStarts=transitBodies.size?new Map():undefined;
       if(transitStarts)for(const id of transitBodies){
         const body=getBody(id);
@@ -506,6 +519,13 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           if(hasTorque)body?.resetTorques(false);
         }
       }
+      // Keep the body in the solver's last interval, but not in the newly
+      // committed state or the following tick. A natural removal wins if it
+      // already happened during that interval.
+      for(const {body:id} of despawns){
+        const position=world.removeProp(id);
+        if(position)removed.push({id,reason:'host-request',position});
+      }
       const despawned=removed.map(event=>({...event,tick:tickNow()}))
         .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       for(const event of despawned)tombstones.set(event.id,structuredClone(event));
@@ -527,6 +547,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         if(sensorEvents.length)receipt.sensorEvents=sensorEvents;
       }
       if(wrenches.length)receipt.wrenches=wrenches;
+      if(despawns.length)receipt.despawns=despawns;
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
       return receipt;
