@@ -9,16 +9,23 @@ export function mountWorkbench(scene) {
   const undo = document.querySelector('#undo'), redo = document.querySelector('#redo');
   const apply = document.querySelector('#apply'), exportButton = document.querySelector('#export');
   const output = document.querySelector('#snapshot');
+  const add = document.querySelector('#add'), remove = document.querySelector('#remove');
+  const primitive = document.querySelector('#primitive'), attach = document.querySelector('#attach');
   const axes = ['x', 'y', 'z'].map(name => form.elements.namedItem(name));
   const editor = createSceneEditor(scene);
-  const view = mountSceneV2(canvas, editor.snapshot());
-  let selected = '';
+  let shown = editor.snapshot();
+  let view = mountSceneV2(canvas, shown);
+  let selected = '', serial = 1;
 
-  for (const {id} of scene.nodes) {
-    const option = document.createElement('option');
-    option.value = id;
-    option.textContent = id;
-    menu.append(option);
+  function updateMenu() {
+    menu.querySelectorAll('option:not([value=""])').forEach(option => option.remove());
+    for (const {id} of shown.nodes) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = id;
+      menu.append(option);
+    }
+    menu.value = selected;
   }
   function report(text, kind = 'ready') {
     status.textContent = text;
@@ -29,13 +36,16 @@ export function mountWorkbench(scene) {
     redo.disabled = !editor.canRedo;
   }
   function updateFields() {
-    const node = editor.snapshot().nodes.find(item => item.id === selected);
+    const node = shown.nodes.find(item => item.id === selected);
     const position = node?.position ?? [0, 0, 0];
     for (const [i, field] of axes.entries()) {
       field.value = node ? String(position[i]) : '';
       field.disabled = !node;
     }
     apply.disabled = !node;
+    remove.disabled = !['box', 'sphere'].includes(node?.primitive?.kind);
+    attach.disabled = !node;
+    if (!node) attach.checked = false;
   }
   function choose(id) {
     selected = id;
@@ -46,10 +56,22 @@ export function mountWorkbench(scene) {
   function publish(previous, action) {
     const changed = editor.revision !== previous;
     if (changed) {
-      for (const node of editor.snapshot().nodes) {
-        view.objects.get(node.id).position.fromArray(node.position ?? [0, 0, 0]);
+      const next = editor.snapshot();
+      const topologyChanged = next.nodes.length !== shown.nodes.length ||
+        next.nodes.some((node, i) => node.id !== shown.nodes[i].id);
+      shown = next;
+      if (!shown.nodes.some(node => node.id === selected)) selected = '';
+      if (topologyChanged) {
+        view.dispose();
+        view = mountSceneV2(canvas, shown);
+        resize();
+        updateMenu();
+      } else {
+        for (const node of shown.nodes) {
+          view.objects.get(node.id).position.fromArray(node.position ?? [0, 0, 0]);
+        }
+        view.render();
       }
-      view.render();
       output.value = '';
     }
     updateFields();
@@ -93,6 +115,35 @@ export function mountWorkbench(scene) {
       report('Edit rejected: ' + error.message, 'error');
     }
   });
+
+  add.addEventListener('click', () => {
+    const before = editor.revision;
+    try {
+      const current = new Set(shown.nodes.map(node => node.id));
+      let id;
+      do {id = 'primitive-' + serial++;} while (current.has(id));
+      const parent = attach.checked && selected ? selected : undefined;
+      const shape = primitive.value === 'sphere'
+        ? {kind: 'sphere', radius: .3} : {kind: 'box', width: .55, height: .55, depth: .55};
+      editor.applyTopology(before, [{kind: 'addPrimitive', id, primitive: shape,
+        position: parent ? [.7, 0, 0] : [0, .8, 0], ...(parent && {parent})}]);
+      selected = id;
+      attach.checked = false;
+      publish(before, 'Added ' + id);
+    } catch (error) {
+      report('Edit rejected: ' + error.message, 'error');
+    }
+  });
+  remove.addEventListener('click', () => {
+    const before = editor.revision;
+    try {
+      editor.applyTopology(before, [{kind: 'remove', id: selected}]);
+      publish(before, 'Removed ' + selected);
+    } catch (error) {
+      report('Edit rejected: ' + error.message, 'error');
+    }
+  });
+
   undo.addEventListener('click', () => history('undo'));
   redo.addEventListener('click', () => history('redo'));
   document.querySelector('#workbench').addEventListener('keydown', event => {
@@ -109,7 +160,8 @@ export function mountWorkbench(scene) {
   });
 
   resize();
-  menu.disabled = false;
+  updateMenu();
+  menu.disabled = add.disabled = primitive.disabled = false;
   exportButton.disabled = false;
   report('Ready. Select a node.');
 }

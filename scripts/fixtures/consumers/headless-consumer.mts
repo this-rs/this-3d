@@ -24,9 +24,14 @@ assert.deepEqual(editor.snapshot().nodes,[{id:'lens',material:'clear',primitive:
 assert.equal(editor.undo(1),2);
 assert.deepEqual(editor.snapshot(),lens);
 assert.equal(editor.redo(2),3);
+assert.equal(editor.applyTopology(3,[{kind:'addPrimitive',id:'lens-holder',parent:'lens',primitive:{kind:'box',width:.4}}]),4);
+assert.equal(editor.applyTopology(4,[{kind:'remove',id:'lens-holder'}]),5);
+assert.equal(editor.snapshot().nodes.length,1);
 if (false) {
   // @ts-expect-error The same patch cannot specify both rotation representations.
   editor.apply(3,[{id:'lens',rotation:[0,0,0],quaternion:[0,0,0,1]}]);
+  // @ts-expect-error Only the whitelisted box and sphere can be added.
+  editor.applyTopology(5,[{kind:'addPrimitive',id:'bad',primitive:{kind:'cylinder'}}]);
 }
 
 const scene: SceneV2 = {version: '2', nodes: [

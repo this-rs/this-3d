@@ -17,6 +17,8 @@ label { display: grid; gap: .2rem; }
 .axes label { flex: 1 0 70px; min-width: 0; }
 input, select, button, textarea { max-width: 100%; border: 1px solid #7283a3; border-radius: 6px; color: inherit; background: #223151; padding: .5rem; font: inherit; }
 input { width: 100%; }
+.parent-option { display: flex; align-items: center; gap: .4rem; }
+.parent-option input { width: auto; }
 button:not(:disabled) { cursor: pointer; }
 button:disabled, input:disabled { opacity: .55; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, canvas:focus-visible { outline: 2px solid #90def8; outline-offset: 3px; }
@@ -37,9 +39,15 @@ textarea { min-height: 7rem; width: 100%; }
 </div>
 <div class="actions">
 <button type="submit" id="apply" disabled>Apply position</button>
+<button type="button" id="remove" disabled>Remove selected</button>
 <button type="button" id="undo" disabled>Undo</button>
 <button type="button" id="redo" disabled>Redo</button>
 <button type="button" id="export" disabled>Export JSON</button>
+</div>
+<div class="actions">
+<label>Primitive <select id="primitive" disabled><option value="box">Box</option><option value="sphere">Sphere</option></select></label>
+<label class="parent-option"><input id="attach" type="checkbox" disabled> Attach to selected node</label>
+<button type="button" id="add" disabled>Add primitive</button>
 </div>
 </form>
 <p id="status" role="status" data-kind="loading">Loading scene…</p>
