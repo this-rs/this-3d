@@ -155,10 +155,10 @@ test('topology rejection preserves the whole batch, revision and redo', () => {
     [{...valid, parent: 'missing'}, /unknown parent/],
     [{...valid, material: 'missing'}, /node.material/],
     [{...valid, primitive: {kind: 'sphere', radius: 0}}, /primitive.radius/],
-    [{...valid, primitive: {kind: 'cylinder'}}, /box or sphere/],
+    [{...valid, primitive: {kind: 'torus'}}, /unsupported visual primitive/],
     [{...valid, mesh: {}}, /unsupported topology/],
     [{...valid, asset: 'file:///private.glb'}, /unsupported topology/],
-    [{kind: 'remove', id: 'marker'}, /only box or sphere/],
+    [{kind: 'remove', id: 'marker'}, /only visual primitives/],
   ];
   for (const [invalid, detail] of rejects) {
     throws(() => editor.applyTopology(2, [{...valid, id: 'first'}, invalid]), detail);
