@@ -946,3 +946,70 @@ test('native scheduled sphere sweeps match Web committed geometry without changi
     else equal(normal,null);
   }
 });
+
+const cylinderInput=readFileSync(new URL('../examples/native-conformance/cylinder-colliders.json',import.meta.url));
+const cylinderFixture=JSON.parse(cylinderInput);
+function assertCylinder(rays,overlapSpheres){
+  // Independent solid cylinder oracle: flat ends at Y±.75, radial
+  // section x²+z²=.25 (so z=.3 gives |x|=.4); local rotation maps +Y to -X.
+  const oracle={
+    'axial-cap':['axis',2.25,[0,4.75,0],[0,1,0]],'compound-cap':['compound',2.25,[7.75,4,0],[1,0,0]],
+    'radial-side':['axis',1.6,[-.4,4,.3],[-.8,0,.6]],after:['moving',2.25,[12,4.75,1],[0,1,0]],
+  };
+  equal(rays.length,cylinderFixture.rays.length);
+  for(const s of rays){
+    const row=oracle[s.id];
+    if(!row){equal(s.hit,null,s.id);continue;}
+    const [id,distance,position,normal]=row;
+    equal(s.hit.id,id);equal(s.hit.tick,s.tick);
+    ok(Math.abs(s.hit.distance-distance)<1e-4,s.id+' distance: '+s.hit.distance);
+    near(s.hit.position,position,1e-4,s.id+' position');
+    near(s.hit.normal,normal,s.id==='radial-side'?5e-3:2e-5,s.id+' normal');
+  }
+  const fixed=(id,parts)=>[{id,mode:'fixed',parts}];
+  const overlaps={'cap-hit':fixed('axis',[0]),'radial-hit':fixed('axis',[0]),
+    'compound-cylinder':fixed('compound',[1]),after:[{id:'moving',mode:'kinematic',parts:[0]}]};
+  equal(overlapSpheres.length,cylinderFixture.overlapSpheres.length);
+  for(const s of overlapSpheres){
+    deepEqual(s.hits,overlaps[s.id]??[],s.id);
+    equal(s.truncated,false);
+  }
+}
+async function webCylinderSamples(){
+    const rows={};
+    for(const key of ['rays','overlapSpheres']){
+      // Independently drive each schedule from accepted commits of a fresh world.
+      const current=await createWorld(cylinderFixture.world);
+      try{
+        const list=cylinderFixture[key].slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
+        rows[key]=[];
+        for(const {id,tick,...query} of list){
+          while(current.tick<tick)current.step();
+          const before=current.checkpoint();
+          rows[key].push(key==='rays'?{id,tick,hit:current.raycast(query)??null}:{id,...current.overlapSphere(query)});
+          deepEqual(current.checkpoint(),before);
+        }
+        const {id,tick,...query}=list.at(-1),restored=await createWorld(cylinderFixture.world,{snapshot:current.checkpoint()});
+        try{
+          deepEqual(key==='rays'?{id,tick,hit:restored.raycast(query)??null}:{id,...restored.overlapSphere(query)},rows[key].at(-1));
+        }finally{restored.dispose();}
+      }finally{current.dispose();}
+    }
+    return rows;
+}
+test('explicit World cylinder colliders have flat caps, a round radial section, and committed local rotation',async()=>{
+  const {rays,overlapSpheres}=await webCylinderSamples();
+  assertCylinder(rays,overlapSpheres);
+});
+test('native cylinder ray and overlap observations match the bounded Web fixture',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(cylinderInput),web=await webCylinderSamples();
+  assertCylinder(native.rays,native.overlapSpheres);
+  deepEqual(native.overlapSpheres,web.overlapSpheres);
+  for(const [i,s] of native.rays.entries()){
+    const row=web.rays[i];
+    equal(s.id,row.id);equal(s.tick,row.tick);equal(s.hit?.id,row.hit?.id);
+    if(!s.hit){equal(row.hit,null);continue;}
+    ok(Math.abs(s.hit.distance-row.hit.distance)<1e-4,s.id);
+    near(s.hit.normal,row.hit.normal,2e-3,s.id+' normal');
+  }
+});
