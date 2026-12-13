@@ -393,6 +393,96 @@ pub(crate) fn sky() -> V {
 mod tests {
     use super::*;
     #[test]
+    fn xy_quad_matches_analytic_bounds_front_face_and_rotated_normal() {
+        // Pivot at (3,-2,7); 90 degrees about Z maps local width to
+        // world Y and height to world -X. Authored half-extents after
+        // nonuniform scale are 2 m (width), 1.5 m (height).
+        let scene = Scene::parse(
+            r#"{
+            "version":"2",
+            "nodes":[{"id":"panel","primitive":{"kind":"quad","width":2,"height":3},
+                      "position":[3,-2,7],"rotation":[0,0,90],"scale":[2,1,7]}]
+        }"#,
+        )
+        .unwrap();
+        let sample = |x, y, z, sign| {
+            scene.hit(
+                Ray {
+                    origin: V::new(x, y, z),
+                    direction: sign * V::Z,
+                },
+                0.,
+                20.,
+            )
+        };
+        let hit = sample(4.49, -0.01, 12., -1.).expect("inside both finite bounds");
+        assert!((hit.t - 5.).abs() < 1e-12);
+        assert!((hit.point - V::new(4.49, -0.01, 7.)).length() < 1e-12);
+        assert!((hit.outward - V::Z).length() < 1e-12);
+        assert!(sample(4.51, -0.01, 12., -1.).is_none());
+        assert!(sample(4.49, 0.01, 12., -1.).is_none());
+        assert!(sample(3., -2., 2., 1.).is_none());
+    }
+
+    #[test]
+    fn quad_reuses_the_plane_in_cpu_and_gpu_packing() {
+        let q = glam::DQuat::from_rotation_y(0.33);
+        let explicit = q * glam::DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let authored = serde_json::json!({
+            "version":"2",
+            "nodes":[{"id":"panel","primitive":{"kind":"quad","width":2,"height":3},
+                      "quaternion":q.to_array(),"scale":[2,0.5,3]}]
+        });
+        let mut old = authored.clone();
+        let object = &mut old["nodes"][0];
+        object["primitive"] = serde_json::json!({"kind":"plane","width":2,"depth":3});
+        object["quaternion"] = serde_json::json!(explicit.to_array());
+        object["scale"] = serde_json::json!([2, 3, 0.5]);
+        let (a, b) = (authored.to_string(), old.to_string());
+        let coverage = crate::primary_surfaces(&a, 64, 48).unwrap();
+        assert!(coverage[..64 * 48].contains(&1));
+        assert!(coverage[..64 * 48].contains(&0));
+        assert_eq!(coverage, crate::primary_surfaces(&b, 64, 48).unwrap());
+        assert_eq!(
+            crate::render_json(&a, 64, 48),
+            crate::render_json(&b, 64, 48)
+        );
+        #[cfg(feature = "gpu")]
+        {
+            let packed = |source| {
+                let mut values = Vec::new();
+                crate::gpu::GpuScene::parse(source, 64, 48, 1)
+                    .unwrap()
+                    .uniforms(|key, value| {
+                        if matches!(key, "uCenter" | "uSize" | "uRotation")
+                            && let crate::gpu::Uniform::Vec4(row) = value
+                        {
+                            values.push((key, row[..4].to_vec()));
+                        }
+                    });
+                assert_eq!(values.len(), 3);
+                values
+            };
+            assert_eq!(packed(&a), packed(&b));
+        }
+    }
+
+    #[test]
+    fn quad_admits_only_finite_opaque_rectangles() {
+        for p in [
+            serde_json::json!({"kind":"quad","height":0.001}),
+            serde_json::json!({"kind":"quad","width":null}),
+            serde_json::json!({"kind":"quad","depth":1}),
+        ] {
+            let code = serde_json::json!({"version":"2","nodes":[{"id":"x","primitive":p}]});
+            assert!(Scene::parse(&code.to_string()).is_err());
+        }
+        let doc = r#"{"version":"2","materials":[{"id":"glass","transmission":1}],
+                     "nodes":[{"id":"x","primitive":{"kind":"quad"},"material":"glass"}]}"#;
+        assert!(Scene::parse(doc).err().unwrap().contains("closed solid"));
+    }
+
+    #[test]
     fn snell_fresnel_and_internal_reflection() {
         let n = V::Y;
         let (r, out) = dielectric(-n, n, 1., 1.5);

@@ -208,7 +208,9 @@ impl Object {
         let p = &node["primitive"];
         let dim = |k| scalar(p, k, 1., 0.01, 100.).map(|v| v * 0.5);
         let radius = || scalar(p, "radius", 0.5, 0.01, 100.);
-        let (shape, mut half) = match p["kind"].as_str() {
+        let kind = p["kind"].as_str();
+        let quad = kind == Some("quad");
+        let (shape, mut half) = match kind {
             Some("sphere") => {
                 object(p, "kind radius")?;
                 (Shape::Sphere, V::splat(radius()?))
@@ -224,6 +226,10 @@ impl Object {
                 object(p, "kind width depth")?;
                 (Shape::Plane, V::new(dim("width")?, 1., dim("depth")?))
             }
+            Some("quad") => {
+                object(p, "kind width height")?;
+                (Shape::Plane, V::new(dim("width")?, 1., dim("height")?))
+            }
             Some("cylinder") => {
                 object(p, "kind radius height")?;
                 (
@@ -233,7 +239,7 @@ impl Object {
             }
             _ => {
                 return Err(
-                    "unsupported primitive, expected sphere, box, cylinder or plane".into(),
+                    "unsupported primitive, expected sphere, box, cylinder, plane or quad".into(),
                 );
             }
         };
@@ -248,10 +254,15 @@ impl Object {
             "use a closed solid for a transmissive material",
         )?;
         if let Some(scale) = node.get("scale") {
-            half *= if scale.is_array() {
+            let scale = if scale.is_array() {
                 xyz(scale, 0.0001, 100.)?
             } else {
                 V::splat(number(scale, 0.0001, 100.)?)
+            };
+            half *= if quad {
+                V::new(scale.x, scale.z, scale.y)
+            } else {
+                scale
             };
         }
         let rotation = if let Some(q) = node.get("quaternion") {
@@ -268,6 +279,14 @@ impl Object {
             DQuat::from_euler(EulerRot::XYZ, r.x, r.y, r.z)
         } else {
             DQuat::IDENTITY
+        };
+        // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
+        // after permuting scale in authored local axes. Both Rust renderers
+        // consume this transform; no branch is needed in the ray or shader.
+        let rotation = if quad {
+            rotation * DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2)
+        } else {
+            rotation
         };
         Ok(Self {
             name: identifier(node)?.into(),
