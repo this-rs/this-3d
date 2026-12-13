@@ -2,7 +2,7 @@ import {deepEqual,equal,ok,rejects,throws} from 'node:assert/strict';
 import test from 'node:test';
 import {bindActorMemory,createObrainPerceptStore} from '@this-rs/3d/embodiment';
 import {createWorld} from '@this-rs/3d/world';
-import {lab} from '../examples/world-fixture.mjs';
+import {lab} from '../support/world-fixture.mjs';
 
 const binding = {worldId:'yard',sessionId:'run-1',actorId:'alpha'};
 const hasTarget = event => event.observation.visible.some(p => p.id==='target');
