@@ -8,7 +8,7 @@ import {validateSceneV2} from './scene-schema.js';
 // Seven vec4 rows per analytic object and three per light leave room for
 // camera and scheduling uniforms even on the minimum WebGL 2 implementation.
 const maxObjects = 24, maxLights = 8;
-const shapes = {sphere:0, box:1, plane:2, cylinder:3};
+const shapes = {sphere:0, box:1, plane:2, quad:2, cylinder:3};
 const defaultLights = [
   {kind:'ambient', intensity:1.6},
   {kind:'directional', direction:[-3,-5,-3], intensity:2},
@@ -28,9 +28,9 @@ export function validateGpuOpticsScene(source) {
   let media = 0;
   for (const n of scene.nodes) {
     if (n.parent !== undefined || !Object.hasOwn(shapes,n.primitive?.kind))
-      throw new TypeError('GPU optics requires root sphere, box, plane or cylinder primitives');
+      throw new TypeError('GPU optics requires root sphere, box, plane, quad or cylinder primitives');
     if (materials.get(n.material)?.transmission > 0) {
-      if (n.primitive.kind === 'plane') throw new TypeError('Glass requires a closed primitive');
+      if ((n.primitive.kind === 'plane' || n.primitive.kind === 'quad')) throw new TypeError('Glass requires a closed primitive');
       if (n.visible !== false && ++media > 1)
         throw new TypeError('GPU optics supports one visible glass volume');
     }
@@ -85,11 +85,15 @@ function pack(u,scene,width,height,samples) {
       sphere:[r,r,r], cylinder:[r,(p.height ?? 1)/2,r],
       box:[(p.width ?? 1)/2,(p.height ?? 1)/2,(p.depth ?? 1)/2],
       plane:[(p.width ?? 1)/2,1,(p.depth ?? 1)/2],
+      quad:[(p.width ?? 1)/2,1,(p.height ?? 1)/2],
     }[p.kind];
-    const scale = size.map((v,k)=>v*(Array.isArray(n.scale) ? n.scale[k] : n.scale ?? 1));
+    const axes = p.kind === "quad" ? [0,2,1] : [0,1,2];
+    const scale = size.map((v,k)=>v*(Array.isArray(n.scale) ? n.scale[axes[k]] : n.scale ?? 1));
     const q = new Quaternion();
     if (n.quaternion) q.fromArray(n.quaternion).normalize();
     if (n.rotation) q.setFromEuler(new Euler(...n.rotation.map(v=>v*Math.PI/180),'XYZ'));
+    // The common shader intersects XZ/+Y. Compose the XY/+Z basis on the right.
+    if (p.kind === 'quad') q.multiply(new Quaternion(Math.SQRT1_2,0,0,Math.SQRT1_2));
     const emission = linear(m.emissive ?? '#000').map(v=>v*(m.emissiveIntensity ?? 1));
     const absorb = linear(m.attenuationColor).map(v=>v===0 ? 1e20 : -Math.log(v)/(m.attenuationDistance ?? 1));
     if (m.transmission > 0) u.uGlass.value = i;

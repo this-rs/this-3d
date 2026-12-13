@@ -107,7 +107,7 @@ function same(a,b){
   for(let i=0;i<b.length;i++)if(a[i]!==b[i])return false;
   return true;
 }
-function primitive(g){
+function primitive(g,authored){
   const p=g.parameters;
   require(p && g.index && !Object.keys(g.morphAttributes).length &&
     g.drawRange.start===0 && g.drawRange.count===Infinity,'expected an entire indexed primitive');
@@ -124,16 +124,21 @@ function primitive(g){
     result={kind:'cylinder',radius:p.radiusTop,height:p.height};
     make=()=>new CylinderGeometry(p.radiusTop,p.radiusBottom,p.height,p.radialSegments,p.heightSegments);
   }else if(g.type==='PlaneGeometry'){
-    result={kind:'plane',width:p.width,depth:p.height};
-    make=()=>new PlaneGeometry(p.width,p.height,p.widthSegments,p.heightSegments).rotateX(-Math.PI/2);
+    const quad=authored==='quad';
+    result=quad ? {kind:'quad',width:p.width,height:p.height} : {kind:'plane',width:p.width,depth:p.height};
+    make=()=>{
+      const geometry=new PlaneGeometry(p.width,p.height,p.widthSegments,p.heightSegments);
+      return quad ? geometry : geometry.rotateX(-Math.PI/2);
+    };
   }else throw new TypeError('Optics capture: unsupported primitive '+g.type);
-  let ref=templates.get(g);
-  if(!ref){
+  let entry=templates.get(g);
+  if(entry?.kind!==result.kind){
     require(Object.entries(p).every(([k,v])=>!k.endsWith('Segments') ||
       Number.isInteger(v) && v>0 && v<=256),'unsupported primitive segmentation');
-    ref=make();
-    templates.set(g,ref);
+    entry={kind:result.kind,ref:make()};
+    templates.set(g,entry);
   }
+  const {ref}=entry;
   require(ref.type===g.type && Object.keys(ref.parameters).every(k=>p[k]===ref.parameters[k]) &&
     same(g.attributes.position?.array,ref.attributes.position.array) &&
     same(g.attributes.normal?.array,ref.attributes.normal.array) && same(g.index.array,ref.index.array),
@@ -214,11 +219,11 @@ export function captureOpticsScene({scene,camera,objects,target},source){
   const assign=captureMaterials(doc);
   for(const node of doc.nodes){
     const o=objects.get(node.id);
-    require(!node.parent && node.primitive && ['sphere','box','cylinder','plane'].includes(node.primitive.kind) &&
+    require(!node.parent && node.primitive && ['sphere','box','cylinder','plane','quad'].includes(node.primitive.kind) &&
       o?.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && o.parent===scene && o.name===node.id &&
       !o.children.length && o.onBeforeRender===Mesh.prototype.onBeforeRender,'expected root primitive '+node.id);
     transform(o);
-    const p=primitive(o.geometry);
+    const p=primitive(o.geometry,node.primitive.kind);
     if(p.kind!==node.primitive.kind)node.primitive=p;
     else for(const [k,v] of Object.entries(p))set(node.primitive,k,v,k==='radius' ? .5 : 1);
     vector(node,'position',o.position);
@@ -231,7 +236,7 @@ export function captureOpticsScene({scene,camera,objects,target},source){
       node.quaternion=o.quaternion.toArray();
     }
     assign(node,o.material);
-    require(p.kind!=='plane' || o.material.transmission===0,'transmission needs a closed solid');
+    require((p.kind!=='plane' && p.kind!=='quad') || o.material.transmission===0,'transmission needs a closed solid');
     set(node,'visible',scene.visible && o.visible && o.material.visible && o.layers.test(camera.layers),true);
     set(node,'castsShadow',o.castShadow,false);
     set(node,'receivesShadow',o.receiveShadow,false);

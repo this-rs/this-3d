@@ -41,3 +41,11 @@ test('unsupported GPU inputs fail explicitly rather than losing scene content',(
   reject({lights:Array(9).fill({kind:'point'})},/8 lights/);
   reject({nodes:Array.from({length:25},(_,i)=>({id:String(i),primitive:{kind:'box'}}))},/24 nodes/);
 });
+
+test('analytic WebGL accepts finite opaque XY quads but rejects transmissive sheets',()=>{
+  const node={id:'panel',primitive:{kind:'quad',width:2,height:3},rotation:[0,32,28],scale:[1.4,.65,4]};
+  const scene={version:'2',nodes:[node]};
+  deepEqual(validateGpuOpticsScene(scene),scene);
+  throws(()=>validateGpuOpticsScene({...scene,nodes:[{...node,material:'glass'}],
+    materials:[{id:'glass',transmission:1}]}),/closed/);
+});
