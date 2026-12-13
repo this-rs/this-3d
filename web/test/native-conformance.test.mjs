@@ -4,6 +4,8 @@ import {execFileSync,spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {PhysicsWorld} from '@this-rs/3d/physics';
+import {firstNativeDifference} from './support/native-trace-comparison.mjs';
+import {makePortableTrace} from './support/portable-world-trace.mjs';
 
 const input=readFileSync(new URL('../examples/native-conformance/fixture.json',import.meta.url));
 const fixture=JSON.parse(input);
@@ -12,17 +14,7 @@ const jointFixture=JSON.parse(jointInput);
 const ids=fixture.world.scene.nodes.map(n=>n.id);
 
 async function webTrace(document=fixture){
-  const world=await createWorld(document.world,{journalLimit:0});
-  try{
-    const frames=Array.from({length:document.ticks},()=>{
-      const {tick,commands,events,despawned,sensorEvents}=world.step();
-      deepEqual(commands,[]);deepEqual(events,[]);
-      return {tick,poses:document.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned,
-        ...(sensorEvents?{sensorEvents}:{})};
-    });
-    for(const event of frames.flatMap(f=>f.despawned))deepEqual(world.removal(event.id),event);
-    return {format:document.format,frames};
-  }finally{world.dispose();}
+  return makePortableTrace(createWorld,document,deepEqual);
 }
 function position(trace,id,tick){
   return trace.frames[tick-1].poses[ids.indexOf(id)]?.position??null;
@@ -55,27 +47,9 @@ function assertScenario(trace){
   ok(event.position[1]<-4);
   equal(position(trace,'outlier',120),null);
 }
-function compare(native,web,sceneIds=ids){
-  equal(native.format,web.format);
-  equal(native.frames.length,web.frames.length);
-  for(const [i,frame] of native.frames.entries()){
-    const ref=web.frames[i];equal(frame.tick,ref.tick);
-    deepEqual(frame.sensorEvents,ref.sensorEvents,`sensorEvents at tick ${frame.tick}`);
-    equal(frame.poses.length,ref.poses.length);
-    for(const [j,p] of frame.poses.entries()){
-      const q=ref.poses[j], label=`tick ${frame.tick}, ${sceneIds[j]}`;
-      if(p===null||q===null){equal(p,q,`missing pose at ${label}`);continue;}
-      equal(p.id,q.id,label);
-      near(p.position,q.position,p.id==='ball'?.01:2e-5,label+' position');
-      const orientationDistance=Math.min(distance(p.rotation,q.rotation),distance(p.rotation,q.rotation.map(v=>-v)));
-      ok(orientationDistance<=2e-4,`rotation differs by ${orientationDistance} at ${label}`);
-    }
-    const identity=({id,tick,reason})=>({id,tick,reason});
-    deepEqual(frame.despawned.map(identity),ref.despawned.map(identity),`despawn at tick ${frame.tick}`);
-    for(const [k,event] of frame.despawned.entries()){
-      near(event.position,ref.despawned[k].position,2e-5,`despawn position at tick ${frame.tick}`);
-    }
-  }
+function compare(native,web,sceneIds=ids,fixtureName='fixture.json',reference='native CLI',candidate='Node World'){
+  const diff=firstNativeDifference(native,web,{fixture:fixtureName,sceneIds,reference,candidate});
+  equal(diff,null,'ABI mismatch '+JSON.stringify(diff));
 }
 
 test('portable rigid fixture exercises the public web world',async()=>assertScenario(await webTrace()));
@@ -119,7 +93,7 @@ test('spherical joint holds a local-anchor pendulum in the public web world',asy
 test('native spherical joint matches the public web pendulum at each tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const native=nativeTrace(jointInput);
   assertJointSwing(native);
-  compare(native,await webTrace(jointFixture),['pivot','bob']);
+  compare(native,await webTrace(jointFixture),['pivot','bob'],'spherical-joint.json');
 });
 
 const wallInput=readFileSync(new URL('../examples/native-conformance/thin-wall.json',import.meta.url));
@@ -152,7 +126,7 @@ test('public web World stops a 96 m/s sphere at a 4 cm slab above the floor',asy
 test('native collision response agrees with the clear-lane and thin-wall web controls',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const native=nativeTrace(wallInput);
   assertThinWall(native);
-  compare(native,await webTrace(wallFixture),['slab','stopped','open-lane']);
+  compare(native,await webTrace(wallFixture),['slab','stopped','open-lane'],'thin-wall.json');
 });
 
 const pusherInput=readFileSync(new URL('../examples/native-conformance/kinematic-pusher.json',import.meta.url));
@@ -188,7 +162,7 @@ test('native kinematic push and ballistic continuation match web frame by frame'
     const native=nativeTrace(pusherInput),web=await webTrace(pusherFixture);
     assertKinematicPush(native);
     assertKinematicPush(web);
-    compare(native,web,pusherIds);
+    compare(native,web,pusherIds,'kinematic-pusher.json');
   });
 
 test('web checkpoint resumes the moving push and the later release without new inputs',async()=>{
@@ -255,7 +229,7 @@ test('accepted near-unit root quaternions produce the same fresh web trajectory 
   for(const scale of [.99991,1.00009]){
     const variant=withScaledWallQuaternion(scale), trace=await webTrace(variant);
     assertAuthoredRotation(trace);
-    compare(trace,base,rotatedIds);
+    compare(trace,base,rotatedIds,'rotated-box.json scaled '+scale,'Node scaled','Node base');
     for(const {poses:[wall]} of trace.frames)ok(Math.abs(Math.hypot(...wall.rotation)-1)<2e-7);
     const world=await createWorld(variant.world);
     try{
@@ -279,13 +253,13 @@ test('native authored rotations and their collider response match public web eac
     const native=nativeTrace(rotatedInput),web=await webTrace(rotatedFixture);
     assertAuthoredRotation(native);
     assertAuthoredRotation(web);
-    compare(native,web,rotatedIds);
+    compare(native,web,rotatedIds,'rotated-box.json');
     for(const scale of [.99991,1.00009]){
       const variant=withScaledWallQuaternion(scale);
       const scaledNative=nativeTrace(JSON.stringify(variant)), scaledWeb=await webTrace(variant);
       assertAuthoredRotation(scaledNative);
-      compare(scaledNative,scaledWeb,rotatedIds);
-      compare(scaledNative,native,rotatedIds);
+      compare(scaledNative,scaledWeb,rotatedIds,'rotated-box.json scaled '+scale);
+      compare(scaledNative,native,rotatedIds,'rotated-box.json scaled '+scale,'native scaled','native base');
     }
   });
 
@@ -335,7 +309,7 @@ test('native revolute hinge and independent physical controls match public Web e
     const native=nativeTrace(revoluteInput),web=await webTrace(revoluteFixture);
     assertRevolute(native);
     assertRevolute(web);
-    compare(native,web,revoluteIds);
+    compare(native,web,revoluteIds,'revolute-joint.json');
   });
 
 test('revolute Web checkpoint resumes the constrained pose and receipts exactly',async()=>{
@@ -376,7 +350,7 @@ test('well-inside authored hinge alignment tolerances work in Web and the availa
   hinge.axisB=[.00002,0,Math.sqrt(1-.00002**2)];
   const web=await webTrace(fixture);
   equal(web.frames[0].tick,1);
-  if(process.env.THIS_3D_NATIVE_RUNNER)compare(nativeTrace(JSON.stringify(fixture)),web,revoluteIds);
+  if(process.env.THIS_3D_NATIVE_RUNNER)compare(nativeTrace(JSON.stringify(fixture)),web,revoluteIds,'revolute-joint.json near-limit');
 });
 
 const capsuleInput=readFileSync(new URL('../examples/native-conformance/oriented-capsule.json',import.meta.url));
@@ -415,7 +389,7 @@ test('native local-Y capsule geometry matches public Web, including both clear l
     const native=nativeTrace(capsuleInput),web=await webTrace(capsuleFixture);
     assertOrientedCapsule(native);
     assertOrientedCapsule(web);
-    compare(native,web,capsuleIds);
+    compare(native,web,capsuleIds,'oriented-capsule.json');
   });
 
 const capsuleDropInput=readFileSync(new URL('../examples/native-conformance/capsule-drop.json',import.meta.url));
@@ -453,7 +427,7 @@ test('native dynamic capsule drops match both oriented Web support elevations fr
     const native=nativeTrace(capsuleDropInput),web=await webTrace(capsuleDropFixture);
     assertCapsuleDrop(native);
     assertCapsuleDrop(web);
-    compare(native,web,capsuleDropIds);
+    compare(native,web,capsuleDropIds,'capsule-drop.json');
   });
 
 const compoundInput=readFileSync(new URL('../examples/native-conformance/compound-flank.json',import.meta.url));
@@ -496,7 +470,7 @@ test('native colliders conform for a rotated fixed compound and a moving compoun
     const web=await webTrace(source), native=nativeTrace(JSON.stringify(source));
     assertCompoundFlank(web);
     assertCompoundFlank(native);
-    compare(native,web,compoundIds);
+    compare(native,web,compoundIds,'compound-flank.json');
   }
 });
 
@@ -540,7 +514,7 @@ test('native kinematic compound contact, clamp and coast match public Web withou
     const native=nativeTrace(kinematicCompoundInput), web=await webTrace(kinematicCompoundFixture);
     assertKinematicCompound(native);
     assertKinematicCompound(web);
-    compare(native,web,kinematicCompoundIds);
+    compare(native,web,kinematicCompoundIds,'kinematic-compound.json');
   });
 
 test('same-build Web checkpoint continues the kinematic compound path and post-stop coast',async()=>{
@@ -587,7 +561,7 @@ test('native prismatic rail matches the public Web pose trace at unchanged toler
   {skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
     const native=nativeTrace(railInput),web=await webTrace(railFixture);
     assertRail(native);
-    compare(native,web,railIds);
+    compare(native,web,railIds,'prismatic-joint.json');
   });
 
 test('prismatic World preflight rejects invalid endpoints, frames, axes and limits',async()=>{
@@ -670,7 +644,7 @@ test('mutual collision masks stop a ball; one-way mask overlap does not',async()
 test('native collision masks match the public web world at each tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const native=nativeTrace(collisionInput);
   assertCollisionGroups(native);
-  compare(native,await webTrace(collisionFixture),collisionFixture.world.scene.nodes.map(n=>n.id));
+  compare(native,await webTrace(collisionFixture),collisionFixture.world.scene.nodes.map(n=>n.id),'collision-groups.json');
 });
 test('collision masks reject malformed values before construction; checkpoint preserves filtered pairs',async()=>{
   for(const groups of [null, 65535, [1], [1,2,3], [1,-1], [65536,1], [1,1.5], ['1',1]]){
@@ -744,7 +718,7 @@ test('portable sensor fixture distinguishes traversable, filtered and solid cont
 test('native sampled sensors match Web pose transitions on every accepted tick',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const native=nativeTrace(sensorsInput);
   assertSensorScenario(native);
-  compare(native,await webTrace(sensorsFixture),sensorsFixture.world.scene.nodes.map(n=>n.id));
+  compare(native,await webTrace(sensorsFixture),sensorsFixture.world.scene.nodes.map(n=>n.id),'sensors.json');
 });
 
 test('the installed Web sensor scenario resumes from an occupied sampled checkpoint',async()=>{
