@@ -82,7 +82,10 @@ Reduced fluid models are not a general free-surface solver.
 ## G4. Networking
 
 **Baseline:** state snapshots/deltas with incarnation and stale-packet handling
-in `crates/world`; no transport or production multiplayer stack.
+in `crates/world`. The [pose authority](replication-authority.md) selects
+client-relative deltas from bounded committed history and falls back to a
+snapshot after a lost baseline. Still no wire codec, transport or production
+multiplayer stack.
 
 1. Provide a host-owned authoritative reference over a replaceable transport.
    Define visible, versioned wire snapshots and typed commands/RPC and
