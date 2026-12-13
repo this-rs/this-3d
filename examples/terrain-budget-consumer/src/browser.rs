@@ -11,7 +11,12 @@ use this_3d_world::{
     terrain_edit::{HeightBrush, TerrainEdit, TerrainEditor},
 };
 
+use this_3d_world::terrain_lod::{
+    CoarseTerrainView, TerrainViewLod, build_coarse_terrain_view, select_terrain_view_lod,
+};
+
 struct Viewport {
+    alternate: Vec<CoarseTerrainView>,
     authored: Vec<TerrainChunk>,
     cache: TerrainChunks,
     samples: usize,
@@ -32,6 +37,7 @@ impl Viewport {
         )
         .unwrap();
         Self {
+            alternate: Vec::new(),
             authored: Vec::new(),
             cache,
             samples: 0,
@@ -100,6 +106,7 @@ pub extern "C" fn terrain_apply(phase: u32) -> u32 {
             3 => view.update(&[win(0.25), win(16.25)]),
             4 => {
                 view.authored.clear();
+                view.alternate.clear();
                 view.update(&[])
             }
             5 => {
@@ -123,6 +130,35 @@ pub extern "C" fn terrain_apply(phase: u32) -> u32 {
                     assert!(receipt.dirty_chunks.contains(&coord));
                     view.authored
                         .push(editor.generate_chunk(coord).unwrap().chunk);
+                }
+                0
+            }
+            6 => {
+                *view = Viewport::new();
+                let grid = view.cache.grid();
+                let mut editor = TerrainEditor::new(
+                    grid,
+                    |x, z| 0.125 * x + 0.25 * z + 0.0078125 * x * z + 0.0009765625 * z * z,
+                    16,
+                    2,
+                )
+                .unwrap();
+                editor
+                    .apply(
+                        0,
+                        TerrainEdit::Raise(HeightBrush {
+                            x: 9,
+                            z: 9,
+                            radius: 2,
+                            delta: 1.25,
+                        }),
+                    )
+                    .unwrap();
+                for coord in [ChunkCoord::new(0, 0), ChunkCoord::new(1, 0)] {
+                    let chunk = editor.generate_chunk(coord).unwrap().chunk;
+                    view.alternate
+                        .push(build_coarse_terrain_view(&chunk).unwrap());
+                    view.authored.push(chunk);
                 }
                 0
             }
@@ -187,4 +223,30 @@ pub extern "C" fn terrain_items(index: u32, channel: u32) -> u32 {
         3 => c.triangles.len() as u32,
         _ => 0,
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn terrain_lod_count(i: u32) -> u32 {
+    read(|v| v.alternate[i as usize].triangles.len())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn terrain_lod_indices(i: u32) -> u32 {
+    read(|v| v.alternate[i as usize].triangles.as_ptr() as usize)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn terrain_lod_error(i: u32) -> f64 {
+    VIEW.with(|v| v.borrow().alternate[i as usize].max_vertical_error)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn terrain_lod_select(i: u32, pixels_per_metre: f64, prior: u32) -> u32 {
+    let previous = if prior == 0 {
+        TerrainViewLod::Fine
+    } else {
+        TerrainViewLod::Coarse
+    };
+    match select_terrain_view_lod(terrain_lod_error(i), pixels_per_metre, 0.70, 0.10, previous) {
+        Ok(TerrainViewLod::Fine) => 0,
+        Ok(TerrainViewLod::Coarse) => 1,
+        Err(_) => 2,
+    }
 }
