@@ -2,7 +2,7 @@ import test from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
-import {lab} from '../examples/world-fixture.mjs';
+import {lab} from '../support/world-fixture.mjs';
 
 test('a late controller commits a short movement without stopping the world',async t=>{
   const w=await createWorld(lab);t.after(()=>w.dispose());

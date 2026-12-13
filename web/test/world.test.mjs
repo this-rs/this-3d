@@ -1,7 +1,7 @@
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import test from 'node:test';
 import {createWorld} from '@this-rs/3d/world';
-import {lab} from '../examples/world-fixture.mjs';
+import {lab} from '../support/world-fixture.mjs';
 
 test('one scene drives a commanded actor and a kinematic platform with no renderer',async t=>{
   const w=await createWorld(lab);t.after(()=>w.dispose());

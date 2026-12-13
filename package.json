@@ -25,6 +25,7 @@
   "files": [
     "web/src",
     "web/examples",
+    "web/support",
     "web/authoring"
   ],
   "exports": {
