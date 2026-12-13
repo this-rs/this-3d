@@ -11,9 +11,10 @@ use this_harness::{
     Reply, Request, Running, Stop, ToolCall, ToolSpec, Toolbox, Transport,
 };
 
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
     "world_preview",
     "world_commit",
+    "world_replay",
     "lab_compare",
     "lab_compare",
 ];
@@ -107,8 +108,13 @@ impl Shared {
                     .ok_or("proposition absente ou invalide")?;
                 json!({"baseRevision":0,"proposal":proposal})
             }
-            2 => json!({"revision":1,"baseline":"midpoint","candidate":"integrated"}),
-            3 => json!({"revision":1,"baseline":"midpoint","candidate":"invalid-negative"}),
+            2 => {
+                let responses = self.replies.borrow();
+                let result = responses[1].result.as_ref().ok_or("validation absente")?;
+                json!({"revision":result["revision"],"documentHash":result["documentHash"]})
+            }
+            3 => json!({"revision":1,"baseline":"midpoint","candidate":"integrated"}),
+            4 => json!({"revision":1,"baseline":"midpoint","candidate":"invalid-negative"}),
             _ => return Err("appel au-delà de la fixture".into()),
         })
     }
@@ -143,7 +149,7 @@ impl Transport for Scripted {
         if self.shared.replies.borrow().len() != stage {
             return Err(fail("un outil annoncé n'a pas rendu son résultat"));
         }
-        if request.tools().len() != 3
+        if request.tools().len() != 4
             || !TOOLS
                 .iter()
                 .all(|n| request.tools().iter().any(|t| t.name == *n))
@@ -175,7 +181,7 @@ impl Transport for Scripted {
             }
         }
         if stage == TOOLS.len() {
-            let text = "Le scénario scripté a reçu trois résultats et un refus attendu.";
+            let text = "Le scénario scripté a reçu quatre résultats et un refus attendu.";
             delta(text);
             return Ok(Reply {
                 text: text.into(),
@@ -219,18 +225,30 @@ fn summary(stage: usize, reply: &HostReply) -> Value {
         .expect("positive result was validated");
     match stage {
         0 => json!({"proposal": v["proposal"]}),
-        1 => json!({"revision": v["revision"]}),
-        2 => json!({"acceptance":{"accepted": v["acceptance"]["accepted"]}}),
+        1 => json!({"revision": v["revision"],"documentHash": v["documentHash"]}),
+        2 => v.clone(),
+        3 => json!({"acceptance":{"accepted": v["acceptance"]["accepted"]}}),
         _ => unreachable!("negative results do not carry a positive summary"),
     }
 }
 
-fn validate_reply(stage: usize, reply: &HostReply) -> Result<(), String> {
+fn hash(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn validate_reply(stage: usize, reply: &HostReply, arguments: &Value) -> Result<(), String> {
     if reply.id != stage as u64 + 1 {
         return Err("identifiant de réponse hors séquence".into());
     }
-    if stage == 3 {
-        return if !reply.ok && reply.error.as_deref() == Some(NEGATIVE_REASON) {
+    if stage == 4 {
+        return if !reply.ok
+            && reply.result.is_none()
+            && reply.error.as_deref() == Some(NEGATIVE_REASON)
+        {
             Ok(())
         } else {
             Err("le scénario négatif n'a pas rendu le refus attendu".into())
@@ -247,8 +265,23 @@ fn validate_reply(stage: usize, reply: &HostReply) -> Result<(), String> {
         0 => result["proposal"]
             .as_str()
             .is_some_and(|s| !s.is_empty() && s.len() <= 256),
-        1 => result["revision"].as_u64() == Some(1),
-        2 => result.pointer("/acceptance/accepted") == Some(&Value::Bool(true)),
+        1 => result["revision"].as_u64() == Some(1) && hash(&result["documentHash"]),
+        2 => {
+            let ticks = match (result.get("triggerTick"), result.get("passageTick")) {
+                (Some(Value::Null), Some(Value::Null)) => true,
+                (Some(a), Some(b)) => {
+                    matches!((a.as_u64(),b.as_u64()),(Some(t),Some(p)) if t > 0 && t < p && p <= 150)
+                }
+                _ => false,
+            };
+            result.as_object().is_some_and(|r| r.len() == 6)
+                && result["revision"] == arguments["revision"]
+                && result["documentHash"] == arguments["documentHash"]
+                && hash(&result["receiptDigest"])
+                && ticks
+                && result.get("controlPassage") == Some(&Value::Null)
+        }
+        3 => result.pointer("/acceptance/accepted") == Some(&Value::Bool(true)),
         _ => false,
     };
     if correct {
@@ -271,6 +304,10 @@ impl Toolbox for Bridge {
                 "Valider la seule proposition admissible de la fixture.",
             ),
             (
+                "world_replay",
+                "Rejouer une révision validée et obtenir le reçu physique.",
+            ),
+            (
                 "lab_compare",
                 "Comparer les deux méthodes sur une copie de la fixture.",
             ),
@@ -289,6 +326,7 @@ impl Toolbox for Bridge {
         vec![
             Declaration::new("world_preview", Effect::Read),
             Declaration::new("world_commit", Effect::Write),
+            Declaration::new("world_replay", Effect::Read),
             Declaration::new("lab_compare", Effect::Read),
         ]
     }
@@ -314,7 +352,7 @@ impl Toolbox for Bridge {
             Ok(Err(reason)) => return self.failed(reason),
             Err(_) => return self.failed("réponse du pont stdio perdue"),
         };
-        if let Err(reason) = validate_reply(stage, &reply) {
+        if let Err(reason) = validate_reply(stage, &reply, &call.arguments) {
             return self.failed(reason);
         }
         let outcome = if reply.ok {
@@ -372,7 +410,7 @@ fn run() -> Result<(), String> {
             _ => {}
         },
     );
-    let result = block_on(harness.send("Prévisualise et valide l'écluse, compare deux méthodes et vérifie le refus du contrôle négatif."));
+    let result = block_on(harness.send("Prévisualise et valide l'écluse, rejoue la révision confirmée, compare deux méthodes et vérifie le refus du contrôle négatif."));
     // Drop the only sender so the stdio worker releases stdout after its final response.
     drop(harness);
     if let Some(reason) = shared.error.borrow().as_ref() {
@@ -387,7 +425,7 @@ fn run() -> Result<(), String> {
     let results: Vec<_> = expected
         .iter()
         .enumerate()
-        .map(|(i, (id, name))| (id.clone(), name.clone(), i == 3, false))
+        .map(|(i, (id, name))| (id.clone(), name.clone(), i == 4, false))
         .collect();
     let stop = Stop::Refused(NEGATIVE_REASON.into());
     if result != Running::Ran(stop.clone())
@@ -398,14 +436,14 @@ fn run() -> Result<(), String> {
         || events.stopped.as_ref().map(|(stop, _)| stop) != Some(&stop)
     {
         return Err(format!(
-            "le harnais réel n'a pas terminé les quatre appels attendus: {result:?}"
+            "le harnais réel n'a pas terminé les cinq appels attendus: {result:?}"
         ));
     }
     output(
         &mut io::stdout().lock(),
         &json!({
             "done":true, "transport":"scripted", "harnessCommit":PIN,
-            "requests":4, "revision":1, "negativeRefused":true,
+            "requests":5, "replay":summary(2, &shared.replies.borrow()[2]), "revision":1, "negativeRefused":true,
             "negativeReason":NEGATIVE_REASON,"runStop":"refused", "turns":events.stopped.as_ref().unwrap().1,
         }),
     )

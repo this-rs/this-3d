@@ -31,16 +31,20 @@ modèle ne reçoit de requête GQL, de chemin d'accès ou de capacité d'écritu
 
 ## Ce que le test couvre
 
-1. Un **vrai tour du crate `this-harness`**, avec un transport scripté, appelle trois
+1. Un **vrai tour du crate `this-harness`**, avec un transport scripté, appelle quatre
    outils étroits. Le harnais demande d'ajouter la porte, puis valide la proposition
    liée à la révision. L'édition passe par le SceneEditor et un vrai World qui vérifie
    que le collider correspond au modèle. Une proposition périmée ne modifie rien.
-2. Sur deux Worlds Rapier isolés, le capteur est observé au tick 22. L'hôte
+2. Pendant le tour, le harnais demande un rejeu lié à la révision et à
+   son empreinte. Il reçoit et vérifie le reçu avant de poursuivre.
+   Sur deux Worlds Rapier isolés, le capteur est observé au tick 22. L'hôte
    reconstruit le cas traité avec une trajectoire bornée à partir du tick
    observé ; le témoin reste fermé. Les deux traces concordent jusqu'au
    déclenchement. La bouée franchit le passage au tick 86 dans le cas traité
    et ne franchit pas dans le témoin. Chromium représente **les octets de
-   l'artefact du tour**, dans deux dimensions de canvas.
+   l'artefact du tour**, dans deux dimensions de canvas. Le lecteur hors
+   ligne affiche le même identifiant de reçu. Avec `--sensor-miss`, le capteur
+   décalé ne déclenche rien : les deux portes restent fermées.
 3. À partir de la face physique de la porte, l'hôte compare deux intégrations
    hydrostatiques bornées. Dans ce cas, le point milieu donne 3 267,65 N nets
    contre 3 287,92 N pour l'intégration de la partie mouillée. L'oracle
@@ -54,9 +58,9 @@ modèle ne reçoit de requête GQL, de chemin d'accès ou de capacité d'écritu
    lecture seule. La relecture vérifie les **octets JSON originaux des
    rapports**, et non un réencodage de leurs flottants.
 
-Le témoin s'arrête sur le refus attendu de la quatrième requête. `done: true`
+Le témoin s'arrête sur le refus attendu de la cinquième requête. `done: true`
 qualifie l'expérience ; `runStop: "refused"` est le vrai arrêt du harnais, pas
-un succès fabriqué du quatrième appel.
+un succès fabriqué du cinquième appel.
 
 ## Limites
 

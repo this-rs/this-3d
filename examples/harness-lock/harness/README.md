@@ -1,16 +1,16 @@
 # Écluse : harnais Rust à transport scripté
 
 Le binaire appelle le vrai `this_harness::Harness` au commit épinglé, sans modèle,
-clé ou réseau de production. Il annonce quatre appels via stdout NDJSON et attend
+clé ou réseau de production. Il annonce cinq appels via stdout NDJSON et attend
 les réponses du parent sur stdin. Le transport vérifie la présence de chaque
 résultat dans le vrai transcript du tour avant d'émettre l'appel suivant. Le seul
 effet déclaré d'écriture est le commit de la proposition de la fixture.
 
-- Requête : `{id,tool,args}`, avec les IDs entiers 1, 2, 3, 4.
-- Réponse : `{id,ok,result?,error?}` avec le même ID. Le quatrième appel doit
+- Requête : `{id,tool,args}`, avec les IDs entiers 1, 2, 3, 4, 5.
+- Réponse : `{id,ok,result?,error?}` avec le même ID. Le cinquième appel doit
   être un vrai refus `negative-side-force`. Un refus de preview, commit ou
-  comparaison positive, y compris un ticket périmé, termine le binaire en erreur.
-- Succès : `{done:true,transport:"scripted",harnessCommit,requests:4,revision:1,negativeRefused:true,negativeReason:"negative-side-force",runStop:"refused",turns}`.
+  rejeu ou comparaison positive, y compris un ticket périmé, termine le binaire en erreur.
+- Succès : `{done:true,transport:"scripted",harnessCommit,requests:5,revision:1,replay,negativeRefused:true,negativeReason:"negative-side-force",runStop:"refused",turns}`.
   Absence de succès et code non nul à toute erreur.
 
 Chaque ligne est bornée à 64 Kio, saut de ligne compris. Un travailleur stdio

@@ -75,3 +75,16 @@ test('receipt is immutable, deterministic and detached from caller-owned inputs'
   datum.leftDepth=.19;
   assert.equal(a.datum.leftDepth,0);
 });
+
+test('matching nonzero net force cannot hide equal unilateral errors',()=>{
+  const datum={gateHeight:1.10,width:1.90,panelCount:4,leftDepth:.63,rightDepth:.355};
+  for (const [leftDepth,rightDepth,sign] of [[datum.leftDepth,datum.rightDepth,1],[datum.rightDepth,datum.leftDepth,-1]]) {
+    const report=compareGatePressure({revision:1,baseline:'integrated',candidate:'midpoint',datum:{...datum,leftDepth,rightDepth}});
+    near(report.candidate.netForceN,sign*2524.4195625);
+    near(report.candidate.netForceN,report.oracle.netForceN);
+    near(report.oracle.leftForceN-report.candidate.leftForceN,59.6448);
+    near(report.oracle.rightForceN-report.candidate.rightForceN,59.6448);
+    assert.equal(report.candidate.admissible,true);
+    assert.equal(report.acceptance.reason,'oracle-error');
+  }
+});

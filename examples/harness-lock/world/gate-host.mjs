@@ -77,6 +77,18 @@ export async function runGateExperiment(approved){
   const document=structuredClone(approved);
   const closedRun=await observedRun(document);
   const tick=closedRun.triggerTick;
+  if(tick===null){
+    const sameRun=await observedRun(document);
+    if(JSON.stringify(closedRun)!==JSON.stringify(sameRun)||closedRun.passageTick!==null||
+       sameRun.frames.some(frame=>Math.abs(frame.gate.position[1]-closed[1])>1e-6)){
+      throw new Error('missed sensor changed the gate or passage');
+    }
+    return {triggerTick:null,control:closedRun,treatment:sameRun,
+      divergence:{passageTick:null,finalBuoyDeltaX:0},
+      verification:{matchingPrefix:true,configuredLiftTicks:0,stepsPerRun:MAX_TICK,
+        sameCommittedScene:true,method:'no sensor entry; isolated replays with no motion scheduled',
+        documentDigest:await digest(document),receiptDigest:await digest([closedRun.frames,sameRun.frames])}};
+  }
   if(!Number.isSafeInteger(tick)||tick<1||tick>=MAX_TICK-18)throw new Error('closed control never reached the sensor in the trigger window');
   // World paths are immutable. Reconstruct in isolation from the confirmed
   // sensor receipt and prove that both runs are the same through that tick.
@@ -97,8 +109,10 @@ export async function runGateExperiment(approved){
       documentDigest:await digest(document),receiptDigest:await digest([closedRun.frames,openRun.frames])}};
 }
 
-export async function createGateHost(){
-  let source=structuredClone(base), world=await createWorld(source), revision=0, behavior=null;
+export async function createGateHost({sensorMiss=false}={}){
+  const sourceDocument=structuredClone(base);
+  if(sensorMiss)sourceDocument.scene.nodes.find(node=>node.id==='sensor-mark').position[2]=1.4;
+  let source=sourceDocument, world=await createWorld(source), revision=0, behavior=null;
   let documentDigest=await digest(source), proposal=null, disposed=false;
   const live=()=>{if(disposed)throw new Error('gate host disposed');};
   function snapshot(){
@@ -146,10 +160,17 @@ export async function createGateHost(){
       old.dispose();
       return snapshot();
     },
-    async experiment(){
+    async experiment(input){
       live();
       if(behavior!==BEHAVIOR)throw new Error('commit the gate before running an experiment');
-      return runGateExperiment(source);
+      fields(input,['revision','documentHash']);
+      validateRevision(input.revision,revision);
+      if(input.documentHash!==documentDigest)throw new Error('stale document');
+      const report=await runGateExperiment(source);
+      live();
+      validateRevision(input.revision,revision);
+      if(input.documentHash!==documentDigest)throw new Error('stale document');
+      return report;
     },
     dispose(){
       if(disposed)return;
