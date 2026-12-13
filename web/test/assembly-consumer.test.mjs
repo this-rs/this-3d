@@ -3,7 +3,7 @@ import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {prepareAssembly} from '../examples/assembly/prepare.mjs';
-import {definition,instances,worldSource} from '../examples/assembly/fixture.mjs';
+import {definition,instances,worldSource} from './support/assembly-fixture.mjs';
 
 test('same manifest installs two detached name-scoped assemblies in real Three and World',async t=>{
   const original=structuredClone({worldSource,definition,instances});
