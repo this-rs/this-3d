@@ -18,6 +18,39 @@ Project-specific scenery, meshes, procedural development, learned behavior,
 Obrain memory, accounts and saves stay with the game. this-descriptor validates
 game entities separately; the renderer and physics don't require it.
 
+
+## Engine scope and next milestones
+
+The simulation and its adapters are separate. A rendering feature is not a
+physics feature, and an isolated numerical experiment is not a World feature.
+
+| Area | Available today | Not provided |
+| --- | --- | --- |
+| Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
+| Terrain | Budgeted fixed-resolution chunks for up to 16 interests; model LOD is a separate, visual-only feature. | No terrain LOD or mixed-resolution seams. |
+| Mechanics | Rapier advances rigid bodies, contacts and joints. The separate structural checks calculate load margins. | No material fracture or whole-world energy balance. A negative margin never breaks a body. |
+| Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. | No general moving free-surface solver or cross-solver energy ledger. |
+
+**Proposed order of work** (not release commitments):
+
+1. **Terrain LOD** ([#15](https://github.com/this-rs/this-3d/issues/15)): start
+   with visual levels under the existing cache and staging budgets. Prove
+   crack-free transitions, stable collision geometry across visual swaps, and
+   no visible or collidable regression when a replacement is refused.
+2. **Energy diagnostics** ([#14](https://github.com/this-rs/this-3d/issues/14)):
+   start with an opt-in, per-tick rigid-body ledger in joules. Compare changes
+   in kinetic and gravitational potential energy with supported work and
+   dissipation terms; report any unexplained residual, not an invented loss.
+   Use conservative, driven and dissipative controls, with replay checks.
+   Cross-solver accounting and fracture are separate work.
+3. **Fracture** ([#14](https://github.com/this-rs/this-3d/issues/14)): only claim
+   a supported fracture model after a bounded material test checks the failure
+   criterion, fragment mass and momentum, energy accounting and replay.
+   The current load checks remain diagnostics.
+4. **Bevy interoperability** ([#15](https://github.com/this-rs/this-3d/issues/15)):
+   keep any adapter downstream and optional. Start with a snapshot consumer;
+   prove it does not introduce a second authoritative clock or simulation.
+
 ## Render the same scene in Three.js and Rust
 
 [Compare the two renderers](web/examples/optics/README.md) with a glass lens
