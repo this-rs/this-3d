@@ -55,6 +55,7 @@ jobs:
             node scripts/asset-witness.cjs
             node scripts/world-conformance.cjs
           fi
+          node scripts/authored-play.mjs
           node scripts/asset-variant-lod.cjs
           node scripts/asset-partial-cleanup.cjs
           node scripts/asset-residency.cjs
