@@ -1,0 +1,30 @@
+name: Rapier World energy witness
+on:
+  pull_request:
+    paths:
+      - 'web/examples/world-energy/**'
+      - 'web/package*.json'
+      - 'web/src/**'
+      - '.github/workflows/world-energy-witness.yml'
+  push:
+    paths:
+      - 'web/examples/world-energy/**'
+      - 'web/package*.json'
+      - 'web/src/**'
+      - '.github/workflows/world-energy-witness.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix web --ignore-scripts
+      - run: node --test web/examples/world-energy/trial.test.mjs
+      - run: node web/examples/world-energy/run.mjs
