@@ -109,3 +109,48 @@ disposed. No active renderer or physics scene is modified in place.
 This is a fixed synthetic host recipe, not general terrain streaming, live
 topology replacement, checkpoint migration or a performance claim. The
 host must own mutation, scheduling and the replay source.
+
+### Three / Leptos raster comparison
+
+From the checkout root, with the locked web dependencies, Rust's
+`wasm32-unknown-unknown` target, the version of `wasm-bindgen` noted in
+`crates/leptos/build.sh`, and Chromium available:
+
+```sh
+cargo build --locked --target wasm32-unknown-unknown \
+  --manifest-path examples/terrain-budget-consumer/Cargo.toml
+bash crates/leptos/build.sh
+TERRAIN_WITNESS=lod-iso CHROME_PATH=/path/to/chromium node web/scripts/terrain-union.cjs
+```
+
+Set `TERRAIN_WASM` if the consumer uses a different Cargo target directory.
+The page is `web/examples/terrain-union/lod.html?leptos` on a local server with
+the routes in the runner. It executes five poses, then disposes both renderers;
+it is an acceptance fixture, not a persistent terrain viewer.
+
+One Rust terrain instance produces both grids and their sewn index streams.
+Each pose calls its hysteretic selector once per tile and passes the same
+orthographic clip matrix and selected indices to both views. The Leptos
+component owns a canvas rendered by Rust/WebGL2, not by an injected Three
+mount. Both views disable MSAA and use depth testing. The comparison checks two-color
+tile coverage/IDs (not RGB or numeric depth), actual submitted triangle
+counts, interior tile ID lookups in both readbacks, and disposal. Rapier is
+built once from the original fine streams; independent Three full-mesh rays
+at five seam coordinates are compared against Rapier, then its samples are
+checked unchanged through all visual choices.
+
+This is parity under an unlit color-ID raster contract, not parity for
+lighting, post-processing, optics, or perspective, and not a production
+Leptos terrain API. Picking here identifies the visible tile only, not a
+world-space intersection. The witness measures no speedup, GPU memory
+savings, or runtime mesh LOD on colliders. Vertex positions and buffers do
+not change between levels; only the view’s index selection changes.
+
+Observed with headless Chromium 158 / SwiftShader and Three r183 and r187:
+both views submitted 1,024 triangles in the two fine/fine frames and 728
+in each mixed frame (two draws in either case). Across the ten comparisons
+(five poses times two index configurations) there were zero differing
+coverage/tile classifications for either Three release. The five Rapier
+seam hits stayed unchanged across all choices and differed from full
+Three mesh rays by less than 0.000003 m. This is a fixed fixture result,
+not a portability guarantee of pixel-for-pixel agreement.

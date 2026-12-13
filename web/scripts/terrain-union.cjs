@@ -8,10 +8,10 @@ const root=resolve(__dirname,'..');
 const wasm=resolve(process.env.TERRAIN_WASM??resolve(root,'../examples/terrain-budget-consumer/target/wasm32-unknown-unknown/debug/terrain_budget_consumer.wasm'));
 const three=resolve(process.env.TERRAIN_THREE_ROOT??resolve(root,'node_modules/three'));
 const mode=process.env.TERRAIN_WITNESS??'union';
-const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement',brush:'terrainBrush',lod:'terrainLod'}[mode];
+const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement',brush:'terrainBrush',lod:'terrainLod','lod-iso':'terrainLod'}[mode];
 const engine=resolve(process.env.TERRAIN_ENGINE_ROOT??resolve(root,'src'));
 const rapier=resolve(process.env.TERRAIN_RAPIER??resolve(root,'node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs'));
-const files=/^\/(?:terrain\.wasm|rapier\.mjs|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:terrain\.wasm|build\/leptos\/scene(?:\.js|_bg\.wasm)|rapier\.mjs|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
 function verify({blank,snapshots,unchangedAfterDenial,exactBlankAfterClear}){
   assert.equal(unchangedAfterDenial,true);
   assert.equal(exactBlankAfterClear,true);
@@ -146,10 +146,30 @@ function verifyLod(r){
       assert.ok(Number.isFinite(frame.drawSubmissionMs)&&frame.drawSubmissionMs>=0);
   }
 }
+function verifyLodIso(r){
+  verifyLod(r);
+  assert.equal(r.unmounted,true);
+  for(const [i,y] of r.collider[0].visual.entries()) {
+    assert.ok(Number.isFinite(y)&&Number.isFinite(r.collider[0].fixed[i]),JSON.stringify(r.collider[0]));
+    assert.ok(Math.abs(y-r.collider[0].fixed[i])<1e-4);
+  }
+  for(const sample of r.collider.slice(1))assert.deepEqual(sample.fixed,r.collider[0].fixed);
+  for(const row of r.flyover)for(const mode of ['full','lod']){
+    const result=row.iso[mode];
+    assert.equal(result.triangles,row[mode].triangles);
+    assert.ok(result.lit>50000);
+    // Compare classification, not exact colors/depth; allow small raster edge differences.
+    assert.ok(result.missing+result.extra+result.differentTile<=64,JSON.stringify(row));
+    assert.deepEqual(result.picks,[[1,1],[2,2]]);
+  }
+}
 async function main(){
-  assert.ok(['union','contact','replacement','brush','lod'].includes(mode),'Unsupported terrain witness');
+  assert.ok(['union','contact','replacement','brush','lod','lod-iso'].includes(mode),'Unsupported terrain witness');
   const wasmBytes=await readFile(wasm); // Pin this local artifact for all requests in the run.
   const sha256=createHash('sha256').update(wasmBytes).digest('hex');
+  const leptosPath='/build/leptos/scene_bg.wasm';
+  const leptosBytes=mode==='lod-iso'?await readFile(resolve(root,'.'+leptosPath)):null;
+  const leptosSha256=leptosBytes?createHash('sha256').update(leptosBytes).digest('hex'):undefined;
   const server=createServer(async(req,res)=>{
     const {pathname}=new URL(req.url,'http://127.0.0.1');
     try{
@@ -158,7 +178,8 @@ async function main(){
         pathname==='/rapier.mjs'?rapier:pathname.startsWith('/engine/')?resolve(engine,pathname.slice(8)):
         pathname.startsWith('/node_modules/three/')?resolve(three,pathname.slice('/node_modules/three/'.length)):
           resolve(root,'.'+pathname);
-      const body=pathname==='/terrain.wasm'?wasmBytes:await readFile(path);
+      const body=pathname==='/terrain.wasm'?wasmBytes:pathname===leptosPath?leptosBytes:await readFile(path);
+      if(!body)throw new Error('not served in this mode');
       res.writeHead(200,{'Content-Type':extname(path)==='.wasm'?'application/wasm':extname(path)==='.html'?'text/html':'text/javascript',
         'Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'"});
       res.end(body);
@@ -171,7 +192,7 @@ async function main(){
       args:['--no-proxy-server','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
     const origin='http://127.0.0.1:'+server.address().port;
     const page=await browser.newPage({viewport:{width:720,height:540},serviceWorkers:'block'});
-    const blocked=[],errors=[],wasmStatuses=[];
+    const blocked=[],errors=[],wasmStatuses=[],leptosStatuses=[];
     await page.route('**/*',route=>{
       const url=new URL(route.request().url());
       if(url.origin!==origin||!files.test(url.pathname)){blocked.push(url.href);return route.abort();}
@@ -179,8 +200,11 @@ async function main(){
     });
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
-    page.on('response',response=>{if(response.url()===origin+'/terrain.wasm')wasmStatuses.push(response.status());});
-    await page.goto(origin+'/examples/terrain-union/'+(mode==='union'?'index':mode)+'.html?manual');
+    page.on('response',response=>{
+      if(response.url()===origin+'/terrain.wasm')wasmStatuses.push(response.status());
+      if(response.url()===origin+leptosPath)leptosStatuses.push(response.status());
+    });
+    await page.goto(origin+'/examples/terrain-union/'+(mode==='union'?'index':mode==='lod-iso'?'lod':mode)+'.html?manual'+(mode==='lod-iso'?'&leptos':''));
     await page.waitForFunction(witness=>window[witness],witness,{timeout:8000});
     const result=await page.evaluate(async witness=>{
       let timer;
@@ -191,8 +215,9 @@ async function main(){
     },witness);
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
     assert.deepEqual(wasmStatuses,mode==='brush'?[200,200]:[200]);
-    ({union:verify,contact:verifyContact,replacement:verifyReplacement,brush:verifyBrush,lod:verifyLod})[mode](result);
-    console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(mode==='union'?{}:{engine,rapier}),wasmStatuses,...result},null,2));
+    assert.deepEqual(leptosStatuses,mode==='lod-iso'?[200]:[]);
+    ({union:verify,contact:verifyContact,replacement:verifyReplacement,brush:verifyBrush,lod:verifyLod,'lod-iso':verifyLodIso})[mode](result);
+    console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(mode==='union'?{}:{engine,rapier}),wasmStatuses,...(leptosBytes?{leptosStatuses,leptosSha256}:{}),...result},null,2));
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

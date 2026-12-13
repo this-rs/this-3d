@@ -3,6 +3,9 @@ use leptos::{mount::mount_to, prelude::*};
 use this_3d_leptos::{Backend, SceneView};
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "gpu")]
+mod terrain;
+
 /// Expose the same kernel that SceneView uses for its direct Rust backend.
 #[wasm_bindgen(js_name = traceScene)]
 pub fn trace_scene(
