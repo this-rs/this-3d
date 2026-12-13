@@ -34,6 +34,7 @@ jobs:
           cargo build --locked --target wasm32-unknown-unknown --lib
           node check-wasm.mjs
         working-directory: examples/terrain-budget-consumer
+      - run: node --test examples/coupling-witness/model.test.mjs
       - run: node scripts/sync-package.mjs --check
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
