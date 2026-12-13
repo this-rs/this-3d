@@ -32,6 +32,22 @@ a real Rapier execution path, not a document-only proposal.
   tickets are not durable; a restart requires fresh perception. In headless
   synchronous experiments, simply await the policy before calling the next step
   instead. Neither mode performs a live model call itself.
+- A trusted host may reserve a one-shot rigid sphere in the authored World.
+  Declare a root SceneV2 sphere of explicit radius and unit scale, and a
+  matching dynamic body with `activation:'host'`. That ID is absent from
+  physical poses and queries until `step(commands,{spawns:[{body,atTick}]})`
+  publishes the next tick. All commands validate before any state changes;
+  births are inserted in lexical ID order after the last interval and the
+  query index is refreshed without advancing time. They may enter a sensor
+  on the birth tick but first participate in a timed interval on the following
+  step. There is no same-batch wrench or despawn for an absent body. A
+  `spawns` receipt field retains accepted commands and `spawned` contains
+  committed IDs, ticks and positions. Checkpoints retain their birth ticks
+  to distinguish never spawned, active, and removed. An ID is never reused,
+  even after restore, and the same author-time body, material and placement
+  remain unchanged. No arbitrary runtime geometry, colliders with joints,
+  dynamic spawn assets, or renderer visibility automation is implied; hosts
+  must explicitly project physical presence into their view.
 - Despawn receipts are typed and survive a same-build restore as tombstones,
   including the entity ID, last position, tick and reason. A removed body
   is not a missing or unknown body.

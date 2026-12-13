@@ -12,13 +12,15 @@ export type WorldDocument = {
     gravity?: Vec3Array;
     terrain?: {vertices: number[]; triangles: number[]};
     actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
-    bodies?: ({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
-      velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
+    bodies?: (({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
+      activation?: never; velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
       collisionGroups?: CollisionGroups} & (
         {sensor?: never; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: {kind:'sphere';radius:number}; transit:'kinematic-sphere'}
-      ))[];
+      )) |
+      /** Physically absent until committed by the host; geometry is an unchanged authored sphere. */
+      {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}})[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: WorldJoint[];
   };
@@ -107,12 +109,14 @@ export type PointSpringSpec = {
 };
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
+export type HostSpawn = {body:string; atTick:number};
+export type Spawn = {id:string; tick:number; position:Vec3Array};
 export type HostDespawn = {body: string; atTick: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; despawns?: HostDespawn[]; sensorEvents?: SensorEvent[]};
-export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]};
+export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]};
+export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number}[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
@@ -126,7 +130,7 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   overlapSphere(query: WorldSphereOverlap): WorldSphereOverlapResult;
   /** Sweep against committed authored bodies; returns the first hit or undefined. */
   sweepSphere(query: WorldSphereSweep): WorldSphereSweepHit | undefined;
-  step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]}): TickReceipt;
+  step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
   checkpoint(): WorldSnapshot;
