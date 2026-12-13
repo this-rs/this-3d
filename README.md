@@ -114,7 +114,8 @@ this-3d = { git = "https://github.com/this-rs/this-3d.git", tag = "v0.1.0" }
 
 Cargo resolves the package independently of the `this-rs/this` workspace.
 For local development, point the dependency at the root of this checkout instead.
-No crates.io release is configured.
+No crates.io release is configured. For the newer world crate, see the
+[verified Git installation example](docs/install-from-git.md).
 
 ### Native mechanisms vs. structural load checks
 
@@ -310,6 +311,8 @@ scientific-simulation milestones and their acceptance gates.
 
 The generated root package points at the same web source as the development
 package in `web/`, without vendoring. Pin a commit from this repository:
+The [verified Git installation example](docs/install-from-git.md) covers a
+full revision and locked installs from separate npm and Cargo projects.
 
 ```sh
 npm install 'git+https://github.com/this-rs/this-3d.git#<reviewed-commit>'
