@@ -8,7 +8,7 @@ const root=resolve(__dirname,'..');
 const wasm=resolve(process.env.TERRAIN_WASM??resolve(root,'../examples/terrain-budget-consumer/target/wasm32-unknown-unknown/debug/terrain_budget_consumer.wasm'));
 const three=resolve(process.env.TERRAIN_THREE_ROOT??resolve(root,'node_modules/three'));
 const mode=process.env.TERRAIN_WITNESS??'union';
-const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement',brush:'terrainBrush'}[mode];
+const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement',brush:'terrainBrush',lod:'terrainLod'}[mode];
 const engine=resolve(process.env.TERRAIN_ENGINE_ROOT??resolve(root,'src'));
 const rapier=resolve(process.env.TERRAIN_RAPIER??resolve(root,'node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs'));
 const files=/^\/(?:terrain\.wasm|rapier\.mjs|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
@@ -125,8 +125,29 @@ function verifyBrush(r){
   assert.deepEqual(r.afterRays[3],r.beforeRays[3]);
   assert.ok(r.pixelsChanged>100);
 }
+function verifyLod(r){
+  assert.equal(r.sourceReleased,true);
+  assert.equal(r.verticesRetained,true);
+  assert.equal(r.geometry.length,2);
+  for(const g of r.geometry){
+    assert.equal(g.probes,441);
+    assert.ok(g.measured>0&&g.measured<=g.bound+1e-8);
+    assert.deepEqual([g.vertexBytes,g.fineIndexBytes,g.coarseIndexBytes],[9248,6144,2592]);
+  }
+  assert.ok(r.geometry[0].bound>r.geometry[1].bound*10);
+  assert.deepEqual(r.flyover.map(row=>row.choice),[[0,0],[0,1],[0,1],[0,0],[0,1]]);
+  assert.deepEqual(r.flyover.map(row=>row.lod.triangles),[1024,728,728,1024,728]);
+  for(const row of r.flyover){
+    assert.equal(row.holes,0);
+    assert.ok(row.terrainPixels>50000);
+    assert.equal(row.full.triangles,1024);
+    assert.deepEqual([row.full.draws,row.lod.draws],[2,2]);
+    for(const frame of [row.full,row.lod])
+      assert.ok(Number.isFinite(frame.drawSubmissionMs)&&frame.drawSubmissionMs>=0);
+  }
+}
 async function main(){
-  assert.ok(['union','contact','replacement','brush'].includes(mode),'Unsupported terrain witness');
+  assert.ok(['union','contact','replacement','brush','lod'].includes(mode),'Unsupported terrain witness');
   const wasmBytes=await readFile(wasm); // Pin this local artifact for all requests in the run.
   const sha256=createHash('sha256').update(wasmBytes).digest('hex');
   const server=createServer(async(req,res)=>{
@@ -170,7 +191,7 @@ async function main(){
     },witness);
     assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);
     assert.deepEqual(wasmStatuses,mode==='brush'?[200,200]:[200]);
-    ({union:verify,contact:verifyContact,replacement:verifyReplacement,brush:verifyBrush})[mode](result);
+    ({union:verify,contact:verifyContact,replacement:verifyReplacement,brush:verifyBrush,lod:verifyLod})[mode](result);
     console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(mode==='union'?{}:{engine,rapier}),wasmStatuses,...result},null,2));
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
