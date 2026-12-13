@@ -99,3 +99,34 @@ does not replace the point outlet in the porous witness, nor resolve mesh
 cuts or jet motion; it establishes a test to demand of those future paths.
 
 `cargo test --locked --example rectangular_outlet -- --nocapture`
+
+## Composed finite slit and coupon
+
+Run `cargo run --locked --example porous_slit_tank`. A prewetted horizontal
+coupon and an initially quarter-wet raised slit debit one 1 L reservoir.
+This first-order split applies the real bounded `Patch` step, then the
+same implicit rectangular-aperture step as the standalone witness, to the
+remaining water only. The liquid height drives the aperture; as before,
+it does not alter the prescribed suction in the coupon. No gravity-driven
+flow remains once the surface drops below the lip; presaturated water is
+excluded from the newly absorbed volume. An invalid outlet leaves all
+staged inventories untouched.
+
+An unsplit RK4 integration with continuous Washburn uptake and an independent
+wet-strip integral gives 2.202580 mL drained, 14.802765 mL newly absorbed,
+and 982.994655 mL remaining at four seconds. At 64/256/1024 steps the
+largest three-volume error is 0.14634/0.03707/0.00930 mL respectively,
+while the inventory sum agrees with 1 L to within 5e-12 mL at all three
+resolutions. At three seconds the lip is already dry; a same-build state
+copy gives the same four-second balance as uninterrupted stepping, with
+no further discharge during that interval even as uptake continues.
+The sealed/zero-gravity/impermeable controls conserve inventory too, but
+do not reproduce both transfers. In particular, sampling only the slit
+center would incorrectly keep this aperture closed throughout.
+
+This is still a flat constant-area tank with ideal flow to atmosphere,
+not CFD or a calibrated aperture law. It does not simulate waves, tilt,
+a spatially varying interface, backwater, material saturation profiles,
+or momentum exchange with a jet.
+
+`cargo test --locked --example porous_slit_tank -- --nocapture`
