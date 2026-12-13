@@ -2,11 +2,12 @@ import {
   Color, DoubleSide, FrontSide, NoBlending, NoColorSpace, ShaderMaterial,
   Vector2, WebGLRenderer, WebGLRenderTarget,
 } from 'three';
+import {sphereLensSide} from './near-face.js';
 import {buildSceneV2} from '../../src/scene-v2.js';
 
 // A diagnostic pass, not the physical material or a replacement for it.
 // Reuses the rasterizer's primitive geometry, transforms, camera and clipping.
-export function rasterPrimarySurfaces(scene, width, height, {twoSided = false} = {}) {
+export function rasterPrimarySurfaces(scene, width, height, {twoSided = false, rasterPolicy = false} = {}) {
   const built = buildSceneV2(scene, {quality:'high'});
   let renderer, target;
   const materials = [];
@@ -26,12 +27,16 @@ export function rasterPrimarySurfaces(scene, width, height, {twoSided = false} =
     renderer.setClearColor(new Color(0,0,0), 0);
     renderer.clear();
     for (const [name, object] of objects) {
+      const source=scene.nodes.find(node=>node.id===name);
+      const side=rasterPolicy && name==='lens'
+        ? sphereLensSide(object,source,camera,object.material.side,object.material.transmission>0)
+        : twoSided ? DoubleSide : FrontSide;
       const material = new ShaderMaterial({
         uniforms: {
           id: {value:names.indexOf(name) + 1},
           clip: {value:new Vector2(camera.near, camera.far)},
         },
-        toneMapped:false, blending:NoBlending, side:twoSided ? DoubleSide : FrontSide,
+        toneMapped:false, blending:NoBlending, side,
         vertexShader:`
           varying float forwardDepth;
           void main() {
