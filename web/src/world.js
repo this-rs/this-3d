@@ -33,7 +33,7 @@ function normalize(source,assetCatalog){
   const gravity=sim.gravity??[0,-9.81,0];
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
-  const entityIds=new Set(), bodySpecs=new Map();
+  const entityIds=new Set(), bodySpecs=new Map(), reserved=new Set();
   let colliderCount=actors.length,sensorCount=0;
   for(const a of actors){
     object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
@@ -44,9 +44,18 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
+    if(b.activation!==undefined){
+      const node=sceneNodes.get(b.id);
+      if(b.activation!=='host'||b.mode!=='dynamic'||b.shape?.kind!=='sphere'||
+         node.primitive?.kind!=='sphere'||node.primitive.radius!==b.shape.radius||
+         (node.scale!==undefined&&node.scale!==1)||
+         Object.keys(b).some(key=>!['id','mode','shape','activation'].includes(key)))
+        throw new TypeError('Host spawn requires a reserved dynamic sphere matching its unscaled scene primitive');
+      reserved.add(b.id);
+    }
     validateCollisionGroups(b.collisionGroups);
     if(b.transit!==undefined&&(b.transit!=='kinematic-sphere'||b.sensor!==true||b.shape?.kind!=='sphere'))
       throw new TypeError('Sensor transit requires transit:kinematic-sphere on a spherical sensor');
@@ -82,7 +91,7 @@ function normalize(source,assetCatalog){
     const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
     object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
-    if((!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
+    if(reserved.has(j.a)||reserved.has(j.b)||(!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
        !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
     if(revolute){
       if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
@@ -103,7 +112,7 @@ function normalize(source,assetCatalog){
        !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
     terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
   }
-  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain};
+  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved};
 }
 
 function quaternion(node){
@@ -138,7 +147,7 @@ function sphereTransit(start,end,center,radius){
 export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
   const document=structuredClone(source), cfg=normalize(document,assetCatalog);
-  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain}=cfg;
+  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
@@ -154,12 +163,22 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
   try {
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
-    const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map();
+    const byActor=new Map(actors.map(a=>[a.id,a])), velocities=new Map(), tombstones=new Map(), births=new Map();
     const authoredBodies=new Map(bodies.map(b=>[b.id,b]));
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));
     const hostRemovable=id=>dynamicBodies.has(id)&&!jointEndpoints.has(id);
+    const add=id=>{
+      const spec=authoredBodies.get(id), node=sceneNodes.get(id);
+      world.addRigidBody(id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
+    };
     if(snapshot){
+      for(const row of list(snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')){
+        object(row,['id','tick'],'snapshot birth');
+        if(!reserved.has(row.id)||births.has(row.id)||!int(row.tick,1,world.tickCount))
+          throw new TypeError('Invalid snapshot birth');
+        births.set(row.id,{id:row.id,tick:row.tick});
+      }
       for(const row of snapshot.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
         velocities.set(row[0],row[1]);
@@ -168,11 +187,13 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         if(!row||!authoredBodies.has(row.id)||tombstones.has(row.id)||world.props.has(row.id)||
            !int(row.tick,1,world.tickCount)||!['below-world','outside-world','host-request'].includes(row.reason)||
            (row.reason==='host-request'&&!hostRemovable(row.id))||
+           (reserved.has(row.id)&&(!births.has(row.id)||births.get(row.id).tick>=row.tick))||
            !vec(row.position,3,-Number.MAX_VALUE,Number.MAX_VALUE))throw new TypeError('Invalid snapshot tombstone');
         tombstones.set(row.id,structuredClone(row));
       }
       if(velocities.size!==actors.length||actors.some(a=>!world.pets.has(a.id))||
-         world.props.size+tombstones.size!==bodies.length||bodies.some(b=>!world.props.has(b.id)&&!tombstones.has(b.id)))
+         world.props.size+tombstones.size!==bodies.length-reserved.size+births.size||
+         bodies.some(({id})=>(world.props.has(id)||tombstones.has(id))!==(!reserved.has(id)||births.has(id))))
         throw new TypeError('Snapshot body set does not match');
     }else{
       for(const a of actors){
@@ -180,10 +201,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         world.attachPetAtFeet(a.id,x+(random()-.5)*2*jitter,y,z+(random()-.5)*2*jitter,a.radius??.35);
         velocities.set(a.id,0);
       }
-      for(const spec of bodies){
-        const node=sceneNodes.get(spec.id);
-        world.addRigidBody(spec.id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
-      }
+      for(const {id} of bodies)if(!reserved.has(id))add(id);
       for(const j of joints){
         if(j.kind==='prismatic')world.addPrismaticJoint(j.a,j.b,j.anchorA,j.anchorB,j.axis,j.limits);
         else if(j.kind==='revolute')world.addRevoluteJoint(j.a,j.b,j.anchorA,j.anchorB,j.axisA,j.axisB);
@@ -455,7 +473,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           throw new TypeError('Invalid or stale actor command');
         input.set(c.actor,{move:c.move.slice(),...(c.jump===undefined?{}:{jump:c.jump})});
       }
-      object(options,['wrenches','despawns'],'step options');
+      object(options,['wrenches','despawns','spawns'],'step options');
       const wrenches=[], seen=new Set();
       for(const command of list(options.wrenches===undefined?[]:options.wrenches,dynamicBodies.size,'wrenches')){
         object(command,['body','atTick','force','torque'],'wrench');
@@ -477,6 +495,16 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         despawns.push({body,atTick});
       }
       despawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
+      const spawns=[], adding=new Set();
+      for(const command of list(options.spawns===undefined?[]:options.spawns,32,'host spawns')){
+        object(command,['body','atTick'],'host spawn');
+        const {body,atTick}=command;
+        if(!reserved.has(body)||births.has(body)||adding.has(body)||atTick!==current)
+          throw new TypeError('Invalid, conflicting or stale host spawn');
+        adding.add(body);
+        spawns.push({body,atTick});
+      }
+      spawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const transitStarts=transitBodies.size?new Map():undefined;
       if(transitStarts)for(const id of transitBodies){
         const body=getBody(id);
@@ -529,6 +557,13 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const despawned=removed.map(event=>({...event,tick:tickNow()}))
         .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       for(const event of despawned)tombstones.set(event.id,structuredClone(event));
+      // A birth is admitted into the new committed state, not the solver's
+      // previous interval. Populate Rapier's queries before exposing it.
+      if(spawns.length){
+        for(const {body:id} of spawns)add(id);
+        world.refreshQueries();
+        for(const {body:id} of spawns)births.set(id,{id,tick:tickNow()});
+      }
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(pairs.length){
@@ -548,6 +583,10 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       if(wrenches.length)receipt.wrenches=wrenches;
       if(despawns.length)receipt.despawns=despawns;
+      if(spawns.length){
+        receipt.spawns=spawns;
+        receipt.spawned=spawns.map(({body:id})=>({...births.get(id),position:pose(id).position}));
+      }
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
       return receipt;
@@ -560,7 +599,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         return {observe:()=>observe(id),intent:(move,observedAt,options={})=>({actor:id,observedAt,move,...(options.jump===undefined?{}:{jump:options.jump})})};
       },
       checkpoint(){
-        live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event))};
+        live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event)),
+          ...(births.size?{spawned:[...births.values()].map(row=>({...row}))}:{})};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){
