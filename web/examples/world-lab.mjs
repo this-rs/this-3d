@@ -1,5 +1,5 @@
 import {createWorld} from '@this-rs/3d/world';
-import {lab} from './world-fixture.mjs';
+import {lab} from '../support/world-fixture.mjs';
 
 const trials=Number(process.argv[2]??100);
 if(!Number.isInteger(trials)||trials<1||trials>1000)throw new RangeError('Expected 1–1000 seeds');

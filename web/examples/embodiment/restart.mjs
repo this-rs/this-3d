@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {serialize,deserialize} from 'node:v8';
 import {createWorld} from '@this-rs/3d/world';
 import {bindActorMemory,createObrainPerceptStore} from '@this-rs/3d/embodiment';
-import {lab} from '../world-fixture.mjs';
+import {lab} from '../../support/world-fixture.mjs';
 
 const {ObrainDB} = createRequire(import.meta.url)(process.env.THIS_3D_OBRAIN_BINDING ?? '@obrain-db/js');
 const scene = structuredClone(lab);
