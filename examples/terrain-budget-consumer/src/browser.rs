@@ -6,7 +6,13 @@ use this_3d_world::chunks::{
     ChunkError, GridSpec, TerrainByteLimits, TerrainChunk, TerrainChunks, TerrainWindow,
 };
 
+use this_3d_world::{
+    chunks::ChunkCoord,
+    terrain_edit::{HeightBrush, TerrainEdit, TerrainEditor},
+};
+
 struct Viewport {
+    authored: Vec<TerrainChunk>,
     cache: TerrainChunks,
     samples: usize,
     added: usize,
@@ -26,6 +32,7 @@ impl Viewport {
         )
         .unwrap();
         Self {
+            authored: Vec::new(),
             cache,
             samples: 0,
             added: 0,
@@ -65,12 +72,12 @@ fn read(value: impl FnOnce(&Viewport) -> usize) -> u32 {
 }
 fn chunk(index: u32, read: impl FnOnce(&TerrainChunk) -> u32) -> u32 {
     VIEW.with(|view| {
-        view.borrow()
-            .cache
-            .iter()
-            .nth(index as usize)
-            .map(read)
-            .unwrap_or(0)
+        let view = view.borrow();
+        if view.authored.is_empty() {
+            view.cache.iter().nth(index as usize).map(read).unwrap_or(0)
+        } else {
+            view.authored.get(index as usize).map(read).unwrap_or(0)
+        }
     })
 }
 
@@ -91,7 +98,34 @@ pub extern "C" fn terrain_apply(phase: u32) -> u32 {
             1 => view.update(&[win(16.25), win(-0.25)]),
             2 => view.update(&[win(528.25), win(512.25)]),
             3 => view.update(&[win(0.25), win(16.25)]),
-            4 => view.update(&[]),
+            4 => {
+                view.authored.clear();
+                view.update(&[])
+            }
+            5 => {
+                *view = Viewport::new();
+                let grid = view.cache.grid();
+                let mut editor = TerrainEditor::new(
+                    grid,
+                    |x, z| 0.125 * x + 0.25 * z + 0.0078125 * x * z,
+                    16,
+                    2,
+                )
+                .unwrap();
+                let edit = TerrainEdit::Raise(HeightBrush {
+                    x: 16,
+                    z: 2,
+                    radius: 2,
+                    delta: 1.25,
+                });
+                let receipt = editor.apply(0, edit).unwrap();
+                for coord in [ChunkCoord::new(0, 0), ChunkCoord::new(1, 0)] {
+                    assert!(receipt.dirty_chunks.contains(&coord));
+                    view.authored
+                        .push(editor.generate_chunk(coord).unwrap().chunk);
+                }
+                0
+            }
             _ => 2,
         }
     })
@@ -99,7 +133,7 @@ pub extern "C" fn terrain_apply(phase: u32) -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn terrain_count() -> u32 {
-    read(|v| v.cache.len())
+    read(|v| v.cache.len() + v.authored.len())
 }
 
 #[unsafe(no_mangle)]
@@ -109,7 +143,7 @@ pub extern "C" fn terrain_samples() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn terrain_resident_bytes() -> u32 {
-    read(|v| v.cache.resident_bytes() as usize)
+    read(|v| v.cache.resident_bytes() as usize + v.authored.len() * v.cache.grid().chunk_bytes())
 }
 
 #[unsafe(no_mangle)]

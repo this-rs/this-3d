@@ -6,3 +6,5 @@ extern crate alloc;
 pub mod chunks;
 pub mod replication;
 pub mod sync;
+
+pub mod terrain_edit;
