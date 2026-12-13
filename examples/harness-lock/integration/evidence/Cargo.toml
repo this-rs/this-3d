@@ -1,0 +1,11 @@
+[package]
+name = "lock-lab-evidence"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[dependencies]
+obrain = { git = "https://github.com/obrain-db/obrain.git", rev = "46417f42bd85ecc5520e2d6d5492ef2700eafd68", default-features = false, features = ["full", "cognitive-full", "temporal", "metrics"] }
+serde_json = { version = "1", features = ["raw_value"] }
+[profile.dev]
+debug = 0
+incremental = false

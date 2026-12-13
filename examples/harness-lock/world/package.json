@@ -1,0 +1,14 @@
+{
+  "name": "this-lock-harness-browser-fixture",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "dependencies": {
+    "@this-rs/3d": "https://codeload.github.com/this-rs/this-3d/tar.gz/5149d4f0918f8f59c459dfb262957869014f2d6a",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0"
+  }
+}

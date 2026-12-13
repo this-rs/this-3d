@@ -1,0 +1,12 @@
+[package]
+name = "lock-harness-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+this-harness = { git = "https://github.com/this-rs/this.git", rev = "9362a7d379be98c0f3e7652addbbec98980a3e79", default-features = false }
