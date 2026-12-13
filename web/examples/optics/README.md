@@ -172,3 +172,29 @@ surface IDs. This is evidence of a visibility-policy difference, **not** a
 reason to silently render the live raster pass double-sided. Neither method
 is validated against measured optical data here. This probe records no timing
 and makes no performance, browser portability, or hardware GPU claim.
+
+### Closed sphere at the near plane
+
+For the experiment's transmissive sphere only, the raster view now shows the
+exit surface if the near plane cuts the glass volume. The signed distance uses
+the camera's forward axis, not eye-to-centre distance. The bounding radius
+along the plane normal is `r ||Aᵀn||`, with object-to-world linear transform
+`A`. Other objects keep their authored side setting, even if they reuse the
+same underlying SceneV2 material. Away from the cut, with transmission
+disabled, or with the sphere entirely outside the near plane, the old raster
+image remains unchanged in the regression fixtures.
+
+The browser oracle forces the old front-only policy in separate page contexts.
+It proves a visible change under clipping while the default, opaque and
+entirely clipped cases remain byte-identical to their respective controls.
+The independent test also solves `(az − 0.8)² + (z − 5)² = 1` at selected
+pixel centres in a canonical camera, checks miss, visible entry and visible
+exit, and compares camera-forward depth. The ID/depth pass still reports the
+remaining near-cut depth differences; the analytic sphere and tessellated
+surface can clip different faces where their entry points straddle the plane.
+
+This is a visibility correction, not a glass-to-air shading model. Three flips
+the normal on a double-sided back face, but the stock screen-space
+transmission shader still uses `1 / ior`. True exit-side refraction and
+total internal reflection would require a distinct optical model. The ray
+and raster colour frames should not be expected to agree.
