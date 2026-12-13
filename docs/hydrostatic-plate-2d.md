@@ -152,3 +152,60 @@ reference's feedback-work sensitivity itself approaches that half-error
 threshold. This supports a bounded low-amplitude convergence witness,
 not an inferred spatial order, sharp-edge validation, or accuracy
 certification for other sites, loads or times.
+
+## Reciprocal dynamic check with two disjoint plates
+
+`createHydrostaticPlatePair2D` uses one common closed basin, with two disjoint
+rectangles that may not share a raster cell. The two mechanical updates see
+one committed pressure field at each coupling stage; the water, both plates
+and their work ledgers publish together. This does not model two immersed
+free rigid bodies. See the [static, rollback and replay controls](../web/test/hydrostatic-plate-pair-2d.test.mjs).
+
+Run the independent dynamic check from the repository root:
+
+```sh
+node --test web/test/hydrostatic-plate-pair-spatial.test.mjs
+```
+
+The 2.8 × 1.8 m basin starts with uniform 0.65 m depth. The rectangles have
+their fixed physical coordinates at every resolution; the nearer and
+farther edge gaps along X are 0.25 m and 1.15 m. For each placement, apply
+±1 N from balanced preload to either plate and measure the other at 0.6 s.
+A separate continuum small-amplitude reference expands the linearized
+reflecting-basin equations in cosine modes with exact rectangle overlaps.
+Both plate displacements drive each depth mode, and both plate equations use
+its pressure. No product raster, finite-volume flux or coupling step is used
+by the reference. The continuum receiver load anomalies at that endpoint are 12.36–14.07 mN
+for the near gap and 9.93–11.00 mN for the far gap, in absolute value.
+Receiver feedback work subtracts baseline load times stroke
+from the product water-work diagnostic, not from a closed energy ledger.
+
+| Receiver error, 14×9 → 112×72 | Near gap | Far gap |
+| --- | ---: | ---: |
+| Displacement (µm) | 0.2915 → 0.1753 | 0.2407 → 0.0793 |
+| Pressure load (mN) | 1.071–1.203 → 0.409–0.428 | 1.887–1.994 → 0.089–0.102 |
+| Feedback work (nJ) | 18.80–20.41 → 7.31–7.92 | 0.971–1.092 → 0.421–0.469 |
+
+At the finest grid the pressure-load errors are 3.04–3.31% (near) and
+0.81–1.03% (far) of the corresponding continuum load anomalies. The table
+compares the final displacement/load sample and work integrated to that
+sample; it is not a comparison of the full pressure or motion waveform.
+
+These regression gates were set after exploratory evaluation of the same
+fixture; they are not blinded predictions. The near displacement error
+first increases at 28×18 and load error is not monotone there either. At the
+finest grid and this time, interchanging the actuated plate changes receiver
+displacement by less than 0.1 nm; the pressure and work magnitudes need not
+match between unlike receivers. Across the accepted runs, volume drift is
+below 3×10⁻¹³ m³ and cumulative paired-work mismatch is below 8×10⁻⁸ J.
+The latter measures a difference between two quadratures, not total energy
+error. A balanced negative control remains stationary. Exact serialized
+resume is checked at the intermediate grid, and a disposable mutant that
+freezes the receiver pressure fails the dynamic response check.
+
+Varying modal truncation from 42 to 58 modes per direction and RK4 resolution
+from 864 to 1,152 steps moves each receiver observable by less than half the
+finest product discrepancy in this fixture. This is a joint sensitivity check,
+not separate temporal and spatial error bounds. The measured near/far
+contrast applies at this endpoint only; no universal spatial order, sharp-edge
+validation, distance law, physical energy closure, or general FSI is claimed.
