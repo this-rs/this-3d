@@ -1,4 +1,4 @@
-import type {SceneAssetOptions, SceneV2} from './scene-schema.js';
+import type {SceneAssetOptions, ScenePrimitive, SceneV2} from './scene-schema.js';
 
 type Vec3 = readonly [number, number, number];
 type Quat = readonly [number, number, number, number];
@@ -18,7 +18,7 @@ export type SceneTransformPatch = {
 export type SceneTopologyOperation = {
   kind: 'addPrimitive';
   id: string;
-  primitive: {kind: 'box'; width?: number; height?: number; depth?: number} | {kind: 'sphere'; radius?: number};
+  primitive: ScenePrimitive;
   position?: Vec3;
   parent?: string;
   material?: string;
@@ -32,7 +32,7 @@ export interface SceneEditor {
   snapshot(): SceneV2;
   /** Apply one undoable batch at the expected revision. Returns the resulting revision. */
   apply(expectedRevision: number, patches: readonly SceneTransformPatch[]): number;
-  /** Atomically add box/sphere nodes or remove such nodes, with explicit parent checks. */
+  /** Atomically add or remove SceneV2 visual primitive nodes, with explicit parent checks. */
   applyTopology(expectedRevision: number, operations: readonly SceneTopologyOperation[]): number;
   undo(expectedRevision: number): number;
   redo(expectedRevision: number): number;
