@@ -1,0 +1,25 @@
+name: Reciprocal field work witness
+on:
+  pull_request:
+    paths:
+      - 'examples/field-work-port/**'
+      - '.github/workflows/field-work-port-witness.yml'
+  push:
+    paths:
+      - 'examples/field-work-port/**'
+      - '.github/workflows/field-work-port-witness.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test examples/field-work-port/witness.test.mjs
+      - run: node examples/field-work-port/run.mjs
