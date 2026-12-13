@@ -151,9 +151,11 @@ pixels observed in one frame for each comparison.
 
 - CPU compares the direct Rust view against Three scene capture, a full
   Rust CPU trace and WebGL presentation.
-- GPU compares Rust WebGL submission against the Three.js WebGL renderer
-  using the same analytic ray shader. This measures a different workload
-  from the conventional Three.js material in `?mode=raster`.
+- The GPU rows verify pixels with the same analytic ray shader, not equivalent
+  UI latency. Rust uses the visible Step control; Three draws directly to a
+  detached canvas. Do not rank the live UIs using those two timings. For the
+  actual paired controls, use the [live optics diagnostic](../../web/examples/optics/README.md#measure-the-live-paired-gpu-controls).
+  The conventional Three.js material in `?mode=raster` is a different method.
 
 Each pair has its own reference. The benchmark makes no CPU-to-GPU
 pixel equivalence claim. Results depend on the scene, WebGL driver, machine

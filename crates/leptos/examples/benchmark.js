@@ -45,7 +45,7 @@ export async function benchmark(progress=()=>{},doc) {
     {mode:'Rust · CPU',base:strict,activate:()=>select('Rust'),webgl:false},
     {mode:'Three.js · Rust',base:strict,activate:()=>select('Three'),webgl:true},
     {mode:'Rust · GPU',base:gpu,activate:()=>byId('gpu').click(),webgl:true},
-    {mode:'Three.js · GPU',base:gpu,activate:()=>{},webgl:true,direct:true},
+    {mode:'Three.js · GPU (detached canvas)',base:gpu,activate:()=>{},webgl:true,direct:true},
   ].map(spec=>({...spec,ms:[],changed:0}));
   try {
     select('Reset');

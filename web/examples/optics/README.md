@@ -82,3 +82,36 @@ devient indisponible.
 
 Les [interfaces réutilisables](../../../docs/hybrid-optics.md) et
 [l’adaptateur Leptos](../../../crates/leptos/README.md) fonctionnent en dehors de la démo.
+
+## Measure the live paired GPU controls
+
+After building both WASM modules, run
+`node web/scripts/optics-live-pair.cjs` (set `CHROME_PATH` if needed).
+It uses the live **Rayons GPU** view, with **Comparer au CPU Rust** off.
+Playwright issues trusted Home/End events to the same horizontal lens control
+for both views: an off-axis sphere at −0.80 and +0.80 m, IOR 1.52, 600 × 400,
+4× sampling, no temporal history. The script confirms both WebGL fragment
+programs use the identical GLSL body. Three.js hosts the left shader;
+the right display comes from the live Leptos Rust WebGL renderer's readback.
+
+The eight measured moves (four each direction after warm-up) report separately:
+- summed wall time inside the WebGL draw API calls (submission, not the whole UI),
+- blocking wall time inside each live `readPixels` call (may include queued GPU
+  work; not an isolated shader or transfer time),
+- draw count and the sum of submitted framebuffer/scissor rectangle areas.
+
+Durations are summarized as median and maximum. The paired statistic is the
+median of the eight same-edit Leptos-minus-Three differences on each duration,
+not the difference of two medians. Keep the samples and fixed ordering visible.
+
+Untimed moves capture fresh GPU bytes for each view and independently check
+each pair for exact RGBA agreement, the displayed right image, and nontrivial
+movement between poses. Both measurement and verification keep the normal
+page's live readbacks. No additional readback or pixel hashing is timed.
+
+The application currently processes Leptos first on each frame and its Rust
+driver may redraw only a scissored region while Three.js draws the full surface.
+This is a fixed-order diagnostic of the real application, not an isolated
+framework or GPU throughput benchmark. The runner explicitly uses SwiftShader
+software WebGL with no asynchronous GPU-time measurement; it makes no hardware,
+CPU-vs-GPU, raster-vs-ray or generalized performance claim. Raw samples are printed.
