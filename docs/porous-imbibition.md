@@ -49,3 +49,30 @@ explicit opening, and water held in porous material. The next coupled fixture
 needs a host to propose both external transfers and commit them against the
 same available inventory, with an independent drained-volume and wet-depth
 reference. Do not remove water separately from a cosmetic renderer.
+
+## Reduced tank coupling witness
+
+`cargo run --locked --example porous_tank` models a flat, well-mixed 1 L
+reservoir of constant horizontal area, a prewetted coupon that remains in
+contact, and an ideal raised point outlet. The coupon uptake and the outlet
+debit the same liquid balance; lowering the head reduces outlet flow and
+eventually stops it even if the coupon keeps imbibing. No pore water can
+drain through the outlet. The example uses a first-order split: apply the
+bounded capillary step, then integrate the falling head for the outlet
+over that step. This order is not an exact coupled solution.
+
+`cargo test --locked --example porous_tank -- --nocapture` compares the
+three volumes against an independently integrated scalar outlet ODE driven
+by the *continuous* Washburn solution from above. At one second the
+reference gives 59.5392 mL drained, 128.000 mL newly absorbed, and
+812.4608 mL remaining; the largest absolute volume error at 1024 steps
+is 0.0521 mL and decreases under time refinement. The output excludes the
+51.2 mL of preexisting pore water from newly absorbed. A frozen-head model
+can still sum to 1 L but drains 93.9628 mL and fails this comparison.
+Sealed, zero-gravity, impermeable and invalid-step controls distinguish
+the effects; zero gravity does not stop prescribed capillary suction.
+
+This is not a tilted geometry, a grid-resolved aperture or a 3D free-surface
+solver. The outlet coefficient is assumed, not calibrated; finite apertures
+need separate partially submerged geometry checks. No change to World,
+the renderer, package exports or checkpoint format.
