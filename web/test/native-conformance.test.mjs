@@ -824,3 +824,50 @@ test('native ray fixture matches Web committed collider geometry without mutatin
     near(nativeSample.hit.normal,webSample.hit.normal,2e-6,label+' normal');
   }
 });
+
+const overlapInput=readFileSync(new URL('../examples/native-conformance/sphere-overlaps.json',import.meta.url));
+const overlapFixture=JSON.parse(overlapInput);
+function assertOverlapGeometry(samples){
+  const fixed=(id,...parts)=>({id,mode:'fixed',parts});
+  // The root rotates the local box offset +1 to world Y=4; the nested
+  // second quarter-turn puts its long half extent back along X.
+  const oracle={
+    'before':[],gap:[],'both-parts':[fixed('compound',0,1)],'rotated-box':[fixed('compound',0)],
+    'outside-box':[],'tangent-ball':[fixed('compound',1)],'inside-ball':[fixed('compound',1)],
+    'outside-ball':[],'full-tie':[fixed('a-tie',0),fixed('z-tie',0)],limited:[fixed('a-tie',0)],
+    excluded:[fixed('z-tie',0)],sensor:[],floor:[],'large-interior':[fixed('large',0)],
+    later:[{id:'lift',mode:'kinematic',parts:[0]}],'mode-filter':[],
+  };
+  const expected=overlapFixture.overlapSpheres.slice()
+    .sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1))
+    .map(({id,tick})=>({id,tick,hits:oracle[id],truncated:id==='limited'}));
+  deepEqual(samples,expected);
+}
+async function webOverlapSamples(){
+  const world=await createWorld(overlapFixture.world);
+  try{
+    const samples=[];
+    for(const {id,tick,...query} of overlapFixture.overlapSpheres.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1))){
+      while(world.tick<tick)world.step();
+      const checkpoint=world.checkpoint();
+      samples.push({id,...world.overlapSphere(query)});
+      deepEqual(world.checkpoint(),checkpoint);
+    }
+    const restored=await createWorld(overlapFixture.world,{snapshot:world.checkpoint()});
+    try{
+      const {id,tick,...query}=overlapFixture.overlapSpheres.find(q=>q.id==='later');
+      deepEqual({id,...restored.overlapSphere(query)},samples.find(q=>q.id===id));
+    }finally{restored.dispose();}
+    return samples;
+  }finally{world.dispose();}
+}
+test('World overlap geometry checks both compound parts, hole, boundary, large solid and committed motion',async()=>{
+  assertOverlapGeometry(await webOverlapSamples());
+});
+test('native scheduled sphere overlaps match Web without mutating native frames',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(overlapInput);
+  const {overlapSpheres,...unqueried}=overlapFixture;
+  deepEqual(native.frames,nativeTrace(JSON.stringify(unqueried)).frames);
+  assertOverlapGeometry(native.overlapSpheres);
+  deepEqual(native.overlapSpheres,await webOverlapSamples());
+});

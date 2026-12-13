@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod joints;
+mod overlaps;
 mod rays;
 mod sensors;
 use joints::JointSpec;
+use overlaps::{OverlapSample, OverlapSpec};
 use rays::{RaySample, RaySpec};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
 
@@ -38,6 +40,8 @@ struct Fixture {
     world: Document,
     #[serde(default)]
     rays: Vec<RaySpec>,
+    #[serde(default, rename = "overlapSpheres")]
+    overlap_spheres: Vec<OverlapSpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,7 +115,7 @@ fn collision_groups<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<[u16; 2]>, D::Error> {
     <[u16; 2]>::deserialize(deserializer).map(Some)
 }
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
     Fixed,
@@ -455,6 +459,8 @@ pub struct Trace {
     frames: Vec<Frame>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     rays: Vec<RaySample>,
+    #[serde(rename = "overlapSpheres", skip_serializing_if = "Vec::is_empty")]
+    overlap_spheres: Vec<OverlapSample>,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
@@ -525,6 +531,9 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     let PreparedWorld { nodes, joints } = fixture.world.validate(format == MECHANISMS)?;
     let mut ray_schedule = rays::schedule(&fixture.rays, fixture.ticks)?;
     let sim = &fixture.world.simulation;
+    let authored: BTreeMap<_, _> = sim.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
+    let mut overlap_schedule =
+        overlaps::schedule(&fixture.overlap_spheres, fixture.ticks, &authored)?;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = 1. / 60.;
@@ -600,6 +609,12 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 .map(|ray| ray.sample(&physics, &handles)),
         );
     }
+    let mut overlap_spheres = Vec::with_capacity(fixture.overlap_spheres.len());
+    if let Some(queries) = overlap_schedule.remove(&0) {
+        for query in queries {
+            overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
+        }
+    }
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
@@ -663,6 +678,11 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                     .map(|ray| ray.sample(&physics, &handles)),
             );
         }
+        if let Some(queries) = overlap_schedule.remove(&tick) {
+            for query in queries {
+                overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
+            }
+        }
         frames.push(Frame {
             tick,
             poses,
@@ -674,5 +694,6 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         format,
         frames,
         rays,
+        overlap_spheres,
     })
 }

@@ -555,3 +555,79 @@ fn omitting_rays_and_using_an_empty_query_list_leave_trace_identical() {
     let b = serde_json::to_vec(&run(&serde_json::to_vec(&d).unwrap()).unwrap()).unwrap();
     assert_eq!(a, b);
 }
+
+#[test]
+fn native_sphere_overlaps_are_bounded_and_fail_closed() {
+    let probe = json!({"id":"query","tick":0,"center":[0,3,0],"radius":1});
+    for (field, value) in [
+        ("id", json!("")),
+        ("tick", json!(121)),
+        ("center", json!([10001, 0, 0])),
+        ("radius", json!(0.0009)),
+        ("radius", json!(10000.1)),
+        ("maxHits", json!(0)),
+        ("maxHits", json!(257)),
+        ("excludeBodyIds", json!(["not-in-fixture"])),
+    ] {
+        rejected(
+            |d| {
+                let mut malformed = probe.clone();
+                malformed[field] = value;
+                d["overlapSpheres"] = json!([malformed]);
+            },
+            "Invalid or duplicate native sphere overlap",
+        );
+    }
+    rejected(
+        |d| {
+            let id = d["world"]["simulation"]["bodies"][0]["id"].clone();
+            let mut malformed = probe.clone();
+            malformed["excludeBodyIds"] = json!([id, id]);
+            d["overlapSpheres"] = json!([malformed]);
+        },
+        "Invalid or duplicate native sphere overlap",
+    );
+    rejected(
+        |d| d["overlapSpheres"] = json!([probe, probe]),
+        "Invalid or duplicate native sphere overlap",
+    );
+    rejected(
+        |d| d["overlapSpheres"] = json!(vec![probe.clone(); 65]),
+        "sphere overlap query budget",
+    );
+    for (key, value, message) in [
+        ("unexpected", json!(true), "unknown field"),
+        ("mode", json!(null), "expected value"),
+    ] {
+        rejected(
+            |d| {
+                let mut malformed = probe.clone();
+                malformed[key] = value.clone();
+                d["overlapSpheres"] = json!([malformed]);
+            },
+            message,
+        );
+    }
+    let mut admitted = document();
+    admitted["overlapSpheres"] = json!([]);
+    assert_eq!(
+        serde_json::to_vec(&run(FIXTURE).unwrap()).unwrap(),
+        serde_json::to_vec(&run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap()
+    );
+    admitted["overlapSpheres"] = json!(
+        (0..64)
+            .rev()
+            .map(|i| {
+                let mut query = probe.clone();
+                query["id"] = json!(format!("probe-{i:02}"));
+                query
+            })
+            .collect::<Vec<_>>()
+    );
+    let trace =
+        serde_json::to_value(run(&serde_json::to_vec(&admitted).unwrap()).unwrap()).unwrap();
+    let samples = trace["overlapSpheres"].as_array().unwrap();
+    assert_eq!(samples.len(), 64);
+    assert_eq!(samples[0]["id"], "probe-00");
+    assert_eq!(samples[63]["id"], "probe-63");
+}
