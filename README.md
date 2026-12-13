@@ -321,8 +321,13 @@ npm install 'git+https://github.com/this-rs/this-3d.git#<reviewed-commit>'
 
 Install Three.js in the host for rendering (compatible range
 `>=0.183.2 <0.188.0`; headless consumers need no Three.js). In the v2 scene,
-use a concise `primitive` (box, sphere, cylinder, plane or arrow) or an
-inline indexed `mesh`. A plane lies in XZ; an arrow points along +Y.
+use a concise `primitive` (box, sphere, cylinder, capsule, plane, quad or arrow)
+or an inline indexed `mesh`. All seven primitives support transactional
+addition and removal in the scene editor. A plane lies in XZ; a quad lies
+in XY and faces +Z. A capsule is Y-aligned; `halfHeight` is the half-length
+between the cap centres, so total height is `2 * (halfHeight + radius)`.
+An arrow points along +Y. Visual shapes do not create physics colliders:
+declare a body separately to use the matching Rapier capsule.
 `label` is plain text. Supply a position-matched overlay element to show
 labels, and choose one directional light with `castsShadow:true` for
 node shadow flags to take effect. For an agent-created scene, mount with

@@ -1,6 +1,6 @@
 import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
 import type {SceneAssetOptions} from './scene-schema.js';
-export type {SceneV2, SceneAssetNode, SceneAssetOptions} from './scene-schema.js';
+export type {ScenePrimitive, SceneV2, SceneAssetNode, SceneAssetOptions} from './scene-schema.js';
 export {validateSceneV2} from './scene-schema.js';
 
 export type BuiltSceneV2<T extends Object3D=Mesh> = {

@@ -1,4 +1,5 @@
 import {validateSceneV2} from './scene-schema.js';
+import {SCENE_PRIMITIVE_FIELDS as PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
 
 const FIELDS = ['position', 'rotation', 'quaternion', 'scale'];
 const MAX_HISTORY = 64;
@@ -45,8 +46,6 @@ function sameTransform(a, b) {
       a.every((value, i) => Object.is(value, b[i])));
 }
 
-const PRIMITIVE_FIELDS = Object.freeze({box: ['width', 'height', 'depth'], sphere: ['radius']});
-
 function plainFields(value, description) {
   if (value === null || typeof value !== 'object' ||
       (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
@@ -63,7 +62,7 @@ function readPrimitive(value) {
   const fields = plainFields(value, 'primitive');
   const kind = fields.kind?.value;
   if (typeof kind !== 'string' || !Object.hasOwn(PRIMITIVE_FIELDS, kind)) {
-    throw new TypeError('scene edit: expected a box or sphere');
+    throw new TypeError('scene edit: unsupported visual primitive');
   }
   const dimensions = PRIMITIVE_FIELDS[kind], primitive = {kind};
   for (const key of Reflect.ownKeys(fields)) {
@@ -182,7 +181,7 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
           const node = initial.get(id);
           if (!node) throw new TypeError('scene edit: unknown node ID');
           if (!node.primitive || !Object.hasOwn(PRIMITIVE_FIELDS, node.primitive.kind)) {
-            throw new TypeError('scene edit: only box or sphere primitives can be removed');
+            throw new TypeError('scene edit: only visual primitives can be removed');
           }
           removed.add(id);
         } else {

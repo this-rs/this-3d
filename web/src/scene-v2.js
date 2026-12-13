@@ -1,5 +1,5 @@
 import {
-  AmbientLight, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide,
+  AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide,
   Float32BufferAttribute, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshPhysicalMaterial,
   NearestFilter, OrthographicCamera, PCFShadowMap,
   LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, SRGBColorSpace, Scene, SphereGeometry,
@@ -56,6 +56,8 @@ function makePrimitive(p,high){
     case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
     case 'sphere': return new SphereGeometry(p.radius??.5,high?128:24,high?80:16);
     case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,high?96:24);
+    case 'capsule': return new CapsuleGeometry(p.radius??.5,2*(p.halfHeight??.5),high?16:8,high?64:24);
+    case 'quad': return new PlaneGeometry(p.width??1,p.height??1);
     case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
     case 'arrow': {
       const l=p.length??1,r=p.radius??l*.035;

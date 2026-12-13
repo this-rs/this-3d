@@ -1,3 +1,4 @@
+import {SCENE_PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
 
 const UNIT = ['metallic','roughness','opacity','alphaCutoff','transmission'];
@@ -111,14 +112,9 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
     }
     if(n.primitive!==undefined){
       const p=n.primitive;
-      switch(p?.kind){
-        case 'box': dimensions(p,['width','height','depth']);break;
-        case 'sphere': dimensions(p,['radius']);break;
-        case 'cylinder': dimensions(p,['radius','height']);break;
-        case 'plane': dimensions(p,['width','depth']);break;
-        case 'arrow': dimensions(p,['length','radius']);break;
-        default: throw new TypeError('Unsupported primitive');
-      }
+      require(typeof p?.kind==='string'&&Object.hasOwn(SCENE_PRIMITIVE_FIELDS,p.kind),
+        'primitive','Unsupported primitive');
+      dimensions(p,SCENE_PRIMITIVE_FIELDS[p.kind]);
       require(n.material===undefined||!materials.get(n.material)?.baseColorTexture||p.kind!=='arrow',
         'primitive','procedural texture coordinates are not supported for arrows');
       addId(nodes,n,'node.id');
