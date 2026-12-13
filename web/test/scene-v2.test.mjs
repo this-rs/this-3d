@@ -2,7 +2,7 @@ import {deepEqual, equal, throws} from 'node:assert/strict';
 import test from 'node:test';
 import {Vector3} from 'three';
 import {buildSceneV2, validateSceneV2} from '@this-rs/3d/scene-v2';
-import {scene} from '../examples/scene-v2/fixture.js';
+import {scene} from '../support/crystal-scene-v2.js';
 
 test('builds arbitrary meshes, material/texture, lights and perspective camera without DOM', () => {
   const built=buildSceneV2(scene);

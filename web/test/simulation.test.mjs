@@ -3,7 +3,7 @@ import test from 'node:test';
 import {PhysicsWorld, advanceFrame} from '@this-rs/3d/physics';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {createSceneSimulation} from '@this-rs/3d/simulation';
-import {scene} from '../examples/scene-v2/fixture.js';
+import {scene} from '../support/crystal-scene-v2.js';
 
 const specs=[{id:'crystal',shape:{kind:'sphere',radius:.47},restitution:.28}];
 const read=view=>[...view.objects.get('crystal').position.toArray(),...view.objects.get('crystal').quaternion.toArray()];
