@@ -4,6 +4,7 @@ pub mod field;
 pub mod fluid;
 pub mod fluid3d;
 pub mod materials;
+pub mod porous;
 pub mod structures;
 
 pub const MOTION_STEP: f64 = 1.0 / 60.0;

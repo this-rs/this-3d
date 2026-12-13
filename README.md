@@ -484,6 +484,13 @@ an approximation at nonzero Reynolds number. Mesh, box-size, relaxation-time
 and steady-state evidence are in [the sphere-drag validation report](docs/sphere-drag-validation.md).
 The two checked Reynolds numbers do not establish an operating range.
 
+## Porous capillary patch (`this_3d::porous`)
+
+A bounded horizontal wetting model transfers liquid from a finite supply into
+a rigid, homogeneous patch. It has a separate pore inventory, a viscosity
+parameter, and an independent Washburn reference. It is not a leaking outlet
+or coupled to the 3D fluid grid yet. See [the porous contract and reference](docs/porous-imbibition.md).
+
 ## Rust 2D incompressible fluid (`this_3d::fluid`)
 
 `src/fluid.rs` is a `no_std`, dependency-free staggered-grid (MAC) solver for
