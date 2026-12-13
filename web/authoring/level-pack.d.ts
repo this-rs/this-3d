@@ -1,0 +1,15 @@
+import type {AssetCatalog} from '../src/asset-catalog.js';
+import type {WorldDocument} from '../src/world.js';
+
+export const LEVEL_PACK_FORMAT: 'this.level-pack/1';
+export type LevelPackSource = {id: string; document: WorldDocument};
+export type LevelPackOptions = {assetCatalog?: AssetCatalog};
+
+/** Node-only, offline. Returns canonical UTF-8 JSON text for trusted host inputs. */
+export function cookLevelPack(levels: readonly LevelPackSource[], options?: LevelPackOptions): Promise<string>;
+/** Node-only, offline. Replaces one local destination by same-filesystem rename. */
+export function writeLevelPack(path: string, levels: readonly LevelPackSource[], options?: LevelPackOptions): Promise<void>;
+/** Checks canonical format, selected content integrity and SceneV2 admission. */
+export function loadPackedLevel(text: string, levelId: string): Promise<{
+  document: WorldDocument; assetCatalog: AssetCatalog; fingerprint: string;
+}>;

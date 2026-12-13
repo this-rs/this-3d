@@ -29,6 +29,10 @@
       "types": "./src/scene-editor.d.ts",
       "import": "./src/scene-editor.js"
     },
+    "./level-pack": {
+      "types": "./authoring/level-pack.d.ts",
+      "node": "./authoring/level-pack.js"
+    },
     "./scene-schema": {
       "types": "./src/scene-schema.d.ts",
       "import": "./src/scene-schema.js"
@@ -142,7 +146,8 @@
   },
   "files": [
     "src",
-    "examples"
+    "examples",
+    "authoring"
   ],
   "peerDependencies": {
     "three": ">=0.183.2 <0.188.0"
