@@ -303,6 +303,9 @@ headless validation scene. The [actor memory adapter](docs/embodiment.md)
 is optional. Navigation, game rules, inference and account management remain
 with the host.
 
+See the [engine roadmap](docs/engine-roadmap.md) for the planned game and
+scientific-simulation milestones and their acceptance gates.
+
 ## Installing from Git (no npm registry release)
 
 The generated root package points at the same web source as the development
