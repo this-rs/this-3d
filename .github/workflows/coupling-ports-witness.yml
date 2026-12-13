@@ -1,0 +1,25 @@
+name: Inert coupling ports witness
+on:
+  pull_request:
+    paths:
+      - 'examples/coupling-ports/**'
+      - '.github/workflows/coupling-ports-witness.yml'
+  push:
+    paths:
+      - 'examples/coupling-ports/**'
+      - '.github/workflows/coupling-ports-witness.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test examples/coupling-ports/model.test.mjs
+      - run: node examples/coupling-ports/run.mjs
