@@ -140,7 +140,7 @@ impl GridSpec {
         Ok(coord)
     }
 
-    fn check(&self, coord: ChunkCoord) -> Result<(), ChunkError> {
+    pub(crate) fn check(&self, coord: ChunkCoord) -> Result<(), ChunkError> {
         let cells = i64::from(self.cells);
         for v in [coord.x, coord.z] {
             // Leaves one halo sample inside the limit.

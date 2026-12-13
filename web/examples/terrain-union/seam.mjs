@@ -12,9 +12,9 @@ export function collisionMesh(chunks){
   return {vertices,triangles};
 }
 
-export async function readSeam(){
+export async function readSeam(phase=0){
   const terrain=await openTerrain();
-  if(terrain.terrain_apply(0)!==0)throw new Error('Terrain fixture admission failed');
+  if(terrain.terrain_apply(phase)!==0)throw new Error('Terrain fixture admission failed');
   const chunks=[];
   for(let i=0;i<terrain.terrain_count();i++){
     const [x,z]=[terrain.terrain_coord(i,0),terrain.terrain_coord(i,1)];
