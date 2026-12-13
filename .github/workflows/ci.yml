@@ -164,6 +164,8 @@ jobs:
             (cd web && npx playwright-core install --with-deps chromium)
           fi
           bash crates/leptos/smoke.sh
+          cargo build --locked --target wasm32-unknown-unknown --manifest-path examples/terrain-budget-consumer/Cargo.toml
+          TERRAIN_WITNESS=lod-iso node web/scripts/terrain-union.cjs
           bash wasm/build.sh --optics
           node web/scripts/optics-offline.mjs
       - uses: actions/upload-artifact@v4
