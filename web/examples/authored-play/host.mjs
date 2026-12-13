@@ -1,7 +1,7 @@
 import {createAssetCatalog} from '@this-rs/3d/assets';
 import {cookLevelPack, loadPackedLevel} from '@this-rs/3d/level-pack';
 import {createSceneEditor} from '@this-rs/3d/scene-editor';
-import {levelPackFixture} from '../level-pack-fixture.mjs';
+import {levelPackFixture} from '../../support/level-pack-fixture.mjs';
 
 export const editX = -1.5;
 

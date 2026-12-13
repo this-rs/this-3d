@@ -7,7 +7,7 @@ import {createAssetCatalog} from '@this-rs/3d/assets';
 import {cookLevelPack, LEVEL_PACK_FORMAT, loadPackedLevel, writeLevelPack} from '@this-rs/3d/level-pack';
 import {buildSceneV2WithAssets} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
-import {levelPackFixture} from '../examples/level-pack-fixture.mjs';
+import {levelPackFixture} from '../support/level-pack-fixture.mjs';
 
 const reordered = value => Array.isArray(value) ? value.map(reordered)
   : value !== null && typeof value === 'object'
