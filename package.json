@@ -51,6 +51,10 @@
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"
     },
+    "./level-pack": {
+      "types": "./web/src/level-pack.d.ts",
+      "import": "./web/src/level-pack.js"
+    },
     "./scene-schema": {
       "types": "./web/src/scene-schema.d.ts",
       "import": "./web/src/scene-schema.js"

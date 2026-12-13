@@ -7,6 +7,7 @@ import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
 import {createSchool} from '@this-rs/3d/school';
 import {createWorld, type BodyWrench, type SensorEvent, type WorldDocument} from '@this-rs/3d/world';
 import {createSceneEditor} from '@this-rs/3d/scene-editor';
+import {cookLevelPack, loadPackedLevel} from '@this-rs/3d/level-pack';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
@@ -39,6 +40,15 @@ const document: WorldDocument = {format: 'this.world/1', scene, simulation: {bod
   {id: 'ball', mode: 'dynamic', density: 600, collisionGroups: [0x8000, 0xffff], shape: {kind: 'sphere', radius: .25}},
 ], paths: [{id: 'probe', keys: [{tick: 0, position: [-1,2,.74]}, {tick: 1, position: [1,2,.74]}]}]}};
 assert.equal(validateSceneV2(scene).version, '2');
+const packed = await cookLevelPack([{id:'fixture',document}]);
+const cooked = await loadPackedLevel(packed,'fixture');
+assert.deepEqual(cooked.document,document);
+const cookedWorld = await createWorld(cooked.document,{assetCatalog:cooked.assetCatalog});
+try {
+  assert.deepEqual(cookedWorld.pose('ball')?.position,[0,2,0]);
+  assert.equal(cookedWorld.step().tick,1);
+} finally { cookedWorld.dispose(); }
+
 
 // A broken (or replaced with any) declaration must not accept an empty wrench.
 if (false) {
