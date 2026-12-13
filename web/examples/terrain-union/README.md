@@ -79,3 +79,33 @@ hot-swap here: the full and control colliders are each built once from
 the transferred arrays. This checks one synthetic height field, one
 crossing and one software raster backend, not general terrain collision
 robustness, GPU memory, or mobile/Safari behavior.
+
+## Host-only atomic replacement recipe
+
+```sh
+TERRAIN_WITNESS=replacement CHROME_PATH=/path/to/chrome node web/scripts/terrain-union.cjs
+```
+
+This recipe does not modify a live Rapier collider. The host keeps one
+active pair of independent physics and Three scenes and prepares at most
+one candidate offscreen from two immutable local WASM chunks. Each
+generation has at most two terrain chunks and one marker. The witness
+keeps a separate old-terrain control world only after commit.
+
+Before publication, the candidate replays from a known origin. Receipts,
+poses and support observations must exactly match the old run. The example
+stores at most 128 commands and refuses preparation at later ticks. The old
+pair must remain active at the staged tick, both when preparation completes
+and at commit. A synchronous reference switch publishes both scenes; the
+caller receives the old pair and disposes it separately.
+
+The witness compares actual framebuffers byte for byte after a divergent
+candidate, rollback, stale commit and exhausted history. A valid commit
+preserves the actor pose and tick while adding right-hand pixels and a
+collider together. The capsule then crosses with support; the old-terrain
+control loses support. Every rejected, retired and final generation is
+disposed. No active renderer or physics scene is modified in place.
+
+This is a fixed synthetic host recipe, not general terrain streaming, live
+topology replacement, checkpoint migration or a performance claim. The
+host must own mutation, scheduling and the replay source.

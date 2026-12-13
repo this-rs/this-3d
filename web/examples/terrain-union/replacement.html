@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>this-3d: atomic terrain handover</title>
+<style>body{font:1rem/1.5 system-ui}canvas{display:block;max-width:100%;height:auto}pre{white-space:pre-wrap}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","@this-rs/3d/physics":"/engine/physics-api.js","@dimforge/rapier3d-compat":"/rapier.mjs"}}</script>
+<h1>Atomic terrain handover</h1>
+<p>A candidate is replayed off screen. The host publishes the render and physics pair together or keeps the old pair.</p>
+<canvas aria-label="Synthetic continuous terrain under a moving avatar"></canvas>
+<pre role="status">Ready for the offline acceptance runner.</pre>
+<script type="module" src="./replacement.mjs"></script>
+</html>
