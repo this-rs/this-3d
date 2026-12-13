@@ -52,7 +52,7 @@ try {
     join(stage, tarball.filename), 'three@0.187.0'], stage);
   const pkg = resolve(stage, 'node_modules/@this-rs/3d');
   const example = join(pkg, 'web/examples/scene-workbench');
-  const bundle = await build({entryPoints: [join(example, 'view.mjs')], bundle: true,
+  const bundle = await build({entryPoints: [join(example, 'demo.mjs')], bundle: true,
     format: 'esm', platform: 'browser', write: false, metafile: true, logLevel: 'silent'});
   const inputs = Object.keys(bundle.metafile.inputs);
   for (const suffix of ['scene-editor.js', 'scene-v2.js', 'three.js']) {
