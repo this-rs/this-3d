@@ -7,10 +7,12 @@ mod joints;
 mod overlaps;
 mod rays;
 mod sensors;
+mod sweeps;
 use joints::JointSpec;
 use overlaps::{OverlapSample, OverlapSpec};
 use rays::{RaySample, RaySpec};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
+use sweeps::{SweepSample, SweepSpec};
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
 /// Native-only envelope. The shared web/native conformance format remains strict.
@@ -42,6 +44,8 @@ struct Fixture {
     rays: Vec<RaySpec>,
     #[serde(default, rename = "overlapSpheres")]
     overlap_spheres: Vec<OverlapSpec>,
+    #[serde(default, rename = "sweepSpheres")]
+    sweep_spheres: Vec<SweepSpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -461,6 +465,8 @@ pub struct Trace {
     rays: Vec<RaySample>,
     #[serde(rename = "overlapSpheres", skip_serializing_if = "Vec::is_empty")]
     overlap_spheres: Vec<OverlapSample>,
+    #[serde(rename = "sweepSpheres", skip_serializing_if = "Vec::is_empty")]
+    sweep_spheres: Vec<SweepSample>,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
@@ -534,6 +540,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     let authored: BTreeMap<_, _> = sim.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
     let mut overlap_schedule =
         overlaps::schedule(&fixture.overlap_spheres, fixture.ticks, &authored)?;
+    let mut sweep_schedule = sweeps::schedule(&fixture.sweep_spheres, fixture.ticks, &authored)?;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = 1. / 60.;
@@ -615,6 +622,12 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
         }
     }
+    let mut sweep_spheres = Vec::with_capacity(fixture.sweep_spheres.len());
+    if let Some(queries) = sweep_schedule.remove(&0) {
+        for query in queries {
+            sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
+        }
+    }
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
@@ -683,6 +696,11 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
             }
         }
+        if let Some(queries) = sweep_schedule.remove(&tick) {
+            for query in queries {
+                sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
+            }
+        }
         frames.push(Frame {
             tick,
             poses,
@@ -695,5 +713,6 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         frames,
         rays,
         overlap_spheres,
+        sweep_spheres,
     })
 }
