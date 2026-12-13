@@ -402,6 +402,14 @@ export class PhysicsWorld{
     finally{this.world.timestep=dt;}
     this.queriesStale=false;
   }
+  removeProp(id){
+    const body=this.props.get(id)?.body;
+    if(!body)return undefined;
+    const {x,y,z}=body.translation();
+    this.world.removeRigidBody(body);
+    this.props.delete(id);
+    return [x,y,z];
+  }
   step(){this.queriesStale=false;
     this.world.step();this.tickCount++;
     const removed=[];
@@ -410,8 +418,7 @@ export class PhysicsWorld{
       const reason=p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4?'below-world':
         Math.hypot(p.x,p.z)>this.radius+6?'outside-world':null;
       if(reason){
-        this.world.removeRigidBody(item.body);this.props.delete(id);
-        removed.push({id,reason,position:[p.x,p.y,p.z]});
+        removed.push({id,reason,position:this.removeProp(id)});
       }
     }
     return removed;
