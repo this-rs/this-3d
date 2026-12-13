@@ -86,7 +86,10 @@ in `crates/world`. The [pose authority](replication-authority.md) selects
 client-relative deltas from bounded committed history and falls back to a
 snapshot after a lost baseline. The [input queue](input-sequencing.md) admits
 host-bound leases at fixed ticks and emits replayable committed batches.
-Still no wire codec, transport or production multiplayer stack.
+The [fixed-step host](fixed-step-host.md) composes both paths and has a
+two-client acceptance example with in-process and localhost-only routes.
+Still no general wire codec, runtime transport or production multiplayer
+stack.
 
 1. Provide a host-owned authoritative reference over a replaceable transport.
    Define visible, versioned wire snapshots and typed commands/RPC and
