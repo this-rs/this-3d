@@ -115,7 +115,7 @@ async function measure() {
         row.insertCell().textContent = String(value);
     }
     table.hidden = false;
-    report.textContent = 'Eight edits per path, including pixel readback. The first pair compares CPU frames, the second compares GPU frames. Differences are the maximum pixel count per pair against its Rust reference.';
+    report.textContent = 'Eight edits per path, including pixel readback. The GPU rows compare pixels, not equivalent UI latency: Three GPU uses a detached canvas, while Rust GPU uses the live Step control.';
   } catch (error) {
     report.textContent = 'Benchmark unavailable. '+error.message;
   } finally {
