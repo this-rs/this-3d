@@ -27,7 +27,9 @@ function checkPrimitive(shape,strict=false){
   if(shape?.kind==='sphere'&&(!strict||hasFields(shape,['kind','radius']))&&tupleIn([shape.radius],1,.001,100))return shape.radius;
   if(shape?.kind==='box'&&(!strict||hasFields(shape,['kind','halfExtents']))&&tupleIn(shape.halfExtents,3,.001,100))return Math.max(...shape.halfExtents);
   if(shape?.kind==='capsule'&&(!strict||hasFields(shape,['kind','radius','halfHeight']))&&tupleIn([shape.radius,shape.halfHeight],2,.001,100))return shape.radius;
-  throw new TypeError('Invalid body shape: expected box, sphere or capsule');
+  if(shape?.kind==='cylinder'&&hasFields(shape,['kind','radius','halfHeight'])&&
+     tupleIn([shape.radius,shape.halfHeight],2,.001,100))return Math.hypot(shape.radius,shape.halfHeight);
+  throw new TypeError('Invalid body shape: expected box, sphere, capsule or cylinder');
 }
 
 // Validate pure authored data before creating any Rapier objects. All parts
@@ -96,6 +98,7 @@ export function validatePrismaticJoint(anchorA,anchorB,axis,limits,first,second)
 function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
+  if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(shape.halfHeight,shape.radius);
   return R.ColliderDesc.capsule(shape.halfHeight,shape.radius);
 }
 
