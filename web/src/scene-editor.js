@@ -45,6 +45,50 @@ function sameTransform(a, b) {
       a.every((value, i) => Object.is(value, b[i])));
 }
 
+const PRIMITIVE_FIELDS = Object.freeze({box: ['width', 'height', 'depth'], sphere: ['radius']});
+
+function plainFields(value, description) {
+  if (value === null || typeof value !== 'object' ||
+      (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
+    throw new TypeError('scene edit: expected a plain ' + description);
+  }
+  const fields = Object.getOwnPropertyDescriptors(value);
+  if (Reflect.ownKeys(fields).some(key => !Object.hasOwn(fields[key], 'value'))) {
+    throw new TypeError('scene edit: ' + description + ' cannot use accessors');
+  }
+  return fields;
+}
+
+function readPrimitive(value) {
+  const fields = plainFields(value, 'primitive');
+  const kind = fields.kind?.value;
+  if (typeof kind !== 'string' || !Object.hasOwn(PRIMITIVE_FIELDS, kind)) {
+    throw new TypeError('scene edit: expected a box or sphere');
+  }
+  const dimensions = PRIMITIVE_FIELDS[kind], primitive = {kind};
+  for (const key of Reflect.ownKeys(fields)) {
+    if (key === 'kind') continue;
+    if (!dimensions.includes(key) || typeof fields[key].value !== 'number') {
+      throw new TypeError('scene edit: unsupported primitive dimension');
+    }
+    primitive[key] = fields[key].value;
+  }
+  return primitive;
+}
+
+function topologyFields(value) {
+  const fields = plainFields(value, 'topology operation');
+  const kind = fields.kind?.value;
+  const allowed = kind === 'addPrimitive'
+    ? ['kind', 'id', 'primitive', 'position', 'parent', 'material']
+    : kind === 'remove' ? ['kind', 'id'] : null;
+  if (!allowed || Reflect.ownKeys(fields).some(key => !allowed.includes(key))) {
+    throw new TypeError('scene edit: unsupported topology operation or field');
+  }
+  if (typeof fields.id?.value !== 'string') throw new TypeError('scene edit: expected a node ID');
+  return fields;
+}
+
 /** An in-memory authoring document. Never mutates a live scene or simulation. */
 export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}) {
   if (!Number.isInteger(historyLimit) || historyLimit < 1 || historyLimit > MAX_HISTORY) {
@@ -53,7 +97,6 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
   const validation = {assetCatalog};
   let current = structuredClone(source);
   validateSceneV2(current, validation);
-  const index = new Map(current.nodes.map((node, i) => [node.id, i]));
   const past = [], future = [];
   let revision = 0;
 
@@ -69,6 +112,16 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
     if (stack.length > historyLimit) stack.shift();
   }
 
+  function publish(expectedRevision, candidate) {
+    validateSceneV2(candidate, validation);
+    check(expectedRevision);
+    const next = nextRevision();
+    remember(past, current);
+    current = candidate;
+    future.length = 0;
+    return revision = next;
+  }
+
   return Object.freeze({
     get revision() {return revision;},
     get canUndo() {return past.length > 0;},
@@ -79,6 +132,7 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
       if (!Array.isArray(patches) || patches.length < 1 || patches.length > MAX_BATCH) {
         throw new TypeError('scene edit: expected 1 to 256 patches');
       }
+      const index = new Map(current.nodes.map((node, i) => [node.id, i]));
       const nodes = current.nodes.slice();
       const seen = new Set();
       let changed = false;
@@ -110,14 +164,48 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
       // Reject any outer transaction whose revision changed during inspection.
       check(expectedRevision);
       if (!changed) return revision;
-      const candidate = {...current, nodes};
-      validateSceneV2(candidate, validation);
+      return publish(expectedRevision, {...current, nodes});
+    },
+    applyTopology(expectedRevision, operations) {
       check(expectedRevision);
-      const next = nextRevision();
-      remember(past, current);
-      current = candidate;
-      future.length = 0;
-      return revision = next;
+      if (!Array.isArray(operations) || operations.length < 1 || operations.length > MAX_BATCH) {
+        throw new TypeError('scene edit: expected 1 to 256 topology operations');
+      }
+      const initial = new Map(current.nodes.map(node => [node.id, node]));
+      const seen = new Set(), removed = new Set(), added = [];
+      for (let i = 0; i < operations.length; i++) {
+        const fields = topologyFields(Object.getOwnPropertyDescriptor(operations, i)?.value);
+        const id = fields.id.value;
+        if (seen.has(id)) throw new TypeError('scene edit: duplicate node in topology batch');
+        seen.add(id);
+        if (fields.kind.value === 'remove') {
+          const node = initial.get(id);
+          if (!node) throw new TypeError('scene edit: unknown node ID');
+          if (!node.primitive || !Object.hasOwn(PRIMITIVE_FIELDS, node.primitive.kind)) {
+            throw new TypeError('scene edit: only box or sphere primitives can be removed');
+          }
+          removed.add(id);
+        } else {
+          if (initial.has(id)) throw new TypeError('scene edit: node ID already exists');
+          const node = {id, primitive: readPrimitive(fields.primitive?.value)};
+          if (Object.hasOwn(fields, 'position')) {
+            const position = copyTransform('position', fields.position.value);
+            if (position === null) throw new TypeError('scene edit: invalid position');
+            node.position = position;
+          }
+          for (const key of ['parent', 'material']) if (Object.hasOwn(fields, key)) {
+            if (typeof fields[key].value !== 'string') throw new TypeError('scene edit: invalid ' + key);
+            node[key] = fields[key].value;
+          }
+          added.push(node);
+        }
+      }
+      check(expectedRevision);
+      const nodes = [...current.nodes.filter(node => !removed.has(node.id)), ...added];
+      for (const node of nodes) {
+        if (removed.has(node.parent)) throw new TypeError('scene edit: surviving child references removed parent ' + node.parent);
+      }
+      return publish(expectedRevision, {...current, nodes});
     },
     undo(expectedRevision) {
       check(expectedRevision);

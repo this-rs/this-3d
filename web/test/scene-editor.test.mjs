@@ -116,3 +116,77 @@ test('bounded history discards only the oldest transition', () => {
   equal(editor.snapshot().nodes[0].scale, 4);
   equal(editor.canRedo, false);
 });
+
+test('primitive topology and transforms share one undo/redo history', () => {
+  const editor = createSceneEditor(fixture());
+  equal(editor.applyTopology(0, [
+    {kind: 'addPrimitive', id: 'small', parent: 'group', primitive: {kind: 'sphere', radius: .2}},
+    {kind: 'addPrimitive', id: 'group', primitive: {kind: 'box', width: .5}},
+  ]), 1);
+  deepEqual(editor.snapshot().nodes.map(node => node.id), ['base', 'marker', 'small', 'group']);
+  equal(editor.apply(1, [{id: 'small', position: [1, 0, 0]}]), 2);
+  const placed = editor.snapshot();
+  equal(editor.applyTopology(2, [{kind: 'remove', id: 'group'}, {kind: 'remove', id: 'small'}]), 3);
+  deepEqual(editor.snapshot(), fixture());
+  equal(editor.undo(3), 4);
+  deepEqual(editor.snapshot(), placed);
+  equal(editor.undo(4), 5);
+  equal(Object.hasOwn(editor.snapshot().nodes[2], 'position'), false);
+  equal(editor.undo(5), 6);
+  throws(() => editor.apply(6, [{id: 'small', position: [2, 0, 0]}]), /unknown node ID/);
+  deepEqual(editor.snapshot(), fixture());
+  equal(editor.redo(6), 7);
+  equal(editor.redo(7), 8);
+  deepEqual(editor.snapshot(), placed);
+  equal(editor.redo(8), 9);
+  deepEqual(editor.snapshot(), fixture());
+});
+
+test('topology rejection preserves the whole batch, revision and redo', () => {
+  const editor = createSceneEditor(fixture());
+  editor.applyTopology(0, [{kind: 'addPrimitive', id: 'ball', primitive: {kind: 'sphere'}}]);
+  editor.undo(1);
+  const before = editor.snapshot();
+  const valid = {kind: 'addPrimitive', id: 'new-node', primitive: {kind: 'box'}};
+  const rejects = [
+    [{kind: 'remove', id: 'base'}, /surviving child/],
+    [{...valid, id: 'base'}, /already exists/],
+    [{...valid, id: 'NEW'}, /invalid id/],
+    [{...valid, parent: 'missing'}, /unknown parent/],
+    [{...valid, material: 'missing'}, /node.material/],
+    [{...valid, primitive: {kind: 'sphere', radius: 0}}, /primitive.radius/],
+    [{...valid, primitive: {kind: 'cylinder'}}, /box or sphere/],
+    [{...valid, mesh: {}}, /unsupported topology/],
+    [{...valid, asset: 'file:///private.glb'}, /unsupported topology/],
+    [{kind: 'remove', id: 'marker'}, /only box or sphere/],
+  ];
+  for (const [invalid, detail] of rejects) {
+    throws(() => editor.applyTopology(2, [{...valid, id: 'first'}, invalid]), detail);
+    deepEqual(editor.snapshot(), before);
+    equal(editor.revision, 2);
+    equal(editor.canRedo, true);
+    equal(editor.canUndo, false);
+  }
+  throws(() => editor.applyTopology(1, [valid]), /stale revision/);
+  throws(() => editor.applyTopology(2, [valid, {...valid, kind: 'remove', primitive: undefined}]), /unsupported topology/);
+  throws(() => editor.applyTopology(2, [valid, {kind: 'remove', id: 'new-node'}]), /duplicate node/);
+  equal(editor.redo(2), 3);
+  equal(editor.snapshot().nodes[2].id, 'ball');
+  const sole = createSceneEditor({version: '2', nodes: [{id: 'only', primitive: {kind: 'box'}}]});
+  throws(() => sole.applyTopology(0, [{kind: 'remove', id: 'only'}]), /at least one node/);
+  equal(sole.revision, 0);
+});
+
+test('added primitive metadata and coordinate arrays are detached from a host', () => {
+  const editor = createSceneEditor(fixture());
+  const position = [1, 2, 3], primitive = {kind: 'box', width: .25};
+  editor.applyTopology(0, [{kind: 'addPrimitive', id: 'new-box', position, primitive}]);
+  position[0] = 9;
+  primitive.width = 9;
+  const snapshot = editor.snapshot();
+  deepEqual(snapshot.nodes[2], {id: 'new-box', position: [1, 2, 3], primitive: {kind: 'box', width: .25}});
+  snapshot.nodes[2].primitive.width = 10;
+  editor.undo(1);
+  editor.redo(2);
+  equal(editor.snapshot().nodes[2].primitive.width, .25);
+});

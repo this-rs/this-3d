@@ -14,6 +14,16 @@ export type SceneTransformPatch = {
   {rotation?: never; quaternion?: Quat | null}
 );
 
+/** Primitive-only authored topology. No mesh/asset import or live collider edit. */
+export type SceneTopologyOperation = {
+  kind: 'addPrimitive';
+  id: string;
+  primitive: {kind: 'box'; width?: number; height?: number; depth?: number} | {kind: 'sphere'; radius?: number};
+  position?: Vec3;
+  parent?: string;
+  material?: string;
+} | {kind: 'remove'; id: string};
+
 export interface SceneEditor {
   readonly revision: number;
   readonly canUndo: boolean;
@@ -22,6 +32,8 @@ export interface SceneEditor {
   snapshot(): SceneV2;
   /** Apply one undoable batch at the expected revision. Returns the resulting revision. */
   apply(expectedRevision: number, patches: readonly SceneTransformPatch[]): number;
+  /** Atomically add box/sphere nodes or remove such nodes, with explicit parent checks. */
+  applyTopology(expectedRevision: number, operations: readonly SceneTopologyOperation[]): number;
   undo(expectedRevision: number): number;
   redo(expectedRevision: number): number;
 }

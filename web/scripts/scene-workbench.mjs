@@ -158,6 +158,70 @@ try {
         await page.keyboard.press('End');
         await awaitStatus('Selected cyan-box');
         assert.equal(await x.inputValue(), '1.4');
+
+        const add = page.getByRole('button', {name: 'Add primitive'});
+        const remove = page.getByRole('button', {name: 'Remove selected'});
+        await page.getByRole('combobox', {name: 'Primitive'}).selectOption('sphere');
+        const beforeAdd = await canvas.screenshot();
+        await add.focus();
+        await page.keyboard.press('Enter');
+        await awaitStatus('Added primitive-1 · revision 4');
+        const addedPixels = await canvas.screenshot();
+        assert.notDeepEqual(addedPixels, beforeAdd, 'new primitive appears in the actual canvas');
+        await exportButton.click();
+        const withRoot = await snapshot.inputValue();
+        const root = validateSceneV2(JSON.parse(withRoot)).nodes.find(node => node.id === 'primitive-1');
+        assert.deepEqual(root, {id: 'primitive-1', primitive: {kind: 'sphere', radius: .3}, position: [0,.8,0]});
+        const addedBounds = await canvas.boundingBox();
+        await select.selectOption('cyan-box');
+        await page.mouse.click(addedBounds.x + addedBounds.width/2,
+          addedBounds.y + addedBounds.height/2 - .8*addedBounds.width/6);
+        await awaitStatus('Selected primitive-1');
+
+        await page.getByRole('checkbox', {name: 'Attach to selected node'}).check();
+        await page.getByRole('combobox', {name: 'Primitive'}).selectOption('box');
+        await add.click();
+        await awaitStatus('Added primitive-2 · revision 5');
+        await exportButton.click();
+        const withChild = await snapshot.inputValue();
+        const child = validateSceneV2(JSON.parse(withChild)).nodes.find(node => node.id === 'primitive-2');
+        assert.deepEqual(child, {id: 'primitive-2', primitive: {kind: 'box', width: .55, height: .55, depth: .55},
+          position: [.7,0,0], parent: 'primitive-1'});
+        const childPixels = await canvas.screenshot();
+        await select.selectOption('primitive-1');
+        await remove.click();
+        await awaitStatus('surviving child');
+        assert.equal(await status.getAttribute('data-kind'), 'error');
+        assert.equal(await snapshot.inputValue(), withChild);
+        assert.deepEqual(await canvas.screenshot(),childPixels,'parent refusal leaves the rendered tree intact');
+        await exportButton.click();
+        assert.equal(await snapshot.inputValue(),withChild);
+
+        await select.selectOption('primitive-2');
+        await remove.focus();
+        await page.keyboard.press('Enter');
+        await awaitStatus('Removed primitive-2 · revision 6');
+        await exportButton.click();
+        assert.equal(await snapshot.inputValue(),withRoot);
+        await select.selectOption('primitive-1');
+        await remove.click();
+        await awaitStatus('Removed primitive-1 · revision 7');
+        await exportButton.click();
+        assert.equal(await snapshot.inputValue(),editedText);
+        assert.deepEqual(await canvas.screenshot(),beforeAdd);
+        await canvas.focus();
+        await page.keyboard.press('Control+z');
+        await awaitStatus('Undone · revision 8');
+        await exportButton.click();
+        assert.equal(await snapshot.inputValue(),withRoot);
+        assert.deepEqual(await canvas.screenshot(),addedPixels);
+        await page.getByRole('button', {name: 'Redo',exact: true}).click();
+        await awaitStatus('Redone · revision 9');
+        await exportButton.click();
+        assert.equal(await snapshot.inputValue(),editedText);
+        await add.click();
+        await awaitStatus('Added primitive-3 · revision 10');
+        assert.equal(await select.inputValue(),'primitive-3','generated IDs are not reused in this session');
         assert.deepEqual(errors, []);
         assert.deepEqual(blocked, []);
         result.push({width, originalX: first.magenta.x, movedX: moved.magenta.x,
