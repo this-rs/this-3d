@@ -1,5 +1,15 @@
 import type {AssetCatalog} from './asset-catalog.js';
 
+/** Local dimensions in metres. Capsule halfHeight excludes the hemispheres. */
+export type ScenePrimitive =
+  | {kind:'box';width?:number;height?:number;depth?:number}
+  | {kind:'sphere';radius?:number}
+  | {kind:'cylinder';radius?:number;height?:number}
+  | {kind:'capsule';radius?:number;halfHeight?:number}
+  | {kind:'plane';width?:number;depth?:number}
+  | {kind:'quad';width?:number;height?:number}
+  | {kind:'arrow';length?:number;radius?:number};
+
 type NodeTransform={id:string;parent?:string;position?:[number,number,number];
   rotation?:[number,number,number];quaternion?:[number,number,number,number];
   scale?:number|[number,number,number];label?:string;visible?:boolean;castsShadow?:boolean;receivesShadow?:boolean};
