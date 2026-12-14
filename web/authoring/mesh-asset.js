@@ -30,7 +30,7 @@ function getFace(face,positions){
 
 // Host-only static cook. CCW faces in metres, Y-up, per-corner UVs. No URI,
 // implicit conversion to collider, network or scene mutation.
-export function cookStaticMeshGlb(mesh){return cook(mesh);}
+export function cookStaticMeshGlb(mesh,{creases=[]}={}){return cook(splitShadingFans(mesh,creases));}
 
 function cook(mesh,globalNormals){
   if(!ownKeys(mesh,meshKeys))fail('unsupported mesh fields');
@@ -134,10 +134,71 @@ function cook(mesh,globalNormals){
 const MAX_SOURCE=240_000;
 const MAX_FACE_BAND=Math.floor(MAX_VERTICES/3);
 
+// Connected corner fans. Shared indices smooth only across oppositely wound,
+// manifold edges not named by the author. UVs, slots and triangle order stay intact.
+function splitShadingFans(mesh,creases){
+  if(!Array.isArray(creases))fail('invalid crease list');
+  if(creases.length===0)return mesh;
+  if(!ownKeys(mesh,meshKeys))fail('unsupported mesh fields');
+  const {positions:vertices,faces}=mesh;
+  if(!Array.isArray(vertices)||vertices.length<3||vertices.length>MAX_SOURCE||
+     !Array.isArray(faces)||faces.length<1||faces.length>MAX_SOURCE||
+     creases.length>faces.length*3)fail('crease source geometry budget or shape');
+  const positions=Array.from(vertices,v=>{
+    if(!vec(v,3))fail('invalid position');
+    return tuple(v);
+  });
+  const count=positions.length, edge=(a,b)=>Math.min(a,b)*count+Math.max(a,b);
+  const sharp=new Set();
+  for(const pair of creases){
+    if(!Array.isArray(pair)||pair.length!==2||
+       !Array.from(pair).every(i=>Number.isSafeInteger(i)&&i>=0&&i<count)||
+       pair[0]===pair[1])fail('invalid crease edge');
+    const key=edge(...pair);
+    if(sharp.has(key))fail('duplicate crease edge');
+    sharp.add(key);
+  }
+  const parents=Int32Array.from({length:3*faces.length},(_,i)=>i);
+  const root=i=>{
+    while(parents[i]!==i){parents[i]=parents[parents[i]];i=parents[i];}
+    return i;
+  };
+  const join=(a,b)=>{a=root(a);b=root(b);if(a!==b)parents[Math.max(a,b)]=Math.min(a,b);};
+  const edges=new Map();
+  faces.forEach((face,f)=>{
+    const {ix}=getFace(face,positions);
+    for(let i=0;i<3;i++){
+      const j=(i+1)%3,a=ix[i],b=ix[j],key=edge(a,b), first=edges.get(key);
+      if(first===null)fail('non-manifold crease topology');
+      if(first===undefined){edges.set(key,[a,f*3+i,f*3+j]);continue;}
+      if(first[0]!==b)fail('inconsistent winding in crease topology');
+      if(!sharp.has(key)){join(first[1],f*3+j);join(first[2],f*3+i);}
+      edges.set(key,null);
+    }
+  });
+  for(const key of sharp)if(!edges.has(key))fail('crease is not a mesh edge');
+  const byFan=new Map(), firstFan=new Uint8Array(count);
+  const split=faces.map((face,f)=>({...face,vertices:face.vertices.map((i,k)=>{
+    const fan=root(f*3+k);
+    if(!byFan.has(fan)){
+      if(!firstFan[i]){firstFan[i]=1;byFan.set(fan,i);}
+      else{
+        if(positions.length===MAX_SOURCE)fail('crease source vertex budget');
+        byFan.set(fan,positions.length);positions.push(positions[i]);
+      }
+    }
+    return byFan.get(fan);
+  })}));
+  return {positions,faces:split};
+}
+
+
+
 // Stable face-order partitions, not a spatial scheduler. Compute normals from
 // all incident faces before splitting so partition boundaries do not become
 // lighting seams. Host still admits the whole bundle under its scene budget.
-export function cookStaticMeshGlbParts(mesh,{facesPerPart=MAX_FACE_BAND}={}){
+export function cookStaticMeshGlbParts(mesh,{facesPerPart=MAX_FACE_BAND,creases=[]}={}){
+  mesh=splitShadingFans(mesh,creases);
   if(!ownKeys(mesh,meshKeys))fail('unsupported mesh fields');
   const vertices=mesh.positions, faces=mesh.faces;
   if(!Array.isArray(vertices)||vertices.length<3||vertices.length>MAX_SOURCE||

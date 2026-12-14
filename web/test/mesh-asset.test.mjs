@@ -116,3 +116,36 @@ test('automatic partitions keep boundary positions, UVs and global normals',asyn
     deepEqual(attrs(meshes[2],'uv').slice(0,2),[.25,0]);
   } finally {built.dispose();}
 });
+
+test('explicit crease normals survive UV/material separation and GLB part boundaries',async()=>{
+  // Right-angle hinge: the two faces have exact analytic normals +Z and +Y.
+  const hinge={positions:[[0,0,0],[1,0,0],[0,1,0],[0,0,1]],faces:[
+    {vertices:[0,1,2],uv:[[0,0],[1,0],[0,1]]},
+    {vertices:[1,0,3],material:1,uv:[[1,0],[.25,0],[0,1]]},
+  ]};
+  const creases=[[0,1]], original=structuredClone(hinge);
+  const smooth=cookStaticMeshGlb(hinge);
+  const hard=cookStaticMeshGlb(hinge,{creases});
+  deepEqual(cookStaticMeshGlb(hinge,{creases:[]}),smooth);
+  deepEqual(cookStaticMeshGlb(hinge,{creases:[[1,0]]}),hard);
+  const parts=cookStaticMeshGlbParts(hinge,{facesPerPart:1,creases});
+  deepEqual(hinge,original);
+  const rows=[smooth,hard,...parts].map((data,i)=>({...entry(data),id:'hinge-'+i}));
+  const assets=await createAssetCatalog(rows);
+  const built=await buildSceneV2WithAssets({version:'2',nodes:rows.map(({id})=>({id,asset:id}))},{assetCatalog:assets});
+  try {
+    const normals=rows.map(({id})=>{
+      const out=[];
+      built.assets.get(id).root.traverse(o=>{if(o.isMesh)out.push([...o.geometry.getAttribute('normal').array]);});
+      return out;
+    });
+    for(const n of normals[0])for(const x of [n[1],n[2],n[4],n[5]])ok(Math.abs(x-Math.SQRT1_2)<1e-6);
+    deepEqual(normals[1],[[0,0,1,0,0,1,0,0,1],[0,1,0,0,1,0,0,1,0]]);
+    deepEqual(normals[2],[normals[1][0]]);
+    deepEqual(normals[3],[normals[1][1]]);
+  } finally {built.dispose();}
+  throws(()=>cookStaticMeshGlb(hinge,{creases:[[0,1],[1,0]]}),/duplicate crease/);
+  throws(()=>cookStaticMeshGlb(hinge,{creases:[[2,3]]}),/not a mesh edge/);
+  throws(()=>cookStaticMeshGlb(hinge,{creases:[[0,9]]}),/invalid crease/);
+  throws(()=>cookStaticMeshGlb({...hinge,faces:[...hinge.faces,{vertices:[0,1,3]}]},{creases}),/non-manifold/);
+});
