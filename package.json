@@ -50,6 +50,10 @@
       "types": "./web/src/three.d.ts",
       "import": "./web/src/three.js"
     },
+    "./staged-replacement": {
+      "types": "./web/src/staged-replacement.d.ts",
+      "import": "./web/src/staged-replacement.js"
+    },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"
