@@ -81,7 +81,7 @@ function verifyReplacement(r){
   assert.deepEqual([r.rolledBack,r.again],[true,false]);
   assert.equal(r.advanced.tick,13);
   assert.notDeepEqual(r.advanced.pose,r.held.pose);
-  assert.equal(r.stale,'Terrain candidate became stale');
+  assert.equal(r.stale,'Replacement candidate became stale');
   assert.deepEqual(r.afterStale,r.advanced);
   assert.deepEqual(r.prepared,r.advanced);
   for(const key of ['badSameFrame','rollbackSameFrame','staleSameFrame','prepareSameFrame','historyCapSameFrame'])
