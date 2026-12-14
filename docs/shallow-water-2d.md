@@ -76,7 +76,7 @@ separately. A reconstructed face depth can be zero, but **cell** depth (in defau
 stay above the wet bound; failure rolls back the full requested advance.
 Uniform elevation uses the original flat solver path bit-for-bit.
 
-Checkpoint format `this-3d.shallow-water-2d/4` requires the same authored
+Checkpoint format `this-3d.shallow-water-2d/5` requires the same authored
 bed on restore (including absence versus explicit constant), in addition
 to the same producer, dry mode, outlet, and prior grid/boundary options. No legacy migration.
 The format binds runtime inputs, not authenticity.
@@ -139,11 +139,15 @@ discharge component drops from 0.001948 to 0.000947 m²/s. The periodic
 This tests diagonal front propagation in a depth-averaged inviscid
 model. It does not qualify arbitrary terrain, contact angle, or 3D flow.
 
-## One free outlet on a reflecting basin
+## Free outlets on a reflecting basin
 
 With `boundary: 'reflecting', allowDry: true`, optionally set
 `outlet: {row: 2, crest: 0.15, coefficient: 0.75}`. This opens one +X
-face of physical width `dz`. The crest is an absolute elevation in
+face of physical width `dz`. Alternatively, pass
+`outlets: [{side: '-x', index: 2, crest: 0.15, coefficient: 0.75}]`
+to select up to 64 distinct faces. The allowed sides are `-x`, `+x`,
+`-z`, `+z`; the index is a row on X walls (width `dz`) and a column
+on Z walls (width `dx`). `outlet` and `outlets` cannot be combined. The crest is an absolute elevation in
 metres on the bed datum; below-bed crests are treated as the local bed.
 The coefficient is dimensionless in [0,1], with zero exactly retaining
 the reflecting wall.
@@ -161,14 +165,23 @@ velocity-profile or force prediction at the structure.
 
 The very same mass flux removes cell volume and adds it to
 `drainedVolume()` in m³; the full advance publishes both or neither.
-The ledger survives a same-producer checkpoint. At the positive outlet
+`outletLedger()` returns detached cumulative volumes by face, sorted by
+the side order above then ascending index. The aggregate is the sum of
+these reported volumes. The ledger survives a same-producer checkpoint. At the positive outlet
 q ≤ h × sqrt(g × h), so it respects the donor bound used in the existing
 CFL argument. The first-step test checks an independent critical-depth
 value, that exactly one row's cell loses water, and a reflecting
 negative control; the longer test exercises a variable bed, exact
 continuation, timestep refinement at fixed grid and rejection rollback.
 
-No reverse flow, downstream back-pressure, multiple apertures, viscous
+Two faces may share a corner cell; they keep independent metered volumes
+and remove only the sum of their face fluxes from that cell. Tests
+compare full depth and both signed discharge fields after reflection
+and swapping axes on a nonsquare grid with moving water over non-flat
+bed. They check a corner with two unequal widths and coefficients,
+checkpoint reorder compatibility, and atomic rollback of both ledgers.
+
+No reverse flow, downstream back-pressure, curved geometry, viscous
 3D flow or material coupling is implied.
 
 Measured in Node 24: 0.443655 L out on the independent first step.

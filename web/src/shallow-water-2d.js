@@ -1,7 +1,7 @@
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 
 const FILM_DEPTH=1e-10; // metres; never used as a depth floor
-const FORMAT='this-3d.shallow-water-2d/4';
+const FORMAT='this-3d.shallow-water-2d/5';
 function need(condition,field){
   if(!condition)throw new RangeError('Invalid shallow-water 2D '+field);
 }
@@ -9,19 +9,35 @@ const bounded=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
 
 export function createShallowWater2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
-    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','snapshot'].includes(k)), 'options');
+    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','outlets','snapshot'].includes(k)), 'options');
   const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',allowDry=false,snapshot}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,10000)&&bounded(dz,.001,10000)&&bounded(gravity,.001,100),'units');
   need(boundary==='periodic'||boundary==='reflecting','boundary');
   need(typeof allowDry==='boolean','allowDry');
   const n=nx*nz,reflect=boundary==='reflecting';
-  const outlet=options.outlet;
-  if(outlet!==undefined)need(reflect&&allowDry&&outlet&&typeof outlet==='object'&&!Array.isArray(outlet)&&
-    Object.keys(outlet).every(k=>['row','crest','coefficient'].includes(k))&&
-    Number.isInteger(outlet.row)&&bounded(outlet.row,0,nz-1)&&
-    bounded(outlet.crest,-1e4,1e4)&&bounded(outlet.coefficient,0,1),'outlet');
-  const port=outlet===undefined?undefined:{row:outlet.row,crest:outlet.crest,coefficient:outlet.coefficient};
+  const sides=['-x','+x','-z','+z'];
+  const {outlet,outlets}=options;
+  need(outlet===undefined||outlets===undefined,'ambiguous outlet configuration');
+  if(outlet!==undefined)need(outlet&&typeof outlet==='object'&&!Array.isArray(outlet)&&
+    Object.keys(outlet).every(k=>['row','crest','coefficient'].includes(k)),'outlet');
+  if(outlets!==undefined)need(Array.isArray(outlets)&&outlets.length>=1&&outlets.length<=64,'outlet count');
+  const authored=outlet===undefined?(outlets??[]):[{side:'+x',index:outlet.row,crest:outlet.crest,coefficient:outlet.coefficient}];
+  const ports=[];
+  for(const entry of authored){
+    need(reflect&&allowDry&&entry&&typeof entry==='object'&&!Array.isArray(entry)&&
+      Object.keys(entry).every(k=>['side','index','crest','coefficient'].includes(k))&&sides.includes(entry.side)&&
+      Number.isInteger(entry.index)&&bounded(entry.index,0,(entry.side[1]==='x'?nz:nx)-1)&&
+      bounded(entry.crest,-1e4,1e4)&&bounded(entry.coefficient,0,1),'outlet face');
+    ports.push({side:entry.side,index:entry.index,crest:entry.crest,coefficient:entry.coefficient});
+  }
+  ports.sort((a,b)=>sides.indexOf(a.side)-sides.indexOf(b.side)||a.index-b.index);
+  const bySide=Object.fromEntries(sides.map(side=>[side,new Map()]));
+  for(let i=0;i<ports.length;i++){
+    const port=ports[i],table=bySide[port.side];
+    need(!table.has(port.index),'duplicate outlet face');
+    table.set(port.index,i);
+  }
   function copy(input,name){
     need((Array.isArray(input)||input instanceof Float64Array)&&input.length===n,name);
     const out=new Float64Array(n);
@@ -35,7 +51,7 @@ export function createShallowWater2D(options){
   const authoredBed=options.bedElevation===undefined?undefined:copy(options.bedElevation,'bedElevation');
   if(authoredBed)need(authoredBed.every(value=>bounded(value,-1e4,1e4)),'bed elevation bounds');
   const bed=authoredBed?.some(value=>value!==authoredBed[0])?authoredBed:undefined;
-  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,allowDry,authoredBed&&Array.from(authoredBed),port]);
+  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,allowDry,authoredBed&&Array.from(authoredBed),ports]);
   if(snapshot!==undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&
     snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
   const validate=allowDry
@@ -46,21 +62,29 @@ export function createShallowWater2D(options){
   let qx=options.dischargeX===undefined?new Float64Array(n):copy(options.dischargeX,'dischargeX');
   let qz=options.dischargeZ===undefined?new Float64Array(n):copy(options.dischargeZ,'dischargeZ');
   for(let i=0;i<n;i++)validate(h[i],qx[i],qz[i]);
-  let time=0,drained=0;
+  let time=0,drained=new Float64Array(ports.length);
+  const total=values=>values.reduce((sum,value)=>sum+value,0);
   if(snapshot!==undefined){
     h=copy(snapshot.depth,'checkpoint depth');
     qx=copy(snapshot.dischargeX,'checkpoint dischargeX');
     qz=copy(snapshot.dischargeZ,'checkpoint dischargeZ');
     for(let i=0;i<n;i++)validate(h[i],qx[i],qz[i]);
-    need(Number.isFinite(snapshot.drainedVolume)&&snapshot.drainedVolume>=0&&
-      (port!==undefined||snapshot.drainedVolume===0),'checkpoint drained volume');
-    time=snapshot.time;drained=snapshot.drainedVolume;
+    const ledger=snapshot.outletVolumes;
+    need(Array.isArray(ledger)&&ledger.length===ports.length,'checkpoint outlet ledger');
+    for(let i=0;i<ports.length;i++){
+      need(Number.isFinite(ledger[i])&&ledger[i]>=0&&
+        (ports[i].coefficient!==0||ledger[i]===0),'checkpoint outlet volume');
+      drained[i]=ledger[i];
+    }
+    need(Number.isFinite(snapshot.drainedVolume)&&snapshot.drainedVolume===total(drained),'checkpoint drained volume');
+    time=snapshot.time;
   }
   const state=()=>({time,depth:h.slice(),dischargeX:qx.slice(),dischargeZ:qz.slice()});
-  const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,config,drainedVolume:drained,...state()});
+  const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,config,drainedVolume:total(drained),outletVolumes:Array.from(drained),...state()});
   function advance(seconds){
     need(bounded(seconds,1e-9,60)&&time+seconds>time&&time+seconds<=Number.MAX_SAFE_INTEGER,'duration');
-    let H=h,X=qx,Z=qz,elapsed=0,substeps=0,volume=drained;
+    let H=h,X=qx,Z=qz,elapsed=0,substeps=0;
+    const volume=drained.slice();
     let hn=new Float64Array(n),xn=new Float64Array(n),zn=new Float64Array(n);
     let ho=new Float64Array(n),xo=new Float64Array(n),zo=new Float64Array(n);
     const u=new Float64Array(n),v=new Float64Array(n),p=new Float64Array(n),c=new Float64Array(n);
@@ -80,6 +104,22 @@ export function createShallowWater2D(options){
       force[i]=flux-pl+p[i];forceRight[i]=flux-pr+p[j];
       transverse[i]=.5*(tl*normal[i]+tr*normal[j]-a*(tr-tl));
     }
+    let wallMass=0,wallNormal=0,wallTangent=0;
+    function wallFace(face,i,sign,normal,tangent,velocity,width,dt){
+      const port=ports[face];
+      const head=port?Math.max(0,H[i]-Math.max(0,port.crest-(authoredBed?.[i]??0))):0;
+      // Critical crest flow is bounded by the donor's h*sqrt(g*h).
+      const q=port?port.coefficient*Math.sqrt(gravity)*(2*head/3)**1.5:0;
+      if(q===0){
+        wallMass=wallTangent=0;
+        wallNormal=normal*velocity+p[i]+sign*(Math.abs(velocity)+c[i])*normal;
+        return;
+      }
+      volume[face]+=dt*width*q;
+      need(Number.isFinite(volume[face]),'outlet volume');
+      const signed=sign*q;
+      wallMass=signed;wallNormal=p[i]+signed*velocity;wallTangent=signed*tangent;
+    }
     while(elapsed<seconds){
       need(substeps<256,'CFL substep budget');
       let ax=0,az=0;
@@ -97,17 +137,8 @@ export function createShallowWater2D(options){
         const i=z*nx+x;
         const j=z*nx+(x+1)%nx,k=((z+1)%nz)*nx+x;
         if(reflect&&x===nx-1){
-          const head=port?.row===z
-            ? Math.max(0,H[i]-Math.max(0,port.crest-(authoredBed?.[i]??0))):0;
-          // Free critical crest: h_c = 2/3 of the available, depth-limited head.
-          // q <= h*sqrt(g*h), so this outlet fits the existing donor CFL bound.
-          const q=port?.row===z?port.coefficient*Math.sqrt(gravity)*(2*head/3)**1.5:0;
-          fxh[i]=q;fxz[i]=q===0?0:q*v[i];
-          fxx[i]=q===0?X[i]*u[i]+p[i]+(Math.abs(u[i])+c[i])*X[i]:p[i]+q*u[i];
-          if(q!==0){
-            volume+=dt*dz*q;
-            need(Number.isFinite(volume),'outlet volume');
-          }
+          wallFace(bySide['+x'].get(z),i,1,X[i],v[i],u[i],dz,dt);
+          fxh[i]=wallMass;fxx[i]=wallNormal;fxz[i]=wallTangent;
         }else if(bed){
           hydrostatic(i,j,u,v,fxh,fxx,fxz,fxxRight);
         }else{
@@ -117,7 +148,8 @@ export function createShallowWater2D(options){
           fxz[i]=.5*(Z[i]*u[i]+Z[j]*u[j]-a*(Z[j]-Z[i]));
         }
         if(reflect&&z===nz-1){
-          fzh[i]=fzx[i]=0;fzz[i]=Z[i]*v[i]+p[i]+(Math.abs(v[i])+c[i])*Z[i];
+          wallFace(bySide['+z'].get(x),i,1,Z[i],u[i],v[i],dx,dt);
+          fzh[i]=wallMass;fzz[i]=wallNormal;fzx[i]=wallTangent;
         }else if(bed){
           hydrostatic(i,k,v,u,fzh,fzz,fzx,fzzRight);
         }else{
@@ -130,12 +162,19 @@ export function createShallowWater2D(options){
       const rx=dt/dx,rz=dt/dz;
       for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
         const i=z*nx+x,j=z*nx+(x+nx-1)%nx,k=((z+nz-1)%nz)*nx+x;
-        const left=reflect&&x===0,bottom=reflect&&z===0;
-        hn[i]=H[i]-rx*(fxh[i]-(left?0:fxh[j]))-rz*(fzh[i]-(bottom?0:fzh[k]));
-        xn[i]=X[i]-rx*(fxx[i]-(left?X[i]*u[i]+p[i]-(Math.abs(u[i])+c[i])*X[i]:fxxRight[j]))
-          -rz*(fzx[i]-(bottom?0:fzx[k]));
-        zn[i]=Z[i]-rx*(fxz[i]-(left?0:fxz[j]))
-          -rz*(fzz[i]-(bottom?Z[i]*v[i]+p[i]-(Math.abs(v[i])+c[i])*Z[i]:fzzRight[k]));
+        let leftH=fxh[j],leftX=fxxRight[j],leftZ=fxz[j];
+        let bottomH=fzh[k],bottomZ=fzzRight[k],bottomX=fzx[k];
+        if(reflect&&x===0){
+          wallFace(bySide['-x'].get(z),i,-1,X[i],v[i],u[i],dz,dt);
+          leftH=wallMass;leftX=wallNormal;leftZ=wallTangent;
+        }
+        if(reflect&&z===0){
+          wallFace(bySide['-z'].get(x),i,-1,Z[i],u[i],v[i],dx,dt);
+          bottomH=wallMass;bottomZ=wallNormal;bottomX=wallTangent;
+        }
+        hn[i]=H[i]-rx*(fxh[i]-leftH)-rz*(fzh[i]-bottomH);
+        xn[i]=X[i]-rx*(fxx[i]-leftX)-rz*(fzx[i]-bottomX);
+        zn[i]=Z[i]-rx*(fxz[i]-leftZ)-rz*(fzz[i]-bottomZ);
         // Keep all water depth (including sub-cutoff film) as updated by shared
         // fluxes. This explicit dissipation is restricted to film momentum.
         if(allowDry&&hn[i]<=FILM_DEPTH){xn[i]=0;zn[i]=0;}
@@ -147,8 +186,9 @@ export function createShallowWater2D(options){
       need(next>elapsed,'substep clock');
       elapsed=next;substeps++;
     }
+    need(Number.isFinite(total(volume)),'total outlet volume');
     h=H;qx=X;qz=Z;time+=seconds;drained=volume;
     return {time,substeps};
   }
-  return Object.freeze({state,checkpoint,advance,drainedVolume:()=>drained,bedElevation:()=>authoredBed?.slice()??new Float64Array(n)});
+  return Object.freeze({state,checkpoint,advance,drainedVolume:()=>total(drained),outletLedger:()=>ports.map(({side,index},i)=>({side,index,volume:drained[i]})),bedElevation:()=>authoredBed?.slice()??new Float64Array(n)});
 }
