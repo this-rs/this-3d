@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This 3D · Cinematic</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#0b111c;color:#edf2ff}
+body{max-width:60rem;margin:auto;padding:clamp(1rem,5vw,3rem)}
+.stage{position:relative;background:black}
+canvas{display:block;width:100%;aspect-ratio:16/9}
+.matte{position:absolute;inset:0;background:#000;pointer-events:none}
+footer{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding-top:1rem}
+input{flex:1;min-width:8rem}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+<h1>Cinematic · Beacon station</h1>
+<p>Scrub a camera sequence independently of the scene clock.</p>
+<div class="stage"><canvas aria-label="Beacon station in 3D"></canvas><div class="matte" aria-hidden="true"></div></div>
+<footer><button id="play" disabled>Play</button><button id="replay" disabled>Replay</button>
+<input id="seek" aria-label="Timeline position" type="range" min="0" max="300" step="1" value="0" disabled>
+<output id="shot">Loading…</output></footer>
+<script type="module" src="./player.js"></script>
+</html>

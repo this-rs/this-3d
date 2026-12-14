@@ -128,6 +128,10 @@
     "./optics/gpu": {
       "types": "./src/optics-gpu.d.ts",
       "import": "./src/optics-gpu.js"
+    },
+    "./cinematic": {
+      "types": "./presentation/cinematic.d.ts",
+      "import": "./presentation/cinematic.js"
     }
   },
   "engines": {
@@ -137,7 +141,7 @@
     "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs",
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/cinematic-browser.mjs",
     "optics": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && python3 -m http.server 8031 --bind 127.0.0.1",
     "optics:offline": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/optics-offline.mjs && node scripts/leptos-offline.mjs"
   },
@@ -148,7 +152,8 @@
     "src",
     "examples",
     "support",
-    "authoring"
+    "authoring",
+    "presentation"
   ],
   "peerDependencies": {
     "three": ">=0.183.2 <0.188.0"

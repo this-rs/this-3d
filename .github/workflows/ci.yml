@@ -27,6 +27,13 @@ jobs:
           cargo test --locked -p this-3d-optics --features gpu
           cargo clippy --locked -p this-3d-optics --features gpu --all-targets -- -D warnings
           cargo clippy --locked -p this-3d-optics --target wasm32-unknown-unknown --features web -- -D warnings
+      - name: Cinematic Rust and JavaScript contract
+        run: |
+          cargo fmt -p this-3d-cinematic -- --check
+          cargo test --locked -p this-3d-cinematic
+          cargo clippy --locked -p this-3d-cinematic --all-targets -- -D warnings
+          cargo check --locked -p this-3d-cinematic --target wasm32-unknown-unknown
+          node scripts/check-cinematic-parity.mjs
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings

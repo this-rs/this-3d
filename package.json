@@ -26,7 +26,8 @@
     "web/src",
     "web/examples",
     "web/support",
-    "web/authoring"
+    "web/authoring",
+    "web/presentation"
   ],
   "exports": {
     ".": {
@@ -152,6 +153,10 @@
     "./optics/gpu": {
       "types": "./web/src/optics-gpu.d.ts",
       "import": "./web/src/optics-gpu.js"
+    },
+    "./cinematic": {
+      "types": "./web/presentation/cinematic.d.ts",
+      "import": "./web/presentation/cinematic.js"
     }
   }
 }
