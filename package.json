@@ -94,6 +94,10 @@
       "types": "./web/src/asset-catalog.d.ts",
       "import": "./web/src/asset-catalog.js"
     },
+    "./mesh-authoring": {
+      "types": "./web/authoring/mesh-asset.d.ts",
+      "import": "./web/authoring/mesh-asset.js"
+    },
     "./assets/three": {
       "types": "./web/src/asset-three.d.ts",
       "import": "./web/src/asset-three.js"

@@ -413,6 +413,14 @@ byte, vertex, triangle, decoded-attribute and texture-pixel limits. See the
 [skinned asset browser witness](web/examples/asset-witness/README.md) for a
 concrete scene with a texture, a bone clip and a separate compound collider.
 
+## Static mesh authoring
+
+Subdivide or apply a bounded displacement brush in Rust/WASM, then cook the
+static candidate into approved GLB assets. The scene retains references, not
+inline geometry; the collider stays independent. See
+[the mesh authoring workflow](docs/mesh-authoring.md) for the API, budgets and
+browser witness.
+
 ## Paired experiments
 
 `@this-rs/3d/lab` runs a controller in a headless world, compares two sensor

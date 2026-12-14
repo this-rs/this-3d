@@ -1,0 +1,182 @@
+import {ASSET_LIMITS, inspectLocalGlb} from '../src/asset-catalog.js';
+
+const fail=message=>{throw new TypeError('Mesh asset: '+message);};
+const align4=n=>Math.ceil(n/4)*4;
+const finite32=x=>typeof x==='number'&&Number.isFinite(Math.fround(x));
+const vec=(v,n)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(finite32);
+const tuple=v=>v.map(x=>Math.fround(x)||0);
+const {vertices:MAX_VERTICES,triangles:MAX_TRIANGLES,bytes:MAX_BYTES}=ASSET_LIMITS;
+const MAX_GROUPS=128;
+const ownKeys=(value,allowed)=>value!==null&&typeof value==='object'&&
+  Object.keys(value).every(key=>allowed.includes(key));
+const meshKeys=['positions','faces'],faceKeys=['vertices','uv','material'];
+function getFace(face,positions){
+  const ix=face?.vertices;
+  if(!ownKeys(face,faceKeys))fail('unsupported face fields');
+  if(!Array.isArray(ix)||ix.length!==3||
+     !Array.from(ix).every(i=>Number.isSafeInteger(i)&&i>=0&&i<positions.length)||
+     new Set(ix).size!==3)fail('invalid triangle indices');
+  const uv=face.uv;
+  if(uv!==undefined&&(!Array.isArray(uv)||uv.length!==3||
+     !Array.from(uv).every(v=>vec(v,2))))fail('invalid triangle UVs');
+  const material=face.material===undefined?0:face.material;
+  if(!Number.isSafeInteger(material)||material<0||material>0xffffffff)fail('invalid material slot');
+  const [a,b,c]=ix.map(i=>positions[i]);
+  const [x,y,z]=b.map((v,k)=>v-a[k]), [u,v,w]=c.map((v,k)=>v-a[k]);
+  const normal=[y*w-z*v,z*u-x*w,x*v-y*u];
+  if(!normal.some(Boolean))fail('triangle degenerates at float32 precision');
+  return {ix,uv,material,normal};
+}
+
+// Host-only static cook. CCW faces in metres, Y-up, per-corner UVs. No URI,
+// implicit conversion to collider, network or scene mutation.
+export function cookStaticMeshGlb(mesh){return cook(mesh);}
+
+function cook(mesh,globalNormals){
+  if(!ownKeys(mesh,meshKeys))fail('unsupported mesh fields');
+  const vertices=mesh.positions, faces=mesh.faces;
+  if(!Array.isArray(vertices)||vertices.length<3||vertices.length>MAX_VERTICES||
+     !Array.isArray(faces)||faces.length<1||faces.length>MAX_TRIANGLES)fail('source geometry budget or shape');
+  const positions=Array.from(vertices,v=>{
+    if(!vec(v,3))fail('invalid position');
+    return tuple(v);
+  });
+  const normals=globalNormals??new Float64Array(positions.length*3);
+  const groups=new Map();
+  let packedVertices=0;
+  let attributeBytes=0;
+  for(const face of faces){
+    const {ix,uv,material,normal}=getFace(face,positions);
+    if(!groups.has(material)){
+      if(groups.size===MAX_GROUPS)fail('material budget');
+      groups.set(material,{material,keys:new Map(),corners:[],indices:[],textured:uv!==undefined});
+    }
+    const group=groups.get(material);
+    if(group.textured!==(uv!==undefined))fail('mixed UV presence in a material slot');
+    for(let k=0;k<3;k++){
+      const i=ix[k], tex=uv===undefined?undefined:tuple(uv[k]);
+      if(!globalNormals)for(let j=0;j<3;j++)normals[i*3+j]+=normal[j];
+      const key=tex===undefined?i:i+'/'+tex[0]+'/'+tex[1];
+      let packed=group.keys.get(key);
+      if(packed===undefined){
+        if(++packedVertices>MAX_VERTICES)fail('expanded vertex budget');
+        attributeBytes+=tex===undefined?24:32;
+        packed=group.corners.length;
+        group.keys.set(key,packed);group.corners.push({i,tex});
+      }
+      group.indices.push(packed);
+    }
+  }
+
+  const bufferViews=[],accessors=[],writers=[], primitives=[],materials=[];
+  let binLength=0;
+  function channel(count,components,componentType,target,write,bounds){
+    const length=count*components*(componentType===5123?2:4);
+    const bufferView=bufferViews.length, byteOffset=binLength;
+    binLength+=align4(length);
+    bufferViews.push({buffer:0,byteOffset,byteLength:length,target});
+    const type=['','SCALAR','VEC2','VEC3'][components];
+    const index=accessors.length;
+    accessors.push({bufferView,componentType,count,type,...bounds});
+    writers.push((data,start)=>write(data,start+byteOffset));
+    return index;
+  }
+  for(const {material,corners,indices,textured} of [...groups.values()].sort((a,b)=>a.material-b.material)){
+    const count=corners.length;
+    const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
+    for(const {i} of corners) for(let k=0;k<3;k++){
+      min[k]=Math.min(min[k],positions[i][k]);max[k]=Math.max(max[k],positions[i][k]);
+    }
+    const floats=(components,get,bounds)=>channel(count,components,5126,34962,(view,offset)=>{
+      for(const corner of corners){
+        const values=get(corner);
+        for(let i=0;i<components;i++,offset+=4)view.setFloat32(offset,values[i],true);
+      }
+    },bounds);
+    const attributes={
+      POSITION:floats(3,({i})=>positions[i],{min,max}),
+      NORMAL:floats(3,({i})=>{
+        const a=normals[i*3],b=normals[i*3+1],c=normals[i*3+2],len=Math.hypot(a,b,c);
+        if(!len)fail('vertex normal cancels; split the opposed faces into separate vertices');
+        return [a/len,b/len,c/len];
+      }),
+    };
+    if(textured)attributes.TEXCOORD_0=floats(2,({tex})=>tex);
+    // glTF reserves the maximum value of each unsigned index format.
+    const short=count<=65535;
+    const index=channel(indices.length,1,short?5123:5125,34963,(view,offset)=>{
+      for(const n of indices){
+        if(short){view.setUint16(offset,n,true);offset+=2;}
+        else{view.setUint32(offset,n,true);offset+=4;}
+      }
+    });
+    primitives.push({attributes,indices:index,material:materials.length,mode:4});
+    materials.push({name:'slot-'+material,pbrMetallicRoughness:{metallicFactor:0,roughnessFactor:1}});
+  }
+  const doc={
+    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],
+    meshes:[{primitives}],materials,buffers:[{byteLength:binLength}],bufferViews,accessors,
+  };
+  const json=new TextEncoder().encode(JSON.stringify(doc));
+  const jsonLength=align4(json.length),binStart=28+jsonLength,total=binStart+binLength;
+  if(jsonLength>ASSET_LIMITS.jsonBytes||total>MAX_BYTES||
+     attributeBytes+faces.length*3*4>ASSET_LIMITS.decodedBytes)fail('packed byte budget');
+  const bytes=new Uint8Array(total),view=new DataView(bytes.buffer);
+  for(const [offset,value] of [[0,0x46546c67],[4,2],[8,total],[12,jsonLength],[16,0x4e4f534a],
+    [20+jsonLength,binLength],[24+jsonLength,0x004e4942]])view.setUint32(offset,value,true);
+  bytes.fill(0x20,20,20+jsonLength);bytes.set(json,20);
+  for(const write of writers)write(view,binStart);
+  inspectLocalGlb(bytes);
+  return bytes;
+}
+
+
+const MAX_SOURCE=240_000;
+const MAX_FACE_BAND=Math.floor(MAX_VERTICES/3);
+
+// Stable face-order partitions, not a spatial scheduler. Compute normals from
+// all incident faces before splitting so partition boundaries do not become
+// lighting seams. Host still admits the whole bundle under its scene budget.
+export function cookStaticMeshGlbParts(mesh,{facesPerPart=MAX_FACE_BAND}={}){
+  if(!ownKeys(mesh,meshKeys))fail('unsupported mesh fields');
+  const vertices=mesh.positions, faces=mesh.faces;
+  if(!Array.isArray(vertices)||vertices.length<3||vertices.length>MAX_SOURCE||
+     !Array.isArray(faces)||faces.length<1||faces.length>MAX_SOURCE)
+    fail('partition source geometry budget or shape');
+  if(!Number.isInteger(facesPerPart)||facesPerPart<1||facesPerPart>MAX_FACE_BAND||
+     Math.ceil(faces.length/facesPerPart)>32)fail('partition count or size budget');
+  const positions=Array.from(vertices,v=>{
+    if(!vec(v,3))fail('invalid position');
+    return tuple(v);
+  });
+  const normals=new Float64Array(positions.length*3);
+  const materials=new Map();
+  for(const face of faces){
+    const {ix,uv,material,normal}=getFace(face,positions), textured=uv!==undefined;
+    if(materials.has(material)&&materials.get(material)!==textured)fail('mixed UV presence in a material slot');
+    materials.set(material,textured);
+    if(materials.size>MAX_GROUPS)fail('material budget');
+    for(const i of ix)for(let j=0;j<3;j++)normals[i*3+j]+=normal[j];
+  }
+  const parts=[];
+  let bytes=0;
+  for(let start=0;start<faces.length;start+=facesPerPart){
+    const idx=new Map(), partPositions=[], partNormals=[];
+    const partFaces=faces.slice(start,start+facesPerPart).map(face=>({
+      ...face,
+      vertices:face.vertices.map(i=>{
+        if(!idx.has(i)){
+          idx.set(i,partPositions.length);
+          partPositions.push(positions[i]);
+          for(let k=0;k<3;k++)partNormals.push(normals[i*3+k]);
+        }
+        return idx.get(i);
+      }),
+    }));
+    const part=cook({positions:partPositions,faces:partFaces},partNormals);
+    bytes+=part.byteLength;
+    if(bytes>ASSET_LIMITS.catalogBytes)fail('partition bundle byte budget');
+    parts.push(part);
+  }
+  return parts;
+}
