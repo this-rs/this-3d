@@ -6,10 +6,11 @@ const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
 const files=/^\/(?:examples\/loaded-glb-profile\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const parameter=(name,fallback)=>process.env[name]===undefined?fallback:Number(process.env[name]);
-const config={instances:parameter('INSTANCES',96),rigs:parameter('RIGS',0),warmFrames:parameter('WARM_FRAMES',8),frames:parameter('FRAMES',24),gpuTiming:process.env.GPU_TIMING==='1'};
+const config={instances:parameter('INSTANCES',96),rigs:parameter('RIGS',0),warmFrames:parameter('WARM_FRAMES',8),frames:parameter('FRAMES',24),gpuTiming:process.env.GPU_TIMING==='1',pixelProbe:process.env.PIXEL_PROBE==='1'};
 const backend=process.env.GL_BACKEND??'software';
 async function main(){
   assert.ok([undefined,'0','1'].includes(process.env.GPU_TIMING),'GPU_TIMING must be 0 or 1');
+  assert.ok([undefined,'0','1'].includes(process.env.PIXEL_PROBE),'PIXEL_PROBE must be 0 or 1');
   assert.ok(['software','default'].includes(backend),'GL_BACKEND must be software or default');
   const server=createServer(async(req,res)=>{
     const {pathname}=new URL(req.url,'http://127.0.0.1');
@@ -117,6 +118,41 @@ async function main(){
         assert.equal(profile.gpuElapsedMs.samples,samples);
         assert.ok(Number.isFinite(p50)&&Number.isFinite(p95)&&p50>=0&&p95>=p50);
       }
+    }
+    const verifyTail=stats=>{
+      const values=[stats.p50,stats.p95,stats.p99,stats.max];
+      assert.ok(values.every((v,i)=>Number.isFinite(v)&&v>=(i?values[i-1]:0)));
+    };
+    for(const profile of Object.values(result.profiles)){
+      for(const stats of [profile.cpuSubmissionMs,profile.rafIntervalMs,profile.gpuElapsedMs].filter(Boolean))verifyTail(stats);
+    }
+    const pixel=result.pixelDensity;
+    if(!config.pixelProbe)assert.equal(pixel,null);
+    else{
+      assert.deepEqual(pixel.order,[1,2,2,1]);
+      assert.deepEqual(pixel.expected,all.expected);
+      assert.deepEqual(pixel.gpuPasses.map(p=>p.ratio),gpu.method?pixel.order:[]);
+      if(!gpu.method)assert.equal(pixel.gpuStatus,gpu.status);
+      else{
+        const valid=pixel.gpuPasses.filter(p=>p.status==='measured');
+        assert.equal(pixel.gpuStatus,valid.length===4?'measured':pixel.gpuPasses.some(p=>p.samples>0)?'partial':'unavailable');
+        for(const pass of pixel.gpuPasses){
+          assert.ok(pass.samples<=pass.attempted&&pass.attempted<=config.frames);
+          if(pass.status==='measured')assert.equal(pass.samples,config.frames);
+          if(['disjoint','context-lost','unavailable'].includes(pass.status))assert.equal(pass.samples,0);
+        }
+      }
+      for(const ratio of [1,2]){
+        const profile=pixel.series[ratio],width=result.workload.width*ratio,height=result.workload.height*ratio;
+        assert.deepEqual(profile.buffer,{ratio,width,height,pixels:width*height});
+        assert.equal(profile.renderCounts.length,config.frames*2);
+        for(const counts of profile.renderCounts)assert.deepEqual(counts,pixel.expected);
+        assert.equal(profile.cpuSubmissionMs.samples,config.frames*2);
+        assert.equal(profile.rafIntervalMs.samples,(config.frames-1)*2);
+        assert.equal(profile.gpuElapsedMs?.samples??0,pixel.gpuPasses.filter(p=>p.ratio===ratio).reduce((n,p)=>n+p.samples,0));
+        for(const stats of [profile.cpuSubmissionMs,profile.rafIntervalMs,profile.gpuElapsedMs].filter(Boolean))verifyTail(stats);
+      }
+      assert.equal(pixel.series[2].buffer.pixels,pixel.series[1].buffer.pixels*4);
     }
     const show=JSON.stringify({browser:browser.version(),platform:process.platform,arch:process.arch,
       backend,postBootstrapRequests:loadRequests.length,externalRequests:denied.length,...result},(name,value)=>name==='renderCounts'?undefined:value,2);

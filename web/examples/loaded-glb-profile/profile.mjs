@@ -28,7 +28,7 @@ const heap=()=>{
 const summarize=values=>{
   const sorted=[...values].sort((a,b)=>a-b);
   const at=p=>Number(sorted[Math.max(0,Math.ceil(p*sorted.length)-1)].toFixed(3));
-  return {samples:values.length,p50:at(.5),p95:at(.95)};
+  return {samples:values.length,p50:at(.5),p95:at(.95),p99:at(.99),max:at(1)};
 };
 function countGeometryBuffers(roots){
   const buffers=new Set();
@@ -67,7 +67,7 @@ function verifyRigPixels(gl,prepare,draw){
   return {rest:restPixels,wave:wavePixels,changed};
 }
 
-async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}={}){
+async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false,pixelProbe=false}={}){
   int(instances,32,192);int(warmFrames,2,24);int(frames,4,96);
   if(rigs!==0)int(rigs,4,24);
   if(instances%4)throw new TypeError('Use a multiple of four instances for equal representation');
@@ -165,12 +165,8 @@ async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}=
     async function warm(){
       for(let i=0;i<warmFrames;i++){await nextFrame();prepare(i*4);draw();}
     }
-    for(const mode of order){
-      const {expected,liteInstances,visible}=select(mode);
-      const current=profiles[mode]??={expected,liteInstances,
-        activeGeometry:countGeometryBuffers(visible),renderCounts:[],cpu:[],rigCpu:[],raf:[],gpu:[],
-      };
-      status.textContent=`Profiling ${mode} (${instances} models)…`;
+    const timings=()=>({renderCounts:[],cpu:[],rigCpu:[],raf:[],gpu:[]});
+    async function measure(current){
       await warm();
       let previous;
       for(let i=0;i<frames;i++){
@@ -189,6 +185,12 @@ async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}=
         current.renderCounts.push({calls,triangles});
       }
     }
+    for(const mode of order){
+      const {expected,liteInstances,visible}=select(mode);
+      const current=profiles[mode]??={expected,liteInstances,activeGeometry:countGeometryBuffers(visible),...timings()};
+      status.textContent=`Profiling ${mode} (${instances} models)…`;
+      await measure(current);
+    }
     const timer=gpuTiming?elapsedTimer(gl):{ext:null,counterBits:null};
     const gpuReport={status:gpuTiming?'unsupported':'not-requested',counterBits:timer.counterBits,
       method:timer.ext?'EXT_disjoint_timer_query_webgl2/TIME_ELAPSED_EXT':null,passes:[]};
@@ -206,6 +208,41 @@ async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}=
       gpuReport.status=gpuReport.passes.every(p=>p.status==='measured')?'measured':
         gpuReport.passes.some(p=>p.samples>0)?'partial':'unavailable';
     }
+    const reportTimings=({cpu,rigCpu,raf,gpu,...data})=>({...data,observed:data.renderCounts[0],
+      cpuSubmissionMs:summarize(cpu),rafIntervalMs:summarize(raf),rigSamplingMs:rigCpu.length?summarize(rigCpu):null,
+      gpuElapsedMs:gpu.length?summarize(gpu):null});
+    let pixelDensity=null;
+    if(pixelProbe){
+      const {expected}=select('all-detail');
+      const ratioOrder=[1,2,2,1],series={},gpuPasses=[];
+      // Only backing-buffer density changes; viewport, camera, selected meshes,
+      // material programs and rig tick sequence are identical in both arms.
+      function setRatio(ratio){
+        renderer.setPixelRatio(ratio);
+        const dimensions={width:gl.drawingBufferWidth,height:gl.drawingBufferHeight};
+        return {ratio,...dimensions,pixels:dimensions.width*dimensions.height};
+      }
+      for(const ratio of ratioOrder){
+        const buffer=setRatio(ratio);
+        const current=series[ratio]??={buffer,...timings()};
+        status.textContent=`Profiling backing buffer ×${ratio}…`;
+        await measure(current);
+      }
+      if(timer.ext){
+        for(const ratio of ratioOrder){
+          setRatio(ratio);
+          await warm();
+          const {nanoseconds,...report}=await collectGpuPass(gl,timer.ext,draw,nextFrame,{frames,prepare:i=>prepare((warmFrames+i)*4)});
+          series[ratio].gpu.push(...nanoseconds.map(ns=>ns/1e6));
+          gpuPasses.push({ratio,...report,samples:nanoseconds.length});
+        }
+      }
+      const gpuStatus=!timer.ext?gpuReport.status:
+        gpuPasses.every(p=>p.status==='measured')?'measured':
+        gpuPasses.some(p=>p.samples>0)?'partial':'unavailable';
+      pixelDensity={expected,order:ratioOrder,gpuStatus,gpuPasses,series:Object.fromEntries(
+        Object.entries(series).map(([ratio,data])=>[ratio,reportTimings(data)]))};
+    }
     const result={
       workload:{instances,rigs,variants:models.size+Number(rigs>0),families:families.map(f=>f.id),decodedInstances:2*instances+rigs,
         staticShards,rigShards:Number(rigs>0),shards:assets.length,width,height,pixelRatio:1,antialias:false,
@@ -214,10 +251,8 @@ async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}=
       memory:{catalogGlbBytes:originals.reduce((n,r)=>n+r.bytes.byteLength,0),residentGeometry,
         rigGeometry:countGeometryBuffers(rigRoots),decodedRigTexturePixels:rigs*rigProfile.textureSide**2,
         jsHeapBefore:startingHeap,jsHeapAfter:heap(),gpuBytes:null},
-      loadMs,renderer:rendererName,gpuTiming:gpuReport,rigPixels,
-      profiles:Object.fromEntries(Object.entries(profiles).map(([name,{cpu,rigCpu,raf,gpu,...data}])=>[name,
-        {...data,observed:data.renderCounts[0],cpuSubmissionMs:summarize(cpu),rafIntervalMs:summarize(raf),
-          rigSamplingMs:rigCpu.length?summarize(rigCpu):null,gpuElapsedMs:gpu.length?summarize(gpu):null}])),
+      loadMs,renderer:rendererName,gpuTiming:gpuReport,rigPixels,pixelDensity,
+      profiles:Object.fromEntries(Object.entries(profiles).map(([name,data])=>[name,reportTimings(data)])),
     };
     status.textContent=JSON.stringify(result,(name,value)=>name==='renderCounts'?undefined:value,2);
     return result;
@@ -231,4 +266,4 @@ async function run({instances=96,rigs=0,warmFrames=8,frames=24,gpuTiming=false}=
 
 window.loadedGlbProfile={prepareModules:()=>import('../../src/asset-three.js'),run};
 const pageOptions=new URLSearchParams(location.search);
-if(!pageOptions.has('manual'))run({gpuTiming:pageOptions.get('gpu')==='1',rigs:Number(pageOptions.get('rigs')??0)}).catch(error=>{status.textContent=String(error);});
+if(!pageOptions.has('manual'))run({gpuTiming:pageOptions.get('gpu')==='1',pixelProbe:pageOptions.get('pixels')==='1',rigs:Number(pageOptions.get('rigs')??0)}).catch(error=>{status.textContent=String(error);});
