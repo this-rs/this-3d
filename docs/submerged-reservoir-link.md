@@ -68,3 +68,20 @@ monotone potential energy, dry/closed controls, and refusal without state
 mutation. Run `cargo test --locked --test rectangular_slot -- --nocapture`.
 No mesh inference, viscosity, empirical transition calibration, World hook,
 storage or optical change is implied.
+
+## Two submerged ports at a shared tank
+
+`this_3d::hydraulic::SubmergedJunction` is a three-tank stencil with ports
+0→1 and 0→2. Both signed discharges use the same old heads. Sum their
+volumes at the shared tank and publish all three heights together; two
+successive exact pair steps are not equivalent, even if they conserve mass.
+
+This is a fixed, first-order explicit step, not an exact solution or a
+general network. It rejects a step that leaves the old minimum-to-maximum
+range, increases hydrostatic potential energy (before height rounding),
+or exposes an open port. After `TimeStep` try a smaller step; after
+`UnsubmergedPort` verify the initial domain before retrying. Zero
+conductance means a closed/undriven port and imposes no wet boundary.
+Receipts are signed volumes, not rates. On refusal neither branch changes
+any surface. No pipe inertia, partially wetted flow, porous material, or
+coupling to the engine world is implied.
