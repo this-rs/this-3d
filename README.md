@@ -567,3 +567,7 @@ counter-clockwise. Coefficients are supplied by the caller and are not fitted.
   are both first order in time and space. Accuracy falls with coarse grids and
   large CFL numbers.
 - **Dye** is a passive scalar with no chemistry or density feedback.
+
+## Cinematic camera
+
+See [camera cinematics](docs/cinematic.md) for a renderer-neutral timeline and a playable WebGL example.

@@ -1,3 +1,4 @@
+import {createCinematic} from '@this-rs/3d/cinematic';
 import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
@@ -130,3 +131,12 @@ async function coupled(source: CoupledDocument, wasm: Uint8Array, store: Percept
   } finally { simulation.dispose(); }
 }
 assert.equal(typeof coupled,'function');
+
+// Presentation stays independently consumable without the visual peer.
+const timeline = createCinematic({version: 1, duration: 2, shots: [
+  {id: 'wide', end: 1, keys: [{at: 0, position: [0,0,4], target: [0,0,0], fov: 50}]},
+  {id: 'close', end: 2, keys: [{at: 0, position: [0,0,2], target: [0,0,0], fov: 35}]},
+]});
+if (timeline.sample(.99).shot !== 'wide' || timeline.sample(1).shot !== 'close') {
+  throw new Error('Cinematic consumer did not cut at the authored tick');
+}
