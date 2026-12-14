@@ -3,6 +3,7 @@
 pub mod field;
 pub mod fluid;
 pub mod fluid3d;
+pub mod hydraulic;
 pub mod materials;
 pub mod porous;
 pub mod structures;
