@@ -5,8 +5,8 @@ mod color;
 pub mod gpu;
 #[cfg(feature = "gpu")]
 mod scissor;
-pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 pub use color::{ColorRenderer, render_json_with_samples};
+pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod scene;
 pub mod temporal;
 mod trace;
