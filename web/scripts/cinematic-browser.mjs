@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='http://cinematic.test';
-const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js|sequence\.json)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js|sequence\.json)|examples\/cinematic-sequencer\/(?:index\.html|opening\.js)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,
   args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
@@ -39,8 +39,22 @@ try {
     equal(await seek.inputValue(),paused);
     await page.getByRole('button',{name:'Replay'}).click();
     await page.getByRole('button',{name:'Pause'}).click();
+    await page.goto(origin+'/examples/cinematic-sequencer/index.html');
+    const status=page.locator('#status');
+    await page.waitForFunction(()=>document.querySelector('#status').dataset.ready==='true');
+    const original=await stage.screenshot();
+    await page.getByRole('button',{name:'Play',exact:true}).click();
+    await page.waitForFunction(()=>+document.querySelector('#status').dataset.time>.05);
+    await page.getByRole('button',{name:'Pause',exact:true}).click();
+    await go(6.5);
+    notDeepEqual(await stage.screenshot(),original);
+    await page.getByRole('button',{name:'Skip',exact:true}).click();
+    equal(await status.getAttribute('data-end'),'skipped');
+    equal((await status.getAttribute('data-events')).split(' ').at(-1),'gameplay.resume');
+    await page.getByRole('button',{name:'Back to game'}).click();
+    deepEqual(await stage.screenshot(),original);
     deepEqual(errors,[]);
     await page.close();
   }
-  console.log(browser.version(), 'Cinematic WebGL: cuts, blackout, distinct rendered frames, exact seek and playback in desktop and mobile layouts.');
+  console.log(browser.version(), 'Both cinematic WebGL demos: seek, playback, cuts, skip events and exact camera/scene restoration in desktop and mobile layouts.');
 } finally {await browser.close();}

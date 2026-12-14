@@ -62,6 +62,14 @@
       "types": "./web/src/scene-schema.d.ts",
       "import": "./web/src/scene-schema.js"
     },
+    "./cinematic": {
+      "types": "./web/presentation/cinematics.d.ts",
+      "import": "./web/presentation/cinematics.js"
+    },
+    "./cinematic/three": {
+      "types": "./web/src/cinematic-three.d.ts",
+      "import": "./web/src/cinematic-three.js"
+    },
     "./scene-v2": {
       "types": "./web/src/scene-v2.d.ts",
       "import": "./web/src/scene-v2.js"
@@ -153,10 +161,6 @@
     "./optics/gpu": {
       "types": "./web/src/optics-gpu.d.ts",
       "import": "./web/src/optics-gpu.js"
-    },
-    "./cinematic": {
-      "types": "./web/presentation/cinematic.d.ts",
-      "import": "./web/presentation/cinematic.js"
     }
   }
 }

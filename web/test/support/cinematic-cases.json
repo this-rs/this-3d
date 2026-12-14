@@ -1,0 +1,2412 @@
+[
+ {
+  "name": "every track type with a matching scene",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 50
+      },
+      {
+       "at": 3,
+       "position": [
+        4,
+        2,
+        3
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 40,
+       "ease": "easeInOut"
+      },
+      {
+       "at": 3,
+       "cut": true,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         2,
+         -4
+        ]
+       },
+       "lookAt": {
+        "node": "hero"
+       },
+       "fov": 60
+      },
+      {
+       "at": 6,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         3,
+         -6
+        ]
+       },
+       "lookAt": {
+        "node": "hero",
+        "offset": [
+         0,
+         1,
+         0
+        ]
+       },
+       "fov": 60,
+       "ease": "easeOut"
+      },
+      {
+       "at": 8,
+       "position": [
+        0,
+        5,
+        9
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 35,
+       "ease": "step"
+      }
+     ],
+     "path": "catmullRom"
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "path": "linear",
+     "keys": [
+      {
+       "at": 1,
+       "rotation": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "rotation": [
+        0,
+        90,
+        0
+       ],
+       "ease": "easeIn"
+      },
+      {
+       "at": 2.5,
+       "scale": 1.5,
+       "visible": false
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "key.item",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        0
+       ]
+      },
+      {
+       "at": 4,
+       "position": [
+        0,
+        2,
+        0
+       ],
+       "scale": [
+        1,
+        2,
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 1,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 0,
+       "color": [
+        1,
+        0.5,
+        0.25
+       ]
+      },
+      {
+       "at": 2,
+       "intensity": 4
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0.5,
+       "clip": "Walk",
+       "loop": true,
+       "speed": 1.5
+      },
+      {
+       "at": 5,
+       "stop": true
+      },
+      {
+       "at": 6,
+       "clip": "Wave"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "music.start"
+      },
+      {
+       "at": 0,
+       "name": "subtitle.show",
+       "data": {
+        "text": "Hello",
+        "lines": [
+         1,
+         2
+        ],
+        "meta": {
+         "who": null,
+         "ok": true
+        }
+       }
+      },
+      {
+       "at": 10,
+       "name": "gameplay.resume"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 4,
+       "name": "sfx.door-open"
+      }
+     ]
+    },
+    {
+     "type": "fade",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "keys": [
+      {
+       "at": 0,
+       "value": 1
+      },
+      {
+       "at": 1,
+       "value": 0,
+       "ease": "easeOut"
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0.12
+      }
+     ]
+    }
+   ],
+   "title": "Opening",
+   "skippable": true
+  },
+  "scene": {
+   "version": "2",
+   "lights": [
+    {
+     "kind": "ambient"
+    },
+    {
+     "kind": "point",
+     "position": [
+      0,
+      3,
+      0
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "hero",
+     "asset": "hero.walker"
+    },
+    {
+     "id": "door",
+     "primitive": {
+      "kind": "box"
+     }
+    },
+    {
+     "id": "key.item",
+     "primitive": {
+      "kind": "sphere"
+     }
+    }
+   ]
+  },
+  "errors": []
+ },
+ {
+  "name": "the same document without a scene",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 50
+      },
+      {
+       "at": 3,
+       "position": [
+        4,
+        2,
+        3
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 40,
+       "ease": "easeInOut"
+      },
+      {
+       "at": 3,
+       "cut": true,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         2,
+         -4
+        ]
+       },
+       "lookAt": {
+        "node": "hero"
+       },
+       "fov": 60
+      },
+      {
+       "at": 6,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         3,
+         -6
+        ]
+       },
+       "lookAt": {
+        "node": "hero",
+        "offset": [
+         0,
+         1,
+         0
+        ]
+       },
+       "fov": 60,
+       "ease": "easeOut"
+      },
+      {
+       "at": 8,
+       "position": [
+        0,
+        5,
+        9
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 35,
+       "ease": "step"
+      }
+     ],
+     "path": "catmullRom"
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "path": "linear",
+     "keys": [
+      {
+       "at": 1,
+       "rotation": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "rotation": [
+        0,
+        90,
+        0
+       ],
+       "ease": "easeIn"
+      },
+      {
+       "at": 2.5,
+       "scale": 1.5,
+       "visible": false
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "key.item",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        0
+       ]
+      },
+      {
+       "at": 4,
+       "position": [
+        0,
+        2,
+        0
+       ],
+       "scale": [
+        1,
+        2,
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 1,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 0,
+       "color": [
+        1,
+        0.5,
+        0.25
+       ]
+      },
+      {
+       "at": 2,
+       "intensity": 4
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0.5,
+       "clip": "Walk",
+       "loop": true,
+       "speed": 1.5
+      },
+      {
+       "at": 5,
+       "stop": true
+      },
+      {
+       "at": 6,
+       "clip": "Wave"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "music.start"
+      },
+      {
+       "at": 0,
+       "name": "subtitle.show",
+       "data": {
+        "text": "Hello",
+        "lines": [
+         1,
+         2
+        ],
+        "meta": {
+         "who": null,
+         "ok": true
+        }
+       }
+      },
+      {
+       "at": 10,
+       "name": "gameplay.resume"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 4,
+       "name": "sfx.door-open"
+      }
+     ]
+    },
+    {
+     "type": "fade",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "keys": [
+      {
+       "at": 0,
+       "value": 1
+      },
+      {
+       "at": 1,
+       "value": 0,
+       "ease": "easeOut"
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0.12
+      }
+     ]
+    }
+   ],
+   "title": "Opening",
+   "skippable": true
+  },
+  "errors": []
+ },
+ {
+  "name": "smallest admitted document",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "go"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": []
+ },
+ {
+  "name": "two keys may share a time when the second is a cut",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "position": [
+        9,
+        9,
+        9
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "cut": true
+      },
+      {
+       "at": 4,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "errors": []
+ },
+ {
+  "name": "a step key may change the camera source without a cut",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "follow": {
+        "node": "hero"
+       },
+       "lookAt": {
+        "node": "hero"
+       },
+       "ease": "step"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": []
+ },
+ {
+  "name": "default lights of a scene without a light list",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "light",
+     "light": 1,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    }
+   ]
+  },
+  "scene": {
+   "version": "2",
+   "nodes": [
+    {
+     "id": "a",
+     "primitive": {
+      "kind": "box"
+     }
+    }
+   ]
+  },
+  "errors": []
+ },
+ {
+  "name": "not an object",
+  "doc": [
+   1,
+   2
+  ],
+  "errors": [
+   "cinematic: expected an object"
+  ]
+ },
+ {
+  "name": "top-level fields",
+  "doc": {
+   "format": "this.cinematic/2",
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "duration": 0,
+   "skippable": "yes",
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "go"
+      }
+     ]
+    }
+   ],
+   "script": "x",
+   "url": "y"
+  },
+  "errors": [
+   "cinematic.script: unsupported field; allowed: format, title, duration, skippable, tracks",
+   "cinematic.url: unsupported field; allowed: format, title, duration, skippable, tracks",
+   "format: expected \"this.cinematic/1\"",
+   "title: expected a string of at most 120 characters",
+   "duration: expected a number of seconds greater than 0 and at most 600",
+   "skippable: expected true or false"
+  ]
+ },
+ {
+  "name": "duration above the bound",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 600.5,
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "go"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "duration: expected a number of seconds greater than 0 and at most 600"
+  ]
+ },
+ {
+  "name": "duration is not a number",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": "10",
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "go"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "duration: expected a number of seconds greater than 0 and at most 600"
+  ]
+ },
+ {
+  "name": "no track",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": []
+  },
+  "errors": [
+   "tracks: expected an array of 1 to 32 tracks"
+  ]
+ },
+ {
+  "name": "tracks is not an array",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": {
+    "camera": {}
+   }
+  },
+  "errors": [
+   "tracks: expected an array of 1 to 32 tracks"
+  ]
+ },
+ {
+  "name": "track shape and type",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    null,
+    {
+     "type": "audio"
+    },
+    {
+     "keys": []
+    },
+    "camera"
+   ]
+  },
+  "errors": [
+   "tracks[0]: expected an object",
+   "tracks[1].type: expected one of camera, node, light, clip, events, fade, letterbox",
+   "tracks[2].type: expected one of camera, node, light, clip, events, fade, letterbox",
+   "tracks[3]: expected an object"
+  ]
+ },
+ {
+  "name": "unknown track and key fields",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "roll": 3,
+       "weird key!": 1
+      }
+     ],
+     "loop": true
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].loop: unsupported field; allowed: type, path, keys",
+   "tracks[0].keys[0].roll: unsupported field; allowed: at, position, follow, target, lookAt, fov, ease, cut",
+   "tracks[0].keys[0].?: unsupported field; allowed: at, position, follow, target, lookAt, fov, ease, cut"
+  ]
+ },
+ {
+  "name": "duplicate targets",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      }
+     ]
+    },
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "keys": [
+      {
+       "at": 0,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "keys": [
+      {
+       "at": 0,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 0,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 0,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0,
+       "clip": "Walk"
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0,
+       "clip": "Walk"
+      }
+     ]
+    },
+    {
+     "type": "fade",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0
+      }
+     ]
+    },
+    {
+     "type": "fade",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[1]: duplicate camera track; keep a single one",
+   "tracks[3].node: node \"door\" already has a node track; merge the keys into one track",
+   "tracks[5].light: this light already has a light track; merge the keys into one track",
+   "tracks[7].node: node \"hero\" already has a clip track; merge the keys into one track",
+   "tracks[9]: duplicate fade track; keep a single one",
+   "tracks[11]: duplicate letterbox track; keep a single one"
+  ]
+ },
+ {
+  "name": "key lists",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": []
+    },
+    {
+     "type": "node",
+     "node": "door"
+    },
+    {
+     "type": "events",
+     "events": {
+      "at": 0
+     }
+    },
+    {
+     "type": "fade",
+     "keys": [
+      null,
+      7
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys: expected an array of 1 to 256 entries",
+   "tracks[1].keys: expected an array of 1 to 256 entries",
+   "tracks[2].events: expected an array of 1 to 256 entries",
+   "tracks[3].keys[0]: expected an object",
+   "tracks[3].keys[1]: expected an object"
+  ]
+ },
+ {
+  "name": "key times",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "node",
+     "node": "door",
+     "keys": [
+      {
+       "at": -1,
+       "visible": true
+      },
+      {
+       "at": 2,
+       "visible": true
+      },
+      {
+       "at": 2,
+       "visible": false
+      },
+      {
+       "at": 1,
+       "visible": true
+      },
+      {
+       "at": 11,
+       "visible": true
+      },
+      {
+       "visible": true
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[0].at: expected a time in seconds from 0 to duration",
+   "tracks[0].keys[2].at: must be later than the previous key",
+   "tracks[0].keys[3].at: must be later than the previous key",
+   "tracks[0].keys[4].at: expected a time in seconds from 0 to duration",
+   "tracks[0].keys[5].at: expected a time in seconds from 0 to duration"
+  ]
+ },
+ {
+  "name": "camera ties need exactly one cut",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 3,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 3,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "cut": true
+      },
+      {
+       "at": 3,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "cut": true
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[2].at: must be later than the previous key (one key with cut: true may share its time)",
+   "tracks[0].keys[5].at: must be later than the previous key (one key with cut: true may share its time)"
+  ]
+ },
+ {
+  "name": "event times may tie but not go back",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 2,
+       "name": "a"
+      },
+      {
+       "at": 2,
+       "name": "b"
+      },
+      {
+       "at": 1,
+       "name": "c"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].events[2].at: must not be earlier than the previous event"
+  ]
+ },
+ {
+  "name": "eases and paths",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "ease": "bounce"
+      },
+      {
+       "at": 1,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "ease": null
+      }
+     ],
+     "path": "bezier"
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "path": "spline",
+     "keys": [
+      {
+       "at": 0,
+       "visible": true,
+       "ease": "EaseIn"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].path: expected one of linear, catmullRom",
+   "tracks[0].keys[0].ease: expected one of linear, easeIn, easeOut, easeInOut, step",
+   "tracks[0].keys[1].ease: expected one of linear, easeIn, easeOut, easeInOut, step",
+   "tracks[1].path: expected one of linear, catmullRom",
+   "tracks[1].keys[0].ease: expected one of linear, easeIn, easeOut, easeInOut, step"
+  ]
+ },
+ {
+  "name": "camera sources",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0
+      },
+      {
+       "at": 1,
+       "position": [
+        0,
+        0,
+        0
+       ],
+       "follow": {
+        "node": "hero"
+       },
+       "target": [
+        1,
+        1,
+        1
+       ],
+       "lookAt": {
+        "node": "hero"
+       }
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        0
+       ],
+       "target": [
+        0,
+        0,
+        "1"
+       ]
+      },
+      {
+       "at": 3,
+       "position": [
+        0,
+        0,
+        1001
+       ],
+       "target": [
+        1,
+        1,
+        1
+       ]
+      },
+      {
+       "at": 4,
+       "follow": "hero",
+       "lookAt": {
+        "node": "Hero",
+        "offset": [
+         0,
+         0
+        ]
+       }
+      },
+      {
+       "at": 5,
+       "follow": {
+        "node": "hero",
+        "distance": 3
+       },
+       "lookAt": {}
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[0]: expected exactly one of position or follow",
+   "tracks[0].keys[0]: expected exactly one of target or lookAt",
+   "tracks[0].keys[1]: expected exactly one of position or follow",
+   "tracks[0].keys[1]: expected exactly one of target or lookAt",
+   "tracks[0].keys[2].position: expected [x, y, z] with finite numbers in -1000..1000",
+   "tracks[0].keys[2].target: expected [x, y, z] with finite numbers in -1000..1000",
+   "tracks[0].keys[3].position: expected [x, y, z] with finite numbers in -1000..1000",
+   "tracks[0].keys[4].follow: expected an object",
+   "tracks[0].keys[4].lookAt.node: expected a node id (lowercase letters, digits, \"-\" and \".\", at most 64 characters)",
+   "tracks[0].keys[4].lookAt.offset: expected [x, y, z] with finite numbers in -1000..1000",
+   "tracks[0].keys[5].follow.distance: unsupported field; allowed: node, offset",
+   "tracks[0].keys[5].lookAt.node: expected a node id (lowercase letters, digits, \"-\" and \".\", at most 64 characters)"
+  ]
+ },
+ {
+  "name": "camera values",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 0.5,
+       "cut": 1
+      },
+      {
+       "at": 1,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 121
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": null
+      },
+      {
+       "at": 3,
+       "position": [
+        1,
+        2,
+        3
+       ],
+       "target": [
+        1,
+        2,
+        3
+       ],
+       "fov": 40
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[0].cut: expected true or false",
+   "tracks[0].keys[0].fov: expected degrees from 1 to 120",
+   "tracks[0].keys[1].fov: expected degrees from 1 to 120",
+   "tracks[0].keys[2].fov: expected degrees from 1 to 120",
+   "tracks[0].keys[3].target: must differ from position"
+  ]
+ },
+ {
+  "name": "fov on every key or on none",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 40
+      },
+      {
+       "at": 1,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 40
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[1].fov: set fov on every camera key or on none"
+  ]
+ },
+ {
+  "name": "blending two camera sources needs a cut",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 1,
+       "follow": {
+        "node": "hero"
+       },
+       "lookAt": {
+        "node": "hero"
+       }
+      },
+      {
+       "at": 2,
+       "follow": {
+        "node": "door"
+       },
+       "lookAt": {
+        "node": "hero"
+       }
+      },
+      {
+       "at": 3,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[1]: position source differs from the previous key; add cut: true to switch between position and follow or between nodes",
+   "tracks[0].keys[1]: target source differs from the previous key; add cut: true to switch between target and lookAt or between nodes",
+   "tracks[0].keys[2]: position source differs from the previous key; add cut: true to switch between position and follow or between nodes",
+   "tracks[0].keys[3]: position source differs from the previous key; add cut: true to switch between position and follow or between nodes",
+   "tracks[0].keys[3]: target source differs from the previous key; add cut: true to switch between target and lookAt or between nodes"
+  ]
+ },
+ {
+  "name": "unknown nodes in a scene",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "follow": {
+        "node": "ghost"
+       },
+       "lookAt": {
+        "node": "hero"
+       }
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "gate",
+     "keys": [
+      {
+       "at": 0,
+       "visible": true
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "door",
+     "keys": [
+      {
+       "at": 0,
+       "clip": "Open"
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "nobody",
+     "keys": [
+      {
+       "at": 0,
+       "clip": "Open"
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 2,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    }
+   ]
+  },
+  "scene": {
+   "version": "2",
+   "lights": [
+    {
+     "kind": "ambient"
+    },
+    {
+     "kind": "point",
+     "position": [
+      0,
+      3,
+      0
+     ]
+    }
+   ],
+   "nodes": [
+    {
+     "id": "hero",
+     "asset": "hero.walker"
+    },
+    {
+     "id": "door",
+     "primitive": {
+      "kind": "box"
+     }
+    },
+    {
+     "id": "key.item",
+     "primitive": {
+      "kind": "sphere"
+     }
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[0].follow.node: unknown node \"ghost\"; use the id of a node of the scene",
+   "tracks[1].node: unknown node \"gate\"; use the id of a node of the scene",
+   "tracks[2].node: node \"door\" is not an asset node; only asset nodes carry animation clips",
+   "tracks[3].node: unknown node \"nobody\"; use the id of a node of the scene",
+   "tracks[4].light: light index out of range; the scene has 2 lights"
+  ]
+ },
+ {
+  "name": "scene is not a scene",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "camera",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        5
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 50
+      },
+      {
+       "at": 3,
+       "position": [
+        4,
+        2,
+        3
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 40,
+       "ease": "easeInOut"
+      },
+      {
+       "at": 3,
+       "cut": true,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         2,
+         -4
+        ]
+       },
+       "lookAt": {
+        "node": "hero"
+       },
+       "fov": 60
+      },
+      {
+       "at": 6,
+       "follow": {
+        "node": "hero",
+        "offset": [
+         0,
+         3,
+         -6
+        ]
+       },
+       "lookAt": {
+        "node": "hero",
+        "offset": [
+         0,
+         1,
+         0
+        ]
+       },
+       "fov": 60,
+       "ease": "easeOut"
+      },
+      {
+       "at": 8,
+       "position": [
+        0,
+        5,
+        9
+       ],
+       "target": [
+        0,
+        0,
+        0
+       ],
+       "fov": 35,
+       "ease": "step"
+      }
+     ],
+     "path": "catmullRom"
+    },
+    {
+     "type": "node",
+     "node": "door",
+     "path": "linear",
+     "keys": [
+      {
+       "at": 1,
+       "rotation": [
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "at": 2,
+       "rotation": [
+        0,
+        90,
+        0
+       ],
+       "ease": "easeIn"
+      },
+      {
+       "at": 2.5,
+       "scale": 1.5,
+       "visible": false
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "node": "key.item",
+     "keys": [
+      {
+       "at": 0,
+       "position": [
+        0,
+        1,
+        0
+       ]
+      },
+      {
+       "at": 4,
+       "position": [
+        0,
+        2,
+        0
+       ],
+       "scale": [
+        1,
+        2,
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 1,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 0,
+       "color": [
+        1,
+        0.5,
+        0.25
+       ]
+      },
+      {
+       "at": 2,
+       "intensity": 4
+      }
+     ]
+    },
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0.5,
+       "clip": "Walk",
+       "loop": true,
+       "speed": 1.5
+      },
+      {
+       "at": 5,
+       "stop": true
+      },
+      {
+       "at": 6,
+       "clip": "Wave"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "music.start"
+      },
+      {
+       "at": 0,
+       "name": "subtitle.show",
+       "data": {
+        "text": "Hello",
+        "lines": [
+         1,
+         2
+        ],
+        "meta": {
+         "who": null,
+         "ok": true
+        }
+       }
+      },
+      {
+       "at": 10,
+       "name": "gameplay.resume"
+      }
+     ]
+    },
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 4,
+       "name": "sfx.door-open"
+      }
+     ]
+    },
+    {
+     "type": "fade",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "keys": [
+      {
+       "at": 0,
+       "value": 1
+      },
+      {
+       "at": 1,
+       "value": 0,
+       "ease": "easeOut"
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "keys": [
+      {
+       "at": 0,
+       "value": 0.12
+      }
+     ]
+    }
+   ],
+   "title": "Opening",
+   "skippable": true
+  },
+  "scene": {
+   "version": "2"
+  },
+  "errors": [
+   "scene: expected a SceneV2 document"
+  ]
+ },
+ {
+  "name": "node keys",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "node",
+     "node": "Door 1",
+     "keys": [
+      {
+       "at": 0
+      },
+      {
+       "at": 1,
+       "position": [
+        0,
+        0,
+        2000
+       ],
+       "rotation": [
+        0,
+        3601,
+        0
+       ],
+       "scale": 0,
+       "visible": "no"
+      },
+      {
+       "at": 2,
+       "scale": [
+        1,
+        1,
+        101
+       ]
+      },
+      {
+       "at": 3,
+       "rotation": "90"
+      }
+     ]
+    },
+    {
+     "type": "node",
+     "keys": [
+      {
+       "at": 0,
+       "visible": true
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].node: expected a node id (lowercase letters, digits, \"-\" and \".\", at most 64 characters)",
+   "tracks[0].keys[0]: expected at least one of position, rotation, scale, visible",
+   "tracks[0].keys[1].position: expected [x, y, z] with finite numbers in -1000..1000",
+   "tracks[0].keys[1].rotation: expected [x, y, z] Euler degrees in -3600..3600",
+   "tracks[0].keys[1].scale: expected a number or [x, y, z] in 0.0001..100",
+   "tracks[0].keys[1].visible: expected true or false",
+   "tracks[0].keys[2].scale: expected a number or [x, y, z] in 0.0001..100",
+   "tracks[0].keys[3].rotation: expected [x, y, z] Euler degrees in -3600..3600",
+   "tracks[1].node: expected a node id (lowercase letters, digits, \"-\" and \".\", at most 64 characters)"
+  ]
+ },
+ {
+  "name": "light keys",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "light",
+     "light": 16,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 1.5,
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": "sun",
+     "keys": [
+      {
+       "at": 0,
+       "intensity": 1
+      }
+     ]
+    },
+    {
+     "type": "light",
+     "light": 3,
+     "keys": [
+      {
+       "at": 0
+      },
+      {
+       "at": 1,
+       "intensity": 101,
+       "color": "#ff0000"
+      },
+      {
+       "at": 2,
+       "color": [
+        1,
+        1,
+        1.5
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].light: expected a light index from 0 to 15 (position in the scene lights array)",
+   "tracks[1].light: expected a light index from 0 to 15 (position in the scene lights array)",
+   "tracks[2].light: expected a light index from 0 to 15 (position in the scene lights array)",
+   "tracks[3].keys[0]: expected at least one of intensity, color",
+   "tracks[3].keys[1].intensity: expected a number from 0 to 100",
+   "tracks[3].keys[1].color: expected [r, g, b] with numbers in 0..1",
+   "tracks[3].keys[2].color: expected [r, g, b] with numbers in 0..1"
+  ]
+ },
+ {
+  "name": "clip keys",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "clip",
+     "node": "hero",
+     "keys": [
+      {
+       "at": 0
+      },
+      {
+       "at": 1,
+       "clip": "  "
+      },
+      {
+       "at": 2,
+       "clip": "Walk",
+       "speed": 0,
+       "loop": 1
+      },
+      {
+       "at": 3,
+       "clip": "Walk",
+       "speed": 17
+      },
+      {
+       "at": 4,
+       "stop": false
+      },
+      {
+       "at": 5,
+       "stop": true,
+       "clip": "Walk"
+      },
+      {
+       "at": 6,
+       "clip": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].keys[0].clip: expected a clip name of 1 to 120 characters (or stop: true)",
+   "tracks[0].keys[1].clip: expected a clip name of 1 to 120 characters (or stop: true)",
+   "tracks[0].keys[2].speed: expected a number greater than 0 and at most 16",
+   "tracks[0].keys[2].loop: expected true or false",
+   "tracks[0].keys[3].speed: expected a number greater than 0 and at most 16",
+   "tracks[0].keys[4].stop: expected true",
+   "tracks[0].keys[5]: a stop key takes only at and stop",
+   "tracks[0].keys[6].clip: expected a clip name of 1 to 120 characters (or stop: true)"
+  ]
+ },
+ {
+  "name": "event names and data",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "events",
+     "events": [
+      {
+       "at": 0,
+       "name": "Subtitle Show"
+      },
+      {
+       "at": 0,
+       "name": "a..b"
+      },
+      {
+       "at": 0
+      },
+      {
+       "at": 1,
+       "name": "deep",
+       "data": [
+        [
+         [
+          [
+           [
+            1
+           ]
+          ]
+         ]
+        ]
+       ]
+      },
+      {
+       "at": 1,
+       "name": "long",
+       "data": {
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+       }
+      },
+      {
+       "at": 1,
+       "name": "many",
+       "data": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62,
+        63
+       ]
+      },
+      {
+       "at": 1,
+       "name": "fits",
+       "data": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62
+       ]
+      },
+      {
+       "at": 1,
+       "name": "null-data",
+       "data": null
+      },
+      {
+       "at": 1,
+       "name": "depth-four",
+       "data": [
+        [
+         [
+          [
+           "ok"
+          ]
+         ]
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].events[0].name: expected an event name like \"subtitle.show\" (lowercase letters, digits, \"-\" and \".\", at most 64 characters)",
+   "tracks[0].events[1].name: expected an event name like \"subtitle.show\" (lowercase letters, digits, \"-\" and \".\", at most 64 characters)",
+   "tracks[0].events[2].name: expected an event name like \"subtitle.show\" (lowercase letters, digits, \"-\" and \".\", at most 64 characters)",
+   "tracks[0].events[3].data: expected plain JSON data (at most 64 values, depth 4, strings of at most 256 characters)",
+   "tracks[0].events[4].data: expected plain JSON data (at most 64 values, depth 4, strings of at most 256 characters)",
+   "tracks[0].events[5].data: expected plain JSON data (at most 64 values, depth 4, strings of at most 256 characters)"
+  ]
+ },
+ {
+  "name": "fade and letterbox values",
+  "doc": {
+   "format": "this.cinematic/1",
+   "duration": 10,
+   "tracks": [
+    {
+     "type": "fade",
+     "color": [
+      0,
+      0,
+      2
+     ],
+     "keys": [
+      {
+       "at": 0,
+       "value": 1.5
+      },
+      {
+       "at": 1
+      }
+     ]
+    },
+    {
+     "type": "letterbox",
+     "color": [
+      0,
+      0,
+      0
+     ],
+     "keys": [
+      {
+       "at": 0,
+       "value": 0.6
+      },
+      {
+       "at": 1,
+       "value": -0.1
+      }
+     ]
+    }
+   ]
+  },
+  "errors": [
+   "tracks[0].color: expected [r, g, b] with numbers in 0..1",
+   "tracks[0].keys[0].value: expected a number from 0 to 1",
+   "tracks[0].keys[1].value: expected a number from 0 to 1",
+   "tracks[1].color: unsupported field; allowed: type, keys",
+   "tracks[1].keys[0].value: expected a number from 0 to 0.5 (fraction of the viewport height covered by each bar)",
+   "tracks[1].keys[1].value: expected a number from 0 to 0.5 (fraction of the viewport height covered by each bar)"
+  ]
+ }
+]

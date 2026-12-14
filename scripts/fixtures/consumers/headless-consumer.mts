@@ -12,6 +12,8 @@ import {cookLevelPack, loadPackedLevel} from '@this-rs/3d/level-pack';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
+import {createCinematicPlayer, checkCinematic, sampleCinematic, validateCinematic,
+  type Cinematic, type CinematicSample} from '@this-rs/3d/cinematic';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
 await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
@@ -132,6 +134,28 @@ async function coupled(source: CoupledDocument, wasm: Uint8Array, store: Percept
 }
 assert.equal(typeof coupled,'function');
 
+const opening: Cinematic = {format:'this.cinematic/1', duration:2, skippable:true, tracks:[
+  {type:'camera', keys:[{at:0, position:[0,1,5], target:[0,0,0]}, {at:2, cut:true, follow:{node:'lens'}, lookAt:{node:'lens', offset:[0,0,-1]}}]},
+  {type:'node', node:'lens', keys:[{at:0, position:[0,0,0]}, {at:2, position:[2,0,0], ease:'easeInOut'}]},
+  {type:'events', events:[{at:1, name:'subtitle.show', data:{text:'Hi'}}]},
+]};
+const admitted: Cinematic = validateCinematic(opening,{scene:lens});
+const frame: CinematicSample = sampleCinematic(admitted,1);
+assert.deepEqual(frame.nodes,[{node:'lens',position:[1,0,0]}]);
+assert.equal(checkCinematic({...opening,duration:0}).errors[0]?.path,'duration');
+const heard: string[] = [];
+const cutscene = createCinematicPlayer(admitted,{onEvent:(event,{skipped})=>heard.push(event.name+(skipped?'*':'')),
+  onEnd:({reason})=>heard.push(reason)});
+cutscene.play();
+cutscene.advanceTo(0.5);
+assert.equal(cutscene.skip(),true);
+assert.deepEqual(heard,['subtitle.show*','skipped']);
+if (false) {
+  // @ts-expect-error A camera key takes a position or a followed node, not both.
+  const both: Cinematic = {...opening, tracks:[{type:'camera', keys:[{at:0, position:[0,0,1], follow:{node:'lens'}, target:[0,0,0]}]}]};
+  // @ts-expect-error bounce is not a cinematic ease.
+  const ease: Cinematic = {...opening, tracks:[{type:'fade', keys:[{at:0, value:1, ease:'bounce'}]}]};
+}
 // Presentation stays independently consumable without the visual peer.
 const timeline = createCinematic({version: 1, duration: 2, shots: [
   {id: 'wide', end: 1, keys: [{at: 0, position: [0,0,4], target: [0,0,0], fov: 50}]},

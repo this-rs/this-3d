@@ -248,6 +248,27 @@ With the web dependencies installed, serve `web/` locally and open
 `/examples/scene-v2/`. For a headless integration or custom renderer use
 `buildSceneV2(sceneJson)`; it produces Three.js scene data without touching the DOM.
 
+## Cinematics (web)
+
+`@this-rs/3d/cinematic` validates, samples and plays `this.cinematic/1`: a
+data-only sequence of camera shots, node and light keys, asset clip spans and
+named events, with fade and letterbox values for the host to draw. Sampling is
+a pure function of the document and a time the host supplies; the engine plays
+no sound and draws no text. `@this-rs/3d/cinematic/three` applies samples to a
+scene built by `buildSceneV2`.
+
+```js
+import {createCinematicPlayer} from '@this-rs/3d/cinematic';
+import {createCinematicBinding} from '@this-rs/3d/cinematic/three';
+const binding = createCinematicBinding(cinematicJson, view);
+const player = createCinematicPlayer(cinematicJson, {onEvent: event => host.handle(event)}, {scene: sceneJson});
+player.play();
+binding.apply(player.advanceTo(tick / 60));
+```
+
+See the [format and host contract](docs/cinematics.md), `/examples/cinematic-sequencer/`
+and `node web/examples/cinematic.mjs`.
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate

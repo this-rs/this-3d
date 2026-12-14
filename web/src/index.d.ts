@@ -1,3 +1,4 @@
+export * from './cinematic.js';
 export type ActorId = string | number;
 export interface Vector { x: number; y: number; z: number }
 export interface Pose extends Vector { yaw: number }
