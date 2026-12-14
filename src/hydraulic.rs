@@ -1,5 +1,5 @@
 //! Reduced, bidirectional exchange between two vented, constant-area tanks.
-//! This is an isolated submerged-orifice law, not a free-surface flow solver.
+//! These are isolated orifice laws, not a free-surface flow solver.
 
 /// Geometry and discharge law of two tanks with bottoms at the same datum.
 /// The entire opening must be below both liquid surfaces. Both tanks hold
@@ -12,7 +12,7 @@ pub struct SubmergedLink {
 }
 
 /// Volume transfer is positive from tank 0 to tank 1, in m³. It is the
-/// integrated orifice-law volume before binary64 rounding of the surfaces.
+/// transfer computed by the step before binary64 rounding of the surfaces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Exchange {
     pub volume_0_to_1_m3: f64,
@@ -99,5 +99,152 @@ impl SubmergedLink {
         Ok(Exchange {
             volume_0_to_1_m3: direction * (swept * reduced_area),
         })
+    }
+}
+
+/// Fixed vertical rectangular slot with a common floor datum, same liquid
+/// on both sides and equal atmospheric pressure. The wet part can vary
+/// between dry, partly wetted, or fully submerged. No pipe/jet inertia.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectangularSlot {
+    submerged: SubmergedLink,
+    sill_m: f64,
+    height_m: f64,
+}
+
+impl RectangularSlot {
+    /// Tank plan areas (m²), sill and top elevations (m), slot width (m),
+    /// dimensionless discharge coefficient and gravity (m/s²).
+    /// The height must be at least 1e-8 m. A zero width closes the slot.
+    pub fn new(
+        areas_m2: [f64; 2],
+        sill_m: f64,
+        top_m: f64,
+        width_m: f64,
+        discharge_coefficient: f64,
+        gravity_m_s2: f64,
+    ) -> Result<Self, ExchangeError> {
+        let height_m = top_m - sill_m;
+        if !(0. ..=1e3).contains(&sill_m)
+            || !(1e-8..=1e3).contains(&height_m)
+            || !(0. ..=1e6).contains(&width_m)
+        {
+            return Err(ExchangeError::Configuration);
+        }
+        let submerged = SubmergedLink::new(
+            areas_m2,
+            top_m,
+            width_m * height_m,
+            discharge_coefficient,
+            gravity_m_s2,
+        )?;
+        Ok(Self {
+            submerged,
+            sill_m,
+            height_m,
+        })
+    }
+
+    /// Instantaneous discharge in m³/s, positive from tank 0 to tank 1.
+    pub fn discharge(self, surfaces_m: [f64; 2]) -> Result<f64, ExchangeError> {
+        Self::validate_surfaces(surfaces_m)?;
+        if surfaces_m[0] == surfaces_m[1] {
+            return Ok(0.);
+        }
+        let high = surfaces_m[0].max(surfaces_m[1]);
+        let low = surfaces_m[0].min(surfaces_m[1]);
+        let q = self.ordered_discharge(high, low);
+        Ok(if surfaces_m[0] > surfaces_m[1] { q } else { -q })
+    }
+
+    /// Exact fully submerged step where possible, otherwise one bounded
+    /// backward-Euler step of the signed inventory transfer. Refuses invalid
+    /// input atomically; neither dry sill nor equal levels can be overshot.
+    pub fn advance(self, surfaces_m: &mut [f64; 2], dt_s: f64) -> Result<Exchange, ExchangeError> {
+        if !(0. ..=3600.).contains(&dt_s) {
+            return Err(ExchangeError::TimeStep);
+        }
+        Self::validate_surfaces(*surfaces_m)?;
+        let hi = usize::from(surfaces_m[1] > surfaces_m[0]);
+        let lo = 1 - hi;
+        let (high, low) = (surfaces_m[hi], surfaces_m[lo]);
+        if low > self.submerged.port_top_m {
+            return self.submerged.advance(surfaces_m, dt_s);
+        }
+        if dt_s == 0. || self.ordered_discharge(high, low) == 0. {
+            return Ok(Exchange {
+                volume_0_to_1_m3: 0.,
+            });
+        }
+
+        let [a, b] = [self.submerged.areas_m2[hi], self.submerged.areas_m2[lo]];
+        let gap = high - low;
+        let equilibrium = (low + gap * (a / (a + b))).clamp(low, high);
+        let floor = equilibrium.max(self.sill_m);
+        let bound = (gap * (a * b / (a + b))).min((high - self.sill_m) * a);
+        let depths = |v: f64| {
+            (
+                (high - v / a).clamp(floor, high),
+                (low + v / b).clamp(low, equilibrium),
+            )
+        };
+        // Along fixed total inventory, Q decreases with exchanged volume
+        // because donor pressure decreases and receiver pressure increases.
+        // Retain the lower root bracket of v = dt*Q(h(v)), never an upper
+        // bracket that would overdraw. Runtime is bounded independent of dt.
+        let (mut lower, mut upper) = (0., bound);
+        for _ in 0..64 {
+            let v = lower + (upper - lower) * 0.5;
+            if v == lower || v == upper {
+                break;
+            }
+            let (h, l) = depths(v);
+            if dt_s * self.ordered_discharge(h, l) >= v {
+                lower = v;
+            } else {
+                upper = v;
+            }
+        }
+        let (h, l) = depths(lower);
+        surfaces_m[hi] = h;
+        surfaces_m[lo] = l;
+        Ok(Exchange {
+            volume_0_to_1_m3: if hi == 0 { lower } else { -lower },
+        })
+    }
+
+    fn validate_surfaces(surfaces_m: [f64; 2]) -> Result<(), ExchangeError> {
+        if !surfaces_m.iter().all(|h| (0. ..=1e3).contains(h)) {
+            return Err(ExchangeError::Surface);
+        }
+        Ok(())
+    }
+
+    fn ordered_discharge(self, high: f64, low: f64) -> f64 {
+        use crate::fluid::sqrt;
+        let top = self.submerged.port_top_m;
+        if high <= self.sill_m || high <= low || self.submerged.conductance == 0. {
+            return 0.;
+        }
+        if low >= top {
+            return self.submerged.conductance * sqrt(high - low);
+        }
+
+        // Below both surfaces the head jump is constant. Between them only
+        // the donor is wet; above both there is no contribution.
+        let immersed_len = (low.min(top) - self.sill_m).max(0.);
+        let exposed_start = self.sill_m.max(low);
+        let exposed_end = top.min(high);
+        let exposed_len = (exposed_end - exposed_start).max(0.);
+        let submerged = (immersed_len / self.height_m) * sqrt(high - low);
+        let exposed = if exposed_len > 0. {
+            let x = sqrt(high - exposed_start);
+            let y = sqrt(high - exposed_end);
+            // Stable difference of (high-z)^(3/2) at the endpoints.
+            (2. / 3.) * (exposed_len / self.height_m) * ((x * x + x * y + y * y) / (x + y))
+        } else {
+            0.
+        };
+        self.submerged.conductance * (submerged + exposed)
     }
 }
