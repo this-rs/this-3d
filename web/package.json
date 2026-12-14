@@ -26,8 +26,8 @@
       "import": "./src/three.js"
     },
     "./staged-replacement": {
-      "types": "./src/staged-replacement.d.ts",
-      "import": "./src/staged-replacement.js"
+      "types": "./support/staged-replacement.d.ts",
+      "import": "./support/staged-replacement.js"
     },
     "./scene-editor": {
       "types": "./src/scene-editor.d.ts",

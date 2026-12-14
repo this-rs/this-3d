@@ -51,8 +51,8 @@
       "import": "./web/src/three.js"
     },
     "./staged-replacement": {
-      "types": "./web/src/staged-replacement.d.ts",
-      "import": "./web/src/staged-replacement.js"
+      "types": "./web/support/staged-replacement.d.ts",
+      "import": "./web/support/staged-replacement.js"
     },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",

@@ -1,1 +1,1 @@
-export {createStagedReplacement as createReplacement} from '../../src/staged-replacement.js';
+export {createStagedReplacement as createReplacement} from '../../support/staged-replacement.js';
