@@ -38,3 +38,33 @@ coupling here. A partly exposed opening is rejected, not blended into a
 one-sided law. The empirical coefficient does not model viscosity, wetting,
 pipe inertia, waves or arbitrary geometry. It is not a World or renderer
 integration and writes no checkpoint data.
+
+## When the receiver rises into the aperture
+
+Use `this_3d::hydraulic::RectangularSlot` when the vertical slot can be
+only partly wetted on one or both sides. For a strip at elevation `z`, the
+head jump is `max(h₀ − z, 0) − max(h₁ − z, 0)`. The idealized rate integrates
+the signed square root across the finite slot, times width, discharge
+coefficient and `sqrt(2g)`. Below both surfaces the head jump is constant;
+between them only the donor is wet; above both there is no contribution.
+This gives the free-discharge rectangular-slot limit of
+[the earlier outlet witness](porous-imbibition.md) and the pressure
+difference of `SubmergedLink` when fully drowned.
+
+`discharge` returns the instantaneous rate. Where both sides start above
+the top, `advance` reuses the exact `SubmergedLink` step. Otherwise a
+bounded backward-Euler solve (up to 64 scalar bisections) updates both
+inventories together. It has first-order time accuracy across the wet
+transition, not the exact fully submerged time law. Donor drawdown is
+limited by the sill and by equalization. Two successive calls at
+different timesteps need not agree bitwise; refine the timestep for
+convergence. Do not apply a sequence of these pair updates to approximate
+simultaneous multi-port coupling without testing permutation symmetry.
+
+The separate `rectangular_slot` integration test crosses both aperture
+edges as the receiver rises, compares against directly sampled pressure
+strips integrated with RK4, and covers the two limits, reversal, conservation,
+monotone potential energy, dry/closed controls, and refusal without state
+mutation. Run `cargo test --locked --test rectangular_slot -- --nocapture`.
+No mesh inference, viscosity, empirical transition calibration, World hook,
+storage or optical change is implied.
