@@ -13,9 +13,18 @@ scene built by `buildSceneV2`, `@this-rs/3d/cinematic/three`.
 The same package entry also exports `createCinematic`, a separate [camera-only
 contract](cinematic.md) using integer authored ticks and `{version: 1, shots}`.
 The track sequencer described here uses seconds and `{format, tracks}`.
-The documents are not interchangeable. The native optics API validates the
-track format; Rust playback/sampling parity currently covers the camera-only
-contract, not the richer track format.
+The documents are not interchangeable. The renderer-neutral
+`this-3d-cinematic` Rust crate supports both formats. The public validator
+names in `this-3d-optics` remain available for existing consumers.
+
+For tracks, `CinematicSequence::from_json(document, scene)` admits the authored
+JSON, and `.sample(seconds)` emits the same JSON shape as `sampleCinematic`.
+`.events_between(from, to, inclusive_start)` enumerates events without
+dispatching them. CI compares the actual example and shared fixtures, including
+cuts, symbolic targets, position curves, clips, and exact event boundaries.
+Rust does not yet include the stateful JavaScript player, event callbacks, the
+Three binding, or a Leptos rendering adapter. The caller owns playback and
+resolves symbolic target positions against its world.
 
 
 ```js

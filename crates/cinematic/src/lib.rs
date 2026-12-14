@@ -3,6 +3,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 
+mod track_validation;
+mod tracks;
+pub use track_validation::{check_cinematic, validate_cinematic};
+pub use tracks::CinematicSequence;
+
 const MAX_TICK: f64 = 1_000_000.0;
 type Vec3 = [f64; 3];
 type Quat = [f64; 4];

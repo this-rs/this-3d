@@ -9,6 +9,7 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+this-3d-cinematic = { path = "../cinematic" }
 glam = "0.33"
 serde_json = "1.0"
 
