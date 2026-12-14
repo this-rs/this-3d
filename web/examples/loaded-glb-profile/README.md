@@ -99,3 +99,25 @@ production performance. See [local
 results](RESULTS.md). The separate
 [LOD witness](../asset-variant-lod/README.md) checks visible switching and
 unchanged world receipts, not scale.
+
+## Isolate backing-buffer density without changing the scene
+
+```sh
+PIXEL_PROBE=1 RIGS=12 GPU_TIMING=1 GL_BACKEND=default \
+  CHROME_PATH="/path/to/Google Chrome" node scripts/loaded-glb-profile.cjs
+```
+
+The optional `pixelDensity` report measures the **same all-detail
+scene** at backing-buffer ratios 1 and 2, in 1/2/2/1 order on the same
+renderer. Each pass warms up after resizing and runs the same animation
+ticks. Width and height are read from the actual WebGL backing buffer;
+the runner rejects any change in draw count or submitted triangles and
+checks the fourfold pixel count. CPU submit and frame-interval tails report
+p50/p95/p99/worst, plus sample counts; when GPU queries are requested and
+supported they run in a separate series. Short runs have coarse tails:
+p99 is often the maximum. Use multiple repeats and report the renderer.
+
+This isolates one potential cost in a consumer, not a graphics-quality
+equivalence test or a model of terrain, shadows, postprocessing,
+compositing, or the user's scene. It makes no production changes and
+intentionally makes no latency threshold claim about SwiftShader.
