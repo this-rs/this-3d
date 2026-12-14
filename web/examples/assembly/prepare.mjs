@@ -36,9 +36,25 @@ function readPrimitive(value){
  * live edit. Returns a detached, admitted ordinary World document.
  */
 export async function prepareAssembly(source, definition, placements){
+  return (await prepare(source,definition,placements,false)).world;
+}
+
+/** Opt-in v2 recipe. Socket records are host data, not World entities. */
+export function prepareAssemblyWithSockets(source,definition,placements){
+  return prepare(source,definition,placements,true);
+}
+
+function rotate(v,q){
+  if(q===undefined)return v;
+  const [x,y,z,w]=q,[a,b,c]=v;
+  const u=2*(y*c-z*b), d=2*(z*a-x*c), e=2*(x*b-y*a);
+  return [a+w*u+y*e-z*d,b+w*d+z*u-x*e,c+w*e+x*d-y*u];
+}
+
+async function prepare(source, definition, placements, anchored){
   const base=structuredClone(source), manifest=structuredClone(definition), instances=structuredClone(placements);
-  record(manifest,['format','id','revision','materials','nodes','fixedColliders'],'manifest');
-  check(manifest.format==='this.assembly/1'&&token(manifest.id)&&
+  record(manifest,['format','id','revision','materials','nodes','fixedColliders',...(anchored?['sockets']:[])],'manifest');
+  check(manifest.format===(anchored?'this.assembly/2':'this.assembly/1')&&token(manifest.id)&&
     Number.isSafeInteger(manifest.revision)&&manifest.revision>0,'unsupported manifest identity or revision');
   const materials=index(list(manifest.materials,16,'materials'),'material');
   const nodes=index(list(manifest.nodes,32,'nodes'),'node');
@@ -48,11 +64,23 @@ export async function prepareAssembly(source, definition, placements){
     check(hex(m.baseColor),'invalid material colour');
   }
   for(const n of nodes.values()){
-    record(n,['id','parent','material','position','primitive'],'node');
+    record(n,['id','parent','material','position','primitive',...(anchored?['quaternion']:[])],'node');
+    if(n.quaternion!==undefined){
+      const q=n.quaternion;
+      check(Array.isArray(q)&&q.length===4&&Array.from(q).every(v=>range(v,-1,1))&&
+        Math.abs(Math.hypot(...q)-1)<1e-6,'invalid node quaternion');
+      const length=Math.hypot(...q);
+      n.quaternion=q.map(v=>v/length);
+    }
     check(n.parent===undefined||nodes.has(n.parent),'unknown local parent');
     check(n.material===undefined||materials.has(n.material),'unknown local material slot');
     check(tuple(n.position,100),'invalid local position');
     readPrimitive(n.primitive);
+  }
+  const sockets=anchored?index(list(manifest.sockets,32,'sockets'),'socket'):new Map();
+  for(const socket of sockets.values()){
+    record(socket,['id','node','offset'],'socket');
+    check(nodes.has(socket.node)&&tuple(socket.offset,100),'invalid local socket anchor or offset');
   }
   const colliderIds=new Set();
   for(const id of list(manifest.fixedColliders,16,'fixed colliders')){
@@ -91,7 +119,8 @@ export async function prepareAssembly(source, definition, placements){
       const id=qualify(n.id), primitive=structuredClone(n.primitive);
       const position=n.parent===undefined?n.position.map((v,i)=>v+instance.placement[i]):n.position.slice();
       scene.nodes.push({id,primitive,position,...(n.parent===undefined?{}:{parent:qualify(n.parent)}),
-        ...(n.material===undefined?{}:{material:qualify(n.material)})});
+        ...(n.material===undefined?{}:{material:qualify(n.material)}),
+        ...(n.quaternion===undefined?{}:{quaternion:n.quaternion.slice()})});
       if(colliderIds.has(n.id))simulation.bodies.push({id,mode:'fixed',shape:primitive.kind==='sphere'
         ?{kind:'sphere',radius:primitive.radius}:{kind:'box',halfExtents:[primitive.width/2,primitive.height/2,primitive.depth/2]}});
     }
@@ -101,5 +130,16 @@ export async function prepareAssembly(source, definition, placements){
   // World or host journal was touched regardless of acceptance.
   const candidate=await createWorld(base);
   candidate.dispose();
-  return base;
+  const anchors=[];
+  for(const instance of resolved)for(const socket of sockets.values()){
+    let position=socket.offset.slice();
+    for(let id=socket.node;id!==undefined;){
+      const n=nodes.get(id);
+      position=rotate(position,n.quaternion).map((v,i)=>v+n.position[i]);
+      id=n.parent;
+    }
+    position=position.map((v,i)=>v+instance.placement[i]);
+    anchors.push({id:instance.name+'.'+socket.id,node:instance.name+'.'+socket.node,position});
+  }
+  return {world:base,sockets:anchors};
 }
