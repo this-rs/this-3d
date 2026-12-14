@@ -65,6 +65,10 @@
       "types": "./web/src/cinematic.d.ts",
       "import": "./web/src/cinematic.js"
     },
+    "./cinematic/three": {
+      "types": "./web/src/cinematic-three.d.ts",
+      "import": "./web/src/cinematic-three.js"
+    },
     "./scene-v2": {
       "types": "./web/src/scene-v2.d.ts",
       "import": "./web/src/scene-v2.js"

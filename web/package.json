@@ -41,6 +41,10 @@
       "types": "./src/cinematic.d.ts",
       "import": "./src/cinematic.js"
     },
+    "./cinematic/three": {
+      "types": "./src/cinematic-three.d.ts",
+      "import": "./src/cinematic-three.js"
+    },
     "./scene-v2": {
       "types": "./src/scene-v2.d.ts",
       "import": "./src/scene-v2.js"
