@@ -3,6 +3,8 @@ import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
 import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
 import type {Object3D} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
+import {sampleCinematic} from '@this-rs/3d/cinematic';
+import {createCinematicBinding, type CinematicThreeState} from '@this-rs/3d/cinematic/three';
 import {createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
 
 const model=validateGpuOpticsScene({version:'2', nodes:[{id:'bead',primitive:{kind:'sphere'}}]});
@@ -42,5 +44,22 @@ try {
   assert.equal(pickSceneObject(view.camera, registry, pointer), null);
 } finally {
   view.dispose();
+}
+{
+  const stage = buildSceneV2({version: '2', nodes: [{id: 'door', primitive: {kind: 'box'}}]});
+  try {
+    const cinematic = {format: 'this.cinematic/1' as const, duration: 1, tracks: [
+      {type: 'node' as const, node: 'door', keys: [{at: 0, position: [0, 0, 0] as [number, number, number]}, {at: 1, position: [0, 2, 0] as [number, number, number]}]},
+      {type: 'camera' as const, keys: [{at: 0, position: [0, 1, 6] as [number, number, number], lookAt: {node: 'door'}}]},
+    ]};
+    const binding = createCinematicBinding(cinematic, stage);
+    const saved: CinematicThreeState = binding.capture();
+    binding.apply(sampleCinematic(cinematic, 0.5));
+    assert.equal(stage.objects.get('door')?.position.y, 1);
+    binding.restore(saved);
+    assert.equal(stage.objects.get('door')?.position.y, 0);
+  } finally {
+    stage.dispose();
+  }
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');
