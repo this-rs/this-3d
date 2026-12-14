@@ -54,6 +54,7 @@ cargo run --locked -p this-3d-mesh-edit --bin mesh-edit < request.json > candida
 import { cookStaticMeshGlbParts } from '@this-rs/3d/mesh-authoring';
 import { createAssetCatalog } from '@this-rs/3d/assets';
 
+// For a Loop result, use cookStaticMeshGlbParts(result.mesh, { creases: result.creases }).
 const parts = cookStaticMeshGlbParts(candidate);
 const records = await Promise.all(parts.map(async (bytes, i) => {
   const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
@@ -89,7 +90,13 @@ The test uses WebGL pixel readback, not a GPU throughput benchmark.
 
 ## Deliberate limits
 
-No hard-normal crease shading, topology-changing brush, arbitrary model-to-editable mesh
+The optional cook crease list splits render-normal fans along the specified edges
+before UV/material packing and partitioning. It uses the indices of the mesh
+being cooked; use Loop’s refined crease list after subdivision. A terminating
+crease does not split a vertex if its fan remains connected around the other
+side. The authored mesh, colliders and runtime remain unchanged.
+
+No angle-based crease detection, topology-changing brush, arbitrary model-to-editable mesh
 conversion, skinned/morphed retopology, runtime streaming, or Leptos render
 parity is implied. The Rust kernel and WASM binding share code, and Three.js
 is the exercised renderer. The host (e.g. this-game) owns the persistent
