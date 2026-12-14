@@ -6,9 +6,10 @@ export interface ShallowWater2DState {
   dischargeZ: Float64Array;
 }
 export interface ShallowWater2DCheckpoint extends ShallowWater2DState {
-  format: 'this-3d.shallow-water-2d/3';
+  format: 'this-3d.shallow-water-2d/4';
   producer: string;
   config: string;
+  drainedVolume: number;
 }
 export interface ShallowWater2DOptions {
   nx: number;
@@ -20,6 +21,9 @@ export interface ShallowWater2DOptions {
   boundary?: 'periodic' | 'reflecting';
   /** Opt in to zero depth and conservative wetting; shallow films have zero discharge. */
   allowDry?: boolean;
+  /** One free-draining +X face, with absolute crest elevation in metres and coefficient [0,1].
+   * Only with reflecting boundaries and allowDry. The face spans one row of width dz. */
+  outlet?: {row: number; crest: number; coefficient: number};
   depth: readonly number[] | Float64Array;
   dischargeX?: readonly number[] | Float64Array;
   dischargeZ?: readonly number[] | Float64Array;
@@ -32,6 +36,8 @@ export interface ShallowWater2D {
   state(): ShallowWater2DState;
   bedElevation(): Float64Array;
   checkpoint(): ShallowWater2DCheckpoint;
+  /** Cumulative discharged volume in m³; zero without an outlet. */
+  drainedVolume(): number;
   /** Advance seconds atomically with a bounded adaptive CFL budget. */
   advance(seconds: number): {time: number; substeps: number};
 }
