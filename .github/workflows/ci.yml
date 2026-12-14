@@ -35,6 +35,13 @@ jobs:
           cargo check --locked -p this-3d-cinematic --target wasm32-unknown-unknown
           node scripts/check-cinematic-parity.mjs
           node scripts/check-cinematic-tracks-parity.mjs
+      - name: Static mesh authoring Rust and WebAssembly
+        run: |
+          cargo fmt -p this-3d-mesh-edit -- --check
+          cargo test --locked -p this-3d-mesh-edit
+          cargo clippy --locked -p this-3d-mesh-edit --all-targets -- -D warnings
+          cargo clippy --locked -p this-3d-mesh-edit --target wasm32-unknown-unknown --features web -- -D warnings
+          bash scripts/build-mesh-authoring.sh
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings
@@ -65,6 +72,7 @@ jobs:
             node scripts/world-conformance.cjs
           fi
           node scripts/authored-play.mjs
+          node scripts/mesh-authoring-browser.cjs
           node scripts/asset-variant-lod.cjs
           node scripts/asset-partial-cleanup.cjs
           node scripts/asset-residency.cjs

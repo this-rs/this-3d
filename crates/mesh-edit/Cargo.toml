@@ -1,0 +1,20 @@
+[package]
+name = "this-3d-mesh-edit"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded mesh editing and static geometry authoring for this-3d"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+web = ["dep:wasm-bindgen"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.130", optional = true }
