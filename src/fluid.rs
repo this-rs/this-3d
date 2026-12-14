@@ -701,7 +701,7 @@ fn bilinear(buf: &[f64], l: Lattice, x: f64, y: f64) -> f64 {
 
 /// Square root by Heron's iteration, for `core` only (no `f64::sqrt` in `no_std`).
 /// Negative and NaN inputs return zero; callers validate their inputs.
-fn sqrt(x: f64) -> f64 {
+pub(crate) fn sqrt(x: f64) -> f64 {
     if x.is_nan() || x <= 0.0 {
         return 0.0;
     }

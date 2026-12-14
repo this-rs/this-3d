@@ -437,6 +437,9 @@ For a reduced one-way hydrostatics and current model, see the [prescribed-fluid 
 
 ## Experimental fluid flow
 
+For reduced bidirectional backpressure between constant-area reservoirs, see
+[the submerged-orifice operator](docs/submerged-reservoir-link.md).
+
 The optional `@this-rs/3d/shallow-water` entry evolves an independent
 wet 1D channel with periodic or reflecting ends and conservative finite volumes. See the
 [solver and validation notes](docs/shallow-water-1d.md). It is not
