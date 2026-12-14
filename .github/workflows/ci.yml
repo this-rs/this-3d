@@ -34,6 +34,7 @@ jobs:
           cargo clippy --locked -p this-3d-cinematic --all-targets -- -D warnings
           cargo check --locked -p this-3d-cinematic --target wasm32-unknown-unknown
           node scripts/check-cinematic-parity.mjs
+          node scripts/check-cinematic-tracks-parity.mjs
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings

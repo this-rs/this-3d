@@ -1395,6 +1395,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-cinematic"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "this-3d-leptos"
 version = "0.1.0"
 dependencies = [
@@ -1412,6 +1420,7 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "serde_json",
+ "this-3d-cinematic",
 ]
 
 [[package]]

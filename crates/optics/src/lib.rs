@@ -1,12 +1,11 @@
 //! CPU ray tracing for a closed subset of scene v2. No browser, GPU or model
 //! is required. The same code produces the optional WebAssembly renderer.
-mod cinematic;
 mod color;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 #[cfg(feature = "gpu")]
 mod scissor;
-pub use cinematic::{check_cinematic, validate_cinematic};
+pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 pub use color::{ColorRenderer, render_json_with_samples};
 mod scene;
 pub mod temporal;

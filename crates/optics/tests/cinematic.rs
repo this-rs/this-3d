@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use this_3d_optics::{check_cinematic, validate_cinematic};
 
-/// The cases the JS validator runs in `web/test/cinematic.test.mjs`.
+/// The cases the JS validator runs in `web/test/cinematic-sequencer.test.mjs`.
 const CASES: &str = include_str!("../../../web/test/support/cinematic-cases.json");
 
 fn events(n: usize) -> Value {
