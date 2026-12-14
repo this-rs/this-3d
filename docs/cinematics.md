@@ -10,6 +10,14 @@ read a clock, run physics or decide when a cinematic starts. Those belong to
 the host. Use `@this-rs/3d/cinematic` (headless, no Three.js) and, to drive a
 scene built by `buildSceneV2`, `@this-rs/3d/cinematic/three`.
 
+The same package entry also exports `createCinematic`, a separate [camera-only
+contract](cinematic.md) using integer authored ticks and `{version: 1, shots}`.
+The track sequencer described here uses seconds and `{format, tracks}`.
+The documents are not interchangeable. The native optics API validates the
+track format; Rust playback/sampling parity currently covers the camera-only
+contract, not the richer track format.
+
+
 ```js
 import {createCinematicPlayer, validateCinematic} from '@this-rs/3d/cinematic';
 import {createCinematicBinding} from '@this-rs/3d/cinematic/three';
@@ -85,7 +93,7 @@ lintel. The walker crosses, the gate sinks then hides, the lamp comes on, five
 events tell the host what to play and when to give control back. The picture
 fades in from black and keeps cinema bars until the last second.
 
-`web/examples/cinematic/` holds this cinematic (without the clip track, since
+`web/examples/cinematic-sequencer/` holds this cinematic (without the clip track, since
 its walker is a primitive), its scene and a browser preview;
 `node web/examples/cinematic.mjs` runs it headless.
 

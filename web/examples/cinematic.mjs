@@ -1,7 +1,7 @@
 // Headless: the host owns the clock. Here it is a fixed 60 Hz step.
 import {MOTION_STEP} from '@this-rs/3d/motion';
 import {createCinematicPlayer, resolveCinematicCamera, validateCinematic} from '@this-rs/3d/cinematic';
-import {cinematic, scene} from './cinematic/opening.js';
+import {cinematic, scene} from './cinematic-sequencer/opening.js';
 
 const doc = validateCinematic(cinematic, {scene});
 // Node positions the host knows: the scene's, then whatever the cinematic wrote.

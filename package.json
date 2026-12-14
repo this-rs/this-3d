@@ -26,7 +26,8 @@
     "web/src",
     "web/examples",
     "web/support",
-    "web/authoring"
+    "web/authoring",
+    "web/presentation"
   ],
   "exports": {
     ".": {
@@ -62,8 +63,8 @@
       "import": "./web/src/scene-schema.js"
     },
     "./cinematic": {
-      "types": "./web/src/cinematic.d.ts",
-      "import": "./web/src/cinematic.js"
+      "types": "./web/presentation/cinematics.d.ts",
+      "import": "./web/presentation/cinematics.js"
     },
     "./cinematic/three": {
       "types": "./web/src/cinematic-three.d.ts",

@@ -545,6 +545,14 @@ name = "this-3d"
 version = "0.1.0"
 
 [[package]]
+name = "this-3d-cinematic"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "this-3d-native-world"
 version = "0.1.0"
 dependencies = [
