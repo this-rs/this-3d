@@ -6,10 +6,20 @@ export interface ShallowWater2DState {
   dischargeZ: Float64Array;
 }
 export interface ShallowWater2DCheckpoint extends ShallowWater2DState {
-  format: 'this-3d.shallow-water-2d/4';
+  format: 'this-3d.shallow-water-2d/5';
   producer: string;
   config: string;
   drainedVolume: number;
+  outletVolumes: number[];
+}
+export type ShallowWaterOutletSide = '-x' | '+x' | '-z' | '+z';
+export interface ShallowWaterOutlet {
+  side: ShallowWaterOutletSide;
+  /** Row along X walls or column along Z walls, zero-based. */
+  index: number;
+  /** Absolute crest elevation in m, on the bed datum. */
+  crest: number;
+  coefficient: number;
 }
 export interface ShallowWater2DOptions {
   nx: number;
@@ -24,6 +34,8 @@ export interface ShallowWater2DOptions {
   /** One free-draining +X face, with absolute crest elevation in metres and coefficient [0,1].
    * Only with reflecting boundaries and allowDry. The face spans one row of width dz. */
   outlet?: {row: number; crest: number; coefficient: number};
+  /** Up to 64 distinct boundary faces. Mutually exclusive with outlet. */
+  outlets?: readonly ShallowWaterOutlet[];
   depth: readonly number[] | Float64Array;
   dischargeX?: readonly number[] | Float64Array;
   dischargeZ?: readonly number[] | Float64Array;
@@ -38,6 +50,8 @@ export interface ShallowWater2D {
   checkpoint(): ShallowWater2DCheckpoint;
   /** Cumulative discharged volume in m³; zero without an outlet. */
   drainedVolume(): number;
+  /** Detached per-face cumulative volumes in m³, in canonical side/index order. */
+  outletLedger(): {side: ShallowWaterOutletSide; index: number; volume: number}[];
   /** Advance seconds atomically with a bounded adaptive CFL budget. */
   advance(seconds: number): {time: number; substeps: number};
 }
