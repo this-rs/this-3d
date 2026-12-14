@@ -55,6 +55,10 @@ impl SubmergedLink {
         })
     }
 
+    fn instantaneous_submerged_discharge(self, gap: f64) -> f64 {
+        (self.conductance * crate::fluid::sqrt(gap.abs())).copysign(gap)
+    }
+
     /// Take an exact (up to floating-point rounding) constant-coefficient
     /// step. After equalization no flow remains: a large step cannot reverse
     /// the head or produce overshoot. On rejection neither surface changes.
@@ -246,5 +250,85 @@ impl RectangularSlot {
             0.
         };
         self.submerged.conductance * (submerged + exposed)
+    }
+}
+
+/// Three constant-area tanks, with submerged ports oriented 0→1 and 0→2.
+/// All have a common floor datum, liquid and atmospheric pressure.
+/// This is a reduced hydraulic stencil, not a pipe or free-surface solver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SubmergedJunction {
+    areas_m2: [f64; 3],
+    links: [SubmergedLink; 2],
+}
+
+impl SubmergedJunction {
+    /// Each port uses the same units and geometric bounds as SubmergedLink.
+    pub fn new(
+        areas_m2: [f64; 3],
+        port_tops_m: [f64; 2],
+        apertures_m2: [f64; 2],
+        discharge_coefficients: [f64; 2],
+        gravity_m_s2: f64,
+    ) -> Result<Self, ExchangeError> {
+        let link = |i: usize| {
+            SubmergedLink::new(
+                [areas_m2[0], areas_m2[i + 1]],
+                port_tops_m[i],
+                apertures_m2[i],
+                discharge_coefficients[i],
+                gravity_m_s2,
+            )
+        };
+        Ok(Self {
+            areas_m2,
+            links: [link(0)?, link(1)?],
+        })
+    }
+
+    /// Take one first-order step: both signed transfers use the same old
+    /// surfaces. Return volumes in m³, in port order, before rounding heights.
+    /// No time is accepted on failure. Retry with a smaller step on TimeStep.
+    /// A step may not leave the old range of surfaces, increase potential
+    /// energy, or take an open port outside the submerged domain.
+    pub fn advance(self, surfaces_m: &mut [f64; 3], dt_s: f64) -> Result<[f64; 2], ExchangeError> {
+        if !(0. ..=3600.).contains(&dt_s) {
+            return Err(ExchangeError::TimeStep);
+        }
+        if !surfaces_m.iter().all(|h| (0. ..=1e3).contains(h)) {
+            return Err(ExchangeError::Surface);
+        }
+        let admitted = |h: [f64; 3]| {
+            self.links
+                .iter()
+                .enumerate()
+                .all(|(i, link)| link.conductance == 0. || h[0].min(h[i + 1]) > link.port_top_m)
+        };
+        let old = *surfaces_m;
+        if !admitted(old) {
+            return Err(ExchangeError::UnsubmergedPort);
+        }
+        let gap = [old[0] - old[1], old[0] - old[2]];
+        let v = core::array::from_fn(|i| {
+            dt_s * self.links[i].instantaneous_submerged_discharge(gap[i])
+        });
+        let net = [-(v[0] + v[1]), v[0], v[1]];
+        let dh: [f64; 3] = core::array::from_fn(|i| net[i] / self.areas_m2[i]);
+        let next: [f64; 3] = core::array::from_fn(|i| old[i] + dh[i]);
+        let min = old.into_iter().fold(f64::INFINITY, f64::min);
+        let max = old.into_iter().fold(f64::NEG_INFINITY, f64::max);
+        // Divide potential energy by rho*g. For the shared update:
+        // delta E = -sum(v_i*gap_i) + sum(net_i*dh_i)/2.
+        // Compare terms rather than subtracting two large energies.
+        let loss = v[0] * gap[0] + v[1] * gap[1];
+        let correction = 0.5 * (net[0] * dh[0] + (net[1] * dh[1] + net[2] * dh[2]));
+        if correction > loss || !next.iter().all(|h| (min..=max).contains(h)) {
+            return Err(ExchangeError::TimeStep);
+        }
+        if !admitted(next) {
+            return Err(ExchangeError::UnsubmergedPort);
+        }
+        *surfaces_m = next;
+        Ok(v)
     }
 }
