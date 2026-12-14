@@ -1,6 +1,6 @@
 //! Bounded JSON wire format for trusted host tools and WebAssembly consumers.
 //! These commands own no scene and publish nothing; a failed edit has no effect.
-use crate::{Brush, Face, Limits, Mesh, sculpt, subdivide, validate};
+use crate::{Brush, Face, Limits, Mesh, sculpt, subdivide, subdivide_loop, validate};
 use serde::Deserialize;
 
 pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -25,6 +25,11 @@ enum Operation {
     Inspect,
     Subdivide {
         levels: u32,
+    },
+    SubdivideLoop {
+        levels: u32,
+        #[serde(default)]
+        creases: Vec<[u32; 2]>,
     },
     Sculpt {
         center: [f64; 3],
@@ -88,6 +93,15 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string());
         }
         Operation::Subdivide { levels } => subdivide(&mesh, levels, limits),
+        Operation::SubdivideLoop { levels, creases } => {
+            let result =
+                subdivide_loop(&mesh, levels, &creases, limits).map_err(|e| e.to_string())?;
+            return serde_json::to_vec(&LoopDocument {
+                mesh: mesh_document(result.mesh),
+                creases: result.creases,
+            })
+            .map_err(|e| e.to_string());
+        }
         Operation::Sculpt {
             center,
             radius,
@@ -103,7 +117,17 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
         ),
     }
     .map_err(|e| e.to_string())?;
-    serde_json::to_vec(&MeshDocument {
+    serde_json::to_vec(&mesh_document(edited)).map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct LoopDocument {
+    mesh: MeshDocument,
+    creases: Vec<[u32; 2]>,
+}
+
+fn mesh_document(edited: Mesh) -> MeshDocument {
+    MeshDocument {
         positions: edited.positions,
         faces: edited
             .faces
@@ -114,8 +138,7 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
                 material: face.material,
             })
             .collect(),
-    })
-    .map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]

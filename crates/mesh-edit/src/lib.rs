@@ -59,6 +59,7 @@ pub enum Error {
     NonManifoldVertex,
     InvalidBrush,
     FoldedFace,
+    InvalidCrease,
 }
 
 impl std::fmt::Display for Error {
@@ -109,7 +110,8 @@ struct Edge {
     ascending: bool,
     low: Corner,
     high: Corner,
-    paired: bool,
+    opposite: u32,
+    second_opposite: Option<u32>,
 }
 
 fn root(parent: &mut [usize], mut corner: Corner) -> Corner {
@@ -178,7 +180,8 @@ fn topology(mesh: &Mesh, limits: Limits) -> Result<BTreeMap<Key, Edge>, Error> {
                 ascending: a < b,
                 low: i * 3 + lo,
                 high: i * 3 + hi,
-                paired: false,
+                opposite: vertices[(j + 2) % 3],
+                second_opposite: None,
             };
             match edges.entry(key(a, b)) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
@@ -186,7 +189,7 @@ fn topology(mesh: &Mesh, limits: Limits) -> Result<BTreeMap<Key, Edge>, Error> {
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
                     let first = slot.get_mut();
-                    if first.paired {
+                    if first.second_opposite.is_some() {
                         return Err(Error::NonManifoldEdge);
                     }
                     if first.ascending == current.ascending {
@@ -194,7 +197,7 @@ fn topology(mesh: &Mesh, limits: Limits) -> Result<BTreeMap<Key, Edge>, Error> {
                     }
                     union(&mut parent, &mut rank, first.low, current.low);
                     union(&mut parent, &mut rank, first.high, current.high);
-                    first.paired = true;
+                    first.second_opposite = Some(current.opposite);
                 }
             }
         }
@@ -228,10 +231,55 @@ fn midpoint<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
 /// One midpoint is allocated per topological edge, with independent UVs on
 /// either face. This is linear refinement, not Loop smoothing.
 pub fn subdivide(mesh: &Mesh, levels: u32, limits: Limits) -> Result<Mesh, Error> {
+    refine(mesh, levels, limits, None).map(|(mesh, _)| mesh)
+}
+
+/// Loop geometry refinement. Open borders are implicit creases. Explicit
+/// creases are undirected input edges and are returned as their refined
+/// child edges in canonical order so a host can resume an edit. UVs are
+/// refined linearly per corner; no shading normals or colliders are inferred.
+pub fn subdivide_loop(
+    mesh: &Mesh,
+    levels: u32,
+    creases: &[[u32; 2]],
+    limits: Limits,
+) -> Result<LoopResult, Error> {
+    if creases.len() > mesh.faces.len().min(MAX_FACES) * 3 {
+        return Err(Error::InvalidCrease);
+    }
+    let edges: BTreeSet<_> = creases.iter().map(|&[a, b]| key(a, b)).collect();
+    if edges.len() != creases.len() {
+        return Err(Error::InvalidCrease);
+    }
+    let (mesh, creases) = refine(mesh, levels, limits, Some(edges))?;
+    Ok(LoopResult {
+        mesh,
+        creases: creases.into_iter().map(|(a, b)| [a, b]).collect(),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoopResult {
+    pub mesh: Mesh,
+    pub creases: Vec<[u32; 2]>,
+}
+
+fn refine(
+    mesh: &Mesh,
+    levels: u32,
+    limits: Limits,
+    mut sharp: Option<BTreeSet<Key>>,
+) -> Result<(Mesh, BTreeSet<Key>), Error> {
     if levels > MAX_LEVELS {
         return Err(Error::Budget);
     }
     let mut edges = topology(mesh, limits)?;
+    if sharp
+        .as_ref()
+        .is_some_and(|creases| creases.iter().any(|e| !edges.contains_key(e)))
+    {
+        return Err(Error::InvalidCrease);
+    }
     let (mut vertices, mut count_edges, mut faces) =
         (mesh.positions.len(), edges.len(), mesh.faces.len());
     for _ in 0..levels {
@@ -246,14 +294,38 @@ pub fn subdivide(mesh: &Mesh, levels: u32, limits: Limits) -> Result<Mesh, Error
     let mut out = mesh.clone();
     for level in 0..levels {
         let mut ids = BTreeMap::new();
+        let before = sharp.as_ref().map(|creases| {
+            let smoothed = loop_vertices(&out.positions, &edges, creases);
+            std::mem::replace(&mut out.positions, smoothed)
+        });
+        let mut children = BTreeSet::new();
         out.positions.reserve(edges.len());
-        for &(a, b) in edges.keys() {
+        for (&(a, b), edge) in &edges {
             let id = out.positions.len() as u32;
             ids.insert((a, b), id);
-            out.positions.push(midpoint(
-                out.positions[a as usize],
-                out.positions[b as usize],
-            ));
+            let input = before.as_deref().unwrap_or(&out.positions);
+            let (left, right) = (input[a as usize], input[b as usize]);
+            let explicit = sharp
+                .as_ref()
+                .is_some_and(|creases| creases.contains(&(a, b)));
+            if explicit {
+                children.insert(key(a, id));
+                children.insert(key(b, id));
+            }
+            let point = match (before.is_some(), edge.second_opposite) {
+                (true, Some(d)) if !explicit => {
+                    let c = input[edge.opposite as usize];
+                    let d = input[d as usize];
+                    std::array::from_fn(|i| {
+                        (left[i] + right[i]) * (3.0 / 8.0) + (c[i] + d[i]) * (1.0 / 8.0)
+                    })
+                }
+                _ => midpoint(left, right),
+            };
+            out.positions.push(point);
+        }
+        if sharp.is_some() {
+            sharp = Some(children);
         }
         let mut next = Vec::with_capacity(out.faces.len() * 4);
         for face in &out.faces {
@@ -282,7 +354,53 @@ pub fn subdivide(mesh: &Mesh, levels: u32, limits: Limits) -> Result<Mesh, Error
             validate(&out, limits)?;
         }
     }
-    Ok(out)
+    Ok((out, sharp.unwrap_or_default()))
+}
+
+fn loop_vertices(
+    positions: &[Point],
+    edges: &BTreeMap<Key, Edge>,
+    creases: &BTreeSet<Key>,
+) -> Vec<Point> {
+    #[derive(Default, Clone, Copy)]
+    struct Ring {
+        sum: Point,
+        sharp_sum: Point,
+        count: usize,
+        sharp_count: usize,
+    }
+    let mut rings = vec![Ring::default(); positions.len()];
+    for (&(a, b), edge) in edges {
+        let sharp = edge.second_opposite.is_none() || creases.contains(&(a, b));
+        for (center, adjacent) in [(a, b), (b, a)] {
+            let ring = &mut rings[center as usize];
+            ring.count += 1;
+            for (sum, p) in ring.sum.iter_mut().zip(positions[adjacent as usize]) {
+                *sum += p;
+            }
+            if sharp {
+                ring.sharp_count += 1;
+                for (sum, p) in ring.sharp_sum.iter_mut().zip(positions[adjacent as usize]) {
+                    *sum += p;
+                }
+            }
+        }
+    }
+    positions
+        .iter()
+        .zip(rings)
+        .map(|(&p, ring)| match (ring.count, ring.sharp_count) {
+            (0, _) | (_, 3..) => p,
+            (_, 2) => std::array::from_fn(|i| (3.0 * p[i] + ring.sharp_sum[i] * 0.5) * 0.25),
+            (valence, _) => {
+                let n = valence as f64;
+                let b = (5.0 / 8.0
+                    - (3.0 / 8.0 + (std::f64::consts::TAU / n).cos() * 0.25).powi(2))
+                    / n;
+                std::array::from_fn(|i| (1.0 - n * b) * p[i] + b * ring.sum[i])
+            }
+        })
+        .collect()
 }
 
 /// A displacement brush in object space with a smooth compact-support falloff.
