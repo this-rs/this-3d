@@ -11,7 +11,7 @@ const mode=process.env.TERRAIN_WITNESS??'union';
 const witness={union:'terrainUnion',contact:'terrainContact',replacement:'terrainReplacement',brush:'terrainBrush',lod:'terrainLod','lod-iso':'terrainLod'}[mode];
 const engine=resolve(process.env.TERRAIN_ENGINE_ROOT??resolve(root,'src'));
 const rapier=resolve(process.env.TERRAIN_RAPIER??resolve(root,'node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs'));
-const files=/^\/(?:terrain\.wasm|build\/leptos\/scene(?:\.js|_bg\.wasm)|rapier\.mjs|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:terrain\.wasm|build\/leptos\/scene(?:\.js|_bg\.wasm)|rapier\.mjs|support\/staged-replacement\.js|engine\/[\w.-]+\.js|examples\/terrain-union\/[\w.-]+|node_modules\/three\/build\/[\w.-]+\.js)$/;
 function verify({blank,snapshots,unchangedAfterDenial,exactBlankAfterClear}){
   assert.equal(unchangedAfterDenial,true);
   assert.equal(exactBlankAfterClear,true);
