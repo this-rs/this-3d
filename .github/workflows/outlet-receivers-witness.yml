@@ -1,0 +1,29 @@
+name: Shallow-water outlet receivers witness
+on:
+  pull_request:
+    paths:
+      - 'examples/outlet-receivers/**'
+      - 'web/src/shallow-water-2d.js'
+      - 'web/src/checkpoint-producer-generated.js'
+      - '.github/workflows/outlet-receivers-witness.yml'
+  push:
+    paths:
+      - 'examples/outlet-receivers/**'
+      - 'web/src/shallow-water-2d.js'
+      - 'web/src/checkpoint-producer-generated.js'
+      - '.github/workflows/outlet-receivers-witness.yml'
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test examples/outlet-receivers/model.test.mjs
+      - run: node examples/outlet-receivers/run.mjs
