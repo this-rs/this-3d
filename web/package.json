@@ -37,6 +37,10 @@
       "types": "./src/scene-schema.d.ts",
       "import": "./src/scene-schema.js"
     },
+    "./cinematic": {
+      "types": "./src/cinematic.d.ts",
+      "import": "./src/cinematic.js"
+    },
     "./scene-v2": {
       "types": "./src/scene-v2.d.ts",
       "import": "./src/scene-v2.js"

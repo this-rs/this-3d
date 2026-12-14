@@ -61,6 +61,10 @@
       "types": "./web/src/scene-schema.d.ts",
       "import": "./web/src/scene-schema.js"
     },
+    "./cinematic": {
+      "types": "./web/src/cinematic.d.ts",
+      "import": "./web/src/cinematic.js"
+    },
     "./scene-v2": {
       "types": "./web/src/scene-v2.d.ts",
       "import": "./web/src/scene-v2.js"
