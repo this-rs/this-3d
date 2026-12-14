@@ -15,6 +15,13 @@ This is the engine-side implementation of the static path in #209.
    - `{"kind":"inspect"}`: validate and return vertex/triangle counts.
    - `{"kind":"subdivide","levels":1}`: four triangles per source triangle,
      preserving geometry and winding with one midpoint per topological edge.
+   - `{"kind":"subdivide_loop","levels":1,"creases":[[0,1]]}`: smooth
+     triangle geometry using [Loop’s subdivision stencils](https://www.microsoft.com/en-us/research/publication/smooth-subdivision-surfaces-based-on-triangles/).
+     Open boundaries and declared creases use sharp geometric stencils; a
+     vertex incident to three or more sharp edges stays in place. UVs remain
+     linearly refined per face corner, including across UV seams. Returns
+     `{mesh, creases}` with the refined **explicit** edges so a second edit
+     can retain their constraints. This does not assign hard shading normals.
    - `{"kind":"sculpt","center":[0,0,0],"radius":1,"displacement":[0,.5,0]}`:
      local displacement with smooth falloff. It preserves topology and refuses
      locally collapsed or flipped faces. It is not a self-intersection solver.
@@ -69,6 +76,8 @@ npm ci --prefix web --ignore-scripts
 node --test web/test/mesh-asset.test.mjs
 # Requires the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130.
 bash scripts/build-mesh-authoring.sh
+cargo build --locked -p this-3d-mesh-edit --bin mesh-edit
+node scripts/check-mesh-loop-parity.mjs
 CHROME_PATH=/path/to/chrome node web/scripts/mesh-authoring-browser.cjs
 ```
 
@@ -80,7 +89,7 @@ The test uses WebGL pixel readback, not a GPU throughput benchmark.
 
 ## Deliberate limits
 
-No Loop smoothing, topology-changing brush, arbitrary model-to-editable mesh
+No hard-normal crease shading, topology-changing brush, arbitrary model-to-editable mesh
 conversion, skinned/morphed retopology, runtime streaming, or Leptos render
 parity is implied. The Rust kernel and WASM binding share code, and Three.js
 is the exercised renderer. The host (e.g. this-game) owns the persistent
