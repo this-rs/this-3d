@@ -125,3 +125,16 @@ depth and discharge, and the wet cells remain at rest to roundoff
 under both supported boundaries. No arbitrary moving shore over
 rugged terrain, redrying, inundation safety, or general CFD accuracy
 is established by these fixtures.
+
+### Oblique dry-front reference
+
+A periodic strip initially 8 cm deep is released onto a dry, flat bed
+at 45° to the grid. Before the two rarefaction fans meet, their exact
+cell averages follow by rotating the 1D Ritter solution and integrating
+over each square cell. Unlike an axis-aligned extrusion, both *signed*
+discharge components must match the rotated reference. At 0.25 s,
+depth MAE is 3.88, 2.70 and 2.10 mm on 24², 48² and 96² grids; each
+discharge component drops from 0.001948 to 0.000947 m²/s. The periodic
+0.64 m³ inventory is preserved to 10⁻¹² m³ at every sampled step.
+This tests diagonal front propagation in a depth-averaged inviscid
+model. It does not qualify arbitrary terrain, contact angle, or 3D flow.
