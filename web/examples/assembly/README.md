@@ -31,3 +31,16 @@ node --test web/test/assembly-consumer.test.mjs
 The test constructs real Three scene objects and runs committed read-only
 Rapier queries for two instances. Browser rendering and frame rate are not
 covered by this headless recipe.
+
+## Authored attachment points (v2 opt-in)
+
+`prepareAssemblyWithSockets(source, manifest, placements)` accepts
+`this.assembly/2` and returns `{world, sockets}`. A socket has a local
+`id`, a local `node`, and an `offset: [x,y,z]` in that node's axes.
+Nodes may also carry a unit `quaternion: [x,y,z,w]`. Each output row is
+`{id, node, position}`, with instance-qualified IDs and its assembled position
+in metres. Input translations and nested rotations are applied before exposing
+the points. This is placement-time metadata, not a live constraint, attachment
+orientation, scale transform, or an extra World entity. A host should use the
+node address and source offset to follow subsequent animation. The v1 entry
+point is unchanged. No new package export.

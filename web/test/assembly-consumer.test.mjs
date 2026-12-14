@@ -2,7 +2,8 @@ import test from 'node:test';
 import {deepEqual,equal,ok,rejects} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
-import {prepareAssembly} from '../examples/assembly/prepare.mjs';
+import {Vector3} from 'three';
+import {prepareAssembly,prepareAssemblyWithSockets} from '../examples/assembly/prepare.mjs';
 import {definition,instances,worldSource} from './support/assembly-fixture.mjs';
 
 test('same manifest installs two detached name-scoped assemblies in real Three and World',async t=>{
@@ -60,5 +61,49 @@ test('bad dependency, override and local references reject without touching the 
     deepEqual({m,i,b},before);
     deepEqual(current.checkpoint(),checkpoint);
     deepEqual(current.journal(),journal);
+  }
+});
+
+test('v2 sockets resolve through nested rotations independently of Three and physics',async t=>{
+  const manifest=structuredClone(definition), q=Math.SQRT1_2;
+  manifest.format='this.assembly/2';
+  manifest.nodes[0].quaternion=[0,0,q,q];  // parent turns +90 degrees about Z
+  manifest.nodes[1].quaternion=[0,q,0,q];  // child turns +90 degrees about Y
+  manifest.sockets=[{id:'emitter',node:'lamp',offset:[1,0,0]}];
+  const before=structuredClone({manifest,instances,worldSource});
+  const result=await prepareAssemblyWithSockets(worldSource,manifest,instances);
+  const {world:document,sockets}=result;
+  deepEqual(await prepareAssemblyWithSockets(worldSource,manifest,[...instances].reverse()),result);
+  deepEqual({manifest,instances,worldSource},before);
+  deepEqual(sockets.map(({id,node})=>[id,node]),[['east.emitter','east.lamp'],['west.emitter','west.lamp']]);
+  ok(!JSON.stringify(document).includes('emitter'));
+  const world=await createWorld(document);
+  const scene=buildSceneV2(document.scene);
+  t.after(()=>world.dispose());t.after(()=>scene.dispose());
+  scene.scene.updateMatrixWorld(true);
+  for(const [i,x] of [[0,2],[1,-2]]){
+    const address=sockets[i];
+    // Child maps +X to -Z; parent maps the child's +0.72Y to -0.72X.
+    const expected=[x-.72,.5,-1];
+    const visible=scene.objects.get(address.node).localToWorld(new Vector3(1,0,0)).toArray();
+    for(let k=0;k<3;k++){
+      ok(Math.abs(address.position[k]-expected[k])<1e-12);
+      ok(Math.abs(visible[k]-expected[k])<1e-12);
+    }
+    equal(world.pose(address.id),undefined);
+  }
+  sockets[0].position[0]=10;
+  ok(Math.abs(sockets[1].position[0]+2.72)<1e-12);
+  equal(world.tick,0);
+  await rejects(prepareAssembly(worldSource,manifest,instances),/manifest/);
+  for(const [mutate,reason] of [
+    [m=>m.sockets[0].node='west.lamp',/local socket/],
+    [m=>m.sockets.push({...m.sockets[0]}),/duplicate local socket/],
+    [m=>m.sockets[0].offset=[0,0,Infinity],/socket anchor or offset/],
+    [m=>m.nodes[1].quaternion=[0,0,0,0],/invalid node quaternion/],
+    [m=>{m.fixedColliders=[];m.nodes[0].parent='lamp';},/node.parent/],
+  ]){
+    const copy=structuredClone(manifest);mutate(copy);
+    await rejects(prepareAssemblyWithSockets(worldSource,copy,instances),reason);
   }
 });
