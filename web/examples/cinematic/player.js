@@ -1,16 +1,9 @@
 import {mountSceneV2} from '../../src/scene-v2.js';
 import {createCinematic} from '../../presentation/cinematic.js';
 
-const sequence=createCinematic({version:1,duration:300,shots:[
-  {id:'Establishing',end:144,fadeOut:12,keys:[
-    {at:0,position:[7,4,7],target:[0,1,0],fov:48,ease:'smooth'},
-    {at:144,position:[1,3,7],target:[0,1,0],fov:44},
-  ]},
-  {id:'Beacon',end:300,fadeIn:12,keys:[
-    {at:0,position:[-3,1.8,4],target:[0,1.1,0],fov:40,ease:'smooth'},
-    {at:156,position:[-1,2.1,3],target:[0,1.4,0],fov:36},
-  ]},
-]});
+import cameraSequence from './sequence.json' with {type:'json'};
+
+const sequence=createCinematic(cameraSequence);
 const scene={version:'2',camera:{kind:'perspective'},
   lights:[{kind:'ambient',intensity:1.6},{kind:'directional',direction:[-4,-8,-2],intensity:3}],
   materials:[{id:'floor',baseColor:'#24394d'},{id:'shell',baseColor:'#4086a0'},

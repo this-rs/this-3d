@@ -8,12 +8,13 @@ function v3(v,where){
   return [...v];
 }
 const cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a];
-const normal=v=>{const n=Math.hypot(...v);return v.map(x=>x/n);};
+const norm=v=>Math.sqrt(v.reduce((sum,x)=>sum+x*x,0));
+const normal=v=>{const n=norm(v);return v.map(x=>x/n);};
 function lookRotation(position,target,up,where){
   const back=position.map((p,i)=>p-target[i]);
-  need(Math.hypot(...back)>1e-8&&Math.hypot(...up)>1e-8,where);
+  need(norm(back)>1e-8&&norm(up)>1e-8,where);
   const z=normal(back),side=cross(normal(up),z);
-  need(Math.hypot(...side)>1e-8,where);
+  need(norm(side)>1e-8,where);
   const x=normal(side),y=cross(z,x);
   // Rotation matrix columns: camera local +X, +Y, and +Z (back).
   const [a,d,g]=x,[b,e,h]=y,[c,f,i]=z, tr=a+e+i;
@@ -24,7 +25,14 @@ function lookRotation(position,target,up,where){
 }
 function slerp(a,b,t){
   let dot=a.reduce((n,x,i)=>n+x*b[i],0);
-  if(dot<0){dot=-dot;b=b.map(x=>-x);}
+  // At a half-turn both arcs have equal length. Choose the axis sign
+  // in the starting camera frame rather than the rounding sign of dot.
+  let flip=dot<0;
+  if(Math.abs(dot)<=1e-12){
+    const c=cross(a,b);
+    flip=a.slice(0,3).map((x,i)=>a[3]*b[i]-b[3]*x-c[i]).find(x=>Math.abs(x)>1e-8)<0;
+  }
+  if(flip){dot=-dot;b=b.map(x=>-x);}
   if(dot>.9995)return normal(a.map((x,i)=>x+(b[i]-x)*t));
   const angle=Math.acos(dot),d=Math.sin(angle);
   const l=Math.sin((1-t)*angle)/d,r=Math.sin(t*angle)/d;

@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='http://cinematic.test';
-const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js|sequence\.json)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,
   args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
@@ -17,7 +17,7 @@ try {
       const u=new URL(route.request().url());
       if(u.origin!==origin||!files.test(u.pathname)){errors.push(u.href);return route.abort();}
       return route.fulfill({path:resolve(root,'.'+u.pathname),
-        contentType:u.pathname.endsWith('.html')?'text/html':'text/javascript'});
+        contentType:u.pathname.endsWith('.html')?'text/html':u.pathname.endsWith('.json')?'application/json':'text/javascript'});
     });
     await page.goto(origin+'/examples/cinematic/index.html');
     await page.waitForFunction(()=>document.querySelector('#shot').value==='Establishing');
