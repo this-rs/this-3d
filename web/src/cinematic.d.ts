@@ -135,6 +135,8 @@ export type CinematicPlayer = {
   seek(time: number): number;
   /** Seconds from the host's own step. Does nothing unless playing. */
   advance(dt: number): CinematicSample;
+  /** Absolute seconds, not before the current time. Prefer `tick * step` to a sum of dt: it does not drift. */
+  advanceTo(time: number): CinematicSample;
   /** False unless the document is skippable and a run is in progress. */
   skip(): boolean;
   stop(): boolean;

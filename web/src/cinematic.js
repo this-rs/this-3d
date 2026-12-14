@@ -372,12 +372,15 @@ function sampleCamera(track, t) {
   for (let i = 1; i < keys.length && keys[i].at <= t; i++) if (keys[i].cut) shot++;
   const node = name => from[name] === undefined ? null
     : {node: from[name].node, offset: u === 0 ? [...from[name].offset] : mix3(from[name].offset, to[name].offset, u)};
+  // While a key is held (u is 0: a cut or a step ahead), the next key is not
+  // read at all: it may use another source.
+  const point = name => from[name] === undefined ? null : u === 0 ? [...from[name]] : mix3(from[name], to[name], u);
   // Positions on a curve are only fixed points; a followed node keeps its offset linear.
-  const curved = track.path === 'catmullRom' && from.position !== undefined && to.position !== undefined;
+  const curved = track.path === 'catmullRom' && u !== 0 && from.position !== undefined;
   return {
-    position: from.position === undefined ? null : [...(curved ? channel(keys, t, 'position', true) : mix3(from.position, to.position, u))],
+    position: curved ? [...channel(keys, t, 'position', true)] : point('position'),
     follow: node('follow'),
-    target: from.target === undefined ? null : mix3(from.target, to.target, u),
+    target: point('target'),
     lookAt: node('lookAt'),
     fov: from.fov === undefined ? null : mix(from.fov, to.fov, u),
     shot,
@@ -529,7 +532,7 @@ export function restoreCinematicState(state, writers = {}) {
 }
 
 /**
- * Transport over one document. The host calls advance(dt) from its own step;
+ * Transport over one document. The host calls advance(dt) or advanceTo(time) from its own step;
  * events fire once, in order. Hooks: onEvent(event, {skipped}), onEnd({reason, time}),
  * capture() and restore(state).
  */
@@ -556,6 +559,13 @@ export function createCinematicPlayer(source, hooks = {}, options) {
   function end(reason, at) {
     epoch++;
     onEnd?.({reason, time: at});
+  }
+  function forward(to) {
+    if (state !== 'playing') return sampleCinematic(doc, now);
+    const from = now, reached = to >= doc.duration;
+    now = reached ? doc.duration : to;
+    if (emit(from, now, false) && reached && state === 'playing') { state = 'ended'; end('completed', now); }
+    return sampleCinematic(doc, now);
   }
   return {
     get doc() { return doc; },
@@ -585,11 +595,14 @@ export function createCinematicPlayer(source, hooks = {}, options) {
     },
     advance(dt) {
       if (typeof dt !== 'number' || !Number.isFinite(dt) || dt < 0) throw new TypeError('dt: expected a finite number of seconds, zero or more');
+      return forward(now + dt);
+    },
+    /** Absolute time, for a host that counts ticks: tick * step has no accumulated rounding. */
+    advanceTo(t) {
+      if (typeof t !== 'number' || !Number.isFinite(t)) throw new TypeError('time: expected a finite number of seconds');
       if (state !== 'playing') return sampleCinematic(doc, now);
-      const from = now, reached = from + dt >= doc.duration;
-      now = reached ? doc.duration : from + dt;
-      if (emit(from, now, false) && reached && state === 'playing') { state = 'ended'; end('completed', now); }
-      return sampleCinematic(doc, now);
+      if (t < now) throw new RangeError('time: advanceTo cannot go back; use seek');
+      return forward(t);
     },
     /** Jump to the end. The remaining events are delivered with skipped: true. */
     skip() {

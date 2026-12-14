@@ -178,6 +178,18 @@ test('a cut jumps on its instant and counts a new shot', () => {
   deepEqual([0, 1, 1.999, 2, 2.5, 3, 4].map(t => sampleCinematic(held, t).camera.position[0]), [0, 0, 0, 9, 9, 0, 0]);
   deepEqual([0, 1.999, 2, 3, 4].map(t => sampleCinematic(held, t).camera.shot), [0, 0, 1, 2, 2]);
   equal(sampleCinematic(held, 1).camera.fov, null);
+  // While a pose is held, the key ahead may use other sources: it is not read.
+  for (const path of ['linear', 'catmullRom']) for (const jump of [{cut: true}, {ease: 'step'}]) {
+    const switching = {format, duration: 4, tracks: [{type: 'camera', path, keys: [
+      {at: 0, position: [0, 1, 5], target: [0, 0, 0]},
+      {at: 2, follow: {node: 'hero', offset: [0, 2, 0]}, lookAt: {node: 'hero'}, ...jump},
+      {at: 3, position: [3, 3, 3], target: [1, 1, 1], ...jump}]}]};
+    deepEqual(sampleCinematic(switching, 1).camera,
+      {position: [0, 1, 5], follow: null, target: [0, 0, 0], lookAt: null, fov: null, shot: 0});
+    deepEqual(sampleCinematic(switching, 2.5).camera, {position: null, follow: {node: 'hero', offset: [0, 2, 0]},
+      target: null, lookAt: {node: 'hero', offset: [0, 0, 0]}, fov: null, shot: jump.cut ? 1 : 0});
+    deepEqual(sampleCinematic(switching, 3).camera.position, [3, 3, 3]);
+  }
 });
 
 test('catmullRom passes through every key and bends between them', () => {
@@ -263,6 +275,19 @@ test('eventsBetween is half-open on the left and ordered by time, track, then po
   throws(() => eventsBetween(doc, 0, NaN), /time/);
 });
 
+test('the shipped example is admitted against its scene and plays its five events', async () => {
+  const {cinematic, scene} = await import('../examples/cinematic/opening.js');
+  deepEqual(messages(cinematic, {scene}), []);
+  deepEqual(JSON.parse(JSON.stringify(cinematic)), cinematic, 'plain JSON');
+  const names = [];
+  const player = createCinematicPlayer(cinematic, {onEvent: event => names.push(event.name), onEnd: info => names.push(info.reason)}, {scene});
+  player.play();
+  for (let tick = 1; player.state === 'playing'; tick++) player.advanceTo(tick / 60);
+  deepEqual(names, ['music.start', 'subtitle.show', 'subtitle.hide', 'sfx.gate-open', 'gameplay.resume', 'completed']);
+  deepEqual(sampleCinematic(cinematic, 3.999).camera.shot, 0);
+  deepEqual(sampleCinematic(cinematic, 4).camera.follow, {node: 'walker', offset: [1.4, 1.5, 3.8]});
+});
+
 function recorder(doc = shots(), options) {
   const log = [];
   const player = createCinematicPlayer(doc, {
@@ -295,6 +320,32 @@ test('the player emits each event once, in order, whatever the step', () => {
   player.advance(0);
   deepEqual(log, ['start']);
   for (const dt of [-1, NaN, Infinity, '1']) throws(() => player.advance(dt), /dt/);
+});
+
+test('advanceTo takes absolute time, so a tick-counting host lands exactly on every key', () => {
+  const {player, log} = recorder();
+  player.play();
+  const times = [];
+  for (let tick = 1; player.state === 'playing'; tick++) times.push(player.advanceTo(tick / 60).time);
+  equal(times.length, 600);
+  equal(times[119], 2);
+  equal(times[479], 8);
+  deepEqual(player.sample().camera.position, [0, 20, 0]);
+  deepEqual(log, ['start', 'line', 'sfx', 'late', 'end', '<completed@10>']);
+  // The same run by summing dt is still deterministic, but its times are rounded sums.
+  const summed = recorder();
+  summed.player.play();
+  let sum = 0;
+  for (let tick = 1; tick <= 120; tick++) sum = summed.player.advance(1 / 60).time;
+  ok(sum !== 2 && Math.abs(sum - 2) < 1e-12);
+  const moving = recorder();
+  equal(moving.player.advanceTo(5).time, 0, 'an idle player does not move');
+  moving.player.play();
+  moving.player.advanceTo(3);
+  throws(() => moving.player.advanceTo(2), /use seek/);
+  throws(() => moving.player.advanceTo(NaN), /time/);
+  equal(moving.player.advanceTo(3).time, 3);
+  deepEqual(moving.log, ['start', 'line', 'sfx']);
 });
 
 test('pause and seek: no event is lost at the new time, none is repeated within a pass', () => {
