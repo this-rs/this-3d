@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import {equal,rejects,throws} from 'node:assert/strict';
-import {createReplacement} from '../examples/terrain-union/replacement-stage.mjs';
+import {createStagedReplacement as createReplacement} from '@this-rs/3d/staged-replacement';
 
 function generation(){
   let tick=0,released=0;
@@ -43,4 +43,26 @@ test('pending rollback and stale commit dispose candidate only, exactly once',as
   equal(discard.released(),1);equal(stale.released(),1);
   equal(active.released(),0);equal(host.active(),active);
   host.close();host.close();equal(active.released(),1);
+});
+
+test('active and retired aliases are rejected without taking or disposing ownership',async()=>{
+  const active=generation(),next=generation();
+  const host=createReplacement(active,async candidate=>candidate);
+  await rejects(host.stage(active),/aliases/);
+  equal(active.released(),0);equal(host.active(),active);
+  await host.stage(next);equal(host.commit(),active);
+  await rejects(host.stage(active),/aliases/);
+  equal(active.released(),0);equal(next.released(),0);
+  active.dispose();host.close();
+  equal(active.released(),1);equal(next.released(),1);
+});
+
+test('failed revision read during commit releases the candidate exactly once',async()=>{
+  const active=generation(),next=generation();
+  const host=createReplacement(active,()=>next);
+  await host.stage(null);
+  active.tick=()=>{throw new Error('clock failed');};
+  throws(()=>host.commit(),/clock failed/);
+  equal(host.rollback(),false);equal(next.released(),1);equal(active.released(),0);
+  host.close();equal(active.released(),1);
 });
