@@ -19,7 +19,11 @@ pub fn scalaire(a: V, b: V) -> f64 {
 }
 
 pub fn vectoriel(a: V, b: V) -> V {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 pub fn norme(a: V) -> f64 {
@@ -66,7 +70,11 @@ pub fn centre(points: &[V]) -> V {
 
 /// Deux vecteurs unitaires perpendiculaires à `n` (unitaire), tels que `u × v = n`.
 pub fn base(n: V) -> (V, V) {
-    let aide = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let aide = if n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     let u = unite(vectoriel(aide, n));
     (u, vectoriel(n, u))
 }
@@ -85,7 +93,10 @@ pub fn tourner(p: V, degres: V) -> V {
 /// Rotation de `p` autour de l'axe unitaire `axe` passant par l'origine (Rodrigues).
 pub fn autour(p: V, axe: V, radians: f64) -> V {
     let (s, c) = radians.sin_cos();
-    plus(plus(fois(p, c), fois(vectoriel(axe, p), s)), fois(axe, scalaire(axe, p) * (1.0 - c)))
+    plus(
+        plus(fois(p, c), fois(vectoriel(axe, p), s)),
+        fois(axe, scalaire(axe, p) * (1.0 - c)),
+    )
 }
 
 pub fn boite(points: impl Iterator<Item = V>) -> (V, V) {
@@ -114,9 +125,16 @@ pub fn oreilles(points: &[V]) -> Vec<[usize; 3]> {
         return (1..n - 1).map(|i| [0, i, i + 1]).collect();
     }
     let (u, v) = base(normale);
-    let plan: Vec<[f64; 2]> = points.iter().map(|p| [scalaire(*p, u), scalaire(*p, v)]).collect();
-    let croix = |a: usize, b: usize, c: usize| (plan[b][0] - plan[a][0]) * (plan[c][1] - plan[a][1]) - (plan[b][1] - plan[a][1]) * (plan[c][0] - plan[a][0]);
-    let carre = |a: usize, b: usize| (plan[a][0] - plan[b][0]).powi(2) + (plan[a][1] - plan[b][1]).powi(2);
+    let plan: Vec<[f64; 2]> = points
+        .iter()
+        .map(|p| [scalaire(*p, u), scalaire(*p, v)])
+        .collect();
+    let croix = |a: usize, b: usize, c: usize| {
+        (plan[b][0] - plan[a][0]) * (plan[c][1] - plan[a][1])
+            - (plan[b][1] - plan[a][1]) * (plan[c][0] - plan[a][0])
+    };
+    let carre =
+        |a: usize, b: usize| (plan[a][0] - plan[b][0]).powi(2) + (plan[a][1] - plan[b][1]).powi(2);
     let mut reste: Vec<usize> = (0..n).collect();
     let mut triangles = Vec::with_capacity(n - 2);
     while reste.len() > 3 {
@@ -134,7 +152,15 @@ pub fn oreilles(points: &[V]) -> Vec<[usize; 3]> {
             }
             // Aucun autre sommet dans l'oreille (bord compris, sauf aux coins).
             let dedans = reste.iter().any(|&p| {
-                p != a && p != b && p != c && plan[p] != plan[a] && plan[p] != plan[b] && plan[p] != plan[c] && croix(a, b, p) >= -1e-12 && croix(b, c, p) >= -1e-12 && croix(c, a, p) >= -1e-12
+                p != a
+                    && p != b
+                    && p != c
+                    && plan[p] != plan[a]
+                    && plan[p] != plan[b]
+                    && plan[p] != plan[c]
+                    && croix(a, b, p) >= -1e-12
+                    && croix(b, c, p) >= -1e-12
+                    && croix(c, a, p) >= -1e-12
             });
             if dedans {
                 continue;

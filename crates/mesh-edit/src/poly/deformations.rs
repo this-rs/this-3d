@@ -4,7 +4,13 @@
 use crate::poly::geo::{self, V};
 
 fn etendue(positions: &[V], sel: &[bool]) -> (V, V) {
-    geo::boite(positions.iter().zip(sel).filter(|(_, s)| **s).map(|(p, _)| *p))
+    geo::boite(
+        positions
+            .iter()
+            .zip(sel)
+            .filter(|(_, s)| **s)
+            .map(|(p, _)| *p),
+    )
 }
 
 fn autres(axe: usize) -> (usize, usize) {
@@ -16,7 +22,11 @@ fn autres(axe: usize) -> (usize, usize) {
 pub fn tordre(positions: &mut [V], sel: &[bool], axe: usize, degres: f64) {
     let (min, max) = etendue(positions, sel);
     let (u, v) = autres(axe);
-    let (cu, cv, longueur) = ((min[u] + max[u]) / 2.0, (min[v] + max[v]) / 2.0, (max[axe] - min[axe]).max(1e-12));
+    let (cu, cv, longueur) = (
+        (min[u] + max[u]) / 2.0,
+        (min[v] + max[v]) / 2.0,
+        (max[axe] - min[axe]).max(1e-12),
+    );
     for (p, _) in positions.iter_mut().zip(sel).filter(|(_, s)| **s) {
         let (s, c) = (degres.to_radians() * (p[axe] - min[axe]) / longueur).sin_cos();
         let (x, y) = (p[u] - cu, p[v] - cv);
@@ -29,7 +39,11 @@ pub fn tordre(positions: &mut [V], sel: &[bool], axe: usize, degres: f64) {
 pub fn effiler(positions: &mut [V], sel: &[bool], axe: usize, bas: f64, haut: f64) {
     let (min, max) = etendue(positions, sel);
     let (u, v) = autres(axe);
-    let (cu, cv, longueur) = ((min[u] + max[u]) / 2.0, (min[v] + max[v]) / 2.0, (max[axe] - min[axe]).max(1e-12));
+    let (cu, cv, longueur) = (
+        (min[u] + max[u]) / 2.0,
+        (min[v] + max[v]) / 2.0,
+        (max[axe] - min[axe]).max(1e-12),
+    );
     for (p, _) in positions.iter_mut().zip(sel).filter(|(_, s)| **s) {
         let k = bas + (haut - bas) * (p[axe] - min[axe]) / longueur;
         p[u] = cu + (p[u] - cu) * k;
@@ -81,10 +95,18 @@ pub fn courber(positions: &mut [V], sel: &[bool], axe: usize, vers: usize, degre
 pub fn treillis(positions: &mut [V], sel: &[bool], coins: &[V; 8]) {
     let (min, max) = etendue(positions, sel);
     for (p, _) in positions.iter_mut().zip(sel).filter(|(_, s)| **s) {
-        let t: V = std::array::from_fn(|a| if max[a] - min[a] > 1e-12 { (p[a] - min[a]) / (max[a] - min[a]) } else { 0.5 });
+        let t: V = std::array::from_fn(|a| {
+            if max[a] - min[a] > 1e-12 {
+                (p[a] - min[a]) / (max[a] - min[a])
+            } else {
+                0.5
+            }
+        });
         let mut d = [0.0; 3];
         for (k, coin) in coins.iter().enumerate() {
-            let poids = (0..3).map(|a| if k >> a & 1 == 1 { t[a] } else { 1.0 - t[a] }).product::<f64>();
+            let poids = (0..3)
+                .map(|a| if k >> a & 1 == 1 { t[a] } else { 1.0 - t[a] })
+                .product::<f64>();
             d = geo::plus(d, geo::fois(*coin, poids));
         }
         *p = geo::plus(*p, d);
@@ -92,7 +114,10 @@ pub fn treillis(positions: &mut [V], sel: &[bool], coins: &[V; 8]) {
 }
 
 fn hasard(x: i64, y: i64, z: i64, graine: u64) -> f64 {
-    let mut h = graine ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ (z as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
+    let mut h = graine
+        ^ (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (z as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
     h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 31;
@@ -107,7 +132,9 @@ pub fn bruit(p: V, graine: u64) -> f64 {
     let mut somme = 0.0;
     for k in 0..8 {
         let d = [k & 1, k >> 1 & 1, k >> 2 & 1];
-        let poids = (0..3).map(|a| if d[a] == 1 { t[a] } else { 1.0 - t[a] }).product::<f64>();
+        let poids = (0..3)
+            .map(|a| if d[a] == 1 { t[a] } else { 1.0 - t[a] })
+            .product::<f64>();
         somme += poids * hasard(c[0] + d[0], c[1] + d[1], c[2] + d[2], graine);
     }
     somme

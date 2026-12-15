@@ -10,7 +10,7 @@ pub struct Args<'a> {
 }
 
 impl<'a> Args<'a> {
-    fn refus(&self, motif: String) -> Erreur {
+    pub(crate) fn refus(&self, motif: String) -> Erreur {
         Erreur::de(Code::Parametre, format!("{} : {motif}", self.op))
     }
 
@@ -25,43 +25,91 @@ impl<'a> Args<'a> {
     /// Un nombre entre `min` et `max` ; `defaut` s'il est absent, refus s'il manque sans défaut.
     pub fn nombre(&self, cle: &str, defaut: Option<f64>, min: f64, max: f64) -> Res<f64> {
         match self.brut(cle) {
-            None => defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu (un nombre entre {min} et {max})"))),
-            Some(v) => v.as_f64().filter(|x| x.is_finite() && (min..=max).contains(x)).ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : un nombre entre {min} et {max} est attendu"))),
+            None => defaut.ok_or_else(|| {
+                self.refus(format!(
+                    "« {cle} » attendu (un nombre entre {min} et {max})"
+                ))
+            }),
+            Some(v) => v
+                .as_f64()
+                .filter(|x| x.is_finite() && (min..=max).contains(x))
+                .ok_or_else(|| {
+                    self.refus(format!(
+                        "« {cle} » vaut {v} : un nombre entre {min} et {max} est attendu"
+                    ))
+                }),
         }
     }
 
     pub fn entier(&self, cle: &str, defaut: Option<usize>, min: usize, max: usize) -> Res<usize> {
         match self.brut(cle) {
-            None => defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu (un entier de {min} à {max})"))),
-            Some(v) => v.as_u64().map(|x| x as usize).filter(|x| (min..=max).contains(x)).ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : un entier de {min} à {max} est attendu"))),
+            None => defaut.ok_or_else(|| {
+                self.refus(format!("« {cle} » attendu (un entier de {min} à {max})"))
+            }),
+            Some(v) => v
+                .as_u64()
+                .map(|x| x as usize)
+                .filter(|x| (min..=max).contains(x))
+                .ok_or_else(|| {
+                    self.refus(format!(
+                        "« {cle} » vaut {v} : un entier de {min} à {max} est attendu"
+                    ))
+                }),
         }
     }
 
     pub fn oui(&self, cle: &str, defaut: bool) -> Res<bool> {
         match self.brut(cle) {
             None => Ok(defaut),
-            Some(v) => v.as_bool().ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : true ou false attendu"))),
+            Some(v) => v
+                .as_bool()
+                .ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : true ou false attendu"))),
         }
     }
 
-    pub fn choix(&self, cle: &str, defaut: Option<&'static str>, permis: &[&'static str]) -> Res<&'static str> {
+    pub fn choix(
+        &self,
+        cle: &str,
+        defaut: Option<&'static str>,
+        permis: &[&'static str],
+    ) -> Res<&'static str> {
         match self.brut(cle) {
-            None => defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu ({})", permis.join(", ")))),
-            Some(v) => permis.iter().find(|p| v.as_str() == Some(p)).copied().ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : {} attendu", permis.join(", ")))),
+            None => defaut
+                .ok_or_else(|| self.refus(format!("« {cle} » attendu ({})", permis.join(", ")))),
+            Some(v) => permis
+                .iter()
+                .find(|p| v.as_str() == Some(p))
+                .copied()
+                .ok_or_else(|| {
+                    self.refus(format!(
+                        "« {cle} » vaut {v} : {} attendu",
+                        permis.join(", ")
+                    ))
+                }),
         }
     }
 
     pub fn vec3(&self, cle: &str, defaut: Option<V>) -> Res<V> {
         match self.brut(cle) {
-            None => defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu ([x, y, z] en mètres)"))),
-            Some(v) => vec3(v).ok_or_else(|| self.refus(format!("« {cle} » vaut {v} : [x, y, z] attendu, trois nombres entre -1000 et 1000"))),
+            None => {
+                defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu ([x, y, z] en mètres)")))
+            }
+            Some(v) => vec3(v).ok_or_else(|| {
+                self.refus(format!(
+                    "« {cle} » vaut {v} : [x, y, z] attendu, trois nombres entre -1000 et 1000"
+                ))
+            }),
         }
     }
 
     /// Une taille : un nombre (les trois axes) ou `[x, y, z]`, chaque composante dans `min..=max`.
     pub fn taille(&self, cle: &str, defaut: Option<V>, min: f64, max: f64) -> Res<V> {
         let v = match self.brut(cle) {
-            None => return defaut.ok_or_else(|| self.refus(format!("« {cle} » attendu (un nombre ou [x, y, z])"))),
+            None => {
+                return defaut.ok_or_else(|| {
+                    self.refus(format!("« {cle} » attendu (un nombre ou [x, y, z])"))
+                });
+            }
             Some(Value::Number(n)) => n.as_f64().map(|x| [x; 3]),
             Some(v) => vec3(v),
         };
@@ -79,9 +127,18 @@ impl<'a> Args<'a> {
 
     /// Une liste de points à `n` coordonnées, de `min` à `max` points.
     pub fn points<const N: usize>(&self, cle: &str, min: usize, max: usize) -> Res<Vec<[f64; N]>> {
-        let refus = || self.refus(format!("« {cle} » : une liste de {min} à {max} points de {N} nombres (entre -1000 et 1000) est attendue"));
-        let liste = self.brut(cle).and_then(Value::as_array).filter(|l| (min..=max).contains(&l.len())).ok_or_else(refus)?;
-        liste.iter().map(|p| point::<N>(p).ok_or_else(refus)).collect()
+        let refus = || {
+            self.refus(format!("« {cle} » : une liste de {min} à {max} points de {N} nombres (entre -1000 et 1000) est attendue"))
+        };
+        let liste = self
+            .brut(cle)
+            .and_then(Value::as_array)
+            .filter(|l| (min..=max).contains(&l.len()))
+            .ok_or_else(refus)?;
+        liste
+            .iter()
+            .map(|p| point::<N>(p).ok_or_else(refus))
+            .collect()
     }
 }
 
@@ -89,7 +146,9 @@ pub fn point<const N: usize>(v: &Value) -> Option<[f64; N]> {
     let l = v.as_array().filter(|l| l.len() == N)?;
     let mut p = [0.0; N];
     for (i, x) in l.iter().enumerate() {
-        p[i] = x.as_f64().filter(|x| x.is_finite() && x.abs() <= crate::poly::BORNE)?;
+        p[i] = x
+            .as_f64()
+            .filter(|x| x.is_finite() && x.abs() <= crate::poly::BORNE)?;
     }
     Some(p)
 }

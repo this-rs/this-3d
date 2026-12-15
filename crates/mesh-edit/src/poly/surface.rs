@@ -1,7 +1,9 @@
 //! La surface : subdivision lissante, lissage, soudure, dissolution, triangulation, orientation.
 
 use crate::poly::geo::{self, V};
-use crate::poly::{arete, Arete, Code, Erreur, Face, Maillage, Plafonds, Res, Uv, DERNIER, VIVE_INFINIE};
+use crate::poly::{
+    Arete, Code, DERNIER, Erreur, Face, Maillage, Plafonds, Res, Uv, VIVE_INFINIE, arete,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Une subdivision de Catmull-Clark : chaque face à n côtés devient n quads. `lisse = false`
@@ -17,13 +19,22 @@ pub fn subdiviser(m: &Maillage, lisse: bool, plafonds: Plafonds) -> Res<Maillage
     if ns + na + nf > plafonds.max_vertices || quads * 2 > plafonds.max_faces {
         return Err(Erreur::de(
             Code::Plafond,
-            format!("subdivide : un niveau de plus donnerait {} sommets et {} triangles, plafond {} sommets et {} triangles. Baisse levels, ou allège avant ({{op: \"decimate\"}})", ns + na + nf, quads * 2, plafonds.max_vertices, plafonds.max_faces),
+            format!(
+                "subdivide : un niveau de plus donnerait {} sommets et {} triangles, plafond {} sommets et {} triangles. Baisse levels, ou allège avant ({{op: \"decimate\"}})",
+                ns + na + nf,
+                quads * 2,
+                plafonds.max_vertices,
+                plafonds.max_faces
+            ),
         ));
     }
     let rang_d_arete = |a: u32, b: u32| aretes.binary_search(&arete(a, b)).unwrap_or(0);
     let centres: Vec<V> = (0..nf).map(|f| m.centre(f)).collect();
     // Vive : marquée, ou de bord.
-    let vive: Vec<bool> = aretes.iter().map(|e| m.vives.contains_key(e) || topo.bord(e.0, e.1) || topo.bord(e.1, e.0)).collect();
+    let vive: Vec<bool> = aretes
+        .iter()
+        .map(|e| m.vives.contains_key(e) || topo.bord(e.0, e.1) || topo.bord(e.1, e.0))
+        .collect();
     let mut positions = Vec::with_capacity(ns + na + nf);
     // Les sommets d'origine.
     let mut voisins_vifs: Vec<Vec<u32>> = vec![Vec::new(); ns];
@@ -55,11 +66,20 @@ pub fn subdiviser(m: &Maillage, lisse: bool, plafonds: Plafonds) -> Res<Maillage
             match voisins_vifs[s].len() {
                 0 | 1 => {
                     let n = valence[s] as f64;
-                    let (q, r) = (geo::fois(somme_centres[s], 1.0 / faces_de[s] as f64), geo::fois(somme_milieux[s], 1.0 / n));
-                    geo::fois(geo::plus(geo::plus(q, geo::fois(r, 2.0)), geo::fois(p, n - 3.0)), 1.0 / n)
+                    let (q, r) = (
+                        geo::fois(somme_centres[s], 1.0 / faces_de[s] as f64),
+                        geo::fois(somme_milieux[s], 1.0 / n),
+                    );
+                    geo::fois(
+                        geo::plus(geo::plus(q, geo::fois(r, 2.0)), geo::fois(p, n - 3.0)),
+                        1.0 / n,
+                    )
                 }
                 2 => {
-                    let (a, b) = (m.positions[voisins_vifs[s][0] as usize], m.positions[voisins_vifs[s][1] as usize]);
+                    let (a, b) = (
+                        m.positions[voisins_vifs[s][0] as usize],
+                        m.positions[voisins_vifs[s][1] as usize],
+                    );
                     geo::fois(geo::plus(geo::fois(p, 6.0), geo::plus(a, b)), 0.125)
                 }
                 _ => p,
@@ -70,38 +90,76 @@ pub fn subdiviser(m: &Maillage, lisse: bool, plafonds: Plafonds) -> Res<Maillage
     for (i, e) in aretes.iter().enumerate() {
         let (a, b) = (m.positions[e.0 as usize], m.positions[e.1 as usize]);
         let milieu = geo::entre(a, b, 0.5);
-        positions.push(match (lisse && !vive[i], topo.face(e.0, e.1), topo.face(e.1, e.0)) {
-            (true, Some(f), Some(g)) => geo::fois(geo::plus(geo::plus(a, b), geo::plus(centres[f], centres[g])), 0.25),
-            _ => milieu,
-        });
+        positions.push(
+            match (lisse && !vive[i], topo.face(e.0, e.1), topo.face(e.1, e.0)) {
+                (true, Some(f), Some(g)) => geo::fois(
+                    geo::plus(geo::plus(a, b), geo::plus(centres[f], centres[g])),
+                    0.25,
+                ),
+                _ => milieu,
+            },
+        );
     }
     positions.extend(&centres);
     let mut faces = Vec::with_capacity(quads);
     for (f, face) in m.faces.iter().enumerate() {
         let n = face.sommets.len();
-        let uv_centre: Option<Uv> = face.uv.as_ref().map(|uv| [uv.iter().map(|x| x[0]).sum::<f64>() / n as f64, uv.iter().map(|x| x[1]).sum::<f64>() / n as f64]);
+        let uv_centre: Option<Uv> = face.uv.as_ref().map(|uv| {
+            [
+                uv.iter().map(|x| x[0]).sum::<f64>() / n as f64,
+                uv.iter().map(|x| x[1]).sum::<f64>() / n as f64,
+            ]
+        });
         for i in 0..n {
-            let (avant, ici, apres) = (face.sommets[(i + n - 1) % n], face.sommets[i], face.sommets[(i + 1) % n]);
-            let sommets = vec![ici, (ns + rang_d_arete(ici, apres)) as u32, (ns + na + f) as u32, (ns + rang_d_arete(avant, ici)) as u32];
+            let (avant, ici, apres) = (
+                face.sommets[(i + n - 1) % n],
+                face.sommets[i],
+                face.sommets[(i + 1) % n],
+            );
+            let sommets = vec![
+                ici,
+                (ns + rang_d_arete(ici, apres)) as u32,
+                (ns + na + f) as u32,
+                (ns + rang_d_arete(avant, ici)) as u32,
+            ];
             let uv = face.uv.as_ref().zip(uv_centre).map(|(uv, c)| {
                 let milieu = |a: Uv, b: Uv| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-                vec![uv[i], milieu(uv[i], uv[(i + 1) % n]), c, milieu(uv[(i + n - 1) % n], uv[i])]
+                vec![
+                    uv[i],
+                    milieu(uv[i], uv[(i + 1) % n]),
+                    c,
+                    milieu(uv[(i + n - 1) % n], uv[i]),
+                ]
             });
-            faces.push(Face { sommets, uv, matiere: face.matiere, marques: face.marques });
+            faces.push(Face {
+                sommets,
+                uv,
+                matiere: face.matiere,
+                marques: face.marques,
+            });
         }
     }
     // Les arêtes vives se transmettent à leurs deux moitiés, un cran moins nettes.
     let mut vives = BTreeMap::new();
     for (e, n) in &m.vives {
-        let suite = if *n == VIVE_INFINIE { VIVE_INFINIE } else { n - 1 };
-        if suite > 0 {
-            if let Ok(i) = aretes.binary_search(e) {
-                vives.insert(arete(e.0, (ns + i) as u32), suite);
-                vives.insert(arete(e.1, (ns + i) as u32), suite);
-            }
+        let suite = if *n == VIVE_INFINIE {
+            VIVE_INFINIE
+        } else {
+            n - 1
+        };
+        if suite > 0
+            && let Ok(i) = aretes.binary_search(e)
+        {
+            vives.insert(arete(e.0, (ns + i) as u32), suite);
+            vives.insert(arete(e.1, (ns + i) as u32), suite);
         }
     }
-    Ok(Maillage { positions, faces, vives })
+    Ok(Maillage {
+        positions,
+        faces,
+        vives,
+        attrs: Default::default(),
+    })
 }
 
 /// Les voisins de chaque sommet par les arêtes, et les sommets de bord.
@@ -128,7 +186,11 @@ pub fn lisser(m: &mut Maillage, sel: &[bool], passes: usize, facteur: f64) {
     for _ in 0..passes {
         let avant = m.positions.clone();
         for s in (0..avant.len()).filter(|s| sel[*s]) {
-            let retenus: Vec<V> = voisins[s].iter().filter(|v| !bord[s] || bord[**v as usize]).map(|v| avant[*v as usize]).collect();
+            let retenus: Vec<V> = voisins[s]
+                .iter()
+                .filter(|v| !bord[s] || bord[**v as usize])
+                .map(|v| avant[*v as usize])
+                .collect();
             if retenus.len() >= 2 {
                 m.positions[s] = geo::entre(avant[s], geo::centre(&retenus), facteur);
             }
@@ -152,11 +214,21 @@ pub fn aplatir(m: &mut Maillage, sel: &[bool], plan: Option<(V, V)>) -> Res<()> 
         None => {
             let point = geo::centre(&retenus.iter().map(|s| m.positions[*s]).collect::<Vec<_>>());
             let normales = m.normales_des_sommets(None);
-            (point, geo::unite(retenus.iter().fold([0.0; 3], |a, s| geo::plus(a, normales[*s]))))
+            (
+                point,
+                geo::unite(
+                    retenus
+                        .iter()
+                        .fold([0.0; 3], |a, s| geo::plus(a, normales[*s])),
+                ),
+            )
         }
     };
     if normale == [0.0; 3] {
-        return Err(Erreur::de(Code::Parametre, "flatten : pas de plan — donne point et normal (la sélection n'a pas de direction moyenne)"));
+        return Err(Erreur::de(
+            Code::Parametre,
+            "flatten : pas de plan — donne point et normal (la sélection n'a pas de direction moyenne)",
+        ));
     }
     for s in retenus {
         let d = geo::scalaire(geo::moins(m.positions[s], point), normale);
@@ -189,7 +261,11 @@ pub fn fusionner(m: &mut Maillage, vers: &[u32]) -> usize {
         }
         let distincts: BTreeSet<u32> = sommets.iter().copied().collect();
         if sommets.len() >= 3 && distincts.len() == sommets.len() {
-            faces.push(Face { sommets, uv: f.uv.as_ref().map(|_| uv), ..f.clone() });
+            faces.push(Face {
+                sommets,
+                uv: f.uv.as_ref().map(|_| uv),
+                ..f.clone()
+            });
         }
     }
     // Les doublons : mêmes sommets, même sens (on en garde un) ou sens contraire (on retire les deux).
@@ -217,7 +293,11 @@ pub fn fusionner(m: &mut Maillage, vers: &[u32]) -> usize {
         !retirees[rang - 1]
     });
     let vives = std::mem::take(&mut m.vives);
-    m.vives = vives.into_iter().map(|((a, b), n)| (arete(vers[a as usize], vers[b as usize]), n)).filter(|(e, _)| e.0 != e.1).collect();
+    m.vives = vives
+        .into_iter()
+        .map(|((a, b), n)| (arete(vers[a as usize], vers[b as usize]), n))
+        .filter(|(e, _)| e.0 != e.1)
+        .collect();
     m.faces = faces;
     m.compacter();
     avant - m.faces.len()
@@ -241,11 +321,13 @@ pub fn souder(m: &mut Maillage, distance: f64, sel: Option<&[bool]>) -> usize {
         'voisines: for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    if let Some(liste) = grille.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
-                        if let Some(t) = liste.iter().find(|t| geo::distance(m.positions[**t as usize], p) <= distance) {
-                            trouve = Some(*t);
-                            break 'voisines;
-                        }
+                    if let Some(liste) = grille.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
+                        && let Some(t) = liste
+                            .iter()
+                            .find(|t| geo::distance(m.positions[**t as usize], p) <= distance)
+                    {
+                        trouve = Some(*t);
+                        break 'voisines;
                     }
                 }
             }
@@ -267,9 +349,14 @@ pub fn souder(m: &mut Maillage, distance: f64, sel: Option<&[bool]>) -> usize {
 /// Fusionne les sommets retenus en un seul, à leur centre.
 pub fn rassembler(m: &mut Maillage, sel: &[bool]) {
     let retenus: Vec<usize> = (0..m.positions.len()).filter(|s| sel[*s]).collect();
-    let Some(&premier) = retenus.first() else { return };
-    m.positions[premier] = geo::centre(&retenus.iter().map(|s| m.positions[*s]).collect::<Vec<_>>());
-    let vers: Vec<u32> = (0..m.positions.len()).map(|s| if sel[s] { premier as u32 } else { s as u32 }).collect();
+    let Some(&premier) = retenus.first() else {
+        return;
+    };
+    m.positions[premier] =
+        geo::centre(&retenus.iter().map(|s| m.positions[*s]).collect::<Vec<_>>());
+    let vers: Vec<u32> = (0..m.positions.len())
+        .map(|s| if sel[s] { premier as u32 } else { s as u32 })
+        .collect();
     fusionner(m, &vers);
 }
 
@@ -284,7 +371,9 @@ fn fondre(a: &[u32], b: &[u32]) -> Option<Vec<u32>> {
         return None;
     }
     // Le début de la chaîne partagée dans a : une arête partagée précédée d'une arête qui ne l'est pas.
-    let debuts: Vec<usize> = (0..na).filter(|i| partagee[*i] && !partagee[(*i + na - 1) % na]).collect();
+    let debuts: Vec<usize> = (0..na)
+        .filter(|i| partagee[*i] && !partagee[(*i + na - 1) % na])
+        .collect();
     if debuts.len() != 1 {
         return None;
     }
@@ -314,7 +403,12 @@ fn fondre(a: &[u32], b: &[u32]) -> Option<Vec<u32>> {
 /// `seuil` (cosinus) restreint aux arêtes dont les faces sont presque coplanaires. Les sommets
 /// devenus inutiles (deux arêtes alignées, plus aucune autre face) sont retirés. Rend le nombre
 /// de faces fondues.
-pub fn dissoudre(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>, seuil: Option<f64>, memes_marques: bool) -> Res<usize> {
+pub fn dissoudre(
+    m: &mut Maillage,
+    aretes: Option<&BTreeSet<Arete>>,
+    seuil: Option<f64>,
+    memes_marques: bool,
+) -> Res<usize> {
     let mut fondues = 0;
     for _ in 0..64 {
         let topo = m.topo()?;
@@ -325,19 +419,26 @@ pub fn dissoudre(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>, seuil: Opti
             if aretes.is_some_and(|a| !a.contains(&e)) {
                 continue;
             }
-            let (Some(f), Some(g)) = (topo.face(e.0, e.1), topo.face(e.1, e.0)) else { continue };
+            let (Some(f), Some(g)) = (topo.face(e.0, e.1), topo.face(e.1, e.0)) else {
+                continue;
+            };
             if f == g || touchee[f] || touchee[g] {
                 continue;
             }
-            if memes_marques && (m.faces[f].marques != m.faces[g].marques || m.faces[f].matiere != m.faces[g].matiere) {
+            if memes_marques
+                && (m.faces[f].marques != m.faces[g].marques
+                    || m.faces[f].matiere != m.faces[g].matiere)
+            {
                 continue;
             }
-            if let Some(s) = seuil {
-                if geo::scalaire(m.normale(f), m.normale(g)) < s {
-                    continue;
-                }
+            if let Some(s) = seuil
+                && geo::scalaire(m.normale(f), m.normale(g)) < s
+            {
+                continue;
             }
-            let Some(sommets) = fondre(&m.faces[f].sommets, &m.faces[g].sommets) else { continue };
+            let Some(sommets) = fondre(&m.faces[f].sommets, &m.faces[g].sommets) else {
+                continue;
+            };
             // Le polygone fondu doit garder une aire et le sens de la face d'origine.
             let points: Vec<V> = sommets.iter().map(|s| m.positions[*s as usize]).collect();
             if geo::scalaire(geo::newell(&points), m.normale(f)) <= 1e-14 {
@@ -384,7 +485,11 @@ fn retirer_les_sommets_alignes(m: &mut Maillage) {
         }
         let mut it = v.iter();
         let (a, b) = (*it.next().unwrap_or(s), *it.next().unwrap_or(s));
-        let (pa, p, pb) = (m.positions[a as usize], m.positions[*s as usize], m.positions[b as usize]);
+        let (pa, p, pb) = (
+            m.positions[a as usize],
+            m.positions[*s as usize],
+            m.positions[b as usize],
+        );
         let (d1, d2) = (geo::unite(geo::moins(p, pa)), geo::unite(geo::moins(pb, p)));
         inutile[*s as usize] = geo::scalaire(d1, d2) > 1.0 - 1e-9;
     }
@@ -411,10 +516,19 @@ pub fn triangles_de(points: &[V]) -> Vec<[usize; 3]> {
         return geo::oreilles(points);
     }
     let n = geo::newell(points);
-    let tient = |i: usize, j: usize, k: usize| geo::scalaire(geo::vectoriel(geo::moins(points[j], points[i]), geo::moins(points[k], points[i])), n) > 1e-14;
+    let tient = |i: usize, j: usize, k: usize| {
+        geo::scalaire(
+            geo::vectoriel(
+                geo::moins(points[j], points[i]),
+                geo::moins(points[k], points[i]),
+            ),
+            n,
+        ) > 1e-14
+    };
     let par_0 = tient(0, 1, 2) && tient(0, 2, 3);
     let par_1 = tient(1, 2, 3) && tient(1, 3, 0);
-    let plus_courte_0 = geo::distance(points[0], points[2]) <= geo::distance(points[1], points[3]) + 1e-12;
+    let plus_courte_0 =
+        geo::distance(points[0], points[2]) <= geo::distance(points[1], points[3]) + 1e-12;
     if (par_0 && plus_courte_0) || !par_1 {
         vec![[0, 1, 2], [0, 2, 3]]
     } else {
@@ -431,7 +545,11 @@ pub fn trianguler(m: &mut Maillage, sel: &[bool]) {
             continue;
         }
         for t in triangles_de(&m.points(f)) {
-            faces.push(Face { sommets: t.map(|k| f.sommets[k]).to_vec(), uv: f.uv.as_ref().map(|uv| t.map(|k| uv[k]).to_vec()), ..f.clone() });
+            faces.push(Face {
+                sommets: t.map(|k| f.sommets[k]).to_vec(),
+                uv: f.uv.as_ref().map(|uv| t.map(|k| uv[k]).to_vec()),
+                ..f.clone()
+            });
         }
     }
     m.faces = faces;
@@ -457,14 +575,23 @@ pub fn quadranguler(m: &mut Maillage, degres: f64, consecutifs: bool) -> usize {
         }
         Some(ecart)
     };
-    let pli_ok = |m: &Maillage, f: usize, g: usize| geo::scalaire(m.normale(f), m.normale(g)) >= seuil;
-    let memes = |a: &Face, b: &Face| a.marques == b.marques && a.matiere == b.matiere && a.uv.is_none() && b.uv.is_none();
+    let pli_ok =
+        |m: &Maillage, f: usize, g: usize| geo::scalaire(m.normale(f), m.normale(g)) >= seuil;
+    let memes = |a: &Face, b: &Face| {
+        a.marques == b.marques && a.matiere == b.matiere && a.uv.is_none() && b.uv.is_none()
+    };
     let mut paires: Vec<(usize, usize, [u32; 4])> = Vec::new();
     if consecutifs {
         let mut f = 0;
         while f + 1 < m.faces.len() {
             let (a, b) = (&m.faces[f].sommets, &m.faces[f + 1].sommets);
-            if a.len() == 3 && b.len() == 3 && a[0] == b[0] && a[2] == b[1] && b[2] != a[1] && memes(&m.faces[f], &m.faces[f + 1]) {
+            if a.len() == 3
+                && b.len() == 3
+                && a[0] == b[0]
+                && a[2] == b[1]
+                && b[2] != a[1]
+                && memes(&m.faces[f], &m.faces[f + 1])
+            {
                 let q = [a[0], a[1], a[2], b[2]];
                 if pli_ok(m, f, f + 1) && convexe(m, &q).is_some() {
                     paires.push((f, f + 1, q));
@@ -482,15 +609,30 @@ pub fn quadranguler(m: &mut Maillage, degres: f64, consecutifs: bool) -> usize {
                 continue;
             }
             for i in 0..3 {
-                let (a, b, c) = (face.sommets[i], face.sommets[(i + 1) % 3], face.sommets[(i + 2) % 3]);
+                let (a, b, c) = (
+                    face.sommets[i],
+                    face.sommets[(i + 1) % 3],
+                    face.sommets[(i + 2) % 3],
+                );
                 // L'arête a → b ; la face d'en face porte b → a et un troisième sommet d.
-                let Some(g) = topo.face(b, a).filter(|g| *g > f && m.faces[*g].sommets.len() == 3 && memes(face, &m.faces[*g])) else { continue };
-                let Some(d) = m.faces[g].sommets.iter().copied().find(|s| *s != a && *s != b) else { continue };
+                let Some(g) = topo.face(b, a).filter(|g| {
+                    *g > f && m.faces[*g].sommets.len() == 3 && memes(face, &m.faces[*g])
+                }) else {
+                    continue;
+                };
+                let Some(d) = m.faces[g]
+                    .sommets
+                    .iter()
+                    .copied()
+                    .find(|s| *s != a && *s != b)
+                else {
+                    continue;
+                };
                 let q = [a, d, b, c];
-                if pli_ok(m, f, g) {
-                    if let Some(ecart) = convexe(m, &q) {
-                        candidates.push((ecart, f, g, q));
-                    }
+                if pli_ok(m, f, g)
+                    && let Some(ecart) = convexe(m, &q)
+                {
+                    candidates.push((ecart, f, g, q));
                 }
             }
         }
@@ -540,7 +682,15 @@ pub fn orienter(m: &mut Maillage) -> Res<usize> {
         }
     }
     if let Some((e, l)) = par_arete.iter().find(|(_, l)| l.len() > 2) {
-        return Err(Erreur::de(Code::NonVariete, format!("orient : l'arête de {} à {} porte {} faces — une surface en met deux au plus. Retire les faces en trop ({{op: \"delete\"}})", crate::poly::dit(m.positions[e.0 as usize]), crate::poly::dit(m.positions[e.1 as usize]), l.len())));
+        return Err(Erreur::de(
+            Code::NonVariete,
+            format!(
+                "orient : l'arête de {} à {} porte {} faces — une surface en met deux au plus. Retire les faces en trop ({{op: \"delete\"}})",
+                crate::poly::dit(m.positions[e.0 as usize]),
+                crate::poly::dit(m.positions[e.1 as usize]),
+                l.len()
+            ),
+        ));
     }
     let mut retournee: Vec<Option<bool>> = vec![None; m.faces.len()];
     let mut retournees = 0;
@@ -598,5 +748,9 @@ pub fn marquer(m: &mut Maillage, aretes: &BTreeSet<Arete>, nettete: u8) {
 
 /// Marque `DERNIER` sur les faces retenues.
 pub fn marquer_dernier(m: &mut Maillage, sel: &[bool]) {
-    m.faces.iter_mut().zip(sel).filter(|(_, s)| **s).for_each(|(f, _)| f.marques |= DERNIER);
+    m.faces
+        .iter_mut()
+        .zip(sel)
+        .filter(|(_, s)| **s)
+        .for_each(|(f, _)| f.marques |= DERNIER);
 }

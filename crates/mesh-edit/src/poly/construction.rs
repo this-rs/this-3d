@@ -1,7 +1,7 @@
 //! La construction : extruder, incruster, couper, ponter, boucher, épaissir, refléter, répéter.
 
 use crate::poly::geo::{self, V};
-use crate::poly::{arete, Arete, Code, Erreur, Face, Maillage, Res, DERNIER};
+use crate::poly::{Arete, Code, DERNIER, Erreur, Face, Maillage, Res, arete};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Les groupes de faces connexes (par arête) d'une sélection, dans l'ordre des faces.
@@ -45,7 +45,14 @@ pub struct Extrusion {
 /// Extrude (ou incruste) les faces retenues. Les faces déplacées portent `DERNIER` ; les
 /// flancs héritent des attributs de la face qu'ils bordent. Rend le nombre de flancs créés.
 pub fn extruder(m: &mut Maillage, sel: &[bool], e: &Extrusion) -> Res<usize> {
-    let groupes: Vec<Vec<usize>> = if e.individuel { (0..m.faces.len()).filter(|f| sel[*f]).map(|f| vec![f]).collect() } else { ilots(m, sel) };
+    let groupes: Vec<Vec<usize>> = if e.individuel {
+        (0..m.faces.len())
+            .filter(|f| sel[*f])
+            .map(|f| vec![f])
+            .collect()
+    } else {
+        ilots(m, sel)
+    };
     let topo = m.topo()?;
     let mut flancs = 0;
     let mut nouvelles = Vec::new();
@@ -64,14 +71,22 @@ pub fn extruder(m: &mut Maillage, sel: &[bool], e: &Extrusion) -> Res<usize> {
                 *s = geo::plus(*s, n);
                 if topo.face(b, a).is_none_or(|g| !dedans.contains(&g)) {
                     pourtour.push((a, b, f));
-                    let d = geo::unite(geo::vectoriel(unitaire, geo::moins(m.positions[b as usize], m.positions[a as usize])));
+                    let d = geo::unite(geo::vectoriel(
+                        unitaire,
+                        geo::moins(m.positions[b as usize], m.positions[a as usize]),
+                    ));
                     vers_dedans.entry(a).or_default().push(d);
                     vers_dedans.entry(b).or_default().push(d);
                 }
             }
         }
         let moyenne = geo::unite(moyenne);
-        let centre = geo::centre(&normales.keys().map(|s| m.positions[*s as usize]).collect::<Vec<_>>());
+        let centre = geo::centre(
+            &normales
+                .keys()
+                .map(|s| m.positions[*s as usize])
+                .collect::<Vec<_>>(),
+        );
         let avance = |n: V| e.decalage.unwrap_or(geo::fois(n, e.distance));
         let centre_apres = geo::plus(centre, avance(moyenne));
         // Un double par sommet du groupe, déplacé.
@@ -79,10 +94,20 @@ pub fn extruder(m: &mut Maillage, sel: &[bool], e: &Extrusion) -> Res<usize> {
         for (&s, &n) in &normales {
             let mut p = geo::plus(m.positions[s as usize], avance(geo::unite(n)));
             if let Some(d) = vers_dedans.get(&s).filter(|_| e.retrait != 0.0) {
-                let onglet = if d.len() == 2 { geo::fois(geo::plus(d[0], d[1]), 1.0 / (1.0 + geo::scalaire(d[0], d[1])).max(0.2)) } else { geo::unite(d.iter().fold([0.0; 3], |a, b| geo::plus(a, *b))) };
+                let onglet = if d.len() == 2 {
+                    geo::fois(
+                        geo::plus(d[0], d[1]),
+                        1.0 / (1.0 + geo::scalaire(d[0], d[1])).max(0.2),
+                    )
+                } else {
+                    geo::unite(d.iter().fold([0.0; 3], |a, b| geo::plus(a, *b)))
+                };
                 p = geo::plus(p, geo::fois(onglet, e.retrait));
             }
-            p = geo::plus(centre_apres, geo::fois(geo::moins(p, centre_apres), e.echelle));
+            p = geo::plus(
+                centre_apres,
+                geo::fois(geo::moins(p, centre_apres), e.echelle),
+            );
             doubles.insert(s, m.positions.len() as u32);
             m.positions.push(p);
         }
@@ -97,7 +122,12 @@ pub fn extruder(m: &mut Maillage, sel: &[bool], e: &Extrusion) -> Res<usize> {
             face.marques |= DERNIER;
             face.uv = None;
         }
-        let vives: Vec<(Arete, u8)> = m.vives.iter().filter(|((a, b), _)| doubles.contains_key(a) && doubles.contains_key(b)).map(|(e, n)| (*e, *n)).collect();
+        let vives: Vec<(Arete, u8)> = m
+            .vives
+            .iter()
+            .filter(|((a, b), _)| doubles.contains_key(a) && doubles.contains_key(b))
+            .map(|(e, n)| (*e, *n))
+            .collect();
         for ((a, b), n) in vives {
             m.vives.insert(arete(doubles[&a], doubles[&b]), n);
         }
@@ -105,7 +135,13 @@ pub fn extruder(m: &mut Maillage, sel: &[bool], e: &Extrusion) -> Res<usize> {
     m.faces.extend(nouvelles);
     m.compacter();
     if let Some(i) = (0..m.faces.len()).find(|f| geo::norme(m.normale_aire(*f)) < 1e-14) {
-        return Err(Erreur::de(Code::Parametre, format!("l'extrusion écrase une face (n° {i}, autour de {}) : distance, offset ou thickness nuls, ou scale = 0. Donne un déplacement non nul, ou une épaisseur plus petite que la face", crate::poly::dit(m.centre(i)))));
+        return Err(Erreur::de(
+            Code::Parametre,
+            format!(
+                "l'extrusion écrase une face (n° {i}, autour de {}) : distance, offset ou thickness nuls, ou scale = 0. Donne un déplacement non nul, ou une épaisseur plus petite que la face",
+                crate::poly::dit(m.centre(i))
+            ),
+        ));
     }
     Ok(flancs)
 }
@@ -145,7 +181,11 @@ pub fn boucles(bords: &[(u32, u32)]) -> Vec<Vec<u32>> {
 /// Les boucles de bord du maillage dont toutes les arêtes sont retenues (toutes si `None`).
 fn boucles_de_bord(m: &Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<Vec<Vec<u32>>> {
     let topo = m.topo()?;
-    let bords: Vec<(u32, u32)> = m.bords(&topo).into_iter().filter(|(a, b)| aretes.is_none_or(|e| e.contains(&arete(*a, *b)))).collect();
+    let bords: Vec<(u32, u32)> = m
+        .bords(&topo)
+        .into_iter()
+        .filter(|(a, b)| aretes.is_none_or(|e| e.contains(&arete(*a, *b))))
+        .collect();
     Ok(boucles(&bords))
 }
 
@@ -154,18 +194,32 @@ fn boucles_de_bord(m: &Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<Vec<Ve
 pub fn boucher(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>, eventail: bool) -> Res<usize> {
     let trous = boucles_de_bord(m, aretes)?;
     if trous.is_empty() {
-        return Err(Erreur::de(Code::Selection, "fill : aucune boucle de bord à boucher — le maillage est déjà fermé, ou la sélection ne couvre aucun bord entier (select: {boundary: true} les prend tous)"));
+        return Err(Erreur::de(
+            Code::Selection,
+            "fill : aucune boucle de bord à boucher — le maillage est déjà fermé, ou la sélection ne couvre aucun bord entier (select: {boundary: true} les prend tous)",
+        ));
     }
     for trou in &trous {
         let inverse: Vec<u32> = trou.iter().rev().copied().collect();
         if eventail && inverse.len() > 3 {
             let centre = m.positions.len() as u32;
-            m.positions.push(geo::centre(&inverse.iter().map(|s| m.positions[*s as usize]).collect::<Vec<_>>()));
+            m.positions.push(geo::centre(
+                &inverse
+                    .iter()
+                    .map(|s| m.positions[*s as usize])
+                    .collect::<Vec<_>>(),
+            ));
             for i in 0..inverse.len() {
-                m.faces.push(Face { marques: DERNIER, ..Face::de(vec![inverse[i], inverse[(i + 1) % inverse.len()], centre]) });
+                m.faces.push(Face {
+                    marques: DERNIER,
+                    ..Face::de(vec![inverse[i], inverse[(i + 1) % inverse.len()], centre])
+                });
             }
         } else {
-            m.faces.push(Face { marques: DERNIER, ..Face::de(inverse) });
+            m.faces.push(Face {
+                marques: DERNIER,
+                ..Face::de(inverse)
+            });
         }
     }
     Ok(trous.len())
@@ -178,7 +232,15 @@ pub fn ponter(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<usize> 
     if trous.len() != 2 {
         return Err(Erreur::de(
             Code::Selection,
-            format!("bridge : il faut exactement deux boucles de bord, la sélection en couvre {} ({} sommets). Retire d'abord des faces ({{op: \"delete\"}}) pour ouvrir deux bords, ou restreins select à deux boucles (any: [{{loop: point}}, {{loop: point}}])", trous.len(), trous.iter().map(|t| t.len().to_string()).collect::<Vec<_>>().join(" + ")),
+            format!(
+                "bridge : il faut exactement deux boucles de bord, la sélection en couvre {} ({} sommets). Retire d'abord des faces ({{op: \"delete\"}}) pour ouvrir deux bords, ou restreins select à deux boucles (any: [{{loop: point}}, {{loop: point}}])",
+                trous.len(),
+                trous
+                    .iter()
+                    .map(|t| t.len().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            ),
         ));
     }
     let a = &trous[0];
@@ -187,8 +249,14 @@ pub fn ponter(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<usize> 
     let p = |s: u32| m.positions[s as usize];
     let (na, nb) = (a.len(), b.len());
     // Le décalage qui rapproche le plus les deux boucles.
-    let cout = |decalage: usize| (0..na).map(|i| geo::distance(p(a[i]), p(b[(i * nb / na + decalage) % nb]))).sum::<f64>();
-    let decalage = (0..nb).min_by(|x, y| cout(*x).total_cmp(&cout(*y))).unwrap_or(0);
+    let cout = |decalage: usize| {
+        (0..na)
+            .map(|i| geo::distance(p(a[i]), p(b[(i * nb / na + decalage) % nb])))
+            .sum::<f64>()
+    };
+    let decalage = (0..nb)
+        .min_by(|x, y| cout(*x).total_cmp(&cout(*y)))
+        .unwrap_or(0);
     let b: Vec<u32> = (0..nb).map(|j| b[(j + decalage) % nb]).collect();
     let mut faces = Vec::new();
     if na == nb {
@@ -200,7 +268,10 @@ pub fn ponter(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<usize> 
         // Deux curseurs : on avance sur la boucle dont la diagonale est la plus courte.
         let (mut i, mut j) = (0, 0);
         while i < na || j < nb {
-            let avance_a = j >= nb || (i < na && geo::distance(p(a[(i + 1) % na]), p(b[j % nb])) <= geo::distance(p(a[i % na]), p(b[(j + 1) % nb])));
+            let avance_a = j >= nb
+                || (i < na
+                    && geo::distance(p(a[(i + 1) % na]), p(b[j % nb]))
+                        <= geo::distance(p(a[i % na]), p(b[(j + 1) % nb])));
             if avance_a {
                 faces.push(vec![a[(i + 1) % na], a[i % na], b[j % nb]]);
                 i += 1;
@@ -211,7 +282,10 @@ pub fn ponter(m: &mut Maillage, aretes: Option<&BTreeSet<Arete>>) -> Res<usize> 
         }
     }
     let n = faces.len();
-    m.faces.extend(faces.into_iter().map(|s| Face { marques: DERNIER, ..Face::de(s) }));
+    m.faces.extend(faces.into_iter().map(|s| Face {
+        marques: DERNIER,
+        ..Face::de(s)
+    }));
     Ok(n)
 }
 
@@ -237,21 +311,47 @@ pub fn epaissir(m: &mut Maillage, epaisseur: f64, dehors: bool) -> Res<()> {
     let signe = if dehors { 1.0 } else { -1.0 };
     for s in 0..n as usize {
         let normale = geo::unite(directions[s].iter().fold([0.0; 3], |a, b| geo::plus(a, *b)));
-        let k = (directions[s].iter().map(|d| geo::scalaire(normale, *d)).sum::<f64>() / directions[s].len().max(1) as f64).max(0.25);
-        m.positions.push(geo::plus(m.positions[s], geo::fois(normale, signe * epaisseur / k)));
+        let k = (directions[s]
+            .iter()
+            .map(|d| geo::scalaire(normale, *d))
+            .sum::<f64>()
+            / directions[s].len().max(1) as f64)
+            .max(0.25);
+        m.positions.push(geo::plus(
+            m.positions[s],
+            geo::fois(normale, signe * epaisseur / k),
+        ));
     }
-    let copies: Vec<Face> = m.faces.iter().map(|f| f.comme(f.sommets.iter().rev().map(|s| s + n).collect())).collect();
+    let copies: Vec<Face> = m
+        .faces
+        .iter()
+        .map(|f| f.comme(f.sommets.iter().rev().map(|s| s + n).collect()))
+        .collect();
     if dehors {
         // La copie est la face extérieure : c'est l'original qui se retourne.
-        let originaux: Vec<Face> = m.faces.iter().map(|f| f.comme(f.sommets.iter().rev().copied().collect())).collect();
-        let exterieur: Vec<Face> = m.faces.iter().map(|f| Face { marques: f.marques | DERNIER, ..f.comme(f.sommets.iter().map(|s| s + n).collect()) }).collect();
+        let originaux: Vec<Face> = m
+            .faces
+            .iter()
+            .map(|f| f.comme(f.sommets.iter().rev().copied().collect()))
+            .collect();
+        let exterieur: Vec<Face> = m
+            .faces
+            .iter()
+            .map(|f| Face {
+                marques: f.marques | DERNIER,
+                ..f.comme(f.sommets.iter().map(|s| s + n).collect())
+            })
+            .collect();
         m.faces = originaux;
         m.faces.extend(exterieur);
         for (a, b) in bords {
             m.faces.push(Face::de(vec![a, b, b + n, a + n]));
         }
     } else {
-        m.faces.extend(copies.into_iter().map(|f| Face { marques: f.marques | DERNIER, ..f }));
+        m.faces.extend(copies.into_iter().map(|f| Face {
+            marques: f.marques | DERNIER,
+            ..f
+        }));
         for (a, b) in bords {
             m.faces.push(Face::de(vec![b, a, a + n, b + n]));
         }
@@ -272,21 +372,41 @@ pub enum Garder {
 /// faces traversées.
 pub fn couper(m: &mut Maillage, point: V, normale: V, garder: Garder, bouche: bool) -> Res<usize> {
     let normale = geo::unite(normale);
-    let cote: Vec<i8> = m.positions.iter().map(|p| {
-        let d = geo::scalaire(geo::moins(*p, point), normale);
-        if d.abs() <= 1e-7 { 0 } else if d > 0.0 { 1 } else { -1 }
-    }).collect();
+    let cote: Vec<i8> = m
+        .positions
+        .iter()
+        .map(|p| {
+            let d = geo::scalaire(geo::moins(*p, point), normale);
+            if d.abs() <= 1e-7 {
+                0
+            } else if d > 0.0 {
+                1
+            } else {
+                -1
+            }
+        })
+        .collect();
     let mut cote = cote;
     // Les faces que le plan traverse plus de deux fois (non convexes) sont d'abord triangulées.
     let changements = |sommets: &[u32], cote: &[i8]| {
-        let signes: Vec<i8> = sommets.iter().map(|s| cote[*s as usize]).filter(|c| *c != 0).collect();
-        (0..signes.len()).filter(|i| signes[*i] != signes[(*i + 1) % signes.len()]).count()
+        let signes: Vec<i8> = sommets
+            .iter()
+            .map(|s| cote[*s as usize])
+            .filter(|c| *c != 0)
+            .collect();
+        (0..signes.len())
+            .filter(|i| signes[*i] != signes[(*i + 1) % signes.len()])
+            .count()
     };
     let mut faces = Vec::with_capacity(m.faces.len());
     for f in std::mem::take(&mut m.faces) {
         if changements(&f.sommets, &cote) > 2 {
             let points: Vec<V> = f.sommets.iter().map(|s| m.positions[*s as usize]).collect();
-            faces.extend(geo::oreilles(&points).into_iter().map(|t| f.comme(t.map(|i| f.sommets[i]).to_vec())));
+            faces.extend(
+                geo::oreilles(&points)
+                    .into_iter()
+                    .map(|t| f.comme(t.map(|i| f.sommets[i]).to_vec())),
+            );
         } else {
             faces.push(f);
         }
@@ -302,7 +422,10 @@ pub fn couper(m: &mut Maillage, point: V, normale: V, garder: Garder, bouche: bo
             if cote[a as usize] * cote[b as usize] < 0 {
                 let rang = *neufs.entry(arete(a, b)).or_insert_with(|| {
                     let (pa, pb) = (m.positions[a as usize], m.positions[b as usize]);
-                    let (da, db) = (geo::scalaire(geo::moins(pa, point), normale), geo::scalaire(geo::moins(pb, point), normale));
+                    let (da, db) = (
+                        geo::scalaire(geo::moins(pa, point), normale),
+                        geo::scalaire(geo::moins(pb, point), normale),
+                    );
                     m.positions.push(geo::entre(pa, pb, da / (da - db)));
                     cote.push(0);
                     m.positions.len() as u32 - 1
@@ -313,13 +436,25 @@ pub fn couper(m: &mut Maillage, point: V, normale: V, garder: Garder, bouche: bo
         let n = sommets.len();
         let a_cote = |c: i8| sommets.iter().any(|s| cote[*s as usize] == c);
         if !(a_cote(1) && a_cote(-1)) {
-            resultat.push(Face { sommets, uv: if n == f.sommets.len() { f.uv.clone() } else { None }, ..f });
+            resultat.push(Face {
+                sommets,
+                uv: if n == f.sommets.len() {
+                    f.uv.clone()
+                } else {
+                    None
+                },
+                ..f
+            });
             continue;
         }
         traversees += 1;
         // Les deux sommets du plan où le signe change : le dernier de chaque suite sur le plan.
         let mut pivots = Vec::new();
-        let mut dernier_signe = (0..n).rev().map(|i| cote[sommets[i] as usize]).find(|c| *c != 0).unwrap_or(0);
+        let mut dernier_signe = (0..n)
+            .rev()
+            .map(|i| cote[sommets[i] as usize])
+            .find(|c| *c != 0)
+            .unwrap_or(0);
         for i in 0..n {
             let c = cote[sommets[i] as usize];
             if c != 0 {
@@ -330,7 +465,11 @@ pub fn couper(m: &mut Maillage, point: V, normale: V, garder: Garder, bouche: bo
             }
         }
         if pivots.len() != 2 {
-            resultat.push(Face { sommets, uv: None, ..f });
+            resultat.push(Face {
+                sommets,
+                uv: None,
+                ..f
+            });
             continue;
         }
         let (p, q) = (pivots[0], pivots[1]);
@@ -345,24 +484,38 @@ pub fn couper(m: &mut Maillage, point: V, normale: V, garder: Garder, bouche: bo
         };
         for l in [morceau(p, q), morceau(q, p)] {
             if l.len() >= 3 {
-                resultat.push(Face { marques: f.marques | DERNIER, ..f.comme(l) });
+                resultat.push(Face {
+                    marques: f.marques | DERNIER,
+                    ..f.comme(l)
+                });
             }
         }
     }
     m.faces = resultat;
     if garder != Garder::Tout {
         let jete = if garder == Garder::Devant { -1 } else { 1 };
-        m.faces.retain(|f| !f.sommets.iter().any(|s| cote[*s as usize] == jete));
+        m.faces
+            .retain(|f| !f.sommets.iter().any(|s| cote[*s as usize] == jete));
         if m.faces.is_empty() {
-            return Err(Erreur::de(Code::Vide, "cut : tout le maillage est du côté jeté du plan — inverse keep (front/back) ou déplace le plan dans la boîte du maillage"));
+            return Err(Erreur::de(
+                Code::Vide,
+                "cut : tout le maillage est du côté jeté du plan — inverse keep (front/back) ou déplace le plan dans la boîte du maillage",
+            ));
         }
         if bouche {
             let topo = m.topo()?;
-            let bords: Vec<(u32, u32)> = m.bords(&topo).into_iter().filter(|(a, b)| cote[*a as usize] == 0 && cote[*b as usize] == 0).collect();
+            let bords: Vec<(u32, u32)> = m
+                .bords(&topo)
+                .into_iter()
+                .filter(|(a, b)| cote[*a as usize] == 0 && cote[*b as usize] == 0)
+                .collect();
             m.oublier_le_dernier();
             for trou in boucles(&bords) {
                 if trou.len() >= 3 {
-                    m.faces.push(Face { marques: DERNIER, ..Face::de(trou.into_iter().rev().collect()) });
+                    m.faces.push(Face {
+                        marques: DERNIER,
+                        ..Face::de(trou.into_iter().rev().collect())
+                    });
                 }
             }
         }
@@ -391,9 +544,22 @@ pub fn refleter(m: &mut Maillage, axe: usize, c: f64, soudure: f64) {
         .faces
         .iter()
         .filter(|f| f.sommets.iter().any(|s| jumeau[*s as usize] != *s))
-        .map(|f| Face { marques: f.marques | DERNIER, ..f.comme(f.sommets.iter().rev().map(|s| jumeau[*s as usize]).collect()) })
+        .map(|f| Face {
+            marques: f.marques | DERNIER,
+            ..f.comme(
+                f.sommets
+                    .iter()
+                    .rev()
+                    .map(|s| jumeau[*s as usize])
+                    .collect(),
+            )
+        })
         .collect();
-    let vives: Vec<(Arete, u8)> = m.vives.iter().map(|((a, b), k)| (arete(jumeau[*a as usize], jumeau[*b as usize]), *k)).collect();
+    let vives: Vec<(Arete, u8)> = m
+        .vives
+        .iter()
+        .map(|((a, b), k)| (arete(jumeau[*a as usize], jumeau[*b as usize]), *k))
+        .collect();
     m.vives.extend(vives);
     m.faces.extend(reflets);
     m.sans_uv();
@@ -404,7 +570,10 @@ pub fn repeter(m: &mut Maillage, copies: usize, transformer: &dyn Fn(V, usize) -
     let modele = m.clone();
     for k in 1..copies {
         let mut copie = modele.clone();
-        copie.positions.iter_mut().for_each(|p| *p = transformer(*p, k));
+        copie
+            .positions
+            .iter_mut()
+            .for_each(|p| *p = transformer(*p, k));
         copie.faces.iter_mut().for_each(|f| f.marques |= DERNIER);
         m.ajouter(copie);
     }
@@ -436,16 +605,22 @@ pub fn couper_en_boucle(m: &mut Maillage, aretes: &BTreeSet<Arete>, coupes: usiz
         }
     }
     if quads.is_empty() {
-        return Err(Erreur::de(Code::Selection, "loop_cut : aucune arête retenue ne borde un quad — la coupe en boucle traverse des quads (un maillage en triangles se coupe par un plan : {op: \"cut\"}, ou se remet en quads : {op: \"quads\"})"));
+        return Err(Erreur::de(
+            Code::Selection,
+            "loop_cut : aucune arête retenue ne borde un quad — la coupe en boucle traverse des quads (un maillage en triangles se coupe par un plan : {op: \"cut\"}, ou se remet en quads : {op: \"quads\"})",
+        ));
     }
     // Les sommets neufs de chaque arête de l'anneau, du premier sommet de l'arête vers le second.
     let mut neufs: BTreeMap<Arete, Vec<u32>> = BTreeMap::new();
     for e in &anneau {
         let (pa, pb) = (m.positions[e.0 as usize], m.positions[e.1 as usize]);
-        let rangs = (1..=coupes).map(|k| {
-            m.positions.push(geo::entre(pa, pb, k as f64 / (coupes + 1) as f64));
-            m.positions.len() as u32 - 1
-        }).collect();
+        let rangs = (1..=coupes)
+            .map(|k| {
+                m.positions
+                    .push(geo::entre(pa, pb, k as f64 / (coupes + 1) as f64));
+                m.positions.len() as u32 - 1
+            })
+            .collect();
         neufs.insert(*e, rangs);
     }
     // Les points d'une arête parcourue de x vers y, extrémités comprises.
@@ -467,7 +642,10 @@ pub fn couper_en_boucle(m: &mut Maillage, aretes: &BTreeSet<Arete>, coupes: usiz
             let (bas, haut) = (le_long(*a, *b), le_long(d, c));
             // Seules les arêtes a–b et d–c sont coupées ; b–c et d–a restent entières.
             for k in 0..bas.len() - 1 {
-                faces.push(Face { marques: face.marques | DERNIER, ..face.comme(vec![bas[k], bas[k + 1], haut[k + 1], haut[k]]) });
+                faces.push(Face {
+                    marques: face.marques | DERNIER,
+                    ..face.comme(vec![bas[k], bas[k + 1], haut[k + 1], haut[k]])
+                });
             }
         } else {
             let mut sommets = Vec::with_capacity(face.sommets.len());
@@ -476,7 +654,11 @@ pub fn couper_en_boucle(m: &mut Maillage, aretes: &BTreeSet<Arete>, coupes: usiz
                 sommets.extend(&l[..l.len() - 1]);
             }
             let intacte = sommets.len() == face.sommets.len();
-            faces.push(Face { sommets, uv: if intacte { face.uv.clone() } else { None }, ..face.clone() });
+            faces.push(Face {
+                sommets,
+                uv: if intacte { face.uv.clone() } else { None },
+                ..face.clone()
+            });
         }
     }
     m.faces = faces;

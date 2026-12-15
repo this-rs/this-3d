@@ -428,8 +428,8 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
         let [x, y, z] = delta(*p, brush.center);
         let distance = x.hypot(y).hypot(z);
         if distance < brush.radius {
-            let t = (1.0 - distance / brush.radius).clamp(0.0, 1.0);
-            let weight = t * t * (3.0 - 2.0 * t);
+            // Même courbe que les brosses de la pile (`poly::sculpt::Falloff::Smooth`).
+            let weight = poly::sculpt::Falloff::Smooth.weight(distance / brush.radius, 1.0);
             for (v, d) in p.iter_mut().zip(brush.displacement) {
                 *v += weight * d;
             }
@@ -454,4 +454,5 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
 }
 
 pub mod poly;
+pub mod stack;
 pub mod wire;

@@ -20,22 +20,31 @@
 //! Conventions : mètres, y vers le haut, faces en sens trigonométrique vues de dehors.
 
 pub mod args;
+pub mod attrs;
 pub mod biseau;
 pub mod booleens;
 pub mod construction;
 pub mod decimation;
 pub mod deformations;
+pub mod extra;
 pub mod geo;
+pub mod knife;
+pub mod normals;
 pub mod pile;
 pub mod primitives;
+pub mod remesh;
+pub mod sculpt;
 pub mod selection;
+pub mod shrinkwrap;
 pub mod surface;
+pub mod symmetry;
+pub mod tri;
 pub mod uv;
 
 use geo::V;
 use std::collections::{BTreeMap, HashMap};
 
-pub use pile::{appliquer, Rendu, OPERATIONS};
+pub use pile::{OPERATIONS, Rendu, appliquer};
 
 pub type Uv = [f64; 2];
 /// Une arête non orientée : (plus petit indice, plus grand indice).
@@ -60,12 +69,22 @@ pub struct Face {
 
 impl Face {
     pub fn de(sommets: Vec<u32>) -> Self {
-        Self { sommets, uv: None, matiere: 0, marques: 0 }
+        Self {
+            sommets,
+            uv: None,
+            matiere: 0,
+            marques: 0,
+        }
     }
 
     /// Une face de mêmes attributs (matière, marques) sur d'autres sommets, sans uv.
     pub fn comme(&self, sommets: Vec<u32>) -> Self {
-        Self { sommets, uv: None, matiere: self.matiere, marques: self.marques }
+        Self {
+            sommets,
+            uv: None,
+            matiere: self.matiere,
+            marques: self.marques,
+        }
     }
 
     /// Les arêtes orientées de la face, dans l'ordre.
@@ -86,6 +105,8 @@ pub struct Maillage {
     /// Les arêtes marquées vives : netteté de 1 à 254 (niveaux de subdivision pendant lesquels
     /// l'arête reste vive) ou [`VIVE_INFINIE`]. Elles coupent aussi le lissage des normales.
     pub vives: BTreeMap<Arete, u8>,
+    /// Couleurs, groupes de sommets, normales figées (voir [`attrs`]).
+    pub attrs: attrs::Attributes,
 }
 
 /// Ce qu'un maillage peut peser au plus : `max_vertices` sommets, `max_faces` triangles.
@@ -121,7 +142,10 @@ pub struct Erreur {
 
 impl Erreur {
     pub fn de(code: Code, motif: impl Into<String>) -> Self {
-        Self { code, motif: motif.into() }
+        Self {
+            code,
+            motif: motif.into(),
+        }
     }
 }
 
@@ -150,7 +174,10 @@ impl From<crate::Error> for Erreur {
             E::Budget => Code::Plafond,
             E::Parameter | E::InvalidBrush | E::InvalidCrease => Code::Parametre,
             E::Selection => Code::Selection,
-            E::NonManifoldEdge | E::NonManifoldVertex | E::InconsistentWinding | E::DuplicateFace => Code::NonVariete,
+            E::NonManifoldEdge
+            | E::NonManifoldVertex
+            | E::InconsistentWinding
+            | E::DuplicateFace => Code::NonVariete,
             E::NotClosed => Code::NonFerme,
             E::Boolean => Code::Booleen,
             _ => Code::Degenere,
@@ -189,7 +216,10 @@ impl Topo {
 
 impl Maillage {
     pub fn points(&self, f: &Face) -> Vec<V> {
-        f.sommets.iter().map(|s| self.positions[*s as usize]).collect()
+        f.sommets
+            .iter()
+            .map(|s| self.positions[*s as usize])
+            .collect()
     }
 
     /// La normale unitaire d'une face (zéro si elle est dégénérée).
@@ -207,7 +237,10 @@ impl Maillage {
     }
 
     pub fn triangles(&self) -> usize {
-        self.faces.iter().map(|f| f.sommets.len().saturating_sub(2)).sum()
+        self.faces
+            .iter()
+            .map(|f| f.sommets.len().saturating_sub(2))
+            .sum()
     }
 
     /// Les demi-arêtes, ou l'arête fautive : portée deux fois dans le même sens (deux faces
@@ -246,12 +279,20 @@ impl Maillage {
 
     /// Les arêtes de bord, orientées comme la face qui les porte, dans l'ordre des faces.
     pub fn bords(&self, topo: &Topo) -> Vec<(u32, u32)> {
-        self.faces.iter().flat_map(|f| f.aretes().collect::<Vec<_>>()).filter(|(a, b)| topo.bord(*a, *b)).collect()
+        self.faces
+            .iter()
+            .flat_map(|f| f.aretes().collect::<Vec<_>>())
+            .filter(|(a, b)| topo.bord(*a, *b))
+            .collect()
     }
 
     /// Les arêtes non orientées, triées.
     pub fn aretes(&self) -> Vec<Arete> {
-        let mut liste: Vec<Arete> = self.faces.iter().flat_map(|f| f.aretes().map(|(a, b)| arete(a, b)).collect::<Vec<_>>()).collect();
+        let mut liste: Vec<Arete> = self
+            .faces
+            .iter()
+            .flat_map(|f| f.aretes().map(|(a, b)| arete(a, b)).collect::<Vec<_>>())
+            .collect();
         liste.sort_unstable();
         liste.dedup();
         liste
@@ -265,22 +306,62 @@ impl Maillage {
             return Err(Erreur::de(Code::Vide, "le maillage n'a ni sommet ni face"));
         }
         self.dans(plafonds)?;
-        if let Some(i) = self.positions.iter().position(|p| p.iter().any(|x| !x.is_finite() || x.abs() > BORNE)) {
-            return Err(Erreur::de(Code::Degenere, format!("le sommet n° {i} sort des bornes ({} m autour de l'origine du maillage) ou n'est pas un nombre : réduis les dimensions ou les déplacements", BORNE)));
+        if let Some(i) = self
+            .positions
+            .iter()
+            .position(|p| p.iter().any(|x| !x.is_finite() || x.abs() > BORNE))
+        {
+            return Err(Erreur::de(
+                Code::Degenere,
+                format!(
+                    "le sommet n° {i} sort des bornes ({} m autour de l'origine du maillage) ou n'est pas un nombre : réduis les dimensions ou les déplacements",
+                    BORNE
+                ),
+            ));
         }
         for (i, f) in self.faces.iter().enumerate() {
             let n = f.sommets.len();
-            if n < 3 || f.sommets.iter().any(|s| *s as usize >= self.positions.len()) {
-                return Err(Erreur::de(Code::Degenere, format!("la face n° {i} est mal écrite ({n} sommets, indices {:?} pour {} sommets)", f.sommets, self.positions.len())));
+            if n < 3
+                || f.sommets
+                    .iter()
+                    .any(|s| *s as usize >= self.positions.len())
+            {
+                return Err(Erreur::de(
+                    Code::Degenere,
+                    format!(
+                        "la face n° {i} est mal écrite ({n} sommets, indices {:?} pour {} sommets)",
+                        f.sommets,
+                        self.positions.len()
+                    ),
+                ));
             }
             if (0..n).any(|a| (a + 1..n).any(|b| f.sommets[a] == f.sommets[b])) {
-                return Err(Erreur::de(Code::Degenere, format!("la face n° {i} repasse par le même sommet ({:?})", f.sommets)));
+                return Err(Erreur::de(
+                    Code::Degenere,
+                    format!(
+                        "la face n° {i} repasse par le même sommet ({:?})",
+                        f.sommets
+                    ),
+                ));
             }
-            if f.uv.as_ref().is_some_and(|uv| uv.len() != n || uv.iter().flatten().any(|x| !x.is_finite())) {
-                return Err(Erreur::de(Code::Degenere, format!("la face n° {i} porte des uv mal écrits")));
+            if f.uv
+                .as_ref()
+                .is_some_and(|uv| uv.len() != n || uv.iter().flatten().any(|x| !x.is_finite()))
+            {
+                return Err(Erreur::de(
+                    Code::Degenere,
+                    format!("la face n° {i} porte des uv mal écrits"),
+                ));
             }
             if geo::norme(self.normale_aire(i)) < 1e-14 {
-                return Err(Erreur::de(Code::Degenere, format!("la face n° {i} est d'aire nulle (sommets {:?}, autour de {}) : soude ({{op: \"weld\"}}) ou retire-la", f.sommets, dit(self.centre(i)))));
+                return Err(Erreur::de(
+                    Code::Degenere,
+                    format!(
+                        "la face n° {i} est d'aire nulle (sommets {:?}, autour de {}) : soude ({{op: \"weld\"}}) ou retire-la",
+                        f.sommets,
+                        dit(self.centre(i))
+                    ),
+                ));
             }
         }
         self.topo().map(|_| ())
@@ -290,7 +371,13 @@ impl Maillage {
     pub fn dans(&self, plafonds: Plafonds) -> Res<()> {
         let (s, t) = (self.positions.len(), self.triangles());
         if s > plafonds.max_vertices || t > plafonds.max_faces {
-            return Err(Erreur::de(Code::Plafond, format!("le maillage pèserait {s} sommets et {t} triangles, plafond {} sommets et {} triangles", plafonds.max_vertices, plafonds.max_faces)));
+            return Err(Erreur::de(
+                Code::Plafond,
+                format!(
+                    "le maillage pèserait {s} sommets et {t} triangles, plafond {} sommets et {} triangles",
+                    plafonds.max_vertices, plafonds.max_faces
+                ),
+            ));
         }
         Ok(())
     }
@@ -364,7 +451,12 @@ impl Maillage {
             f.sommets.iter_mut().for_each(|s| *s += base);
             f
         }));
-        self.vives.extend(autre.vives.into_iter().map(|((a, b), n)| ((a + base, b + base), n)));
+        self.vives.extend(
+            autre
+                .vives
+                .into_iter()
+                .map(|((a, b), n)| ((a + base, b + base), n)),
+        );
     }
 
     /// Retire la marque `DERNIER` de toutes les faces.

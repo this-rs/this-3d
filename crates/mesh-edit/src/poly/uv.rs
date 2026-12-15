@@ -32,7 +32,17 @@ pub struct Bilan {
 }
 
 /// Pose des uv sur les faces retenues.
-pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle: f64, ajuster: bool, marge: f64) -> Res<Bilan> {
+/// `coutures` : des arêtes supplémentaires que les îlots du dépliage ne franchissent pas (en plus
+/// des arêtes vives).
+pub fn projeter(
+    m: &mut Maillage,
+    sel: &[bool],
+    projection: Projection,
+    echelle: f64,
+    ajuster: bool,
+    marge: f64,
+    coutures: &std::collections::BTreeSet<crate::poly::Arete>,
+) -> Res<Bilan> {
     let faces: Vec<usize> = (0..m.faces.len()).filter(|f| sel[*f]).collect();
     let (min, max) = geo::boite(faces.iter().flat_map(|f| m.points(&m.faces[*f])));
     let centre = geo::entre(min, max, 0.5);
@@ -42,47 +52,89 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
     match projection {
         Projection::Plan(a) => {
             let (u, v) = autres(a);
-            uvs.extend(faces.iter().map(|f| m.points(&m.faces[*f]).iter().map(|p| [p[u], p[v]]).collect()));
+            uvs.extend(faces.iter().map(|f| {
+                m.points(&m.faces[*f])
+                    .iter()
+                    .map(|p| [p[u], p[v]])
+                    .collect()
+            }));
         }
         Projection::Boite => {
             ilots = 6;
             for f in &faces {
                 let n = m.normale(*f);
-                let a = (0..3).max_by(|x, y| n[*x].abs().total_cmp(&n[*y].abs())).unwrap_or(1);
+                let a = (0..3)
+                    .max_by(|x, y| n[*x].abs().total_cmp(&n[*y].abs()))
+                    .unwrap_or(1);
                 let (u, v) = autres(a);
                 // Du côté négatif, u s'inverse : la texture ne se lit pas en miroir.
                 let sens = if n[a] < 0.0 { -1.0 } else { 1.0 };
-                uvs.push(m.points(&m.faces[*f]).iter().map(|p| [sens * p[u], p[v]]).collect());
+                uvs.push(
+                    m.points(&m.faces[*f])
+                        .iter()
+                        .map(|p| [sens * p[u], p[v]])
+                        .collect(),
+                );
             }
         }
         Projection::Cylindre(a) | Projection::Sphere(a) => {
             let (u, v) = autres(a);
-            let rayon = faces.iter().flat_map(|f| m.points(&m.faces[*f])).map(|p| if matches!(projection, Projection::Sphere(_)) { geo::distance(p, centre) } else { (p[u] - centre[u]).hypot(p[v] - centre[v]) }).fold(0.0, f64::max).max(1e-9);
+            let rayon = faces
+                .iter()
+                .flat_map(|f| m.points(&m.faces[*f]))
+                .map(|p| {
+                    if matches!(projection, Projection::Sphere(_)) {
+                        geo::distance(p, centre)
+                    } else {
+                        (p[u] - centre[u]).hypot(p[v] - centre[v])
+                    }
+                })
+                .fold(0.0, f64::max)
+                .max(1e-9);
             for f in &faces {
                 let points = m.points(&m.faces[*f]);
-                let mut angles: Vec<Option<f64>> = points.iter().map(|p| {
-                    let (x, y) = (p[u] - centre[u], p[v] - centre[v]);
-                    (x.hypot(y) > 1e-9).then(|| y.atan2(x))
-                }).collect();
+                let mut angles: Vec<Option<f64>> = points
+                    .iter()
+                    .map(|p| {
+                        let (x, y) = (p[u] - centre[u], p[v] - centre[v]);
+                        (x.hypot(y) > 1e-9).then(|| y.atan2(x))
+                    })
+                    .collect();
                 // La couture : une face à cheval sur ±π est ramenée d'un seul côté.
                 let connus: Vec<f64> = angles.iter().flatten().copied().collect();
-                let etale = connus.iter().copied().fold(f64::MIN, f64::max) - connus.iter().copied().fold(f64::MAX, f64::min) > std::f64::consts::PI;
+                let etale = connus.iter().copied().fold(f64::MIN, f64::max)
+                    - connus.iter().copied().fold(f64::MAX, f64::min)
+                    > std::f64::consts::PI;
                 if etale {
-                    angles.iter_mut().flatten().filter(|t| **t < 0.0).for_each(|t| *t += std::f64::consts::TAU);
+                    angles
+                        .iter_mut()
+                        .flatten()
+                        .filter(|t| **t < 0.0)
+                        .for_each(|t| *t += std::f64::consts::TAU);
                 }
                 let connus: Vec<f64> = angles.iter().flatten().copied().collect();
-                let moyen = if connus.is_empty() { 0.0 } else { connus.iter().sum::<f64>() / connus.len() as f64 };
-                uvs.push(points.iter().zip(&angles).map(|(p, t)| {
-                    let t = t.unwrap_or(moyen);
-                    let hauteur = if matches!(projection, Projection::Sphere(_)) {
-                        let d = geo::moins(*p, centre);
-                        let r = geo::norme(d).max(1e-12);
-                        (d[a] / r).clamp(-1.0, 1.0).asin() * rayon
-                    } else {
-                        p[a] - min[a]
-                    };
-                    [(t + std::f64::consts::PI) * rayon, hauteur]
-                }).collect());
+                let moyen = if connus.is_empty() {
+                    0.0
+                } else {
+                    connus.iter().sum::<f64>() / connus.len() as f64
+                };
+                uvs.push(
+                    points
+                        .iter()
+                        .zip(&angles)
+                        .map(|(p, t)| {
+                            let t = t.unwrap_or(moyen);
+                            let hauteur = if matches!(projection, Projection::Sphere(_)) {
+                                let d = geo::moins(*p, centre);
+                                let r = geo::norme(d).max(1e-12);
+                                (d[a] / r).clamp(-1.0, 1.0).asin() * rayon
+                            } else {
+                                p[a] - min[a]
+                            };
+                            [(t + std::f64::consts::PI) * rayon, hauteur]
+                        })
+                        .collect(),
+                );
             }
         }
         Projection::Deplier(degres) => {
@@ -97,13 +149,20 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
                 let n0 = m.normale(depart);
                 let rang = groupes.len();
                 ilot_de[depart] = rang;
-                let (mut groupe, mut file) = (vec![depart], std::collections::VecDeque::from([depart]));
+                let (mut groupe, mut file) =
+                    (vec![depart], std::collections::VecDeque::from([depart]));
                 while let Some(f) = file.pop_front() {
                     for (a, b) in m.faces[f].aretes() {
-                        if m.vives.contains_key(&crate::poly::arete(a, b)) {
+                        if m.vives.contains_key(&crate::poly::arete(a, b))
+                            || coutures.contains(&crate::poly::arete(a, b))
+                        {
                             continue;
                         }
-                        if let Some(g) = topo.face(b, a).filter(|g| sel[*g] && ilot_de[*g] == usize::MAX && geo::scalaire(m.normale(*g), n0) >= seuil) {
+                        if let Some(g) = topo.face(b, a).filter(|g| {
+                            sel[*g]
+                                && ilot_de[*g] == usize::MAX
+                                && geo::scalaire(m.normale(*g), n0) >= seuil
+                        }) {
                             ilot_de[g] = rang;
                             groupe.push(g);
                             file.push_back(g);
@@ -117,7 +176,18 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
             let mut plats: Vec<(Coins, [f64; 2])> = Vec::new();
             for (n, groupe) in &groupes {
                 let (u, v) = geo::base(*n);
-                let mut coins: Coins = groupe.iter().map(|f| (*f, m.points(&m.faces[*f]).iter().map(|p| [geo::scalaire(*p, u), geo::scalaire(*p, v)]).collect())).collect();
+                let mut coins: Coins = groupe
+                    .iter()
+                    .map(|f| {
+                        (
+                            *f,
+                            m.points(&m.faces[*f])
+                                .iter()
+                                .map(|p| [geo::scalaire(*p, u), geo::scalaire(*p, v)])
+                                .collect(),
+                        )
+                    })
+                    .collect();
                 let (mut bas, mut haut) = ([f64::MAX; 2], [f64::MIN; 2]);
                 for uv in coins.iter().flat_map(|(_, l)| l) {
                     for k in 0..2 {
@@ -125,13 +195,20 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
                         haut[k] = haut[k].max(uv[k]);
                     }
                 }
-                coins.iter_mut().flat_map(|(_, l)| l).for_each(|uv| *uv = [uv[0] - bas[0], uv[1] - bas[1]]);
+                coins
+                    .iter_mut()
+                    .flat_map(|(_, l)| l)
+                    .for_each(|uv| *uv = [uv[0] - bas[0], uv[1] - bas[1]]);
                 plats.push((coins, [haut[0] - bas[0], haut[1] - bas[1]]));
             }
             let mut ordre: Vec<usize> = (0..plats.len()).collect();
             ordre.sort_by(|a, b| plats[*b].1[1].total_cmp(&plats[*a].1[1]).then(a.cmp(b)));
-            let aire: f64 = plats.iter().map(|p| (p.1[0] + marge) * (p.1[1] + marge)).sum();
-            let largeur = (aire.sqrt() * 1.15).max(plats.iter().map(|p| p.1[0]).fold(0.0, f64::max));
+            let aire: f64 = plats
+                .iter()
+                .map(|p| (p.1[0] + marge) * (p.1[1] + marge))
+                .sum();
+            let largeur =
+                (aire.sqrt() * 1.15).max(plats.iter().map(|p| p.1[0]).fold(0.0, f64::max));
             let (mut x, mut y, mut rangee) = (0.0, 0.0, 0.0f64);
             let mut par_face: Vec<Option<Vec<Uv>>> = vec![None; m.faces.len()];
             for i in ordre {
@@ -147,7 +224,11 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
                 x += taille[0] + marge;
                 rangee = rangee.max(taille[1]);
             }
-            uvs.extend(faces.iter().map(|f| par_face[*f].take().unwrap_or_default()));
+            uvs.extend(
+                faces
+                    .iter()
+                    .map(|f| par_face[*f].take().unwrap_or_default()),
+            );
         }
     }
     // L'origine au coin bas, puis l'échelle — la même pour tout.
@@ -159,12 +240,32 @@ pub fn projeter(m: &mut Maillage, sel: &[bool], projection: Projection, echelle:
         }
     }
     let etendue = [haut[0] - bas[0], haut[1] - bas[1]];
-    let densite = if ajuster { 1.0 / etendue[0].max(etendue[1]).max(1e-12) } else { echelle };
+    let densite = if ajuster {
+        1.0 / etendue[0].max(etendue[1]).max(1e-12)
+    } else {
+        echelle
+    };
     if !ajuster && (etendue[0] * densite > 64.0 || etendue[1] * densite > 64.0) {
-        return Err(Erreur::de(Code::Parametre, format!("uv : à scale {echelle}, les uv s'étendraient sur {} × {} (64 au plus) — baisse scale ou passe fit: true", crate::poly::net(etendue[0] * densite), crate::poly::net(etendue[1] * densite))));
+        return Err(Erreur::de(
+            Code::Parametre,
+            format!(
+                "uv : à scale {echelle}, les uv s'étendraient sur {} × {} (64 au plus) — baisse scale ou passe fit: true",
+                crate::poly::net(etendue[0] * densite),
+                crate::poly::net(etendue[1] * densite)
+            ),
+        ));
     }
     for (f, coins) in faces.iter().zip(uvs) {
-        m.faces[*f].uv = Some(coins.into_iter().map(|uv| [(uv[0] - bas[0]) * densite, (uv[1] - bas[1]) * densite]).collect());
+        m.faces[*f].uv = Some(
+            coins
+                .into_iter()
+                .map(|uv| [(uv[0] - bas[0]) * densite, (uv[1] - bas[1]) * densite])
+                .collect(),
+        );
     }
-    Ok(Bilan { ilots, densite, etendue: [etendue[0] * densite, etendue[1] * densite] })
+    Ok(Bilan {
+        ilots,
+        densite,
+        etendue: [etendue[0] * densite, etendue[1] * densite],
+    })
 }

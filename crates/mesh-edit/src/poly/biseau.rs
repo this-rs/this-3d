@@ -10,7 +10,7 @@
 //! un bord ouvert est laissée, et comptée.
 
 use crate::poly::geo::{self, V};
-use crate::poly::{arete, Arete, Code, Erreur, Face, Maillage, Res, Topo, DERNIER};
+use crate::poly::{Arete, Code, DERNIER, Erreur, Face, Maillage, Res, Topo, arete};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Un coin de face autour d'un sommet : la face, le sommet d'avant, le sommet d'après.
@@ -48,11 +48,19 @@ pub struct Bilan {
 
 /// Biseaute les arêtes `aretes` et les sommets `sommets` (ceux qui ne touchent aucune arête
 /// biseautée), de `largeur` mètres, en `segments` bandes.
-pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], largeur: f64, segments: usize) -> Res<Bilan> {
+pub fn biseauter(
+    m: &mut Maillage,
+    aretes: &BTreeSet<Arete>,
+    sommets: &[bool],
+    largeur: f64,
+    segments: usize,
+) -> Res<Bilan> {
     let topo = m.topo()?;
     let mut faces_de: Vec<Vec<u32>> = vec![Vec::new(); m.positions.len()];
     for (i, f) in m.faces.iter().enumerate() {
-        f.sommets.iter().for_each(|s| faces_de[*s as usize].push(i as u32));
+        f.sommets
+            .iter()
+            .for_each(|s| faces_de[*s as usize].push(i as u32));
     }
     let mut eventails: BTreeMap<u32, Vec<Coin>> = BTreeMap::new();
     let mut eligible = |v: u32, m: &Maillage| -> bool {
@@ -77,7 +85,9 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
     }
     let touches_par_arete: BTreeSet<u32> = choisies.iter().flat_map(|e| [e.0, e.1]).collect();
     let mut pointes: BTreeSet<u32> = BTreeSet::new();
-    for v in (0..m.positions.len() as u32).filter(|v| sommets.get(*v as usize) == Some(&true) && !touches_par_arete.contains(v)) {
+    for v in (0..m.positions.len() as u32)
+        .filter(|v| sommets.get(*v as usize) == Some(&true) && !touches_par_arete.contains(v))
+    {
         if !faces_de[v as usize].is_empty() && eligible(v, m) {
             pointes.insert(v);
         } else if !faces_de[v as usize].is_empty() {
@@ -85,7 +95,12 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
         }
     }
     if choisies.is_empty() && pointes.is_empty() {
-        return Err(Erreur::de(Code::Selection, format!("bevel : rien à biseauter — les {laisses} éléments retenus touchent un bord ouvert (un biseau demande des faces tout autour). Bouche le bord ({{op: \"fill\"}}) ou épaissis la surface ({{op: \"solidify\"}}) d'abord")));
+        return Err(Erreur::de(
+            Code::Selection,
+            format!(
+                "bevel : rien à biseauter — les {laisses} éléments retenus touchent un bord ouvert (un biseau demande des faces tout autour). Bouche le bord ({{op: \"fill\"}}) ou épaissis la surface ({{op: \"solidify\"}}) d'abord"
+            ),
+        ));
     }
     eventails.retain(|v, _| touches_par_arete.contains(v) || pointes.contains(v));
     let p = |s: u32| m.positions[s as usize];
@@ -105,9 +120,15 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
                 // Le coin glisse le long de son arête non biseautée, assez pour s'écarter de
                 // `largeur` de l'arête biseautée.
                 let (le_long, de) = if avant { (w, u) } else { (u, w) };
-                let (d1, d2) = (geo::unite(geo::moins(p(le_long), p(v))), geo::unite(geo::moins(p(de), p(v))));
+                let (d1, d2) = (
+                    geo::unite(geo::moins(p(le_long), p(v))),
+                    geo::unite(geo::moins(p(de), p(v))),
+                );
                 let sinus = geo::norme(geo::vectoriel(d1, d2)).max(0.05);
-                demandes.entry((v, le_long)).or_default().push(largeur / sinus);
+                demandes
+                    .entry((v, le_long))
+                    .or_default()
+                    .push(largeur / sinus);
             }
         }
     }
@@ -119,15 +140,30 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
     for (&(v, x), distances) in &demandes {
         let d = distances.iter().sum::<f64>() / distances.len() as f64;
         let longueur = geo::distance(p(v), p(x));
-        let permis = longueur * if demandes.contains_key(&(x, v)) { 0.49 } else { 0.98 };
+        let permis = longueur
+            * if demandes.contains_key(&(x, v)) {
+                0.49
+            } else {
+                0.98
+            };
         if d > permis && limite.is_none_or(|(k, _)| permis / d < k) {
             limite = Some((permis / d, geo::entre(p(v), p(x), 0.5)));
         }
         glisses.insert((v, x), base + neuves.len() as u32);
-        neuves.push(geo::plus(p(v), geo::fois(geo::unite(geo::moins(p(x), p(v))), d)));
+        neuves.push(geo::plus(
+            p(v),
+            geo::fois(geo::unite(geo::moins(p(x), p(v))), d),
+        ));
     }
     if let Some((k, ou)) = limite {
-        return Err(Erreur::de(Code::Parametre, format!("bevel : width {largeur} est trop large pour l'arête autour de {} — au plus {} ici. Réduis width, ou biseaute moins d'arêtes voisines", crate::poly::dit(ou), crate::poly::net(largeur * k * 0.999))));
+        return Err(Erreur::de(
+            Code::Parametre,
+            format!(
+                "bevel : width {largeur} est trop large pour l'arête autour de {} — au plus {} ici. Réduis width, ou biseaute moins d'arêtes voisines",
+                crate::poly::dit(ou),
+                crate::poly::net(largeur * k * 0.999)
+            ),
+        ));
     }
     // Les onglets : un par coin pris entre deux arêtes biseautées.
     let mut onglets: BTreeMap<(u32, usize), u32> = BTreeMap::new();
@@ -135,8 +171,14 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
         for &(f, u, w) in coins {
             if choisie(u, v) && choisie(v, w) {
                 let n = m.normale(f);
-                let (d1, d2) = (geo::unite(geo::vectoriel(n, geo::moins(p(v), p(u)))), geo::unite(geo::vectoriel(n, geo::moins(p(w), p(v)))));
-                let onglet = geo::fois(geo::plus(d1, d2), largeur / (1.0 + geo::scalaire(d1, d2)).max(0.2));
+                let (d1, d2) = (
+                    geo::unite(geo::vectoriel(n, geo::moins(p(v), p(u)))),
+                    geo::unite(geo::vectoriel(n, geo::moins(p(w), p(v)))),
+                );
+                let onglet = geo::fois(
+                    geo::plus(d1, d2),
+                    largeur / (1.0 + geo::scalaire(d1, d2)).max(0.2),
+                );
                 onglets.insert((v, f), base + neuves.len() as u32);
                 neuves.push(geo::plus(p(v), onglet));
             }
@@ -165,26 +207,49 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
     };
     // Les arcs : pour chaque arête biseautée et chaque bout, la chaîne de ses points du côté
     // gauche (la face qui porte v → x) au côté droit. Deux arêtes en ligne partagent leur arc.
-    let positions_de = |s: u32, neuves: &[V]| if s >= base { neuves[(s - base) as usize] } else { p(s) };
+    let positions_de = |s: u32, neuves: &[V]| {
+        if s >= base {
+            neuves[(s - base) as usize]
+        } else {
+            p(s)
+        }
+    };
     let mut arcs: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
     let mut chaines: BTreeMap<(Arete, u32), Vec<u32>> = BTreeMap::new();
     for e in &choisies {
         for (v, x) in [(e.0, e.1), (e.1, e.0)] {
             let coins = &eventails[&v];
-            let gauche = coins.iter().find(|c| c.2 == x).map(|c| remplace(v, c.0, c.1, c.2)[0]);
-            let droite = coins.iter().find(|c| c.1 == x).map(|c| *remplace(v, c.0, c.1, c.2).last().unwrap_or(&v));
-            let (Some(g), Some(d)) = (gauche, droite) else { continue };
+            let gauche = coins
+                .iter()
+                .find(|c| c.2 == x)
+                .map(|c| remplace(v, c.0, c.1, c.2)[0]);
+            let droite = coins
+                .iter()
+                .find(|c| c.1 == x)
+                .map(|c| *remplace(v, c.0, c.1, c.2).last().unwrap_or(&v));
+            let (Some(g), Some(d)) = (gauche, droite) else {
+                continue;
+            };
             let cle = (g.min(d), g.max(d));
             #[allow(clippy::map_entry)]
             if !arcs.contains_key(&cle) {
                 let (a, b) = (positions_de(cle.0, &neuves), positions_de(cle.1, &neuves));
-                let (da, db) = (geo::unite(geo::moins(a, p(v))), geo::unite(geo::moins(b, p(v))));
+                let (da, db) = (
+                    geo::unite(geo::moins(a, p(v))),
+                    geo::unite(geo::moins(b, p(v))),
+                );
                 let poids = ((1.0 - geo::scalaire(da, db).clamp(-1.0, 1.0)) / 2.0).sqrt();
                 let mut points = Vec::new();
                 for k in 1..segments {
                     let t = k as f64 / segments as f64;
                     let (ka, kc, kb) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t) * poids, t * t);
-                    let q = geo::fois(geo::plus(geo::plus(geo::fois(a, ka), geo::fois(p(v), kc)), geo::fois(b, kb)), 1.0 / (ka + kc + kb));
+                    let q = geo::fois(
+                        geo::plus(
+                            geo::plus(geo::fois(a, ka), geo::fois(p(v), kc)),
+                            geo::fois(b, kb),
+                        ),
+                        1.0 / (ka + kc + kb),
+                    );
                     points.push(base + neuves.len() as u32);
                     neuves.push(q);
                 }
@@ -202,33 +267,67 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
         }
     }
     // Les faces existantes, coin par coin.
-    let mut faces: Vec<Face> = Vec::with_capacity(m.faces.len() + choisies.len() * segments + eventails.len());
+    let mut faces: Vec<Face> =
+        Vec::with_capacity(m.faces.len() + choisies.len() * segments + eventails.len());
     for (f, face) in m.faces.iter().enumerate() {
         let n = face.sommets.len();
-        let coins: Vec<Vec<u32>> = (0..n).map(|i| remplace(face.sommets[i], f, face.sommets[(i + n - 1) % n], face.sommets[(i + 1) % n])).collect();
+        let coins: Vec<Vec<u32>> = (0..n)
+            .map(|i| {
+                remplace(
+                    face.sommets[i],
+                    f,
+                    face.sommets[(i + n - 1) % n],
+                    face.sommets[(i + 1) % n],
+                )
+            })
+            .collect();
         // Chaque arête de la face doit garder son sens : sinon le biseau est plus large que la face.
         for i in 0..n {
             let (a, b) = (face.sommets[i], face.sommets[(i + 1) % n]);
             let (a2, b2) = (*coins[i].last().unwrap_or(&a), coins[(i + 1) % n][0]);
             let ancienne = geo::moins(p(b), p(a));
             let longueur = geo::norme(ancienne);
-            let reste = geo::scalaire(geo::moins(positions_de(b2, &neuves), positions_de(a2, &neuves)), ancienne) / longueur.max(1e-12);
+            let reste = geo::scalaire(
+                geo::moins(positions_de(b2, &neuves), positions_de(a2, &neuves)),
+                ancienne,
+            ) / longueur.max(1e-12);
             if reste < longueur * 0.02 {
                 let permis = largeur * longueur / (longueur - reste).max(1e-12) * 0.98;
-                return Err(Erreur::de(Code::Parametre, format!("bevel : width {largeur} est trop large pour l'arête autour de {} (longueur {}) — au plus {} ici. Réduis width", crate::poly::dit(geo::entre(p(a), p(b), 0.5)), crate::poly::net(longueur), crate::poly::net(permis))));
+                return Err(Erreur::de(
+                    Code::Parametre,
+                    format!(
+                        "bevel : width {largeur} est trop large pour l'arête autour de {} (longueur {}) — au plus {} ici. Réduis width",
+                        crate::poly::dit(geo::entre(p(a), p(b), 0.5)),
+                        crate::poly::net(longueur),
+                        crate::poly::net(permis)
+                    ),
+                ));
             }
         }
         let sommets: Vec<u32> = coins.into_iter().flatten().collect();
         let intacte = sommets == face.sommets;
-        faces.push(Face { sommets, uv: if intacte { face.uv.clone() } else { None }, ..face.clone() });
+        faces.push(Face {
+            sommets,
+            uv: if intacte { face.uv.clone() } else { None },
+            ..face.clone()
+        });
     }
     // Les bandes.
     for e in &choisies {
         let (v, x) = *e;
-        let (Some(cv), Some(cx), Some(f)) = (chaines.get(&(*e, v)), chaines.get(&(*e, x)), topo.face(v, x)) else { continue };
+        let (Some(cv), Some(cx), Some(f)) = (
+            chaines.get(&(*e, v)),
+            chaines.get(&(*e, x)),
+            topo.face(v, x),
+        ) else {
+            continue;
+        };
         let s = segments;
         for k in 0..s {
-            faces.push(Face { marques: m.faces[f].marques | DERNIER, ..m.faces[f].comme(vec![cx[s - k], cv[k], cv[k + 1], cx[s - k - 1]]) });
+            faces.push(Face {
+                marques: m.faces[f].marques | DERNIER,
+                ..m.faces[f].comme(vec![cx[s - k], cv[k], cv[k + 1], cx[s - k - 1]])
+            });
         }
     }
     // Les n-gones des sommets : ce qui remplace chaque coin, en tournant, arcs compris.
@@ -257,7 +356,10 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
         let distincts: BTreeSet<u32> = tour.iter().copied().collect();
         if tour.len() >= 3 && distincts.len() == tour.len() {
             let modele = &m.faces[coins[0].0];
-            faces.push(Face { marques: modele.marques | DERNIER, ..modele.comme(tour) });
+            faces.push(Face {
+                marques: modele.marques | DERNIER,
+                ..modele.comme(tour)
+            });
         }
     }
     m.positions.extend(neuves);
@@ -267,7 +369,17 @@ pub fn biseauter(m: &mut Maillage, aretes: &BTreeSet<Arete>, sommets: &[bool], l
     }
     m.compacter();
     if let Some(i) = (0..m.faces.len()).find(|f| geo::norme(m.normale_aire(*f)) < 1e-14) {
-        return Err(Erreur::de(Code::Parametre, format!("bevel : width {largeur} écrase une face (autour de {}) : réduis width", crate::poly::dit(m.centre(i)))));
+        return Err(Erreur::de(
+            Code::Parametre,
+            format!(
+                "bevel : width {largeur} écrase une face (autour de {}) : réduis width",
+                crate::poly::dit(m.centre(i))
+            ),
+        ));
     }
-    Ok(Bilan { aretes: choisies.len(), sommets: pointes.len(), laisses })
+    Ok(Bilan {
+        aretes: choisies.len(),
+        sommets: pointes.len(),
+        laisses,
+    })
 }

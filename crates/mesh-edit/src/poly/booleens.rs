@@ -15,7 +15,7 @@
 //! coût croît avec le nombre de plans : les plafonds bornent les polygones produits.
 
 use crate::poly::geo::{self, V};
-use crate::poly::{surface, Code, Erreur, Face, Maillage, Plafonds, Res, DERNIER};
+use crate::poly::{Code, DERNIER, Erreur, Face, Maillage, Plafonds, Res, surface};
 use std::collections::BTreeMap;
 
 const EPS: f64 = 1e-6;
@@ -61,15 +61,38 @@ struct Bsp {
 }
 
 /// Partage `poly` par le plan : dans le plan (de même sens ou de sens contraire), devant, derrière.
-fn partager(plan: (V, f64), poly: Poly, meme: &mut Vec<Poly>, contraire: &mut Vec<Poly>, devant: &mut Vec<Poly>, derriere: &mut Vec<Poly>) {
+fn partager(
+    plan: (V, f64),
+    poly: Poly,
+    meme: &mut Vec<Poly>,
+    contraire: &mut Vec<Poly>,
+    devant: &mut Vec<Poly>,
+    derriere: &mut Vec<Poly>,
+) {
     let (n, w) = plan;
-    let cotes: Vec<i8> = poly.points.iter().map(|p| {
-        let d = geo::scalaire(n, *p) - w;
-        if d < -EPS { -1 } else if d > EPS { 1 } else { 0 }
-    }).collect();
+    let cotes: Vec<i8> = poly
+        .points
+        .iter()
+        .map(|p| {
+            let d = geo::scalaire(n, *p) - w;
+            if d < -EPS {
+                -1
+            } else if d > EPS {
+                1
+            } else {
+                0
+            }
+        })
+        .collect();
     let (a_devant, a_derriere) = (cotes.contains(&1), cotes.contains(&-1));
     match (a_devant, a_derriere) {
-        (false, false) => if geo::scalaire(n, poly.n) > 0.0 { meme.push(poly) } else { contraire.push(poly) },
+        (false, false) => {
+            if geo::scalaire(n, poly.n) > 0.0 {
+                meme.push(poly)
+            } else {
+                contraire.push(poly)
+            }
+        }
         (true, false) => devant.push(poly),
         (false, true) => derriere.push(poly),
         (true, true) => {
@@ -93,7 +116,10 @@ fn partager(plan: (V, f64), poly: Poly, meme: &mut Vec<Poly>, contraire: &mut Ve
             }
             for (points, vers) in [(f, devant), (b, derriere)] {
                 if points.len() >= 3 && geo::norme(geo::newell(&points)) > 1e-16 {
-                    vers.push(Poly { points, ..poly.clone() });
+                    vers.push(Poly {
+                        points,
+                        ..poly.clone()
+                    });
                 }
             }
         }
@@ -102,7 +128,11 @@ fn partager(plan: (V, f64), poly: Poly, meme: &mut Vec<Poly>, contraire: &mut Ve
 
 impl Bsp {
     fn de(polys: Vec<Poly>, plafond: usize) -> Res<Self> {
-        let mut arbre = Self { noeuds: vec![Noeud::default()], plafond, produits: 0 };
+        let mut arbre = Self {
+            noeuds: vec![Noeud::default()],
+            plafond,
+            produits: 0,
+        };
         arbre.construire(0, polys)?;
         Ok(arbre)
     }
@@ -113,14 +143,30 @@ impl Bsp {
             if polys.is_empty() {
                 continue;
             }
-            let plan = *self.noeuds[rang].plan.get_or_insert((polys[0].n, polys[0].w));
-            let (mut meme, mut contraire, mut devant, mut derriere) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let plan = *self.noeuds[rang]
+                .plan
+                .get_or_insert((polys[0].n, polys[0].w));
+            let (mut meme, mut contraire, mut devant, mut derriere) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for p in polys {
-                partager(plan, p, &mut meme, &mut contraire, &mut devant, &mut derriere);
+                partager(
+                    plan,
+                    p,
+                    &mut meme,
+                    &mut contraire,
+                    &mut devant,
+                    &mut derriere,
+                );
             }
             self.produits += meme.len() + contraire.len();
             if self.produits + devant.len() + derriere.len() > self.plafond {
-                return Err(Erreur::de(Code::Plafond, format!("boolean : les opérandes sont trop complexes — le découpage dépasse {} polygones. Allège-les d'abord ({{op: \"decimate\"}}, moins de segments), ou coupe avec un outil plus simple (une boîte)", self.plafond)));
+                return Err(Erreur::de(
+                    Code::Plafond,
+                    format!(
+                        "boolean : les opérandes sont trop complexes — le découpage dépasse {} polygones. Allège-les d'abord ({{op: \"decimate\"}}, moins de segments), ou coupe avec un outil plus simple (une boîte)",
+                        self.plafond
+                    ),
+                ));
             }
             self.noeuds[rang].polys.extend(meme);
             self.noeuds[rang].polys.extend(contraire);
@@ -128,12 +174,20 @@ impl Bsp {
                 if liste.is_empty() {
                     continue;
                 }
-                let enfant = match if devant { self.noeuds[rang].devant } else { self.noeuds[rang].derriere } {
+                let enfant = match if devant {
+                    self.noeuds[rang].devant
+                } else {
+                    self.noeuds[rang].derriere
+                } {
                     Some(e) => e,
                     None => {
                         self.noeuds.push(Noeud::default());
                         let e = self.noeuds.len() - 1;
-                        if devant { self.noeuds[rang].devant = Some(e) } else { self.noeuds[rang].derriere = Some(e) }
+                        if devant {
+                            self.noeuds[rang].devant = Some(e)
+                        } else {
+                            self.noeuds[rang].derriere = Some(e)
+                        }
                         e
                     }
                 };
@@ -168,7 +222,14 @@ impl Bsp {
             let (mut devant, mut derriere) = (Vec::new(), Vec::new());
             for p in polys {
                 let (mut meme, mut contraire) = (Vec::new(), Vec::new());
-                partager(plan, p, &mut meme, &mut contraire, &mut devant, &mut derriere);
+                partager(
+                    plan,
+                    p,
+                    &mut meme,
+                    &mut contraire,
+                    &mut devant,
+                    &mut derriere,
+                );
                 devant.extend(meme);
                 derriere.extend(contraire);
             }
@@ -205,16 +266,39 @@ fn polygones(m: &Maillage, marque: u32) -> Vec<Poly> {
         let n = geo::unite(geo::newell(&points));
         let w = geo::scalaire(n, geo::centre(&points));
         let k = points.len();
-        let plan = points.iter().all(|p| (geo::scalaire(n, *p) - w).abs() < 1e-7);
-        let convexe = (0..k).all(|i| geo::scalaire(geo::vectoriel(geo::moins(points[(i + 1) % k], points[i]), geo::moins(points[(i + 2) % k], points[(i + 1) % k])), n) > -1e-12);
-        let morceaux: Vec<Vec<V>> = if k == 3 || (plan && convexe) { vec![points] } else { geo::oreilles(&points).into_iter().map(|t| t.map(|i| points[i]).to_vec()).collect() };
+        let plan = points
+            .iter()
+            .all(|p| (geo::scalaire(n, *p) - w).abs() < 1e-7);
+        let convexe = (0..k).all(|i| {
+            geo::scalaire(
+                geo::vectoriel(
+                    geo::moins(points[(i + 1) % k], points[i]),
+                    geo::moins(points[(i + 2) % k], points[(i + 1) % k]),
+                ),
+                n,
+            ) > -1e-12
+        });
+        let morceaux: Vec<Vec<V>> = if k == 3 || (plan && convexe) {
+            vec![points]
+        } else {
+            geo::oreilles(&points)
+                .into_iter()
+                .map(|t| t.map(|i| points[i]).to_vec())
+                .collect()
+        };
         for points in morceaux {
             let aire = geo::newell(&points);
             if geo::norme(aire) < 1e-16 {
                 continue;
             }
             let n = geo::unite(aire);
-            polys.push(Poly { w: geo::scalaire(n, points[0]), n, points, matiere: f.matiere, marques: (f.marques & !DERNIER) | marque });
+            polys.push(Poly {
+                w: geo::scalaire(n, points[0]),
+                n,
+                points,
+                matiere: f.matiere,
+                marques: (f.marques & !DERNIER) | marque,
+            });
         }
     }
     polys
@@ -225,7 +309,10 @@ fn ferme(m: &Maillage, qui: &str) -> Res<()> {
     if bords > 0 {
         return Err(Erreur::de(
             Code::NonFerme,
-            format!("boolean : {qui} n'est pas un volume fermé ({bords} arêtes de bord sur {} faces) — un booléen a besoin d'un dedans et d'un dehors. Ferme-le d'abord : {{op: \"fill\"}} bouche les trous, {{op: \"solidify\"}} donne une épaisseur à une nappe, {{op: \"weld\"}} recoud des bords qui se touchent", m.faces.len()),
+            format!(
+                "boolean : {qui} n'est pas un volume fermé ({bords} arêtes de bord sur {} faces) — un booléen a besoin d'un dedans et d'un dehors. Ferme-le d'abord : {{op: \"fill\"}} bouche les trous, {{op: \"solidify\"}} donne une épaisseur à une nappe, {{op: \"weld\"}} recoud des bords qui se touchent",
+                m.faces.len()
+            ),
         ));
     }
     Ok(())
@@ -237,7 +324,13 @@ fn recoudre(m: &mut Maillage) -> usize {
     let mut ouvertes = usize::MAX;
     for _ in 0..12 {
         let topo = m.topo_tolerante();
-        let bords: Vec<(usize, u32, u32)> = m.faces.iter().enumerate().flat_map(|(i, f)| f.aretes().map(move |(a, b)| (i, a, b)).collect::<Vec<_>>()).filter(|(_, a, b)| topo.bord(*a, *b)).collect();
+        let bords: Vec<(usize, u32, u32)> = m
+            .faces
+            .iter()
+            .enumerate()
+            .flat_map(|(i, f)| f.aretes().map(move |(a, b)| (i, a, b)).collect::<Vec<_>>())
+            .filter(|(_, a, b)| topo.bord(*a, *b))
+            .collect();
         if bords.is_empty() || bords.len() >= ouvertes {
             return bords.len();
         }
@@ -246,8 +339,15 @@ fn recoudre(m: &mut Maillage) -> usize {
         candidats.sort_unstable();
         candidats.dedup();
         // Triés le long de x : chaque arête ne regarde que les sommets de sa tranche.
-        candidats.sort_by(|a, b| m.positions[*a as usize][0].total_cmp(&m.positions[*b as usize][0]).then(a.cmp(b)));
-        let xs: Vec<f64> = candidats.iter().map(|c| m.positions[*c as usize][0]).collect();
+        candidats.sort_by(|a, b| {
+            m.positions[*a as usize][0]
+                .total_cmp(&m.positions[*b as usize][0])
+                .then(a.cmp(b))
+        });
+        let xs: Vec<f64> = candidats
+            .iter()
+            .map(|c| m.positions[*c as usize][0])
+            .collect();
         let mut insertions: BTreeMap<(usize, u32), Vec<(f64, u32)>> = BTreeMap::new();
         for &(f, a, b) in &bords {
             let (pa, pb) = (m.positions[a as usize], m.positions[b as usize]);
@@ -279,7 +379,8 @@ fn recoudre(m: &mut Maillage) -> usize {
                 continue;
             }
             if let Some(i) = face.sommets.iter().position(|s| *s == a) {
-                face.sommets.splice(i + 1..i + 1, liste.into_iter().map(|(_, c)| c));
+                face.sommets
+                    .splice(i + 1..i + 1, liste.into_iter().map(|(_, c)| c));
                 face.uv = None;
             }
         }
@@ -342,8 +443,12 @@ pub fn combiner(a: &Maillage, b: &Maillage, mode: Mode, plafonds: Plafonds) -> R
         return Err(Erreur::de(
             Code::Vide,
             match mode {
-                Mode::Difference => "boolean : la différence ne laisse rien — l'outil englobe tout le maillage. Réduis l'outil ou déplace-le",
-                Mode::Intersection => "boolean : l'intersection est vide — les deux volumes ne se recouvrent pas. Rapproche l'outil",
+                Mode::Difference => {
+                    "boolean : la différence ne laisse rien — l'outil englobe tout le maillage. Réduis l'outil ou déplace-le"
+                }
+                Mode::Intersection => {
+                    "boolean : l'intersection est vide — les deux volumes ne se recouvrent pas. Rapproche l'outil"
+                }
                 Mode::Union => "boolean : l'union est vide",
             },
         ));
@@ -353,25 +458,41 @@ pub fn combiner(a: &Maillage, b: &Maillage, mode: Mode, plafonds: Plafonds) -> R
         let base = m.positions.len() as u32;
         let k = p.points.len() as u32;
         m.positions.extend(p.points);
-        m.faces.push(Face { sommets: (base..base + k).collect(), uv: None, matiere: p.matiere, marques: p.marques });
+        m.faces.push(Face {
+            sommets: (base..base + k).collect(),
+            uv: None,
+            matiere: p.matiere,
+            marques: p.marques,
+        });
     }
     surface::souder(&mut m, 1e-5, None);
     let ouvertes = recoudre(&mut m);
     // Les éclats que la couture a aplatis (une face repliée sur une arête) s'en vont.
-    let degenerees: Vec<bool> = (0..m.faces.len()).map(|f| geo::norme(m.normale_aire(f)) < 1e-14).collect();
+    let degenerees: Vec<bool> = (0..m.faces.len())
+        .map(|f| geo::norme(m.normale_aire(f)) < 1e-14)
+        .collect();
     if degenerees.contains(&true) {
         crate::poly::construction::retirer(&mut m, &degenerees);
     }
-    let ouvertes = if degenerees.contains(&true) { recoudre(&mut m) } else { ouvertes };
+    let ouvertes = if degenerees.contains(&true) {
+        recoudre(&mut m)
+    } else {
+        ouvertes
+    };
     if ouvertes > 0 || m.topo().is_err() {
         return Err(Erreur::de(
             Code::Booleen,
-            format!("boolean : le résultat n'est pas étanche ({ouvertes} arêtes ouvertes) — le plus souvent des faces de l'outil affleurent exactement celles du maillage, ou l'un des deux se recoupe lui-même. Fais DÉPASSER l'outil de quelques centimètres de chaque côté de la paroi qu'il traverse, décale-le d'un millimètre, ou unis d'abord les parties qui se chevauchent ({{op: \"boolean\", mode: \"union\"}})"),
+            format!(
+                "boolean : le résultat n'est pas étanche ({ouvertes} arêtes ouvertes) — le plus souvent des faces de l'outil affleurent exactement celles du maillage, ou l'un des deux se recoupe lui-même. Fais DÉPASSER l'outil de quelques centimètres de chaque côté de la paroi qu'il traverse, décale-le d'un millimètre, ou unis d'abord les parties qui se chevauchent ({{op: \"boolean\", mode: \"union\"}})"
+            ),
         ));
     }
     surface::dissoudre(&mut m, None, Some((0.05f64).to_radians().cos()), true)?;
     if m.ouvertures()? > 0 {
-        return Err(Erreur::de(Code::Booleen, "boolean : la refonte des morceaux coplanaires a ouvert le résultat (cas dégénéré) : décale l'outil d'un millimètre"));
+        return Err(Erreur::de(
+            Code::Booleen,
+            "boolean : la refonte des morceaux coplanaires a ouvert le résultat (cas dégénéré) : décale l'outil d'un millimètre",
+        ));
     }
     m.dans(plafonds)?;
     Ok(m)
