@@ -7,6 +7,7 @@ import {
 } from 'three';
 
 import {frameScene,bindOrbit} from './camera.js';
+import {createSceneEffects} from './scene-effects.js';
 import {validateSceneV2} from './scene-schema.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
@@ -184,6 +185,7 @@ function assemble(source,assets,high,measure=false){
   if(c.kind==='orthographic')camera.zoom=c.zoom??1;
   const target=tuple(c.target??[0,0,0]);
   camera.position.fromArray(c.position??[4,3,6]);camera.up.fromArray(c.up??[0,1,0]);camera.lookAt(target);
+  const effects=source.effects?.length?createSceneEffects(source.effects,objects,scene):undefined;
   const lamps=new Group();scene.add(lamps);
   for(const l of source.lights??[{kind:'ambient',intensity:1.6},{kind:'directional',direction:[-3,-5,-3],intensity:2}]){
     const color=toColor(l.color), intensity=l.intensity??1;
@@ -209,10 +211,11 @@ function assemble(source,assets,high,measure=false){
     }
   }
   let disposed=false;
-  return {scene,camera,target,objects,
+  return {scene,camera,target,objects,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values())}:{}),
     dispose(){
     if(disposed)return;disposed=true;
+    effects?.dispose();
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
     disposeAssetScenes(assets);
     for(const light of lamps.children)light.shadow?.dispose();
@@ -270,7 +273,13 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     }
   };
   let stopped=false,aspect=1,sized=false,fitted=false,orthoHalf;
-  const draw=()=>{require(!stopped,'renderer','disposed');renderer.render(built.scene,built.camera);updateLabels();};
+  const started=typeof performance!=='undefined'?performance.now():0;
+  // Effects follow an explicit time (seconds) when given, else wall-clock since mount.
+  const draw=(time)=>{
+    require(!stopped,'renderer','disposed');
+    built.effects?.update(Number.isFinite(time)?time:(performance.now()-started)/1000,built.camera,{viewportHeight:canvas.height||720});
+    renderer.render(built.scene,built.camera);updateLabels();
+  };
   try{
     renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
     applyClearColor();
@@ -323,7 +332,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       }
       built.camera.updateProjectionMatrix();
     },
-    render:draw,
+    render:time=>draw(time),
     dispose(){
       if(stopped)return;
       stopped=true;cleanup();

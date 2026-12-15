@@ -1,0 +1,51 @@
+{
+  "nodes": [
+    {"id": "ball", "primitive": {"kind": "sphere"}},
+    {"id": "floor", "primitive": {"kind": "plane"}}
+  ],
+  "valid": [
+    [],
+    [{"id": "sparks", "kind": "particles", "attach": "ball", "seed": 7, "rate": 100, "lifetime": 2,
+      "emitter": "cone", "angle": 20, "direction": [0, 1, 0], "speed": [1, 3], "gravity": [0, -9.8, 0],
+      "sizeOverLife": [4, 1], "alphaOverLife": [1, 0], "colorOverLife": ["#ffcc00", [1, 0, 0]],
+      "sprite": "star", "blend": "additive"}],
+    [{"id": "smoke", "kind": "particles", "rate": 10000, "lifetime": 2, "emitter": "box", "extent": [1, 0, 1], "sprite": "smoke"}],
+    [{"id": "scorch", "kind": "decals", "position": [0, 0.01, 0], "normal": [0, 1, 0], "size": [1, 1], "pattern": "splat", "color": "#222"}],
+    [{"id": "wake", "kind": "trails", "attach": "ball", "segments": 32, "duration": 1, "width": 0.2}],
+    [{"id": "tag", "kind": "billboards", "text": "Hello", "position": [0, 2, 0]},
+     {"id": "mark", "kind": "billboards", "icon": "arrow"}],
+    [{"id": "sea", "kind": "water", "size": [50, 50], "segments": 96, "waveHeight": 0.3, "foam": 0.5, "seed": 3, "enabled": false}],
+    [{"id": "fog", "kind": "volume", "size": [4, 3, 4], "density": 0.4, "shafts": 0.5, "lightDirection": [0, -1, 0]}],
+    [{"id": "aura", "kind": "glow", "attach": "ball", "color": "#66ccff", "intensity": 2}]
+  ],
+  "invalid": [
+    {"why": "unknown kind", "effects": [{"id": "a", "kind": "lava"}]},
+    {"why": "unknown field", "effects": [{"id": "a", "kind": "glow", "attach": "ball", "bogus": 1}]},
+    {"why": "field of another kind", "effects": [{"id": "a", "kind": "glow", "attach": "ball", "rate": 1}]},
+    {"why": "duplicate id", "effects": [{"id": "a", "kind": "volume"}, {"id": "a", "kind": "volume"}]},
+    {"why": "bad id", "effects": [{"id": "A b", "kind": "volume"}]},
+    {"why": "unknown attach", "effects": [{"id": "a", "kind": "volume", "attach": "nope"}]},
+    {"why": "trail without attach", "effects": [{"id": "a", "kind": "trails"}]},
+    {"why": "glow without attach", "effects": [{"id": "a", "kind": "glow"}]},
+    {"why": "particles missing rate", "effects": [{"id": "a", "kind": "particles", "lifetime": 1}]},
+    {"why": "per-effect particle budget", "effects": [{"id": "a", "kind": "particles", "rate": 10001, "lifetime": 2}]},
+    {"why": "total particle budget", "effects": [
+      {"id": "a", "kind": "particles", "rate": 10000, "lifetime": 2}, {"id": "b", "kind": "particles", "rate": 10000, "lifetime": 2},
+      {"id": "c", "kind": "particles", "rate": 10000, "lifetime": 2}, {"id": "d", "kind": "particles", "rate": 10000, "lifetime": 2},
+      {"id": "e", "kind": "particles", "rate": 10000, "lifetime": 2}, {"id": "f", "kind": "particles", "rate": 10000, "lifetime": 2}]},
+    {"why": "speed order", "effects": [{"id": "a", "kind": "particles", "rate": 1, "lifetime": 1, "speed": [3, 1]}]},
+    {"why": "curve too short", "effects": [{"id": "a", "kind": "particles", "rate": 1, "lifetime": 1, "sizeOverLife": [1]}]},
+    {"why": "zero direction", "effects": [{"id": "a", "kind": "particles", "rate": 1, "lifetime": 1, "direction": [0, 0, 0]}]},
+    {"why": "zero normal", "effects": [{"id": "a", "kind": "decals", "normal": [0, 0, 0]}]},
+    {"why": "billboard needs one of text/icon", "effects": [{"id": "a", "kind": "billboards"}]},
+    {"why": "billboard text and icon", "effects": [{"id": "a", "kind": "billboards", "text": "x", "icon": "disc"}]},
+    {"why": "bad color", "effects": [{"id": "a", "kind": "volume", "color": "red"}]},
+    {"why": "negative seed", "effects": [{"id": "a", "kind": "volume", "seed": -1}]},
+    {"why": "fractional seed", "effects": [{"id": "a", "kind": "volume", "seed": 1.5}]},
+    {"why": "water segments", "effects": [{"id": "a", "kind": "water", "segments": 1000}]},
+    {"why": "non boolean enabled", "effects": [{"id": "a", "kind": "volume", "enabled": 1}]},
+    {"why": "null value", "effects": [{"id": "a", "kind": "volume", "density": null}]},
+    {"why": "not an array", "effects": {"id": "a"}},
+    {"why": "too many effects", "generate": 65}
+  ]
+}

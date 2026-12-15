@@ -1,4 +1,5 @@
 import type {AssetCatalog} from './asset-catalog.js';
+import type {SceneEffect} from './scene-effects-schema.js';
 
 /** Local dimensions in metres. Capsule halfHeight excludes the hemispheres. */
 export type ScenePrimitive =
@@ -31,6 +32,8 @@ export type SceneMaterial = {
   {attenuationColor:SceneColor; attenuationDistance:number; thickness:number; transmission:number}
 );
 export type SceneV2 = {version:'2';title?:string;caption?:string;nodes:unknown[];
-  camera?:object;lights?:object[];materials?:SceneMaterial[];textures?:object[]};
+  camera?:object;lights?:object[];materials?:SceneMaterial[];textures?:object[];
+  /** Optional visual effects, at most 64. See scene-effects-schema.d.ts. */
+  effects?:SceneEffect[]};
 export type SceneAssetOptions={assetCatalog?:AssetCatalog};
 export function validateSceneV2(source:unknown,options?:SceneAssetOptions):SceneV2;

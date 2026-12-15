@@ -74,6 +74,14 @@
       "types": "./web/src/cinematic-three.d.ts",
       "import": "./web/src/cinematic-three.js"
     },
+    "./scene-effects": {
+      "types": "./web/src/scene-effects.d.ts",
+      "import": "./web/src/scene-effects.js"
+    },
+    "./scene-effects-sim": {
+      "types": "./web/src/scene-effects-sim.d.ts",
+      "import": "./web/src/scene-effects-sim.js"
+    },
     "./scene-v2": {
       "types": "./web/src/scene-v2.d.ts",
       "import": "./web/src/scene-v2.js"
