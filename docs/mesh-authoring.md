@@ -9,9 +9,12 @@ This is the engine-side implementation of the static path in #209.
 1. **Edit off the render loop.** Rust hosts use `this-3d-mesh-edit`. Browser
    hosts can build the same implementation to WASM and call `editMesh` with
    UTF-8 bytes from a Worker. Each call accepts a version-1 JSON request with
-   `mesh: {positions, faces}` and `operation`. Faces are CCW triples of
-   zero-based position indices, with optional per-corner `uv` and numeric
-   `material` slot. Coordinates are metres, Y up. Ops:
+   `mesh: {positions, faces}` and `operation`. Faces are CCW lists of
+   zero-based position indices (triangles for the historical operations,
+   any polygon for the stack), with optional per-corner `uv` and numeric
+   `material` slot. Coordinates are metres, Y up. The same document also
+   carries optional `sharp_edges` (`[a, b, sharpness]`), `colors`, `groups`,
+   `normals` and per-face `marks` (see the stack below). Ops:
    - `{"kind":"inspect"}`: validate and return vertex/triangle counts.
    - `{"kind":"subdivide","levels":1}`: four triangles per source triangle,
      preserving geometry and winding with one midpoint per topological edge.
@@ -25,6 +28,14 @@ This is the engine-side implementation of the static path in #209.
    - `{"kind":"sculpt","center":[0,0,0],"radius":1,"displacement":[0,.5,0]}`:
      local displacement with smooth falloff. It preserves topology and refuses
      locally collapsed or flipped faces. It is not a self-intersection solver.
+   - `{"kind":"apply_stack","ops":[...],"dry_run":false}`: up to 64 stack
+     operations (below), all or nothing, from `mesh` or from a shape when
+     `mesh` is omitted. Answers `{dry_run, mesh, journal, stats}`; with
+     `dry_run` the whole stack still runs (so it is validated and measured)
+     but `mesh` is not returned. A failure names the operation: `ops[3] — …`.
+   - Any stack operation as a single request: `{"kind":"extrude","select":"all","distance":1}`
+     answers the polygon document. `{"kind":"operations"}` lists the
+     catalogue (name, family, fields, help).
 2. **Preview before commit.** Commands return a separate candidate, not an
    in-place edit. Keep the previously accepted revision for undo. The wire
    interface refuses requests above 32 MiB and edits above 240,000 triangles
@@ -69,10 +80,77 @@ Use a host-selected `revision` compatible with the catalog ID grammar. For
 repeat placement and LODs, use a stable visual parent in the scene consumer;
 the geometry may be replaced without recreating the world.
 
+## One editor: the operation stack
+
+`crates/mesh-edit` is the only mesh editor. Its model is the polygonal mesh
+(`poly::Maillage`: n-gon faces, per-corner UVs, material slot, tag bits, sharp
+edges with sharpness levels, optional vertex colours, vertex groups and frozen
+shading normals). The triangle `Mesh` of the first four operations is the
+special case: `poly::tri::{from_mesh, to_mesh}` convert (absent material is 0
+and comes back absent). The stack is the `modelage` format of this-game
+(`{op, select?, …}`, declarative selectors `box`, `sphere`, `plane`, `normal`,
+`tag`, `island`, `loop`, `sharp`, `boundary`, `vertex`, `any`, `not`, `rim`,
+`grow`, `shrink`); `modelage` was ported from `this-rs/this-game`
+`crates/modelage` (same organisation) with its tests, and its identifiers
+stay in French so that this-game can drop its crate by changing a dependency.
+
+Errors keep the engine model: `Error` (budget, empty, non-manifold edge or
+vertex, …, plus `Parameter`, `Selection`, `NotClosed`, `Boolean`); a stack
+error is an `Erreur {code, motif}` whose `kind()` is the matching `Error`. The
+stack refuses non-manifold edges **and pinched vertices**, uses the engine
+`Limits` (triangles count against `max_faces`) and stops at 64 operations.
+
+Attributes (colours, groups, frozen normals) survive only operations that keep
+the vertex/face indexing (`pile::CONSERVENT`: transform, deformations, sculpt,
+paint, normals, shrinkwrap, uv, tag, material, crease, symmetrize…); any other
+operation drops them and says so in the journal. Paint and freeze normals last.
+
+### Audit, operation by operation
+
+“(a)” is the engine editor before this change, “(b)” the `modelage` crate.
+
+| Operation | (a) | (b) | Notes (semantics / parameters) |
+|---|---|---|---|
+| inspect | yes | – | wire only; now also `stats` on `apply_stack` |
+| box, grid, cylinder, sphere, torus, lathe, sweep, loft, prism | – | yes | ported as is; quads, y up, CCW from outside |
+| transform, extrude, inset, bevel, bevel_vertices, loop_cut, cut, bridge, fill, solidify, mirror, array, delete | – | yes | ported as is |
+| subdivide | midpoint 1→4 (`levels`) | Catmull-Clark (`levels`, `smooth`) | **unified**: one `subdivide` with `scheme` = `catmull_clark` (default, b), `midpoint` or `loop` (a, same code); wire `kind:"subdivide"` with only `levels` keeps the historical midpoint meaning |
+| subdivide_loop | yes (`creases` list) | – | = `subdivide scheme:"loop"`; creases come from `vives` (sharpness 255) and come back as such; wire kind kept |
+| crease | explicit list on `subdivide_loop` | `vives` with sharpness 1–254 or 255 | one model: `vives`; (a)'s list is the 255 case |
+| sculpt | one radial displacement, smooth falloff, **refuses folded faces** | – | legacy wire shape kept (`displacement`); same falloff curve (`Falloff::Smooth`). The stack `sculpt` is the brush family below and does not run the fold check (the final validation still refuses zero-area faces) |
+| smooth, inflate, flatten | – | yes (global, `select`) | ported; the new `sculpt` brushes are the local, falloff-driven versions |
+| weld, merge, dissolve, triangulate, quads, flip, orient, decimate | – | yes | ported; `decimate` gains protected sharp edges through `retopo` |
+| boolean | – | yes | union/difference/intersection, closed volumes, tool = sub-stack |
+| uv | – | box, planar, cylindrical, spherical, unwrap | ported; `unwrap` gains `seams` (edges islands cannot cross, besides `vives`) |
+| twist, bend, taper, spherify, lattice, noise | – | yes | ported |
+| tag, material | – (material slot on faces) | yes | ported; material is 16 bits in the stack |
+| **sculpt** brushes | radial only | – | new: `smooth inflate pinch flatten grab crease clay`; `falloff` (`smooth linear sharp root sphere constant`) + `falloff_power`; `strength` is a fraction for smooth/pinch/flatten and metres for inflate/crease/clay; `symmetry`, `iterations`, `select` mask, `normal`, `direction` |
+| **symmetry**, **symmetrize** | – | – | new: global mirror planes shared by sculpt/paint; `symmetrize` snaps the mirror vertices of one side onto the other without changing topology |
+| **paint** | – | – | new: vertex colour + named groups (≤16), `blend add subtract multiply`, by selection or brush with falloff and symmetry |
+| **normals** | – | – | new: `smooth` (angle, default 30°), `recalc` (180°), `flat`, `custom` (`normal`, `from`, `toward`, `blend`), `clear`; area/angle/uniform weighting; creases always cut |
+| **knife** | – | `cut` (plane through everything) | new: free polyline swept along `direction`; cuts faces crossed end to end, shares split vertices with neighbours, interpolates UVs |
+| **shrinkwrap** | – | – | new: onto a sub-stack mesh, a plane or a sphere; `nearest` or `project`; `offset`, `factor` |
+| **remesh** | – | – | new: `voxel` (closed volume → quads, exact edge crossings, Taubin smoothing) and `isotropic` (split/collapse/flip/relax/reproject, borders and sharp edges kept) |
+| **retopo** | – | `decimate` + `quads` | new: decimation that protects creases and angle > `angle`, then quad pairing |
+
+## Deduplication decisions
+
+| Duplicated | Decision |
+|---|---|
+| two mesh models (triangle `Mesh` vs polygon `Maillage`) | polygon model is the editing model; `Mesh` kept as the exchange/API type with `poly::tri` conversions |
+| two budgets (`Limits` vs `Plafonds`) | `Plafonds` is now an alias of `Limits` |
+| two error types | both kept, linked by `Erreur::kind()` / `From<Error>` |
+| subdivision (midpoint, Loop, Catmull-Clark) | one `subdivide` operation with `scheme`; no second implementation of midpoint/Loop |
+| creases (list vs sharpness map) | `vives` map; the list is derived |
+| radial sculpt vs brush falloff | one falloff function; legacy shape kept for compatibility |
+| non-manifold vertex rule (only in (a)) | now enforced by the polygon validator too |
+| vector helpers (`delta`, `dot`, midpoint) | (a) uses `poly::geo` |
+
 ## Reproduce
 
 ```sh
 cargo test --locked -p this-3d-mesh-edit
+cargo run --release -p this-3d-mesh-edit --example bench   # cost of each operation
 npm ci --prefix web --ignore-scripts
 node --test web/test/mesh-asset.test.mjs
 # Requires the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.130.
@@ -96,8 +174,12 @@ being cooked; use Loop’s refined crease list after subdivision. A terminating
 crease does not split a vertex if its fan remains connected around the other
 side. The authored mesh, colliders and runtime remain unchanged.
 
-No angle-based crease detection, topology-changing brush, arbitrary model-to-editable mesh
-conversion, skinned/morphed retopology, runtime streaming, or Leptos render
+The stack does not run a global self-intersection solver, and `knife` leaves faces it
+crosses only partly (or concave faces cut several times). Voxel remesh needs a closed
+volume and rounds sharp features (no feature snapping); isotropic remesh drops UVs and
+reprojects by brute force (skipped above 80 million tests); `retopo` is decimation plus
+greedy quad pairing, not a field-aligned quad remesher. Shrinkwrap refuses above 60 million
+vertex×triangle tests. No arbitrary model-to-editable mesh conversion, skinned/morphed retopology, runtime streaming, or Leptos render
 parity is implied. The Rust kernel and WASM binding share code, and Three.js
 is the exercised renderer. The host (e.g. this-game) owns the persistent
 asset registry, camera-driven policy, permission to read source files, and

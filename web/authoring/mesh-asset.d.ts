@@ -16,3 +16,20 @@ export interface MeshAssetShading {
 export function cookStaticMeshGlb(mesh: StaticMeshAsset, options?: MeshAssetShading): Uint8Array;
 /** Cook bounded face-order partitions with normals shared across boundaries. */
 export function cookStaticMeshGlbParts(mesh: StaticMeshAsset, options?: MeshAssetShading & {readonly facesPerPart?: number}): Uint8Array[];
+/** Editor document: polygons, sharp edges and attributes as returned by the Rust editor. */
+export interface MeshEditDocument {
+  readonly positions: readonly (readonly [number, number, number])[];
+  readonly faces: readonly { readonly vertices: readonly number[]; readonly uv?: readonly MeshAssetUv[]; readonly material?: number; readonly marks?: number }[];
+  /** `[a, b, sharpness]`, 1..254 levels or 255 for always. */
+  readonly sharp_edges?: readonly (readonly [number, number, number])[];
+  readonly colors?: readonly (readonly [number, number, number, number])[];
+  readonly groups?: Readonly<Record<string, readonly number[]>>;
+  readonly normals?: readonly (readonly (readonly [number, number, number])[])[];
+}
+export interface MeshEditOptions { readonly mesh?: MeshEditDocument | StaticMeshAsset; readonly limits?: { readonly max_vertices: number; readonly max_faces: number } }
+/** One operation request: `{kind:'operations'}` lists the catalogue; any stack operation name is a `kind`. */
+export function meshEditRequest(operation: { readonly kind: string; readonly [field: string]: unknown }, options?: MeshEditOptions): string;
+/** A stack of 1 to 64 `{op, select?, ...}` operations; `dryRun` validates and measures without the mesh. */
+export function applyStackRequest(ops: readonly { readonly op: string; readonly [field: string]: unknown }[], options?: MeshEditOptions & { readonly dryRun?: boolean }): string;
+/** Triangle mesh and creases for the cook; throws on polygons (triangulate first). */
+export function toStaticMesh(document: MeshEditDocument): { readonly mesh: StaticMeshAsset; readonly creases: readonly (readonly [number, number])[] };

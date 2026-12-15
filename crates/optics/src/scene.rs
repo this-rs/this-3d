@@ -1,10 +1,12 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "accel.rs"]
 mod accel;
+#[path = "effects.rs"]
+mod effects;
 pub(crate) use accel::Candidates;
 #[path = "scene_graph.rs"]
 mod graph;
@@ -455,7 +457,7 @@ impl Scene {
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
             &doc,
-            "version title caption camera lights materials textures nodes",
+            "version title caption camera lights materials textures nodes effects",
         )?;
         let textures = material::parse_textures(&doc)?;
         check(doc["version"] == "2", "expected scene v2")?;
@@ -502,6 +504,11 @@ impl Scene {
                 objects.extend(parsed);
             }
         }
+        let names = nodes
+            .iter()
+            .map(identifier)
+            .collect::<Result<BTreeSet<_>>>()?;
+        effects::validate(&doc, &names)?;
         // IDs are deterministic lexical slots; instances of one node keep their
         // declared order. A change to this list resets history.
         objects.sort_by(|a, b| a.name.cmp(&b.name));

@@ -1,12 +1,15 @@
 import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
 import type {SceneAssetOptions} from './scene-schema.js';
+import type {SceneEffects} from './scene-effects.js';
 export type {ScenePrimitive, SceneV2, SceneAssetNode, ScenePrimitiveNode, SceneMeshNode, SceneMesh, SceneInstance,
   SceneMaterial, SceneTexture, SceneProceduralTexture, SceneProceduralType, SceneAssetOptions} from './scene-schema.js';
 export {validateSceneV2, alphaMode} from './scene-schema.js';
 
 /** A node with `instances` is an InstancedMesh (a Mesh) under the node transform. */
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
-  scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;dispose():void;
+  scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
+  /** Present only when the document declares `effects`. */
+  effects?: SceneEffects;dispose():void;
 };
 /** CPU backing buffers and Three objects owned at assembly; not GPU memory. */
 export type AssembledSceneFootprint=Readonly<{
@@ -33,7 +36,8 @@ export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;
-  render():void;
+  /** Draws one frame. `time` (seconds) drives effects deterministically; default is time since mount. */
+  render(time?:number):void;
   fit():boolean;
 };
 export function buildSceneV2(source:unknown,options?:SceneQualityOptions):BuiltSceneV2;

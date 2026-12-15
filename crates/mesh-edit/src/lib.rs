@@ -60,6 +60,14 @@ pub enum Error {
     InvalidBrush,
     FoldedFace,
     InvalidCrease,
+    /// A stack operation parameter is missing, unknown or out of range.
+    Parameter,
+    /// A selector designates nothing, or not what the operation needs.
+    Selection,
+    /// A closed volume was expected.
+    NotClosed,
+    /// A boolean could not produce a watertight volume.
+    Boolean,
 }
 
 impl std::fmt::Display for Error {
@@ -83,13 +91,7 @@ fn coordinates<const N: usize>(point: [f64; N]) -> bool {
         .all(|coordinate| coordinate.abs() <= MAX_COORD)
 }
 
-fn delta(a: Point, b: Point) -> Point {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+use poly::geo::{moins as delta, scalaire as dot};
 
 fn normal(positions: &[Point], face: [u32; 3]) -> Point {
     let [a, b, c] = face.map(|i| positions[i as usize]);
@@ -420,8 +422,8 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
         let [x, y, z] = delta(*p, brush.center);
         let distance = x.hypot(y).hypot(z);
         if distance < brush.radius {
-            let t = (1.0 - distance / brush.radius).clamp(0.0, 1.0);
-            let weight = t * t * (3.0 - 2.0 * t);
+            // Même courbe que les brosses de la pile (`poly::sculpt::Falloff::Smooth`).
+            let weight = poly::sculpt::Falloff::Smooth.weight(distance / brush.radius, 1.0);
             for (v, d) in p.iter_mut().zip(brush.displacement) {
                 *v += weight * d;
             }
@@ -445,4 +447,6 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
     Ok(out)
 }
 
+pub mod poly;
+pub mod stack;
 pub mod wire;
