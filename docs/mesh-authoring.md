@@ -244,3 +244,6 @@ the specified envelope, not necessarily a collision in an open bore. Tilt,
 tessellated surfaces, manufacturing uncertainty and the path of insertion
 are outside this query. The same calculation is available to native Rust as
 `this_3d_mesh_edit::mechanical_fit::measure_parallel_pin`.
+
+See [agent-driven modeling qualification](agent-modeling-qualification.md)
+for the capability inventory and paired correctness/token evaluation protocol.
