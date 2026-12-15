@@ -33,6 +33,15 @@ This is the engine-side implementation of the static path in #209.
      `mesh` is omitted. Answers `{dry_run, mesh, journal, stats}`; with
      `dry_run` the whole stack still runs (so it is validated and measured)
      but `mesh` is not returned. A failure names the operation: `ops[3] — …`.
+   - `{"kind":"section","axis":"z","at_m":0.45}`: inspect a closed, consistently
+     oriented surface without editing it. Returns contours in `loops_m` (XY
+     for Z, YZ for X, ZX for Y; closing point omitted), `signed_areas_m2`,
+     `algebraic_area_m2` and `perimeter_m`. Outer and hole orientations
+     add and subtract; area is algebraic, not union area for nested overlapping
+     shells. The bounded query refuses more than 2048 cut segments or 256
+     corners in a source face, open or invalid topology, planes within 1 nm of
+     a used vertex, and crossing/touching contours. This does not certify
+     intersection-freedom elsewhere on the surface.
    - Any stack operation as a single request: `{"kind":"extrude","select":"all","distance":1}`
      answers the polygon document. `{"kind":"operations"}` lists the
      catalogue (name, family, fields, help). For compact tool discovery,

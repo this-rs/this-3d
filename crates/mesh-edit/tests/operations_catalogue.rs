@@ -21,7 +21,7 @@ fn narrow_catalogue_is_derived_from_the_legacy_unfiltered_response() {
     assert!(summary.get("operations").is_none());
     assert_eq!(
         summary["read_only"],
-        json!(["measure", "measure_parallel_pin"])
+        json!(["measure", "measure_parallel_pin", "section"])
     );
     let families = summary["families"].as_object().unwrap();
     assert!(families.len() > 1);

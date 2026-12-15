@@ -448,6 +448,7 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
 }
 
 pub mod measure;
+pub mod section;
 pub mod mechanical_fit;
 pub mod poly;
 pub mod stack;

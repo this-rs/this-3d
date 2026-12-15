@@ -9,6 +9,7 @@
 //!   omitted to start from a shape.
 //! - `{kind: "operations"}` lists every stack operation (name, family, fields, help).
 //! - `{kind: "measure"}` inspects the supplied polygonal surface without editing it.
+//! - `{kind: "section", axis: "x"|"y"|"z", at_m}` computes bounded closed contours.
 //! - `{kind: "measure_parallel_pin", spec: {…}, radial_min_m, axial_min_m}` measures
 //!   an ideal static cylindrical fit and checks explicitly supplied acceptance margins.
 //! - Any other `kind` is one stack operation (`{kind: "extrude", select: "all", distance: 1}`),
@@ -254,6 +255,35 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
             &crate::measure::measure(&mesh, limits).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string());
+    }
+    if operation.get("kind").and_then(Value::as_str) == Some("section") {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Plane {
+            axis: String,
+            at_m: f64,
+        }
+        operation.remove("kind");
+        let p: Plane = serde_json::from_value(Value::Object(operation))
+            .map_err(|e| format!("section: {e}"))?;
+        let axis = match p.axis.as_str() {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => return Err("section axis must be x, y or z".into()),
+        };
+        let doc = document.ok_or("section needs a mesh")?;
+        if doc.faces.iter().any(|f| f.vertices.len() > 256) {
+            return Err("section accepts at most 256 corners per face".into());
+        }
+        let polygon = to_poly(doc)?;
+        polygon.valider(limits).map_err(|e| e.to_string())?;
+        let mesh = poly::tri::to_mesh(&polygon);
+        if mesh.faces.len() != polygon.triangles() {
+            return Err("section could not triangulate the entire surface".into());
+        }
+        let section = crate::section::section(&mesh, limits, axis, p.at_m)?;
+        return serde_json::to_vec(&section).map_err(|e| e.to_string());
     }
     if operation.get("kind").and_then(Value::as_str) == Some("measure_parallel_pin") {
         if document.is_some() {

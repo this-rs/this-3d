@@ -43,7 +43,7 @@ pub(super) fn describe(request: Map<String, Value>) -> Result<Vec<u8>, String> {
             *counts.entry(family).or_default() += 1;
         }
         result["families"] = json!(counts);
-        result["read_only"] = json!(["measure", "measure_parallel_pin"]);
+        result["read_only"] = json!(["measure", "measure_parallel_pin", "section"]);
     } else {
         let rows: Vec<_> = crate::poly::operations()
             .filter(|(op, group, _, _)| {
