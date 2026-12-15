@@ -36,6 +36,7 @@ function particles(spec){
   g.setAttribute('position',new BufferAttribute(pos,3).setUsage(35048));
   g.setAttribute('aColor',new BufferAttribute(col,4).setUsage(35048));
   g.setAttribute('aSize',new BufferAttribute(size,1).setUsage(35048));
+  const uploads=[g.attributes.position,g.attributes.aColor,g.attributes.aSize];
   const m=new ShaderMaterial({transparent:true,depthWrite:false,blending:blendOf(s.blend),
     uniforms:{uScale:{value:500},uKind:{value:KIND[s.sprite]},uSeed:{value:(s.seed%1024)/1024}},
     vertexShader:`attribute vec4 aColor;attribute float aSize;uniform float uScale;varying vec4 vC;
@@ -50,7 +51,13 @@ function particles(spec){
       m.uniforms.uScale.value=ctx.pointScale;
       const live=fillParticles(s,t,pos,col,size);
       g.setDrawRange(0,live);
-      g.attributes.position.needsUpdate=g.attributes.aColor.needsUpdate=g.attributes.aSize.needsUpdate=true;
+      if(live===0)return;
+      // The simulator writes a packed live prefix. No draw reads its unused tail.
+      for(const attribute of uploads){
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0,live*attribute.itemSize);
+        attribute.needsUpdate=true;
+      }
     }};
 }
 
