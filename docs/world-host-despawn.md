@@ -42,3 +42,22 @@ This does not delete scene document nodes or assets, drive renderer
 visibility, respawn or reuse IDs, retire actors/joint graphs, authorize
 host commands over the network, or add native/WASM runner lifecycle
 commands. The host owns view binding, replication and those policies.
+
+## Optional body generation guard
+
+A host can resolve `world.rigidBodyReference(id)` for a live dynamic body. The
+read-only method returns a detached `{body, generation}`: initially authored
+bodies have generation 0; a reserved body born later uses its accepted birth
+tick. It returns nothing for a reserved/removed body, actor, or fixed/kinematic
+body. Add that reference to a wrench or host despawn command alongside the
+usual `atTick`. A mismatched generation rejects the whole batch before any
+mutations, even when the ID and current tick are otherwise valid. The guard
+is retained in accepted receipts, so same-build cold or checkpoint replay
+must validate it too. Existing commands without the optional guard retain
+their existing meaning and receipt shape.
+
+This guard distinguishes different birth ticks across replay branches of
+the same document (e.g. born at 1 vs born at 2). It is not a session ID,
+authorization capability, cross-document identifier, scope namespace or a
+complete reusable entity lifecycle. Two independently replayed births of the
+same authored ID at the same tick intentionally have the same generation.

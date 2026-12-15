@@ -27,10 +27,11 @@ export type WorldDocument = {
 };
 export type Intent = {actor: string; observedAt: number; move: [number,number]; jump?: boolean};
 /** One trusted-host wrench at the current, pre-step tick, in world-space N/N·m. */
-export type BodyWrench = {body: string; atTick: number} & (
+export type RigidBodyReference = {body: string; generation: number};
+export type BodyWrench = {body: string; atTick: number; generation?: number} & (
   {force: Vec3Array; torque?: Vec3Array} | {force?: Vec3Array; torque: Vec3Array}
 );
-export type AppliedBodyWrench = {body: string; atTick: number; force: Vec3Array; torque: Vec3Array};
+export type AppliedBodyWrench = {body: string; atTick: number; generation?: number; force: Vec3Array; torque: Vec3Array};
 /** Current trusted-host dynamic state; values are detached from the world. */
 export type RigidBodyKinematics = {
   id: string;
@@ -111,7 +112,7 @@ export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
 export type Observation = {tick: number; self: Pose; visible: Pose[]};
 export type HostSpawn = {body:string; atTick:number};
 export type Spawn = {id:string; tick:number; position:Vec3Array};
-export type HostDespawn = {body: string; atTick: number};
+export type HostDespawn = {body: string; atTick: number; generation?: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
@@ -121,6 +122,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
+  /** Resolve the live dynamic body's generation (authored = 0, hosted = birth tick). */
+  rigidBodyReference(id: string): RigidBodyReference | undefined;
   rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
   /** Sample a detached current-tick soft point handle; applies nothing. */
   pointSpring(spec: PointSpringSpec): AppliedBodyWrench;
