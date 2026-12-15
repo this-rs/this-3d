@@ -48,7 +48,7 @@ impl<'a> Args<'a> {
             }),
             Some(v) => v
                 .as_u64()
-                .map(|x| x as usize)
+                .and_then(|x| usize::try_from(x).ok())
                 .filter(|x| (min..=max).contains(x))
                 .ok_or_else(|| {
                     self.refus(format!(
