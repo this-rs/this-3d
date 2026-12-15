@@ -269,6 +269,16 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const p=body.translation(), {x,y,z,w}=body.rotation();
       return {id,position:xyz(p),rotation:[x,y,z,w]};
     };
+    const rigidBodyGeneration=id=>births.get(id)?.tick??0;
+    const rigidBodyReference=id=>{
+      live();
+      if(!dynamicBodies.has(id)||!world.props.has(id))return undefined;
+      return {body:id,generation:rigidBodyGeneration(id)};
+    };
+    const assertBodyGeneration=(body,generation)=>{
+      if(generation!==undefined&&(!int(generation,0,MAX_TICK)||generation!==rigidBodyGeneration(body)))
+        throw new TypeError('Invalid or stale body generation');
+    };
     const rigidBodyKinematics=id=>{
       live();
       if(!dynamicBodies.has(id))return undefined;
@@ -478,23 +488,26 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       object(options,['wrenches','despawns','spawns'],'step options');
       const wrenches=[], seen=new Set();
       for(const command of list(options.wrenches===undefined?[]:options.wrenches,dynamicBodies.size,'wrenches')){
-        object(command,['body','atTick','force','torque'],'wrench');
-        const {body,atTick,force,torque}=command;
+        object(command,['body','atTick','force','torque','generation'],'wrench');
+        const {body,atTick,force,torque,generation}=command;
         if(!dynamicBodies.has(body)||!world.props.has(body)||seen.has(body)||atTick!==current||
            (force===undefined&&torque===undefined)||(force!==undefined&&!wrenchVector(force))||
            (torque!==undefined&&!wrenchVector(torque)))throw new TypeError('Invalid or stale body wrench');
+        assertBodyGeneration(body,generation);
         seen.add(body);
-        wrenches.push({body,atTick,force:force?.map(x=>x||0)??zero(),torque:torque?.map(x=>x||0)??zero()});
+        wrenches.push({body,atTick,force:force?.map(x=>x||0)??zero(),torque:torque?.map(x=>x||0)??zero(),
+          ...(generation===undefined?{}:{generation})});
       }
       wrenches.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const despawns=[], removing=new Set();
       for(const command of list(options.despawns===undefined?[]:options.despawns,32,'host despawns')){
-        object(command,['body','atTick'],'host despawn');
-        const {body,atTick}=command;
+        object(command,['body','atTick','generation'],'host despawn');
+        const {body,atTick,generation}=command;
         if(!hostRemovable(body)||!world.props.has(body)||removing.has(body)||seen.has(body)||atTick!==current)
           throw new TypeError('Invalid, conflicting or stale host despawn');
+        assertBodyGeneration(body,generation);
         removing.add(body);
-        despawns.push({body,atTick});
+        despawns.push({body,atTick,...(generation===undefined?{}:{generation})});
       }
       despawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const spawns=[], adding=new Set();
@@ -594,7 +607,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return receipt;
     };
     return {
-      get tick(){return tickNow()},pose,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
+      get tick(){return tickNow()},pose,rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
