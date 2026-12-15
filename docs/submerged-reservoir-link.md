@@ -85,3 +85,20 @@ conductance means a closed/undriven port and imposes no wet boundary.
 Receipts are signed volumes, not rates. On refusal neither branch changes
 any surface. No pipe inertia, partially wetted flow, porous material, or
 coupling to the engine world is implied.
+
+## Two rectangular ports across wetting regimes
+
+Use `RectangularJunction` for two fixed rectangular openings on three
+constant-area tanks (0→1 and 0→2). A branch can be dry, flow over its sill
+into air, or be partially or fully drowned. Evaluate both instantaneous
+slot discharges from the same head state and apply one checked inventory
+update. A closed branch transfers zero regardless of its wetting regime.
+The same first-order energy and height guards as the submerged junction
+apply. A step that would draw a flowing donor through its sill is refused
+without changing any tank; shorten the step before retrying.
+
+This is not a general hydraulic network, second-order method, or coupled
+World feature. The reference test integrates pressure strips separately
+and then a symmetric equivalent two-tank system with RK4. It checks both
+the sill crossing and the top crossing and verifies that the completely
+drowned law agrees with the existing simultaneous submerged operator.

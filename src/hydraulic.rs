@@ -312,23 +312,93 @@ impl SubmergedJunction {
         let v = core::array::from_fn(|i| {
             dt_s * self.links[i].instantaneous_submerged_discharge(gap[i])
         });
-        let net = [-(v[0] + v[1]), v[0], v[1]];
-        let dh: [f64; 3] = core::array::from_fn(|i| net[i] / self.areas_m2[i]);
-        let next: [f64; 3] = core::array::from_fn(|i| old[i] + dh[i]);
-        let min = old.into_iter().fold(f64::INFINITY, f64::min);
-        let max = old.into_iter().fold(f64::NEG_INFINITY, f64::max);
-        // Divide potential energy by rho*g. For the shared update:
-        // delta E = -sum(v_i*gap_i) + sum(net_i*dh_i)/2.
-        // Compare terms rather than subtracting two large energies.
-        let loss = v[0] * gap[0] + v[1] * gap[1];
-        let correction = 0.5 * (net[0] * dh[0] + (net[1] * dh[1] + net[2] * dh[2]));
-        if correction > loss || !next.iter().all(|h| (min..=max).contains(h)) {
-            return Err(ExchangeError::TimeStep);
-        }
+        let next = simultaneous_heights(old, self.areas_m2, v)?;
         if !admitted(next) {
             return Err(ExchangeError::UnsubmergedPort);
         }
         *surfaces_m = next;
         Ok(v)
     }
+}
+
+/// Three constant-area tanks with fixed vertical rectangular ports 0→1 and
+/// 0→2. A port can start dry, partly wetted, or fully submerged. Each uses
+/// the same old head state and both publish as one bounded, explicit step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RectangularJunction {
+    areas_m2: [f64; 3],
+    slots: [RectangularSlot; 2],
+}
+
+impl RectangularJunction {
+    /// Plan areas, sill and top elevations, slot widths, discharge
+    /// coefficients and gravity; see RectangularSlot for geometric ranges.
+    pub fn new(
+        areas_m2: [f64; 3],
+        sills_m: [f64; 2],
+        tops_m: [f64; 2],
+        widths_m: [f64; 2],
+        coefficients: [f64; 2],
+        gravity_m_s2: f64,
+    ) -> Result<Self, ExchangeError> {
+        let slot = |i: usize| {
+            RectangularSlot::new(
+                [areas_m2[0], areas_m2[i + 1]],
+                sills_m[i],
+                tops_m[i],
+                widths_m[i],
+                coefficients[i],
+                gravity_m_s2,
+            )
+        };
+        Ok(Self {
+            areas_m2,
+            slots: [slot(0)?, slot(1)?],
+        })
+    }
+
+    /// Return signed volumes per port in m³ before height rounding. Like
+    /// SubmergedJunction, this is first-order (not either exact pair step).
+    /// Reject a step that overdraws a flowing donor past its sill, grows
+    /// potential energy, or exceeds the old height range. A failure changes
+    /// no height; after TimeStep the caller may retry with a smaller step.
+    pub fn advance(self, surfaces_m: &mut [f64; 3], dt_s: f64) -> Result<[f64; 2], ExchangeError> {
+        if !(0. ..=3600.).contains(&dt_s) {
+            return Err(ExchangeError::TimeStep);
+        }
+        let old = *surfaces_m;
+        let v = [
+            dt_s * self.slots[0].discharge([old[0], old[1]])?,
+            dt_s * self.slots[1].discharge([old[0], old[2]])?,
+        ];
+        let next = simultaneous_heights(old, self.areas_m2, v)?;
+        for (i, volume) in v.iter().copied().enumerate() {
+            let donor = if volume > 0. { 0 } else { i + 1 };
+            if volume != 0. && next[donor] < self.slots[i].sill_m {
+                return Err(ExchangeError::TimeStep);
+            }
+        }
+        *surfaces_m = next;
+        Ok(v)
+    }
+}
+
+fn simultaneous_heights(
+    old: [f64; 3],
+    areas: [f64; 3],
+    v: [f64; 2],
+) -> Result<[f64; 3], ExchangeError> {
+    let net = [-(v[0] + v[1]), v[0], v[1]];
+    let dh: [f64; 3] = core::array::from_fn(|i| net[i] / areas[i]);
+    let next: [f64; 3] = core::array::from_fn(|i| old[i] + dh[i]);
+    let min = old.into_iter().fold(f64::INFINITY, f64::min);
+    let max = old.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    // Compare the change of potential energy divided by rho*g without
+    // subtracting totals: delta E = -sum(v_i*gap_i) + sum(net_i*dh_i)/2.
+    let loss = v[0] * (old[0] - old[1]) + v[1] * (old[0] - old[2]);
+    let correction = 0.5 * (net[0] * dh[0] + (net[1] * dh[1] + net[2] * dh[2]));
+    if correction > loss || !next.iter().all(|h| (min..=max).contains(h)) {
+        return Err(ExchangeError::TimeStep);
+    }
+    Ok(next)
 }
