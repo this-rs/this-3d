@@ -27,6 +27,7 @@ export function assembledResources(scene,ownedMaterials,ownedTextures){
       for(const attribute of Object.values(g.attributes))add(attribute);
       for(const attributes of Object.values(g.morphAttributes))for(const attribute of attributes)add(attribute);
     }
+    add(object.instanceMatrix);
     if(object.material)for(const m of [object.material].flat())materials.add(m);
   });
   for(const m of materials)for(const value of Object.values(m))if(value?.isTexture)textures.add(value);

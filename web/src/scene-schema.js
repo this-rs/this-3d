@@ -1,9 +1,12 @@
 import {SCENE_PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
+import {SCENE_TABLE as T} from './scene-table.js';
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
 import {validateEnvironment,validatePost,validateShadow,validateExtraLight,LIGHT_KINDS_EXTRA} from './scene-environment-schema.js';
 import {validateSceneEffects} from './scene-effects-schema.js';
 
-const UNIT = ['metallic','roughness','opacity','alphaCutoff','transmission'];
+// Field lists, limits and texture parameter ranges come from the table shared
+// with the Rust optics parser (crates/optics/src/scene-table.json).
+const L = T.limits;
 
 const keys = s => new Set(s.split(' '));
 const require = (ok, path, detail) => {if (!ok) throw new TypeError(path + ': ' + detail)};
@@ -23,6 +26,57 @@ const field = (v, check, path) => {if (v !== undefined) require(check(v), path, 
 const addId = (map, row, p) => {id(row.id,p);require(!map.has(row.id),p,'duplicate id');map.set(row.id,row)};
 const isBool = v => typeof v === 'boolean';
 const isColor = v => (typeof v === 'string' && /^#?(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(v)) || vec(v,3,0,1);
+// Procedural texture generators live in procedural-texture.js; this is only admission.
+function validateProcedural(q){
+  record(q,keys(T.fields.procedural),'texture.procedural');
+  const types=T.procedural.types;
+  require(typeof q.type==='string'&&Object.hasOwn(types,q.type),'texture.type','unsupported procedural type');
+  for (const k of ['color','colorA','colorB']) field(q[k],isColor,'texture.'+k);
+  for (const [k,r] of Object.entries(T.procedural.params)) {
+    field(q[k],v=>(!r.int||Number.isInteger(v))&&num(v,r.min,r.max),'texture.'+k);
+    require(q[k]===undefined||k==='scale'||types[q.type].includes(k),'texture.'+k,'not applicable to '+q.type);
+  }
+  field(q.cutout,isBool,'texture.cutout');
+}
+
+export const textureSlots=m=>T.textureSlots.filter(k=>m[k]!==undefined);
+/** Effective alpha mode: explicit, else derived (blend below opacity 1, mask above cutoff 0; legacy materials may be both). */
+export const alphaMode=m=>m.alphaMode??((m.opacity??1)<1?'blend':(m.alphaCutoff??0)>0?'mask':'opaque');
+
+// Material admission: PBR scalars, clearcoat/sheen, texture slots, mapping, vertex colors, alpha.
+function validateMaterial(m,textures){
+  record(m,keys(T.fields.material),'material');
+  for (const [k,[lo,hi]] of Object.entries(T.materialRanges)) field(m[k],v=>num(v,lo,hi),'material.'+k);
+  for (const k of ['baseColor','emissive','attenuationColor','sheenColor']) field(m[k],isColor,'material.'+k);
+  for (const k of ['doubleSided','vertexColors']) field(m[k],isBool,'material.'+k);
+  for (const k of ['mapping','alphaMode']) field(m[k],v=>T.enums[k].includes(v),'material.'+k);
+  if (m.transmission>0) {
+    require((m.opacity??1)===1&&(m.metallic??0)===0&&(m.alphaCutoff??0)===0&&(m.alphaMode??'opaque')==='opaque',
+      'material.transmission','requires opacity 1, metallic 0 and alphaCutoff 0');
+  } else {
+    require(m.thickness===undefined&&m.attenuationColor===undefined&&m.attenuationDistance===undefined,
+      'material.transmission','thickness and attenuation require positive transmission');
+  }
+  if (m.attenuationColor!==undefined||m.attenuationDistance!==undefined) {
+    require(m.thickness>0&&m.attenuationColor!==undefined&&m.attenuationDistance!==undefined,
+      'material.attenuation','supply attenuationColor and attenuationDistance with positive thickness');
+  }
+  require(m.clearcoatRoughness===undefined||m.clearcoat>0,'material.clearcoat','clearcoatRoughness requires positive clearcoat');
+  require((m.sheenColor===undefined&&m.sheenRoughness===undefined)||m.sheen>0,'material.sheen','sheenColor and sheenRoughness require positive sheen');
+  for (const k of T.textureSlots) field(m[k],v=>textures.has(v),'material.'+k);
+  require(m.normalScale===undefined||m.normalTexture!==undefined,'material.normalScale','requires normalTexture');
+  require(m.mapping!=='triplanar'||textureSlots(m).length>0,'material.mapping','triplanar needs a texture slot');
+  require(m.mappingScale===undefined||m.mapping==='triplanar','material.mappingScale','requires triplanar mapping');
+  // An explicit mode is exact. Without one, opacity and alphaCutoff keep their legacy
+  // independent meaning (blend below opacity 1, alpha test above cutoff 0).
+  const opacity=m.opacity??1, cutoff=m.alphaCutoff??0;
+  if (m.alphaMode!==undefined) switch (m.alphaMode) {
+    case 'opaque': require(opacity===1&&cutoff===0,'material.alphaMode','opaque requires opacity 1 and no alphaCutoff'); break;
+    case 'blend': require(cutoff===0,'material.alphaMode','blend does not use alphaCutoff'); break;
+    default: require(cutoff>0&&opacity===1,'material.alphaMode','mask requires positive alphaCutoff and opacity 1');
+  }
+}
+
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
 // explicitly. Catalog-only models are never resolved by URL.
 export function validateSceneV2(scene,{assetCatalog}={}) {
@@ -31,39 +85,14 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
   const textures = new Map(), materials = new Map(), nodes = new Map();
-  for (const t of list(scene.textures ?? [],16,'textures')) {
-    record(t,keys('id kind procedural'),'texture');
+  for (const t of list(scene.textures ?? [],L.textures,'textures')) {
+    record(t,keys(T.fields.texture),'texture');
     require(t.kind === 'procedural','texture.kind','only local procedural textures are supported');
-    record(t.procedural,keys('type color colorA colorB scale'),'texture.procedural');
-    const q=t.procedural;
-    require(['solid','checker','gradient'].includes(q.type),'texture.type','unsupported procedural type');
-    for (const k of ['color','colorA','colorB']) field(q[k],isColor,'texture.'+k);
-    field(q.scale,v=>Number.isInteger(v)&&num(v,1,64),'texture.scale');
+    validateProcedural(t.procedural);
     addId(textures,t,'texture.id');
   }
-  for (const m of list(scene.materials ?? [],64,'materials')) {
-    record(m,keys('id baseColor metallic roughness opacity alphaCutoff emissive emissiveIntensity ior doubleSided baseColorTexture '+
-      'transmission thickness attenuationColor attenuationDistance'),'material');
-    for(const k of UNIT) field(m[k],v=>num(v,0,1),'material.'+k);
-    for(const k of ['baseColor','emissive']) field(m[k],isColor,'material.'+k);
-    field(m.emissiveIntensity,v=>num(v,0,64),'material.emissiveIntensity');
-    field(m.ior,v=>num(v,1,2.333),'material.ior');
-    field(m.thickness,v=>num(v,0,100),'material.thickness');
-    field(m.attenuationColor,isColor,'material.attenuationColor');
-    field(m.attenuationDistance,v=>num(v,1e-6,1e6),'material.attenuationDistance');
-    if(m.transmission>0){
-      require((m.opacity??1)===1&&(m.metallic??0)===0&&(m.alphaCutoff??0)===0,
-        'material.transmission','requires opacity 1, metallic 0 and alphaCutoff 0');
-    }else{
-      require(m.thickness===undefined&&m.attenuationColor===undefined&&m.attenuationDistance===undefined,
-        'material.transmission','thickness and attenuation require positive transmission');
-    }
-    if(m.attenuationColor!==undefined||m.attenuationDistance!==undefined){
-      require(m.thickness>0&&m.attenuationColor!==undefined&&m.attenuationDistance!==undefined,
-        'material.attenuation','supply attenuationColor and attenuationDistance with positive thickness');
-    }
-    field(m.doubleSided,isBool,'material.doubleSided');
-    field(m.baseColorTexture,v=>textures.has(v),'material.baseColorTexture');
+  for (const m of list(scene.materials ?? [],L.materials,'materials')) {
+    validateMaterial(m,textures);
     addId(materials,m,'material.id');
   }
   const dimensions=(p,names)=>{
@@ -76,10 +105,11 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   const assetBudget={bytes:32*1024*1024,vertices:240_000,triangles:320_000,
     decodedBytes:96*1024*1024,texturePixels:12*1024*1024};
   const knownAssets=new Map();
-  const sourceNodes=list(scene.nodes,256,'nodes');
+  const sourceNodes=list(scene.nodes,L.nodes,'nodes');
+  let instanced=0;
   require(sourceNodes.length>0,'nodes','expected at least one node');
   for(const n of sourceNodes){
-    record(n,keys('id parent position rotation quaternion scale mesh primitive asset label material visible castsShadow receivesShadow'),'node');
+    record(n,keys(T.fields.node),'node');
     for(const k of ['visible','castsShadow','receivesShadow']) field(n[k],isBool,'node.'+k);
     field(n.parent,v=>typeof v==='string','node.parent');
     field(n.position,v=>vec(v,3,-1000,1000),'node.position');
@@ -88,6 +118,18 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
     require(n.rotation===undefined||n.quaternion===undefined,'node','rotation and quaternion are exclusive');
     field(n.scale,v=>num(v,0.0001,100)||vec(v,3,0.0001,100),'node.scale');
     field(n.material,v=>materials.has(v),'node.material');
+    if(n.instances!==undefined){
+      require(n.asset===undefined,'node.instances','catalog assets cannot be instanced');
+      const rows=list(n.instances,L.instances,'node.instances');
+      instanced+=rows.length;
+      require(instanced<=L.instancesTotal,'node.instances','scene instance budget exceeded');
+      for(const row of rows){
+        record(row,keys(T.fields.instance),'node.instances');
+        field(row.position,v=>vec(v,3,-1000,1000),'instance.position');
+        field(row.rotation,v=>vec(v,3,-360,360),'instance.rotation');
+        field(row.scale,v=>num(v,0.0001,100)||vec(v,3,0.0001,100),'instance.scale');
+      }
+    }
     if(n.label!==undefined){
       field(n.label,v=>typeof v==='string'&&v.trim().length>0&&v.length<=120,'node.label');
       require(++labels<=64,'labels','label budget exceeded');
@@ -117,31 +159,36 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
       require(typeof p?.kind==='string'&&Object.hasOwn(SCENE_PRIMITIVE_FIELDS,p.kind),
         'primitive','Unsupported primitive');
       dimensions(p,SCENE_PRIMITIVE_FIELDS[p.kind]);
-      require(n.material===undefined||!materials.get(n.material)?.baseColorTexture||p.kind!=='arrow',
-        'primitive','procedural texture coordinates are not supported for arrows');
+      const used=materials.get(n.material);
+      require(!used||p.kind!=='arrow'||used.mapping==='triplanar'||!textureSlots(used).length,
+        'primitive','procedural texture coordinates are not supported for arrows (use triplanar mapping)');
+      require(!used?.vertexColors,'primitive','vertexColors requires an inline mesh with colors');
       addId(nodes,n,'node.id');
       continue;
     }
     const m=n.mesh;
-    record(m,keys('positions normals uvs indices winding material'),'node.mesh');
-    const positions=list(m.positions,196608,'mesh.positions'), count=positions.length/3;
+    record(m,keys(T.fields.mesh),'node.mesh');
+    const positions=list(m.positions,L.meshPositions,'mesh.positions'), count=positions.length/3;
     require(count>=3&&Number.isInteger(count)&&positions.every(v=>num(v,-1000,1000)),'mesh.positions','expected finite xyz tuples');
-    const ix=list(m.indices,393216,'mesh.indices');
+    const ix=list(m.indices,L.meshIndices,'mesh.indices');
     require(ix.length>=3&&ix.length%3===0&&ix.every(v=>Number.isInteger(v)&&v>=0&&v<count),'mesh.indices','expected triangle indices within bounds');
     total+=positions.length+ix.length;
-    require(total<=900000,'scene','mesh budget exceeded');
+    require(total<=L.meshTotal,'scene','mesh budget exceeded');
     field(m.normals,v=>vec(v,positions.length,-1,1),'mesh.normals');
     field(m.uvs,v=>vec(v,count*2,-64,64),'mesh.uvs');
-    field(m.winding,v=>v==='cw'||v==='ccw','mesh.winding');
+    field(m.colors,v=>vec(v,positions.length,0,1),'mesh.colors');
+    field(m.winding,v=>T.enums['mesh.winding'].includes(v),'mesh.winding');
     field(m.material,v=>materials.has(v),'mesh.material');
     const material=materials.get(n.material??m.material);
-    require(!material?.baseColorTexture||m.uvs!==undefined,'mesh.uvs','required for textured material');
+    require(!material||m.uvs!==undefined||material.mapping==='triplanar'||!textureSlots(material).length,
+      'mesh.uvs','required for textured material');
+    require((m.colors!==undefined)===(material?.vertexColors===true),'mesh.colors','colors and a vertexColors material must be used together');
     addId(nodes,n,'node.id');
   }
   for(const n of nodes.values()){
     const seen=new Set([n.id]);let parent=n.parent;
     while(parent!==undefined){
-      require(nodes.has(parent)&&!seen.has(parent)&&seen.size<=32,'node.parent','unknown parent, cycle, or excessive depth');
+      require(nodes.has(parent)&&!seen.has(parent)&&seen.size<=L.parentDepth,'node.parent','unknown parent, cycle, or excessive depth');
       seen.add(parent);parent=nodes.get(parent).parent;
     }
   }
