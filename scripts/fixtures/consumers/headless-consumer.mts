@@ -1,4 +1,5 @@
 import {createCinematic} from '@this-rs/3d/cinematic';
+import {sampleSpatialAudio, type SpatialAudioCue, type SpatialAudioListener} from '@this-rs/3d/spatial-audio';
 import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
@@ -164,3 +165,9 @@ const timeline = createCinematic({version: 1, duration: 2, shots: [
 if (timeline.sample(.99).shot !== 'wide' || timeline.sample(1).shot !== 'close') {
   throw new Error('Cinematic consumer did not cut at the authored tick');
 }
+const ear: SpatialAudioListener = {position:[0,0,0],forward:[0,0,-1],up:[0,1,0]};
+const stereo: SpatialAudioCue | undefined = sampleSpatialAudio(ear,[{id:'beep',position:[4,0,0]}])[0];
+assert.ok(stereo);
+assert.deepEqual([stereo.left,stereo.right],[0,.25]);
+const absent = sampleSpatialAudio(ear,[{id:'beep',position:[4,0,0]}],{outputAvailable:false})[0];
+assert.deepEqual(absent && [absent.status,absent.left,absent.right],['unavailable',0,0]);

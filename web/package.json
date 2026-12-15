@@ -5,6 +5,10 @@
   "description": "Headless 3D simulation and render interpolation for this-rs",
   "type": "module",
   "exports": {
+    "./spatial-audio": {
+      "types": "./presentation/spatial-audio.d.ts",
+      "import": "./presentation/spatial-audio.js"
+    },
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.js"
