@@ -8,6 +8,8 @@ mod accel;
 #[path = "effects.rs"]
 mod effects;
 pub(crate) use accel::Candidates;
+#[path = "environment.rs"]
+mod environment;
 #[path = "scene_graph.rs"]
 mod graph;
 #[path = "scene_material.rs"]
@@ -366,13 +368,22 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
             "only one directional shadow source",
         )?;
         has_shadow |= shadow;
+        environment::shadow(l)?;
+        // Spot and hemisphere lights are validated but not traced.
+        if matches!(l["kind"].as_str(), Some("spot" | "hemisphere")) {
+            environment::extra_light(l)?;
+            continue;
+        }
         result.push(match l["kind"].as_str() {
             Some("ambient") => {
                 object(l, "kind color intensity castsShadow")?;
                 Light::Ambient(power)
             }
             Some("directional") => {
-                object(l, "kind color intensity direction castsShadow shadowExtent")?;
+                object(
+                    l,
+                    "kind color intensity direction castsShadow shadowExtent shadow",
+                )?;
                 if let Some(extent) = l.get("shadowExtent") {
                     check(shadow, "shadow extent without shadows")?;
                     number(extent, 1., 100.)?;
@@ -457,8 +468,10 @@ impl Scene {
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
             &doc,
-            "version title caption camera lights materials textures nodes effects",
+            "version title caption camera lights materials textures nodes environment post effects",
         )?;
+        environment::environment(&doc)?;
+        environment::post(&doc)?;
         let textures = material::parse_textures(&doc)?;
         check(doc["version"] == "2", "expected scene v2")?;
         for (key, n) in [("title", 120), ("caption", 300)] {
