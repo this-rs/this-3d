@@ -1,8 +1,11 @@
 #![allow(dead_code)]
 use serde_json::Value;
-use this_3d_mesh_edit::poly::{appliquer, Erreur, Maillage, Plafonds};
+use this_3d_mesh_edit::poly::{Erreur, Maillage, Plafonds, appliquer};
 
-pub const LARGE: Plafonds = Plafonds { max_vertices: 200_000, max_faces: 400_000 };
+pub const LARGE: Plafonds = Plafonds {
+    max_vertices: 200_000,
+    max_faces: 400_000,
+};
 
 pub fn pile(ops: Value) -> Maillage {
     match appliquer(Maillage::default(), ops.as_array().unwrap(), LARGE) {
@@ -12,7 +15,8 @@ pub fn pile(ops: Value) -> Maillage {
 }
 
 pub fn refus(ops: Value) -> Erreur {
-    appliquer(Maillage::default(), ops.as_array().unwrap(), LARGE).expect_err("la pile aurait dû être refusée")
+    appliquer(Maillage::default(), ops.as_array().unwrap(), LARGE)
+        .expect_err("la pile aurait dû être refusée")
 }
 
 /// Un volume : valide, fermé, tourné vers dehors.
