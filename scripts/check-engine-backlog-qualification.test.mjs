@@ -1,0 +1,25 @@
+import {test} from 'node:test';
+import {strict as a} from 'node:assert';
+import {readFileSync} from 'node:fs';
+import {verifyQualification} from './check-engine-backlog-qualification.mjs';
+const m=JSON.parse(readFileSync(new URL('../docs/engine-backlog-qualification.json',import.meta.url)));
+test('each of the 21 open issues has a named verification gate',()=>{
+ const r=verifyQualification(m);a.equal(r.count,21);a.equal(r.qualifiedForClosure,0);
+ a.deepEqual(r.tracks,{assets:7,physics:5,runtime:5,qualification:4});
+});
+test('a silently omitted or repeated issue is refused',()=>{
+ for(const bad of [{...m,issues:m.issues.slice(1)},{...m,issues:[m.issues[1],...m.issues.slice(1)]}])
+  a.throws(()=>verifyQualification(bad),/duplicate/);
+});
+test('no close-ready status, absent negative proof, or evidence-free row',()=>{
+ for(const [changes,rx] of [[{status:'done'},/classification/],[{negative:''},/negative/],[{mergedWitnesses:[]},/evidence/]]){
+  const copy=structuredClone(m);Object.assign(copy.issues[0],changes);
+  a.throws(()=>verifyQualification(copy),rx);
+ }
+});
+test('unknown and circular prerequisites are refused',()=>{
+ let copy=structuredClone(m);copy.issues[0].dependsOn=[9999];
+ a.throws(()=>verifyQualification(copy),/unknown prerequisite/);
+ copy=structuredClone(m);copy.issues[0].dependsOn=[170]; // #170 depends on #6.
+ a.throws(()=>verifyQualification(copy),/cycle/);
+});
