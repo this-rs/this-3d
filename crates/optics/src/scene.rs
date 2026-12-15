@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "accel.rs"]
 mod accel;
+#[path = "effects.rs"]
+mod effects;
 pub(crate) use accel::Candidates;
 
 const MAX_NODES: usize = 256;
@@ -429,7 +431,7 @@ impl Scene {
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
             &doc,
-            "version title caption camera lights materials textures nodes",
+            "version title caption camera lights materials textures nodes effects",
         )?;
         array(&doc, "textures", 0)?;
         check(doc["version"] == "2", "expected scene v2")?;
@@ -476,6 +478,7 @@ impl Scene {
                 objects.push(o);
             }
         }
+        effects::validate(&doc, &names)?;
         // IDs are deterministic lexical slots. A change to this list resets history.
         objects.sort_by(|a, b| a.name.cmp(&b.name));
         let mut media: Vec<_> = (0..objects.len())

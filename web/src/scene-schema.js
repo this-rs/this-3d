@@ -1,5 +1,6 @@
 import {SCENE_PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
+import {validateSceneEffects} from './scene-effects-schema.js';
 
 const UNIT = ['metallic','roughness','opacity','alphaCutoff','transmission'];
 
@@ -24,7 +25,7 @@ const isColor = v => (typeof v === 'string' && /^#?(?:[a-f0-9]{3}|[a-f0-9]{6})$/
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
 // explicitly. Catalog-only models are never resolved by URL.
 export function validateSceneV2(scene,{assetCatalog}={}) {
-  record(scene,keys('version title caption camera lights materials textures nodes'),'scene');
+  record(scene,keys('version title caption camera lights materials textures nodes effects'),'scene');
   require(scene.version === '2','version','expected 2');
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
@@ -182,6 +183,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
       field(l.decay,v=>num(v,0,4),'light.decay');
     } else require(['position','distance','decay'].every(k=>l[k]===undefined),'light','only point lights use position/distance/decay');
   }
+  validateSceneEffects(scene.effects,new Set(nodes.keys()));
   return scene;
 }
 
