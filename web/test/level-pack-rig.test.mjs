@@ -10,7 +10,7 @@ import {createWorld} from '@this-rs/3d/world';
 
 // A purpose-built asymmetric triangle: one root, one tip with bind-pose
 // translation, and an optional relative morph to exercise admission.
-function leafAsset(tipTravel,withMorph=false){
+function leafAsset(tipTravel,withMorph=false,withRotation=false){
   const accessors=[], bufferViews=[], parts=[];
   let offset=0;
   function add(data,componentType,type,count,limits={}){
@@ -23,13 +23,13 @@ function leafAsset(tipTravel,withMorph=false){
   }
   const f=(values,type,count,limits)=>add(Float32Array.from(values),5126,type,count,limits);
   const position=f([0,0,0, 1,0,0, 0,1,0],'VEC3',3,{min:[0,0,0],max:[1,1,0]});
-  const joints=add(Uint8Array.from([0,0,0,0, 1,0,0,0, 0,0,0,0]),5121,'VEC4',3);
-  const weights=f([1,0,0,0, 1,0,0,0, 1,0,0,0],'VEC4',3);
+  const joints=add(Uint8Array.from([0,0,0,0, 1,0,0,0, 0,1,0,0]),5121,'VEC4',3);
+  const weights=f([1,0,0,0, 1,0,0,0, ...(withRotation?[.25,.75,0,0]:[1,0,0,0])],'VEC4',3);
   const deformation=withMorph?f([0,0,0, 0,0,2, 0,0,0],'VEC3',3,{min:[0,0,0],max:[0,0,2]}):null;
   const inv=x=>[1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1];
   const bind=f([...inv(0),...inv(-1)],'MAT4',2);
   const time=f([0,1],'SCALAR',2,{min:[0],max:[1]});
-  const move=f([1,0,0, 1+tipTravel,0,0],'VEC3',2);
+  const move=withRotation?f([0,0,0,1, 0,0,1,0],'VEC4',2):f([1,0,0, 1+tipTravel,0,0],'VEC3',2);
   const inflate=withMorph?f([0,1],'SCALAR',2):null;
   const bin=Buffer.concat(parts),doc={
     asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
@@ -40,7 +40,7 @@ function leafAsset(tipTravel,withMorph=false){
     ]}],
     skins:[{joints:[1,2],skeleton:1,inverseBindMatrices:bind}],
     animations:[{name:'flex',samplers:[{input:time,output:move},...(withMorph?[{input:time,output:inflate}]:[])],channels:[
-      {sampler:0,target:{node:2,path:'translation'}},...(withMorph?[{sampler:1,target:{node:0,path:'weights'}}]:[])
+      {sampler:0,target:{node:2,path:withRotation?'rotation':'translation'}},...(withMorph?[{sampler:1,target:{node:0,path:'weights'}}]:[])
     ]}],
   };
   const raw=Buffer.from(JSON.stringify(doc));
@@ -92,4 +92,26 @@ test('packed skin follows the exact clock at a known vertex and leaves World unc
 
 test('a standard morph fixture is refused at catalog admission rather than silently flattened',async()=>{
  await rejects(createAssetCatalog([leafAsset(2,true)]),/without morph targets/);
+});
+
+// This position is independent of Three: pivot (1,0,0), source offset (-1,1,0).
+// The tip turns 90° at t=.5 -> offset (-1,-1,0), then 180° -> (+1,-1,0).
+// A 1/4 root + 3/4 tip partition gives heights 1, -.5, -.5.
+test('a packed rotating joint preserves its pivot and blends two nonzero weights',async()=>{
+ const catalog=await createAssetCatalog([leafAsset(0,false,true)]), cooker=createIncrementalLevelPackCooker();
+ const packed=await cooker.cook(fixture(),{assetCatalog:catalog});
+ const level=await loadPackedLevel(packed.text,'gallery');
+ const built=await buildSceneV2WithAssets(level.document.scene,{assetCatalog:level.assetCatalog});
+ try {
+   const asset=built.assets.get('flex-sheet'),root=asset.root,mesh=root.getObjectByName('Sheet');
+   const animator=createAssetAnimator(root,asset.clips,{approvedNames:['flex']});
+   animator.play('flex',{atTick:30});
+   const sample=tick=>{
+     animator.sample(tick);built.scene.updateMatrixWorld(true);
+     close(mesh.getVertexPosition(1,new Vector3()).toArray(),[1,0,0]);
+     return mesh.getVertexPosition(2,new Vector3()).toArray();
+   };
+   close(sample(30),[0,1,0]);close(sample(60),[0,-.5,0]);close(sample(90),[1.5,-.5,0]);
+   close(sample(60),[0,-.5,0]);
+ } finally {built.dispose();}
 });
