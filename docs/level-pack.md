@@ -46,3 +46,21 @@ automatic filesystem scan, runtime compiler, or game-specific dependency.
   candidate atomically on filesystems supporting replacement by rename.
   It does not promise fsync/crash durability, concurrent-writer coordination,
   or browser availability. A failed admission leaves an existing pack intact.
+
+### Incremental World admission in one Node process
+
+Hosts that recook repeatedly can keep one
+`createIncrementalLevelPackCooker()` from `@this-rs/3d/level-pack`. Call
+`await cooker.cook(levels, {assetCatalog})` or
+`await cooker.write(path, levels, {assetCatalog})`. The report contains
+`text` (the unchanged v1 pack format), plus sorted `validated` and `reused`
+level IDs. Only the last successful transaction's level fingerprints are
+retained (at most eight). A failed cook or file replacement does not advance
+that admission baseline; overlapping operations on the same instance reject.
+Create a new instance for a cold admission baseline.
+
+Every invocation still validates SceneV2 and hashes the canonical document
+and approved GLB closure (including provenance). Only identical fingerprints
+skip constructing a headless World. The file is still repacked in full and
+`write` atomically replaces it, even on a no-op. This is not a persistent
+build cache, selective GLB decoding, or support for external texture paths.
