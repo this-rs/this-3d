@@ -451,4 +451,5 @@ pub mod measure;
 pub mod mechanical_fit;
 pub mod poly;
 pub mod stack;
+pub mod surface_clearance;
 pub mod wire;
