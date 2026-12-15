@@ -1,0 +1,419 @@
+{
+  "schema": 1,
+  "baseline": "055c055abb81a40a667e8eb9742bb8ecd067f629",
+  "snapshot": "2026-12-15",
+  "prerequisitesOutsideSnapshot": [
+    167
+  ],
+  "issues": [
+    {
+      "issue": 6,
+      "track": "assets",
+      "title": "Catalogue et chargement d’assets",
+      "status": "roadmap",
+      "dependsOn": [],
+      "mergedWitnesses": [
+        13,
+        19,
+        22,
+        53,
+        61
+      ],
+      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés.",
+      "nextProof": "Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.",
+      "negative": "Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides."
+    },
+    {
+      "issue": 14,
+      "track": "physics",
+      "title": "Physique et fluides",
+      "status": "roadmap",
+      "dependsOn": [],
+      "mergedWitnesses": [
+        51,
+        96,
+        105,
+        148,
+        204,
+        221
+      ],
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; ce ne sont pas un solveur de surface libre 3D intégré.",
+      "nextProof": "Isoler une résolution de film incliné avec deux maillages et vérifier volume, signe et convergence.",
+      "negative": "Inverser la pente et fermer la sortie ; le flux doit inverser ou s’annuler, le volume rester borné."
+    },
+    {
+      "issue": 15,
+      "track": "runtime",
+      "title": "Moteur et consommateurs",
+      "status": "roadmap",
+      "dependsOn": [],
+      "mergedWitnesses": [
+        147,
+        155,
+        183,
+        184
+      ],
+      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; réseau et cycle de vie ont des témoins distincts.",
+      "nextProof": "Faire tourner un niveau publié avec assemblage, commande, corps et ressources dans un client installé et un témoin natif, puis restaurer/rejouer.",
+      "negative": "Déplacer une composante au tick 37 ou refuser la dernière commande d’un lot et identifier la première divergence."
+    },
+    {
+      "issue": 165,
+      "track": "qualification",
+      "title": "Contrat de capacités",
+      "status": "partial",
+      "dependsOn": [
+        167
+      ],
+      "mergedWitnesses": [
+        184,
+        225,
+        243
+      ],
+      "current": "Témoins de parité déclarée et documentation de limites ; cette matrice rend visible le travail restant.",
+      "nextProof": "Qualifier un assemblage source→consommateur→checkpoint sur les backends annoncés, à la même révision.",
+      "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
+    },
+    {
+      "issue": 166,
+      "track": "physics",
+      "title": "Colliders et requêtes",
+      "status": "partial",
+      "dependsOn": [
+        168,
+        167
+      ],
+      "mergedWitnesses": [
+        76,
+        117,
+        119,
+        145,
+        149,
+        182
+      ],
+      "current": "Composés, cylindre, rayon, recouvrement et balayage sphère ; les requêtes ne couvrent pas encore tout le terrain ni les acteurs.",
+      "nextProof": "Tester hull tourné, lame et couture avec oracle de TOI et normale, filtres et reprise.",
+      "negative": "AABB positive mais hull éloigné : la requête exacte doit manquer."
+    },
+    {
+      "issue": 168,
+      "track": "assets",
+      "title": "Formes paramétriques",
+      "status": "partial",
+      "dependsOn": [
+        167
+      ],
+      "mergedWitnesses": [
+        212,
+        225,
+        233,
+        234,
+        240,
+        243
+      ],
+      "current": "Sept formes et édition inspectable ; pas de parité exhaustive des rôles et transformations.",
+      "nextProof": "Une scène paramétrée couvre pivots, UV, normales, rôles semantiques et collisions des sept formes en Three et Leptos.",
+      "negative": "Muter demi-hauteur ou pivot : rendre le défaut visible et le refuser par un oracle spatial indépendant."
+    },
+    {
+      "issue": 169,
+      "track": "runtime",
+      "title": "Entités et transactions",
+      "status": "partial",
+      "dependsOn": [
+        168,
+        167
+      ],
+      "mergedWitnesses": [
+        161,
+        183,
+        213,
+        225
+      ],
+      "current": "Création/retrait bornés, hiérarchie visuelle et sockets en exemple ; pas de transaction générique visuel/corps/capteur au même tick.",
+      "nextProof": "Instancier deux fois la même composition via l’API publique, éditer et retirer une seule copie, rejouer à froid.",
+      "negative": "Cycle, génération périmée ou dernière opération invalide : pose, événements et checkpoint préservés."
+    },
+    {
+      "issue": 170,
+      "track": "assets",
+      "title": "Ressources versionnées et cuisson",
+      "status": "partial",
+      "dependsOn": [
+        6,
+        168
+      ],
+      "mergedWitnesses": [
+        139,
+        141,
+        226,
+        230
+      ],
+      "current": "Packs et cuisson de maillages déterministes ; pipeline incrémental généralisé et morphs non qualifiés.",
+      "nextProof": "Deux ressources partagent une texture ; un rig avec morph traverse un import hors ligne, l’invalidation ciblée et un client installé.",
+      "negative": "No-op PNG/GLB identiques ; échec tardif de cuisson conserve le pack précédent."
+    },
+    {
+      "issue": 171,
+      "track": "assets",
+      "title": "Animation composée et IK",
+      "status": "partial",
+      "dependsOn": [
+        169,
+        170
+      ],
+      "mergedWitnesses": [
+        13,
+        19,
+        205,
+        206
+      ],
+      "current": "Échantillonnage et fondu de clips ; ne prouvent ni mélange masqué et IK, ni déplacement physique de l’avatar.",
+      "nextProof": "Mélanger sur un rig de deux os, poser le pied par IK, puis comparer déplacement de racine à la collision sans renderer.",
+      "negative": "Demande hors portée et quaternion de signe opposé : borne et continuité attendues."
+    },
+    {
+      "issue": 172,
+      "track": "assets",
+      "title": "Rendu Three et Leptos",
+      "status": "partial",
+      "dependsOn": [
+        168,
+        167
+      ],
+      "mergedWitnesses": [
+        163,
+        224,
+        225,
+        228,
+        231,
+        236
+      ],
+      "current": "Parités ciblées (dont identifiants terrain), matériaux et transferts optimisés ; pas de parité profondeur/RGB générale.",
+      "nextProof": "Rendre un même maillage et caméra sous mouvement sur les deux backends ; comparer IDs, profondeur et RGB linéaire séparément.",
+      "negative": "Altérer gamma ou projection : divergence détectée, avec mode de repli testé."
+    },
+    {
+      "issue": 173,
+      "track": "runtime",
+      "title": "Streaming et résidence",
+      "status": "partial",
+      "dependsOn": [
+        169,
+        170
+      ],
+      "mergedWitnesses": [
+        108,
+        144,
+        157,
+        163,
+        217
+      ],
+      "current": "Budgets, LOD et remplacement atomique qualifiés séparément.",
+      "nextProof": "Trajet asynchrone A→B→A avec B lent : mesurer transition, coutures et compteurs CPU/GPU, garder collisions stables.",
+      "negative": "Annuler ou corrompre B ; A reste seule paire rendu/collider valide."
+    },
+    {
+      "issue": 174,
+      "track": "runtime",
+      "title": "Réplication et réseau",
+      "status": "partial",
+      "dependsOn": [
+        169,
+        167
+      ],
+      "mergedWitnesses": [
+        147,
+        152,
+        155
+      ],
+      "current": "Autorité, tickets et deux clients TCP en exercice entier ; pas encore une session Rapier complète.",
+      "nextProof": "Deux clients Rapier sous trace de latence/perte/duplication, reconnexion, prédiction/réconciliation et replay.",
+      "negative": "Sans correction, l’erreur dépasse le seuil mesuré et la sonde doit refuser."
+    },
+    {
+      "issue": 175,
+      "track": "physics",
+      "title": "Mécanique rigide et moteurs",
+      "status": "partial",
+      "dependsOn": [
+        166,
+        167
+      ],
+      "mergedWitnesses": [
+        18,
+        46,
+        94,
+        222,
+        227
+      ],
+      "current": "Oracles rigides et impulsions ; moteurs/limites surtout natifs, travail du moteur non paritaire.",
+      "nextProof": "Charnière sous charge gravitaire puis freinage : mesurer la réaction et le travail, répéter Web/natif au raffinement.",
+      "negative": "Signe inversé ou moteur désactivé doit échouer ; diagnostic sans effet sur le rejeu."
+    },
+    {
+      "issue": 176,
+      "track": "runtime",
+      "title": "Navigation et contrôleurs",
+      "status": "partial",
+      "dependsOn": [
+        166,
+        169
+      ],
+      "mergedWitnesses": [
+        44,
+        58,
+        198
+      ],
+      "current": "Grille côté hôte et balayage devant obstacle mobile ; pas de requête de chemin publique unifiée.",
+      "nextProof": "Borner PathQuery et valider pente, marche, vide et plateforme sur la même grille et oracle spatial.",
+      "negative": "Obstacle déplacé : le trajet devenu invalide est refusé avant usage."
+    },
+    {
+      "issue": 177,
+      "track": "physics",
+      "title": "Couplage de solveurs",
+      "status": "partial",
+      "dependsOn": [
+        175,
+        167
+      ],
+      "mergedWitnesses": [
+        56,
+        105,
+        106,
+        118,
+        122,
+        138
+      ],
+      "current": "Couples inertes, travail champ et fracture 1D ; pas de transaction de solveurs générique.",
+      "nextProof": "Porter un seul couple plaque–bassin sur un pas versionné, avec ledger volume/impulsion/travail et reprise.",
+      "negative": "Couple désactivé, signe inversé, échec après staging : aucune publication partielle."
+    },
+    {
+      "issue": 178,
+      "track": "assets",
+      "title": "Charge, appareils et résilience",
+      "status": "partial",
+      "dependsOn": [
+        167,
+        172,
+        173
+      ],
+      "mergedWitnesses": [
+        104,
+        144,
+        217,
+        236
+      ],
+      "current": "Des mesures CPU/GPU ciblées et tests de ressources ne couvrent pas tous les profils.",
+      "nextProof": "Matrice 1×/2×/4× sur matériel nommé, niveaux identiques, froid/chaud et p50/p95/p99 avec compteurs de résidence.",
+      "negative": "Retrait de disposal ou ajout de délai : le banc détecte fuite ou régression au seuil annoncé."
+    },
+    {
+      "issue": 179,
+      "track": "qualification",
+      "title": "Authoring, modules et inspection",
+      "status": "partial",
+      "dependsOn": [
+        165,
+        167,
+        168,
+        169
+      ],
+      "mergedWitnesses": [
+        217,
+        237,
+        240,
+        242,
+        243
+      ],
+      "current": "Distance et section en lecture seule, inspection ciblée et recettes ; pas de rechargement de module borné dans un vrai consommateur.",
+      "nextProof": "Éditer, inspecter et rejouer depuis un client installé ; recharger une seule capacité fournie par l’hôte à la frontière du tick.",
+      "negative": "Version/permission invalide ou quota dépassé : ancien module, journal, poses et état inchangés."
+    },
+    {
+      "issue": 180,
+      "track": "qualification",
+      "title": "Entrées, audio spatial et effets",
+      "status": "partial",
+      "dependsOn": [
+        169,
+        167
+      ],
+      "mergedWitnesses": [
+        205,
+        206,
+        232,
+        236
+      ],
+      "current": "Pistes événements, labels et particules ; pas de mixage spatial générique attesté au moteur.",
+      "nextProof": "Un port d’écouteur/source spatial optionnel : mesurer atténuation/orientation, puis faire un témoin indépendant de mapping d’entrée.",
+      "negative": "Sans dispositif ou audio désactivé, reçus de simulation identiques."
+    },
+    {
+      "issue": 185,
+      "track": "physics",
+      "title": "Eau, brèches, imbibition et optique",
+      "status": "partial",
+      "dependsOn": [
+        14,
+        177
+      ],
+      "mergedWitnesses": [
+        123,
+        188,
+        193,
+        214,
+        215,
+        216,
+        218,
+        221
+      ],
+      "current": "Coupons et bacs bornés, exutoires 2D et optique séparée ; pas de couplage incliné complet visible.",
+      "nextProof": "Film sur rectangle incliné avec section d’ouverture connue et oracle de débit visqueux ; exporter ensuite une surface du même tick.",
+      "negative": "Cas fermé, perméabilité nulle et ouverture sous-maille ; l’optique ne modifie pas les reçus."
+    },
+    {
+      "issue": 190,
+      "track": "qualification",
+      "title": "Compositions et identité de PNJ",
+      "status": "partial",
+      "dependsOn": [
+        169,
+        170,
+        179
+      ],
+      "mergedWitnesses": [
+        164,
+        183,
+        213
+      ],
+      "current": "Compositions en exemples et ports de décisions/mémoire ; un exemple scripté ne prouve pas une incarnation durable.",
+      "nextProof": "Deux instances exactes d’un prefab, sources isolées ; redémarrer moteur/base puis changer un corps en gardant l’identité autorisée.",
+      "negative": "Autre acteur, autre branche, rejeu, absence de droit et ticket périmé : rien n’est transmis ni dupliqué. Connexion IA côté hôte."
+    },
+    {
+      "issue": 209,
+      "track": "assets",
+      "title": "Maillages détaillés et références",
+      "status": "partial",
+      "dependsOn": [
+        168,
+        170
+      ],
+      "mergedWitnesses": [
+        210,
+        211,
+        212,
+        226,
+        230,
+        240,
+        243
+      ],
+      "current": "Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés.",
+      "nextProof": "Remplacer au tick, par ID/révision, l’asset édité d’un monde avancé, puis undo ; rendre le même artefact sur les deux adaptateurs.",
+      "negative": "Ne jamais changer le collider, la pose ni les reçus lors du remplacement purement visuel ; détecter une arête dure perdue."
+    }
+  ]
+}
