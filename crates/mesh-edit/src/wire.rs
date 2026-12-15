@@ -10,6 +10,8 @@
 //! - `{kind: "operations"}` lists every stack operation (name, family, fields, help).
 //! - `{kind: "measure"}` inspects the supplied polygonal surface without editing it.
 //! - `{kind: "section", axis: "x"|"y"|"z", at_m}` computes bounded closed contours.
+//! - `{kind: "surface_clearance", other, max_face_pairs?}` reads two triangle meshes in the
+//!   same metre frame and returns unsigned closest surface points; it never certifies solid fit.
 //! - `{kind: "measure_parallel_pin", spec: {…}, radial_min_m, axial_min_m}` measures
 //!   an ideal static cylindrical fit and checks explicitly supplied acceptance margins.
 //! - Any other `kind` is one stack operation (`{kind: "extrude", select: "all", distance: 1}`),
@@ -284,6 +286,47 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
         }
         let section = crate::section::section(&mesh, limits, axis, p.at_m)?;
         return serde_json::to_vec(&section).map_err(|e| e.to_string());
+    }
+    if operation.get("kind").and_then(Value::as_str) == Some("surface_clearance") {
+        use crate::surface_clearance::{MAX_FACE_PAIRS, measure_surface_clearance};
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Parameters {
+            other: MeshDocument,
+            max_face_pairs: Option<u32>,
+        }
+        operation.remove("kind");
+        let p: Parameters = serde_json::from_value(Value::Object(operation))
+            .map_err(|_| "surface_clearance: expected other and optional integer max_face_pairs")?;
+        let a = document.ok_or("surface_clearance needs mesh and other")?;
+        let b = p.other;
+        let pairs = p.max_face_pairs.map_or(MAX_FACE_PAIRS, |n| n as usize);
+        if !(1..=MAX_FACE_PAIRS).contains(&pairs) {
+            return Err("surface_clearance max_face_pairs must be 1..=65536".into());
+        }
+        if [&a, &b].into_iter().any(|doc| {
+            doc.positions.len() > limits.max_vertices || doc.faces.len() > limits.max_faces
+        }) || a.faces.len().saturating_mul(b.faces.len()) > pairs
+        {
+            return Err("surface_clearance budget exceeded".into());
+        }
+        if [&a, &b]
+            .into_iter()
+            .any(|doc| doc.faces.iter().any(|f| f.vertices.len() != 3))
+        {
+            return Err("surface_clearance needs indexed triangles in both surfaces".into());
+        }
+        let result = measure_surface_clearance(&to_triangles(a)?, &to_triangles(b)?, pairs)
+            .map_err(|e| format!("surface_clearance: {e:?}"))?;
+        return serde_json::to_vec(&json!({
+            "semantics": "unsigned_static_triangle_surface",
+            "distance_m": result.distance_m,
+            "face_a": result.face_a,
+            "face_b": result.face_b,
+            "point_a_m": result.point_a_m,
+            "point_b_m": result.point_b_m,
+        }))
+        .map_err(|e| e.to_string());
     }
     if operation.get("kind").and_then(Value::as_str) == Some("measure_parallel_pin") {
         if document.is_some() {

@@ -47,6 +47,7 @@ jobs:
           node scripts/check-mesh-loop-parity.mjs
           node scripts/check-mechanical-authoring.mjs
           node scripts/check-mesh-section.mjs
+          node scripts/check-mesh-clearance.mjs
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
       - run: cargo clippy --locked --all-targets -p this-3d-world -- -D warnings
