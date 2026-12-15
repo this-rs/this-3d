@@ -1,11 +1,13 @@
 import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
 import type {SceneAssetOptions} from './scene-schema.js';
 import type {SceneEffects} from './scene-effects.js';
-export type {ScenePrimitive, SceneV2, SceneAssetNode, SceneAssetOptions} from './scene-schema.js';
+export type {ScenePrimitive, SceneV2, SceneAssetNode, SceneAssetOptions, SceneEnvironment, ScenePost, SceneLight, SceneShadow, SceneSky, SceneFog} from './scene-schema.js';
 export {validateSceneV2} from './scene-schema.js';
 
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
+  /** Atmosphere applied to the scene; skyMesh is set for the procedural sky. */
+  environment: {skyMesh:Object3D|null;dispose():void};
   /** Present only when the document declares `effects`. */
   effects?: SceneEffects;dispose():void;
 };

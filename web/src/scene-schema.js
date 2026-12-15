@@ -1,5 +1,6 @@
 import {SCENE_PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
+import {validateEnvironment,validatePost,validateShadow,validateExtraLight,LIGHT_KINDS_EXTRA} from './scene-environment-schema.js';
 import {validateSceneEffects} from './scene-effects-schema.js';
 
 const UNIT = ['metallic','roughness','opacity','alphaCutoff','transmission'];
@@ -25,7 +26,7 @@ const isColor = v => (typeof v === 'string' && /^#?(?:[a-f0-9]{3}|[a-f0-9]{6})$/
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
 // explicitly. Catalog-only models are never resolved by URL.
 export function validateSceneV2(scene,{assetCatalog}={}) {
-  record(scene,keys('version title caption camera lights materials textures nodes effects'),'scene');
+  record(scene,keys('version title caption camera lights materials textures nodes environment post effects'),'scene');
   require(scene.version === '2','version','expected 2');
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
@@ -166,23 +167,37 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   }
   let shadowLights=0;
   for(const l of list(scene.lights??[],16,'lights')){
-    record(l,keys('kind color intensity direction position distance decay castsShadow shadowExtent'),'light');
-    require(['ambient','directional','point'].includes(l.kind),'light.kind','unsupported light');
+    record(l,keys('kind color intensity direction position distance decay castsShadow shadowExtent shadow angle penumbra skyColor groundColor'),'light');
+    require(['ambient','directional','point',...LIGHT_KINDS_EXTRA].includes(l.kind),'light.kind','unsupported light');
     field(l.color,isColor,'light.color');
     field(l.intensity,v=>num(v,0,100),'light.intensity');
     field(l.castsShadow,isBool,'light.castsShadow');
     field(l.shadowExtent,v=>num(v,1,100),'light.shadowExtent');
     if(l.castsShadow)require(l.kind==='directional'&&++shadowLights<=1,'light.castsShadow','only one directional shadow light is supported');
     require(l.shadowExtent===undefined||l.castsShadow===true,'light.shadowExtent','requires a shadow light');
-    if(l.kind==='directional')
+    if(l.shadow!==undefined){
+      require(l.kind==='directional'&&l.castsShadow===true,'light.shadow','requires a directional shadow light');
+      validateShadow(l.shadow);
+    }
+    const extra=validateExtraLight(l);
+    require(extra||(l.angle===undefined&&l.penumbra===undefined&&l.skyColor===undefined&&l.groundColor===undefined),
+      'light','angle/penumbra/skyColor/groundColor are only for spot and hemisphere lights');
+    require(l.kind!=='hemisphere'||(l.color===undefined),'light.color','hemisphere lights use skyColor/groundColor');
+    require(l.kind!=='spot'||(l.skyColor===undefined&&l.groundColor===undefined),'light','spot lights do not use skyColor/groundColor');
+    require(l.kind!=='hemisphere'||(l.angle===undefined&&l.penumbra===undefined),'light','hemisphere lights do not use angle/penumbra');
+    if(extra){}
+    else if(l.kind==='directional')
       require(vec(l.direction,3,-1000,1000)&&Math.hypot(...l.direction)>0,'light.direction','expected nonzero direction');
-    else require(l.direction===undefined,'light.direction','only directional lights use direction');
-    if(l.kind==='point'){
+    else require(l.direction===undefined,'light.direction','only directional and spot lights use direction');
+    if(l.kind==='hemisphere')require(['position','distance','decay'].every(k=>l[k]===undefined),'light','hemisphere lights have no position/distance/decay');
+    else if(l.kind==='point'||l.kind==='spot'){
       field(l.position,v=>vec(v,3,-1000,1000),'light.position');
       field(l.distance,v=>num(v,0,10000),'light.distance');
       field(l.decay,v=>num(v,0,4),'light.decay');
-    } else require(['position','distance','decay'].every(k=>l[k]===undefined),'light','only point lights use position/distance/decay');
+    } else require(['position','distance','decay'].every(k=>l[k]===undefined),'light','only point and spot lights use position/distance/decay');
   }
+  validateEnvironment(scene.environment);
+  validatePost(scene.post);
   validateSceneEffects(scene.effects,new Set(nodes.keys()));
   return scene;
 }

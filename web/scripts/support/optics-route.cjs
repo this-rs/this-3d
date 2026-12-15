@@ -1,6 +1,6 @@
 const {resolve, extname} = require('node:path');
 const web = resolve(__dirname, '../..');
-const files = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
+const files = /^\/(?:examples\/optics\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/(?:build\/[\w.-]+|examples\/jsm\/(?:[\w-]+\/)*[\w.-]+)\.js|build\/(?:optics\.wasm|leptos\/scene(?:\.js|_bg\.wasm)))$/;
 const types = Object.freeze({'.html':'text/html','.js':'text/javascript','.json':'application/json',
   '.css':'text/css','.wasm':'application/wasm'});
 

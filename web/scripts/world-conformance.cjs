@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,dirname}=require('node:path');
 const root=dirname(__dirname);
-const paths=/^\/(?:examples\/(?:world-conformance|spatial-browser-contract)\/(?:index\.html|trace\.mjs)|node_modules\/three\/build\/three\.(?:module|core)\.js|examples\/world-clearance\/trace\.mjs|src\/(?:[a-z-]+|scene-v2)\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/i;
+const paths=/^\/(?:examples\/(?:world-conformance|spatial-browser-contract)\/(?:index\.html|trace\.mjs)|node_modules\/three\/build\/three\.(?:module|core)\.js|node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|examples\/world-clearance\/trace\.mjs|src\/(?:[a-z-]+|scene-v2)\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/i;
 
 async function main(){
   const {createWorld}=await import('@this-rs/3d/world');

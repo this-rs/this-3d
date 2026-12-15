@@ -13,6 +13,8 @@ import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
+import {applyEnvironment,bakeSkyEnvironment,followCamera,rendererSettings,extraLight,applyDirectionalShadow,DEFAULT_CLEAR} from './scene-environment.js';
+import {createPost,postNeedsComposer} from './scene-post.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2};
@@ -207,14 +209,20 @@ function assemble(source,assets,high,measure=false){
         Object.assign(light.shadow.camera,{left:-extent,right:extent,bottom:-extent,top:extent,near:.1,far:extent*4+10});
         light.shadow.camera.updateProjectionMatrix();
       }
+      applyDirectionalShadow(light,l.shadow);
       lamps.add(light,light.target);
     }
+    if(l.kind==='spot'||l.kind==='hemisphere'){
+      const light=extraLight(l);
+      lamps.add(light);if(light.target)lamps.add(light.target);
+    }
   }
+  const environment=applyEnvironment(scene,source.environment,camera);
   let disposed=false;
-  return {scene,camera,target,objects,...(effects?{effects}:{}),
+  return {scene,camera,target,objects,environment,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values())}:{}),
     dispose(){
-    if(disposed)return;disposed=true;
+    if(disposed)return;disposed=true;environment.dispose();
     effects?.dispose();
     for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
     disposeAssetScenes(assets);
@@ -240,8 +248,11 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let renderer,detach=()=>{},listening=false;
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
+  let post=null,baked={dispose(){}};
   const applyClearColor=()=>{
-    renderer.setClearColor(0x101827);
+    renderer.setClearColor(DEFAULT_CLEAR);
+    const tone=rendererSettings(source.environment);
+    renderer.toneMapping=tone.toneMapping;renderer.toneMappingExposure=tone.exposure;
     renderer.shadowMap.enabled=shadows;
     if(high){
       // Three's screen-space transmission samples the full drawing buffer.
@@ -255,6 +266,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       if(listening)canvas.removeEventListener('webglcontextrestored',applyClearColor);
       for(const [,element] of labels)element.remove();
       labels.length=0;
+      post?.dispose();baked.dispose();
       renderer?.dispose();
     }finally{built.dispose();}
   };
@@ -277,12 +289,16 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   // Effects follow an explicit time (seconds) when given, else wall-clock since mount.
   const draw=(time)=>{
     require(!stopped,'renderer','disposed');
+    followCamera(built.environment.skyMesh,built.camera);
     built.effects?.update(Number.isFinite(time)?time:(performance.now()-started)/1000,built.camera,{viewportHeight:canvas.height||720});
-    renderer.render(built.scene,built.camera);updateLabels();
+    if(post)post.render();else renderer.render(built.scene,built.camera);
+    updateLabels();
   };
   try{
     renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
     applyClearColor();
+    baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
+    if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',applyClearColor);listening=true;
     if(overlay){
@@ -302,7 +318,10 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   }
   const fit=()=>{
     require(!stopped,'renderer','disposed');
-    fitted=frameScene(built.scene,built.camera,built.target,aspect);
+    // The sky dome must not enter the framing bounds.
+    const sky=built.environment.skyMesh;
+    if(sky)sky.visible=false;
+    try{fitted=frameScene(built.scene,built.camera,built.target,aspect);}finally{if(sky)sky.visible=true;}
     if(fitted&&built.camera.isOrthographicCamera)orthoHalf=built.camera.top*Math.min(1,aspect);
     return fitted;
   };
@@ -315,6 +334,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       }
       require(num(width,1,4096)&&num(height,1,4096)&&num(pixelRatio,.25,2),'viewport','unsupported size');
       renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
+      post?.resize(width,height,pixelRatio);
       const previousAspect=aspect;
       aspect=width/height;
       if(autoFrame&&(!sized||(!built.camera.isOrthographicCamera&&aspect<previousAspect))){sized=true;fit();if(fitted)return;}

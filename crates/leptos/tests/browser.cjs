@@ -5,7 +5,7 @@ const {execFileSync} = require('node:child_process');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
-const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|node_modules\/three\/build)\/[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:scene\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
+const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|node_modules\/three\/build)\/[\w.-]+\.js|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:scene\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
 const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm'};
 
 // Compare the pixels stored by each graphics context after presentation.
