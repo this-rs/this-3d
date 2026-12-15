@@ -1,7 +1,18 @@
 //! Bounded JSON wire format for trusted host tools and WebAssembly consumers.
 //! These commands own no scene and publish nothing; a failed edit has no effect.
+//!
+//! One request, one operation: `{version: 1, mesh, operation: {kind, …}, limits?}`.
+//! - Historical triangle operations keep their exact shape: `inspect`, `subdivide {levels}`,
+//!   `subdivide_loop {levels, creases}`, `sculpt {center, radius, displacement}`.
+//! - `apply_stack {ops: [...], dry_run?}` plays up to 64 stack operations (the `modelage`
+//!   format of this-game: `{op, select?, …}`) and answers `{mesh, journal, stats}`; `mesh` may be
+//!   omitted to start from a shape.
+//! - Any other `kind` is one stack operation (`{kind: "extrude", select: "all", distance: 1}`),
+//!   answered with the polygonal mesh document.
+use crate::poly::{self, Maillage};
 use crate::{Brush, Face, Limits, Mesh, sculpt, subdivide, subdivide_loop, validate};
 use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 
@@ -9,8 +20,8 @@ pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 struct Request {
     version: u8,
-    mesh: MeshDocument,
-    operation: Operation,
+    mesh: Option<MeshDocument>,
+    operation: Map<String, Value>,
     limits: Option<Budget>,
 }
 #[derive(Deserialize)]
@@ -21,7 +32,7 @@ struct Budget {
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Operation {
+enum Legacy {
     Inspect,
     Subdivide {
         levels: u32,
@@ -37,20 +48,170 @@ enum Operation {
         displacement: [f64; 3],
     },
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Deserialize, serde::Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct MeshDocument {
     positions: Vec<[f64; 3]>,
     faces: Vec<FaceDocument>,
+    /// Sharp edges `[a, b, sharpness]` (1..254 levels, 255 always).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sharp_edges: Vec<[u32; 3]>,
+    /// One RGBA colour per vertex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colors: Option<Vec<[f64; 4]>>,
+    /// Named per-vertex weights.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    groups: std::collections::BTreeMap<String, Vec<f64>>,
+    /// Frozen shading normals, one per face corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    normals: Option<Vec<Vec<[f64; 3]>>>,
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct FaceDocument {
-    vertices: [u32; 3],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uv: Option<[[f64; 2]; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    vertices: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uv: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     material: Option<u32>,
+    /// Named-tag bits of the stack (bit 31, the transient "last" mark, is never exchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    marks: Option<u32>,
+}
+
+fn limits_of(req: &Request) -> Result<Limits, String> {
+    let mut limits = Limits::default();
+    if let Some(budget) = &req.limits {
+        if budget.max_vertices > limits.max_vertices || budget.max_faces > limits.max_faces {
+            return Err("mesh request cannot raise host limits".into());
+        }
+        limits.max_vertices = budget.max_vertices;
+        limits.max_faces = budget.max_faces;
+    }
+    Ok(limits)
+}
+
+fn to_poly(doc: MeshDocument) -> Result<Maillage, String> {
+    let mut m = Maillage {
+        positions: doc.positions,
+        ..Default::default()
+    };
+    for (i, f) in doc.faces.into_iter().enumerate() {
+        if f.uv.as_ref().is_some_and(|uv| uv.len() != f.vertices.len()) {
+            return Err(format!("face {i}: one uv per corner expected"));
+        }
+        let matiere = match f.material {
+            None => 0,
+            Some(x) => {
+                u16::try_from(x).map_err(|_| format!("face {i}: material {x} exceeds 65535"))?
+            }
+        };
+        m.faces.push(poly::Face {
+            sommets: f.vertices,
+            uv: f.uv,
+            matiere,
+            marques: f.marks.unwrap_or(0) & !poly::DERNIER,
+        });
+    }
+    for [a, b, n] in doc.sharp_edges {
+        let n = u8::try_from(n).map_err(|_| "sharp edge sharpness is 1..255".to_string())?;
+        if n > 0 {
+            m.vives.insert(poly::arete(a, b), n);
+        }
+    }
+    let (v, f) = (m.positions.len(), m.faces.len());
+    if doc.colors.as_ref().is_some_and(|c| c.len() != v)
+        || doc.groups.values().any(|g| g.len() != v)
+    {
+        return Err("colors and groups need one value per vertex".into());
+    }
+    if doc.normals.as_ref().is_some_and(|n| {
+        n.len() != f
+            || n.iter()
+                .zip(&m.faces)
+                .any(|(n, face)| n.len() != face.sommets.len())
+    }) {
+        return Err("normals need one normal per face corner".into());
+    }
+    m.attrs = poly::attrs::Attributes {
+        colors: doc.colors,
+        groups: doc.groups,
+        normals: doc.normals,
+    };
+    Ok(m)
+}
+
+fn from_poly(m: Maillage) -> MeshDocument {
+    MeshDocument {
+        positions: m.positions,
+        faces: m
+            .faces
+            .into_iter()
+            .map(|f| FaceDocument {
+                vertices: f.sommets,
+                uv: f.uv,
+                material: (f.matiere != 0).then_some(f.matiere as u32),
+                marks: ((f.marques & !poly::DERNIER) != 0).then_some(f.marques & !poly::DERNIER),
+            })
+            .collect(),
+        sharp_edges: m
+            .vives
+            .into_iter()
+            .map(|((a, b), n)| [a, b, n as u32])
+            .collect(),
+        colors: m.attrs.colors,
+        groups: m.attrs.groups,
+        normals: m.attrs.normals,
+    }
+}
+
+fn to_triangles(doc: MeshDocument) -> Result<Mesh, String> {
+    let mut faces = Vec::with_capacity(doc.faces.len());
+    for (i, f) in doc.faces.into_iter().enumerate() {
+        let vertices: [u32; 3] = f.vertices.try_into().map_err(|_| format!("face {i}: this operation edits triangles only (use apply_stack to triangulate first)"))?;
+        let uv = match f.uv {
+            None => None,
+            Some(uv) => Some(
+                <[[f64; 2]; 3]>::try_from(uv)
+                    .map_err(|_| format!("face {i}: one uv per corner expected"))?,
+            ),
+        };
+        faces.push(Face {
+            vertices,
+            uv,
+            material: f.material,
+        });
+    }
+    Ok(Mesh {
+        positions: doc.positions,
+        faces,
+    })
+}
+
+fn from_triangles(mesh: Mesh) -> MeshDocument {
+    MeshDocument {
+        positions: mesh.positions,
+        faces: mesh
+            .faces
+            .into_iter()
+            .map(|f| FaceDocument {
+                vertices: f.vertices.to_vec(),
+                uv: f.uv.map(|u| u.to_vec()),
+                material: f.material,
+                marks: None,
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn is_legacy(op: &Map<String, Value>) -> bool {
+    match op.get("kind").and_then(Value::as_str) {
+        Some("inspect" | "subdivide_loop") => true,
+        Some("subdivide") => op.keys().all(|k| k == "kind" || k == "levels"),
+        Some("sculpt") => op.contains_key("displacement"),
+        _ => false,
+    }
 }
 
 /// Executes one pure operation against a caller-owned document. Host budgets
@@ -63,82 +224,102 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
     if req.version != 1 {
         return Err("unsupported mesh request version".into());
     }
-    let mut limits = Limits::default();
-    if let Some(budget) = req.limits {
-        if budget.max_vertices > limits.max_vertices || budget.max_faces > limits.max_faces {
-            return Err("mesh request cannot raise host limits".into());
-        }
-        limits.max_vertices = budget.max_vertices;
-        limits.max_faces = budget.max_faces;
-    }
-    let mesh = Mesh {
-        positions: req.mesh.positions,
-        faces: req
-            .mesh
-            .faces
-            .into_iter()
-            .map(|face| Face {
-                vertices: face.vertices,
-                uv: face.uv,
-                material: face.material,
-            })
-            .collect(),
-    };
-    let edited = match req.operation {
-        Operation::Inspect => {
-            validate(&mesh, limits).map_err(|e| e.to_string())?;
-            return serde_json::to_vec(&serde_json::json!({
-                "vertices": mesh.positions.len(), "triangles": mesh.faces.len(),
-            }))
-            .map_err(|e| e.to_string());
-        }
-        Operation::Subdivide { levels } => subdivide(&mesh, levels, limits),
-        Operation::SubdivideLoop { levels, creases } => {
-            let result =
-                subdivide_loop(&mesh, levels, &creases, limits).map_err(|e| e.to_string())?;
-            return serde_json::to_vec(&LoopDocument {
-                mesh: mesh_document(result.mesh),
-                creases: result.creases,
-            })
-            .map_err(|e| e.to_string());
-        }
-        Operation::Sculpt {
-            center,
-            radius,
-            displacement,
-        } => sculpt(
-            &mesh,
-            Brush {
+    let limits = limits_of(&req)?;
+    let (document, mut operation) = (req.mesh, req.operation);
+    let out = if is_legacy(&operation) {
+        let mesh = to_triangles(document.ok_or("this operation needs a mesh")?)?;
+        let legacy: Legacy =
+            serde_json::from_value(Value::Object(operation)).map_err(|e| e.to_string())?;
+        match legacy {
+            Legacy::Inspect => {
+                validate(&mesh, limits).map_err(|e| e.to_string())?;
+                return serde_json::to_vec(
+                    &json!({"vertices": mesh.positions.len(), "triangles": mesh.faces.len()}),
+                )
+                .map_err(|e| e.to_string());
+            }
+            Legacy::Subdivide { levels } => {
+                from_triangles(subdivide(&mesh, levels, limits).map_err(|e| e.to_string())?)
+            }
+            Legacy::SubdivideLoop { levels, creases } => {
+                let result =
+                    subdivide_loop(&mesh, levels, &creases, limits).map_err(|e| e.to_string())?;
+                return serde_json::to_vec(&LoopDocument {
+                    mesh: from_triangles(result.mesh),
+                    creases: result.creases,
+                })
+                .map_err(|e| e.to_string());
+            }
+            Legacy::Sculpt {
                 center,
                 radius,
                 displacement,
-            },
-            limits,
-        ),
+            } => from_triangles(
+                sculpt(
+                    &mesh,
+                    Brush {
+                        center,
+                        radius,
+                        displacement,
+                    },
+                    limits,
+                )
+                .map_err(|e| e.to_string())?,
+            ),
+        }
+    } else {
+        let start = document.map(to_poly).transpose()?.unwrap_or_default();
+        let kind = operation
+            .remove("kind")
+            .and_then(|k| k.as_str().map(str::to_owned))
+            .ok_or("operation.kind is required")?;
+        if kind == "apply_stack" {
+            return apply_stack_json(start, operation, limits);
+        }
+        operation.insert("op".into(), Value::String(kind));
+        let ops = [Value::Object(operation)];
+        let result = crate::stack::apply_stack(start, &ops, limits, false).map_err(|e| e.motif)?;
+        from_poly(result.mesh)
+    };
+    serde_json::to_vec(&out).map_err(|e| e.to_string())
+}
+
+fn apply_stack_json(
+    start: Maillage,
+    mut operation: Map<String, Value>,
+    limits: Limits,
+) -> Result<Vec<u8>, String> {
+    let ops = match operation.remove("ops") {
+        Some(Value::Array(ops)) => ops,
+        _ => return Err("apply_stack: \"ops\" must be an array of operations".into()),
+    };
+    let dry_run = match operation.remove("dry_run") {
+        None => false,
+        Some(Value::Bool(b)) => b,
+        Some(_) => return Err("apply_stack: \"dry_run\" must be a boolean".into()),
+    };
+    if let Some(unknown) = operation.keys().next() {
+        return Err(format!(
+            "apply_stack: unknown field \"{unknown}\" (ops, dry_run)"
+        ));
     }
-    .map_err(|e| e.to_string())?;
-    serde_json::to_vec(&mesh_document(edited)).map_err(|e| e.to_string())
+    let result = crate::stack::apply_stack(start, &ops, limits, dry_run).map_err(|e| e.motif)?;
+    let stats = {
+        let m = &result.mesh;
+        json!({"vertices": m.positions.len(), "faces": m.faces.len(), "triangles": m.triangles(), "open_edges": m.ouvertures().ok(), "volume": m.volume()})
+    };
+    let value = if result.dry_run {
+        json!({"dry_run": true, "journal": result.journal, "stats": stats})
+    } else {
+        json!({"dry_run": false, "mesh": from_poly(result.mesh), "journal": result.journal, "stats": stats})
+    };
+    serde_json::to_vec(&value).map_err(|e| e.to_string())
 }
 
 #[derive(serde::Serialize)]
 struct LoopDocument {
     mesh: MeshDocument,
     creases: Vec<[u32; 2]>,
-}
-
-fn mesh_document(edited: Mesh) -> MeshDocument {
-    MeshDocument {
-        positions: edited.positions,
-        faces: edited
-            .faces
-            .into_iter()
-            .map(|face| FaceDocument {
-                vertices: face.vertices,
-                uv: face.uv,
-                material: face.material,
-            })
-            .collect(),
-    }
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
