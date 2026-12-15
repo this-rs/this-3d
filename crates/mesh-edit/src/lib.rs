@@ -60,6 +60,14 @@ pub enum Error {
     InvalidBrush,
     FoldedFace,
     InvalidCrease,
+    /// A stack operation parameter is missing, unknown or out of range.
+    Parameter,
+    /// A selector designates nothing, or not what the operation needs.
+    Selection,
+    /// A closed volume was expected.
+    NotClosed,
+    /// A boolean could not produce a watertight volume.
+    Boolean,
 }
 
 impl std::fmt::Display for Error {
@@ -445,4 +453,5 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
     Ok(out)
 }
 
+pub mod poly;
 pub mod wire;
