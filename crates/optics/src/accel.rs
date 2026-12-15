@@ -1,12 +1,17 @@
 //! Stackless world-space BVH. Only the exact primitive tests decide hits.
 //! The leaf set is consumed in lexical order to preserve coincident-surface
 //! ownership and the order of floating-point shadow products.
-use super::{Camera, MAX_NODES, Object, Shape};
+use super::{Camera, MAX_OBJECTS, Object, Shape};
 use crate::trace::Ray;
 use glam::DVec3 as V;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Candidates([u64; MAX_NODES.div_ceil(64)]);
+#[derive(Clone, Copy)]
+pub(crate) struct Candidates([u64; MAX_OBJECTS.div_ceil(64)]);
+impl Default for Candidates {
+    fn default() -> Self {
+        Self([0; MAX_OBJECTS.div_ceil(64)])
+    }
+}
 impl Candidates {
     fn insert(&mut self, i: usize) {
         self.0[i / 64] |= 1 << (i % 64);
@@ -424,7 +429,7 @@ mod tests {
 
     #[test]
     fn parallel_rays_and_full_id_budget_preserve_hits_and_prune_neighbours() {
-        let nodes: Vec<_> = (0..MAX_NODES)
+        let nodes: Vec<_> = (0..256)
             .map(|i| {
                 json!({
                     "id":format!("n-{i:03}"),"primitive":{"kind":"box"},
@@ -433,7 +438,7 @@ mod tests {
             })
             .collect();
         let s = Scene::parse(&json!({"version":"2","nodes":nodes}).to_string()).unwrap();
-        for i in 0..MAX_NODES {
+        for i in 0..256 {
             // Grazes a face with a signed-zero direction along that axis.
             let ray = Ray {
                 origin: V::new(i as f64 * 2. + 0.5, 0., 6.),

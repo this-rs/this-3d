@@ -11,18 +11,66 @@ export type ScenePrimitive =
   | {kind:'quad';width?:number;height?:number}
   | {kind:'arrow';length?:number;radius?:number};
 
+/** One declarative instance, relative to its node: world = node transform x instance. Position ±1000, rotation Euler XYZ degrees ±360, scale 0.0001..100. */
+export type SceneInstance={position?:[number,number,number];rotation?:[number,number,number];scale?:number|[number,number,number]};
 type NodeTransform={id:string;parent?:string;position?:[number,number,number];
   rotation?:[number,number,number];quaternion?:[number,number,number,number];
-  scale?:number|[number,number,number];label?:string;visible?:boolean;castsShadow?:boolean;receivesShadow?:boolean};
-export type SceneAssetNode=NodeTransform&{asset:string;primitive?:never;mesh?:never;material?:never};
+  scale?:number|[number,number,number];label?:string;visible?:boolean;castsShadow?:boolean;receivesShadow?:boolean;
+  /** At most 1024 per node and 4096 per scene; builds one InstancedMesh. Not allowed on catalog assets. */
+  instances?:SceneInstance[]};
+export type SceneAssetNode=NodeTransform&{asset:string;primitive?:never;mesh?:never;material?:never;instances?:never};
+export type ScenePrimitiveNode=NodeTransform&{primitive:ScenePrimitive;material?:string;mesh?:never;asset?:never};
+/** Inline triangle mesh. `colors` (RGB 0..1 per vertex) and a `vertexColors` material go together. */
+export type SceneMesh={positions:number[];indices:number[];normals?:number[];uvs?:number[];colors?:number[];winding?:'cw'|'ccw';material?:string};
+export type SceneMeshNode=NodeTransform&{mesh:SceneMesh;material?:string;primitive?:never;asset?:never};
 export type SceneColor = string | readonly [number,number,number];
+
+/** Procedural texture types. Each is a scalar field mixed from colorA (0) to colorB (1); `solid` is colorA. */
+export type SceneProceduralType='solid'|'checker'|'gradient'|'noise'|'voronoi'|'bricks'|'stripes'|'dots'|'wood'|'marble';
+export type SceneProceduralTexture={
+  type:SceneProceduralType;color?:SceneColor;colorA?:SceneColor;colorB?:SceneColor;
+  /** Integer 1..64: tiles or lattice cells per texture. Default 8. */
+  scale?:number;
+  /** Integer 0..4294967295 (noise, voronoi, dots, wood, marble). Default 1. */
+  seed?:number;
+  /** Integer 1..6 (noise, wood, marble). Default 4. */
+  octaves?:number;
+  /** 0..1 (voronoi, dots). */
+  jitter?:number;
+  /** 0.01..0.45, fraction of brick height (bricks). Default 0.08. */
+  mortar?:number;
+  /** 0.05..0.5 of a cell (dots). Default 0.3. */
+  radius?:number;
+  /** Degrees -360..360 (stripes). Seamless only at multiples of 90. */
+  angle?:number;
+  /** 0..8 (wood, marble). */
+  turbulence?:number;
+  /** Alpha 0 where the field is at least 0.5, for alphaMode mask or blend. */
+  cutout?:boolean;
+};
+/** At most 32 per scene. */
+export type SceneTexture={id:string;kind:'procedural';procedural:SceneProceduralTexture};
+
 export type SceneMaterial = {
-  id:string; baseColor?:SceneColor; baseColorTexture?:string;
-  metallic?:number; roughness?:number; opacity?:number; alphaCutoff?:number;
-  emissive?:SceneColor; emissiveIntensity?:number; doubleSided?:boolean;
+  id:string; baseColor?:SceneColor;
+  metallic?:number; roughness?:number; emissive?:SceneColor; emissiveIntensity?:number; doubleSided?:boolean;
+  /** 'opaque' | 'blend' (uses opacity) | 'mask' (uses alphaCutoff, opacity 1). Derived from opacity/alphaCutoff when omitted; setting both below 1 and above 0 requires an explicit mode. */
+  alphaMode?:'opaque'|'blend'|'mask'; opacity?:number; alphaCutoff?:number;
+  /** Clear lacquer layer, 0..1. clearcoatRoughness needs clearcoat > 0. */
+  clearcoat?:number; clearcoatRoughness?:number;
+  /** Fabric sheen, 0..1. sheenColor and sheenRoughness need sheen > 0. */
+  sheen?:number; sheenColor?:SceneColor; sheenRoughness?:number;
+  /** Texture IDs. Colour textures are sRGB; roughness reads G and metallic reads B, both multiplying the scalar. */
+  baseColorTexture?:string; normalTexture?:string; roughnessTexture?:string; metallicTexture?:string; emissiveTexture?:string;
+  /** 0..8, requires normalTexture. */
+  normalScale?:number;
+  /** 'uv' needs mesh uvs. 'triplanar' projects in object space, needs no uvs; mappingScale (0.01..64, default 1) is tiles per object-space metre. */
+  mapping?:'uv'|'triplanar'; mappingScale?:number;
+  /** Multiplies the mesh `colors`; only valid on inline meshes that supply them. */
+  vertexColors?:boolean;
   /** Index of refraction, 1..2.333. Defaults to 1.5. */
   ior?:number;
-  /** 0..1. Positive transmission requires opacity 1, metallic 0 and alphaCutoff 0. */
+  /** 0..1. Positive transmission requires opaque alpha and metallic 0. */
   transmission?:number;
   /** Local thickness in metres for Three.js transmission. Zero is a thin sheet. */
   thickness?:number;
@@ -59,9 +107,13 @@ export type SceneLight=
   | {kind:'spot';direction:SceneVec3;position?:SceneVec3;color?:SceneColor;intensity?:number;angle?:number;penumbra?:number;distance?:number;decay?:number}
   | {kind:'hemisphere';skyColor?:SceneColor;groundColor?:SceneColor;intensity?:number};
 export type SceneV2 = {version:'2';title?:string;caption?:string;nodes:unknown[];
-  camera?:object;lights?:SceneLight[];materials?:SceneMaterial[];textures?:object[];
+  camera?:object;lights?:SceneLight[];materials?:SceneMaterial[];textures?:SceneTexture[];
   environment?:SceneEnvironment;post?:ScenePost;
   /** Optional visual effects, at most 64. See scene-effects-schema.d.ts. */
   effects?:SceneEffect[]};
+/** Effective alpha mode of a material: explicit, else derived from opacity and alphaCutoff. */
+export function alphaMode(material:Pick<SceneMaterial,'alphaMode'|'opacity'|'alphaCutoff'>):'opaque'|'blend'|'mask';
+/** Texture slots a material uses, in table order. */
+export function textureSlots(material:SceneMaterial):string[];
 export type SceneAssetOptions={assetCatalog?:AssetCatalog};
 export function validateSceneV2(source:unknown,options?:SceneAssetOptions):SceneV2;
