@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script><pre id="result">waiting</pre>
+<script type="module">
+import * as T from 'three';
+import {createSceneMaterial} from '/src/scene-material.js';
+const output=document.getElementById('result');
+try {
+ const renderer=new T.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
+ renderer.setSize(64,64);renderer.setClearColor(0x000000);renderer.debug.onShaderError=(gl,p,v,f)=>{throw Error(gl.getShaderInfoLog(v)+' '+gl.getShaderInfoLog(f))};
+ const camera=new T.PerspectiveCamera(35,1,.1,10);camera.position.z=3;
+ const scene=new T.Scene();const light=new T.DirectionalLight(0xffffff,3);light.position.set(1,0,1);scene.add(light);
+ const geo=new T.PlaneGeometry(1.7,1.7);
+ function probe(instance, angle, scale, paint){
+   const texture=new T.DataTexture(new Uint8Array([...paint,255]),1,1,T.RGBAFormat);texture.needsUpdate=true;
+   const material=createSceneMaterial({baseColor:'aaaaaa',normalTexture:'test',mapping:'triplanar',roughness:1},()=>texture);
+   const carrier=new T.Object3D();carrier.rotation.y=angle;carrier.scale.set(...scale);carrier.updateMatrix();
+   const mesh=instance?new T.InstancedMesh(geo,material,1):new T.Mesh(geo,material);
+   if(instance)mesh.setMatrixAt(0,carrier.matrix);else{mesh.matrixAutoUpdate=false;mesh.matrix.copy(carrier.matrix)}
+   scene.add(mesh);renderer.render(scene,camera);const out=new Uint8Array(4),gl=renderer.getContext();gl.readPixels(32,32,1,1,gl.RGBA,gl.UNSIGNED_BYTE,out);
+   scene.remove(mesh);if(instance)mesh.dispose();material.dispose();texture.dispose();return out[0];
+ }
+ const results=[];for(const angle of [0,.9,-.9]) for(const scale of [[1,1,1],[.6,1.3,1.4]]) for(const paint of [[128,128,255],[215,128,225]])results.push({angle,scale,paint,plain:probe(false,angle,scale,paint),inst:probe(true,angle,scale,paint)});
+ output.textContent=JSON.stringify(results);
+} catch(e) { output.textContent='ERROR '+e.stack; }
+</script>
