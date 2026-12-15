@@ -1,14 +1,23 @@
-import {Box3, Quaternion, Sphere, Spherical, Vector3} from 'three';
+import {Box3, Matrix4, Quaternion, Sphere, Spherical, Vector3} from 'three';
 const top=new Vector3(0,1,0);
 
 export function frameScene(scene,camera,target,aspect){
-  const box=new Box3(), part=new Box3();
+  const box=new Box3(), part=new Box3(), instance=new Matrix4();
   scene.updateMatrixWorld(true);
   scene.traverseVisible(node=>{
     if(!node.isMesh)return;
     if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
-    if(node.geometry.boundingBox?.isEmpty()===false)
-      box.union(part.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld));
+    const bounds=node.geometry.boundingBox;
+    if(!bounds||bounds.isEmpty())return;
+    if(node.isInstancedMesh){
+      // Frame actual placements, including the node's ancestors. Never add the
+      // unplaced prototype or rely on a previously cached instance bound.
+      for(let i=0;i<node.count;i++){
+        node.getMatrixAt(i,instance);
+        instance.premultiply(node.matrixWorld);
+        box.union(part.copy(bounds).applyMatrix4(instance));
+      }
+    }else box.union(part.copy(bounds).applyMatrix4(node.matrixWorld));
   });
   if(box.isEmpty())return false;
   const {center,radius:raw}=box.getBoundingSphere(new Sphere());
