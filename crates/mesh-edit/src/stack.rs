@@ -6,7 +6,7 @@
 use crate::poly::{self, Code, Erreur, Maillage, Plafonds};
 use serde_json::Value;
 
-/// Au plus 64 opérations par pile (boolean/shrinkwrap : leurs sous-piles comptent à part).
+/// Au plus 64 opérations au total, sous-piles boolean et shrinkwrap incluses.
 pub const MAX_OPS: usize = 64;
 
 #[derive(Debug)]
