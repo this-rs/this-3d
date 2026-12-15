@@ -229,8 +229,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let renderer,detach=()=>{},listening=false;
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
-  let post=null,baked={dispose(){}};
+  let post=null,baked={dispose(){}},viewport=null;
   const applyClearColor=()=>{
+    viewport=null; // A restored context must reapply the next resize, even at the same size.
     renderer.setClearColor(DEFAULT_CLEAR);
     const tone=rendererSettings(source.environment);
     renderer.toneMapping=tone.toneMapping;renderer.toneMappingExposure=tone.exposure;
@@ -315,8 +316,12 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
         pixelRatio=Number.isFinite(dpr)?Math.min(2,Math.max(1,dpr)):1;
       }
       require(num(width,1,4096)&&num(height,1,4096)&&num(pixelRatio,.25,2),'viewport','unsupported size');
-      renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);
+      if(viewport?.width===width&&viewport.height===height&&viewport.pixelRatio===pixelRatio&&
+         canvas.width===Math.floor(width*pixelRatio)&&canvas.height===Math.floor(height*pixelRatio))return;
+      // setPixelRatio also sets the previous size. Commit the new drawing buffer only once.
+      renderer.setDrawingBufferSize(width,height,pixelRatio);
       post?.resize(width,height,pixelRatio);
+      viewport={width,height,pixelRatio};
       const previousAspect=aspect;
       aspect=width/height;
       if(autoFrame&&(!sized||(!built.camera.isOrthographicCamera&&aspect<previousAspect))){sized=true;fit();if(fitted)return;}
