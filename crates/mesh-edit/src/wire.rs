@@ -8,12 +8,17 @@
 //!   format of this-game: `{op, select?, …}`) and answers `{mesh, journal, stats}`; `mesh` may be
 //!   omitted to start from a shape.
 //! - `{kind: "operations"}` lists every stack operation (name, family, fields, help).
+//! - `{kind: "measure"}` inspects the supplied polygonal surface without editing it.
+//! - `{kind: "measure_parallel_pin", spec: {…}, radial_min_m, axial_min_m}` measures
+//!   an ideal static cylindrical fit and checks explicitly supplied acceptance margins.
 //! - Any other `kind` is one stack operation (`{kind: "extrude", select: "all", distance: 1}`),
 //!   answered with the polygonal mesh document.
 use crate::poly::{self, Maillage};
 use crate::{Brush, Face, Limits, Mesh, sculpt, subdivide, subdivide_loop, validate};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+
+mod operations;
 
 pub const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 
@@ -228,8 +233,49 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
     let limits = limits_of(&req)?;
     let (document, mut operation) = (req.mesh, req.operation);
     if operation.get("kind").and_then(Value::as_str) == Some("operations") {
-        let list: Vec<Value> = poly::operations().map(|(name, family, fields, help)| json!({"name": name, "family": family, "fields": fields, "help": help})).collect();
-        return serde_json::to_vec(&json!({"operations": list, "legacy": ["inspect", "subdivide", "subdivide_loop", "sculpt"], "max_stack": crate::stack::MAX_OPS})).map_err(|e| e.to_string());
+        return operations::describe(operation);
+    }
+    if operation.get("kind").and_then(Value::as_str) == Some("measure") {
+        if operation.len() != 1 {
+            return Err("measure takes no additional fields".into());
+        }
+        let doc = document.ok_or("measure needs a mesh")?;
+        // Bound ear clipping and per-face validation; triangle budget bounds total work.
+        if doc.faces.iter().any(|f| f.vertices.len() > 256) {
+            return Err("measure accepts at most 256 corners per face".into());
+        }
+        let polygon = to_poly(doc)?;
+        polygon.valider(limits).map_err(|e| e.to_string())?;
+        let mesh = poly::tri::to_mesh(&polygon);
+        if mesh.faces.len() != polygon.triangles() {
+            return Err("measure could not triangulate the entire surface".into());
+        }
+        return serde_json::to_vec(
+            &crate::measure::measure(&mesh, limits).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string());
+    }
+    if operation.get("kind").and_then(Value::as_str) == Some("measure_parallel_pin") {
+        if document.is_some() {
+            return Err("measure_parallel_pin takes analytic dimensions, not a mesh".into());
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct PinCheck {
+            spec: crate::mechanical_fit::ParallelPinFit,
+            radial_min_m: f64,
+            axial_min_m: f64,
+        }
+        operation.remove("kind");
+        let req: PinCheck = serde_json::from_value(Value::Object(operation))
+            .map_err(|e| format!("measure_parallel_pin: {e}"))?;
+        let margins = crate::mechanical_fit::measure_parallel_pin(req.spec)
+            .map_err(|e| format!("measure_parallel_pin: {e:?}"))?;
+        let meets = margins
+            .meets(req.radial_min_m, req.axial_min_m)
+            .map_err(|e| format!("measure_parallel_pin: {e:?}"))?;
+        return serde_json::to_vec(&json!({"margins": margins, "meets": meets}))
+            .map_err(|e| e.to_string());
     }
     let out = if is_legacy(&operation) {
         let mesh = to_triangles(document.ok_or("this operation needs a mesh")?)?;

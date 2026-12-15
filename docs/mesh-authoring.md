@@ -35,7 +35,14 @@ This is the engine-side implementation of the static path in #209.
      but `mesh` is not returned. A failure names the operation: `ops[3] — …`.
    - Any stack operation as a single request: `{"kind":"extrude","select":"all","distance":1}`
      answers the polygon document. `{"kind":"operations"}` lists the
-     catalogue (name, family, fields, help).
+     catalogue (name, family, fields, help). For compact tool discovery,
+     use `{"kind":"operations","summary":true}` for family counts and the mechanical queries,
+     `{"kind":"operations","family":"forme"}` for one family's descriptions,
+     or `{"kind":"operations","name":"box"}` for the one operation, including
+     its accepted fields. These exact filters are mutually exclusive.
+     Unknown filters are errors, never a fallback to the full catalogue.
+     For example, the `box` entry omits `select` and `tool`: use `size` on
+     `box` directly, and see the separate `boolean` entry for `tool`.
 2. **Preview before commit.** Commands return a separate candidate, not an
    in-place edit. Keep the previously accepted revision for undo. The wire
    interface refuses requests above 32 MiB and edits above 240,000 triangles
@@ -185,3 +192,55 @@ is the exercised renderer. The host (e.g. this-game) owns the persistent
 asset registry, camera-driven policy, permission to read source files, and
 any this-harness tools or approval UI. This does not install those tools in
 an application.
+
+## Measure a mechanical candidate before accepting it
+
+Use `{"version":1,"mesh":{…},"operation":{"kind":"measure"}}` with the
+same native command or WASM entry point as editing. This operation publishes
+nothing and is distinct from legacy triangle `inspect` (whose response is
+unchanged). It reports the bounds and sizes in metres of referenced vertices,
+surface area in m², triangle and connected-component counts, open edges,
+unreferenced vertex count and a signed enclosed volume in m³ if all
+components are closed and consistently wound. Polygon faces have at most
+256 corners per face for this query and are triangulated for measurement.
+
+Check the measured size against the brief, not against the shape parameters
+you requested. Null volume means there are open edges. Signed volumes can
+cancel with reversed winding and do not compute union volume of overlapping
+shells. Closure does not establish freedom from self-intersections, adequate
+wall thickness, strength or fit. For those claims, collect separate evidence.
+
+For a reproducible native/WASM example, run (using the same `CARGO_TARGET_DIR`
+throughout):
+
+```sh
+bash scripts/build-mesh-authoring.sh
+cargo build --locked -p this-3d-mesh-edit --bin mesh-edit
+node scripts/check-mechanical-authoring.mjs
+```
+
+The example keeps a plate with one accepted bore, refuses a malformed second
+cut, previews a corrected diameter, then measures the resulting piece. It
+checks opposing edge incidence and Euler characteristic, compares with the
+analytic volume of two regular polygonal bores, and uses geometric probes to
+distinguish solid material from holes. It demonstrates the geometry workflow,
+not persistent publication or agent performance.
+
+For a nominal **parallel pin in a cylindrical envelope**, call the read-only
+`measure_parallel_pin` operation (no mesh). It requires acceptance thresholds
+in metres, so contact only passes when explicitly allowed by a zero threshold:
+
+```json
+{"version":1,"operation":{"kind":"measure_parallel_pin",
+  "spec":{"bore_radius_m":0.0105,"depth_m":0.025,"pin_radius_m":0.010,
+          "pin_length_m":0.020,"offset_xz_m":[0,0],"lower_cap_y_m":0.002},
+  "radial_min_m":0.0003,"axial_min_m":0.001}}
+```
+
+The report contains separate signed radial and lower/upper axial margins and
+a Boolean `meets`. Use the bore's local Y-up frame. A radial margin below zero
+means radial interference in the ideal fit; axial protrusion is a failure of
+the specified envelope, not necessarily a collision in an open bore. Tilt,
+tessellated surfaces, manufacturing uncertainty and the path of insertion
+are outside this query. The same calculation is available to native Rust as
+`this_3d_mesh_edit::mechanical_fit::measure_parallel_pin`.
