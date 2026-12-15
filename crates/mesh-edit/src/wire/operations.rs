@@ -43,7 +43,19 @@ pub(super) fn describe(request: Map<String, Value>) -> Result<Vec<u8>, String> {
             *counts.entry(family).or_default() += 1;
         }
         result["families"] = json!(counts);
-        result["read_only"] = json!(["measure", "measure_parallel_pin", "section"]);
+        result["read_only"] = json!([
+            "measure",
+            "measure_parallel_pin",
+            "section",
+            "surface_clearance"
+        ]);
+    } else if name == Some("surface_clearance") {
+        result["operations"] = json!([{
+            "name": "surface_clearance",
+            "family": "read_only",
+            "fields": ["other", "max_face_pairs"],
+            "help": "Two indexed triangle meshes in a shared metre frame, first in mesh. Returns unsigned closest surface points and face IDs, not occupancy, penetration, clearance certification or a sweep."
+        }]);
     } else {
         let rows: Vec<_> = crate::poly::operations()
             .filter(|(op, group, _, _)| {
