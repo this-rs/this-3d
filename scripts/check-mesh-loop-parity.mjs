@@ -45,3 +45,27 @@ function refuses(creases){
 refuses([[0,99]]);
 refuses([[0,1],[1,0]]);
 console.log(JSON.stringify({vertices,greatestDelta,invalidCases:2}));
+
+// Tool-discovery roundtrip through the native binary and the real WASM export.
+const request=(operation)=>new TextEncoder().encode(JSON.stringify({version:1,operation}));
+function catalogue(query){
+  const input=request({kind:'operations',...query});
+  const native=spawnSync(exe,[],{input,encoding:'utf8'});
+  assert.equal(native.status,0,native.stderr||String(native.error));
+  const wasm=new TextDecoder().decode(editMesh(input));
+  assert.equal(wasm,native.stdout);
+  return wasm;
+}
+const whole=catalogue({});
+const summary=catalogue({summary:true});
+const form=catalogue({family:'forme'});
+const box=catalogue({name:'box'});
+assert.ok(summary.length*4<whole.length);
+assert.ok(form.length<whole.length);
+assert.deepEqual(JSON.parse(box).operations.map(row=>row.fields),
+  [['size','segments','at','rotate']]);
+const invalid=request({kind:'operations',name:'typo'});
+assert.match(spawnSync(exe,[],{input:invalid,encoding:'utf8'}).stderr,/unknown stack operation/);
+assert.throws(()=>editMesh(invalid),/unknown stack operation/);
+console.log(JSON.stringify({catalogueQueries:4,fullBytes:Buffer.byteLength(whole),
+  summaryBytes:Buffer.byteLength(summary),boxBytes:Buffer.byteLength(box)}));

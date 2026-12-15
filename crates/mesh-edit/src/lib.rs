@@ -447,6 +447,8 @@ pub fn sculpt(mesh: &Mesh, brush: Brush, limits: Limits) -> Result<Mesh, Error> 
     Ok(out)
 }
 
+pub mod measure;
+pub mod mechanical_fit;
 pub mod poly;
 pub mod stack;
 pub mod wire;
