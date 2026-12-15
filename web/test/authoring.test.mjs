@@ -53,3 +53,40 @@ test('authored kinematic rotation is present in the authoritative world pose',as
   ok(world.pose('marker').position[0]>marker.position[0]);
   ok(Math.abs(world.pose('marker').rotation[2]+Math.SQRT1_2)<1e-6);
 });
+
+test('auto-frame includes the placed instances, not their unplaced prototype',async t=>{
+  const {frameScene}=await import('../src/camera.js');
+  const {Matrix4,Vector3}=await import('three');
+  for(const aspect of [.4,2])for(const kind of ['perspective','orthographic']){
+    const b=buildSceneV2({version:'2',camera:{kind},nodes:[
+      {id:'parent',primitive:{kind:'box'},position:[-20,2,10],rotation:[9,17,4]},
+      {id:'placed',parent:'parent',position:[14,8,-20],rotation:[5,33,12],primitive:{kind:'box'},
+        instances:[{position:[70,8,-20],rotation:[15,30,8],scale:[6,2,1]},{position:[100,12,8]}]},
+    ]});
+    t.after(()=>b.dispose());
+    ok(frameScene(b.scene,b.camera,b.target,aspect));
+    const mesh=b.objects.get('placed');
+    const p=mesh.geometry.attributes.position;
+    const instance=new Matrix4();
+    for(let row=0;row<mesh.count;row++){
+      mesh.getMatrixAt(row,instance);
+      for(let i=0;i<p.count;i++){
+        const ndc=new Vector3().fromBufferAttribute(p,i).applyMatrix4(instance)
+          .applyMatrix4(mesh.matrixWorld).project(b.camera);
+        ok(Math.max(Math.abs(ndc.x),Math.abs(ndc.y),Math.abs(ndc.z))<=1,
+          `instance ${row} vertex ${i} outside ${kind} frame at aspect ${aspect}: ${ndc.toArray()}`);
+      }
+    }
+  }
+});
+
+test('an empty instance set does not reframe the camera',async t=>{
+  const {frameScene}=await import('../src/camera.js');
+  const b=buildSceneV2({version:'2',nodes:[
+    {id:'empty',primitive:{kind:'box'},position:[100,0,20],instances:[]},
+  ]});
+  t.after(()=>b.dispose());
+  const before=b.camera.position.toArray();
+  equal(frameScene(b.scene,b.camera,b.target,1),false);
+  ok(b.camera.position.toArray().every((value,i)=>value===before[i]));
+});
