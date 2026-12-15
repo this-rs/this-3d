@@ -1,13 +1,20 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
-use glam::{DQuat, DVec3 as V, EulerRot};
+use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[path = "accel.rs"]
 mod accel;
 pub(crate) use accel::Candidates;
+#[path = "scene_graph.rs"]
+mod graph;
+#[path = "scene_material.rs"]
+mod material;
 
-const MAX_NODES: usize = 256;
+/// Traceable objects: every node (256) or, for an instanced node, each of its
+/// instances (4096 per scene). Checked against `scene-table.json` by a test.
+pub(crate) const MAX_OBJECTS: usize = 256 + 4096;
+
 type Result<T> = std::result::Result<T, String>;
 
 fn check(ok: bool, message: &str) -> Result<()> {
@@ -108,53 +115,12 @@ pub(crate) struct Surface {
     pub ior: f64,
     pub absorption: V,
     pub two_sided: bool,
+    /// Admitted but not traced: any texture slot, triplanar mapping, vertex colours.
+    pub textured: bool,
+    pub triplanar: bool,
+    pub vertex_colors: bool,
 }
-impl Surface {
-    fn parse(m: &Value) -> Result<Self> {
-        object(
-            m,
-            "id baseColor emissive emissiveIntensity metallic roughness ior transmission thickness attenuationColor attenuationDistance doubleSided opacity alphaCutoff",
-        )?;
-        let transmit = scalar(m, "transmission", 0., 0., 1.)?;
-        let metal = scalar(m, "metallic", 0., 0., 1.)?;
-        let h = scalar(m, "thickness", 0., 0., 100.)?;
-        check(
-            scalar(m, "opacity", 1., 0., 1.)? == 1. && scalar(m, "alphaCutoff", 0., 0., 1.)? == 0.,
-            "alpha blending and cutouts are unsupported",
-        )?;
-        check(
-            if transmit > 0. {
-                metal == 0.
-            } else {
-                m.get("thickness").is_none()
-            },
-            "invalid transmission material",
-        )?;
-        let mut absorption = V::ZERO;
-        if m.get("attenuationColor").is_some() || m.get("attenuationDistance").is_some() {
-            check(
-                h > 0.
-                    && m.get("attenuationColor").is_some()
-                    && m.get("attenuationDistance").is_some(),
-                "incomplete attenuation",
-            )?;
-            let c = color(m, "attenuationColor", V::ONE)?;
-            let distance = number(&m["attenuationDistance"], 1e-6, 1e6)?;
-            // A zero channel absorbs all energy in that band for any positive path.
-            absorption = V::new(-c.x.ln(), -c.y.ln(), -c.z.ln()) / distance;
-        }
-        Ok(Self {
-            color: color(m, "baseColor", V::ONE)?,
-            emission: color(m, "emissive", V::ZERO)? * scalar(m, "emissiveIntensity", 1., 0., 64.)?,
-            metal,
-            roughness: scalar(m, "roughness", 0.65, 0., 1.)?,
-            transmit,
-            ior: scalar(m, "ior", 1.5, 1., 2.333)?,
-            absorption,
-            two_sided: flag(m, "doubleSided", false)?,
-        })
-    }
-}
+impl Surface {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
@@ -200,106 +166,166 @@ impl Object {
     pub fn world(&self, point: V) -> V {
         self.position + self.rotate(point * self.half)
     }
-    fn parse(node: &Value, materials: &BTreeMap<&str, Surface>, fallback: Surface) -> Result<Self> {
-        object(
-            node,
-            "id position rotation quaternion scale primitive material visible label castsShadow receivesShadow",
+    /// Admit one node and expand its declarative instances. `world` is the
+    /// parent-resolved transform of the node.
+    fn parse(
+        node: &Value,
+        materials: &BTreeMap<&str, Surface>,
+        fallback: Surface,
+        world: graph::Trs,
+        budget: &mut Budget,
+    ) -> Result<Vec<Self>> {
+        object(node, material::fields("node"))?;
+        check(
+            node.get("asset").is_none(),
+            "catalog assets need a host asset catalog",
         )?;
-        let p = &node["primitive"];
-        let dim = |k| scalar(p, k, 1., 0.01, 100.).map(|v| v * 0.5);
-        let radius = || scalar(p, "radius", 0.5, 0.01, 100.);
-        let kind = p["kind"].as_str();
-        let quad = kind == Some("quad");
-        let (shape, mut half) = match kind {
-            Some("sphere") => {
-                object(p, "kind radius")?;
-                (Shape::Sphere, V::splat(radius()?))
-            }
-            Some("box") => {
-                object(p, "kind width height depth")?;
-                (
-                    Shape::Box,
-                    V::new(dim("width")?, dim("height")?, dim("depth")?),
-                )
-            }
-            Some("plane") => {
-                object(p, "kind width depth")?;
-                (Shape::Plane, V::new(dim("width")?, 1., dim("depth")?))
-            }
-            Some("quad") => {
-                object(p, "kind width height")?;
-                (Shape::Plane, V::new(dim("width")?, 1., dim("height")?))
-            }
-            Some("cylinder") => {
-                object(p, "kind radius height")?;
-                (
-                    Shape::Cylinder,
-                    V::new(radius()?, dim("height")?, radius()?),
-                )
-            }
-            _ => {
-                return Err(
-                    "unsupported primitive, expected sphere, box, cylinder, plane or quad".into(),
-                );
-            }
-        };
-        let surface = match node.get("material") {
-            None => fallback,
-            Some(id) => *materials
+        check(
+            node.get("mesh").is_some() != node.get("primitive").is_some(),
+            "expected exactly one mesh, primitive or asset",
+        )?;
+        let lookup = |id: Option<&Value>| match id {
+            None => Ok(None),
+            Some(id) => materials
                 .get(id.as_str().ok_or("invalid material id")?)
-                .ok_or("unknown material")?,
+                .copied()
+                .map(Some)
+                .ok_or("unknown material"),
         };
+        let mut surface = lookup(node.get("material"))?;
+        let mut centre = V::ZERO;
+        let (shape, half, quad) = if let Some(m) = node.get("mesh") {
+            let inline = lookup(m.get("material"))?;
+            surface = surface.or(inline);
+            let (c, half) = graph::mesh_bounds(m, &mut budget.mesh)?;
+            centre = c;
+            let uvs = m.get("uvs").is_some();
+            let used = surface.unwrap_or(fallback);
+            check(
+                uvs || !used.textured || used.triplanar,
+                "mesh.uvs required for textured material",
+            )?;
+            check(
+                m.get("colors").is_some() == used.vertex_colors,
+                "mesh colors and a vertexColors material must be used together",
+            )?;
+            (Shape::Box, half, false)
+        } else {
+            let used = surface.unwrap_or(fallback);
+            check(
+                !used.vertex_colors,
+                "vertexColors requires an inline mesh with colors",
+            )?;
+            let (shape, half, quad) = Self::primitive(&node["primitive"])?;
+            check(
+                !matches!(node["primitive"]["kind"].as_str(), Some("arrow"))
+                    || used.triplanar
+                    || !used.textured,
+                "procedural texture coordinates are not supported for arrows",
+            )?;
+            (shape, half, quad)
+        };
+        let surface = surface.unwrap_or(fallback);
         check(
             shape != Shape::Plane || surface.transmit == 0.,
             "use a closed solid for a transmissive material",
         )?;
-        if let Some(scale) = node.get("scale") {
-            let scale = if scale.is_array() {
-                xyz(scale, 0.0001, 100.)?
-            } else {
-                V::splat(number(scale, 0.0001, 100.)?)
-            };
-            half *= if quad {
-                V::new(scale.x, scale.z, scale.y)
-            } else {
-                scale
-            };
-        }
-        let rotation = if let Some(q) = node.get("quaternion") {
-            check(
-                q.as_array().is_some_and(|v| v.len() == 4) && node.get("rotation").is_none(),
-                "invalid quaternion or duplicate rotation",
-            )?;
-            let component = |i: usize| number(&q[i], -1., 1.);
-            let r = DQuat::from_xyzw(component(0)?, component(1)?, component(2)?, component(3)?);
-            check((r.length() - 1.).abs() <= 1e-4, "expected unit quaternion")?;
-            r.normalize()
-        } else if let Some(angles) = node.get("rotation") {
-            let r = xyz(angles, -360., 360.)? * std::f64::consts::PI / 180.;
-            DQuat::from_euler(EulerRot::XYZ, r.x, r.y, r.z)
-        } else {
-            DQuat::IDENTITY
-        };
-        // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
-        // after permuting scale in authored local axes. Both Rust renderers
-        // consume this transform; no branch is needed in the ray or shader.
-        let rotation = if quad {
-            rotation * DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2)
-        } else {
-            rotation
-        };
-        Ok(Self {
-            name: identifier(node)?.into(),
-            shape,
-            position: position(node, "position", V::ZERO)?,
-            rotation,
-            aligned: rotation == DQuat::IDENTITY,
-            half,
-            surface,
-            casts: flag(node, "castsShadow", false)?,
-            receives: flag(node, "receivesShadow", false)?,
+        let (casts, receives) = (
+            flag(node, "castsShadow", false)?,
+            flag(node, "receivesShadow", false)?,
+        );
+        let name = identifier(node)?;
+        let world = world.then(graph::Trs {
+            translation: centre,
+            ..graph::Trs::IDENTITY
+        });
+        Ok(graph::instances(node, &mut budget.instances)?
+            .into_iter()
+            .map(|instance| {
+                let w = world.then(instance);
+                // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
+                // after permuting scale in authored local axes. Both Rust renderers
+                // consume this transform; no branch is needed in the ray or shader.
+                let (rotation, scale) = if quad {
+                    (
+                        w.rotation * DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+                        V::new(w.scale.x, w.scale.z, w.scale.y),
+                    )
+                } else {
+                    (w.rotation, w.scale)
+                };
+                Self {
+                    name: name.into(),
+                    shape,
+                    position: w.translation,
+                    rotation,
+                    aligned: rotation == DQuat::IDENTITY,
+                    half: half * scale,
+                    surface,
+                    casts,
+                    receives,
+                }
+            })
+            .collect())
+    }
+
+    /// Analytic stand-in for an authored primitive: shape, unscaled half
+    /// extents, and whether it is a quad (XY plane).
+    ///
+    /// Capsule and arrow have no analytic kernel yet. A capsule is the
+    /// equal-volume cylinder (height 2h + 4r/3); an arrow is its shaft
+    /// cylinder (radius, length), without the head.
+    fn primitive(p: &Value) -> Result<(Shape, V, bool)> {
+        let kind = p["kind"].as_str().ok_or("unsupported primitive")?;
+        let names = material::table()["primitives"][kind]
+            .as_array()
+            .ok_or("unsupported primitive")?;
+        let allowed: Vec<&str> = std::iter::once("kind")
+            .chain(names.iter().filter_map(Value::as_str))
+            .collect();
+        object(p, &allowed.join(" "))?;
+        let dim = |k| scalar(p, k, 1., 0.01, 100.).map(|v| v * 0.5);
+        let radius = || scalar(p, "radius", 0.5, 0.01, 100.);
+        Ok(match kind {
+            "sphere" => (Shape::Sphere, V::splat(radius()?), false),
+            "box" => (
+                Shape::Box,
+                V::new(dim("width")?, dim("height")?, dim("depth")?),
+                false,
+            ),
+            "plane" => (
+                Shape::Plane,
+                V::new(dim("width")?, 1., dim("depth")?),
+                false,
+            ),
+            "quad" => (
+                Shape::Plane,
+                V::new(dim("width")?, 1., dim("height")?),
+                true,
+            ),
+            "cylinder" => (
+                Shape::Cylinder,
+                V::new(radius()?, dim("height")?, radius()?),
+                false,
+            ),
+            "capsule" => {
+                let (r, h) = (radius()?, scalar(p, "halfHeight", 0.5, 0.01, 100.)?);
+                (Shape::Cylinder, V::new(r, h + 2. * r / 3., r), false)
+            }
+            _ => {
+                let length = scalar(p, "length", 1., 0.01, 100.)?;
+                let r = scalar(p, "radius", length * 0.035, 0.01, 100.)?;
+                (Shape::Cylinder, V::new(r, length * 0.5, r), false)
+            }
         })
     }
+}
+
+/// Scene-wide admission counters shared by every node.
+#[derive(Default)]
+struct Budget {
+    mesh: usize,
+    instances: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -431,7 +457,7 @@ impl Scene {
             &doc,
             "version title caption camera lights materials textures nodes",
         )?;
-        array(&doc, "textures", 0)?;
+        let textures = material::parse_textures(&doc)?;
         check(doc["version"] == "2", "expected scene v2")?;
         for (key, n) in [("title", 120), ("caption", 300)] {
             if let Some(value) = doc.get(key) {
@@ -445,38 +471,39 @@ impl Scene {
         }
         let camera = Camera::parse(doc.get("camera").unwrap_or(&json!({})))?;
         let mut materials = BTreeMap::new();
-        for m in array(&doc, "materials", 64)? {
+        for m in array(&doc, "materials", material::limit("materials"))? {
             check(
                 materials
-                    .insert(identifier(m)?, Surface::parse(m)?)
+                    .insert(identifier(m)?, Surface::parse(m, &textures)?)
                     .is_none(),
                 "duplicate material",
             )?;
         }
-        let fallback = Surface::parse(&json!({"baseColor":"#b8c6df"}))?;
-        let nodes = array(&doc, "nodes", MAX_NODES)?;
+        let fallback = Surface::parse(&json!({"baseColor":"#b8c6df"}), &textures)?;
+        let nodes = array(&doc, "nodes", material::limit("nodes"))?;
         check(!nodes.is_empty(), "expected at least one node")?;
-        let mut names = BTreeSet::new();
+        let placed = graph::place(nodes)?;
         let mut labels = 0;
         let mut objects = Vec::new();
-        for n in nodes {
-            let o = Object::parse(n, &materials, fallback)?;
-            check(names.insert(identifier(n)?), "duplicate node")?;
+        let mut budget = Budget::default();
+        for (n, at) in nodes.iter().zip(placed) {
+            let parsed = Object::parse(n, &materials, fallback, at.world, &mut budget)?;
             if let Some(label) = n.get("label") {
                 labels += 1;
                 check(
-                    labels <= 64
+                    labels <= material::limit("labels")
                         && label.as_str().is_some_and(|s| {
                             !s.trim().is_empty() && s.encode_utf16().count() <= 120
                         }),
                     "invalid label",
                 )?;
             }
-            if flag(n, "visible", true)? {
-                objects.push(o);
+            if at.visible {
+                objects.extend(parsed);
             }
         }
-        // IDs are deterministic lexical slots. A change to this list resets history.
+        // IDs are deterministic lexical slots; instances of one node keep their
+        // declared order. A change to this list resets history.
         objects.sort_by(|a, b| a.name.cmp(&b.name));
         let mut media: Vec<_> = (0..objects.len())
             .filter(|&i| objects[i].surface.transmit > 0.)
