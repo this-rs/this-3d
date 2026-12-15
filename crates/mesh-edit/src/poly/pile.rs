@@ -459,7 +459,7 @@ fn decoupe<const N: usize>(a: &Args, max: usize) -> Res<[usize; N]> {
             for (i, v) in l.iter().enumerate() {
                 s[i] = v
                     .as_u64()
-                    .map(|x| x as usize)
+                    .and_then(|x| usize::try_from(x).ok())
                     .filter(|x| (1..=max).contains(x))
                     .ok_or_else(|| refus(a.op, format!("segments : des entiers de 1 à {max}")))?;
             }
@@ -467,7 +467,7 @@ fn decoupe<const N: usize>(a: &Args, max: usize) -> Res<[usize; N]> {
         }
         Some(v) => v
             .as_u64()
-            .map(|x| x as usize)
+            .and_then(|x| usize::try_from(x).ok())
             .filter(|x| (1..=max).contains(x))
             .map(|x| [x; N])
             .ok_or_else(|| {

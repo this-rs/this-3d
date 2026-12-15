@@ -43,6 +43,7 @@ jobs:
           cargo clippy --locked -p this-3d-mesh-edit --target wasm32-unknown-unknown --features web -- -D warnings
           bash scripts/build-mesh-authoring.sh
           cargo build --locked -p this-3d-mesh-edit --bin mesh-edit
+          node scripts/check-mesh-segment-parity.mjs
           node scripts/check-mesh-loop-parity.mjs
       - run: cargo test --locked -p this-3d-world
       - run: cargo check --locked --target wasm32-unknown-unknown -p this-3d-world
