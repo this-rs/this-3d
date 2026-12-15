@@ -1,4 +1,5 @@
 import type {AssetCatalog} from './asset-catalog.js';
+import type {SceneEffect} from './scene-effects-schema.js';
 
 /** Local dimensions in metres. Capsule halfHeight excludes the hemispheres. */
 export type ScenePrimitive =
@@ -30,7 +31,37 @@ export type SceneMaterial = {
   /** Fraction of light transmitted after travelling attenuationDistance world metres. */
   {attenuationColor:SceneColor; attenuationDistance:number; thickness:number; transmission:number}
 );
+export type SceneVec3=readonly [number,number,number];
+export type SceneSky={mode?:'gradient'|'procedural'|'color';zenith?:SceneColor;horizon?:SceneColor;ground?:SceneColor;
+  sunDirection?:SceneVec3;sunIntensity?:number;/** 1..20, procedural mode only. */turbidity?:number};
+export type SceneFog={mode?:'none'|'linear'|'exp'|'exp2'|'height';color?:SceneColor;near?:number;far?:number;
+  density?:number;heightFalloff?:number};
+/** Atmosphere and renderer-level look. Every field is optional. */
+export type SceneEnvironment={sky?:SceneSky;fog?:SceneFog;/** 0.1..4 */exposure?:number;
+  toneMapping?:'none'|'linear'|'reinhard'|'aces'|'neutral'|'agx';
+  environmentLighting?:{intensity?:number;source?:'sky'|'none'}};
+/** Screen-space effects. A present block enables the effect. */
+export type ScenePost={
+  bloom?:{strength?:number;radius?:number;threshold?:number};
+  ssao?:{radius?:number;intensity?:number;samples?:number};
+  vignette?:{strength?:number};
+  grading?:{saturation?:number;contrast?:number;brightness?:number;temperature?:number;tint?:number};
+  grain?:{strength?:number};
+  outline?:{color?:SceneColor;width?:number};
+  dof?:{focus?:number;aperture?:number;maxBlur?:number};
+  motionBlur?:{strength?:number}};
+export type SceneShadow={mapSize?:number;softness?:number;bias?:number;cascades?:1|2|3|4};
+export type SceneLight=
+  | {kind:'ambient';color?:SceneColor;intensity?:number}
+  | {kind:'directional';direction:SceneVec3;color?:SceneColor;intensity?:number;castsShadow?:boolean;shadowExtent?:number;shadow?:SceneShadow}
+  | {kind:'point';position?:SceneVec3;color?:SceneColor;intensity?:number;distance?:number;decay?:number}
+  /** angle is the cone half-angle in degrees (1..90). */
+  | {kind:'spot';direction:SceneVec3;position?:SceneVec3;color?:SceneColor;intensity?:number;angle?:number;penumbra?:number;distance?:number;decay?:number}
+  | {kind:'hemisphere';skyColor?:SceneColor;groundColor?:SceneColor;intensity?:number};
 export type SceneV2 = {version:'2';title?:string;caption?:string;nodes:unknown[];
-  camera?:object;lights?:object[];materials?:SceneMaterial[];textures?:object[]};
+  camera?:object;lights?:SceneLight[];materials?:SceneMaterial[];textures?:object[];
+  environment?:SceneEnvironment;post?:ScenePost;
+  /** Optional visual effects, at most 64. See scene-effects-schema.d.ts. */
+  effects?:SceneEffect[]};
 export type SceneAssetOptions={assetCatalog?:AssetCatalog};
 export function validateSceneV2(source:unknown,options?:SceneAssetOptions):SceneV2;

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <title>this-3d: terrain view LOD</title>
 <style>body{font:1rem/1.5 system-ui}canvas{display:block;max-width:100%;height:auto}pre{white-space:pre-wrap}</style>
-<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","@this-rs/3d/physics":"/engine/physics-api.js","@dimforge/rapier3d-compat":"/rapier.mjs"}}</script>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/","@this-rs/3d/physics":"/engine/physics-api.js","@dimforge/rapier3d-compat":"/rapier.mjs"}}</script>
 <h1>Compare sewn terrain detail to the full grid</h1>
 <p>The same Rust terrain buffers and LOD choices feed two raster views. The comparison mode also mounts Leptos and leaves Rapier at full resolution.</p>
 <canvas aria-label="Synthetic continuous terrain under a moving avatar"></canvas>
