@@ -42,7 +42,15 @@ export const TRIPLANAR_PATCHES=Object.freeze([
   ['vertexShader','#include <common>','#include <common>\n'+GLSL.replace('uniform float tpScale;','').replace(/vec3 tpWeights[\s\S]*$/,'')],
   ['vertexShader','#include <begin_vertex>',`#include <begin_vertex>
 vTpPos=position;vTpNormal=normal;
-vTpX=normalize(normalMatrix*vec3(1.0,0.0,0.0));vTpY=normalize(normalMatrix*vec3(0.0,1.0,0.0));vTpZ=normalize(normalMatrix*vec3(0.0,0.0,1.0));`],
+mat3 tpNormalMatrix=normalMatrix;
+#ifdef USE_INSTANCING
+  // SceneV2 instance matrices are positive-scale TRS. For orthogonal columns,
+  // each inverse-transpose column is its original column / squared length.
+  mat3 tpInstanceBasis=mat3(instanceMatrix);
+  tpNormalMatrix=normalMatrix*mat3(
+    tpInstanceBasis[0]/dot(tpInstanceBasis[0],tpInstanceBasis[0]),tpInstanceBasis[1]/dot(tpInstanceBasis[1],tpInstanceBasis[1]),tpInstanceBasis[2]/dot(tpInstanceBasis[2],tpInstanceBasis[2]));
+#endif
+vTpX=tpNormalMatrix[0];vTpY=tpNormalMatrix[1];vTpZ=tpNormalMatrix[2];`],
   ['fragmentShader','#include <common>','#include <common>\n'+GLSL],
   ['fragmentShader','#include <map_fragment>','#ifdef USE_MAP\ndiffuseColor*=tpSample(map);\n#endif'],
   ['fragmentShader','#include <emissivemap_fragment>','#ifdef USE_EMISSIVEMAP\ntotalEmissiveRadiance*=tpSample(emissiveMap).rgb;\n#endif'],
