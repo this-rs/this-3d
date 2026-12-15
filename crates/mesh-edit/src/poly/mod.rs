@@ -44,7 +44,7 @@ pub mod uv;
 use geo::V;
 use std::collections::{BTreeMap, HashMap};
 
-pub use pile::{OPERATIONS, Rendu, appliquer};
+pub use pile::{OPERATIONS, Rendu, appliquer, operations};
 
 pub type Uv = [f64; 2];
 /// Une arête non orientée : (plus petit indice, plus grand indice).
@@ -364,7 +364,61 @@ impl Maillage {
                 ));
             }
         }
-        self.topo().map(|_| ())
+        self.topo()?;
+        self.sommets_pinces()
+    }
+
+    /// Refuse un sommet dont les faces ne forment pas un seul éventail (deux pointes qui se
+    /// touchent par un sommet) : même règle que `NonManifoldVertex` des opérations triangulaires.
+    fn sommets_pinces(&self) -> Res<()> {
+        let mut autour: Vec<Vec<(usize, [u32; 2])>> = vec![Vec::new(); self.positions.len()];
+        for (i, f) in self.faces.iter().enumerate() {
+            let n = f.sommets.len();
+            for (k, s) in f.sommets.iter().enumerate() {
+                autour[*s as usize].push((i, [f.sommets[(k + n - 1) % n], f.sommets[(k + 1) % n]]));
+            }
+        }
+        for (v, faces) in autour.iter().enumerate() {
+            if faces.len() < 2 {
+                continue;
+            }
+            let mut parent: Vec<usize> = (0..faces.len()).collect();
+            fn racine(p: &mut [usize], mut x: usize) -> usize {
+                while p[x] != x {
+                    p[x] = p[p[x]];
+                    x = p[x];
+                }
+                x
+            }
+            let mut par_voisin: HashMap<u32, usize> = HashMap::new();
+            for (k, (_, voisins)) in faces.iter().enumerate() {
+                for x in voisins {
+                    match par_voisin.get(x) {
+                        Some(&autre) => {
+                            let (a, b) = (racine(&mut parent, k), racine(&mut parent, autre));
+                            parent[a] = b;
+                        }
+                        None => {
+                            par_voisin.insert(*x, k);
+                        }
+                    }
+                }
+            }
+            let zones = (0..faces.len())
+                .filter(|k| racine(&mut parent, *k) == *k)
+                .count();
+            if zones > 1 {
+                return Err(Erreur::de(
+                    Code::NonVariete,
+                    format!(
+                        "le sommet n° {v} (autour de {}) est pincé : ses {} faces forment {zones} éventails séparés — deux pointes se touchent par un sommet. Sépare-les ({{op: \"weld\"}} avec une distance plus petite) ou retire le sommet commun",
+                        dit(self.positions[v]),
+                        faces.len()
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Le maillage tient-il dans les plafonds ?

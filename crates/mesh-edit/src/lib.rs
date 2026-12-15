@@ -91,13 +91,7 @@ fn coordinates<const N: usize>(point: [f64; N]) -> bool {
         .all(|coordinate| coordinate.abs() <= MAX_COORD)
 }
 
-fn delta(a: Point, b: Point) -> Point {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+use poly::geo::{moins as delta, scalaire as dot};
 
 fn normal(positions: &[Point], face: [u32; 3]) -> Point {
     let [a, b, c] = face.map(|i| positions[i as usize]);

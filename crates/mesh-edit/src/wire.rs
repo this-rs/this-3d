@@ -7,6 +7,7 @@
 //! - `apply_stack {ops: [...], dry_run?}` plays up to 64 stack operations (the `modelage`
 //!   format of this-game: `{op, select?, …}`) and answers `{mesh, journal, stats}`; `mesh` may be
 //!   omitted to start from a shape.
+//! - `{kind: "operations"}` lists every stack operation (name, family, fields, help).
 //! - Any other `kind` is one stack operation (`{kind: "extrude", select: "all", distance: 1}`),
 //!   answered with the polygonal mesh document.
 use crate::poly::{self, Maillage};
@@ -226,6 +227,10 @@ pub fn edit_mesh_json(input: &[u8]) -> Result<Vec<u8>, String> {
     }
     let limits = limits_of(&req)?;
     let (document, mut operation) = (req.mesh, req.operation);
+    if operation.get("kind").and_then(Value::as_str) == Some("operations") {
+        let list: Vec<Value> = poly::operations().map(|(name, family, fields, help)| json!({"name": name, "family": family, "fields": fields, "help": help})).collect();
+        return serde_json::to_vec(&json!({"operations": list, "legacy": ["inspect", "subdivide", "subdivide_loop", "sculpt"], "max_stack": crate::stack::MAX_OPS})).map_err(|e| e.to_string());
+    }
     let out = if is_legacy(&operation) {
         let mesh = to_triangles(document.ok_or("this operation needs a mesh")?)?;
         let legacy: Legacy =

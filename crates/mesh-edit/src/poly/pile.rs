@@ -327,6 +327,18 @@ pub const CONSERVENT: &[&str] = &[
     "symmetrize",
 ];
 
+/// Toutes les opérations de la pile : celles de `modelage` puis celles ajoutées par le moteur.
+pub fn operations() -> impl Iterator<
+    Item = &'static (
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+        &'static str,
+    ),
+> {
+    OPERATIONS.iter().chain(crate::poly::extra::NEW_OPS)
+}
+
 /// Ce qu'une pile rend : le maillage, et une ligne par opération.
 #[derive(Debug)]
 pub struct Rendu {
