@@ -28,6 +28,35 @@ function getFace(face,positions){
   return {ix,uv,material,normal};
 }
 
+// Requests for the Rust editor (`editMesh` in WASM, or the `mesh-edit` binary). These only build
+// the JSON; they own no mesh and publish nothing. Operations are served by the engine:
+// send `{kind:'operations'}` to list them (name, family, fields, help).
+const MAX_STACK=64;
+export function meshEditRequest(operation,{mesh,limits}={}){
+  if(operation===null||typeof operation!=='object'||typeof operation.kind!=='string')fail('operation.kind is required');
+  return JSON.stringify({version:1,...(mesh===undefined?{}:{mesh}),operation,...(limits===undefined?{}:{limits})});
+}
+// A stack of at most 64 `{op, select?, ...}` operations, from a shape or from `mesh`.
+export function applyStackRequest(ops,{mesh,dryRun=false,limits}={}){
+  if(!Array.isArray(ops)||ops.length<1||ops.length>MAX_STACK)fail('a stack has 1 to '+MAX_STACK+' operations');
+  if(!ops.every(op=>op!==null&&typeof op==='object'&&typeof op.op==='string'))fail('each stack operation needs a string "op"');
+  return meshEditRequest({kind:'apply_stack',ops,...(dryRun?{dry_run:true}:{})},{mesh,limits});
+}
+// Turns an editor document (polygons, sharp edges, attributes) into the triangle mesh and Loop
+// creases the cook takes. Polygons must be triangulated first: {op:'triangulate'}.
+export function toStaticMesh(document){
+  if(document===null||typeof document!=='object'||!Array.isArray(document.positions)||!Array.isArray(document.faces))fail('not a mesh document');
+  const faces=document.faces.map(face=>{
+    if(!Array.isArray(face?.vertices)||face.vertices.length!==3)fail('non-triangle face: run {op:"triangulate"} first');
+    const out={vertices:face.vertices};
+    if(face.uv!==undefined)out.uv=face.uv;
+    if(face.material!==undefined)out.material=face.material;
+    return out;
+  });
+  const creases=(document.sharp_edges??[]).map(([a,b])=>[a,b]);
+  return {mesh:{positions:document.positions,faces},creases};
+}
+
 // Host-only static cook. CCW faces in metres, Y-up, per-corner UVs. No URI,
 // implicit conversion to collider, network or scene mutation.
 export function cookStaticMeshGlb(mesh,{creases=[]}={}){return cook(splitShadingFans(mesh,creases));}
