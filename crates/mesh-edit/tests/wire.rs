@@ -207,3 +207,41 @@ fn the_operation_catalogue_is_served_by_the_engine() {
     }
     assert_eq!(out["max_stack"], 64);
 }
+
+#[test]
+fn nested_boolean_uses_the_same_budget_in_real_and_dry_run() {
+    fn request(n: usize, dry_run: bool) -> Value {
+        let mut tool = vec![json!({"op":"box","size":1,"at":[1,0,0]})];
+        tool.extend(std::iter::repeat_n(
+            json!({"op":"transform","translate":[0,0,0]}),
+            n,
+        ));
+        stack(
+            json!([{"op":"box","size":2},{"op":"boolean","mode":"difference","tool":tool}]),
+            json!({"dry_run":dry_run}),
+        )
+    }
+    let full = run(&request(61, false)).unwrap();
+    let dry = run(&request(61, true)).unwrap();
+    assert_eq!(dry["stats"], full["stats"]);
+    assert_eq!(dry["journal"], full["journal"]);
+    assert!(dry.get("mesh").is_none());
+    for dry_run in [false, true] {
+        let err = run(&request(62, dry_run)).unwrap_err();
+        assert!(err.contains("64 opérations au plus au total"), "{err}");
+    }
+}
+
+#[test]
+fn two_sibling_substacks_cannot_each_spend_the_remaining_budget() {
+    // Before geometry is even examined the work estimate must reject a plan
+    // whose individual lists all fit but whose total cannot fit.
+    let target: Vec<_> = (0..32).map(|_| json!({"op":"box"})).collect();
+    let out = run(&stack(
+        json!([{"op":"invalid"},{"op":"boolean","mode":"union","tool":target},
+            {"op":"shrinkwrap","target":target}]),
+        json!({}),
+    ))
+    .unwrap_err();
+    assert!(out.contains("64 opérations au plus au total"), "{out}");
+}

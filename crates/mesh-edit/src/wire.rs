@@ -4,7 +4,7 @@
 //! One request, one operation: `{version: 1, mesh, operation: {kind, …}, limits?}`.
 //! - Historical triangle operations keep their exact shape: `inspect`, `subdivide {levels}`,
 //!   `subdivide_loop {levels, creases}`, `sculpt {center, radius, displacement}`.
-//! - `apply_stack {ops: [...], dry_run?}` plays up to 64 stack operations (the `modelage`
+//! - `apply_stack {ops: [...], dry_run?}` plays up to 64 operations including nested tools and targets (the `modelage`
 //!   format of this-game: `{op, select?, …}`) and answers `{mesh, journal, stats}`; `mesh` may be
 //!   omitted to start from a shape.
 //! - `{kind: "operations"}` lists every stack operation (name, family, fields, help).

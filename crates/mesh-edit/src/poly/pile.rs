@@ -355,7 +355,37 @@ pub(crate) struct Contexte {
 
 /// Applique la pile à `depart`. Tout ou rien : la première erreur arrête et dit son rang.
 pub fn appliquer(depart: Maillage, ops: &[Value], plafonds: Plafonds) -> Res<Rendu> {
+    let mut budget = crate::stack::MAX_OPS;
+    borner_pile(ops, 0, &mut budget)?;
     jouer_la_pile(depart, ops, plafonds, 0)
+}
+
+/// Compte toute opération que le joueur de pile peut exécuter. Ne descend pas
+/// au-delà de sa borne de profondeur : jouer_la_pile en donne déjà le refus.
+/// Soustraire la taille dès l'entrée évite de parcourir une liste hors budget.
+fn borner_pile(ops: &[Value], profondeur: usize, restant: &mut usize) -> Res<()> {
+    *restant = restant.checked_sub(ops.len()).ok_or_else(|| {
+        Erreur::de(
+            Code::Plafond,
+            format!(
+                "pile : {} opérations au plus au total, outils booléens et cibles shrinkwrap inclus",
+                crate::stack::MAX_OPS
+            ),
+        )
+    })?;
+    if profondeur < 2 {
+        for op in ops {
+            let champ = match op.get("op").and_then(Value::as_str) {
+                Some("boolean") => "tool",
+                Some("shrinkwrap") => "target",
+                _ => continue,
+            };
+            if let Some(sous_pile) = op.get(champ).and_then(Value::as_array) {
+                borner_pile(sous_pile, profondeur + 1, restant)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn jouer_la_pile(
