@@ -9,7 +9,21 @@ const {vertices:MAX_VERTICES,triangles:MAX_TRIANGLES,bytes:MAX_BYTES}=ASSET_LIMI
 const MAX_GROUPS=128;
 const ownKeys=(value,allowed)=>value!==null&&typeof value==='object'&&
   Object.keys(value).every(key=>allowed.includes(key));
-const meshKeys=['positions','faces'],faceKeys=['vertices','uv','material'];
+const meshKeys=['positions','faces','colors'],faceKeys=['vertices','uv','material','normals'];
+function getColors(colors,count){
+  if(colors===undefined)return undefined;
+  if(!Array.isArray(colors)||colors.length!==count)fail('invalid vertex color count');
+  return Array.from(colors,c=>{
+    if(!vec(c,4)||c.some(x=>x<0||x>1))fail('invalid linear RGBA vertex color');
+    return tuple(c);
+  });
+}
+function getNormal(v){
+  if(!vec(v,3))fail('invalid authored normal');
+  const len=Math.hypot(...v);
+  if(!len)fail('zero authored normal');
+  return tuple(v.map(x=>x/len));
+}
 function getFace(face,positions){
   const ix=face?.vertices;
   if(!ownKeys(face,faceKeys))fail('unsupported face fields');
@@ -25,7 +39,9 @@ function getFace(face,positions){
   const [x,y,z]=b.map((v,k)=>v-a[k]), [u,v,w]=c.map((v,k)=>v-a[k]);
   const normal=[y*w-z*v,z*u-x*w,x*v-y*u];
   if(!normal.some(Boolean))fail('triangle degenerates at float32 precision');
-  return {ix,uv,material,normal};
+  const authored=face.normals;
+  if(authored!==undefined&&(!Array.isArray(authored)||authored.length!==3))fail('invalid corner normals');
+  return {ix,uv,material,normal,authored:authored===undefined?undefined:Array.from(authored,getNormal)};
 }
 
 // Requests for the Rust editor (`editMesh` in WASM, or the `mesh-edit` binary). These only build
@@ -46,15 +62,21 @@ export function applyStackRequest(ops,{mesh,dryRun=false,limits}={}){
 // creases the cook takes. Polygons must be triangulated first: {op:'triangulate'}.
 export function toStaticMesh(document){
   if(document===null||typeof document!=='object'||!Array.isArray(document.positions)||!Array.isArray(document.faces))fail('not a mesh document');
-  const faces=document.faces.map(face=>{
+  const authored=document.normals;
+  if(authored!==undefined&&(!Array.isArray(authored)||authored.length!==document.faces.length))fail('invalid authored normal count');
+  const faces=Array.from(document.faces,(face,i)=>{
     if(!Array.isArray(face?.vertices)||face.vertices.length!==3)fail('non-triangle face: run {op:"triangulate"} first');
     const out={vertices:face.vertices};
     if(face.uv!==undefined)out.uv=face.uv;
     if(face.material!==undefined)out.material=face.material;
+    if(authored!==undefined){
+      if(!Array.isArray(authored[i]))fail('invalid authored face normals');
+      out.normals=authored[i];
+    }
     return out;
   });
   const creases=(document.sharp_edges??[]).map(([a,b])=>[a,b]);
-  return {mesh:{positions:document.positions,faces},creases};
+  return {mesh:{positions:document.positions,faces,...(document.colors===undefined?{}:{colors:document.colors})},creases};
 }
 
 // Host-only static cook. CCW faces in metres, Y-up, per-corner UVs. No URI,
@@ -71,11 +93,12 @@ function cook(mesh,globalNormals){
     return tuple(v);
   });
   const normals=globalNormals??new Float64Array(positions.length*3);
+  const colors=getColors(mesh.colors,positions.length);
   const groups=new Map();
   let packedVertices=0;
   let attributeBytes=0;
   for(const face of faces){
-    const {ix,uv,material,normal}=getFace(face,positions);
+    const {ix,uv,material,normal,authored}=getFace(face,positions);
     if(!groups.has(material)){
       if(groups.size===MAX_GROUPS)fail('material budget');
       groups.set(material,{material,keys:new Map(),corners:[],indices:[],textured:uv!==undefined});
@@ -85,13 +108,14 @@ function cook(mesh,globalNormals){
     for(let k=0;k<3;k++){
       const i=ix[k], tex=uv===undefined?undefined:tuple(uv[k]);
       if(!globalNormals)for(let j=0;j<3;j++)normals[i*3+j]+=normal[j];
-      const key=tex===undefined?i:i+'/'+tex[0]+'/'+tex[1];
+      const cornerNormal=authored?.[k];
+      const key=i+'/'+(tex?.join(',')??'')+'/'+(cornerNormal?.join(',')??'');
       let packed=group.keys.get(key);
       if(packed===undefined){
         if(++packedVertices>MAX_VERTICES)fail('expanded vertex budget');
-        attributeBytes+=tex===undefined?24:32;
+        attributeBytes+=(tex===undefined?24:32)+(colors===undefined?0:16);
         packed=group.corners.length;
-        group.keys.set(key,packed);group.corners.push({i,tex});
+        group.keys.set(key,packed);group.corners.push({i,tex,cornerNormal});
       }
       group.indices.push(packed);
     }
@@ -104,7 +128,7 @@ function cook(mesh,globalNormals){
     const bufferView=bufferViews.length, byteOffset=binLength;
     binLength+=align4(length);
     bufferViews.push({buffer:0,byteOffset,byteLength:length,target});
-    const type=['','SCALAR','VEC2','VEC3'][components];
+    const type=['','SCALAR','VEC2','VEC3','VEC4'][components];
     const index=accessors.length;
     accessors.push({bufferView,componentType,count,type,...bounds});
     writers.push((data,start)=>write(data,start+byteOffset));
@@ -124,13 +148,15 @@ function cook(mesh,globalNormals){
     },bounds);
     const attributes={
       POSITION:floats(3,({i})=>positions[i],{min,max}),
-      NORMAL:floats(3,({i})=>{
+      NORMAL:floats(3,({i,cornerNormal})=>{
+        if(cornerNormal!==undefined)return cornerNormal;
         const a=normals[i*3],b=normals[i*3+1],c=normals[i*3+2],len=Math.hypot(a,b,c);
         if(!len)fail('vertex normal cancels; split the opposed faces into separate vertices');
         return [a/len,b/len,c/len];
       }),
     };
     if(textured)attributes.TEXCOORD_0=floats(2,({tex})=>tex);
+    if(colors!==undefined)attributes.COLOR_0=floats(4,({i})=>colors[i]);
     // glTF reserves the maximum value of each unsigned index format.
     const short=count<=65535;
     const index=channel(indices.length,1,short?5123:5125,34963,(view,offset)=>{
@@ -177,6 +203,7 @@ function splitShadingFans(mesh,creases){
     if(!vec(v,3))fail('invalid position');
     return tuple(v);
   });
+  const colors=getColors(mesh.colors,positions.length);
   const count=positions.length, edge=(a,b)=>Math.min(a,b)*count+Math.max(a,b);
   const sharp=new Set();
   for(const pair of creases){
@@ -213,12 +240,12 @@ function splitShadingFans(mesh,creases){
       if(!firstFan[i]){firstFan[i]=1;byFan.set(fan,i);}
       else{
         if(positions.length===MAX_SOURCE)fail('crease source vertex budget');
-        byFan.set(fan,positions.length);positions.push(positions[i]);
+        byFan.set(fan,positions.length);positions.push(positions[i]);colors?.push(colors[i]);
       }
     }
     return byFan.get(fan);
   })}));
-  return {positions,faces:split};
+  return {positions,faces:split,...(colors===undefined?{}:{colors})};
 }
 
 
@@ -240,6 +267,7 @@ export function cookStaticMeshGlbParts(mesh,{facesPerPart=MAX_FACE_BAND,creases=
     return tuple(v);
   });
   const normals=new Float64Array(positions.length*3);
+  const colors=getColors(mesh.colors,positions.length);
   const materials=new Map();
   for(const face of faces){
     const {ix,uv,material,normal}=getFace(face,positions), textured=uv!==undefined;
@@ -251,19 +279,20 @@ export function cookStaticMeshGlbParts(mesh,{facesPerPart=MAX_FACE_BAND,creases=
   const parts=[];
   let bytes=0;
   for(let start=0;start<faces.length;start+=facesPerPart){
-    const idx=new Map(), partPositions=[], partNormals=[];
+    const idx=new Map(), partPositions=[], partNormals=[], partColors=colors===undefined?undefined:[];
     const partFaces=faces.slice(start,start+facesPerPart).map(face=>({
       ...face,
       vertices:face.vertices.map(i=>{
         if(!idx.has(i)){
           idx.set(i,partPositions.length);
           partPositions.push(positions[i]);
+          if(partColors!==undefined)partColors.push(colors[i]);
           for(let k=0;k<3;k++)partNormals.push(normals[i*3+k]);
         }
         return idx.get(i);
       }),
     }));
-    const part=cook({positions:partPositions,faces:partFaces},partNormals);
+    const part=cook({positions:partPositions,faces:partFaces,...(partColors===undefined?{}:{colors:partColors})},partNormals);
     bytes+=part.byteLength;
     if(bytes>ASSET_LIMITS.catalogBytes)fail('partition bundle byte budget');
     parts.push(part);
