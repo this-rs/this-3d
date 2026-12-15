@@ -13,3 +13,11 @@ export function writeLevelPack(path: string, levels: readonly LevelPackSource[],
 export function loadPackedLevel(text: string, levelId: string): Promise<{
   document: WorldDocument; assetCatalog: AssetCatalog; fingerprint: string;
 }>;
+
+/** Canonical pack text and exactly which level IDs passed or skipped World admission. */
+export type IncrementalLevelPackReport = {text: string; validated: string[]; reused: string[]};
+/** A bounded process-local, single-transaction cache, never seeded from external packs. */
+export function createIncrementalLevelPackCooker(): {
+  cook(levels: readonly LevelPackSource[], options?: LevelPackOptions): Promise<IncrementalLevelPackReport>;
+  write(path: string, levels: readonly LevelPackSource[], options?: LevelPackOptions): Promise<IncrementalLevelPackReport>;
+};

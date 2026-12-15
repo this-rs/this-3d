@@ -69,7 +69,11 @@ function sortedEntries(entries, max, checkId) {
 }
 
 /** Cook trusted host-authored JSON data and an optional approved GLB catalog. */
-export async function cookLevelPack(levels, {assetCatalog} = {}) {
+export async function cookLevelPack(levels, options) {
+  return (await prepareLevelPack(levels, options)).text;
+}
+
+async function prepareLevelPack(levels, {assetCatalog} = {}, previous = new Map()) {
   require(Array.isArray(levels) && levels.length >= 1 && levels.length <= MAX_LEVELS, 'expected 1 to 8 levels');
   require(assetCatalog === undefined || isAssetCatalog(assetCatalog), 'expected approved host catalog');
   // Take all snapshots before the first await; later source edits do not
@@ -88,9 +92,10 @@ export async function cookLevelPack(levels, {assetCatalog} = {}) {
   }).sort((a, b) => a.id < b.id ? -1 : 1);
   const assets = new Map();
   let assetBytes = 0;
+  const validated = [], reused = [], next = new Map();
   for (const level of staged) {
-    const world = await createWorld(level.document, {assetCatalog});
-    world.dispose();
+    // Resolve the current closure against this request before looking at the cache.
+    validateSceneV2(level.document.scene, {assetCatalog});
     level.assetIds = dependencyIds(level.document.scene);
     const closure = level.assetIds.map(id => {
       if (!assets.has(id)) {
@@ -102,16 +107,26 @@ export async function cookLevelPack(levels, {assetCatalog} = {}) {
       return assets.get(id);
     });
     level.sha256 = levelDigest(level.id, level.document, closure);
+    if (previous.get(level.id) === level.sha256) reused.push(level.id);
+    else {
+      const world = await createWorld(level.document, {assetCatalog});
+      world.dispose();
+      validated.push(level.id);
+    }
+    next.set(level.id, level.sha256);
   }
   const text = canonical({format: LEVEL_PACK_FORMAT,
     assets: [...assets.values()].sort((a, b) => a.id < b.id ? -1 : 1), levels: staged}) + '\n';
   require(Buffer.byteLength(text) <= MAX_PACK_BYTES, 'pack byte budget exceeded');
-  return text;
+  return {text, validated, reused, next};
 }
 
 /** Atomically replace one local file after all levels have passed admission. */
 export async function writeLevelPack(path, levels, options) {
-  const text = await cookLevelPack(levels, options);
+  await publishLevelPack(path, await cookLevelPack(levels, options));
+}
+
+async function publishLevelPack(path, text) {
   const destination = resolve(path);
   const staging = await mkdtemp(join(dirname(destination), '.this-level-pack-'));
   const candidate = join(staging, 'pack.json');
@@ -122,6 +137,30 @@ export async function writeLevelPack(path, levels, options) {
     // Cleanup must not report a failed transaction after rename committed.
     await rm(staging, {recursive: true, force: true}).catch(() => {});
   }
+}
+
+/**
+ * Host-owned, process-local admission cache. Only successful transactions seed
+ * the next request. The pack still has canonical v1 bytes and is rebuilt in full.
+ */
+export function createIncrementalLevelPackCooker() {
+  let previous = new Map(), pending = false;
+  async function transaction(path, levels, options) {
+    require(!pending, 'incremental cook already in progress');
+    pending = true;
+    try {
+      const {text, validated, reused, next} = await prepareLevelPack(levels, options, previous);
+      if (path !== undefined) await publishLevelPack(path, text);
+      previous = next;
+      return {text, validated, reused};
+    } finally {
+      pending = false;
+    }
+  }
+  return {
+    cook(levels, options) { return transaction(undefined, levels, options); },
+    async write(path, levels, options) { return transaction(resolve(path), levels, options); },
+  };
 }
 
 /** Decode the selected dependency closure without reading URLs or local paths. */
