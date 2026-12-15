@@ -91,8 +91,9 @@ export function createPost(renderer, scene, camera, post, width = 1, height = 1)
     composer.setPixelRatio(ratio);composer.setSize(w, h);
     if (passes.finish) passes.finish.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio));
   };
-  const render = () => {
-    if (passes.finish) passes.finish.uniforms.time.value = (performance.now() % 1000) / 1000;
+  const render = (seconds = 0) => {
+    // Match the explicit scene clock even when seeking back or replaying the same frame.
+    if (passes.finish) passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;
     composer.render();
   };
   return {composer, passes, plan, resize, render, dispose() {composer.dispose();}};

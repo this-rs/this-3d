@@ -271,8 +271,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const draw=(time)=>{
     require(!stopped,'renderer','disposed');
     followCamera(built.environment.skyMesh,built.camera);
-    built.effects?.update(Number.isFinite(time)?time:(performance.now()-started)/1000,built.camera,{viewportHeight:canvas.height||720});
-    if(post)post.render();else renderer.render(built.scene,built.camera);
+    const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
+    built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
+    if(post)post.render(seconds);else renderer.render(built.scene,built.camera);
     updateLabels();
   };
   try{
