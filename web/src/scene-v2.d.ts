@@ -1,8 +1,10 @@
 import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
 import type {SceneAssetOptions} from './scene-schema.js';
-export type {ScenePrimitive, SceneV2, SceneAssetNode, SceneAssetOptions} from './scene-schema.js';
-export {validateSceneV2} from './scene-schema.js';
+export type {ScenePrimitive, SceneV2, SceneAssetNode, ScenePrimitiveNode, SceneMeshNode, SceneMesh, SceneInstance,
+  SceneMaterial, SceneTexture, SceneProceduralTexture, SceneProceduralType, SceneAssetOptions} from './scene-schema.js';
+export {validateSceneV2, alphaMode} from './scene-schema.js';
 
+/** A node with `instances` is an InstancedMesh (a Mesh) under the node transform. */
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;dispose():void;
 };

@@ -51,3 +51,5 @@ a changed scene into a World, the host must revalidate body, actor, path and
 joint bindings before using it. This editor neither retargets nor removes them.
 The existing producer seal is regenerated for changes under `web/src`; old
 physical snapshots with another producer remain incompatible, with no migration.
+
+Materials, textures, parent hierarchy limits and instancing: see [scene-materials.md](scene-materials.md).
