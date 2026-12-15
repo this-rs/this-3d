@@ -291,21 +291,32 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(!state)throw new RangeError('Point spring needs a live dynamic body');
       return samplePointSpring(spring,state,pose(spring.body));
     };
+    const queryExclusions=(mode,excludeBodyIds)=>{
+      if(mode!==undefined&&!BODY_MODES.includes(mode))throw new TypeError('Invalid world collider query mode');
+      const excluded=new Set();
+      for(const id of list(excludeBodyIds,256,'world collider query exclusions')){
+        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate collider query exclusion');
+        excluded.add(id);
+      }
+      return excluded;
+    };
     const raycast=query=>{
       live();
-      object(query,['origin','direction','maxDistance'],'world ray');
-      const {origin,direction,maxDistance}=query;
+      object(query,['origin','direction','maxDistance','mode','excludeBodyIds'],'world ray');
+      const {origin,direction,maxDistance,mode,excludeBodyIds=[]}=query;
       if(!vec(origin,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||
          !finite(maxDistance,1e-6,QUERY_LIMIT))throw new TypeError('Invalid world ray bounds');
       const length=Math.hypot(...direction);
       if(length<1e-9)throw new TypeError('Degenerate world ray direction');
+      const excluded=queryExclusions(mode,excludeBodyIds);
       const unit=direction.map(value=>value/length);
       const ray=new world.R.Ray(pt(origin),pt(unit));
       let nearest;
       // Use current collider transforms without mutating or relying on the
       // broad phase. Lexical ID and authored part order break exact TOI ties.
       for(const id of bodyIds){
-        if(authoredBodies.get(id).sensor)continue;
+        const {mode:bodyMode,sensor}=authoredBodies.get(id);
+        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
         const body=world.props.get(id)?.body;
         if(!body)continue;
         for(let i=0;i<body.numColliders();i++){
@@ -323,15 +334,6 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       return nearest;
     };
     const sphereIdentity={x:0,y:0,z:0,w:1}, stationary={x:0,y:0,z:0};
-    const volumeExclusions=(mode,excludeBodyIds)=>{
-      if(mode!==undefined&&!BODY_MODES.includes(mode))throw new TypeError('Invalid world sphere query mode');
-      const excluded=new Set();
-      for(const id of list(excludeBodyIds,256,'world sphere query exclusions')){
-        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate sphere query exclusion');
-        excluded.add(id);
-      }
-      return excluded;
-    };
     const solidBoxForVolume=(bodyMode,shape,index,collider)=>{
       const primitive=shape.kind==='compound'?shape.parts[index]?.shape:shape;
       if(bodyMode==='dynamic'||primitive?.kind!=='box'||collider.shapeType()!==world.R.ShapeType.TriMesh)return;
@@ -350,7 +352,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       const {center,radius,mode,excludeBodyIds=[],maxHits=32}=query;
       if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||!int(maxHits,1,256))
         throw new TypeError('Invalid world sphere overlap bounds');
-      const excluded=volumeExclusions(mode,excludeBodyIds);
+      const excluded=queryExclusions(mode,excludeBodyIds);
       const sphere=new world.R.Ball(radius), position=pt(center);
       const hits=[];
       // Read committed colliders directly: no broad-phase refresh or mutation.
@@ -379,7 +381,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         throw new TypeError('Invalid world sphere sweep bounds');
       const length=Math.hypot(...direction);
       if(length<1e-9)throw new TypeError('Degenerate world sphere sweep direction');
-      const excluded=volumeExclusions(mode,excludeBodyIds);
+      const excluded=queryExclusions(mode,excludeBodyIds);
       const unit=direction.map(value=>value/length);
       // With unit velocity, Rapier's time of impact measures metres of travel.
       // Reject any backend result outside the requested distance bound.

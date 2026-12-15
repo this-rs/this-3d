@@ -743,12 +743,14 @@ const rayFixture=JSON.parse(rayInput);
 const specsInOrder=rayFixture.rays.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
 function assertRayGeometry(rays){
   const expected=[
-    ['before-lift',0,null],['blocked-range',0,null],['gap',0,null],
+    ['before-lift',0,null],['blocked-range',0,null],['excluded-all',0,null],
+    ['excluding-first',0,['z-tie',2.75,[-.25,3,-4],[-1,0,0]]],['filtered-rotated-gap',0,null],
+    ['filtered-rotated-side',0,['compound',2.6,[-.4,4,2],[-1,0,0]]],['gap',0,null],
     ['inside',0,['compound',.4,[.4,4,2],[-1,0,0]]],
-    ['side',0,['compound',2.6,[-.4,4,2],[-1,0,0]]],
+    ['mode-gap',0,null],['side',0,['compound',2.6,[-.4,4,2],[-1,0,0]]],
     ['tie',0,['a-tie',2.75,[-.25,3,-4],[-1,0,0]]],
     ['ball-part',3,['compound',2.75,[-.25,2,2],[-1,0,0]]],
-    ['floor',3,null],['later',4,['lift',.75,[3.75,3,9],[-1,0,0]]],
+    ['floor',3,null],['filtered-lift',4,['lift',.75,[3.75,3,9],[-1,0,0]]],['later',4,['lift',.75,[3.75,3,9],[-1,0,0]]],
   ];
   equal(rays.length,expected.length);
   for(const [i,[id,tick,hit]] of expected.entries()){
@@ -768,12 +770,15 @@ async function webRaySamples(){
     const rays=[];
     for(const {id,tick,...query} of specsInOrder){
       while(world.tick<tick)world.step();
+      const before=world.checkpoint();
       rays.push({id,tick,hit:world.raycast(query)??null});
+      deepEqual(world.checkpoint(),before,'ray must not change committed world: '+id);
     }
     const restored=await createWorld(rayFixture.world,{snapshot:world.checkpoint()});
     try{
-      const {id,tick,...query}=specsInOrder.at(-1);
-      deepEqual({id,tick,hit:restored.raycast(query)},rays.at(-1));
+      for(const {id,tick,...query} of specsInOrder.filter(q=>q.tick===world.tick)){
+        deepEqual({id,tick,hit:restored.raycast(query)??null},rays.find(row=>row.id===id));
+      }
     }finally{restored.dispose();}
     return rays;
   }finally{world.dispose();}
@@ -796,6 +801,30 @@ test('native ray fixture matches Web committed collider geometry without mutatin
     ok(Math.abs(nativeSample.hit.distance-webSample.hit.distance)<5e-6,label+' distance');
     near(nativeSample.hit.position,webSample.hit.position,5e-6,label+' position');
     near(nativeSample.hit.normal,webSample.hit.normal,2e-6,label+' normal');
+  }
+});
+
+const badRayFilters=[
+  {mode:'visual'}, {mode:null}, {excludeBodyIds:null}, {excludeBodyIds:['missing']},
+  {excludeBodyIds:['a-tie','a-tie']}, {excludeBodyIds:Array(257).fill('a-tie')},
+];
+test('World refuses invalid ray filters without mutating checkpoint state',async()=>{
+  const world=await createWorld(rayFixture.world);
+  try{
+    const before=world.checkpoint();
+    const query={origin:[-3,3,-4],direction:[1,0,0],maxDistance:9};
+    for(const filter of badRayFilters)assertThrows(()=>world.raycast({...query,...filter}));
+    equal(world.raycast(query)?.id,'a-tie');
+    deepEqual(world.checkpoint(),before);
+  }finally{world.dispose();}
+});
+test('native ray fixture refuses invalid mode and exclusions',{skip:!process.env.THIS_3D_NATIVE_RUNNER},()=>{
+  for(const filter of badRayFilters){
+    const fixture={...rayFixture,rays:[{id:'bad',tick:0,origin:[-3,3,-4],direction:[1,0,0],maxDistance:9,...filter}]};
+    const run=spawnSync(process.env.THIS_3D_NATIVE_RUNNER,[],{input:JSON.stringify(fixture),encoding:'utf8',timeout:10000});
+    equal(run.status,1,JSON.stringify(filter));
+    equal(run.stdout,'');
+    ok(/native (ray|fixture)/i.test(run.stderr),run.stderr);
   }
 });
 

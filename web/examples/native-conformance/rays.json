@@ -35,6 +35,12 @@
     {"id":"gap","tick":0,"origin":[-3,3,2],"direction":[1,0,0],"maxDistance":9},
     {"id":"before-lift","tick":0,"origin":[3,3,9],"direction":[1,0,0],"maxDistance":9},
     {"id":"tie","tick":0,"origin":[-3,3,-4],"direction":[1,0,0],"maxDistance":9},
+    {"id":"excluding-first","tick":0,"origin":[-3,3,-4],"direction":[5,0,0],"maxDistance":9,"mode":"fixed","excludeBodyIds":["a-tie"]},
+    {"id":"excluded-all","tick":0,"origin":[-3,3,-4],"direction":[1,0,0],"maxDistance":9,"excludeBodyIds":["a-tie","z-tie"]},
+    {"id":"mode-gap","tick":0,"origin":[-3,4,2],"direction":[1,0,0],"maxDistance":9,"mode":"dynamic"},
+    {"id":"filtered-lift","tick":4,"origin":[3,3,9],"direction":[1,0,0],"maxDistance":9,"mode":"kinematic"},
+    {"id":"filtered-rotated-side","tick":0,"origin":[-3,4,2],"direction":[1,0,0],"maxDistance":9,"mode":"fixed"},
+    {"id":"filtered-rotated-gap","tick":0,"origin":[-3,3,2],"direction":[1,0,0],"maxDistance":9,"mode":"fixed"},
     {"id":"floor","tick":3,"origin":[-7,3,1],"direction":[0,-1,0],"maxDistance":9},
     {"id":"ball-part","tick":3,"origin":[-3,2,2],"direction":[1,0,0],"maxDistance":9}
   ]
