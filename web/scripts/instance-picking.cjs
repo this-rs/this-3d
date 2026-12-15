@@ -6,7 +6,7 @@ const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
 const sourceRoot=resolve(process.env.PICK_SOURCE_ROOT??resolve(root,'src'));
 const threeRoot=resolve(process.env.PICK_THREE_ROOT??resolve(root,'node_modules/three'));
-const files=/^\/(?:examples\/instance-picking\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:examples\/instance-picking\/[\w.-]+|src\/[\w.-]+\.js|node_modules\/three\/(?:build\/[\w.-]+|examples\/jsm\/(?:[\w-]+\/)*[\w.-]+)\.js)$/;
 function check(phases){
   const [unbatched,packed,unloaded,reloaded,unregistered]=phases;
   const ids=p=>p.clicks.map(c=>c.hit?.id??null);

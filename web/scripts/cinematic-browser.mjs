@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const origin='http://cinematic.test';
-const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js|sequence\.json)|examples\/cinematic-sequencer\/(?:index\.html|opening\.js)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/build\/[\w.-]+\.js)$/;
+const files=/^\/(?:examples\/cinematic\/(?:index\.html|player\.js|sequence\.json)|examples\/cinematic-sequencer\/(?:index\.html|opening\.js)|presentation\/cinematic\.js|src\/[\w.-]+\.js|node_modules\/three\/(?:build\/[\w.-]+|examples\/jsm\/(?:[\w-]+\/)*[\w.-]+)\.js)$/;
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,
   args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try {
