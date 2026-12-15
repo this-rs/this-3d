@@ -35,8 +35,14 @@ hit. The returned normal is a world-space unit vector facing against the
 ray. Exact ties resolve by lexical body ID, then collider part order.
 Each result is detached and returned with the committed world tick.
 
+As on sphere overlap/sweep, optional `mode` selects `fixed`, `dynamic` or
+`kinematic`, and `excludeBodyIds` can name up to 256 distinct authored
+body IDs (including removed bodies). Filtering precedes nearest-hit selection.
+Omitting both yields the original candidate set; a sensor remains excluded
+regardless of filter. Invalid or duplicate exclusions are rejected.
+
 This is a trusted host API, not an actor sensor, a Three.js picking ray,
-or a filter by layer. It scans the bounded set of authored colliders;
+or a filter by contact layer. It scans the bounded set of authored colliders;
 there is no broad-phase scalability promise. Reads neither step nor
 refresh the world; the same-build initial, replayed and restored states
 are exercised without changes to checkpoint bytes or receipts.

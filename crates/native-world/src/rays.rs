@@ -1,5 +1,5 @@
 //! Optional checkpoint-free ray witnesses against the committed authored colliders.
-use super::{Error, invalid, valid_id, vec3, within};
+use super::{Body, Error, Mode, invalid, present_value, valid_id, vec3, within};
 use rapier3d::{parry::query::Ray, prelude::*};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,10 @@ pub(super) struct RaySpec {
     origin: [f64; 3],
     direction: [f64; 3],
     max_distance: f64,
+    #[serde(default, deserialize_with = "present_value")]
+    mode: Option<Mode>,
+    #[serde(default)]
+    exclude_body_ids: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -37,16 +41,18 @@ fn norm(v: [f64; 3]) -> f64 {
     v[0].hypot(v[1]).hypot(v[2])
 }
 
-pub(super) fn schedule(
-    specs: &[RaySpec],
+pub(super) fn schedule<'a>(
+    specs: &'a [RaySpec],
     ticks: u32,
-) -> Result<BTreeMap<u32, Vec<&RaySpec>>, Error> {
+    authored: &BTreeMap<&str, &Body>,
+) -> Result<BTreeMap<u32, Vec<&'a RaySpec>>, Error> {
     if specs.len() > MAX_RAYS {
         return Err(invalid("Native ray query budget exceeded (64)"));
     }
     let mut ids = BTreeSet::new();
     let mut scheduled = BTreeMap::<_, Vec<_>>::new();
     for spec in specs {
+        let excluded: BTreeSet<_> = spec.exclude_body_ids.iter().map(String::as_str).collect();
         if spec.tick > ticks
             || !valid_id(&spec.id)
             || !ids.insert(spec.id.as_str())
@@ -54,6 +60,9 @@ pub(super) fn schedule(
             || !within(spec.direction, -LIMIT, LIMIT)
             || !within([spec.max_distance], 1e-6, LIMIT)
             || norm(spec.direction) < 1e-9
+            || spec.exclude_body_ids.len() > 256
+            || excluded.len() != spec.exclude_body_ids.len()
+            || !excluded.iter().all(|id| authored.contains_key(id))
         {
             return Err(invalid(format!(
                 "Invalid or duplicate native ray: {}",
@@ -73,15 +82,25 @@ impl RaySpec {
         &self,
         world: &PhysicsWorld,
         handles: &BTreeMap<&str, RigidBodyHandle>,
+        authored: &BTreeMap<&str, &Body>,
     ) -> RaySample {
         let length = norm(self.direction);
         let unit = self.direction.map(|v| v / length);
         let ray = Ray::new(vec3(self.origin), vec3(unit));
         let mut nearest: Option<RayHit> = None;
+        let excluded: BTreeSet<_> = self.exclude_body_ids.iter().map(String::as_str).collect();
         // The authored handle map is lexical. Rapier's colliders() preserve
         // authored part order while the body lives. Exact distance ties keep
-        // the first eligible hit; no broad phase or group filtering is used.
+        // the first eligible hit; no broad phase or contact-group filtering is used.
         for (&id, &handle) in handles {
+            if excluded.contains(id)
+                || self
+                    .mode
+                    .as_ref()
+                    .is_some_and(|mode| *mode != authored[id].mode)
+            {
+                continue;
+            }
             for &part in world.bodies[handle].colliders() {
                 let collider = &world.colliders[part];
                 if collider.is_sensor() {
