@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "accel.rs"]
 mod accel;
+#[path = "effects.rs"]
+mod effects;
 pub(crate) use accel::Candidates;
 #[path = "environment.rs"]
 mod environment;
@@ -440,7 +442,7 @@ impl Scene {
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
             &doc,
-            "version title caption camera lights materials textures nodes environment post",
+            "version title caption camera lights materials textures nodes environment post effects",
         )?;
         environment::environment(&doc)?;
         environment::post(&doc)?;
@@ -489,6 +491,7 @@ impl Scene {
                 objects.push(o);
             }
         }
+        effects::validate(&doc, &names)?;
         // IDs are deterministic lexical slots. A change to this list resets history.
         objects.sort_by(|a, b| a.name.cmp(&b.name));
         let mut media: Vec<_> = (0..objects.len())

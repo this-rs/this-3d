@@ -1,0 +1,40 @@
+# Scene effects (`effects`)
+
+Optional root block of a scene v2 document: a list of at most 64 visual
+effects. It is validated by `web/src/scene-effects-schema.js` (called from
+`validateSceneV2`) and by `crates/optics/src/effects.rs` (so `Scene::parse`,
+used by this-game as validator, accepts it). Both run the same cases from
+`crates/optics/tests/fixtures/effects-cases.json`. The ray tracer ignores
+effects: they are a Three.js presentation layer.
+
+Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
+`attach` (node id; the effect then follows that node, in its local space) and
+`seed` (uint32). Unknown fields, kinds and non-finite numbers are rejected.
+
+| kind | main fields | notes |
+| --- | --- | --- |
+| `particles` | `emitter` point/box/sphere/cone, `position`, `extent`, `radius`, `angle`, `direction`, `rate`, `lifetime`, `speed [min,max]`, `gravity`, `sizeOverLife`, `alphaOverLife`, `colorOverLife` (2..8 evenly spaced samples), `sprite` disc/star/smoke, `blend` | `ceil(rate*lifetime) <= 20000` per effect, 100000 per scene. One `Points` draw call, sprite drawn procedurally in the fragment shader. |
+| `decals` | `position`, `normal`, `size [w,h]`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat quad laid on the surface with polygon offset. It is not a projection onto curved geometry. |
+| `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | Camera-facing ribbon following the node's world position, tapering to zero over `duration`. |
+| `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | Always faces the camera. Without a DOM, text billboards draw nothing. |
+| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | Three seeded sine wave trains, Fresnel reflection of a sky gradient, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
+| `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | Ray-marched local fog box (24 steps), optional light shafts. |
+| `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Additive Fresnel rim shell around the first mesh of the node. |
+
+## Determinism
+
+Particles are a closed-form function of `(seed, slot, time)`: particle `k`
+spawns at `k / rate`, and its random draws come from `hash32(seed, k, channel)`.
+`built.effects.update(time, camera)` or `mounted.render(time)` therefore gives
+identical results for identical seeds and times, in any call order. Without an
+explicit `time`, `render()` uses seconds since mount. Water and volume depend
+only on `time` and `seed`. Trails depend on the sequence of node positions fed
+to `update`.
+
+```js
+const built = buildSceneV2({version: '2', nodes: [...], effects: [
+  {id: 'sparks', kind: 'particles', attach: 'ball', seed: 7, rate: 200, lifetime: 1.5,
+   emitter: 'cone', angle: 20, speed: [2, 4], gravity: [0, -9.8, 0], sprite: 'star', blend: 'additive'},
+]});
+built.effects.update(1.25, built.camera, {viewportHeight: canvas.height});
+```

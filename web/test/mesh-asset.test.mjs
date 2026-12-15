@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {cookStaticMeshGlb,cookStaticMeshGlbParts} from '@this-rs/3d/mesh-authoring';
+import {applyStackRequest,cookStaticMeshGlb,cookStaticMeshGlbParts,meshEditRequest,toStaticMesh} from '@this-rs/3d/mesh-authoring';
 import {ASSET_LIMITS, createAssetCatalog, inspectLocalGlb} from '../src/asset-catalog.js';
 import {buildSceneV2WithAssets} from '../src/scene-v2.js';
 
@@ -148,4 +148,20 @@ test('explicit crease normals survive UV/material separation and GLB part bounda
   throws(()=>cookStaticMeshGlb(hinge,{creases:[[2,3]]}),/not a mesh edge/);
   throws(()=>cookStaticMeshGlb(hinge,{creases:[[0,9]]}),/invalid crease/);
   throws(()=>cookStaticMeshGlb({...hinge,faces:[...hinge.faces,{vertices:[0,1,3]}]},{creases}),/non-manifold/);
+});
+
+test('editor requests are built, bounded, and documents convert to the cook input',()=>{
+  const stack=JSON.parse(applyStackRequest([{op:'box'},{op:'sculpt',brush:'smooth',center:[0,0,0],radius:1}],{dryRun:true}));
+  equal(stack.version,1);equal(stack.operation.kind,'apply_stack');equal(stack.operation.dry_run,true);
+  equal(stack.mesh,undefined);
+  throws(()=>applyStackRequest([]),/1 to 64/);
+  throws(()=>applyStackRequest(Array.from({length:65},()=>({op:'box'}))),/1 to 64/);
+  throws(()=>applyStackRequest([{kind:'box'}]),/"op"/);
+  deepEqual(JSON.parse(meshEditRequest({kind:'operations'})),{version:1,operation:{kind:'operations'}});
+  throws(()=>meshEditRequest({}),/kind/);
+  const doc={positions:[[0,0,0],[1,0,0],[1,1,0]],faces:[{vertices:[0,1,2],material:3,marks:1}],sharp_edges:[[0,1,255]],colors:[[1,1,1,1],[1,1,1,1],[1,1,1,1]]};
+  const {mesh:triangles,creases}=toStaticMesh(doc);
+  deepEqual(creases,[[0,1]]);
+  equal(cookStaticMeshGlb(triangles,{creases}).length>0,true);
+  throws(()=>toStaticMesh({positions:doc.positions,faces:[{vertices:[0,1,2,0]}]}),/triangulate/);
 });
