@@ -165,3 +165,37 @@ test('editor requests are built, bounded, and documents convert to the cook inpu
   equal(cookStaticMeshGlb(triangles,{creases}).length>0,true);
   throws(()=>toStaticMesh({positions:doc.positions,faces:[{vertices:[0,1,2,0]}]}),/triangulate/);
 });
+
+test('authored RGBA and corner normals survive seams, creases, and partitions',async()=>{
+  const colors=[[1,0,0,.5],[0,1,0,1],[0,0,1,1],[1,1,0,1]];
+  const doc={positions:[[0,0,0],[1,0,0],[0,1,0],[0,0,1]],colors,
+    normals:[[[1,0,0],[1,0,0],[1,0,0]],[[0,-1,0],[0,-1,0],[0,-1,0]]],
+    sharp_edges:[[0,1,255]],
+    faces:[{vertices:[0,1,2],uv:[[0,0],[1,0],[0,1]]},{vertices:[1,0,3],uv:[[1,0],[0,0],[0,1]]}]};
+  const original=structuredClone(doc);
+  const a=toStaticMesh(doc);
+  const whole=cookStaticMeshGlb(a.mesh,a);
+  const parts=cookStaticMeshGlbParts(a.mesh,{...a,facesPerPart:1});
+  // No explicit crease and identical UVs along the common edge: the
+  // authored corner normal alone must force two independently packed corners.
+  const uncreased=cookStaticMeshGlb(a.mesh);
+  const rows=[whole,...parts,uncreased].map((data,i)=>({...entry(data),id:'authored-'+i}));
+  const assets=await createAssetCatalog(rows);
+  const built=await buildSceneV2WithAssets({version:'2',nodes:rows.map(({id})=>({id,asset:id}))},{assetCatalog:assets});
+  try {
+    const geos=rows.map(({id})=>built.assets.get(id).root.getObjectByProperty('isMesh',true).geometry);
+    const attr=(geo,key)=>Array.from(geo.getAttribute(key).array);
+    for(const g of geos)equal(g.getAttribute('color')?.itemSize,4);
+    deepEqual(attr(geos[0],'color'),[...attr(geos[1],'color'),...attr(geos[2],'color')]);
+    deepEqual(attr(geos[0],'normal'),[...attr(geos[1],'normal'),...attr(geos[2],'normal')]);
+    deepEqual(attr(geos[1],'color'),[...colors[0],...colors[1],...colors[2]]);
+    deepEqual(attr(geos[2],'color'),[...colors[1],...colors[0],...colors[3]]);
+    deepEqual(attr(geos[1],'normal'),doc.normals[0].flat());
+    deepEqual(attr(geos[2],'normal'),doc.normals[1].flat());
+    deepEqual(attr(geos[3],'normal'),attr(geos[0],'normal'));
+    deepEqual(attr(geos[3],'color'),attr(geos[0],'color'));
+  } finally {built.dispose();}
+  deepEqual(doc,original);
+  throws(()=>cookStaticMeshGlb({...a.mesh,colors:[[1,0,0,1]]}),/color/);
+  throws(()=>cookStaticMeshGlb({...a.mesh,faces:[{...a.mesh.faces[0],normals:[[0,0,0],[1,0,0],[1,0,0]]}]}),/normal/);
+});

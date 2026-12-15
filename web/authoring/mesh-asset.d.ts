@@ -2,11 +2,16 @@ export interface MeshAssetFace {
   readonly vertices: readonly [number, number, number];
   readonly uv?: readonly [MeshAssetUv, MeshAssetUv, MeshAssetUv];
   readonly material?: number;
+  /** Optional authored corner normals; if set these override computed normals. */
+  readonly normals?: readonly [MeshAssetNormal, MeshAssetNormal, MeshAssetNormal];
 }
+export type MeshAssetNormal = readonly [number, number, number];
 export type MeshAssetUv = readonly [number, number];
 export interface StaticMeshAsset {
   readonly positions: readonly (readonly [number, number, number])[];
   readonly faces: readonly MeshAssetFace[];
+  /** Linear RGBA, one tuple per vertex. Does not change material alpha mode. */
+  readonly colors?: readonly (readonly [number, number, number, number])[];
 }
 export interface MeshAssetShading {
   /** Explicit edges in the supplied mesh numbering (e.g. refined Loop creases). */
@@ -31,5 +36,5 @@ export interface MeshEditOptions { readonly mesh?: MeshEditDocument | StaticMesh
 export function meshEditRequest(operation: { readonly kind: string; readonly [field: string]: unknown }, options?: MeshEditOptions): string;
 /** A stack of 1 to 64 `{op, select?, ...}` operations; `dryRun` validates and measures without the mesh. */
 export function applyStackRequest(ops: readonly { readonly op: string; readonly [field: string]: unknown }[], options?: MeshEditOptions & { readonly dryRun?: boolean }): string;
-/** Triangle mesh and creases for the cook; throws on polygons (triangulate first). */
+/** Triangle mesh, authored attributes and creases for the cook; throws on polygons (triangulate first). */
 export function toStaticMesh(document: MeshEditDocument): { readonly mesh: StaticMeshAsset; readonly creases: readonly (readonly [number, number])[] };
