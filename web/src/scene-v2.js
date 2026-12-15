@@ -1,8 +1,8 @@
 import {
-  AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide,
-  Float32BufferAttribute, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, MeshPhysicalMaterial,
-  NearestFilter, OrthographicCamera, PCFShadowMap,
-  LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, SRGBColorSpace, Scene, SphereGeometry,
+  AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, CylinderGeometry, DirectionalLight,
+  Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial,
+  OrthographicCamera, PCFShadowMap,
+  LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
   Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
@@ -10,6 +10,10 @@ import {frameScene,bindOrbit} from './camera.js';
 import {validateSceneV2} from './scene-schema.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
+import {toColor} from './scene-color.js';
+import {proceduralTexture} from './procedural-texture.js';
+import {createSceneMaterial,TEXTURE_SLOTS} from './scene-material.js';
+import {createInstancedMesh} from './scene-instances.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
@@ -17,38 +21,12 @@ export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
-const toColor = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#') ? v : '#' + (v ?? 'ffffff'));
 const tuple = v => new Vector3(...v);
 const DEG = Math.PI / 180;
-// The transmission shader takes -log(color). Keep every uploaded channel
-// positive even for fully absorbing colours or values that round to zero.
-function attenuationColor(value){
-  const c=toColor(value);
-  return c.setRGB(Math.max(c.r,1e-8),Math.max(c.g,1e-8),Math.max(c.b,1e-8));
-}
-
 // Quality is a host decision. It does not change the document, camera or materials.
 function highQuality(quality='standard'){
   require(quality==='standard'||quality==='high','quality','expected standard or high');
   return quality==='high';
-}
-
-function proceduralTexture(spec,high){
-  const n=128, bytes=new Uint8Array(n*n*4), scale=spec.scale??8;
-  const a=toColor(spec.colorA??spec.color), b=toColor(spec.colorB??'262f42'), color=new Color();
-  for(let y=0;y<n;y++) for(let x=0;x<n;x++){
-    const f=spec.type==='gradient'?x/(n-1):spec.type==='checker'?(Math.floor(x*scale/n)+Math.floor(y*scale/n))%2:0;
-    color.copy(a).lerp(b,f).convertLinearToSRGB();
-    bytes.set([Math.round(color.r*255),Math.round(color.g*255),Math.round(color.b*255),255],4*(y*n+x));
-  }
-  const t=new DataTexture(bytes,n,n);
-  t.colorSpace=SRGBColorSpace;
-  t.generateMipmaps=high;
-  t.minFilter=high?LinearMipmapLinearFilter:NearestFilter;
-  t.magFilter=high?LinearFilter:NearestFilter;
-  if(high)t.anisotropy=4;
-  t.needsUpdate=true;
-  return t;
 }
 
 function makePrimitive(p,high){
@@ -138,15 +116,16 @@ export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodeP
 function assemble(source,assets,high,measure=false){
   const scene=new Scene(), objects=new Map(), geometries=new Set();
   const fallback=new MeshPhysicalMaterial({color:0xb8c6df,roughness:.65});
-  const textures=new Map((source.textures??[]).map(t=>[t.id,proceduralTexture(t.procedural,high)]));
-  const materials=new Map((source.materials??[]).map(m=>[m.id,new MeshPhysicalMaterial({
-    color:toColor(m.baseColor),metalness:m.metallic??0,roughness:m.roughness??.65,
-    emissive:toColor(m.emissive??'000000'),emissiveIntensity:m.emissiveIntensity??1,ior:m.ior??1.5,
-    transmission:m.transmission??0,thickness:m.thickness??0,
-    attenuationColor:attenuationColor(m.attenuationColor),attenuationDistance:m.attenuationDistance??Infinity,
-    opacity:m.opacity??1,transparent:(m.opacity??1)<1,alphaTest:m.alphaCutoff??0,
-    ...(m.doubleSided?{side:DoubleSide}:{}),map:textures.get(m.baseColorTexture)??null,
-  })]));
+  // One Three texture per (definition, usage): colour is sRGB, data and normal maps are linear.
+  // A definition no material references is still built as colour, so it stays owned and measured.
+  const usages=new Map((source.textures??[]).map(t=>[t.id,new Set()]));
+  for(const m of source.materials??[])for(const [slot,[,usage]] of Object.entries(TEXTURE_SLOTS))
+    if(m[slot]!==undefined)usages.get(m[slot]).add(usage);
+  const textures=new Map();
+  for(const t of source.textures??[])for(const usage of usages.get(t.id).size?usages.get(t.id):['color'])
+    textures.set(t.id+'/'+usage,proceduralTexture(t.procedural,high,usage));
+  const texture=(id,usage)=>textures.get(id+'/'+usage);
+  const materials=new Map((source.materials??[]).map(m=>[m.id,createSceneMaterial(m,texture)]));
   for(const spec of source.nodes){
     const asset=assets.get(spec.id);
     let visual;
@@ -161,13 +140,15 @@ function assemble(source,assets,high,measure=false){
       if(m){
         geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));
         if(m.uvs)geometry.setAttribute('uv',new Float32BufferAttribute(m.uvs,2));
+        if(m.colors)geometry.setAttribute('color',new Float32BufferAttribute(m.colors,3));
         const indices=Uint32Array.from(m.indices);
         if(m.winding==='cw')for(let i=0;i<indices.length;i+=3)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
         geometry.setIndex(new Uint32BufferAttribute(indices,1));
         if(m.normals)geometry.setAttribute('normal',new Float32BufferAttribute(m.normals,3));else geometry.computeVertexNormals();
       }
       geometries.add(geometry);
-      visual=new Mesh(geometry,materials.get(spec.material??m?.material)??fallback);
+      const material=materials.get(spec.material??m?.material)??fallback;
+      visual=spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material);
       visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;
     }
     visual.name=spec.id;visual.position.fromArray(spec.position??[0,0,0]);
