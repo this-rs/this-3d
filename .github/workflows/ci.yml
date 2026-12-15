@@ -17,6 +17,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - name: Engine backlog qualification snapshot
+        run: |
+          node scripts/check-engine-backlog-qualification.mjs
+          node --test scripts/check-engine-backlog-qualification.test.mjs
       - run: cargo test --locked
       - run: cargo test --locked --release --test fluid3d_still_basin
       - run: cargo test --locked --example porous_tank --example rectangular_outlet --example porous_slit_tank

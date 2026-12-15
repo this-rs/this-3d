@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {createAssetCatalog} from '@this-rs/3d/assets';
-import {cookLevelPack, LEVEL_PACK_FORMAT, loadPackedLevel, writeLevelPack} from '@this-rs/3d/level-pack';
+import {createIncrementalLevelPackCooker, cookLevelPack, LEVEL_PACK_FORMAT, loadPackedLevel, writeLevelPack} from '@this-rs/3d/level-pack';
 import {buildSceneV2WithAssets} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
 import {levelPackFixture} from '../support/level-pack-fixture.mjs';
@@ -91,4 +91,55 @@ test('noncanonical, tampered, unsupported or unapproved data fail closed', async
   const invalid = structuredClone(input.levels);
   invalid[0].document.scene.nodes[1].position[0] = NaN;
   await rejects(cook({assets: input.assets, levels: invalid}), /non-finite number/);
+});
+
+test('incremental admission revalidates exactly the levels affected by a shared GLB edit', async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'this-incremental-level-pack-'));
+  t.after(() => rm(scratch, {recursive: true, force: true}));
+  const path = join(scratch, 'level.json');
+  const cooker = createIncrementalLevelPackCooker();
+  const sources = levelPackFixture();
+  const original = {assetCatalog: await createAssetCatalog(sources.assets)};
+  const before = await cooker.write(path, sources.levels, original);
+  deepEqual(before.validated, ['empty-lane', 'relay', 'training-yard']);
+  deepEqual(before.reused, []);
+  const noOp = await cooker.cook([...sources.levels].reverse().map(reordered), original);
+  equal(noOp.text, before.text);
+  deepEqual(noOp.validated, []);
+  deepEqual(noOp.reused, before.validated);
+  const changed = levelPackFixture(2);
+  const options = {assetCatalog: await createAssetCatalog(changed.assets)};
+  const invalid = structuredClone(changed.levels);
+  invalid.find(level => level.id === 'training-yard').document.simulation.bodies[0].id = 'missing';
+  await rejects(cooker.write(path, invalid, options), /body|node/i);
+  equal(await readFile(path, 'utf8'), before.text);
+  const live = await loadPackedLevel(await readFile(path, 'utf8'), 'training-yard');
+  const world = await createWorld(live.document, {assetCatalog: live.assetCatalog});
+  try { world.step(); equal(world.tick, 1); } finally { world.dispose(); }
+  const after = await cooker.write(path, changed.levels, options);
+  deepEqual(after.reused, ['empty-lane']);
+  // Relay was prepared before training-yard failed, but not published to the cache.
+  deepEqual(after.validated, ['relay', 'training-yard']);
+  equal(after.text, await cookLevelPack(changed.levels, options));
+  equal(await readFile(path, 'utf8'), after.text);
+  const done = await cooker.cook(changed.levels, options);
+  deepEqual(done.validated, []);
+  deepEqual(done.reused, before.validated);
+  deepEqual(await readdir(scratch), ['level.json']);
+});
+
+test('incremental cache rejects concurrent calls and does not commit after an IO failure', async t => {
+  const scratch = await mkdtemp(join(tmpdir(), 'this-incremental-level-pack-failure-'));
+  t.after(() => rm(scratch, {recursive: true, force: true}));
+  const fixture = levelPackFixture();
+  const options = {assetCatalog: await createAssetCatalog(fixture.assets)};
+  const cooker = createIncrementalLevelPackCooker();
+  const invalidParent = cooker.write(join(scratch, 'missing', 'level.json'), fixture.levels, options);
+  await Promise.all([
+    rejects(invalidParent, /ENOENT/),
+    rejects(cooker.cook(fixture.levels, options), /already in progress/),
+  ]);
+  const retry = await cooker.cook(fixture.levels, options);
+  deepEqual(retry.validated, ['empty-lane', 'relay', 'training-yard']);
+  deepEqual(retry.reused, []);
 });

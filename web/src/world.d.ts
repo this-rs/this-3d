@@ -48,7 +48,10 @@ export type RigidBodyKinematics = {
   worldInverseInertia: [Vec3Array, Vec3Array, Vec3Array];
 };
 /** Trusted-host finite ray in world space; direction need not be normalized. */
-export type WorldRay = {origin: Vec3Array; direction: Vec3Array; maxDistance: number};
+export type WorldRay = {
+  origin: Vec3Array; direction: Vec3Array; maxDistance: number;
+  mode?: WorldBodyMode; excludeBodyIds?: readonly string[];
+};
 /** Nearest rigid body surface at the committed tick. Distances are in metres. */
 export type WorldRayHit = {
   id: string;

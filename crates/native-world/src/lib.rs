@@ -548,9 +548,9 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         return Err(invalid("Unsupported native fixture format or tick count"));
     }
     let PreparedWorld { nodes, joints } = fixture.world.validate(format == MECHANISMS)?;
-    let mut ray_schedule = rays::schedule(&fixture.rays, fixture.ticks)?;
     let sim = &fixture.world.simulation;
     let authored: BTreeMap<_, _> = sim.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
+    let mut ray_schedule = rays::schedule(&fixture.rays, fixture.ticks, &authored)?;
     let mut overlap_schedule =
         overlaps::schedule(&fixture.overlap_spheres, fixture.ticks, &authored)?;
     let mut sweep_schedule = sweeps::schedule(&fixture.sweep_spheres, fixture.ticks, &authored)?;
@@ -626,7 +626,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         rays.extend(
             initial
                 .into_iter()
-                .map(|ray| ray.sample(&physics, &handles)),
+                .map(|ray| ray.sample(&physics, &handles, &authored)),
         );
     }
     let mut overlap_spheres = Vec::with_capacity(fixture.overlap_spheres.len());
@@ -701,7 +701,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             rays.extend(
                 queries
                     .into_iter()
-                    .map(|ray| ray.sample(&physics, &handles)),
+                    .map(|ray| ray.sample(&physics, &handles, &authored)),
             );
         }
         if let Some(queries) = overlap_schedule.remove(&tick) {
