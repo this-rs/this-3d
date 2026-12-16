@@ -14,3 +14,6 @@ export function createAssetAnimator(root: Object3D, clips: AnimationClip[], opti
   /** Stop and restore prior visual values when still attached. */
   stop(): boolean;
 };
+
+/** Apply named static POSITION weights in [0,1] to one visual subtree; physics is not updated. */
+export function setAssetMorphWeights(root: Object3D, weights: Readonly<Record<string, number>>): void;

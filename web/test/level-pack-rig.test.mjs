@@ -1,57 +1,18 @@
-import {deepEqual,equal,notEqual,ok,rejects} from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {deepEqual,equal,notEqual,ok,rejects,throws} from 'node:assert/strict';
 import test from 'node:test';
 import {Vector3} from 'three';
-import {createAssetAnimator} from '@this-rs/3d/asset-animation';
-import {createAssetCatalog} from '@this-rs/3d/assets';
-import {createIncrementalLevelPackCooker,loadPackedLevel} from '@this-rs/3d/level-pack';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {loadAssetGlb} from '@this-rs/3d/assets/three';
+import {createAssetAnimator, setAssetMorphWeights} from '@this-rs/3d/asset-animation';
+import {createAssetCatalog, POSITION_MORPH_PROFILE} from '@this-rs/3d/assets';
+import {createIncrementalLevelPackCooker,loadPackedLevel,POSITION_MORPH_LEVEL_PACK_FORMAT} from '@this-rs/3d/level-pack';
 import {buildSceneV2WithAssets} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
 
-// A purpose-built asymmetric triangle: one root, one tip with bind-pose
-// translation, and an optional relative morph to exercise admission.
-function leafAsset(tipTravel,withMorph=false,withRotation=false){
-  const accessors=[], bufferViews=[], parts=[];
-  let offset=0;
-  function add(data,componentType,type,count,limits={}){
-    const bytes=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
-    const pad=Buffer.alloc((4-bytes.length%4)%4);
-    bufferViews.push({buffer:0,byteOffset:offset,byteLength:bytes.length});
-    accessors.push({bufferView:bufferViews.length-1,componentType,type,count,...limits});
-    parts.push(bytes,pad);offset+=bytes.length+pad.length;
-    return accessors.length-1;
-  }
-  const f=(values,type,count,limits)=>add(Float32Array.from(values),5126,type,count,limits);
-  const position=f([0,0,0, 1,0,0, 0,1,0],'VEC3',3,{min:[0,0,0],max:[1,1,0]});
-  const joints=add(Uint8Array.from([0,0,0,0, 1,0,0,0, 0,1,0,0]),5121,'VEC4',3);
-  const weights=f([1,0,0,0, 1,0,0,0, ...(withRotation?[.25,.75,0,0]:[1,0,0,0])],'VEC4',3);
-  const deformation=withMorph?f([0,0,0, 0,0,2, 0,0,0],'VEC3',3,{min:[0,0,0],max:[0,0,2]}):null;
-  const inv=x=>[1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1];
-  const bind=f([...inv(0),...inv(-1)],'MAT4',2);
-  const time=f([0,1],'SCALAR',2,{min:[0],max:[1]});
-  const move=withRotation?f([0,0,0,1, 0,0,1,0],'VEC4',2):f([1,0,0, 1+tipTravel,0,0],'VEC3',2);
-  const inflate=withMorph?f([0,1],'SCALAR',2):null;
-  const bin=Buffer.concat(parts),doc={
-    asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],
-    nodes:[{name:'Sheet',mesh:0,skin:0},{name:'Base',children:[2]},{name:'Tip',translation:[1,0,0]}],
-    buffers:[{byteLength:bin.length}],bufferViews,accessors,
-    meshes:[{...(withMorph?{weights:[0],extras:{targetNames:['bow']}}:{}),primitives:[
-      {attributes:{POSITION:position,JOINTS_0:joints,WEIGHTS_0:weights},...(withMorph?{targets:[{POSITION:deformation}]}:{})}
-    ]}],
-    skins:[{joints:[1,2],skeleton:1,inverseBindMatrices:bind}],
-    animations:[{name:'flex',samplers:[{input:time,output:move},...(withMorph?[{input:time,output:inflate}]:[])],channels:[
-      {sampler:0,target:{node:2,path:withRotation?'rotation':'translation'}},...(withMorph?[{sampler:1,target:{node:0,path:'weights'}}]:[])
-    ]}],
-  };
-  const raw=Buffer.from(JSON.stringify(doc));
-  const json=Buffer.concat([raw,Buffer.alloc((4-raw.length%4)%4,0x20)]);
-  const header=Buffer.alloc(20), chunk=Buffer.alloc(8);
-  [0x46546c67,2,28+json.length+bin.length,json.length,0x4e4f534a].forEach((x,i)=>header.writeUInt32LE(x,4*i));
-  chunk.writeUInt32LE(bin.length);chunk.writeUInt32LE(0x004e4942,4);
-  const bytes=Buffer.concat([header,json,chunk,bin]);
-  return {id:'leaf',bytes,sha256:createHash('sha256').update(bytes).digest('hex'),
-    license:'CC0-1.0',provenance:'Original synthetic triangle with a skin and one morph'};
-}
+import {leafAsset} from './fixtures/rig-glb.mjs';
+
 const fixture=()=>['gallery','relay','untouched'].map(id=>({id,document:{format:'this.world/1',
   scene:{version:'2',nodes:[
     ...(id==='untouched'?[]:[{id:'flex-sheet',asset:'leaf',position:[3,0,0]}]),
@@ -114,4 +75,102 @@ test('a packed rotating joint preserves its pivot and blends two nonzero weights
    close(sample(30),[0,1,0]);close(sample(60),[0,-.5,0]);close(sample(90),[1.5,-.5,0]);
    close(sample(60),[0,-.5,0]);
  } finally {built.dispose();}
+});
+
+const morphFormat = {format:POSITION_MORPH_LEVEL_PACK_FORMAT};
+const staticMorph = (edit) => leafAsset(2,true,false,{animatedMorph:false,edit});
+function pairFixture(){
+ const out=fixture();
+ const nodes=out[0].document.scene.nodes;
+ nodes.push({id:'sister',asset:'leaf',position:[-3,0,0]});
+ return out;
+}
+
+test('opt-in pack keeps a named static morph and independent skinned instances; not physics',async()=>{
+ const cooker=createIncrementalLevelPackCooker(),levels=pairFixture();
+ const catalog=await createAssetCatalog([staticMorph()],{},POSITION_MORPH_PROFILE);
+ await rejects(cooker.cook(levels,{assetCatalog:catalog}),/catalog profile does not match/);
+ await rejects(loadAssetGlb({metadata:id=>catalog.metadata(id),read:id=>catalog.read(id)},'leaf'),/without morph targets/);
+ const first=await cooker.cook(levels,{assetCatalog:catalog,...morphFormat});
+ const repeat=await cooker.cook(levels,{assetCatalog:catalog,...morphFormat});
+ equal(first.text,repeat.text);deepEqual(repeat.reused,['gallery','relay','untouched']);
+ await rejects(loadPackedLevel(first.text,'gallery'),/unsupported format/);
+ const level=await loadPackedLevel(first.text,'gallery',morphFormat);
+ const built=await buildSceneV2WithAssets(level.document.scene,{assetCatalog:level.assetCatalog});
+ const world=await createWorld(level.document,{assetCatalog:level.assetCatalog});
+ try {
+   const read=id=>{
+     const asset=built.assets.get(id), root=asset.root, mesh=root.getObjectByName('Sheet');
+     const anim=createAssetAnimator(root,asset.clips,{approvedNames:['flex']});
+     anim.play('flex',{atTick:30});anim.sample(60);
+     return {root,mesh,read(){built.scene.updateMatrixWorld(true);return mesh.getVertexPosition(1,new Vector3()).toArray();}};
+   };
+   const a=read('flex-sheet'), b=read('sister'), before=world.checkpoint();
+   ok(a.mesh.isSkinnedMesh&&b.mesh.isSkinnedMesh);
+   equal(a.mesh.skeleton.bones.length,2);
+   notEqual(a.mesh.skeleton.bones[0],b.mesh.skeleton.bones[0]);
+   notEqual(a.mesh.morphTargetInfluences,b.mesh.morphTargetInfluences);
+   setAssetMorphWeights(a.root,{bow:.25});setAssetMorphWeights(b.root,{bow:.75});
+   close(a.read(),[2,0,.5]);close(b.read(),[2,0,1.5]);
+   assertThrowsAtomic(a,b);
+   setAssetMorphWeights(a.root,{bow:0}); close(a.read(),[2,0,0]);close(b.read(),[2,0,1.5]);
+   setAssetMorphWeights(a.root,{bow:.25});close(a.read(),[2,0,.5]);
+   deepEqual(world.checkpoint(),before);equal(world.tick,0);
+ } finally {built.dispose();world.dispose();}
+});
+function assertThrowsAtomic(a,b){
+ let reads=0;
+ setAssetMorphWeights(a.root,{get bow(){return ++reads===1?.25:2;}});
+ equal(reads,1);
+ close(a.read(),[2,0,.5]);close(b.read(),[2,0,1.5]);
+ for(const weights of [{bow:1.02},{bow:0,unknown:.5}]){
+   throws(()=>setAssetMorphWeights(a.root,weights),/Invalid named|Unknown named/);
+   close(a.read(),[2,0,.5]);close(b.read(),[2,0,1.5]);
+ }
+}
+
+test('instantiated POSITION morph budget counts repeated accessor slots and mesh nodes',async()=>{
+ const reuse=(instances)=>(d)=>{
+   const m=d.meshes[0], target=m.primitives[0].targets[0];
+   m.primitives[0].targets=Array.from({length:8},()=>target);
+   m.extras.targetNames=Array.from({length:8},(_,i)=>'shape'+i);
+   delete m.weights;
+   for(let i=1;i<instances;i++)d.scenes[0].nodes.push(d.nodes.push({mesh:0})-1);
+ };
+ await createAssetCatalog([staticMorph(reuse(1))],{decodedBytes:512},POSITION_MORPH_PROFILE);
+ await rejects(createAssetCatalog([staticMorph(reuse(2))],{decodedBytes:512},POSITION_MORPH_PROFILE),
+   /instantiated POSITION morph budget/);
+});
+
+test('static POSITION profile rejects unsupported, malformed, or unbounded morphs',async()=>{
+ for(const [edit,reason] of [
+   [(d)=>delete d.meshes[0].extras,/needs?|need unique/],
+   [(d)=>d.meshes[0].primitives[0].targets[0].NORMAL=1,/only POSITION/],
+   [(d)=>d.meshes[0].primitives.push({...d.meshes[0].primitives[0],targets:[]}),/inconsistent/],
+   [(d)=>d.nodes[0].weights=[1.1],/invalid POSITION morph weights/],
+   [(d)=>{const a=d.meshes[0].primitives[0].targets[0].POSITION;d.accessors[a].min[0]=-1;},/inconsistent POSITION morph bounds/],
+   [(d,bin)=>{const a=d.accessors[d.meshes[0].primitives[0].targets[0].POSITION];bin.writeFloatLE(10001,d.bufferViews[a.bufferView].byteOffset);},/POSITION morph displacement budget/],
+ ]){
+   await rejects(createAssetCatalog([staticMorph(edit)],{},POSITION_MORPH_PROFILE),reason);
+ }
+ await rejects(createAssetCatalog([leafAsset(2,true)],{},POSITION_MORPH_PROFILE),/unsupported animation channel/);
+});
+
+test('same id and bytes cannot cross-reuse the renderer admission cache between pack formats',async()=>{
+ const cooker=createIncrementalLevelPackCooker(), levels=fixture(), plain=leafAsset(2);
+ const legacy=await createAssetCatalog([plain]), opted=await createAssetCatalog([plain],{},POSITION_MORPH_PROFILE);
+ const first=await cooker.cook(levels,{assetCatalog:legacy});
+ const second=await cooker.cook(levels,{assetCatalog:opted,...morphFormat});
+ deepEqual(second.validated,['gallery','relay','untouched']);
+ notEqual(JSON.parse(first.text).levels[0].sha256,JSON.parse(second.text).levels[0].sha256);
+ const directory=await mkdtemp(join(tmpdir(),'this-morph-pack-'));
+ const path=join(directory,'level.json');
+ try{
+   await cooker.write(path,levels,{assetCatalog:opted,...morphFormat});
+   await rejects(cooker.write(path,levels,{assetCatalog:legacy,...morphFormat}),/catalog profile/);
+   equal(await readFile(path,'utf8'),second.text);
+ }finally{await rm(directory,{force:true,recursive:true});}
+ const retained=await cooker.cook(levels,{assetCatalog:opted,...morphFormat});
+ deepEqual(retained.reused,['gallery','relay','untouched']);equal(retained.text,second.text);
+ await rejects(loadPackedLevel(first.text,'gallery',morphFormat),/unsupported format/);
 });

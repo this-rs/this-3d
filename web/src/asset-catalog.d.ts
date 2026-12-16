@@ -10,5 +10,8 @@ export type AssetCatalog={
   metadata(id:string):AssetMetadata|undefined;
   read(id:string):ArrayBuffer;
 };
-export function inspectLocalGlb(input:ArrayBuffer|Uint8Array,limits?:AssetLimits):AssetStats;
-export function createAssetCatalog(records:AssetRecord[],limits?:AssetLimits):Promise<AssetCatalog>;
+export const POSITION_MORPH_PROFILE: 'three-position-morph';
+export function assetCatalogProfile(catalog:AssetCatalog):typeof POSITION_MORPH_PROFILE|undefined;
+/** Opt in to bounded named static POSITION deltas. Weight animation remains unsupported. */
+export function inspectLocalGlb(input:ArrayBuffer|Uint8Array,limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE):AssetStats;
+export function createAssetCatalog(records:AssetRecord[],limits?:AssetLimits,profile?:typeof POSITION_MORPH_PROFILE):Promise<AssetCatalog>;

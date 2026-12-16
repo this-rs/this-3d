@@ -1,5 +1,6 @@
 import {NumberKeyframeTrack, Quaternion, QuaternionKeyframeTrack, VectorKeyframeTrack} from 'three';
 import {MOTION_STEP} from './motion.js';
+import {isAssetId} from './asset-catalog.js';
 
 const MAX_CLIPS = 64;
 const MAX_TRACKS = 256;
@@ -231,4 +232,28 @@ export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerS
     },
     stop,
   };
+}
+
+/** Apply one named static pose to this visual subtree. Never updates physics. */
+export function setAssetMorphWeights(visualRoot, weights) {
+  const entries=weights&&typeof weights==='object'&&!Array.isArray(weights)?Object.entries(weights):[];
+  if(visualRoot?.isObject3D!==true||!entries.length||entries.length>8||
+     entries.some(([key,value])=>!isAssetId(key)||!Number.isFinite(value)||value<0||value>1))
+    throw new TypeError('Invalid named POSITION morph weights');
+  const staged=[], found=new Set();
+  visualRoot.traverse(node=>{
+    const names=node.morphTargetDictionary, values=node.morphTargetInfluences;
+    if(!names||!Array.isArray(values))return;
+    if(!Array.isArray(node.geometry?.morphAttributes?.position)||node.geometry.morphTargetsRelative!==true||
+       Object.keys(node.geometry.morphAttributes).some(k=>k!=='position'))
+      throw new TypeError('Expected relative POSITION-only morph targets');
+    for(const [key,value] of entries){
+      if(!Object.hasOwn(names,key))continue;
+      const i=names[key];
+      if(!Number.isInteger(i)||i<0||i>=values.length)throw new TypeError('Invalid POSITION morph slot');
+      found.add(key);staged.push([values,i,value]);
+    }
+  });
+  if(found.size!==entries.length)throw new TypeError('Unknown named POSITION morph target');
+  for(const [values,i,value] of staged)values[i]=value;
 }
