@@ -1,3 +1,4 @@
+import {createInputActionSampler, type InputActionEvent} from '@this-rs/3d/input-actions';
 import {createCinematic} from '@this-rs/3d/cinematic';
 import {sampleSpatialAudio, type SpatialAudioCue, type SpatialAudioListener} from '@this-rs/3d/spatial-audio';
 import assert from 'node:assert/strict';
@@ -17,6 +18,21 @@ import {createCinematicPlayer, checkCinematic, sampleCinematic, validateCinemati
   type Cinematic, type CinematicSample} from '@this-rs/3d/cinematic';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
+const digitalInput = createInputActionSampler([
+  {kind: 'keyboard', control: 'Space', action: 'confirm'},
+  {kind: 'gamepad', control: 'South', action: 'confirm'},
+] as const);
+const hit: InputActionEvent = {type: 'digital', kind: 'keyboard', device: 'local',
+  control: 'Space', down: true, epoch: 0};
+const actionReceipt = digitalInput.sample(1, [hit]);
+const held: readonly 'confirm'[] = actionReceipt.held;
+assert.deepEqual(held, ['confirm']);
+assert.deepEqual(digitalInput.sample(2, [{type: 'focus', focused: false}]).released, ['confirm']);
+if (false) {
+  // @ts-expect-error Raw digital reports must carry their captured focus epoch.
+  digitalInput.sample(3, [{type: 'digital', kind: 'keyboard', device: 'local', control: 'Space', down: true}]);
+}
+
 await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
 const lens: SceneV2 = {version:'2', materials:[
   {id:'clear', ior:1.55, transmission:1, thickness:1, attenuationColor:[0.5,1,1], attenuationDistance:3}
@@ -55,6 +71,29 @@ const document: WorldDocument = {format: 'this.world/1', scene, simulation: {bod
   {id: 'ball', mode: 'dynamic', density: 600, collisionGroups: [0x8000, 0xffff], shape: {kind: 'sphere', radius: .25}},
 ], paths: [{id: 'probe', keys: [{tick: 0, position: [-1,2,.74]}, {tick: 1, position: [1,2,.74]}]}]}};
 assert.equal(validateSceneV2(scene).version, '2');
+const independentInputRun = async (mode: 'off' | 'observe' | 'route') => {
+  const running = await createWorld(document);
+  const local = createInputActionSampler([{kind: 'keyboard', control: 'Space', action: 'confirm'}]);
+  try {
+    for (let tick = 1; tick <= 4; tick++) {
+      const input = mode === 'off' ? undefined : local.sample(tick, tick === 1 ? [hit] :
+        tick === 3 ? [{type: 'focus', focused: false}] : []);
+      if (mode === 'route' && input?.pressed.includes('confirm')) {
+        running.step([], {wrenches: [{body: 'ball', atTick: running.tick, force: [25,0,0]}]});
+      } else {
+        running.step();
+      }
+    }
+    return {journal: running.journal(), pose: running.pose('ball'), checkpoint: running.checkpoint()};
+  } finally { running.dispose(); }
+};
+const noInput = await independentInputRun('off');
+const observedInput = await independentInputRun('observe');
+assert.deepEqual(observedInput, noInput);
+const explicitlyRoutedInput = await independentInputRun('route');
+assert.notDeepEqual(explicitlyRoutedInput.journal, noInput.journal);
+assert.notDeepEqual(explicitlyRoutedInput.pose, noInput.pose);
+
 const packed = await cookLevelPack([{id:'fixture',document}]);
 const cooked = await loadPackedLevel(packed,'fixture');
 assert.deepEqual(cooked.document,document);
