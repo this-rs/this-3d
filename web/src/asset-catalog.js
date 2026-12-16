@@ -9,10 +9,21 @@ const COMPONENT={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
 const ELEMENT={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
 const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
 const HEX=/^[a-f0-9]{64}$/;
-const CATALOGS=new WeakSet();
+const CATALOGS=new WeakMap();
+export const POSITION_MORPH_PROFILE='three-position-morph';
+const MAX_TARGETS=8, MAX_POSITION_DELTA=10_000;
 // Brand means each private byte snapshot passed inspect(): catalog options
 // can only lower ASSET_LIMITS, and read() can return only independent copies.
 export const isAssetCatalog=value=>CATALOGS.has(value);
+export const assetCatalogProfile=value=>CATALOGS.get(value);
+function morphProfile(profile){
+  if(profile!==undefined&&profile!==POSITION_MORPH_PROFILE)fail('unknown asset profile');
+  return profile===POSITION_MORPH_PROFILE;
+}
+function morphWeights(value,count){
+  if(value!==undefined&&(!Array.isArray(value)||!count||value.length!==count||
+     !value.every(n=>Number.isFinite(n)&&n>=0&&n<=1)))fail('invalid POSITION morph weights');
+}
 export const isAssetId=value=>typeof value==='string'&&ID.test(value);
 const fail=message=>{throw new TypeError('GLB: '+message)};
 const int=(x,min,max)=>Number.isInteger(x)&&x>=min&&x<=max;
@@ -76,7 +87,7 @@ function rejectReferences(root){
   }
 }
 
-function inspect(bytes,limits){
+function inspect(bytes,limits,allowMorph){
   const {doc,bin}=chunks(bytes,limits);
   rejectReferences(doc);
   if(doc.asset?.version!=='2.0')fail('expected glTF 2.0 asset');
@@ -133,19 +144,54 @@ function inspect(bytes,limits){
   }
   for(const texture of list(doc.textures,64,'textures'))item(images,texture?.source,'texture image');
   const materials=list(doc.materials,128,'materials');
-  let vertices=0,triangles=0,primitives=0,declaredPrimitives=0;
-  const maxIndex=new Map();
+  let vertices=0,triangles=0,primitives=0,declaredPrimitives=0,morphBytes=0;
+  const maxIndex=new Map(), checkedMorphs=new Set(), morphCounts=[];
   const meshes=list(doc.meshes,256,'meshes').map(m=>{
     const ps=list(m?.primitives,128,'primitives');
     if(!ps.length)fail('empty mesh');
     declaredPrimitives+=ps.length;if(declaredPrimitives>512)fail('primitive budget');
+    const count=allowMorph?list(ps[0]?.targets,MAX_TARGETS,'morph targets').length:0;
+    morphCounts.push(count);
+    if(allowMorph){
+      morphWeights(m.weights,count);
+      if(count){
+        const names=m.extras?.targetNames;
+        if(!Array.isArray(names)||names.length!==count||!names.every(isAssetId)||new Set(names).size!==count)
+          fail('POSITION morph targets need unique names');
+      }
+    }
     return ps.map(p=>{
       object(p,'primitive');
-      if((p.mode??4)!==4||p.targets!==undefined)fail('only triangle meshes without morph targets are supported');
+      if((p.mode??4)!==4||(!allowMorph&&p.targets!==undefined))
+        fail('only triangle meshes without morph targets are supported');
       const attributes=object(p.attributes,'attributes');
       if(Object.keys(attributes).length>12)fail('attribute budget');
       const pos=item(accessors,attributes.POSITION,'POSITION');
       if(pos.type!=='VEC3'||pos.componentType!==5126)fail('expected float POSITION VEC3');
+      if(allowMorph){
+        const targets=list(p.targets,MAX_TARGETS,'morph targets');
+        if(targets.length!==count||(p.targets!==undefined&&!count))fail('inconsistent POSITION morph target count');
+        for(const target of targets){
+          object(target,'morph target');
+          if(Object.keys(target).length!==1||!Object.hasOwn(target,'POSITION'))fail('only POSITION morph targets are supported');
+          const a=item(accessors,target.POSITION,'morph POSITION');
+          if(a.type!=='VEC3'||a.componentType!==5126||a.count!==pos.count||a.normalized===true||
+             !a.min||!a.max)fail('invalid morph POSITION accessor');
+          if(!checkedMorphs.has(target.POSITION)){
+            const lo=[Infinity,Infinity,Infinity], hi=[-Infinity,-Infinity,-Infinity];
+            for(let i=0,offset=a.view.offset+a.offset;i<a.count;i++,offset+=a.stride){
+              for(let j=0;j<3;j++){
+                const v=reader.getFloat32(offset+j*4,true);
+                if(Math.abs(v)>MAX_POSITION_DELTA)fail('POSITION morph displacement budget');
+                lo[j]=Math.min(lo[j],v);hi[j]=Math.max(hi[j],v);
+              }
+            }
+            if(lo.some((v,i)=>v!==Math.fround(a.min[i])||hi[i]!==Math.fround(a.max[i])))
+              fail('inconsistent POSITION morph bounds');
+            checkedMorphs.add(target.POSITION);
+          }
+        }
+      }
       for(const i of Object.values(attributes))if(item(accessors,i,'attribute').count!==pos.count)fail('attribute count mismatch');
       if(p.material!==undefined)item(materials,p.material,'material');
       let indexCount=pos.count;
@@ -168,16 +214,19 @@ function inspect(bytes,limits){
       }
       if(indexCount%3||indexCount<3)fail('invalid triangle count');
       const jointSets=Object.entries(attributes).filter(([name])=>/^JOINTS_\d+$/.test(name));
-      return {vertices:pos.count,triangles:indexCount/3,jointSets};
+      return {vertices:pos.count,triangles:indexCount/3,morphBytes:12*pos.count*count,jointSets};
     });
   });
   const nodes=list(doc.nodes,limits.nodes,'nodes'), parents=new Map();
   for(const [index,node] of nodes.entries()){
     object(node,'node');
     for(const [key,n] of [['matrix',16],['translation',3],['rotation',4],['scale',3]])numberArray(node[key],n,key);
+    if(allowMorph)morphWeights(node.weights,morphCounts[node.mesh]);
     if(node.mesh!==undefined){
       for(const p of item(meshes,node.mesh,'node mesh')){
         vertices+=p.vertices;triangles+=p.triangles;primitives++;
+        morphBytes+=p.morphBytes;
+        if(morphBytes>limits.decodedBytes)fail('instantiated POSITION morph budget');
         if(vertices>limits.vertices||triangles>limits.triangles)fail('instantiated geometry budget');
       }
     }
@@ -277,13 +326,13 @@ function inspect(bytes,limits){
   return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names]};
 }
 
-export function inspectLocalGlb(input, limits={}){
+export function inspectLocalGlb(input, limits={},profile){
   const bounded=options(limits);
-  return inspect(bytesOf(input,bounded.bytes),bounded);
+  return inspect(bytesOf(input,bounded.bytes),bounded,morphProfile(profile));
 }
 
-export async function createAssetCatalog(records,limits={}){
-  const bounded=options(limits),assets=new Map();
+export async function createAssetCatalog(records,limits={},profile){
+  const bounded=options(limits),assets=new Map(),allowMorph=morphProfile(profile);
   let total=0;
   for(const record of list(records,bounded.assets,'assets')){
     const {id,sha256,license,provenance,bytes}=object(record,'asset record');
@@ -298,7 +347,7 @@ export async function createAssetCatalog(records,limits={}){
     const owned=Uint8Array.from(input);
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
     if(actual!==sha256)fail('asset hash mismatch');
-    const statistics=inspect(owned,bounded);
+    const statistics=inspect(owned,bounded,allowMorph);
     assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
   }
   const catalog=Object.freeze({
@@ -306,6 +355,6 @@ export async function createAssetCatalog(records,limits={}){
     metadata(id){const entry=assets.get(id);return entry?structuredClone(entry.metadata):undefined;},
     read(id){const entry=assets.get(id);if(!entry)fail('unknown asset ID');return entry.owned.slice().buffer;},
   });
-  CATALOGS.add(catalog);
+  CATALOGS.set(catalog,profile);
   return catalog;
 }

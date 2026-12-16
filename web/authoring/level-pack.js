@@ -1,11 +1,16 @@
 import {createHash} from 'node:crypto';
 import {mkdtemp, rename, rm, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
-import {createAssetCatalog, isAssetCatalog, isAssetId} from '../src/asset-catalog.js';
+import {assetCatalogProfile, createAssetCatalog, isAssetCatalog, isAssetId, POSITION_MORPH_PROFILE} from '../src/asset-catalog.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 import {createWorld} from '../src/world.js';
 
 export const LEVEL_PACK_FORMAT = 'this.level-pack/1';
+export const POSITION_MORPH_LEVEL_PACK_FORMAT = 'this.level-pack/three-position-morph/1';
+function assetProfile(format) {
+  require(format === LEVEL_PACK_FORMAT || format === POSITION_MORPH_LEVEL_PACK_FORMAT, 'unsupported format');
+  return format === POSITION_MORPH_LEVEL_PACK_FORMAT ? POSITION_MORPH_PROFILE : undefined;
+}
 const MAX_LEVELS = 8;
 const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 const MAX_ASSET_BYTES = 16 * 1024 * 1024;
@@ -45,8 +50,8 @@ function canonical(value, depth = 0) {
   ).join(',') + '}';
 }
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const levelDigest = (id, document, assets) => sha256(canonical({
-  format: LEVEL_PACK_FORMAT, id, document,
+const levelDigest = (format, id, document, assets) => sha256(canonical({
+  format, id, document,
   assets: assets.map(({id, sha256, license, provenance}) => ({id, sha256, license, provenance})),
 }));
 function identify(value) {
@@ -73,9 +78,11 @@ export async function cookLevelPack(levels, options) {
   return (await prepareLevelPack(levels, options)).text;
 }
 
-async function prepareLevelPack(levels, {assetCatalog} = {}, previous = new Map()) {
+async function prepareLevelPack(levels, {assetCatalog, format = LEVEL_PACK_FORMAT} = {}, previous = new Map()) {
+  const profile = assetProfile(format);
   require(Array.isArray(levels) && levels.length >= 1 && levels.length <= MAX_LEVELS, 'expected 1 to 8 levels');
   require(assetCatalog === undefined || isAssetCatalog(assetCatalog), 'expected approved host catalog');
+  require(assetCatalogProfile(assetCatalog) === profile, 'catalog profile does not match pack format');
   // Take all snapshots before the first await; later source edits do not
   // influence the transaction while Rapier validates each level.
   let documentBytes = 0;
@@ -106,7 +113,7 @@ async function prepareLevelPack(levels, {assetCatalog} = {}, previous = new Map(
       }
       return assets.get(id);
     });
-    level.sha256 = levelDigest(level.id, level.document, closure);
+    level.sha256 = levelDigest(format, level.id, level.document, closure);
     if (previous.get(level.id) === level.sha256) reused.push(level.id);
     else {
       const world = await createWorld(level.document, {assetCatalog});
@@ -115,7 +122,7 @@ async function prepareLevelPack(levels, {assetCatalog} = {}, previous = new Map(
     }
     next.set(level.id, level.sha256);
   }
-  const text = canonical({format: LEVEL_PACK_FORMAT,
+  const text = canonical({format,
     assets: [...assets.values()].sort((a, b) => a.id < b.id ? -1 : 1), levels: staged}) + '\n';
   require(Buffer.byteLength(text) <= MAX_PACK_BYTES, 'pack byte budget exceeded');
   return {text, validated, reused, next};
@@ -141,7 +148,7 @@ async function publishLevelPack(path, text) {
 
 /**
  * Host-owned, process-local admission cache. Only successful transactions seed
- * the next request. The pack still has canonical v1 bytes and is rebuilt in full.
+ * the next request. The pack has canonical bytes and is rebuilt in full.
  */
 export function createIncrementalLevelPackCooker() {
   let previous = new Map(), pending = false;
@@ -164,12 +171,13 @@ export function createIncrementalLevelPackCooker() {
 }
 
 /** Decode the selected dependency closure without reading URLs or local paths. */
-export async function loadPackedLevel(text, levelId) {
+export async function loadPackedLevel(text, levelId, {format = LEVEL_PACK_FORMAT} = {}) {
+  const profile = assetProfile(format);
   identify(levelId);
   require(typeof text === 'string' && Buffer.byteLength(text) <= MAX_PACK_BYTES, 'pack byte budget exceeded');
   const pack = JSON.parse(text);
   exactKeys(pack, ['format', 'assets', 'levels']);
-  require(pack.format === LEVEL_PACK_FORMAT, 'unsupported format');
+  require(pack.format === format, 'unsupported format');
   require(canonical(pack) + '\n' === text, 'expected canonical pack bytes');
   const levels = sortedEntries(pack.levels, MAX_LEVELS, id => identify(id) === id);
   const assets = sortedEntries(pack.assets, 256, isAssetId);
@@ -195,8 +203,8 @@ export async function loadPackedLevel(text, levelId) {
     closure.push(asset);
   }
   require(typeof entry.sha256 === 'string' && DIGEST.test(entry.sha256) &&
-    levelDigest(levelId, entry.document, closure) === entry.sha256, 'level digest mismatch');
-  const assetCatalog = await createAssetCatalog(records);
+    levelDigest(format, levelId, entry.document, closure) === entry.sha256, 'level digest mismatch');
+  const assetCatalog = await createAssetCatalog(records,{},profile);
   const scene = validateSceneV2(entry.document.scene, {assetCatalog});
   require(canonical(entry.assetIds) === canonical(dependencyIds(scene)), 'asset dependency closure mismatch');
   return {document: entry.document, assetCatalog, fingerprint: entry.sha256};
