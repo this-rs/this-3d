@@ -3,11 +3,14 @@ import {samplePointSpring,validatePointSpring} from './point-spring.js';
 import {PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
+import {registerCommittedBoxWorld} from './committed-box-state.js';
 
 export const WORLD_FORMAT='this.world/1';
 const MAX_TICK=1_000_000;
 const QUERY_LIMIT=10_000;
 const MAX_SENSORS=16;
+const MAX_BOX_RESIZES=16;
+const boxExtents=value=>vec(value,3,Math.fround(.01),3);
 const BODY_MODES=['fixed','dynamic','kinematic'];
 const MAX_WRENCH_MAGNITUDE=1_000_000;
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -44,7 +47,7 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox'],'body');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     if(b.activation!==undefined){
@@ -55,6 +58,15 @@ function normalize(source,assetCatalog){
          Object.keys(b).some(key=>!['id','mode','shape','activation'].includes(key)))
         throw new TypeError('Host spawn requires a reserved dynamic sphere matching its unscaled scene primitive');
       reserved.add(b.id);
+    }
+    if (b.resizeBox!==undefined) {
+      const node=sceneNodes.get(b.id), primitive=node.primitive;
+      const shape=b.shape, extents=shape?.halfExtents;
+      if(b.resizeBox!==true||actors.length||b.mode!=='fixed'||b.sensor!==undefined||b.activation!==undefined||
+         node.instances!==undefined||(node.scale!==undefined&&node.scale!==1)||
+         shape?.kind!=='box'||!boxExtents(extents)||primitive?.kind!=='box'||
+         [primitive.width,primitive.height,primitive.depth].some((v,i)=>v!==2*extents[i]))
+        throw new TypeError('Resizable box requires a matching unscaled fixed box in an actor-free world');
     }
     validateCollisionGroups(b.collisionGroups);
     if(b.transit!==undefined&&(b.transit!=='kinematic-sphere'||b.sensor!==true||b.shape?.kind!=='sphere'))
@@ -91,7 +103,7 @@ function normalize(source,assetCatalog){
     const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
     object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
-    if(reserved.has(j.a)||reserved.has(j.b)||(!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
+    if(bodySpecs.get(j.a)?.resizeBox||bodySpecs.get(j.b)?.resizeBox||reserved.has(j.a)||reserved.has(j.b)||(!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
        !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
     if(revolute){
       if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
@@ -151,6 +163,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
+  const sceneGeometryKey=JSON.stringify(document.scene);
   const sourceKey=JSON.stringify(assetIds.length
     ?[document,assetIds.map(id=>[id,assetCatalog.metadata(id).sha256])]
     :document);
@@ -268,6 +281,24 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(!body)return undefined;
       const p=body.translation(), {x,y,z,w}=body.rotation();
       return {id,position:xyz(p),rotation:[x,y,z,w]};
+    };
+    // The collider, not authored parameters or a render cache, owns the active shape.
+    const resizableCollider=id=>{
+      if(!authoredBodies.get(id)?.resizeBox)return undefined;
+      const body=world.props.get(id)?.body;
+      if(!body?.isFixed()||body.numColliders()!==1)
+        throw new TypeError('Invalid resizable box body');
+      const collider=body.collider(0);
+      if(collider.isSensor()||collider.shapeType()!==world.R.ShapeType.Cuboid||!boxExtents(xyz(collider.halfExtents())))
+        throw new TypeError('Invalid resizable box collider');
+      return collider;
+    };
+    for(const {id,resizeBox} of bodies)if(resizeBox)resizableCollider(id);
+    const boxGeometry=id=>{
+      live();
+      const collider=resizableCollider(id);
+      if(!collider)return undefined;
+      return {...pose(id),tick:tickNow(),halfExtents:xyz(collider.halfExtents())};
     };
     const rigidBodyGeneration=id=>births.get(id)?.tick??0;
     const rigidBodyReference=id=>{
@@ -485,7 +516,20 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           throw new TypeError('Invalid or stale actor command');
         input.set(c.actor,{move:c.move.slice(),...(c.jump===undefined?{}:{jump:c.jump})});
       }
-      object(options,['wrenches','despawns','spawns'],'step options');
+      object(options,['wrenches','despawns','spawns','boxResizes'],'step options');
+      const boxResizes=[], resized=new Set();
+      for(const command of list(options.boxResizes===undefined?[]:options.boxResizes,MAX_BOX_RESIZES,'box resizes')){
+        object(command,['body','atTick','halfExtents'],'box resize');
+        const {body,atTick,halfExtents:inputExtents}=command;
+        const halfExtents=Array.isArray(inputExtents)&&inputExtents.length===3
+          ? [inputExtents[0],inputExtents[1],inputExtents[2]] : undefined;
+        if(!authoredBodies.get(body)?.resizeBox||resized.has(body)||atTick!==current||!boxExtents(halfExtents))
+          throw new TypeError('Invalid or stale box resize');
+        const collider=resizableCollider(body);
+        resized.add(body);
+        boxResizes.push({body,atTick,halfExtents:halfExtents.map(Math.fround),collider});
+      }
+      boxResizes.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const wrenches=[], seen=new Set();
       for(const command of list(options.wrenches===undefined?[]:options.wrenches,dynamicBodies.size,'wrenches')){
         object(command,['body','atTick','force','torque','generation'],'wrench');
@@ -552,6 +596,8 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
           if(hasForce)body.addForce(pt(force),true);
           if(hasTorque)body.addTorque(pt(torque),true);
         }
+        for(const {collider,halfExtents} of boxResizes)
+          collider.setHalfExtents(pt(halfExtents));
         removed=world.step();
       }finally{
         // Rapier's accumulated force/torque persists by default. This world owns
@@ -596,6 +642,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         }
         if(sensorEvents.length)receipt.sensorEvents=sensorEvents;
       }
+      if(boxResizes.length)receipt.boxResizes=boxResizes.map(({body,atTick})=>({body,atTick,halfExtents:boxGeometry(body).halfExtents}));
       if(wrenches.length)receipt.wrenches=wrenches;
       if(despawns.length)receipt.despawns=despawns;
       if(spawns.length){
@@ -606,8 +653,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       receiptCount++;
       return receipt;
     };
-    return {
-      get tick(){return tickNow()},pose,rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
+    const handle={
+      get tick(){return tickNow()},pose,boxGeometry,
+      rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
@@ -625,5 +673,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       },
       dispose(){if(disposed)return;disposed=true;world.dispose();},
     };
+    registerCommittedBoxWorld(handle,sceneGeometryKey,boxGeometry);
+    return handle;
   }catch(error){world.dispose();throw error;}
 }

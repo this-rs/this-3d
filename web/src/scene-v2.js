@@ -9,6 +9,7 @@ import {
 import {frameScene,bindOrbit} from './camera.js';
 import {createSceneEffects} from './scene-effects.js';
 import {validateSceneV2} from './scene-schema.js';
+import {readCommittedBoxPresentation} from './committed-box-state.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {toColor} from './scene-color.js';
@@ -200,7 +201,25 @@ function assemble(source,assets,high,measure=false){
   }
   const environment=applyEnvironment(scene,source.environment,camera);
   let disposed=false;
-  return {scene,camera,target,objects,environment,...(effects?{effects}:{}),
+  // Capture the authored geometry once; never infer active collision geometry
+  // from a view's previous scale or interpolate it independently of physics.
+  const sceneGeometryKey=JSON.stringify(source);
+  const boxVisuals=new Map(source.nodes.filter(node=>node.primitive?.kind==='box'&&
+    node.instances===undefined&&node.parent===undefined&&(node.scale===undefined||node.scale===1))
+    .map(node=>[node.id,[node.primitive.width,node.primitive.height,node.primitive.depth]]));
+  const syncCommittedBox=(world,id,expectedTick)=>{
+    require(!disposed,'scene','disposed');
+    const sample=readCommittedBoxPresentation(world,sceneGeometryKey,id,expectedTick);
+    const base=boxVisuals.get(id), visual=objects.get(id);
+    require(base&&visual?.isMesh,
+      'box presentation','stale or unavailable committed box');
+    visual.position.fromArray(sample.position);
+    visual.quaternion.fromArray(sample.rotation);
+    visual.scale.fromArray(sample.halfExtents.map((v,i)=>2*v/base[i]));
+    visual.updateMatrixWorld(true);
+    return sample;
+  };
+  return {scene,camera,target,objects,environment,syncCommittedBox,...(effects?{effects}:{}),
     ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values())}:{}),
     dispose(){
     if(disposed)return;disposed=true;environment.dispose();
