@@ -1016,3 +1016,64 @@ test('native cylinder ray and overlap observations match the bounded Web fixture
     near(s.hit.normal,row.hit.normal,2e-3,s.id+' normal');
   }
 });
+
+test('native and Web agree with the rotated capsule cap oracle without mutating frame state',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const input=readFileSync(new URL('../examples/native-conformance/sphere-capsule-caps.json',import.meta.url));
+  const fixture=JSON.parse(input);
+  const {sweepSpheres,...unqueried}=fixture;
+  const native=nativeTrace(input);
+  deepEqual(native.frames,nativeTrace(Buffer.from(JSON.stringify(unqueried))).frames);
+  const world=await createWorld(fixture.world);
+  try{
+    const before=world.checkpoint();
+    for(const sign of [-1,1]){
+      const key=sign===1?'cap':'negative-cap';
+      const {id,tick,...query}=sweepSpheres.find(q=>q.id===key);
+      const n=native.sweepSpheres.find(q=>q.id===id).hit,w=world.sweepSphere(query);
+      const center=[-sign*1.3*Math.SQRT1_2,5+sign*1.3*Math.SQRT1_2,-.4];
+      const normal=[-sign*.6*Math.SQRT1_2,sign*.6*Math.SQRT1_2,-.8];
+      for(const hit of [n,w]){
+        equal(hit.id,'capsule');equal(hit.tick,tick);equal(hit.initialOverlap,false);
+        ok(Math.abs(hit.distance-2.6)<5e-6);
+        near(hit.center,center,5e-6,'center at impact');
+        near(hit.normal,normal,5e-6,'capsule normal');
+      }
+    }
+    const lookup=id=>native.sweepSpheres.find(q=>q.id===id).hit;
+    equal(lookup('aabb-only'),null);
+    equal(lookup('inside-signed').initialOverlap,true);
+    equal(lookup('outside-signed').initialOverlap,false);
+    ok(Math.abs(lookup('seam').distance-2.5)<5e-4);
+    deepEqual(world.checkpoint(),before);
+  }finally{world.dispose();}
+});
+
+test('capsule refinement preserves legacy order for disjoint tangent contenders and ties',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const base=JSON.parse(readFileSync(new URL('../examples/native-conformance/sphere-capsule-contenders.json',import.meta.url)));
+  for(const kind of ['cap','side','tie']){
+    const fixture=structuredClone(base);
+    const [a,b]=fixture.world.scene.nodes;
+    if(kind==='side'){a.position[2]=.0005;b.position=[.625,6.375,0];}
+    if(kind==='tie') b.position=[...a.position];
+    const native=nativeTrace(Buffer.from(JSON.stringify(fixture)));
+    const {sweepSpheres,...unqueried}=fixture;
+    deepEqual(native.frames,nativeTrace(Buffer.from(JSON.stringify(unqueried))).frames);
+    const world=await createWorld(fixture.world);
+    try{
+      const before=world.checkpoint();
+      const web=sweepSpheres.map(({id,tick,...query})=>world.sweepSphere(query));
+      deepEqual(world.checkpoint(),before);
+      for(const rows of [sweepSpheres.map(({id})=>native.sweepSpheres.find(row=>row.id===id).hit),web]){
+        const [leader,alone,alternate]=rows;
+        equal(leader.id,'a');equal(alone.id,'a');equal(alternate.id,'b');
+        const exact=3+Math.fround(a.position[2])-Math.sqrt(.625**2-.375**2-Math.fround(a.position[0])**2);
+        ok(Math.abs(alone.distance-exact)<5e-6);
+        if(kind==='tie') equal(alone.distance,alternate.distance);
+        else ok(leader.distance<alternate.distance && alternate.distance<alone.distance);
+        ok(leader.distance<exact-.005);
+        near(leader.center,[0,6.375,-3+leader.distance],1e-12,'legacy impact center');
+        ok(leader.normal[2]<-.02);
+      }
+    }finally{world.dispose();}
+  }
+});
