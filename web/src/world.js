@@ -413,6 +413,34 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       return {tick:tickNow(),hits,truncated:false};
     };
+    // Refine only a clearly identified hemispherical impact; leave the
+    // side, seam, and near-zero/initial-overlap policies to Rapier.
+    const capsuleCapHit=(center,unit,radius,shape,collider,distance,maxDistance)=>{
+      const epsilon=1e-5;
+      if(distance<=epsilon||shape.kind!=='capsule'||collider.shapeType()!==world.R.ShapeType.Capsule)return;
+      const {x,y,z,w}=collider.rotation();
+      const raw=[2*(x*y-z*w),1-2*(x*x+z*z),2*(y*z+x*w)];
+      const norm=Math.hypot(...raw),axis=raw.map(v=>v/norm);
+      const translation=xyz(collider.translation());
+      const dot=(a,b)=>a.reduce((r,v,i)=>r+v*b[i],0);
+      const local=center.map((v,i)=>v-translation[i]);
+      const station=dot(local,axis)+distance*dot(unit,axis);
+      const h=collider.halfHeight(),targetRadius=collider.radius();
+      if(h!==Math.fround(shape.halfHeight)||targetRadius!==Math.fround(shape.radius))return;
+      if(Math.abs(station)<=h+epsilon)return;
+      const sign=Math.sign(station);
+      const offset=local.map((v,i)=>v-sign*h*axis[i]);
+      const middle=-dot(offset,unit);
+      const closest=offset.map((v,i)=>v+middle*unit[i]);
+      const r=Math.fround(radius)+targetRadius;
+      const discr=r*r-dot(closest,closest);
+      if(discr<=epsilon*epsilon)return;
+      const exact=middle-Math.sqrt(discr);
+      if(exact<=epsilon||exact>maxDistance)return;
+      const radial=offset.map((v,i)=>v+exact*unit[i]);
+      if(sign*dot(radial,axis)<=epsilon)return;
+      return [exact,radial.map(v=>v/r||0)];
+    };
     const sweepSphere=query=>{
       live();
       object(query,['center','radius','direction','maxDistance','mode','excludeBodyIds'],'world sphere sweep');
@@ -448,13 +476,16 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
             ?sphere.castShape(origin,sphereIdentity,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
             :collider.castShape(stationary,sphere,origin,sphereIdentity,velocity,0,maxDistance,true);
           if(!hit)continue;
-          const distance=hit.time_of_impact;
-          if(!finite(distance,0,maxDistance)||(nearest&&distance>=nearest.distance))continue;
+          let distance=hit.time_of_impact;
+          if(!finite(distance,0,maxDistance))continue;
           // The moving sphere has identity rotation. Its outward local normal
           // points toward the collider, so negate to face against the sweep.
           const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);
           if(!Number.isFinite(norm)||norm===0)continue;
-          const normal=toward.map(value=>-value/norm||0);
+          let normal=toward.map(value=>-value/norm||0);
+          const cap=capsuleCapHit(center,unit,radius,shape,collider,distance,maxDistance);
+          if(cap)[distance,normal]=cap;
+          if(nearest&&distance>=nearest.distance)continue;
           nearest={id,mode:bodyMode,part,tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
             initialOverlap:false,normal};
         }

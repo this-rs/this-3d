@@ -149,3 +149,34 @@ test('near an f32 endpoint, the reported distance never exceeds the caller bound
   const atBound=world.sweepSphere({...query,maxDistance:endpoint});
   if(atBound)ok(atBound.distance<=endpoint);
 });
+
+test('rotated capsule cap witnesses reflect, including translated targets, without changing side policy',async t=>{
+  for(const [angle,origin] of [[45,[0,5,0]],[-45,[3,7,-2]]]){
+    const source=scene([n('cap',origin,{rotation:[0,0,angle]})],{
+      gravity:[0,0,0],bodies:[b('cap','fixed',{kind:'capsule',radius:.375,halfHeight:1})],
+    });
+    const world=await fresh(t,source);
+    const u=[-Math.sign(angle)*Math.SQRT1_2,Math.SQRT1_2,0];
+    const query=(s,z=-3)=>sweep(origin.map((v,i)=>v+s*u[i]+(i===2?z:0)),[0,0,1],6,.125);
+    const snapshot=world.checkpoint();
+    const restored=await fresh(t,source,{snapshot});
+    for(const sign of [-1,1]){
+      const q=query(sign*1.3), hit=world.sweepSphere(q);
+      equal(hit.id,'cap');equal(hit.initialOverlap,false);
+      near(hit.distance,2.6,5e-6);
+      nearVector(hit.normal,[sign*.6*u[0],sign*.6*u[1],-.8],5e-6);
+      const witness=hit.center.map((v,i)=>v-.125*hit.normal[i]);
+      const endpoint=origin.map((v,i)=>v+sign*u[i]);
+      near(Math.hypot(...witness.map((v,i)=>v-endpoint[i])),.375,5e-6);
+      deepEqual(restored.sweepSphere(q),hit);
+    }
+    const seam=world.sweepSphere(query(1));
+    near(seam.distance,2.5,5e-4);
+    nearVector(seam.normal,[0,0,-1],.003);
+    equal(world.sweepSphere(query(1.55)),undefined);
+    equal(world.sweepSphere(query(0,-.4999)).initialOverlap,true);
+    equal(world.sweepSphere(query(0,-.5001)).initialOverlap,false);
+    equal(world.sweepSphere({...query(1.3),excludeBodyIds:['cap']}),undefined);
+    deepEqual(world.checkpoint(),snapshot);
+  }
+});

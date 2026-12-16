@@ -1,5 +1,5 @@
 //! Scheduled current-pose swept sphere witnesses against authored colliders.
-use super::{Body, Error, Mode, invalid, present_value, valid_id, vec3, within};
+use super::{Body, Error, Mode, Shape, invalid, present_value, valid_id, vec3, within};
 use rapier3d::{
     parry::query::{ShapeCastOptions, cast_shapes, intersection_test},
     prelude::*,
@@ -86,6 +86,55 @@ pub(super) fn schedule<'a>(
     Ok(scheduled)
 }
 
+// Keep the generic solver for the cylindrical side, seam, and near-zero policy.
+fn capsule_cap_hit(
+    spec: &SweepSpec,
+    unit: [f64; 3],
+    collider: &Collider,
+    distance: f64,
+    radius: f64,
+    half_height: f64,
+) -> Option<(f64, [f64; 3])> {
+    const EPSILON: f64 = 1e-5;
+    if distance <= EPSILON {
+        return None;
+    }
+    let capsule = collider.shape().as_capsule()?;
+    let y = Vector::Y * half_height as f32;
+    if capsule.segment.a != -y || capsule.segment.b != y || capsule.radius != radius as f32 {
+        return None;
+    }
+    let h = f64::from(y.y);
+    let raw = collider
+        .position()
+        .transform_vector(Vector::Y)
+        .to_array()
+        .map(f64::from);
+    let axis = raw.map(|v| v / norm(raw));
+    let translation = collider.position().translation.to_array().map(f64::from);
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let local = std::array::from_fn(|i| spec.center[i] - translation[i]);
+    let station = dot(local, axis) + distance * dot(unit, axis);
+    if station.abs() <= h + EPSILON {
+        return None;
+    }
+    let sign = station.signum();
+    let offset = std::array::from_fn(|i| local[i] - sign * h * axis[i]);
+    let middle = -dot(offset, unit);
+    let closest = std::array::from_fn(|i| offset[i] + middle * unit[i]);
+    let r = f64::from(spec.radius as f32) + f64::from(capsule.radius);
+    let discr = r * r - dot(closest, closest);
+    if discr <= EPSILON * EPSILON {
+        return None;
+    }
+    let exact = middle - discr.sqrt();
+    if exact <= EPSILON || exact > spec.max_distance {
+        return None;
+    }
+    let radial = std::array::from_fn(|i| offset[i] + exact * unit[i]);
+    (sign * dot(radial, axis) > EPSILON).then(|| (exact, radial.map(|v| v / r)))
+}
+
 impl SweepSpec {
     pub(super) fn sample(
         &self,
@@ -148,10 +197,8 @@ impl SweepSpec {
                 else {
                     continue;
                 };
-                let distance = f64::from(hit.time_of_impact);
-                if !within([distance], 0., self.max_distance)
-                    || sample.hit.as_ref().is_some_and(|h| distance >= h.distance)
-                {
+                let mut distance = f64::from(hit.time_of_impact);
+                if !within([distance], 0., self.max_distance) {
                     continue;
                 }
                 // normal1 is local to the moving, identity-oriented sphere.
@@ -160,7 +207,19 @@ impl SweepSpec {
                 if !length.is_finite() || length == 0. {
                     continue;
                 }
-                let normal = outward.map(|v| if v == 0. { 0. } else { -v / length });
+                let mut normal = outward.map(|v| if v == 0. { 0. } else { -v / length });
+                if let Shape::Capsule {
+                    radius,
+                    half_height,
+                } = body.shape
+                    && let Some(cap) =
+                        capsule_cap_hit(self, unit, col, distance, radius, half_height)
+                {
+                    (distance, normal) = cap;
+                }
+                if sample.hit.as_ref().is_some_and(|h| distance >= h.distance) {
+                    continue;
+                }
                 sample.hit = Some(SweepHit {
                     id: id.into(),
                     mode: body.mode,
