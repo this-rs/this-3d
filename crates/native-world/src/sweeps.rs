@@ -154,6 +154,8 @@ impl SweepSpec {
             tick: self.tick,
             hit: None,
         };
+        let mut nearest_cap = None;
+        let mut runner_up = f64::INFINITY;
         for (&id, &handle) in handles {
             let body = authored[id];
             if body.sensor == Some(true)
@@ -197,7 +199,7 @@ impl SweepSpec {
                 else {
                     continue;
                 };
-                let mut distance = f64::from(hit.time_of_impact);
+                let distance = f64::from(hit.time_of_impact);
                 if !within([distance], 0., self.max_distance) {
                     continue;
                 }
@@ -207,19 +209,23 @@ impl SweepSpec {
                 if !length.is_finite() || length == 0. {
                     continue;
                 }
-                let mut normal = outward.map(|v| if v == 0. { 0. } else { -v / length });
-                if let Shape::Capsule {
+                let normal = outward.map(|v| if v == 0. { 0. } else { -v / length });
+                if let Some(current) = &sample.hit {
+                    if distance >= current.distance {
+                        runner_up = runner_up.min(distance);
+                        continue;
+                    }
+                    runner_up = runner_up.min(current.distance);
+                }
+                nearest_cap = if let Shape::Capsule {
                     radius,
                     half_height,
                 } = body.shape
-                    && let Some(cap) =
-                        capsule_cap_hit(self, unit, col, distance, radius, half_height)
                 {
-                    (distance, normal) = cap;
-                }
-                if sample.hit.as_ref().is_some_and(|h| distance >= h.distance) {
-                    continue;
-                }
+                    capsule_cap_hit(self, unit, col, distance, radius, half_height)
+                } else {
+                    None
+                };
                 sample.hit = Some(SweepHit {
                     id: id.into(),
                     mode: body.mode,
@@ -231,6 +237,14 @@ impl SweepSpec {
                     normal: Some(normal),
                 });
             }
+        }
+        if let (Some(hit), Some((distance, normal))) = (&mut sample.hit, nearest_cap)
+            && hit.distance < runner_up
+            && distance < runner_up
+        {
+            hit.distance = distance;
+            hit.normal = Some(normal);
+            hit.center = std::array::from_fn(|i| self.center[i] + unit[i] * distance);
         }
         Ok(sample)
     }

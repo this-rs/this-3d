@@ -30,6 +30,10 @@
     "web/presentation"
   ],
   "exports": {
+    "./input-actions": {
+      "types": "./web/presentation/input-actions.d.ts",
+      "import": "./web/presentation/input-actions.js"
+    },
     "./spatial-audio": {
       "types": "./web/presentation/spatial-audio.d.ts",
       "import": "./web/presentation/spatial-audio.js"

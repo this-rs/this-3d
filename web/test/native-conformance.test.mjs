@@ -1047,3 +1047,33 @@ test('native and Web agree with the rotated capsule cap oracle without mutating 
     deepEqual(world.checkpoint(),before);
   }finally{world.dispose();}
 });
+
+test('capsule refinement preserves legacy order for disjoint tangent contenders and ties',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const base=JSON.parse(readFileSync(new URL('../examples/native-conformance/sphere-capsule-contenders.json',import.meta.url)));
+  for(const kind of ['cap','side','tie']){
+    const fixture=structuredClone(base);
+    const [a,b]=fixture.world.scene.nodes;
+    if(kind==='side'){a.position[2]=.0005;b.position=[.625,6.375,0];}
+    if(kind==='tie') b.position=[...a.position];
+    const native=nativeTrace(Buffer.from(JSON.stringify(fixture)));
+    const {sweepSpheres,...unqueried}=fixture;
+    deepEqual(native.frames,nativeTrace(Buffer.from(JSON.stringify(unqueried))).frames);
+    const world=await createWorld(fixture.world);
+    try{
+      const before=world.checkpoint();
+      const web=sweepSpheres.map(({id,tick,...query})=>world.sweepSphere(query));
+      deepEqual(world.checkpoint(),before);
+      for(const rows of [sweepSpheres.map(({id})=>native.sweepSpheres.find(row=>row.id===id).hit),web]){
+        const [leader,alone,alternate]=rows;
+        equal(leader.id,'a');equal(alone.id,'a');equal(alternate.id,'b');
+        const exact=3+Math.fround(a.position[2])-Math.sqrt(.625**2-.375**2-Math.fround(a.position[0])**2);
+        ok(Math.abs(alone.distance-exact)<5e-6);
+        if(kind==='tie') equal(alone.distance,alternate.distance);
+        else ok(leader.distance<alternate.distance && alternate.distance<alone.distance);
+        ok(leader.distance<exact-.005);
+        near(leader.center,[0,6.375,-3+leader.distance],1e-12,'legacy impact center');
+        ok(leader.normal[2]<-.02);
+      }
+    }finally{world.dispose();}
+  }
+});

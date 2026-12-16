@@ -1,0 +1,124 @@
+{
+  "format": "this-3d.native-conformance/1",
+  "ticks": 1,
+  "world": {
+    "format": "this.world/1",
+    "scene": {
+      "version": "2",
+      "nodes": [
+        {
+          "id": "a",
+          "position": [
+            -0.499999,
+            5,
+            -0.003
+          ],
+          "primitive": {
+            "kind": "box",
+            "width": 1,
+            "height": 1,
+            "depth": 1
+          }
+        },
+        {
+          "id": "b",
+          "position": [
+            0.5,
+            5,
+            0
+          ],
+          "primitive": {
+            "kind": "box",
+            "width": 1,
+            "height": 1,
+            "depth": 1
+          }
+        }
+      ]
+    },
+    "simulation": {
+      "gravity": [
+        0,
+        0,
+        0
+      ],
+      "bodies": [
+        {
+          "id": "a",
+          "mode": "fixed",
+          "shape": {
+            "kind": "capsule",
+            "radius": 0.375,
+            "halfHeight": 1
+          }
+        },
+        {
+          "id": "b",
+          "mode": "fixed",
+          "shape": {
+            "kind": "capsule",
+            "radius": 0.375,
+            "halfHeight": 1
+          }
+        }
+      ]
+    }
+  },
+  "sweepSpheres": [
+    {
+      "id": "both",
+      "tick": 0,
+      "center": [
+        0,
+        6.375,
+        -3
+      ],
+      "radius": 0.25,
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "maxDistance": 6,
+      "excludeBodyIds": []
+    },
+    {
+      "id": "a",
+      "tick": 0,
+      "center": [
+        0,
+        6.375,
+        -3
+      ],
+      "radius": 0.25,
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "maxDistance": 6,
+      "excludeBodyIds": [
+        "b"
+      ]
+    },
+    {
+      "id": "b",
+      "tick": 0,
+      "center": [
+        0,
+        6.375,
+        -3
+      ],
+      "radius": 0.25,
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "maxDistance": 6,
+      "excludeBodyIds": [
+        "a"
+      ]
+    }
+  ]
+}

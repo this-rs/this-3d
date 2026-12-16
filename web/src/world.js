@@ -455,7 +455,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       // With unit velocity, Rapier's time of impact measures metres of travel.
       // Reject any backend result outside the requested distance bound.
       const velocity=pt(unit), sphere=new world.R.Ball(radius), origin=pt(center);
-      let nearest;
+      let nearest, nearestCap, runnerUp=Infinity;
       for(const id of bodyIds){
         const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
         if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
@@ -476,19 +476,25 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
             ?sphere.castShape(origin,sphereIdentity,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
             :collider.castShape(stationary,sphere,origin,sphereIdentity,velocity,0,maxDistance,true);
           if(!hit)continue;
-          let distance=hit.time_of_impact;
+          const distance=hit.time_of_impact;
           if(!finite(distance,0,maxDistance))continue;
           // The moving sphere has identity rotation. Its outward local normal
           // points toward the collider, so negate to face against the sweep.
           const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);
           if(!Number.isFinite(norm)||norm===0)continue;
-          let normal=toward.map(value=>-value/norm||0);
-          const cap=capsuleCapHit(center,unit,radius,shape,collider,distance,maxDistance);
-          if(cap)[distance,normal]=cap;
-          if(nearest&&distance>=nearest.distance)continue;
+          const normal=toward.map(value=>-value/norm||0);
+          if(nearest){
+            if(distance>=nearest.distance){runnerUp=Math.min(runnerUp,distance);continue;}
+            runnerUp=Math.min(runnerUp,nearest.distance);
+          }
+          nearestCap=capsuleCapHit(center,unit,radius,shape,collider,distance,maxDistance);
           nearest={id,mode:bodyMode,part,tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
             initialOverlap:false,normal};
         }
+      }
+      if(nearestCap&&nearest.distance<runnerUp&&nearestCap[0]<runnerUp){
+        const [distance,normal]=nearestCap;
+        return {...nearest,distance,normal,center:center.map((value,i)=>value+unit[i]*distance)};
       }
       return nearest;
     };
