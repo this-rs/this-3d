@@ -44,3 +44,27 @@ recomputes outputs from the receipt log, and propagates the committed poses
 through independent pose authority and client state. Additional controls cover
 handoff, late/out-of-window inputs, host refusal and saturation. No sockets,
 live users, browser runtime, or gameplay physics qualification is required.
+
+## Local digital action sampling
+
+The optional headless JavaScript subpath `@this-rs/3d/input-actions` is upstream
+of the host's queue. It maps host-normalized keyboard, gamepad and touch digital
+controls to logical actions, without polling devices or touching the world.
+The host supplies stable per-device IDs, delivers events in order, and calls
+`sample(tick, events)` once per increasing tick. Digital events carry the focus
+epoch captured at collection (initially 0). The host supplies focus changes
+explicitly; every actual focus transition increments the epoch and drops all
+held inputs. Unfocused, stale-epoch and unbound reports are ignored. Device
+disconnects must be normalized by the host to releases, or to a focus reset.
+
+Each receipt has sorted held actions and net pressed/released edges relative
+to the previous sample. Two held controls can own the same action, and a
+same-tick handoff does not falsely release it. Repeats are idempotent. A pulse
+pressed and released entirely inside one tick is deliberately not retained.
+Malformed events or budget overflow reject the entire sample with its tick
+still available. The binding table is fixed per sampler, at most 256 bindings,
+events per tick and held device/control slots; to change it, the host hands
+off to another sampler after releasing existing inputs and discarding the old
+sampler’s queued events. No browser bindings,
+analog deadzones, input accessibility UI, host queue integration or transfer
+of state across sessions is implied.
