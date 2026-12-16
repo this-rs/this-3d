@@ -1,19 +1,9 @@
-const committedBoxWorlds=new WeakMap();
-export function readCommittedBoxPresentation(handle,sceneKey,id,expectedTick){
-  const entry=committedBoxWorlds.get(handle);
-  if(!entry)throw new TypeError('Box presentation requires an actual World');
-  if(entry.sceneKey!==sceneKey)throw new TypeError('Box presentation: wrong authored scene');
-  const sample=entry.boxGeometry(id);
-  if(!sample||(expectedTick!==undefined&&sample.tick!==expectedTick))
-    throw new TypeError('Box presentation: stale or unavailable committed box');
-  return sample;
-}
-
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
 import {PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
+import {registerCommittedBoxWorld} from './committed-box-state.js';
 
 export const WORLD_FORMAT='this.world/1';
 const MAX_TICK=1_000_000;
@@ -683,7 +673,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       },
       dispose(){if(disposed)return;disposed=true;world.dispose();},
     };
-    committedBoxWorlds.set(handle,{sceneKey:sceneGeometryKey,boxGeometry});
+    registerCommittedBoxWorld(handle,sceneGeometryKey,boxGeometry);
     return handle;
   }catch(error){world.dispose();throw error;}
 }

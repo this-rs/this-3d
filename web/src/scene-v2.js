@@ -9,7 +9,7 @@ import {
 import {frameScene,bindOrbit} from './camera.js';
 import {createSceneEffects} from './scene-effects.js';
 import {validateSceneV2} from './scene-schema.js';
-import {readCommittedBoxPresentation} from './world.js';
+import {readCommittedBoxPresentation} from './committed-box-state.js';
 import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {toColor} from './scene-color.js';
