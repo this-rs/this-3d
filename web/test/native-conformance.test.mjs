@@ -129,6 +129,40 @@ test('native collision response agrees with the clear-lane and thin-wall web con
   compare(native,await webTrace(wallFixture),['slab','stopped','open-lane'],'thin-wall.json');
 });
 
+const shotInput=readFileSync(new URL('../examples/native-conformance/fast-shot.json',import.meta.url));
+const shotFixture=JSON.parse(shotInput), shotIds=shotFixture.world.scene.nodes.map(n=>n.id);
+
+// Two 5 cm spheres at 400 and 25 m/s against a 2 cm dynamic plate of 180 kg:
+// before fast bodies were swept, both passed through it (the plate, like every
+// dynamic body, has Rapier's CCD flag, and two flagged bodies are never swept
+// against each other).
+function assertFastShot(trace){
+  equal(trace.format,'this-3d.native-conformance/1');
+  equal(trace.frames.length,12);
+  for(const [i,{tick,poses:[plate,fastest,fast,openLane],despawned}] of trace.frames.entries()){
+    equal(tick,i+1);
+    deepEqual(despawned,[]);
+    deepEqual([plate.id,fastest.id,fast.id,openLane.id],shotIds);
+    near(openLane.position,[-3+400*tick/60,3,4],2e-4,`ballistic clear-lane control at tick ${tick}`);
+    // The contacting centre is x = -(.01 + .05) = -.06 m; the plate takes
+    // the momentum of two 0.5 g shots and barely moves.
+    near(plate.position,[0,3,0],.001,`plate at tick ${tick}`);
+    near(fastest.position,[-.06,3,-.5],.001,`400 m/s shot held at the near face at tick ${tick}`);
+    if(tick<=7)near(fast.position,[-3+25*tick/60,3,.5],2e-5,`25 m/s shot in flight at tick ${tick}`);
+    else near(fast.position,[-.06,3,.5],.001,`25 m/s shot held at the near face at tick ${tick}`);
+  }
+}
+
+test('public web World holds 400 m/s and 25 m/s spheres at a 2 cm dynamic plate',async()=>{
+  assertFastShot(await webTrace(shotFixture));
+});
+
+test('native fast shots against a dynamic plate match public web frame by frame',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(shotInput);
+  assertFastShot(native);
+  compare(native,await webTrace(shotFixture),shotIds,'fast-shot.json');
+});
+
 const pusherInput=readFileSync(new URL('../examples/native-conformance/kinematic-pusher.json',import.meta.url));
 const pusherFixture=JSON.parse(pusherInput);
 const pusherIds=pusherFixture.world.scene.nodes.map(n=>n.id);

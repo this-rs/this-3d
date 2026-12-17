@@ -102,3 +102,24 @@ async function cost({count, resting, ccd = true, events = false, steps = 300}) {
   }
   console.log('\n# Cost of continuous collision detection'); console.table(ccd);
 }
+
+// 4. Cost of sweeping fast bodies: 1000 awake spheres, weightless, flying
+// apart in parallel lanes. Slow ones are only read; fast ones are swept.
+{
+  const rows = [];
+  for (const [label, speed] of [['asleep', 0], ['awake, 1 m/s (not swept)', 1], ['awake, 100 m/s (swept)', 100]]) {
+    let best = Infinity;
+    for (let run = 0; run < 5; run++) {
+      const physics = await PhysicsWorld.create({gravity: weightless, radius: 1e9});
+      const bodies = [];
+      for (let n = 0; n < 1000; n++) bodies.push(physics.addRigidBody('b' + n, {position: [(n % 32 - 16) * 0.6, 5 + Math.floor(n / 32) * 0.6, 0], velocity: [0, 0, speed], shape: {kind: 'sphere', radius: 0.2}}));
+      for (let n = 0; n < 60; n++) physics.step();
+      const times = []; for (let n = 0; n < 120; n++) { const start = performance.now(); physics.step(); times.push(performance.now() - start); }
+      if (run === 0) rows.push({scene: '1000 bodies ' + label, asleep: bodies.filter(body => body.isSleeping()).length, swept: bodies.filter(body => body.softCcdPrediction() > 0).length});
+      best = Math.min(best, median(times));
+      physics.dispose();
+    }
+    rows.at(-1)['median (ms/step), best of 5'] = +best.toFixed(3);
+  }
+  console.log('\n# Cost of sweeping fast bodies'); console.table(rows);
+}

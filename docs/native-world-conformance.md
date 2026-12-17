@@ -47,6 +47,15 @@ collider pairs, grazing impacts, or general collision parity. In a local web
 control, turning off the rigid body’s explicit CCD flag did not make this
 case tunnel; the fixture does not isolate a particular solver mechanism.
 
+`web/examples/native-conformance/fast-shot.json` shoots two 5 cm spheres, at
+400 and 25 m/s, at a 2 cm dynamic plate of 180 kg, with a clear-lane control.
+Both must stop at the near face within 1 mm and the two readers must agree to
+20 µm. Every dynamic body has Rapier's CCD flag in both readers, and two
+flagged bodies are never swept against each other: what holds the shots is
+the predictive contact both readers give to fast bodies
+([speed limit](physics-velocity-limit.md), `crates/native-world/src/fast.rs`).
+Without it both shots pass through the plate.
+
 A fourth fixture, `web/examples/native-conformance/kinematic-pusher.json`,
 exercises contact between a moving kinematic box and a resting dynamic sphere.
 The 3 m/s path clamps after tick 60 while the sphere coasts. An identical sphere

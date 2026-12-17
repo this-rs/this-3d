@@ -3,6 +3,7 @@ use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod fast;
 mod joints;
 mod overlaps;
 mod rays;
@@ -567,6 +568,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     physics.integration_parameters.dt = 1. / 60.;
     physics.insert(RigidBodyBuilder::fixed(), floor()?);
     let mut handles = BTreeMap::new();
+    let mut fresh = Vec::new();
     // A weak or slow motor can fall below Rapier's sleep thresholds. It does
     // not wake a sleeping island just by having a nonzero target. Set persistent
     // activation policy on both dynamic endpoints, not a per-tick wake-up.
@@ -623,6 +625,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                     .0
             }
         };
+        if matches!(b.mode, Mode::Dynamic) {
+            fast::sweep(&mut physics, handle);
+            fresh.push(handle);
+        }
         handles.insert(b.id.as_str(), handle);
     }
     for (joint, data) in sim.joints.iter().zip(joints) {
@@ -657,6 +663,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 physics.bodies[*h].set_next_kinematic_translation(p.position_at(tick));
             }
         }
+        fast::sweep_all(&mut physics, &mut fresh);
         physics.step();
         for (id, h) in &handles {
             let body = &physics.bodies[*h];
