@@ -1,5 +1,6 @@
 import {ridersClearOfStep,clearsRiders} from './support-transport.js';
 import RAPIER from '@dimforge/rapier3d-compat';
+import {admitFixedConvexPoints} from './convex-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 
@@ -56,7 +57,15 @@ function checkPrimitive(shape,strict=false){
 
 // Validate pure authored data before creating any Rapier objects. All parts
 // are attached to a single body and in fixed input order (including on replay).
-export function validateRigidShape(shape){
+export function validateRigidShape(shape,{fixedConvex=false}={}){
+  if(shape?.kind==='convexHull'){
+    const points=fixedConvex&&hasFields(shape,['kind','points'])&&admitFixedConvexPoints(shape.points);
+    if(!points)
+      throw new TypeError('Invalid fixed convex hull shape: expected 4–32 distinct local points with bounded 3D volume on a fixed solid body');
+    const kind='convexHull', radius=Math.max(...points.map(p=>Math.hypot(...p)));
+    // Construct from the checked f32 copy, never re-read user-supplied points.
+    return {parts:[{shape:{kind,points}}],radius,kind};
+  }
   if(shape?.kind!=='compound')return {parts:[{shape}],radius:checkPrimitive(shape)};
   if(!hasFields(shape,['kind','parts'])||!Array.isArray(shape.parts)||!shape.parts.length||shape.parts.length>MAX_COMPOUND_PARTS)
     throw new TypeError('Invalid compound shape: expected 1–16 parts');
@@ -121,6 +130,11 @@ function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
   if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(shape.halfHeight,shape.radius);
+  if(shape.kind==='convexHull'){
+    const collider=R.ColliderDesc.convexHull(Float32Array.from(shape.points.flat()));
+    if(!collider)throw new TypeError('Backend could not construct fixed convex hull shape');
+    return collider;
+  }
   return R.ColliderDesc.capsule(shape.halfHeight,shape.radius);
 }
 
@@ -538,8 +552,9 @@ export class PhysicsWorld{
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
-    const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
+    const {position, rotation=[0,0,0,1], velocity:authoredVelocity, fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents}=spec;
+    const velocity=authoredVelocity===undefined?[0,0,0]:authoredVelocity;
     const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
     validateLinearVelocity(velocity);
     if(contactEvents!==undefined&&contactEvents!==true)throw new TypeError('body `contactEvents` must be true when present');
@@ -551,7 +566,9 @@ export class PhysicsWorld{
     const groups=validateCollisionGroups(collisionGroups);
     if(sensor!==undefined&&(sensor!==true||!fixed||shape?.kind==='compound'))
       throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
-    const R=this.R, {parts,radius}=validateRigidShape(shape);
+    const R=this.R, {parts,radius,kind=shape.kind}=validateRigidShape(shape,{
+      fixedConvex:fixed&&!kinematic&&sensor===undefined&&authoredVelocity===undefined,
+    });
     const colliders=parts.map(part=>{
       const collider=(part.shape.kind==='box'&&!sensor&&(fixed||kinematic)
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))
@@ -575,7 +592,7 @@ export class PhysicsWorld{
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);
     }catch(error){this.world.removeRigidBody(body);throw error;}
-    this.props.set(id,{body,radius,kind:shape.kind});
+    this.props.set(id,{body,radius,kind});
     this.#indexBody(id,body);
     if(!fixed&&!kinematic){this.#sweep(body);this.#fresh.push(body);}
     this.queriesStale=true;
@@ -634,7 +651,12 @@ export class PhysicsWorld{
     // A sleeping body woken here joins the awake ones only at the next step.
     this.#sweep(body,true);
   }
+  #rejectConvexJoint(a,b){
+    if(this.props.get(a)?.kind==='convexHull'||this.props.get(b)?.kind==='convexHull')
+      throw new TypeError('Fixed convex hull shape does not support joints');
+  }
   addSphericalJoint(a,b,anchorA,anchorB){
+    this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     const vec=v=>Array.isArray(v)&&v.length===3&&Array.from(v).every(n=>Number.isFinite(n)&&Math.abs(n)<=100);
     if(!first||!second||a===b||!vec(anchorA)||!vec(anchorB))throw new TypeError('Invalid spherical joint');
@@ -642,6 +664,7 @@ export class PhysicsWorld{
     return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
   }
   addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB){
+    this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid revolute joint endpoints');
     const pose=body=>{
@@ -653,6 +676,7 @@ export class PhysicsWorld{
       this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
   }
   addPrismaticJoint(a,b,anchorA,anchorB,axis,limits){
+    this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first?.isFixed()||!second?.isDynamic())throw new TypeError('Invalid prismatic joint endpoints');
     const pose=body=>{

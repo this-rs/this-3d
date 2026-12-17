@@ -77,8 +77,15 @@ function normalize(source,assetCatalog){
       if(++sensorCount>MAX_SENSORS)throw new RangeError('World sensor budget exceeded');
     }
     // Retain the original union of allowed keys for standalone JSON primitives.
-    if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
-    colliderCount+=validateRigidShape(b.shape).parts.length;
+    const convex=b.shape?.kind==='convexHull', node=sceneNodes.get(b.id);
+    if(convex){
+      if((node.scale!==undefined&&node.scale!==1)||node.instances!==undefined)
+        throw new TypeError('Fixed convex hull shape needs an unscaled, non-instanced scene root');
+      object(b.shape,['kind','points'],'fixed convex hull shape');
+    }else if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
+    colliderCount+=validateRigidShape(b.shape,{
+      fixedConvex:b.mode==='fixed'&&b.sensor===undefined&&b.velocity===undefined,
+    }).parts.length;
     if(colliderCount>1024)throw new RangeError('World collision proxy budget exceeded');
     entityIds.add(b.id);bodySpecs.set(b.id,b);
   }
@@ -103,6 +110,8 @@ function normalize(source,assetCatalog){
     const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
     object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
+    if(bodySpecs.get(j.a)?.shape.kind==='convexHull'||bodySpecs.get(j.b)?.shape.kind==='convexHull')
+      throw new TypeError('Fixed convex hull shape does not support joints');
     if(bodySpecs.get(j.a)?.resizeBox||bodySpecs.get(j.b)?.resizeBox||reserved.has(j.a)||reserved.has(j.b)||(!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
        !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
     if(revolute){

@@ -144,7 +144,7 @@ export class PhysicsWorld {
    * rotation, and a velocity written straight to the returned Rapier body
    * while it sleeps (use {@link PhysicsWorld.setRigidVelocity}).
    */
-  addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
+  addRigidBody(id: ActorId, spec: RigidBodySpec | FixedConvexBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
   addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, limits: [number,number]): unknown;
   addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array): unknown;
@@ -177,6 +177,12 @@ export type PrimitiveRigidShape = {kind: 'sphere'; radius: number}
   | {kind: 'capsule'; radius: number; halfHeight: number}
   /** Local Y axis, flat ends at ±halfHeight; SI dimensions, 0.001–100 m each. */
   | {kind: 'cylinder'; radius: number; halfHeight: number};
+/** Web-only standalone convex solid; 4–32 distinct collider-local metre points. */
+export type FixedConvexShape = {kind: 'convexHull'; points: readonly (readonly [number, number, number])[]};
+/** Fixed solids only; no velocity, sensors, joints, or compound parts. */
+export type FixedConvexBodySpec = Omit<RigidBodySpec, 'shape'|'fixed'|'kinematic'|'sensor'|'velocity'> & {
+  shape: FixedConvexShape; fixed: true; kinematic?: false; sensor?: never; velocity?: never;
+};
 export type CompoundColliderPart = {
   shape: PrimitiveRigidShape;
   /** Translation from the body origin, in metres. */
