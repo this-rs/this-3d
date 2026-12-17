@@ -53,6 +53,10 @@
       "types": "./presentation/cinematics.d.ts",
       "import": "./presentation/cinematics.js"
     },
+    "./inverse-kinematics": {
+      "types": "./presentation/inverse-kinematics.d.ts",
+      "import": "./presentation/inverse-kinematics.js"
+    },
     "./cinematic/three": {
       "types": "./src/cinematic-three.d.ts",
       "import": "./src/cinematic-three.js"
