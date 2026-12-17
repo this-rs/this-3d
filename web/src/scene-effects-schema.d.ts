@@ -17,7 +17,7 @@ export type ParticleEffect=Common<'particles'>&{
   lifetime:number;speed?:V2;gravity?:V3;
   /** 2..8 evenly spaced samples over life. Size is in pixels at 1 m for perspective cameras. */sizeOverLife?:number[];
   alphaOverLife?:number[];colorOverLife?:Color[];sprite?:'disc'|'star'|'smoke';blend?:Blend};
-export type DecalEffect=Common<'decals'>&{position?:V3;normal?:V3;size?:V2;rotation?:number;pattern?:Pattern;color?:Color;opacity?:number;blend?:Blend};
+export type DecalEffect=Common<'decals'>&{position?:V3;normal?:V3;/** Width and height in metres. Required: a decal has no default extent. */size:V2;rotation?:number;pattern?:Pattern;color?:Color;opacity?:number;blend?:Blend};
 export type TrailEffect=Common<'trails'>&{attach:string;segments?:number;duration?:number;width?:number;color?:Color;opacity?:number;blend?:Blend};
 export type BillboardEffect=Common<'billboards'>&{position?:V3;size?:number;color?:Color;opacity?:number;blend?:Blend}&
   ({text:string;icon?:never}|{icon:'disc'|'star'|'ring'|'cross'|'arrow';text?:never});

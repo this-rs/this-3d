@@ -194,6 +194,8 @@ fn effect(e: &Value, i: usize, nodes: &BTreeSet<&str>) -> Result<()> {
     let required: &[&str] = match kind {
         "particles" => &["rate", "lifetime"],
         "trails" | "glow" => &["attach"],
+        // A decal is a quad: without its extent there is nothing to build.
+        "decals" => &["size"],
         _ => &[],
     };
     for k in required {
@@ -313,6 +315,15 @@ mod tests {
             };
             assert!(Scene::parse(&doc(&c, effects)).is_err(), "{}", case["why"]);
         }
+    }
+    #[test]
+    fn a_decal_without_size_is_refused_with_its_path() {
+        let c = cases();
+        let bare = json!([{"id": "d", "kind": "decals", "position": [0, 0.01, 0]}]);
+        let why = Scene::parse(&doc(&c, bare)).err().expect("refused");
+        assert_eq!(why, "effects[0].size: required");
+        let sized = json!([{"id": "d", "kind": "decals", "size": [2, 1]}]);
+        assert!(Scene::parse(&doc(&c, sized)).is_ok());
     }
     #[test]
     fn effects_are_optional_and_unknown_root_keys_still_fail() {
