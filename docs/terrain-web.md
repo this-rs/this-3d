@@ -1,0 +1,236 @@
+# Terrain tiles on the web
+
+`@this-rs/3d/terrain` is the JavaScript entry point of the Rust terrain tile
+kernel (`this_3d_world::terrain_tile`, over `chunks`, `terrain_relief` and
+`terrain_lod`). A [relief recipe](terrain-relief.md) and a tile coordinate go
+in; the position, normal, index and height buffers of that tile come out,
+bit-identical to the ones the native kernel produces. It imports neither
+Three nor a physics engine, fetches nothing and runs in a Worker.
+
+```js
+import {createTerrainTiles, terrainTileTransferList} from '@this-rs/3d/terrain';
+
+const terrain = await createTerrainTiles(trustedWasmBytes); // or a WebAssembly.Module
+const tile = terrain.generateTile({
+  recipe: {seed: 7, amplitude: 240, wavelength: 900, ridge: 0.6, cliffHeight: 45},
+  x: -3, z: 5,          // tile coordinates
+  cells: 128,           // cells per tile side at level 0
+  cellSize: 2,          // metres per cell at level 0
+  lod: 0,               // 0 = full detail
+  heightOrder: 'column-major',
+});
+// tile.key, tile.positions, tile.normals, tile.indices, tile.heights, …
+```
+
+## Build the module
+
+The npm package ships JavaScript only; like `optics.wasm`, the module is built
+from a checkout of this repository at the commit the host pins, then deployed
+with the host's static resources:
+
+```sh
+rustup target add wasm32-unknown-unknown
+bash wasm/build.sh --terrain            # writes web/build/terrain.wasm
+bash wasm/build.sh --terrain out/terrain.wasm
+```
+
+The module is about 80 KiB, has no imports and exposes ABI version 1, which
+`createTerrainTiles` checks. Its C ABI is private to `web/src/terrain.js`.
+`createTerrainTiles` also accepts a compiled `WebAssembly.Module`, so several
+Workers can share one compilation.
+
+## Contract
+
+**Request.** Unknown fields are refused, so a misspelt option is not ignored.
+
+| Field | Range | Meaning |
+|---|---|---|
+| `recipe` | see below | The relief. Missing fields take `defaultReliefRecipe`. |
+| `x`, `z` | integers, `\|v\| × cells + cells + 1 ≤ 1 048 576`, tile within ±1e9 m | The tile spans `x × size .. (x + 1) × size` metres along +x, likewise along +z, with `size = cells × cellSize`. |
+| `cells` | integer 1..256, a multiple of `2 ** lod` | Cells per tile side at level 0. |
+| `cellSize` | 0.001..10 000 m | Cell side at level 0. |
+| `lod` | integer 0..8, `cellSize × 2 ** lod ≤ 10 000` | Level `n` keeps one sample out of `2 ** n` along each axis. Default 0. |
+| `heightOrder` | `'row-major'` (default) or `'column-major'` | Order of `heights`. |
+| `coarseView` | boolean, needs an even number of at least 4 cells at `lod` | Also return the seam-preserving 2:1 index buffer of [terrain view detail](terrain-view-lod.md). Default `false`. |
+
+The recipe fields are those of the [Rust recipe](terrain-relief.md#what-a-recipe-holds)
+in camelCase (`terraceStep`, `cliffHeight`, …), with the same ranges. `seed`
+is a non-negative safe integer or a `bigint` up to `2 ** 64 − 1`.
+
+**Tile.**
+
+| Field | Content |
+|---|---|
+| `key` | Identity of the data, see below. |
+| `x`, `z`, `lod` | As requested. |
+| `cells`, `cellSize` | Cells per side and cell side **at this level**: `cells / 2 ** lod`, `cellSize × 2 ** lod`. |
+| `size` | Tile side in metres, the same at every level. |
+| `positions` | `Float32Array`, world-space XYZ of `(cells + 1)²` vertices. Vertex `j × (cells + 1) + i` is `i` steps along +x and `j` along +z. |
+| `normals` | `Float32Array`, one unit normal per vertex, from a centred stencil that reaches one sample into the neighbouring tiles. |
+| `indices` | `Uint32Array`, `cells² × 6` indices, counter-clockwise seen from +y. |
+| `heights` | `Float32Array`, the y of every vertex. Row-major follows the vertex order; column-major is index `i × (cells + 1) + j`, the matrix a Rapier height field takes. |
+| `minHeight`, `maxHeight` | Lowest and highest vertex height, for bounds without a scan. |
+| `coarseIndices`, `coarseError` | Only with `coarseView`: alternate indices into the same vertices and their conservative vertical error in metres. |
+
+Every typed array owns its `ArrayBuffer` (offset 0, exact length), so a tile
+can be transferred: `postMessage(tile, terrainTileTransferList(tile))`. One
+call allocates the tile object, its key string and these arrays, and nothing
+else: inside the module the buffers of the previous tile are reused, and the
+WASM memory stops growing after the first tile of a given size (a coarse view
+adds one index buffer per call). No UVs are returned: the kernel's UVs are
+the lattice indices, `position.xz / cellSize`.
+
+**Errors.** A malformed request (wrong type, unknown field) throws a
+`TypeError`; a value outside its range throws a `RangeError`. The message
+names the field and its range, for example
+``relief recipe field `gain` must be a finite number in 0..=1`` or
+``tile `lod` must be in 0..=8, `cells` a multiple of 2^lod, and cellSize × 2^lod at most 10000 metres``.
+A refused request leaves the instance usable.
+
+**One tile at a time.** An instance holds one recipe and one tile; calls are
+synchronous. Use one instance per Worker.
+
+## Tile keys
+
+`tile.key`, also returned by `terrain.tileKey(request)` without generating
+anything, is the text form of the Rust `ChunkKey`:
+
+```text
+2a5adeed5fb4e403:0000000001352961:1:64:4000000000000000:-3:5
+recipe fingerprint : seed : relief version : cells : cellSize bits : x : z
+```
+
+- The **recipe fingerprint** (`terrain.recipeFingerprint(recipe)`,
+  `ReliefRecipe::fingerprint` in Rust) is FNV-1a over the relief algorithm
+  version, the seed and every recipe field, defaults applied. Two recipes
+  with the same seed and any other field changed have different keys.
+- `cells` and `cellSize` are those of the level, so level `n` of a tile and
+  level 0 of the tile with `2 ** n` times larger cells share a key: they are
+  the same data.
+- The key is the same natively and on `wasm32`. Equal keys mean bit-identical
+  buffers on every target, for as long as the relief version is unchanged.
+- `heightOrder` and `coarseView` are not part of the key: they change the
+  layout handed back, not the terrain.
+
+`ChunkKey` gained the `field` member for this: `HeightField::identity()`
+(zero by default, the recipe fingerprint for a `Relief`) is copied into the
+key of every generated chunk.
+
+## Guarantees and their tests
+
+- **Native and `wasm32` agree bit for bit.** The native suite
+  (`crates/world/tests/terrain_tile.rs`) and the web suite
+  (`web/test/terrain.test.mjs`) pin the same fingerprint, the same key and
+  the same two tile digests (FNV-1a over the bytes of positions, normals,
+  indices and heights). The web digest is computed in JavaScript over the
+  returned buffers, not inside the module.
+- **Neighbours share their border.** Tiles generated separately, in any
+  order, have bit-identical positions and normals along a shared border, at
+  every level, far from the origin and across negative coordinates.
+- **Levels nest.** A vertex of level `n` is a vertex of level 0, bit for bit:
+  a coarser tile never floats off the fine surface at its own vertices.
+- **Ready for physics.** In the web suite a Rapier 0.21 height field built
+  from the column-major `heights` and a triangle mesh built from `positions`
+  and `indices` return the same ground as the vertices, within 1 mm.
+
+```js
+const collider = RAPIER.ColliderDesc
+  .heightfield(tile.cells, tile.cells, tile.heights, {x: tile.size, y: 1, z: tile.size})
+  .setTranslation((tile.x + 0.5) * tile.size, 0, (tile.z + 0.5) * tile.size);
+```
+
+## Budgets
+
+Two workloads, eight octaves with ridges, terraces and cliffs: a 128×128-cell
+tile with its collider heights, and the same tile two levels coarser (32×32
+cells) with its coarse view. Both suites fail beyond four times their target.
+
+| | Target | Native (release) | `wasm32` (Node 24, V8) |
+|---|---|---|---|
+| 128×128 tile | 5 ms native, 8 ms wasm | 1.18 ms | 1.7 ms |
+| Level 2 with coarse view | 2 ms | 0.10 ms | 0.17 ms |
+
+Measured on an Apple M4 Max under an unrelated load (load average about 6),
+best of nine, single-threaded. The `wasm32` time includes the copy of every
+buffer out of the module. A 128×128 tile returns 859 KiB of buffers; the
+module's memory is 2.2 MiB after the first such tile and was unchanged after
+2,000 more (6.1 MiB for 256×256 cells). These are CPU generation times only:
+no mesh upload, collider construction, transfer or frame time is measured,
+and no browser other than Node's V8 was timed.
+
+```sh
+cargo test --locked -p this-3d-world --test terrain_tile
+cargo test --locked --release -p this-3d-world --test terrain_tile_budget -- --nocapture
+bash wasm/build.sh --terrain && (cd web && node --test test/terrain.test.mjs)
+```
+
+## A minimal host
+
+The Worker owns the kernel; the page receives tiles and never blocks on them.
+
+```js
+// terrain-worker.js
+import {createTerrainTiles, terrainTileTransferList} from '@this-rs/3d/terrain';
+
+const ready = fetch(new URL('./terrain.wasm', import.meta.url))
+  .then(response => response.arrayBuffer())
+  .then(bytes => createTerrainTiles(new Uint8Array(bytes)));
+
+self.onmessage = async ({data: request}) => {
+  const terrain = await ready;
+  try {
+    const tile = terrain.generateTile(request);
+    self.postMessage({tile}, terrainTileTransferList(tile));
+  } catch (error) {
+    self.postMessage({error: error.message, request});
+  }
+};
+```
+
+```js
+// page
+import * as THREE from 'three';
+
+const worker = new Worker(new URL('./terrain-worker.js', import.meta.url), {type: 'module'});
+worker.onmessage = ({data: {tile, error}}) => {
+  if (error) throw new RangeError(error);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(tile.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(tile.normals, 3));
+  geometry.setIndex(new THREE.BufferAttribute(tile.indices, 1));
+  const [x0, z0] = [tile.x * tile.size, tile.z * tile.size];
+  geometry.boundingBox = new THREE.Box3(
+    new THREE.Vector3(x0, tile.minHeight, z0),
+    new THREE.Vector3(x0 + tile.size, tile.maxHeight, z0 + tile.size));
+  geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+  scene.add(new THREE.Mesh(geometry, material)); // keyed by tile.key in the host's cache
+};
+worker.postMessage({recipe: {seed: 7}, x: 0, z: 0, cells: 128, cellSize: 2,
+  heightOrder: 'column-major'});
+```
+
+The web suite runs the same exchange with a Node worker and builds the same
+Three geometry; no browser page is part of the tests.
+
+## Not included
+
+- **No tile loader.** Choosing which tiles to request around a camera,
+  cancelling, caching by key and evicting are the host's work. The Rust
+  `TerrainChunks` working set is not exposed to JavaScript.
+- **No seam between different levels.** Two neighbours at the same level
+  share their border bit for bit. Two neighbours at different `lod` do not:
+  the coarser border skips vertices of the finer one, which leaves hairline
+  gaps (T-junctions) wherever the ground is not flat between them. A loader
+  must hide them (skirts, or stitched border indices); this module provides
+  neither. `coarseView` is the one seam-safe reduction: it halves the
+  interior of a tile and keeps every border vertex, so it can be mixed freely
+  with the full index buffer of the same level.
+- **No runtime terrain colliders in `@this-rs/3d/world`.** `createWorld`
+  takes one terrain at creation; it cannot add or remove a tile collider
+  while running. A host that streams tiles builds the colliders in its own
+  Rapier world, as above.
+- **No terrain material**, texture coordinates, splat map or vegetation.
+- **No floating origin.** Positions are world-space `f32`: at 10 km from the
+  origin their resolution is about 1 mm, at 100 km about 8 mm.
+- **No edits.** `terrain_edit` brushes are not reachable from this entry
+  point; a tile is always the unedited relief.

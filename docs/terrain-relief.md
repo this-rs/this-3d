@@ -70,9 +70,10 @@ leaves its range and names it (`ReliefError::InvalidField("gain")`).
   `(x0 + i·step, z0 + j·step)` exactly; two grids that share those points
   share their bits. A grid side is at most 4,097 samples.
 
-Coordinates beyond ±1e9 m are clamped. The recipe is not part of a
-`ChunkKey`: bump `GridSpec::generator_version` (or tag chunks with the
-host's own recipe identity) whenever the recipe changes.
+Coordinates beyond ±1e9 m are clamped. `ReliefRecipe::fingerprint` is a
+stable 64-bit identity of the recipe; a chunk generated from a `Relief`
+carries it in `ChunkKey::field`, so two recipes never share a chunk key,
+even with the same seed and `GridSpec::generator_version`.
 
 ## Budgets
 
@@ -92,8 +93,7 @@ cargo build --locked --target wasm32-unknown-unknown --lib && node check-wasm.mj
 
 ## Not included
 
-No JavaScript binding ships with this module: the web package does not export
-the chunk kernel, and a browser host reaches it only by compiling its own
-WebAssembly module, as the standalone consumer does. No erosion, hydrology,
+The JavaScript binding is a separate entry point:
+[terrain tiles on the web](terrain-web.md). No erosion, hydrology,
 biome, material layer, vegetation or path generation. The relief is a height
 field: it cannot describe overhangs, caves or tunnels.
