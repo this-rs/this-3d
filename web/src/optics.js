@@ -87,11 +87,22 @@ export async function createOpticsRenderer(wasm) {
       previousDepth: floats(api.optics_previous_depth(), 1),
     };
   }
+  // What the last rendered scene asked for that the tracer did not draw:
+  // one 'path: reason' string per authored field. Empty when nothing is missing.
+  function unrendered() {
+    idle();
+    if (!pixels) throw new Error('Render an optics frame before requesting its unrendered fields');
+    if (typeof api.optics_unrendered !== 'function')
+      throw new Error('Optics WASM lacks the unrendered report. Rebuild optics.wasm.');
+    const ptr = api.optics_unrendered(), n = api.optics_unrendered_len();
+    if (!n) return [];
+    return new TextDecoder().decode(new Uint8Array(api.memory.buffer, ptr, n)).split('\n');
+  }
   function dispose() {
     if (!api) return;
     idle();
     api.optics_clear();
     api = null; // Release the grow-only WASM memory even if callers keep the renderer.
   }
-  return {render, guides, dispose};
+  return {render, guides, unrendered, dispose};
 }

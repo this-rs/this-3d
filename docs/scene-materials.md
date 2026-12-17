@@ -40,22 +40,125 @@ hides its subtree in both renderers.
 
 ## What the tracer does with each field
 
-The tracer is analytic; it samples no image. Fields are validated exactly like
-the web schema, then approximated:
+The tracer samples no image. Fields are validated exactly like the web schema,
+then traced, approximated, or left out. What is left out is not silent: see
+[Accepted but not rendered](#accepted-but-not-rendered).
 
 | Field | Tracer |
 | --- | --- |
-| `capsule` | cylinder with the same volume (height `2*halfHeight + 4*radius/3`) |
-| `arrow` | its shaft: cylinder of `radius` and `length` (no head) |
-| inline `mesh` | its local axis-aligned bounding box |
-| `instances` | one object per instance (total at most 4096 objects, 256 nodes + instances) |
-| any `*Texture` | mean of the texture (`solid`: `colorA`; others: mid-mix of `colorA`/`colorB`) multiplied into base colour, emission, roughness (G) or metallic (B). `normalTexture` is ignored |
-| `clearcoat`, `sheen*`, `mapping`, `vertexColors`, `normalScale` | ignored |
-| `opacity`, `alphaCutoff`, `alphaMode`, `cutout` | ignored; surfaces stay opaque |
+| `capsule` | cylinder with the same volume (height `2*halfHeight + 4*radius/3`); reported |
+| `arrow` | its shaft: cylinder of `radius` and `length` (no head); reported |
+| inline `mesh` | its triangles: see [Triangle meshes](#triangle-meshes) |
+| `instances` | one object per instance (total at most 4096 objects, 256 nodes + instances); the instances of a mesh share one hierarchy |
+| `spot`, `hemisphere` lights | traced with the defaults and falloff of the Three.js lights (cone with smooth-step penumbra; sky to ground by `0.5 * normal.y + 0.5`, diffuse only). No shadow, as in the format |
+| `opacity` | the surface colour is blended with what lies straight behind it, unrefracted, like alpha blending. Shadows stay full, as with a shadow map. Without `alphaMode`, a surface whose `opacity` is under its `alphaCutoff` is not drawn |
+| any `*Texture` | mean of the texture (`solid`: `colorA`; others: mid-mix of `colorA`/`colorB`) multiplied into base colour, emission, roughness (G) or metallic (B); reported. `normalTexture` is not rendered; reported |
+| `clearcoat`, `sheen`, `mapping: "triplanar"`, `vertexColors`, `cutout` | not rendered; reported |
+| `environment.*`, `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported. The background is one fixed colour and the output is plain sRGB |
+| `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness`, `normalScale`, `mappingScale`, `clearcoatRoughness`, `sheenColor`, `sheenRoughness`, `alphaMode: "mask"` | no effect and no report: settings of a shadow map, of an approximation the tracer does not need (it measures the real path in glass), or of a field already reported |
 
 The WebGL optics path still accepts at most 24 visible objects and refuses
-larger scenes with an explicit error. `captureOpticsScene` refuses textures,
-parents and instanced meshes, as before.
+larger scenes with an explicit error. It has analytic kernels only: a scene
+with a mesh node is refused (`WebGL optics does not trace triangle meshes; use
+the CPU tracer`) instead of being drawn as boxes. It leaves spot and hemisphere
+lights and `opacity` out and says so in `GpuScene::unrendered()`.
+`captureOpticsScene` refuses textures, parents and instanced meshes, as before.
+
+## Triangle meshes
+
+A `mesh` node is traced triangle by triangle, on the CPU, natively and in
+WebAssembly, with the same bits on both (the build and the traversal use only
+`+ - * /`, `sqrt` and comparisons; CI compares an image digest).
+
+- **Geometry.** `positions` and `indices`, under the node transform and each
+  instance transform. `winding: "cw"` swaps the front face; the default is
+  counter-clockwise, as in Three.js.
+- **Sides.** A single-sided opaque material shows front faces only and its back
+  faces neither hide nor shadow anything, like the analytic plane.
+  `doubleSided` shows both.
+- **Shading.** With `normals`, they are interpolated. Without, the tracer uses
+  the area-weighted vertex normals of the indexed surface, which is what
+  `computeVertexNormals` gives the browser: shared vertices shade smooth, split
+  vertices shade flat. Sides, offsets and refraction entry use the geometric
+  normal, so a coarse smooth mesh keeps a faceted shadow terminator.
+- **Shadows, mirrors, glass.** Meshes cast and receive shadows, reflect and are
+  reflected like the solids. A transmissive material needs an inside: the mesh
+  must be closed (every edge shared by two faces that traverse it in opposite
+  directions; vertices at the same position count as one) with faces looking
+  outwards, otherwise the scene is refused with `use a closed solid for a
+  transmissive material: the mesh is open or its faces look inwards`.
+  Absorption follows the real path inside, also where the mesh is not convex.
+- **Guides.** Depth, identity and motion are filled as for a solid. A mesh
+  whose arrays change between two frames resets its temporal history.
+- **Degenerate input.** An index out of range or a fractional index is refused
+  (`mesh.indices: ...`). A triangle without area is left out and counted in the
+  unrendered report; a mesh with no other triangle is refused (`mesh.indices:
+  no triangle with a nonzero area`).
+- **Acceleration.** One bounding-volume hierarchy per distinct set of arrays
+  (binned surface-area heuristic, leaves of at most four triangles, watertight
+  ray/triangle test). It is built in the unit frame of the mesh bounds, so
+  every instance and transform reuses it. A `Renderer` or `ColorRenderer`
+  keeps the hierarchies of the last scene it admitted: a mesh still present in
+  the next frame is not rebuilt. Two nodes with equal arrays share one.
+- **Bounds.** Those of the format: 65 536 vertices and 131 072 triangles per
+  mesh, 900 000 numbers of geometry per scene, and 512 KiB of document, which
+  in practice allows about 20 000 distinct triangles per scene (instances
+  multiply them without growing the document).
+
+Measured on the reference scene of `crates/optics/tests/support/mesh_reference.rs`
+(16 928-triangle relief casting and receiving shadows, a 320-triangle rock
+instanced 64 times, a glass and a mirror twin: 38 048 traced triangles, 387 KiB
+of document; one directional shadow light, one point light, one sample per
+pixel), Apple M4 Max, one thread:
+
+| | native (release) | WebAssembly (Node 24) |
+| --- | --- | --- |
+| first frame at 1x1: parse and build both hierarchies | 4.9 ms | 7.2 ms |
+| later frame at 1x1: parse, hierarchies reused | 1.1 ms | 1.9 ms |
+| hierarchy build alone | 3.8 ms | 5.3 ms |
+| 320x180 frame | 41 ms | 52 ms |
+| 1280x720 frame | 566 ms | 713 ms |
+| same stage with a plane and 66 spheres, 320x180 / 1280x720 | 12.7 ms / 201 ms | not measured |
+
+So this scene costs about three times its analytic twin. The document is
+parsed on every frame; through `createOpticsRenderer`, schema validation and
+`JSON.stringify` add about 3 ms per frame for this document. CI guards these
+budgets (`tests/mesh_budget.rs` in release, `web/scripts/optics-mesh-budget.mjs`
+on the WebAssembly build, each failing beyond four times its target) and the
+equality of the native and WebAssembly image digests.
+
+## Accepted but not rendered
+
+The format is shared with the Three.js renderer, and the tracer draws a subset
+of it. Every authored field that changes the reference image but not the traced
+one is named in a report the host can read:
+
+- Rust: `this_3d_optics::unrendered(source)`, `Renderer::unrendered()`,
+  `ColorRenderer::unrendered()`, and `gpu::GpuScene::unrendered()` for the
+  WebGL path;
+- WebAssembly: `optics_unrendered()` / `optics_unrendered_len()`;
+- JavaScript: `renderer.unrendered()` on the object `createOpticsRenderer` returns.
+
+Each entry is one `path: reason` string, for example
+`environment.fog: accepted by the format, not rendered by this path`,
+`materials.rust.baseColorTexture: reduced to its mean colour` or
+`nodes.pill.primitive: capsule traced as the cylinder of equal volume`. An empty
+list means the traced image misses nothing the document asked for. A host can
+show the list, or keep the Three.js path for a scene whose list is not empty.
+
+| Reported entry | When |
+| --- | --- |
+| `environment.<key>` | any of `sky`, `fog`, `exposure`, `toneMapping`, `environmentLighting` is present |
+| `post.<key>` | any of `bloom`, `ssao`, `vignette`, `grading`, `grain`, `outline`, `dof`, `motionBlur` is present |
+| `effects (n: kinds)` | at least one enabled effect |
+| `lights[i].shadow.softness` | positive: traced shadows are hard |
+| `textures.<id>.procedural.cutout` | `true` |
+| `materials.<id>.<slot>Texture` | reduced to its mean colour or value; `normalTexture` not rendered |
+| `materials.<id>.clearcoat`, `.sheen` | positive |
+| `materials.<id>.mapping`, `.vertexColors` | `triplanar`; present |
+| `nodes.<id>.label` | present |
+| `nodes.<id>.primitive` | `capsule` or `arrow`, with the stand-in used |
+| `nodes.<id>.mesh` | triangles without area were left out |
 
 ## Materials
 

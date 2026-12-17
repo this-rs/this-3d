@@ -37,6 +37,8 @@ luminance), `grading`, `vignette`, `grain`. Bornes : voir le validateur.
 
 Limite totale inchangee : 16 lumieres, une seule ombre directionnelle.
 
-## Trace Rust
-`environment`, `post`, `spot`, `hemisphere` et `shadow` sont valides puis
-ignores par le traceur.
+## Rust tracer
+The tracer renders `spot` and `hemisphere` lights. It validates `environment`,
+`post` and the `shadow` block without rendering them, and reports each one
+present in a scene through `unrendered()`; see
+[scene-materials.md](scene-materials.md#accepted-but-not-rendered).

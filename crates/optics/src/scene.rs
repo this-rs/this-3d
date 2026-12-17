@@ -14,6 +14,11 @@ mod environment;
 mod graph;
 #[path = "scene_material.rs"]
 mod material;
+#[path = "mesh.rs"]
+mod mesh;
+pub(crate) use mesh::{Geometry, MeshCache};
+#[path = "unrendered.rs"]
+mod unrendered;
 
 /// Traceable objects: every node (256) or, for an instanced node, each of its
 /// instances (4096 per scene). Checked against `scene-table.json` by a test.
@@ -119,6 +124,8 @@ pub(crate) struct Surface {
     pub ior: f64,
     pub absorption: V,
     pub two_sided: bool,
+    /// Share of the surface colour kept; the rest comes from straight behind.
+    pub opacity: f64,
     /// Admitted but not traced: any texture slot, triplanar mapping, vertex colours.
     pub textured: bool,
     pub triplanar: bool,
@@ -132,6 +139,8 @@ pub(crate) enum Shape {
     Box,
     Plane,
     Cylinder,
+    /// Triangles of `Object::mesh`, in the unit frame of their bounding box.
+    Mesh,
 }
 
 #[derive(Debug, PartialEq)]
@@ -145,6 +154,8 @@ pub(crate) struct Object {
     pub surface: Surface,
     pub casts: bool,
     pub receives: bool,
+    /// Shared by every instance of the node, and by later frames.
+    pub mesh: Option<Geometry>,
 }
 impl Object {
     #[inline]
@@ -177,7 +188,7 @@ impl Object {
         materials: &BTreeMap<&str, Surface>,
         fallback: Surface,
         world: graph::Trs,
-        budget: &mut Budget,
+        budget: &mut Budget<'_>,
     ) -> Result<Vec<Self>> {
         object(node, material::fields("node"))?;
         check(
@@ -198,11 +209,14 @@ impl Object {
         };
         let mut surface = lookup(node.get("material"))?;
         let mut centre = V::ZERO;
+        let mut geometry = None;
         let (shape, half, quad) = if let Some(m) = node.get("mesh") {
             let inline = lookup(m.get("material"))?;
             surface = surface.or(inline);
-            let (c, half) = graph::mesh_bounds(m, &mut budget.mesh)?;
-            centre = c;
+            let g = graph::mesh(m, &mut budget.mesh, budget.cache)?;
+            let half = g.half;
+            centre = g.centre;
+            geometry = Some(g);
             let uvs = m.get("uvs").is_some();
             let used = surface.unwrap_or(fallback);
             check(
@@ -213,7 +227,7 @@ impl Object {
                 m.get("colors").is_some() == used.vertex_colors,
                 "mesh colors and a vertexColors material must be used together",
             )?;
-            (Shape::Box, half, false)
+            (Shape::Mesh, half, false)
         } else {
             let used = surface.unwrap_or(fallback);
             check(
@@ -234,19 +248,35 @@ impl Object {
             shape != Shape::Plane || surface.transmit == 0.,
             "use a closed solid for a transmissive material",
         )?;
+        if let Some(g) = geometry.as_ref().filter(|_| surface.transmit > 0.) {
+            // Refraction needs an inside: every edge shared by two faces
+            // that both look outwards.
+            check(
+                g.closed() && g.volume() > 0.,
+                "use a closed solid for a transmissive material: \
+                 the mesh is open or its faces look inwards",
+            )?;
+        }
         let (casts, receives) = (
             flag(node, "castsShadow", false)?,
             flag(node, "receivesShadow", false)?,
         );
         let name = identifier(node)?;
-        let world = world.then(graph::Trs {
+        // The frame of a mesh is centred on its bounds: the innermost offset,
+        // applied before the instance and the node.
+        let centre = graph::Trs {
             translation: centre,
             ..graph::Trs::IDENTITY
-        });
+        };
         Ok(graph::instances(node, &mut budget.instances)?
             .into_iter()
             .map(|instance| {
                 let w = world.then(instance);
+                let w = if geometry.is_some() {
+                    w.then(centre)
+                } else {
+                    w
+                };
                 // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
                 // after permuting scale in authored local axes. Both Rust renderers
                 // consume this transform; no branch is needed in the ray or shader.
@@ -268,6 +298,7 @@ impl Object {
                     surface,
                     casts,
                     receives,
+                    mesh: geometry.clone(),
                 }
             })
             .collect())
@@ -326,10 +357,10 @@ impl Object {
 }
 
 /// Scene-wide admission counters shared by every node.
-#[derive(Default)]
-struct Budget {
+struct Budget<'a> {
     mesh: usize,
     instances: usize,
+    cache: &'a mut MeshCache,
 }
 
 #[derive(Debug, PartialEq)]
@@ -345,6 +376,22 @@ pub(crate) enum Light {
         power: V,
         distance: f64,
         decay: f64,
+    },
+    /// A point light restricted to a cone about `axis` (light to target).
+    /// `cone` and `inner` are the cosines where it ends and where it is full.
+    Spot {
+        position: V,
+        axis: V,
+        power: V,
+        distance: f64,
+        decay: f64,
+        cone: f64,
+        inner: f64,
+    },
+    /// Diffuse light from above (`sky`) fading to `ground` from below.
+    Hemisphere {
+        sky: V,
+        ground: V,
     },
 }
 fn lights(doc: &Value) -> Result<Vec<Light>> {
@@ -369,9 +416,29 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
         )?;
         has_shadow |= shadow;
         environment::shadow(l)?;
-        // Spot and hemisphere lights are validated but not traced.
         if matches!(l["kind"].as_str(), Some("spot" | "hemisphere")) {
+            // Same defaults as the Three.js lights built from this block.
             environment::extra_light(l)?;
+            result.push(if l["kind"] == "hemisphere" {
+                let intensity = scalar(l, "intensity", 1., 0., 100.)?;
+                let dim = color(&json!({"c": "#444444"}), "c", V::ZERO)?;
+                Light::Hemisphere {
+                    sky: color(l, "skyColor", V::ONE)? * intensity,
+                    ground: color(l, "groundColor", dim)? * intensity,
+                }
+            } else {
+                let angle = scalar(l, "angle", 45., 1., 90.)?;
+                let penumbra = scalar(l, "penumbra", 0., 0., 1.)?;
+                Light::Spot {
+                    position: position(l, "position", V::Y * 3.)?,
+                    axis: xyz(&l["direction"], -1000., 1000.)?.normalize(),
+                    power,
+                    distance: scalar(l, "distance", 0., 0., 10000.)?,
+                    decay: scalar(l, "decay", 2., 0., 4.)?,
+                    cone: angle.to_radians().cos(),
+                    inner: (angle * (1. - penumbra)).to_radians().cos(),
+                }
+            });
             continue;
         }
         result.push(match l["kind"].as_str() {
@@ -461,9 +528,24 @@ pub(crate) struct Scene {
     pub media: Vec<usize>,
     pub bvh: accel::Bvh,
     pub primary: accel::Primary,
+    /// Authored fields this path does not draw, one `path: reason` each.
+    pub unrendered: Vec<String>,
 }
 impl Scene {
     pub fn parse(source: &str) -> Result<Self> {
+        Self::parse_with(source, &mut MeshCache::default())
+    }
+
+    /// Admit a scene, reusing the mesh hierarchies the cache already holds.
+    /// A refused scene leaves the cache as it was.
+    pub fn parse_with(source: &str, cache: &mut MeshCache) -> Result<Self> {
+        cache.begin();
+        let scene = Self::admit(source, cache)?;
+        cache.commit();
+        Ok(scene)
+    }
+
+    fn admit(source: &str, cache: &mut MeshCache) -> Result<Self> {
         check(source.len() <= 524288, "scene exceeds 512 KiB")?;
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
@@ -500,7 +582,11 @@ impl Scene {
         let placed = graph::place(nodes)?;
         let mut labels = 0;
         let mut objects = Vec::new();
-        let mut budget = Budget::default();
+        let mut budget = Budget {
+            mesh: 0,
+            instances: 0,
+            cache,
+        };
         for (n, at) in nodes.iter().zip(placed) {
             let parsed = Object::parse(n, &materials, fallback, at.world, &mut budget)?;
             if let Some(label) = n.get("label") {
@@ -534,12 +620,14 @@ impl Scene {
                 Shape::Sphere => 4. * std::f64::consts::PI / 3.,
                 Shape::Cylinder => 2. * std::f64::consts::PI,
                 Shape::Box => 8.,
+                Shape::Mesh => o.mesh.as_ref().map_or(8., |m| m.volume()),
                 Shape::Plane => unreachable!(),
             };
             o.half.element_product() * factor
         };
         media.sort_by(|&a, &b| volume(a).total_cmp(&volume(b)));
         Ok(Self {
+            unrendered: unrendered::list(&doc, &objects),
             bvh: accel::Bvh::build(&objects),
             primary: accel::Primary::build(&objects, &camera),
             media,

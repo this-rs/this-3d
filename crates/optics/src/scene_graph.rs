@@ -1,5 +1,5 @@
-//! Node hierarchy, inline mesh bounds and declarative instances for the
-//! analytic tracer. Limits and field lists come from `scene-table.json`.
+//! Node hierarchy, inline mesh admission and declarative instances for the
+//! tracer. Limits and field lists come from `scene-table.json`.
 //!
 //! World transform = parent world x local, computed with affine matrices and
 //! decomposed back to scale/rotation/translation (the tracer stores analytic
@@ -7,6 +7,7 @@
 //! with a rotated child shears in the browser; the decomposition keeps the
 //! column lengths and orthonormalised axes, so that shear is approximated.
 use super::material::{fields, limit, table};
+use super::mesh::{Geometry, MeshCache, Source};
 use super::{Result, array, check, flag, identifier, number, object, xyz};
 use glam::{DAffine3, DQuat, DVec3 as V, EulerRot};
 use serde_json::Value;
@@ -178,9 +179,9 @@ fn numbers(
         .collect()
 }
 
-/// Validate an inline mesh like the web schema and return its local bounding
-/// box (centre, half extents). The tracer renders it as that box.
-pub(super) fn mesh_bounds(m: &Value, total: &mut usize) -> Result<(V, V)> {
+/// Validate an inline mesh like the web schema and return its triangles,
+/// built once per distinct set of arrays. UVs and colours are checked only.
+pub(super) fn mesh(m: &Value, total: &mut usize, cache: &mut MeshCache) -> Result<Geometry> {
     object(m, fields("mesh"))?;
     let positions = numbers(
         m.get("positions"),
@@ -209,13 +210,17 @@ pub(super) fn mesh_bounds(m: &Value, total: &mut usize) -> Result<(V, V)> {
     )?;
     *total += positions.len() + indices.len();
     check(*total <= limit("meshTotal"), "mesh budget exceeded")?;
+    let mut normals = None;
     for (key, len, lo, hi) in [
         ("normals", positions.len(), -1., 1.),
         ("uvs", count * 2, -64., 64.),
         ("colors", positions.len(), 0., 1.),
     ] {
         if m.get(key).is_some() {
-            numbers(m.get(key), key, Some(len), len, lo, hi)?;
+            let values = numbers(m.get(key), key, Some(len), len, lo, hi)?;
+            if key == "normals" {
+                normals = Some(values);
+            }
         }
     }
     if let Some(w) = m.get("winding") {
@@ -227,12 +232,13 @@ pub(super) fn mesh_bounds(m: &Value, total: &mut usize) -> Result<(V, V)> {
             "invalid winding",
         )?;
     }
-    let (mut lo, mut hi) = (V::splat(f64::MAX), V::splat(f64::MIN));
-    for &[x, y, z] in positions.as_chunks::<3>().0 {
-        let p = V::new(x, y, z);
-        (lo, hi) = (lo.min(p), hi.max(p));
-    }
-    Ok(((lo + hi) * 0.5, ((hi - lo) * 0.5).max(V::splat(1e-3))))
+    // Counter-clockwise front faces unless the mesh says otherwise.
+    cache.get(Source {
+        positions,
+        indices: indices.iter().map(|&i| i as u32).collect(),
+        normals,
+        clockwise: m.get("winding").is_some_and(|w| w == "cw"),
+    })
 }
 
 #[cfg(test)]
@@ -338,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn capsule_and_arrow_are_cylinders_and_a_mesh_is_its_box() {
+    fn capsule_and_arrow_are_cylinders_and_a_mesh_keeps_its_triangles() {
         let s = parse(
             json!([
                 {"id":"c","primitive":{"kind":"capsule","radius":0.3,"halfHeight":0.9}},
@@ -351,9 +357,52 @@ mod tests {
         assert_eq!(c.shape, Shape::Cylinder);
         near(c.half, V::new(0.3, 0.9 + 0.2, 0.3));
         near(a.half, V::new(0.1, 1., 0.1));
-        assert_eq!(m.shape, Shape::Box);
+        // The object frame is the bounding box of the mesh; the two triangles
+        // are traced inside it.
+        assert_eq!(m.shape, Shape::Mesh);
         near(m.position, V::new(2., 4., 6.));
         near(m.half, V::new(2., 4., 6.));
+        assert_eq!(m.mesh.as_ref().unwrap().triangles(), 2);
+    }
+
+    #[test]
+    fn a_mesh_is_built_once_for_its_instances_its_twins_and_later_frames() {
+        let m = json!({"positions":[0,0,0,2,0,0,0,4,0],"indices":[0,1,2]});
+        let other = json!({"positions":[0,0,0,2,0,0,0,5,0],"indices":[0,1,2]});
+        let doc = |x: f64| {
+            json!({"version":"2","nodes":[
+                {"id":"a","mesh":m,"instances":[{},{"position":[x,0,0]}]},
+                {"id":"b","mesh":m,"position":[0,9,0]},
+                {"id":"c","mesh":other}]})
+            .to_string()
+        };
+        let geometry = |s: &Scene, i: usize| s.objects[i].mesh.clone().unwrap();
+        let mut cache = crate::scene::MeshCache::default();
+        let first = Scene::parse_with(&doc(1.), &mut cache).unwrap();
+        assert_eq!(cache.builds, 2);
+        for i in 1..3 {
+            assert!(geometry(&first, 0).shares(&geometry(&first, i)));
+        }
+        assert!(!geometry(&first, 0).shares(&geometry(&first, 3)));
+        // A refused frame keeps the hierarchies; the next one reuses them.
+        assert!(Scene::parse_with("{}", &mut cache).is_err());
+        let second = Scene::parse_with(&doc(2.), &mut cache).unwrap();
+        assert_eq!(cache.builds, 2);
+        assert!(geometry(&first, 0).shares(&geometry(&second, 0)));
+        assert!(geometry(&first, 3).shares(&geometry(&second, 3)));
+        near(second.objects[1].position, V::new(3., 2., 0.));
+    }
+
+    #[test]
+    fn a_rotated_instance_turns_the_mesh_about_the_node_origin() {
+        // The bounds are centred on (1, 2, 0); a half turn about Z maps that
+        // centre to (-1, -2, 0) before the instance offset.
+        let s = parse(
+            json!([{"id":"m","mesh":{"positions":[0,0,0,2,0,0,0,4,0],"indices":[0,1,2]},
+                "position":[10,0,0],"instances":[{"position":[0,0,5],"rotation":[0,0,180]}]}]),
+            json!({}),
+        );
+        near(s.objects[0].position, V::new(9., -2., 5.));
     }
 
     #[test]
