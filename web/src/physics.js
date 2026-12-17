@@ -25,6 +25,9 @@ export const STATIC_POSITION_LIMIT=32768;
 // (measured in docs/physics-velocity-limit.md): a faster request would move at
 // 400 m/s without a word. A velocity handed to this module is refused beyond.
 export const LINEAR_VELOCITY_LIMIT=400;
+// One step, in seconds, and how far a fast body is swept ahead along its
+// velocity: a step at LINEAR_VELOCITY_LIMIT is 6.67 m.
+const STEP=1/60, SWEEP_DISTANCE=7;
 // Contact events kept between two drains; further ones are counted, not kept.
 export const CONTACT_EVENT_LIMIT=1024;
 export function validateLinearVelocity(velocity){
@@ -182,6 +185,11 @@ export class PhysicsWorld{
   #queue=null;
   #events=[];
   #dropped=0;
+  // Per Rapier body: its thinnest half-dimension, and whether it is swept.
+  #swept=new WeakMap();
+  #fresh=[];
+  #velocity={x:0,y:0,z:0};
+  #unswept=false;
   static async create(options){await RAPIER.init();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
@@ -226,7 +234,7 @@ export class PhysicsWorld{
     try {
       if (checkpoint) bindCheckpoint(this, checkpoint);
       else {
-        this.world.timestep = 1/60;
+        this.world.timestep = STEP;
         const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
         let floor;
         if (!terrain) floor = staticBox(RAPIER,[12,.25,12]).setTranslation(0,-.25,0);
@@ -525,7 +533,7 @@ export class PhysicsWorld{
     if(this.props.has(id))throw new RangeError('Duplicate body ID');
     const rb=this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(x,y,z).setLinearDamping(.22).setAngularDamping(.3));
     this.world.createCollider(this.R.ColliderDesc.ball(radius).setRestitution(restitution).setDensity(density).setFriction(.7),rb);
-    this.props.set(id,{body:rb,radius,kind});this.#indexBody(id,rb);this.queriesStale=true;return rb;
+    this.props.set(id,{body:rb,radius,kind});this.#indexBody(id,rb);this.#fresh.push(rb);this.queriesStale=true;return rb;
   }
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
@@ -569,8 +577,52 @@ export class PhysicsWorld{
     }catch(error){this.world.removeRigidBody(body);throw error;}
     this.props.set(id,{body,radius,kind:shape.kind});
     this.#indexBody(id,body);
+    if(!fixed&&!kinematic){this.#sweep(body);this.#fresh.push(body);}
     this.queriesStale=true;
     return body;
+  }
+  // Rapier's continuous detection never sweeps two bodies that both have CCD
+  // enabled against each other, and addRigidBody enables it on every dynamic
+  // body: a fast body passed through a thin dynamic one. What stops it is a
+  // predictive contact ("soft CCD"), built from bounds swept along the
+  // velocity, against fixed, kinematic and dynamic bodies alike. A dynamic body
+  // has it while it travels more than a quarter of its thinnest dimension in
+  // a step, and only then: on a body at rest it delays first contacts by a
+  // step (docs/physics-velocity-limit.md).
+  #sweepFastBodies(){
+    // A body added since the last step is not yet among the awake ones.
+    // refreshQueries() runs a step of no duration, which leaves every bound
+    // unswept: the fast bodies then have theirs recomputed.
+    const again=this.#unswept;this.#unswept=false;
+    for(const body of this.#fresh.splice(0))if(body.isValid())this.#sweep(body,again);
+    this.world.forEachActiveRigidBody(again?body=>this.#sweep(body,true):this.#sweep);
+  }
+  // `written`: the velocity was just written by the host, or the bounds were
+  // recomputed without it.
+  #sweep=(body,written=false)=>{
+    let state=this.#swept.get(body);
+    if(!state){
+      // Thinnest half-dimension of its colliders; a restored body says itself
+      // whether it was swept.
+      state={thin:Infinity,on:body.softCcdPrediction()>0};
+      if(body.isDynamic())for(let part=0;part<body.numColliders();part++){
+        const collider=body.collider(part), box=collider.halfExtents();
+        state.thin=Math.min(state.thin,box?Math.min(box.x,box.y,box.z):Math.min(collider.radius(),collider.halfHeight()??Infinity));
+      }
+      this.#swept.set(body,state);
+    }
+    if(state.thin===Infinity)return;
+    const v=body.linvel(this.#velocity), fast=Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z)*STEP>state.thin/2;
+    if(fast===state.on&&!(fast&&written))return;
+    if(fast!==state.on){state.on=fast;body.setSoftCcdPrediction(fast?SWEEP_DISTANCE:0);}
+    // Rapier sweeps the bounds of a body along the velocity it had at the end
+    // of its last step. One that has just become fast, or whose velocity was
+    // just written, has them recomputed now: rewriting the place of a
+    // collider on its body does it, and the place itself does not change.
+    if(fast)for(let part=0;part<body.numColliders();part++){
+      const collider=body.collider(part);
+      collider.setTranslationWrtParent(collider.translationWrtParent());
+    }
   }
   // Set the linear velocity of a dynamic body, refused beyond the limit that
   // Rapier would otherwise apply in silence at the next step.
@@ -579,6 +631,8 @@ export class PhysicsWorld{
     if(!body?.isDynamic())throw new TypeError('Unknown or non-dynamic body: '+id);
     const [x,y,z]=validateLinearVelocity(velocity);
     body.setLinvel({x,y,z},true);
+    // A sleeping body woken here joins the awake ones only at the next step.
+    this.#sweep(body,true);
   }
   addSphericalJoint(a,b,anchorA,anchorB){
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
@@ -625,6 +679,7 @@ export class PhysicsWorld{
     this.world.timestep=0;
     try{this.#advance(this.tickCount);}
     finally{this.world.timestep=dt;}
+    this.#unswept=true;
     this.queriesStale=false;
   }
   removeProp(id){
@@ -637,6 +692,7 @@ export class PhysicsWorld{
     return [x,y,z];
   }
   step(){this.queriesStale=false;
+    this.#sweepFastBodies();
     this.#advance(this.tickCount+1);this.tickCount++;
     const removed=[];
     for(const [id,item] of this.props){

@@ -137,6 +137,12 @@ export class PhysicsWorld {
    * a dynamic body and within ±{@link STATIC_POSITION_LIMIT} for a fixed or
    * kinematic one, and `spec.velocity` within a speed of
    * {@link LINEAR_VELOCITY_LIMIT} m/s (RangeError beyond, nothing is clamped).
+   *
+   * A dynamic body that travels more than a quarter of its thinnest dimension
+   * in a step is swept along its velocity against fixed, kinematic and dynamic
+   * bodies, up to the speed limit. Not swept: a fast kinematic body, a fast
+   * rotation, and a velocity written straight to the returned Rapier body
+   * while it sleeps (use {@link PhysicsWorld.setRigidVelocity}).
    */
   addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
