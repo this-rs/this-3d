@@ -1,0 +1,9 @@
+[package]
+name = "this-3d-kinematics"
+version = "0.1.0"
+edition = "2024"
+description = "Pure, deterministic inverse kinematics for this-3d: two-bone, aim and bounded chain solvers"
+publish = false
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

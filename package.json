@@ -78,6 +78,10 @@
       "types": "./web/presentation/cinematics.d.ts",
       "import": "./web/presentation/cinematics.js"
     },
+    "./inverse-kinematics": {
+      "types": "./web/presentation/inverse-kinematics.d.ts",
+      "import": "./web/presentation/inverse-kinematics.js"
+    },
     "./cinematic/three": {
       "types": "./web/src/cinematic-three.d.ts",
       "import": "./web/src/cinematic-three.js"

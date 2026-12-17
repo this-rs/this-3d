@@ -283,6 +283,27 @@ binding.apply(player.advanceTo(tick / 60));
 See the [format and host contract](docs/cinematics.md), `/examples/cinematic-sequencer/`
 and `node web/examples/cinematic.mjs`.
 
+## Inverse kinematics
+
+`@this-rs/3d/inverse-kinematics` and the `this-3d-kinematics` crate solve the
+same three problems on plain positions and rotations: a two-bone chain reaching
+a target (a foot on the ground, a hand on an object) with a pole direction and
+bend limits, one bone aiming at a point (a head, an eye) with an angle limit,
+and a bounded FABRIK chain. They are pure functions with no renderer, no clock
+and no state; each takes a weight from 0 (the animated pose) to 1.
+
+```js
+import {applyDelta, solveTwoBoneIk, worldDeltaToLocal} from '@this-rs/3d/inverse-kinematics';
+// After the clips were evaluated: joint positions and world rotations of the animated pose.
+const leg = solveTwoBoneIk({root: hip, mid: knee, tip: foot, target: [x, height(x, z) + ankle, z], pole: [1, 0, 0]});
+thigh.quaternion.fromArray(worldDeltaToLocal(pelvisWorld, thighWorld, leg.rootRotation));
+shin.quaternion.fromArray(worldDeltaToLocal(applyDelta(leg.rootRotation, thighWorld), shinWorld, leg.midRotation));
+```
+
+See [the contract, the degenerate cases and the measurements](docs/inverse-kinematics.md),
+`node web/examples/inverse-kinematics.mjs` and
+`cargo run -p this-3d-kinematics --example foot_on_slope`.
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate

@@ -40,6 +40,15 @@ jobs:
           cargo check --locked -p this-3d-cinematic --target wasm32-unknown-unknown
           node scripts/check-cinematic-parity.mjs
           node scripts/check-cinematic-tracks-parity.mjs
+      - name: Inverse kinematics Rust and JavaScript contract
+        run: |
+          cargo fmt -p this-3d-kinematics -- --check
+          cargo test --locked -p this-3d-kinematics
+          cargo clippy --locked -p this-3d-kinematics --all-targets -- -D warnings
+          cargo check --locked -p this-3d-kinematics --target wasm32-unknown-unknown
+          cargo test --locked --release -p this-3d-kinematics --test budget -- --nocapture
+          cargo run --quiet --locked -p this-3d-kinematics --example foot_on_slope
+          node scripts/check-kinematics-parity.mjs
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check

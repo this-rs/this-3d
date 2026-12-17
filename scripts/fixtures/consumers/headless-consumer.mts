@@ -1,6 +1,8 @@
 import {createInputActionSampler, type InputActionEvent} from '@this-rs/3d/input-actions';
 import {createCinematic} from '@this-rs/3d/cinematic';
 import {sampleSpatialAudio, type SpatialAudioCue, type SpatialAudioListener} from '@this-rs/3d/spatial-audio';
+import {applyDelta, solveAimIk, solveChainIk, solveTwoBoneIk, worldDeltaToLocal,
+  type AimIkSolution, type ChainIkSolution, type TwoBoneIkSolution} from '@this-rs/3d/inverse-kinematics';
 import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
@@ -222,3 +224,17 @@ assert.ok(stereo);
 assert.deepEqual([stereo.left,stereo.right],[0,.25]);
 const absent = sampleSpatialAudio(ear,[{id:'beep',position:[4,0,0]}],{outputAvailable:false})[0];
 assert.deepEqual(absent && [absent.status,absent.left,absent.right],['unavailable',0,0]);
+
+const plantedLeg: TwoBoneIkSolution = solveTwoBoneIk({root:[0,1,0], mid:[.1,.5,0], tip:[0,0,0],
+  target:[.2,.1,0], pole:[1,0,0], weight:.5, maxBend:2.6});
+assert.equal(plantedLeg.reached, true);
+const thighLocal: [number, number, number, number] = worldDeltaToLocal([0,0,0,1], [0,0,0,1], plantedLeg.rootRotation);
+const shinLocal = worldDeltaToLocal(applyDelta(plantedLeg.rootRotation, [0,0,0,1]), [0,0,0,1], plantedLeg.midRotation);
+assert.equal(shinLocal.length, 4);
+assert.equal(thighLocal.length, 4);
+const gaze: AimIkSolution = solveAimIk({position:[0,1.6,0], rotation:[0,0,0,1], target:[1,1.6,1], worldUp:[0,1,0]});
+assert.equal(gaze.aimed, true);
+const tail: ChainIkSolution = solveChainIk({joints:[[0,0,0],[0,1,0],[0,2,0]], target:[1,1,0]});
+assert.equal(tail.joints.length, 3);
+// @ts-expect-error a two-bone chain needs its target.
+assert.throws(() => solveTwoBoneIk({root:[0,1,0], mid:[0,.5,0], tip:[0,0,0]}), RangeError);
