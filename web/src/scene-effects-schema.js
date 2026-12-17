@@ -42,7 +42,7 @@ const COMMON=['id','kind','enabled','attach','seed'];
 const fail=(p,d)=>{throw new TypeError(p+': '+d)};
 const req=(ok,p,d)=>{if(!ok)fail(p,d)};
 export function particleBudget(e){return Math.ceil(e.rate*e.lifetime)}
-const REQUIRED={particles:['rate','lifetime'],trails:['attach'],glow:['attach'],water:[],volume:[],decals:[],billboards:[]};
+const REQUIRED={particles:['rate','lifetime'],trails:['attach'],glow:['attach'],water:[],volume:[],decals:['size'],billboards:[]};
 function validateEffect(e,i,nodeIds){
   const p='effects['+i+']';
   req(e!==null&&typeof e==='object'&&!Array.isArray(e),p,'expected object');
