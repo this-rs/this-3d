@@ -154,6 +154,57 @@ key of every generated chunk.
   coarse view (`coarseIndices`) is a different, coarser surface by design:
   its distance to this one is bounded by `coarseError`.
 
+## Tiles as colliders
+
+`PhysicsWorld` takes such a tile as static ground at any time after the world
+was created, under an ID the host chooses, and gives it back by that ID:
+
+```js
+const origin = [tile.x * tile.size, 0, tile.z * tile.size];   // minimum corner
+physics.addTerrainTile(tile.key, {heights: tile.heights, cells: tile.cells, size: tile.size, origin});
+physics.replaceTerrainTile(tile.key, {heights: finer.heights, cells: finer.cells, size: finer.size, origin});
+physics.removeTerrainTile(tile.key);   // true, or false for an unknown ID
+physics.hasTerrainTile(tile.key); physics.terrainTileCount;
+```
+
+| Field | Meaning |
+|---|---|
+| `heights` | `Float32Array` of `(cells + 1)²` metres above `origin[1]`, finite, within ±1e6. Copied: the caller keeps its buffer. |
+| `cells` | Cells per side, 1 to 256. |
+| `size` | Side in metres, 0.001 to 1e6. |
+| `origin` | Minimum corner `[x, y, z]`, default `[0, 0, 0]`; the whole tile within ±32 768 m ([why](world-position-range.md)). |
+| `heightOrder` | `'column-major'` (default, index `i * (cells + 1) + j`) or `'row-major'` (index `j * (cells + 1) + i`, transposed into a copy). |
+| `friction` | 0 to 1, default 0.95, the friction of the creation-time floor. |
+| `collisionGroups` | `[membership, filter]`, as for rigid bodies. |
+
+- The tile is one fixed height-field collider with no body. Each cell is
+  split from `(i + 1, j)` to `(i, j + 1)`: the surface of `indices`.
+- A tile is validated whole before anything is created. A duplicate ID, an
+  unknown ID given to `replaceTerrainTile` or an invalid tile throws and
+  leaves the world, and the tile in place, as they were.
+- `replaceTerrainTile` creates the new collider before it removes the old
+  one, between two ticks: no tick ever sees a hole. A body resting on the old
+  surface is woken; if the new surface is higher, the solver pushes it out
+  over the following ticks, as for any overlap. Replace a tile with one whose
+  surface is close (another level of detail), not as a lift.
+- `removeTerrainTile` wakes what rested on the tile, which falls from the
+  next tick.
+- Rays, sweeps, `footContact` and the character controller see a change at
+  the next `refreshQueries()`, `advanceFrame()` or `step()`; `advanceFrame`
+  refreshes before it resolves movements, so a tile added before a frame
+  carries the actors of that frame.
+- To the character controller a tile is terrain exactly as the creation-time
+  floor is: `terrainPermeable` moves pass through it, and the flat-ground
+  recovery applies on it.
+- Tiles are part of `checkpoint()` and come back from `PhysicsWorld.restore`
+  under the same IDs. A checkpoint written before tiles existed restores
+  with none.
+- The suite adds, replaces and removes a thousand tiles and checks that the
+  collider and body counts and the size of the serialized world end where
+  they started.
+
+Without `PhysicsWorld`, the same tile is this Rapier collider:
+
 ```js
 const collider = RAPIER.ColliderDesc
   .heightfield(tile.cells, tile.cells, tile.heights, {x: tile.size, y: 1, z: tile.size})
