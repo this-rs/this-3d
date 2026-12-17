@@ -230,6 +230,32 @@ fn revolute_preflight_rejects_bad_axis_frames_and_unsupported_constraints() {
 }
 
 #[test]
+fn initial_velocity_is_bounded_by_speed_like_the_web_runtime() {
+    // The limit is on the norm: each component alone may reach it.
+    for velocity in [
+        json!([400, 0, 0]),
+        json!([0, -400, 0]),
+        json!([230, 230, 230]),
+    ] {
+        let mut d = document();
+        d["world"]["simulation"]["bodies"][0]["velocity"] = velocity;
+        run(&serde_json::to_vec(&d).unwrap()).unwrap();
+    }
+    for velocity in [
+        json!([400.001, 0, 0]),
+        json!([0, 0, -401]),
+        json!([300, 300, 0]),
+        json!([231, 231, 231]),
+    ] {
+        rejected(
+            |d| d["world"]["simulation"]["bodies"][0]["velocity"] = velocity.clone(),
+            "Invalid or unsupported native body",
+        );
+    }
+    assert_eq!(this_3d_native_world::LINEAR_VELOCITY_LIMIT, 400.);
+}
+
+#[test]
 fn capsule_admits_bounded_segment_dimensions_and_rejects_unsupported_shape_properties() {
     for (field, invalid_value) in [
         ("halfHeight", json!(null)),

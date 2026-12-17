@@ -21,6 +21,17 @@ const MAX_COMPOUND_PARTS=16;
 // fraction of a millimetre much further out.
 export const DYNAMIC_POSITION_LIMIT=1000;
 export const STATIC_POSITION_LIMIT=32768;
+// Rapier caps the speed of a body at this norm when it integrates a step
+// (measured in docs/physics-velocity-limit.md): a faster request would move at
+// 400 m/s without a word. A velocity handed to this module is refused beyond.
+export const LINEAR_VELOCITY_LIMIT=400;
+// Contact events kept between two drains; further ones are counted, not kept.
+export const CONTACT_EVENT_LIMIT=1024;
+export function validateLinearVelocity(velocity){
+  if(!tupleIn(velocity,3,-LINEAR_VELOCITY_LIMIT,LINEAR_VELOCITY_LIMIT)||!(Math.hypot(...velocity)<=LINEAR_VELOCITY_LIMIT))
+    throw new RangeError('body `velocity` must be [x, y, z] in m/s with a speed of at most '+LINEAR_VELOCITY_LIMIT+' m/s');
+  return velocity;
+}
 const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
 const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
 // Rapier preserves the f32 magnitude it is given here, so normalize validated
@@ -164,6 +175,13 @@ function assertRapierVersion() {
 }
 
 export class PhysicsWorld{
+  // Contact events: every known collider by Rapier handle, with the host
+  // reference an event names it by. Empty cost until a body opts in.
+  #refs=new Map();
+  #departed=[];
+  #queue=null;
+  #events=[];
+  #dropped=0;
   static async create(options){await RAPIER.init();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
@@ -221,13 +239,108 @@ export class PhysicsWorld{
       this.controller.setMaxSlopeClimbAngle(Math.PI/3);
       this.controller.enableAutostep(.24,.1,true);
       this.controller.enableSnapToGround(.19);
+      this.#indexColliders();
     } catch (error) {
       this.world.free();
       throw error;
     }
   }
 
-  checkpoint() { assertRapierVersion(); return capturePhysics(this); }
+  // Pending contact events are not part of a checkpoint: drain them first.
+  checkpoint() {
+    assertRapierVersion();
+    if(this.#events.length||this.#dropped)throw new Error('Drain contact events before taking a physics checkpoint');
+    return capturePhysics(this);
+  }
+
+  // Rebuild the handle → host reference table from what a checkpoint binds:
+  // the floor, actors, bodies (one entry per collider, in part order) and
+  // terrain tiles. Colliders created without a kept ID are reported as `other`.
+  #indexColliders(){
+    this.#refs.clear();
+    this.#refs.set(this.floorCollider.handle,{ref:{kind:'floor'}});
+    for(const [id,pet] of this.pets)this.#refs.set(pet.collider.handle,{ref:{kind:'actor',id}});
+    for(const [id,item] of this.props)this.#indexBody(id,item.body);
+    for(const [id,tile] of this.terrainTiles)this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
+  }
+  #indexBody(id,body){
+    for(let part=0;part<body.numColliders();part++){
+      const collider=body.collider(part);
+      this.#refs.set(collider.handle,{ref:{kind:'body',id,part}});
+      if(collider.activeEvents()&this.R.ActiveEvents.COLLISION_EVENTS)this.#queue??=new this.R.EventQueue(true);
+    }
+  }
+  // A removed collider still ends its contacts at the next step: keep its
+  // reference until those events have been read.
+  #forget(handle){
+    if(this.#queue)this.#departed.push(handle);
+    else this.#refs.delete(handle);
+  }
+  #advance(tick){
+    if(!this.#queue){this.world.step();return;}
+    this.world.step(this.#queue);
+    const raw=[]; let begins=false;
+    this.#queue.drainCollisionEvents((first,second,started)=>{
+      begins||=started;
+      raw.push(first<second?[first,second,started]:[second,first,started]);
+    });
+    // The force of the step, read only when a contact began during it.
+    let forces=null;
+    if(begins){
+      forces=new Map();
+      this.#queue.drainContactForceEvents(event=>{
+        const first=event.collider1(), second=event.collider2();
+        forces.set(first<second?first+':'+second:second+':'+first,event.totalForceMagnitude());
+      });
+    }else this.#queue.clear();
+    // Rapier handles follow creation order and survive a checkpoint: sorting
+    // by them, ends before begins, gives one order for a given history.
+    raw.sort((p,q)=>p[0]-q[0]||p[1]-q[1]||p[2]-q[2]);
+    for(const [first,second,started] of raw){
+      if(this.#events.length>=CONTACT_EVENT_LIMIT){this.#dropped++;continue;}
+      this.#events.push(this.#contactEvent(tick,first,second,started,forces));
+    }
+    const gone=this.#departed.splice(0);
+    for(const handle of gone)this.#refs.delete(handle);
+  }
+  #contactEvent(tick,first,second,started,forces){
+    const other={kind:'other'};
+    const a={...(this.#refs.get(first)?.ref??other)}, b={...(this.#refs.get(second)?.ref??other)};
+    const event={tick,kind:started?'begin':'end',a,b,sensor:false,point:null,normal:null,impulse:null};
+    const c1=this.world.getCollider(first), c2=this.world.getCollider(second);
+    if(!c1||!c2)return event;
+    event.sensor=c1.isSensor()||c2.isSensor();
+    if(!started||event.sensor)return event;
+    // Of every manifold of the pair (one per touched triangle of a mesh or a
+    // height field), keep the deepest contact: its normal, turned to point
+    // from `a` to `b`, and its point on the first collider of the manifold.
+    let depth=Infinity;
+    this.world.contactPair(c1,c2,(manifold,flipped)=>{
+      for(let i=0;i<manifold.numContacts();i++){
+        const distance=manifold.contactDist(i);
+        if(!(distance<depth))continue;
+        depth=distance;
+        const n=manifold.normal(), sign=flipped?-1:1, owner=flipped?c2:c1;
+        const local=xyz(manifold.localContactPoint1(i)), q=owner.rotation();
+        event.normal=[n.x*sign,n.y*sign,n.z*sign];
+        event.point=rotate(local,[q.x,q.y,q.z,q.w]).map((value,k)=>value+xyz(owner.translation())[k]);
+      }
+    });
+    // Rapier reports the contact force of a step for every kind of shape,
+    // where manifold impulses are only kept for convex pairs.
+    event.impulse=(forces.get(first+':'+second)??0)*this.world.timestep;
+    return event;
+  }
+  // Contact begin and end events since the last drain, oldest step first and,
+  // within a step, in collider creation order. `dropped` counts the events
+  // beyond CONTACT_EVENT_LIMIT that were not kept: the host then no longer
+  // knows which pairs touch and must not trust its own pairing until it has
+  // rebuilt it.
+  drainContactEvents(){
+    const result={events:this.#events,dropped:this.#dropped};
+    this.#events=[];this.#dropped=0;
+    return result;
+  }
 
   footContact=(id,x,z,sole=0)=>{
     const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.groundHeight(x,z);
@@ -261,6 +374,7 @@ export class PhysicsWorld{
     if(!['string','number'].includes(typeof id)||this.terrainTiles.has(id))throw new TypeError('Invalid or duplicate terrain tile ID');
     const tile=this.#terrainCollider(spec);
     this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
+    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
     this.queriesStale=true;
     return tile.collider;
   }
@@ -271,8 +385,10 @@ export class PhysicsWorld{
     if(!old)throw new RangeError('Unknown terrain tile: '+id);
     const tile=this.#terrainCollider(spec);
     this.terrainHandles.delete(old.collider.handle);
+    this.#forget(old.collider.handle);
     this.world.removeCollider(old.collider,true);
     this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
+    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
     this.queriesStale=true;
     return tile.collider;
   }
@@ -281,6 +397,7 @@ export class PhysicsWorld{
     const tile=this.terrainTiles.get(id);
     if(!tile)return false;
     this.terrainHandles.delete(tile.collider.handle);
+    this.#forget(tile.collider.handle);
     this.world.removeCollider(tile.collider,true);
     this.terrainTiles.delete(id);
     this.queriesStale=true;
@@ -298,7 +415,7 @@ export class PhysicsWorld{
     const height=.22+radius;
     const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
     const collider=this.world.createCollider(this.R.ColliderDesc.capsule(.2,radius).setFriction(.9),body);
-    this.pets.set(id,{body,collider,height,radius});this.queriesStale=true;return body;
+    this.pets.set(id,{body,collider,height,radius});this.#refs.set(collider.handle,{ref:{kind:'actor',id}});this.queriesStale=true;return body;
   }
   resizePet(id,radius,halfHeight=.2){
     const pet=this.pets.get(id);
@@ -408,15 +525,17 @@ export class PhysicsWorld{
     if(this.props.has(id))throw new RangeError('Duplicate body ID');
     const rb=this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(x,y,z).setLinearDamping(.22).setAngularDamping(.3));
     this.world.createCollider(this.R.ColliderDesc.ball(radius).setRestitution(restitution).setDensity(density).setFriction(.7),rb);
-    this.props.set(id,{body:rb,radius,kind});this.queriesStale=true;return rb;
+    this.props.set(id,{body:rb,radius,kind});this.#indexBody(id,rb);this.queriesStale=true;return rb;
   }
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
-      density=1, friction=.6, restitution=0, collisionGroups, sensor}=spec;
+      density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents}=spec;
     const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
-    if(!tupleIn(position,3,-reach,reach)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
+    validateLinearVelocity(velocity);
+    if(contactEvents!==undefined&&contactEvents!==true)throw new TypeError('body `contactEvents` must be true when present');
+    if(!tupleIn(position,3,-reach,reach)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
@@ -431,6 +550,12 @@ export class PhysicsWorld{
         .setDensity(density).setFriction(friction).setRestitution(restitution);
       if(groups!==undefined)collider.setCollisionGroups(groups);
       if(sensor===true)collider.setSensor(true);
+      if(contactEvents===true){
+        collider.setActiveEvents(R.ActiveEvents.COLLISION_EVENTS|R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(0);
+        // A fixed sensor meets dynamic bodies by default; one that reports
+        // also meets kinematic bodies, actors included.
+        if(sensor===true)collider.setActiveCollisionTypes(R.ActiveCollisionTypes.DEFAULT|R.ActiveCollisionTypes.KINEMATIC_FIXED);
+      }
       if(part.position)collider.setTranslation(...part.position);
       if(part.rotation)collider.setRotation(unitRotation(part.rotation));
       return collider;
@@ -443,8 +568,17 @@ export class PhysicsWorld{
       for(const collider of colliders)this.world.createCollider(collider,body);
     }catch(error){this.world.removeRigidBody(body);throw error;}
     this.props.set(id,{body,radius,kind:shape.kind});
+    this.#indexBody(id,body);
     this.queriesStale=true;
     return body;
+  }
+  // Set the linear velocity of a dynamic body, refused beyond the limit that
+  // Rapier would otherwise apply in silence at the next step.
+  setRigidVelocity(id,velocity){
+    const body=this.props.get(id)?.body;
+    if(!body?.isDynamic())throw new TypeError('Unknown or non-dynamic body: '+id);
+    const [x,y,z]=validateLinearVelocity(velocity);
+    body.setLinvel({x,y,z},true);
   }
   addSphericalJoint(a,b,anchorA,anchorB){
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
@@ -489,7 +623,7 @@ export class PhysicsWorld{
     if(!this.queriesStale)return;
     const dt=this.world.timestep;
     this.world.timestep=0;
-    try{this.world.step();}
+    try{this.#advance(this.tickCount);}
     finally{this.world.timestep=dt;}
     this.queriesStale=false;
   }
@@ -497,12 +631,13 @@ export class PhysicsWorld{
     const body=this.props.get(id)?.body;
     if(!body)return undefined;
     const {x,y,z}=body.translation();
+    for(let part=0;part<body.numColliders();part++)this.#forget(body.collider(part).handle);
     this.world.removeRigidBody(body);
     this.props.delete(id);
     return [x,y,z];
   }
   step(){this.queriesStale=false;
-    this.world.step();this.tickCount++;
+    this.#advance(this.tickCount+1);this.tickCount++;
     const removed=[];
     for(const [id,item] of this.props){
       const p=item.body.translation();
@@ -520,5 +655,5 @@ export class PhysicsWorld{
   getPosition(id){const o=this.pets.get(id);return o?.body.translation()||{x:0,y:.94,z:0}}
   distance(id,point){const p=this.getPosition(id);return Math.hypot(p.x-point.x,p.z-point.z)}
   syncPropMeshes(map){for(const [id,item] of this.props){let m=map.get(id);if(!m)continue;let p=item.body.translation(),q=item.body.rotation();m.position.set(p.x,p.y,p.z);m.quaternion.set(q.x,q.y,q.z,q.w)}}
-  dispose(){this.world.free()}
+  dispose(){this.#queue?.free();this.world.free()}
 }

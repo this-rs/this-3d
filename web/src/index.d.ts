@@ -47,6 +47,41 @@ export interface Checkpoint {
 export declare const DYNAMIC_POSITION_LIMIT: 1000;
 /** Reach of what integrates no velocity: fixed and kinematic rigid bodies and terrain tiles. */
 export declare const STATIC_POSITION_LIMIT: 32768;
+/**
+ * Greatest speed, in m/s, of a velocity handed to {@link PhysicsWorld}. Rapier
+ * caps the speed of a body at this norm when it integrates a step, so a faster
+ * request is refused instead of moving slower than asked. A velocity written
+ * straight to a Rapier body is not checked: beyond this norm it is capped by
+ * the backend at the next step, without a message.
+ */
+export declare const LINEAR_VELOCITY_LIMIT: 400;
+/** Contact events kept between two {@link PhysicsWorld.drainContactEvents}; further ones are counted in `dropped`. */
+export declare const CONTACT_EVENT_LIMIT: 1024;
+/**
+ * What a contact event names a collider by: the host ID it was created under.
+ * `part` is the index of the collider in its body (0 for a primitive shape,
+ * the part order for a compound). `floor` is the creation-time floor; `other`
+ * is a collider created without a kept ID (`addObstacle`).
+ */
+export type ContactRef =
+  | {kind: 'body'; id: ActorId; part: number}
+  | {kind: 'actor'; id: ActorId}
+  | {kind: 'terrain'; id: ActorId}
+  | {kind: 'floor'}
+  | {kind: 'other'};
+/**
+ * Two colliders started (`begin`) or stopped (`end`) touching during the step
+ * that brought the world to `tick`. `a` is the collider created first.
+ * For a solid `begin`: `point` is the deepest world contact point, `normal`
+ * the unit world normal from `a` towards `b`, `impulse` the magnitude of the
+ * contact force of that step times the step, in N·s (0 when the solver
+ * applied none yet). `point`, `normal` and `impulse` are null for an `end` and
+ * for a sensor pair (`sensor: true`).
+ */
+export interface ContactEvent {
+  tick: number; kind: 'begin' | 'end'; a: ContactRef; b: ContactRef; sensor: boolean;
+  point: Vec3Array | null; normal: Vec3Array | null; impulse: number | null;
+}
 /** A square height-field terrain tile for {@link PhysicsWorld.addTerrainTile}. */
 export interface TerrainTileCollider {
   /** `(cells + 1) ** 2` heights in metres above `origin[1]`, finite, within ±1e6. */
@@ -100,13 +135,30 @@ export class PhysicsWorld {
   /**
    * `spec.position` must lie within ±{@link DYNAMIC_POSITION_LIMIT} metres for
    * a dynamic body and within ±{@link STATIC_POSITION_LIMIT} for a fixed or
-   * kinematic one.
+   * kinematic one, and `spec.velocity` within a speed of
+   * {@link LINEAR_VELOCITY_LIMIT} m/s (RangeError beyond, nothing is clamped).
    */
   addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
   addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, limits: [number,number]): unknown;
   addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array): unknown;
   getRigidPose(id: ActorId): {position: Vec3Array; rotation: QuaternionArray} | undefined;
+  /**
+   * Set the linear velocity of a dynamic body, in m/s. Throws a RangeError
+   * beyond {@link LINEAR_VELOCITY_LIMIT} and a TypeError for an unknown or
+   * non-dynamic body, without changing the world.
+   */
+  setRigidVelocity(id: ActorId, velocity: Vec3Array): void;
+  /**
+   * Contact events since the last drain for the pairs where at least one body
+   * was added with `contactEvents: true`: oldest step first and, within a
+   * step, by collider creation order, ends before begins. At most
+   * {@link CONTACT_EVENT_LIMIT} events are kept between two drains; `dropped`
+   * counts the others, after which the host no longer knows which pairs touch.
+   * A world without any reporting body returns no event and pays nothing.
+   */
+  drainContactEvents(): {events: ContactEvent[]; dropped: number};
+  /** Throws while contact events are pending: drain them first, they are not saved. */
   checkpoint(): Checkpoint;
   dispose(): void;
 }
@@ -137,4 +189,12 @@ export interface RigidBodySpec {
   collisionGroups?: CollisionGroups;
   /** A non-solid fixed primitive. See WorldDocument for journal support. */
   sensor?: true;
+  /**
+   * Report when the colliders of this body start and stop touching another
+   * collider, through {@link PhysicsWorld.drainContactEvents}. One reporting
+   * side is enough: a reporting body meets terrain tiles, the floor, actors
+   * and bodies that do not report. On a sensor it reports entries and exits,
+   * of kinematic bodies and actors too. Kept by a checkpoint.
+   */
+  contactEvents?: true;
 }

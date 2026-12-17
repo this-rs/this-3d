@@ -311,6 +311,14 @@ fn valid_id(id: &str) -> bool {
 fn within(v: impl IntoIterator<Item = f64>, min: f64, max: f64) -> bool {
     v.into_iter().all(|x| (min..=max).contains(&x))
 }
+/// Greatest speed of an authored initial velocity, in m/s: the norm at which
+/// the Web backend caps a body when it integrates a step. Same rule as
+/// `LINEAR_VELOCITY_LIMIT` in `web/src/physics.js`.
+pub const LINEAR_VELOCITY_LIMIT: f64 = 400.;
+fn speed_within_limit(v: [f64; 3]) -> bool {
+    let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    within(v, -LINEAR_VELOCITY_LIMIT, LINEAR_VELOCITY_LIMIT) && speed <= LINEAR_VELOCITY_LIMIT
+}
 fn vec3(v: [f64; 3]) -> Vector {
     Vector::new(v[0] as f32, v[1] as f32, v[2] as f32)
 }
@@ -429,7 +437,7 @@ impl Document {
             }
             if !nodes.contains_key(b.id.as_str())
                 || bodies.insert(b.id.as_str(), &b.mode).is_some()
-                || !within(b.velocity, -100., 100.)
+                || !speed_within_limit(b.velocity)
                 || !within([b.density], 0.01, 25000.)
                 || !within([b.friction, b.restitution], 0., 1.)
                 || !shape_valid

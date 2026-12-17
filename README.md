@@ -212,7 +212,10 @@ npm run example       # an independent scene, no browser or game server
 
 Use `@this-rs/3d/motion` or `@this-rs/3d/scene` if you don't need Rapier; the
 main entry also exports `PhysicsWorld` and `advanceFrame`. The latter accepts
-one `{id, dx, dy, dz}` per actor and advances exactly one shared step. Construct
+one `{id, dx, dy, dz}` per actor and advances exactly one shared step.
+`PhysicsWorld` refuses a speed above 400 m/s instead of clamping it
+([speed limit](docs/physics-velocity-limit.md)) and reports contacts on request
+([contact events](docs/physics-contact-events.md)). Construct
 your own terrain with float vertex and unsigned triangle buffers plus a matching
 `groundHeight(x, z)` readback, or omit both for a flat 24 × 24 m test floor.
 Use `SceneMotion({pose: actor => ({x, y, z, yaw})})` to bridge physics or your own
