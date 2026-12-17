@@ -19,12 +19,12 @@ enums, primitive dimensions and procedural texture parameters.
 ## Parity and its documented gaps
 
 A document the web schema accepts is accepted by `this-3d-optics` (the
-validator used by this-game), with these exceptions, each tracked in the corpus
-with a `gap` entry:
+validator used by this-game), with one exception. The corpus would mark any
+other disagreement with a `gap` entry; it has none. Both camera projections
+are rendered by both sides: see [scene-camera.md](scene-camera.md).
 
 | Web accepts | Optics |
 | --- | --- |
-| `camera.kind: "orthographic"` | refused: no orthographic projection in the tracer |
 | catalog `asset` nodes | refused: they need a host asset catalog (web refuses them too without one) |
 
 ## Hierarchy
