@@ -73,12 +73,15 @@ impl ColorRenderer {
         }
         let (cx, cy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
         // Expand by a pixel for subpixel coverage and outward rounding.
+        let view = scene.view(width, height);
+        // Projected bounds are in authored half heights; `fit` is 1 in perspective.
+        let half = cy / scene.camera.fit(width, height);
         let bounds = dirty.map(|[x0, y0, x1, y1]| {
             [
-                cx + x0 * cy - 1.,
-                cy - y1 * cy - 1.,
-                cx + x1 * cy + 1.,
-                cy - y0 * cy + 1.,
+                cx + x0 * half - 1.,
+                cy - y1 * half - 1.,
+                cx + x1 * half + 1.,
+                cy - y0 * half + 1.,
             ]
         });
         for (i, pixel) in self.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -93,7 +96,7 @@ impl ColorRenderer {
             self.traced += 1;
             let mut secondary = false;
             let mut sample = |dx: f64, dy: f64| {
-                let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, cy);
+                let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, view);
                 let Some(hit) = hit else {
                     return trace::sky();
                 };

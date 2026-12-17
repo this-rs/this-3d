@@ -19,7 +19,7 @@ test('every parity document gets the expected verdict from the web validator',()
 
 test('the only web/optics disagreements are documented gaps, and every gap is a real one',()=>{
   for(const c of cases)equal(c.web===c.optics,c.gap===undefined,c.name);
-  ok(cases.some(c=>c.gap),'at least the orthographic gap is tracked');
+  ok(cases.filter(c=>c.doc.camera?.kind==='orthographic').some(c=>c.optics),'orthographic is rendered by both');
 });
 
 test('the parity corpus covers every table field group, primitive and texture type',()=>{

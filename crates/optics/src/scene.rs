@@ -484,6 +484,9 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Camera {
+    /// Perspective: the centre of projection. Orthographic: the point of the
+    /// camera plane that the centre of the viewport looks through, so an
+    /// off-centre authored frustum is already folded in.
     pub eye: V,
     pub forward: V,
     pub right: V,
@@ -491,31 +494,77 @@ pub(crate) struct Camera {
     pub tan: f64,
     pub near: f64,
     pub far: f64,
+    /// Orthographic only: authored half width and half height in world
+    /// units, after zoom. `tan` is then unused.
+    pub ortho: Option<[f64; 2]>,
 }
 impl Camera {
     fn parse(c: &Value) -> Result<Self> {
-        object(c, "kind position target up fov near far")?;
-        check(
-            c.get("kind").is_none_or(|v| v == "perspective"),
-            "only perspective cameras are supported",
+        object(
+            c,
+            "kind position target up fov near far left right bottom top zoom",
         )?;
-        let eye = position(c, "position", V::new(4., 3., 6.))?;
+        let orthographic = match c.get("kind").map(Value::as_str) {
+            None | Some(Some("perspective")) => false,
+            Some(Some("orthographic")) => true,
+            _ => return Err("unsupported camera".into()),
+        };
+        let mut eye = position(c, "position", V::new(4., 3., 6.))?;
         let to = position(c, "target", V::ZERO)? - eye;
         let up = position(c, "up", V::Y)?;
         check(to.cross(up).length() > 1e-6, "degenerate camera")?;
         let forward = to.normalize();
         let right = forward.cross(up).normalize();
+        let up = right.cross(forward);
         let near = scalar(c, "near", 0.1, 0.001, 10000.)?;
         let far = scalar(c, "far", 100., 0.002, 100000.)?;
         check(far > near, "invalid camera clip range")?;
+        let (tan, ortho) = if orthographic {
+            check(c.get("fov").is_none(), "invalid orthographic camera")?;
+            let left = scalar(c, "left", -3., -1000., 1000.)?;
+            let right_edge = scalar(c, "right", 3., -1000., 1000.)?;
+            let bottom = scalar(c, "bottom", -3., -1000., 1000.)?;
+            let top = scalar(c, "top", 3., -1000., 1000.)?;
+            let zoom = scalar(c, "zoom", 1., 0.01, 1000.)?;
+            check(
+                left < right_edge && bottom < top,
+                "invalid orthographic camera",
+            )?;
+            // Zoom scales the frustum about its own centre, as in the web path.
+            eye += right * ((left + right_edge) * 0.5) + up * ((bottom + top) * 0.5);
+            let half = [
+                (right_edge - left) * 0.5 / zoom,
+                (top - bottom) * 0.5 / zoom,
+            ];
+            (1., Some(half))
+        } else {
+            check(
+                ["left", "right", "bottom", "top", "zoom"]
+                    .iter()
+                    .all(|k| c.get(k).is_none()),
+                "unexpected perspective bounds",
+            )?;
+            let fov = scalar(c, "fov", 45., 1., 120.)?;
+            ((fov.to_radians() / 2.).tan(), None)
+        };
         Ok(Self {
             eye,
             forward,
             right,
-            up: right.cross(forward),
-            tan: (scalar(c, "fov", 45., 1., 120.)?.to_radians() / 2.).tan(),
+            up,
+            tan,
             near,
             far,
+            ortho,
+        })
+    }
+
+    /// Orthographic "contain" fit: both authored extents stay visible in a
+    /// viewport of any shape. Returns the ratio of the visible half height to
+    /// the authored one (at least 1); 1 for a perspective camera.
+    pub fn fit(&self, width: u32, height: u32) -> f64 {
+        self.ortho.map_or(1., |[x, y]| {
+            (x * f64::from(height) / (f64::from(width) * y)).max(1.)
         })
     }
 }
