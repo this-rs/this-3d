@@ -31,6 +31,7 @@ jobs:
           cargo test --locked -p this-3d-optics --features gpu
           cargo clippy --locked -p this-3d-optics --features gpu --all-targets -- -D warnings
           cargo clippy --locked -p this-3d-optics --target wasm32-unknown-unknown --features web -- -D warnings
+          cargo test --locked --release -p this-3d-optics --test mesh_budget -- --nocapture
       - name: Cinematic Rust and JavaScript contract
         run: |
           cargo fmt -p this-3d-cinematic -- --check
@@ -68,6 +69,8 @@ jobs:
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
         working-directory: web
+      - name: Mesh budget and native digest of the optics tracer under WebAssembly
+        run: node web/scripts/optics-mesh-budget.mjs
       - run: |
           npm install --no-package-lock --no-save --ignore-scripts three@0.183.2
           node --test test/authoring.test.mjs test/scene-v2.test.mjs test/scene-primitive-contract.test.mjs test/three.test.mjs test/picking.test.mjs test/transmission.test.mjs test/quality.test.mjs test/cinematic-three.test.mjs test/optics*.test.mjs
