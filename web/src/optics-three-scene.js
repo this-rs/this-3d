@@ -42,12 +42,19 @@ function root(object){
 }
 
 function cameraView(camera,target,source){
-  require(camera.isPerspectiveCamera && !camera.parent && camera.scale.equals(one) &&
-    camera.zoom===1 && !camera.filmOffset && !camera.view?.enabled,'unsupported camera projection');
+  const parallel=camera.isOrthographicCamera===true;
+  require((camera.isPerspectiveCamera || parallel) && parallel===(source?.kind==='orthographic') &&
+    !camera.parent && camera.scale.equals(one) && (parallel || camera.zoom===1) &&
+    !camera.filmOffset && !camera.view?.enabled,'unsupported camera projection');
   transform(camera);
   const c={...source};
   vector(c,'position',camera.position,new Vector3(4,3,6));
-  set(c,'fov',camera.fov,45);
+  if(parallel){
+    // The live frustum already has the viewport's shape; the tracer's own
+    // fit leaves it unchanged for an output of the same aspect.
+    for(const [key,fallback] of [['left',-3],['right',3],['bottom',-3],['top',3]])set(c,key,camera[key],fallback);
+    set(c,'zoom',camera.zoom,1);
+  }else set(c,'fov',camera.fov,45);
   set(c,'near',camera.near,.1);
   set(c,'far',camera.far,100);
   const q=new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(camera.position,target,camera.up));
@@ -205,7 +212,7 @@ function captureMaterials(doc){
 /** Snapshot a buildSceneV2 primitive graph for the optical renderer. */
 export function captureOpticsScene({scene,camera,objects,target},source){
   const doc=validateSceneV2(structuredClone(source));
-  require(doc.camera?.kind!=='orthographic' && !Object.values(doc).includes(null) &&
+  require(!Object.values(doc).includes(null) &&
     !doc.textures?.length && !scene.parent && !scene.background && !scene.environment &&
     !scene.fog && !scene.overrideMaterial,'unsupported scene effects');
   root(scene);

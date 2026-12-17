@@ -4,6 +4,7 @@ import {
   RawShaderMaterial, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import {validateSceneV2} from './scene-schema.js';
+import {orthographicFrustum} from './camera.js';
 
 // Seven vec4 rows per analytic object and three per light leave room for
 // camera and scheduling uniforms even on the minimum WebGL 2 implementation.
@@ -16,7 +17,6 @@ const defaultLights = [
 
 export function validateGpuOpticsScene(source) {
   const scene = validateSceneV2(structuredClone(source));
-  if (scene.camera?.kind === 'orthographic') throw new TypeError('GPU optics requires perspective');
   if (scene.nodes.length > maxObjects || (scene.lights?.length ?? 0) > maxLights)
     throw new RangeError('GPU optics supports up to 24 nodes and 8 lights');
   if (scene.textures?.length) throw new TypeError('GPU optics does not support textures');
@@ -70,7 +70,13 @@ function pack(u,scene,width,height,samples) {
   const up = u.uUp.value.fromArray(c.up ?? [0,1,0]);
   const right = u.uRight.value.crossVectors(front,up).normalize();
   up.crossVectors(right,front);
-  u.uView.value.set([width/2,height/2,height/(2*Math.tan((c.fov ?? 45)*Math.PI/360)),0]);
+  if (c.kind === 'orthographic') {
+    // Parallel rays: fold the frustum centre into the origin of the central
+    // ray and send world units per pixel in uView.w (0 means perspective).
+    const f = orthographicFrustum(c,width,height), zoom = c.zoom ?? 1;
+    eye.addScaledVector(right,(f.left+f.right)/2).addScaledVector(up,(f.bottom+f.top)/2);
+    u.uView.value.set([width/2,height/2,height/2,(f.top-f.bottom)/(zoom*height)]);
+  } else u.uView.value.set([width/2,height/2,height/(2*Math.tan((c.fov ?? 45)*Math.PI/360)),0]);
   u.uClip.value.set([c.near ?? 0.1,c.far ?? 100]);
   u.uSamples.value = samples;
   const materials = new Map((scene.materials ?? []).map(m=>[m.id,m]));

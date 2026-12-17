@@ -5,6 +5,13 @@ import type {createWorld,WorldBoxGeometry} from './world.js';
 export type {ScenePrimitive, SceneV2, SceneAssetNode, ScenePrimitiveNode, SceneMeshNode, SceneMesh, SceneInstance,
   SceneMaterial, SceneTexture, SceneProceduralTexture, SceneProceduralType, SceneAssetOptions, SceneEnvironment, ScenePost, SceneLight, SceneShadow, SceneSky, SceneFog} from './scene-schema.js';
 export {validateSceneV2, alphaMode} from './scene-schema.js';
+/**
+ * The frustum an orthographic `camera` gets in a width × height viewport: the
+ * authored rectangle grown about its centre along one axis to the viewport's
+ * shape. Zoom is not applied here (Three applies it). Same rule as this-3d-optics.
+ */
+export function orthographicFrustum(camera:{left?:number;right?:number;bottom?:number;top?:number}|undefined,
+  width:number,height:number):{left:number;right:number;bottom:number;top:number};
 
 /** A node with `instances` is an InstancedMesh (a Mesh) under the node transform. */
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
