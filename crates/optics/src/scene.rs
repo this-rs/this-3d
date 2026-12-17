@@ -17,8 +17,11 @@ mod material;
 #[path = "mesh.rs"]
 mod mesh;
 pub(crate) use mesh::{Geometry, MeshCache};
+#[path = "static_assets.rs"]
+mod static_assets;
 #[path = "unrendered.rs"]
 mod unrendered;
+pub use static_assets::{PreparedStaticAssets, StaticAsset};
 
 /// Traceable objects: every node (256) or, for an instanced node, each of its
 /// instances (4096 per scene). Checked against `scene-table.json` by a test.
@@ -191,12 +194,21 @@ impl Object {
         budget: &mut Budget<'_>,
     ) -> Result<Vec<Self>> {
         object(node, material::fields("node"))?;
+        let asset = node
+            .get("asset")
+            .map(|id| {
+                let catalog = budget
+                    .assets
+                    .ok_or("catalog assets need a host asset catalog")?;
+                catalog.get(id.as_str().ok_or("invalid local asset ID")?)
+            })
+            .transpose()?;
         check(
-            node.get("asset").is_none(),
-            "catalog assets need a host asset catalog",
-        )?;
-        check(
-            node.get("mesh").is_some() != node.get("primitive").is_some(),
+            ["asset", "mesh", "primitive"]
+                .into_iter()
+                .filter(|field| node.get(*field).is_some())
+                .count()
+                == 1,
             "expected exactly one mesh, primitive or asset",
         )?;
         let lookup = |id: Option<&Value>| match id {
@@ -210,7 +222,23 @@ impl Object {
         let mut surface = lookup(node.get("material"))?;
         let mut centre = V::ZERO;
         let mut geometry = None;
-        let (shape, half, quad) = if let Some(m) = node.get("mesh") {
+        let (shape, half, quad) = if let Some(asset) = asset {
+            let used = surface.unwrap_or(fallback);
+            check(
+                !used.textured && !used.vertex_colors,
+                "static catalogue assets require an untextured SceneV2 material",
+            )?;
+            budget.mesh += asset.scalars;
+            check(
+                budget.mesh <= material::limit("meshTotal"),
+                "mesh budget exceeded",
+            )?;
+            let g = asset.geometry.clone();
+            let half = g.half;
+            centre = g.centre;
+            geometry = Some(g);
+            (Shape::Mesh, half, false)
+        } else if let Some(m) = node.get("mesh") {
             let inline = lookup(m.get("material"))?;
             surface = surface.or(inline);
             let g = graph::mesh(m, &mut budget.mesh, budget.cache)?;
@@ -361,6 +389,7 @@ struct Budget<'a> {
     mesh: usize,
     instances: usize,
     cache: &'a mut MeshCache,
+    assets: Option<&'a PreparedStaticAssets>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -588,13 +617,25 @@ impl Scene {
     /// Admit a scene, reusing the mesh hierarchies the cache already holds.
     /// A refused scene leaves the cache as it was.
     pub fn parse_with(source: &str, cache: &mut MeshCache) -> Result<Self> {
+        Self::parse_with_assets(source, cache, None)
+    }
+
+    pub(crate) fn parse_with_assets(
+        source: &str,
+        cache: &mut MeshCache,
+        assets: Option<&PreparedStaticAssets>,
+    ) -> Result<Self> {
         cache.begin();
-        let scene = Self::admit(source, cache)?;
+        let scene = Self::admit(source, cache, assets)?;
         cache.commit();
         Ok(scene)
     }
 
-    fn admit(source: &str, cache: &mut MeshCache) -> Result<Self> {
+    fn admit(
+        source: &str,
+        cache: &mut MeshCache,
+        assets: Option<&PreparedStaticAssets>,
+    ) -> Result<Self> {
         check(source.len() <= 524288, "scene exceeds 512 KiB")?;
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
@@ -635,6 +676,7 @@ impl Scene {
             mesh: 0,
             instances: 0,
             cache,
+            assets,
         };
         for (n, at) in nodes.iter().zip(placed) {
             let parsed = Object::parse(n, &materials, fallback, at.world, &mut budget)?;
