@@ -100,3 +100,16 @@ test('the example plants a foot on sloped ground',()=>{
     ok(tilted.clamped||distance(soleUp,slope)<1e-12);
   }
 });
+
+test('aim normalizes finite quaternions whose squared norm overflows',()=>{
+  for(const rotation of [[0,0,0,1e200],[Number.MAX_VALUE,0,0,Number.MAX_VALUE]]){
+    const scale=Math.max(...rotation.map(Math.abs));
+    for(const weight of [0,1]){
+      const input={position:[0,0,0],target:[1,0,0],rotation,weight};
+      const found=solveAimIk(input);
+      deepEqual(found,solveAimIk({...input,rotation:rotation.map(x=>x/scale)}));
+      ok(found.rotation.every(Number.isFinite));
+      ok(Math.abs(Math.hypot(...found.rotation)-1)<1e-12);
+    }
+  }
+});

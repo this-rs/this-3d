@@ -34,6 +34,7 @@ const cases=[
   twoBone({target:[0,2.5,0]}), twoBone({weight:0}), twoBone({weight:.5,pole:[0,0,1]}),
   aim({target:[0,1.6,0]}), aim({target:[0,1.6,-4]}), aim({target:[0,9,0],worldUp:[0,1,0]}),
   aim({maxAngle:.3}), aim({maxAngle:0}), aim({weight:.25,worldUp:[0,1,0]}),
+  aim({rotation:[0,0,0,1e200]}), aim({rotation:[Number.MAX_VALUE,0,0,Number.MAX_VALUE],weight:0}),
   chain({target:[9,9,9]}), chain({target:[0,0,0]}), chain({target:[0,3,0]}), chain({iterations:1}),
   chain({joints:[[0,0,0],[1,0,0]],target:[0,.5,0]}), chain({weight:.5}),
   // Refused inputs: both sides must give the same reason.
