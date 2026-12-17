@@ -67,7 +67,7 @@ is a non-negative safe integer or a `bigint` up to `2 ** 64 − 1`.
 | `size` | Tile side in metres, the same at every level. |
 | `positions` | `Float32Array`, world-space XYZ of `(cells + 1)²` vertices. Vertex `j × (cells + 1) + i` is `i` steps along +x and `j` along +z. |
 | `normals` | `Float32Array`, one unit normal per vertex, from a centred stencil that reaches one sample into the neighbouring tiles. |
-| `indices` | `Uint32Array`, `cells² × 6` indices, counter-clockwise seen from +y. |
+| `indices` | `Uint32Array`, `cells² × 6` indices, counter-clockwise seen from +y. Each cell is two triangles split along the diagonal from vertex `(i + 1, j)` to vertex `(i, j + 1)`: `(i, j) (i, j + 1) (i + 1, j)`, then `(i + 1, j) (i, j + 1) (i + 1, j + 1)`. This is the split of a Rapier or Parry height field, see below. |
 | `heights` | `Float32Array`, the y of every vertex. Row-major follows the vertex order; column-major is index `i × (cells + 1) + j`, the matrix a Rapier height field takes. |
 | `minHeight`, `maxHeight` | Lowest and highest vertex height, for bounds without a scan. |
 | `coarseIndices`, `coarseError` | Only with `coarseView`: alternate indices into the same vertices and their conservative vertical error in metres. |
@@ -108,7 +108,11 @@ recipe fingerprint : seed : relief version : cells : cellSize bits : x : z
   level 0 of the tile with `2 ** n` times larger cells share a key: they are
   the same data.
 - The key is the same natively and on `wasm32`. Equal keys mean bit-identical
-  buffers on every target, for as long as the relief version is unchanged.
+  positions, normals and heights on every target, for as long as the relief
+  version is unchanged. `indices` are not terrain data: they depend only on
+  `cells` and on the engine revision (see "One surface" below), so a host
+  that stores tiles should store the vertex data and take the indices of the
+  engine it runs.
 - `heightOrder` and `coarseView` are not part of the key: they change the
   layout handed back, not the terrain.
 
@@ -129,9 +133,26 @@ key of every generated chunk.
   every level, far from the origin and across negative coordinates.
 - **Levels nest.** A vertex of level `n` is a vertex of level 0, bit for bit:
   a coarser tile never floats off the fine surface at its own vertices.
-- **Ready for physics.** In the web suite a Rapier 0.21 height field built
-  from the column-major `heights` and a triangle mesh built from `positions`
-  and `indices` return the same ground as the vertices, within 1 mm.
+- **One surface.** The rendered triangles and a height-field collider are
+  the same surface inside every cell, not only at the vertices. A height
+  field has no choice of diagonal: Rapier and Parry split each cell from
+  `(i + 1, j)` to `(i, j + 1)`, so `indices` split it there too. The native
+  suite samples the interior of the cells at levels 0 to 6 against that
+  definition (agreement to 3e-14 m); the web suite casts rays into a Rapier
+  0.21 height field built from the column-major `heights` and into a triangle
+  mesh built from `positions` and `indices`, at cell centres, on lattice
+  lines and on the seams between three neighbouring tiles, at levels 0 to 6,
+  and holds the difference under 1 mm. Both check that their probes would
+  see the other diagonal (0.8 to 3.7 m away on the test relief).
+
+  Before this revision `indices` used the other diagonal, from `(i, j)` to
+  `(i + 1, j + 1)`. Vertices, normals, heights and keys are unchanged; the
+  index buffer and therefore the two pinned tile digests changed. A host that
+  rendered `indices` over a height-field collider saw the ground and the
+  contact surface part by up to the cell's twist (metres on rough relief); a
+  host that built its own index buffer to work around it can drop it. The
+  coarse view (`coarseIndices`) is a different, coarser surface by design:
+  its distance to this one is bounded by `coarseError`.
 
 ```js
 const collider = RAPIER.ColliderDesc
