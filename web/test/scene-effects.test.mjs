@@ -18,6 +18,13 @@ test('rejects the shared invalid effect documents',()=>{
     throws(()=>validateSceneV2(doc(effects)),TypeError,c.why);
   }
 });
+test('a decal without size is refused at validation, before any build',()=>{
+  const bare=doc([{id:'d',kind:'decals',position:[0,.01,0]}]);
+  throws(()=>validateSceneV2(bare),/effects\[0\]\.size: required/);
+  throws(()=>buildSceneV2(bare),/effects\[0\]\.size: required/);
+  const built=buildSceneV2(doc([{id:'d',kind:'decals',size:[2,1]}]));
+  equal(built.effects.objects.size,1);built.dispose();
+});
 test('effects stay optional',()=>{validateSceneV2({version:'2',nodes:cases.nodes});});
 
 const spec={id:'p',kind:'particles',rate:50,lifetime:2,seed:9,emitter:'cone',angle:30,speed:[1,4],gravity:[0,-9.8,0]};
