@@ -111,5 +111,14 @@
 {"name":"labels and shadows","web":true,"optics":true,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"},"label":"A","castsShadow":true,"receivesShadow":true}]}},
 {"name":"lights and camera","web":true,"optics":true,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"position":[3,3,3],"target":[0,0,0],"fov":50},"lights":[{"kind":"ambient","intensity":1},{"kind":"directional","direction":[0,-1,0],"castsShadow":true},{"kind":"point","position":[0,2,0]}]}},
 {"name":"unknown root field","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"fog":{}}},
-{"name":"orthographic camera","web":true,"optics":false,"gap":"optics has no orthographic projection","doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","position":[4,3,6],"zoom":2}}}
+{"name":"orthographic camera","web":true,"optics":true,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","position":[4,3,6],"zoom":2}}},
+{"name":"orthographic camera, off-centre frustum","web":true,"optics":true,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","position":[0,8,0],"target":[0,0,0],"up":[0,0,-1],"left":-4,"right":2,"bottom":-1,"top":3,"zoom":0.5,"near":0.5,"far":40}}},
+{"name":"orthographic camera with a field of view","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","fov":45}}},
+{"name":"orthographic camera with an empty frustum","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","left":2,"right":2}}},
+{"name":"orthographic camera with an inverted frustum","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","bottom":1,"top":-1}}},
+{"name":"orthographic zoom out of range","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","zoom":0}}},
+{"name":"orthographic bound out of range","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","right":1001}}},
+{"name":"perspective camera with orthographic bounds","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"left":-1}}},
+{"name":"perspective camera with a zoom","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"perspective","zoom":2}}},
+{"name":"unknown camera kind","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"fisheye"}}}
 ]

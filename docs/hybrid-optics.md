@@ -101,7 +101,8 @@ try {
 }
 ```
 
-Keep the original source for capture. The viewport determines camera aspect.
+Keep the original source for capture. The viewport determines camera aspect
+(an orthographic frustum is grown to it, never cropped).
 Unsupported edits such as custom vertex buffers, shader materials, scene
 hierarchies or procedural textures are rejected. The example uses
 `captureOpticsScene` and `mountOpticsDisplay` separately to run the expensive
@@ -153,7 +154,8 @@ the tracer does not draw). Both the Rust and JS analytic scene paths also accept
 quad: centered in local XY, front normal +Z, width on X and height on Y.
 The original plane remains XZ/+Y. Three.js raster accepts both. Positions and distances are metres. Local XYZ rotations are degrees,
 quaternions are XYZW, and nonuniform scales transform both rays and normals.
-Use root-level primitives, a perspective camera and ambient, directional or
+Use root-level primitives, a perspective or orthographic camera
+([scene-camera.md](scene-camera.md)) and ambient, directional or
 point lights. Use hex sRGB or linear RGB triples. Only one directional light
 can cast shadows. Labels are metadata. Unsupported forms such as inline
 meshes, parents, catalog assets, textures, alpha cutouts, alpha blending or

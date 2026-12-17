@@ -37,6 +37,18 @@ export function frameScene(scene,camera,target,aspect){
   return true;
 }
 
+/**
+ * Orthographic frustum for a viewport: the authored one, grown about its own
+ * centre along one axis until it has the viewport's shape ("contain").
+ * this-3d-optics applies the same rule (Camera::fit).
+ */
+export function orthographicFrustum(c={},width,height){
+  const center=((c.left??-3)+(c.right??3))/2, mid=((c.top??3)+(c.bottom??-3))/2;
+  const span=Math.max(((c.right??3)-(c.left??-3))/2,((c.top??3)-(c.bottom??-3))*width/height/2);
+  const half=span*height/width;
+  return {left:center-span,right:center+span,bottom:mid-half,top:mid+half};
+}
+
 export function bindOrbit(canvas,camera,target,redraw){
   const basis=new Quaternion(),offset=new Vector3(), spherical=new Spherical();
   let pointer,x,y;

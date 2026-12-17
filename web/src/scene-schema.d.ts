@@ -106,8 +106,27 @@ export type SceneLight=
   /** angle is the cone half-angle in degrees (1..90). */
   | {kind:'spot';direction:SceneVec3;position?:SceneVec3;color?:SceneColor;intensity?:number;angle?:number;penumbra?:number;distance?:number;decay?:number}
   | {kind:'hemisphere';skyColor?:SceneColor;groundColor?:SceneColor;intensity?:number};
+type SceneCameraPose={
+  /** Default [4,3,6]. */ position?:SceneVec3;
+  /** Default [0,0,0]. */ target?:SceneVec3;
+  /** Default [0,1,0]; must not be parallel to the view direction. */ up?:SceneVec3;
+  /** 0.001..10000, default 0.1. */ near?:number;
+  /** 0.002..100000, default 100; must exceed near. */ far?:number;
+};
+/**
+ * Perspective (default): vertical field of view in degrees, 1..120, default 45.
+ * Orthographic: parallel projection. left/right/bottom/top are metres in the
+ * camera plane (-1000..1000, defaults ±3, left < right, bottom < top); zoom
+ * (0.01..1000, default 1) magnifies about the centre of that rectangle. In a
+ * viewport of another shape the rectangle is grown along one axis, never
+ * cropped. A perspective camera refuses these fields; an orthographic one
+ * refuses fov.
+ */
+export type SceneCamera=
+  | SceneCameraPose&{kind?:'perspective';fov?:number}
+  | SceneCameraPose&{kind:'orthographic';left?:number;right?:number;bottom?:number;top?:number;zoom?:number};
 export type SceneV2 = {version:'2';title?:string;caption?:string;nodes:unknown[];
-  camera?:object;lights?:SceneLight[];materials?:SceneMaterial[];textures?:SceneTexture[];
+  camera?:SceneCamera;lights?:SceneLight[];materials?:SceneMaterial[];textures?:SceneTexture[];
   environment?:SceneEnvironment;post?:ScenePost;
   /** Optional visual effects, at most 64. See scene-effects-schema.d.ts. */
   effects?:SceneEffect[]};

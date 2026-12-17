@@ -137,9 +137,9 @@ test('invalid input and nested host calls fail without poisoning later renders',
   for (const options of [{extra:1},{historyWeight:1},{historyWeight:NaN},{reset:1},null])
     throws(() => render(options), /options|history/);
   throws(() => r.render({...box(),version:'3'},8,8), /version/);
-  // Valid SceneV2, outside the ray tracer's supported set (no orthographic projection).
+  // A refused camera leaves the last guides in place.
   const latest = r.guides();
-  throws(() => r.render({...box(),camera:{kind:'orthographic'}},8,8),/perspective/);
+  throws(() => r.render({...box(),camera:{kind:'orthographic',fov:45}},8,8),/orthographic/);
   deepEqual(r.guides(),latest);
   const mesh = {positions:Array(120000).fill(.12345),indices:[0,1,2]};
   throws(() => r.render({...box(),nodes:[{id:'big',mesh}]},8,8),/512 KiB/);
