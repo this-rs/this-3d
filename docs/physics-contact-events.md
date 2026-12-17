@@ -98,8 +98,11 @@ the world that went on (tested with a terrain tile in the scene).
   impulses are not exposed: the backend keeps them only for convex pairs,
   not against triangle meshes and height fields, and one figure that holds
   on every ground was preferred.
-- Two dynamic bodies moving fast may miss each other
-  ([speed limit](physics-velocity-limit.md)): no contact, no event.
+- A fast body meets a surface through a predictive contact
+  ([speed limit](physics-velocity-limit.md)): its `begin` comes in the step
+  that brings it to the surface, with the impulse that stopped it. What that
+  page lists as not swept (a fast kinematic body, a fast rotation) may still
+  pass without a contact, and then without an event.
 
 ## Cost
 
