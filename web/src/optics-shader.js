@@ -190,10 +190,13 @@ struct Path {
   int glassSide;
 };
 vec3 radiance(vec2 pixel) {
-  vec3 direction = normalize(uFront*uView.z+pixel.x*uRight+pixel.y*uUp);
+  // uView.w > 0: orthographic, world units per pixel, parallel rays from the camera plane.
+  bool parallel = uView.w>0.0;
+  vec3 direction = parallel ? uFront : normalize(uFront*uView.z+pixel.x*uRight+pixel.y*uUp);
+  vec3 origin = parallel ? uEye+(pixel.x*uRight+pixel.y*uUp)*uView.w : uEye;
   vec2 clipRange = uClip/dot(direction,uFront);
   Path paths[7];
-  paths[0] = Path(uEye,direction,vec3(1.0),1.0,0,0);
+  paths[0] = Path(origin,direction,vec3(1.0),1.0,0,0);
   int count = 1;
   vec3 accumulated = vec3(0.0);
   for (int visit=0;visit<127;visit++) {

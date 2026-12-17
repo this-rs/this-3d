@@ -59,6 +59,12 @@ fn gpu_bounds(o: &Object, c: &Camera) -> [f64; 4] {
     let scale =
         1. + o.position.abs().max_element() + c.eye.abs().max_element() + o.half.max_element();
     let pad = 64. * f64::from(f32::EPSILON) * scale;
+    if let Some([_, half]) = c.ortho {
+        // Parallel projection: no depth quotient, and a plane is its box.
+        let [l, b, r, t] = o.projected_bounds(c);
+        let e = pad / half;
+        return [l - e, b - e, r + e, t + e];
+    }
     if o.shape == Shape::Plane {
         return plane_bounds(o, c, pad);
     }
@@ -72,8 +78,9 @@ fn gpu_bounds(o: &Object, c: &Camera) -> [f64; 4] {
     [l - e, b - e, r + e, t + e]
 }
 
-fn pixels(bounds: [f64; 4], width: u32, height: u32) -> [i32; 4] {
-    let [l, b, r, t] = bounds;
+fn pixels(bounds: [f64; 4], fit: f64, width: u32, height: u32) -> [i32; 4] {
+    // `fit` turns authored half heights into viewport ones (1 in perspective).
+    let [l, b, r, t] = bounds.map(|s| s / fit);
     let (w, h) = (f64::from(width), f64::from(height));
     // Include all quarter-pixel sub-samples and round outwards. Do not flip
     // Y here: gl_FragCoord, camera up and glScissor all increase upwards.
@@ -146,9 +153,10 @@ pub(crate) fn regions(old: &Scene, scene: &Scene, width: u32, height: u32) -> Ve
         None => return vec![[0, 0, width as i32, height as i32]],
         Some(_) => {}
     }
+    let fit = scene.camera.fit(width, height);
     let mut rects = Vec::new();
     let mut add = |o: &Object| {
-        let rect = pixels(gpu_bounds(o, &scene.camera), width, height);
+        let rect = pixels(gpu_bounds(o, &scene.camera), fit, width, height);
         if rect != [0; 4] {
             rects.push(rect);
         }

@@ -83,10 +83,37 @@ fn validate_canvas(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// What a primary ray needs to know about the viewport.
+#[derive(Clone, Copy)]
+pub(crate) struct View {
+    /// Half the viewport height in pixels.
+    cy: f64,
+    /// [`scene::Camera::fit`] for this viewport.
+    fit: f64,
+}
+
 impl Scene {
+    pub(crate) fn view(&self, width: u32, height: u32) -> View {
+        View {
+            cy: f64::from(height) * 0.5,
+            fit: self.camera.fit(width, height),
+        }
+    }
+
     #[inline]
-    fn primary(&self, px: f64, py: f64, cy: f64) -> (Ray, f64, Option<trace::Hit>) {
+    fn primary(&self, px: f64, py: f64, view: View) -> (Ray, f64, Option<trace::Hit>) {
         let c = &self.camera;
+        let cy = view.cy;
+        if let Some([_, half]) = c.ortho {
+            // Parallel rays from the camera plane. The screen bins are in
+            // authored half heights, independent of the viewport shape.
+            let (u, v) = (px / cy * view.fit, py / cy * view.fit);
+            let ray = Ray {
+                origin: c.eye + c.right * (u * half) + c.up * (v * half),
+                direction: c.forward,
+            };
+            return (ray, 1., self.primary_hit(ray, c.near, c.far, u, v));
+        }
         let direction = (c.forward * (cy / c.tan) + c.right * px + c.up * py).normalize();
         let ray = Ray {
             origin: c.eye,
@@ -129,7 +156,8 @@ impl Scene {
         let mut history_mask = vec![0.; n];
         let cx = f64::from(width) * 0.5;
         let cy = f64::from(height) * 0.5;
-        let primary = |px, py| self.primary(px, py, cy);
+        let view = self.view(width, height);
+        let primary = |px, py| self.primary(px, py, view);
         for y in 0..height {
             for x in 0..width {
                 let px = f64::from(x) + 0.5 - cx;
@@ -173,7 +201,11 @@ impl Scene {
                     let delta = old.objects[hit.object].world(local) - camera.eye;
                     let z = delta.dot(camera.forward);
                     if z >= camera.near && z < camera.far {
-                        let scale = cy / (camera.tan * z);
+                        // Pixels per world unit at that depth.
+                        let scale = match camera.ortho {
+                            Some([_, half]) => cy / (half * camera.fit(width, height)),
+                            None => cy / (camera.tan * z),
+                        };
                         frame.motion[i] = [
                             (delta.dot(camera.right) * scale - px) as f32,
                             (py - delta.dot(camera.up) * scale) as f32,
@@ -196,11 +228,12 @@ pub fn primary_surfaces(source: &str, width: u32, height: u32) -> Result<Vec<u32
     let mut buffer = vec![0; (width * height) as usize * 2];
     let (ids, depth) = buffer.split_at_mut((width * height) as usize);
     let (cx, cy) = (f64::from(width) * 0.5, f64::from(height) * 0.5);
+    let view = scene.view(width, height);
     for y in 0..height {
         for x in 0..width {
             let px = f64::from(x) + 0.5 - cx;
             let py = cy - (f64::from(y) + 0.5);
-            if let (_, cosine, Some(hit)) = scene.primary(px, py, cy) {
+            if let (_, cosine, Some(hit)) = scene.primary(px, py, view) {
                 let i = (y * width + x) as usize;
                 ids[i] = hit.object as u32 + 1;
                 depth[i] = ((hit.t * cosine) as f32).to_bits();
