@@ -28,7 +28,6 @@ test('GPU optics accepts a detached snapshot of the demo and analytic transforme
 
 test('unsupported GPU inputs fail explicitly rather than losing scene content',()=>{
   const reject = (change,error)=>throws(()=>validateGpuOpticsScene({...source,...change}),error);
-  reject({camera:{kind:'orthographic'}},/perspective/);
   reject({nodes:[lens,{...lens,id:'water'}]},/one visible/);
   reject({nodes:[{...lens,primitive:{kind:'plane'}}]},/closed/);
   reject({nodes:[{...lens,primitive:{kind:'arrow'}}]},/root/);

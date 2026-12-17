@@ -6,7 +6,7 @@ import {
   Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
-import {frameScene,bindOrbit} from './camera.js';
+import {frameScene,bindOrbit,orthographicFrustum} from './camera.js';
 import {createSceneEffects} from './scene-effects.js';
 import {validateSceneV2} from './scene-schema.js';
 import {readCommittedBoxPresentation} from './committed-box-state.js';
@@ -22,7 +22,7 @@ import {applyEnvironment,bakeSkyEnvironment,followCamera,rendererSettings,extraL
 import {createPost,postNeedsComposer} from './scene-post.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
-export {validateSceneV2};
+export {validateSceneV2,orthographicFrustum};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const tuple = v => new Vector3(...v);
@@ -349,13 +349,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       else if(fitted&&orthoHalf!==undefined){
         const h=orthoHalf/Math.min(1,aspect);
         Object.assign(built.camera,{top:h,bottom:-h,left:-h*aspect,right:h*aspect});
-      }else {
-        const c=source.camera??{}, center=((c.left??-3)+(c.right??3))/2;
-        const span=Math.max(((c.right??3)-(c.left??-3))/2,((c.top??3)-(c.bottom??-3))*width/height/2);
-        built.camera.left=center-span;built.camera.right=center+span;
-        const mid=((c.top??3)+(c.bottom??-3))/2, half=span*height/width;
-        built.camera.bottom=mid-half;built.camera.top=mid+half;
-      }
+      }else Object.assign(built.camera,orthographicFrustum(source.camera,width,height));
       built.camera.updateProjectionMatrix();
     },
     render:time=>draw(time),

@@ -100,9 +100,18 @@ impl GpuScene {
         send("uFront", Vec3(c.forward.as_vec3().to_array()));
         send("uRight", Vec3(c.right.as_vec3().to_array()));
         send("uUp", Vec3(c.up.as_vec3().to_array()));
+        // uView.w is world units per pixel for parallel rays, 0 in perspective.
+        let unit = c
+            .ortho
+            .map_or(0., |[_, half]| half * c.fit(self.width, self.height) / cy);
         send(
             "uView",
-            Vec4(&[self.width as f32 * 0.5, cy as f32, (cy / c.tan) as f32, 0.]),
+            Vec4(&[
+                self.width as f32 * 0.5,
+                cy as f32,
+                (cy / c.tan) as f32,
+                unit as f32,
+            ]),
         );
         send("uClip", Vec2([c.near as f32, c.far as f32]));
         send("uSamples", Int(self.samples as i32));

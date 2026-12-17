@@ -252,7 +252,33 @@ impl Object {
     /// units. Positive y is up. Project the eight corners of the padded world
     /// box, where extrema of a perspective ratio with positive depth occur.
     /// A box that reaches behind the eye may cover the whole viewport.
+    ///
+    /// For an orthographic camera the unit is the authored half height
+    /// (after zoom): multiply by [`Camera::fit`]'s reciprocal for a viewport.
     pub fn projected_bounds(&self, camera: &Camera) -> [f64; 4] {
+        if let Some([_, half]) = camera.ortho {
+            // No perspective divide: the extrema are still at the corners.
+            let b = Bounds::of(self);
+            let mut out = [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for i in 0..8 {
+                let corner = V::new(
+                    if i & 1 == 0 { b.lo.x } else { b.hi.x },
+                    if i & 2 == 0 { b.lo.y } else { b.hi.y },
+                    if i & 4 == 0 { b.lo.z } else { b.hi.z },
+                ) - camera.eye;
+                let (u, v) = (
+                    corner.dot(camera.right) / half,
+                    corner.dot(camera.up) / half,
+                );
+                out = [out[0].min(u), out[1].min(v), out[2].max(u), out[3].max(v)];
+            }
+            return out;
+        }
         // Tangent slopes of a sphere in horizontal and vertical camera slices.
         // Tight coverage avoids the false positives around a curved silhouette.
         if self.shape == Shape::Sphere && self.half.x == self.half.y && self.half.x == self.half.z {

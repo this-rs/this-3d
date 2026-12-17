@@ -1,7 +1,8 @@
 import type {SceneV2} from './scene-schema.js';
 
 /**
- * Validate and snapshot the GPU subset of SceneV2. A perspective camera,
+ * Validate and snapshot the GPU subset of SceneV2. A perspective or
+ * orthographic camera,
  * up to 24 root primitives (sphere, cylinder, plane, box), 8 lights and one
  * visible closed glass volume. No textures, alpha, meshes or scene graph.
  */

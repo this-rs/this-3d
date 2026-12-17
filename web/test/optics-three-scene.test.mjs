@@ -177,3 +177,16 @@ test('capture retains an authored XY quad and does not accept a mismatched plane
   renderer.render(captureOpticsScene(fresh,source),64,48,{reset:true});
   deepEqual(renderer.guides(),guides);
 });
+
+test('capture keeps an orthographic camera, its live frustum and zoom',t=>{
+  const source={version:'2',camera:{kind:'orthographic',position:[0,0,8],target:[0,0,0],left:-4,right:2,zoom:2},
+    nodes:[{id:'ball',primitive:{kind:'sphere'}}]};
+  const built=build(t,source);
+  deepEqual(captureOpticsScene(built,source).camera,source.camera);
+  // A resize grows the frustum to the viewport; an orbit wheel changes the zoom.
+  Object.assign(built.camera,{bottom:-6,top:6});built.camera.zoom=.5;
+  deepEqual(captureOpticsScene(built,source).camera,
+    {kind:'orthographic',position:[0,0,8],target:[0,0,0],left:-4,right:2,zoom:.5,bottom:-6,top:6});
+  built.camera.zoom=2000;
+  throws(()=>captureOpticsScene(built,source),/zoom/);
+});
