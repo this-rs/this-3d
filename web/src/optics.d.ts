@@ -33,6 +33,13 @@ export type OpticsRenderer = {
   render(scene: SceneV2, width: number, height: number, options?: OpticsOptions): Uint8ClampedArray<ArrayBuffer>;
   /** Copies of the last successful frame buffers in the same row order. */
   guides(): OpticsGuides;
+  /**
+   * What the last rendered scene asked for that this path did not draw: one
+   * `path: reason` string per authored field, for example
+   * `environment.fog: accepted by the format, not rendered by this path`.
+   * Empty when the traced image misses nothing it was asked.
+   */
+  unrendered(): string[];
   dispose(): void;
 };
 

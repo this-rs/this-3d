@@ -125,7 +125,8 @@ try {
 The WebGL 2 fragment program computes its own intersections, transmission,
 reflection and shadows in floating point. No Rust runtime or CPU image is
 needed. The GPU subset admits up to 24 analytic primitives, 8 lights and one
-visible closed transmitting solid. It uses no temporal history or hardware
+visible closed transmitting solid. It does not trace triangle meshes: a scene
+with a `mesh` node is refused there and belongs to the CPU tracer. It uses no temporal history or hardware
 ray-tracing extensions. Its shader precision and surface offsets differ from
 the CPU implementation. Silhouettes and secondary paths may disagree.
 The GPU comparison runs the common ray shader in two WebGL 2 contexts.
@@ -145,7 +146,10 @@ the path used to sample a rendered background. Objects outside the view may
 be missing. Its rasterized shadows and layering differ from the CPU path.
 
 Rust intersects analytic spheres, boxes, capped cylinders and finite opaque
-planes. Both the Rust and JS analytic scene paths also accept the SceneV2
+planes, and the triangles of inline `mesh` nodes (see
+[scene-materials.md](scene-materials.md#triangle-meshes) for the rules, bounds
+and measured budgets; `renderer.unrendered()` lists what a scene asks for that
+the tracer does not draw). Both the Rust and JS analytic scene paths also accept the SceneV2
 quad: centered in local XY, front normal +Z, width on X and height on Y.
 The original plane remains XZ/+Y. Three.js raster accepts both. Positions and distances are metres. Local XYZ rotations are degrees,
 quaternions are XYZW, and nonuniform scales transform both rays and normals.

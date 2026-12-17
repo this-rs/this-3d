@@ -7,8 +7,11 @@
 //! - a procedural texture becomes its mean (colour: linear mid-mix of
 //!   `colorA`/`colorB`; `solid` is `colorA`), multiplied into the matching
 //!   base colour, emission, roughness (G) or metallic (B) channel;
-//! - normal maps, clearcoat, sheen, triplanar mapping, vertex colours, and
-//!   alpha (blend or mask) do not change the traced image: surfaces stay opaque.
+//! - normal maps, clearcoat, sheen, triplanar mapping and vertex colours do
+//!   not change the traced image (`unrendered.rs` reports them);
+//! - `opacity` blends the surface with what lies straight behind it. A
+//!   surface whose opacity is under its legacy `alphaCutoff` is not drawn,
+//!   as in the browser.
 use super::{Result, Surface, array, check, color, flag, identifier, number, object, scalar};
 use glam::DVec3 as V;
 use serde_json::{Value, json};
@@ -214,6 +217,12 @@ impl Surface {
             ior: scalar(m, "ior", 1.5, 1., 2.333)?,
             absorption,
             two_sided,
+            // Without a mode, the cutoff discards a uniformly fainter surface.
+            opacity: if mode.is_none() && opacity < cutoff {
+                0.
+            } else {
+                opacity
+            },
             textured,
             triplanar,
             vertex_colors,

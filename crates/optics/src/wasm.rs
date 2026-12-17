@@ -10,6 +10,7 @@ struct State {
     input: Vec<u8>,
     output: Vec<u8>,
     error: String,
+    unrendered: String,
 }
 
 thread_local! { static STATE:RefCell<State>=RefCell::default(); }
@@ -55,6 +56,7 @@ pub extern "C" fn optics_render_samples_v1(
             });
         match result {
             Ok(pixels) => {
+                s.unrendered = s.renderer.unrendered().join("\n");
                 s.error.clear();
                 s.output = pixels;
                 s.output.as_ptr()
@@ -74,6 +76,16 @@ pub extern "C" fn optics_error() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn optics_error_len() -> usize {
     STATE.with_borrow(|s| s.error.len())
+}
+/// Optional extension of ABI 1: newline-separated `path: reason` lines for
+/// the fields of the last rendered scene that the tracer did not draw.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_unrendered() -> *const u8 {
+    STATE.with_borrow(|s| s.unrendered.as_ptr())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_unrendered_len() -> usize {
+    STATE.with_borrow(|s| s.unrendered.len())
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn optics_clear() {
