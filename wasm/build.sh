@@ -11,6 +11,16 @@ if [[ "${1:-}" == --optics ]]; then
   cp "$target/wasm32-unknown-unknown/release/this_3d_optics.wasm" "$out"
   exit
 fi
+if [[ "${1:-}" == --terrain ]]; then
+  out="${2:-"$root/web/build/terrain.wasm"}"
+  target="${CARGO_TARGET_DIR:-"$root/target"}"
+  mkdir -p "$(dirname "$out")"
+  # The crate stays an rlib for Rust consumers: only this build links a module.
+  cargo rustc --manifest-path "$root/Cargo.toml" --locked --release --target-dir "$target" \
+    -p this-3d-world --lib --features web --target wasm32-unknown-unknown --crate-type cdylib
+  cp "$target/wasm32-unknown-unknown/release/this_3d_world.wasm" "$out"
+  exit
+fi
 module=motion
 asset=this_3d
 if [[ "${1:-}" == --field ]]; then

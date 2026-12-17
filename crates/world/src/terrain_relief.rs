@@ -9,8 +9,9 @@
 //!
 //! The height is a sum of gradient-noise octaves (optionally folded into
 //! ridges), reshaped into terraces, plus an escarpment layer for cliffs.
-//! Change [`GridSpec::generator_version`](crate::chunks::GridSpec) whenever a
-//! recipe changes: the recipe itself is not part of a chunk key.
+//! [`ReliefRecipe::fingerprint`] identifies a recipe; chunks generated from a
+//! [`Relief`] carry it in [`ChunkKey::field`](crate::chunks::ChunkKey), so two
+//! recipes never share a chunk key, even with the same seed.
 
 use crate::chunks::{HeightField, MAX_HEIGHT};
 use alloc::vec::Vec;
@@ -22,6 +23,9 @@ pub const MAX_OCTAVES: u32 = 12;
 pub const MAX_GRID_SIDE: usize = 4097;
 /// Largest coordinate magnitude, in metres, a relief accepts.
 pub const MAX_COORDINATE: f64 = 1.0e9;
+/// Version of the relief algorithm, part of every recipe fingerprint. It
+/// changes whenever a recipe would give different heights.
+pub const RELIEF_VERSION: u32 = 1;
 
 /// The settings of one relief. Every field is a finite number in the range
 /// its documentation gives; [`Relief::new`] rejects anything else.
@@ -88,7 +92,13 @@ pub enum ReliefError {
 impl fmt::Display for ReliefError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidField(name) => write!(f, "relief recipe field `{name}` is out of range"),
+            Self::InvalidField(name) => {
+                write!(f, "relief recipe field `{name}` must be ")?;
+                match RECIPE_RANGES.iter().find(|range| range.0 == *name) {
+                    Some((_, min, max)) => write!(f, "a finite number in {min}..={max}"),
+                    None => write!(f, "an integer in 1..={MAX_OCTAVES}"),
+                }
+            }
             Self::InvalidGrid => f.write_str("invalid relief sample grid"),
         }
     }
@@ -128,6 +138,29 @@ impl ReliefRecipe {
             self.cliff_wavelength,
             self.cliff_sharpness,
         ]
+    }
+
+    /// A stable 64-bit identity of the recipe: FNV-1a over
+    /// [`RELIEF_VERSION`], the seed, the bits of every number in declaration
+    /// order (`-0.0` counted as `0.0`) and the octave count. The same recipe
+    /// gives the same value on every target and in every release that keeps
+    /// [`RELIEF_VERSION`]; any changed field gives another, barring a 64-bit
+    /// collision. It is never `0`, the "not identified" value of
+    /// [`HeightField::identity`].
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        let mut feed = |word: u64| {
+            for byte in word.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
+            }
+        };
+        feed(u64::from(RELIEF_VERSION));
+        feed(self.seed);
+        for value in self.numbers() {
+            feed((value + 0.0).to_bits());
+        }
+        feed(u64::from(self.octaves));
+        hash.max(1)
     }
 
     /// Checks every field against [`RECIPE_RANGES`] and the octave limit.
@@ -365,6 +398,10 @@ impl Relief {
 impl HeightField for Relief {
     fn height(&self, x: f64, z: f64) -> f64 {
         self.sample(x, z)
+    }
+
+    fn identity(&self) -> u64 {
+        self.recipe.fingerprint()
     }
 }
 

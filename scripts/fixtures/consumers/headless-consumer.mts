@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {createCoupledWorld, type CoupledDocument} from '@this-rs/3d/coupled-world';
 import {createDecisionScheduler} from '@this-rs/3d/decisions';
 import {createOpticsRenderer} from '@this-rs/3d/optics';
+import {createTerrainTiles, defaultReliefRecipe, terrainTileTransferList,
+  type TerrainTile, type TerrainTileRequest} from '@this-rs/3d/terrain';
 import {createGrip} from '@this-rs/3d/grip';
 import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
 import {createSchool} from '@this-rs/3d/school';
@@ -34,6 +36,16 @@ if (false) {
 }
 
 await assert.rejects(createOpticsRenderer(Uint8Array.of(0,1,2,3)));
+await assert.rejects(createTerrainTiles(Uint8Array.of(0,1,2,3)));
+const tileRequest: TerrainTileRequest = {recipe: {...defaultReliefRecipe, seed: 7n, ridge: 0.5},
+  x: -3, z: 5, cells: 128, cellSize: 2, lod: 1, heightOrder: 'column-major'};
+assert.equal(tileRequest.recipe.octaves, 6);
+const transferable = (tile: TerrainTile): ArrayBuffer[] => terrainTileTransferList(tile);
+assert.equal(typeof transferable, 'function');
+if (false) {
+  // @ts-expect-error A tile request names its recipe.
+  const incomplete: TerrainTileRequest = {x: 0, z: 0, cells: 64, cellSize: 2};
+}
 const lens: SceneV2 = {version:'2', materials:[
   {id:'clear', ior:1.55, transmission:1, thickness:1, attenuationColor:[0.5,1,1], attenuationDistance:3}
 ], nodes:[{id:'lens', material:'clear', primitive:{kind:'sphere'}}]};

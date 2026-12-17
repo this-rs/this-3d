@@ -174,6 +174,11 @@ crate, and the core crate stays allocation-free and unchanged.
   the point, with no global normalisation, so separately generated chunks
   share bit-identical borders and a recipe gives the same bits natively and
   on `wasm32`. See [procedural relief](docs/terrain-relief.md).
+- `terrain_tile`: one tile of a relief in reusable buffers, with a level of
+  detail, collider heights and a key that includes the recipe fingerprint.
+  `@this-rs/3d/terrain` exposes it to JavaScript: a recipe and a tile
+  coordinate give transferable position, normal, index and height buffers,
+  bit-identical to the native ones. See [terrain tiles on the web](docs/terrain-web.md).
 - `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
   built only through validating constructors, applied atomically. Duplicates and
   stale packets are ignored; a lost or reordered delta is reported so the host

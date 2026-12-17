@@ -315,4 +315,9 @@ impl<F: HeightField> HeightField for TerrainEditor<F> {
             .copied()
             .unwrap_or_else(|| self.base.height(x, z))
     }
+
+    /// The base field's identity: edits are identified by the revision.
+    fn identity(&self) -> u64 {
+        self.base.identity()
+    }
 }

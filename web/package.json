@@ -149,6 +149,10 @@
       "types": "./src/embodiment.d.ts",
       "import": "./src/embodiment.js"
     },
+    "./terrain": {
+      "types": "./src/terrain.d.ts",
+      "import": "./src/terrain.js"
+    },
     "./optics": {
       "types": "./src/optics.d.ts",
       "import": "./src/optics.js"
@@ -166,7 +170,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && node --test test/*.test.mjs",
+    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
     "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs",
