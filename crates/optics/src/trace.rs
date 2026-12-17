@@ -1,4 +1,5 @@
-//! Analytic primary, shadow, reflected and transmitted rays in world metres.
+//! Primary, shadow, reflected and transmitted rays in world metres, against
+//! analytic solids and triangle meshes.
 use crate::scene::{Candidates, Light, Object, Scene, Shape, Surface};
 use glam::DVec3 as V;
 
@@ -16,8 +17,15 @@ pub(crate) struct Hit {
     pub object: usize,
     pub t: f64,
     pub point: V,
+    /// Geometric normal: decides the side, the offsets and the media.
     outward: V,
+    /// Interpolated normal of a mesh, on the side of `outward`. Equal to it
+    /// for an analytic solid.
+    shading: V,
 }
+
+/// One surface crossing: parameter, geometric normal, shading normal.
+type Contact = (f64, V, V);
 
 // Transform the parametric ray without renormalizing it. The parameter stays
 // in world metres even when nonuniform scale turns a sphere into an ellipsoid.
@@ -30,15 +38,55 @@ impl Object {
             Shape::Cylinder => p.y.abs() < 1. && p.x * p.x + p.z * p.z < 1.,
             Shape::Box => p.abs().max_element() < 1.,
             Shape::Plane => false,
+            Shape::Mesh => self.mesh.as_ref().is_some_and(|m| m.contains(p)),
+        }
+    }
+
+    /// Whether an opaque blocker stops the ray after `min`. A mesh stops at
+    /// its first triangle instead of looking for the nearest one.
+    #[inline(always)]
+    fn occludes(&self, ray: Ray, min: f64) -> bool {
+        match (self.shape, &self.mesh) {
+            (Shape::Mesh, Some(mesh)) => mesh
+                .hit(
+                    self.local(ray.origin),
+                    self.to_local(ray.direction),
+                    min,
+                    f64::INFINITY,
+                    !self.surface.two_sided,
+                    true,
+                )
+                .is_some(),
+            _ => self.intersect(ray, min, f64::INFINITY).is_some(),
         }
     }
 
     #[inline(always)]
-    fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<(f64, V)> {
+    fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<Contact> {
         let o = self.local(ray.origin);
         let d = self.to_local(ray.direction);
         let inside = |t: f64| t >= min && t < max;
         let (t, normal) = match self.shape {
+            Shape::Mesh => {
+                // A single-sided opaque mesh shows front faces only, decided
+                // per triangle so a culled face never hides the one behind it.
+                let glass = self.surface.transmit > 0.;
+                let cull = !glass && !self.surface.two_sided;
+                let h = self.mesh.as_ref()?.hit(o, d, min, max, cull, false)?;
+                let outward = self.rotate((h.normal / self.half).try_normalize()?);
+                if glass && ray.direction.dot(outward).abs() <= 1e-12 {
+                    return None;
+                }
+                let shading = (h.shading / self.half)
+                    .try_normalize()
+                    .map(|s| self.rotate(s))
+                    .map_or(outward, |s| match s.dot(outward) {
+                        side if side > 0. => s,
+                        side if side < 0. => -s,
+                        _ => outward,
+                    });
+                return Some((h.t, outward, shading));
+            }
             Shape::Plane => {
                 if d.y == 0. || (d.y > 0. && !self.surface.two_sided) {
                     return None;
@@ -130,7 +178,7 @@ impl Object {
         } else if !self.surface.two_sided && angle >= 0. {
             return None;
         }
-        Some((t, outward))
+        Some((t, outward, outward))
     }
 }
 
@@ -192,7 +240,7 @@ impl Scene {
                         && h.outward.dot(ray.direction) > 0.
                 });
             let limit = if shared { max.next_up() } else { max };
-            if let Some((t, outward)) = obj.intersect(ray, min, limit) {
+            if let Some((t, outward, shading)) = obj.intersect(ray, min, limit) {
                 if t == max && outward.dot(ray.direction) >= 0. {
                     return;
                 }
@@ -202,6 +250,7 @@ impl Scene {
                     t,
                     point: ray.origin + ray.direction * t,
                     outward,
+                    shading,
                 });
             }
         });
@@ -232,13 +281,16 @@ impl Scene {
         let mut factor = V::ONE;
         for index in self.bvh.shadows(ray, BIAS).indices() {
             let object = &self.objects[index];
-            let Some((first, n)) = object.intersect(ray, BIAS, f64::INFINITY) else {
-                continue;
-            };
             let m = &object.surface;
             if m.transmit == 0. {
-                return V::ZERO;
+                if object.occludes(ray, BIAS) {
+                    return V::ZERO;
+                }
+                continue;
             }
+            let Some((first, n, _)) = object.intersect(ray, BIAS, f64::INFINITY) else {
+                continue;
+            };
             // The reverse line's first hit is the forward line's far end.
             let distance = if n.dot(ray.direction) > 0. {
                 first
@@ -247,7 +299,7 @@ impl Scene {
                     direction: -ray.direction,
                     ..ray
                 };
-                let Some((back, _)) = object.intersect(reverse, f64::NEG_INFINITY, -first) else {
+                let Some((back, ..)) = object.intersect(reverse, f64::NEG_INFINITY, -first) else {
                     continue;
                 };
                 -back - first
@@ -257,7 +309,9 @@ impl Scene {
         factor
     }
 
-    fn direct(&self, h: Hit, n: V, view: V) -> V {
+    /// `n` shades; `face` is the geometric normal on the same side, from
+    /// which shadow rays leave.
+    fn direct(&self, h: Hit, n: V, face: V, view: V) -> V {
         let object = &self.objects[h.object];
         let m = &object.surface;
         let mut sum = V::ZERO;
@@ -297,6 +351,46 @@ impl Scene {
                         false,
                     )
                 }
+                Light::Spot {
+                    position,
+                    axis,
+                    power,
+                    distance,
+                    decay,
+                    cone,
+                    inner,
+                } => {
+                    let to = position - h.point;
+                    let len = to.length();
+                    if len < BIAS || (distance > 0. && len >= distance) {
+                        continue;
+                    }
+                    let along = -(to / len).dot(axis);
+                    if along <= cone {
+                        continue;
+                    }
+                    // Smooth step from the edge of the cone to its full part.
+                    let spot = if inner > cone {
+                        let x = ((along - cone) / (inner - cone)).min(1.);
+                        x * x * (3. - 2. * x)
+                    } else {
+                        1.
+                    };
+                    let cutoff = if distance > 0. {
+                        (1. - (len / distance).powi(4)).powi(2)
+                    } else {
+                        1.
+                    };
+                    (
+                        to / len,
+                        power * (spot * cutoff / len.powf(decay).max(0.01)),
+                        false,
+                    )
+                }
+                Light::Hemisphere { sky, ground } => {
+                    sum += ground.lerp(sky, 0.5 * n.y + 0.5) * base;
+                    continue;
+                }
             };
             let cos = n.dot(l);
             if cos <= 0. {
@@ -304,7 +398,7 @@ impl Scene {
             }
             let shadow = if shadow && object.receives {
                 self.visibility(Ray {
-                    origin: h.point + n * BIAS,
+                    origin: h.point + face * BIAS,
                     direction: l,
                 })
             } else {
@@ -334,6 +428,10 @@ impl Scene {
         let m = &self.objects[h.object].surface;
         let entering = d.dot(h.outward) < 0.;
         let normal = if entering { h.outward } else { -h.outward };
+        // An interpolated normal can lean past the silhouette; the geometric
+        // one never looks away from the viewer.
+        let shading = if entering { h.shading } else { -h.shading };
+        let shading = if d.dot(shading) < 0. { shading } else { normal };
         let secondary = |dir: V, side: f64, contribution: f64| {
             let next_weight = weight * contribution;
             if remaining == 0 || next_weight < 1e-5 {
@@ -349,7 +447,7 @@ impl Scene {
         };
         let mut result = m.emission;
         if m.transmit < 1. {
-            result += self.direct(h, normal, -d) * (1. - m.transmit);
+            result += self.direct(h, shading, normal, -d) * (1. - m.transmit);
         }
         let mut reflect = V::ZERO;
         if m.transmit > 0. {
@@ -358,7 +456,11 @@ impl Scene {
             let index = |p| self.medium(p).map_or(1., |medium| medium.ior);
             let from = index(h.point + normal * BIAS);
             let to = index(h.point - normal * BIAS);
-            let (r, through) = dielectric(d, normal, from, to);
+            // A refracted ray must leave through the face it crossed.
+            let (r, through) = match dielectric(d, shading, from, to) {
+                (_, Some(dir)) if dir.dot(normal) >= 0. => dielectric(d, normal, from, to),
+                bent => bent,
+            };
             reflect = V::splat(r * m.transmit);
             if let Some(dir) = through {
                 let factor = (1. - r) * m.transmit;
@@ -371,8 +473,16 @@ impl Scene {
             reflect = m.color * m.metal * (1. - m.roughness).powi(2);
         }
         if reflect.max_element() > 0. {
-            let reflected = d - 2. * d.dot(normal) * normal;
+            let mut reflected = d - 2. * d.dot(shading) * shading;
+            if reflected.dot(normal) <= 0. {
+                reflected = d - 2. * d.dot(normal) * normal;
+            }
             result += reflect * secondary(reflected, 1., reflect.max_element());
+        }
+        if m.opacity < 1. {
+            // Alpha blending over what lies straight behind, unrefracted.
+            let through = 1. - m.opacity;
+            result = result * m.opacity + secondary(d, -1., through) * through;
         }
         // This segment has no intermediate interface. Its midpoint identifies
         // the incident medium even when the hit is an emitter inside glass.

@@ -103,6 +103,7 @@ impl Scene {
             && self.objects.iter().zip(&old.objects).all(|(a, b)| {
                 a.name == b.name
                     && a.shape == b.shape
+                    && a.mesh == b.mesh
                     && a.surface == b.surface
                     && a.casts == b.casts
                     && a.receives == b.receives
@@ -158,7 +159,8 @@ impl Scene {
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
                 let surface = self.objects[hit.object].surface;
-                if uniform && surface.transmit == 0. && surface.metal == 0. {
+                if uniform && surface.transmit == 0. && surface.metal == 0. && surface.opacity == 1.
+                {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -208,6 +210,15 @@ pub fn primary_surfaces(source: &str, width: u32, height: u32) -> Result<Vec<u32
     Ok(buffer)
 }
 
+/// What the scene asks for that the CPU tracer does not draw: one
+/// `path: reason` line per authored field, grouped by block, such as
+/// `environment.fog: accepted by the format, not rendered by this path`.
+/// Empty when the traced image misses nothing it was asked. The scene is
+/// validated; an invalid one is an error, as for a render.
+pub fn unrendered(source: &str) -> Result<Vec<String>, String> {
+    Ok(Scene::parse(source)?.unrendered)
+}
+
 /// A single frame with no temporal state. Accepts scene v2 JSON directly.
 pub fn render_json(source: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
     render_json_with_samples(source, width, height, 1)
@@ -220,11 +231,18 @@ pub struct Renderer {
     last: Option<Frame>,
     history: temporal::History,
     last_samples: u32,
+    meshes: scene::MeshCache,
 }
 impl Renderer {
     /// Last successfully rendered raw image and motion guides.
     pub fn guides(&self) -> Option<&Frame> {
         self.last.as_ref()
+    }
+
+    /// Fields of the last rendered scene that this path did not draw. See
+    /// [`unrendered`].
+    pub fn unrendered(&self) -> &[String] {
+        self.scene.as_ref().map_or(&[], |s| &s.unrendered)
     }
 
     /// Discard all stored frames, transforms and temporal evidence.
@@ -263,7 +281,7 @@ impl Renderer {
         if !(0.0..=0.95).contains(&history_weight) {
             return Err("invalid history weight".into());
         }
-        let scene = Scene::parse(source)?;
+        let scene = Scene::parse_with(source, &mut self.meshes)?;
         let same_size = self
             .last
             .as_ref()
