@@ -415,7 +415,7 @@ export class PhysicsWorld{
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0, collisionGroups, sensor}=spec;
-    const reach=DYNAMIC_POSITION_LIMIT;
+    const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
     if(!tupleIn(position,3,-reach,reach)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
