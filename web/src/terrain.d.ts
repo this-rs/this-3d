@@ -69,7 +69,11 @@ export type TerrainTile = {
   positions: Float32Array;
   /** Unit normals, one per vertex. */
   normals: Float32Array;
-  /** `cells * cells * 6` triangle indices, counter-clockwise seen from +y. */
+  /**
+   * `cells * cells * 6` triangle indices, counter-clockwise seen from +y. Each
+   * cell is split from vertex `(i + 1, j)` to vertex `(i, j + 1)`, as a Rapier
+   * height field splits it: the mesh and that collider are one surface.
+   */
   indices: Uint32Array;
   /** The y of every vertex, in `heightOrder`. */
   heights: Float32Array;

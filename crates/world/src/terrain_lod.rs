@@ -116,7 +116,7 @@ pub fn build_coarse_terrain_view(
                     point(x + 1, z + 1),
                     point(x + 1, z),
                 ];
-                if chunk.triangles[t..t + 6] != [a, b, c, a, c, d] {
+                if chunk.triangles[t..t + 6] != [a, b, d, d, b, c] {
                     return Err(UnsupportedGrid);
                 }
             }
@@ -165,7 +165,7 @@ pub fn build_coarse_terrain_view(
                     triangles.extend_from_slice(&[centre, rim[i], rim[(i + 1) % count]]);
                 }
             } else {
-                triangles.extend_from_slice(&[a, b, c, a, c, d]);
+                triangles.extend_from_slice(&[a, b, d, d, b, c]);
             }
             // Both triangulations interpolate the same affine reference plane.
             // Their residuals are convex combinations of residuals at the 3x3
