@@ -1,3 +1,4 @@
+import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 
 const MAX_CELLS = 4096;
@@ -34,7 +35,7 @@ function readCells(input, n, field) {
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
   const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false,
-    bedElevation, bedMotion, depth: initialDepth, discharge: initialDischarge, snapshot } = options ?? {};
+    bedElevation, bedMotion, depth: initialDepth, discharge: initialDischarge, snapshot, checkpointMigration } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
   requireRange(bounded(cellWidth, .001, 1e4), 'cellWidth');
@@ -114,7 +115,8 @@ export function createShallowWater1D(options) {
   const configuration = () => JSON.stringify([cellWidth, gravity, boundary, allowDry, n,
     authoredBed ? [...authoredBed] : null, stroke ? [rampSeconds, [...stroke]] : null, hydrostaticDensity ?? null]);
   if (snapshot !== undefined) {
-    requireRange(snapshot?.format === CHECKPOINT_FORMAT && snapshot.producer === CHECKPOINT_PRODUCER &&
+    admitNumericCheckpoint(snapshot,CHECKPOINT_FORMAT,checkpointMigration);
+    requireRange(
       snapshot.config === configuration() && Number.isFinite(snapshot.time) && snapshot.time >= 0, 'checkpoint');
     const h = readCells(snapshot.depth, n, 'checkpoint depth');
     const q = readCells(snapshot.discharge, n, 'checkpoint discharge');
@@ -137,7 +139,7 @@ export function createShallowWater1D(options) {
   }
 
   function checkpoint() {
-    return { format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, config: configuration(), ...state(),
+    return { format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, stateCodec:numericStateCodec(CHECKPOINT_FORMAT), config: configuration(), ...state(),
       ...(trackHydrostatics ? {bedHydrostatics:{workOnWater,initialMechanicalEnergy}} : {}) };
   }
 

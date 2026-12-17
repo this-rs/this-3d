@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 import type {TickReceipt, WorldSnapshot} from './world.js';
 
 export interface ReciprocalDragCheckpoint {
@@ -22,6 +23,7 @@ export interface ReciprocalDragOptions {
   initialFluidVelocity?: number;
   /** Trusted same-build paired checkpoint, with matching options. */
   snapshot?: ReciprocalDragCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 
 export interface ReciprocalDragState {

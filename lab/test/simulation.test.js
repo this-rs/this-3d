@@ -155,3 +155,22 @@ test('le producteur physique de l’instantané est vérifié avant de lire les 
   await assert.rejects(createSimulation(definition, {...wrong, format: 'this.3d.lab.checkpoint/2'}), /Instantané incompatible/);
   assert.equal(reads, 0);
 });
+
+test('migration explicite du véritable état hérité : conservation du journal et du tick',async t=>{
+  const {readFileSync}=await import('node:fs');
+  const {migrateSimulation}=await import('../src/simulation.js');
+  const fixture=JSON.parse(readFileSync(new URL('./checkpoint-legacy-fixture.json',import.meta.url),'utf8'));
+  const original=structuredClone(fixture.checkpoint);
+  await assert.rejects(createSimulation(fixture.scene,fixture.checkpoint),/producer/);
+  await assert.rejects(migrateSimulation(fixture.scene,fixture.checkpoint),/Explicit/);
+  const {checkpoint,report}=await migrateSimulation(fixture.scene,fixture.checkpoint,{mode:'accept-physics-change'});
+  assert.equal(report.sourceRevision,fixture.revision);
+  assert.equal(report.determinism,'not-guaranteed');
+  assert.deepEqual(fixture.checkpoint,original);
+  assert.deepEqual(checkpoint.frames,original.frames);
+  assert.deepEqual(checkpoint.trajectories,original.trajectories);
+  const resumed=await open(t,fixture.scene,checkpoint);
+  assert.deepEqual(resumed.observe(),fixture.observation);
+  const corrupt=structuredClone(fixture.checkpoint);corrupt.physics.bytes[0]=-1;
+  await assert.rejects(migrateSimulation(fixture.scene,corrupt,{mode:'accept-physics-change'}),/incompatible/);
+});

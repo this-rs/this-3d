@@ -191,6 +191,8 @@ function assertRapierVersion() {
     throw new Error('Physics checkpoint requires Rapier '+CHECKPOINT_RAPIER_VERSION+'; loaded '+actual);
 }
 
+// Only the checked static factory can authorize decoding a legacy snapshot.
+const migratedCheckpoint=Symbol('migrated checkpoint');
 export class PhysicsWorld{
   // Contact events: every known collider by Rapier handle, with the host
   // reference an event names it by. Empty cost until a body opts in.
@@ -207,16 +209,16 @@ export class PhysicsWorld{
   static async create(options){await RAPIER.init();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
-  static async restore(checkpoint, options) {
-    assertPhysicsCheckpointProducer(checkpoint);
+  static async restore(checkpoint, options, {checkpointMigration}={}) {
+    const migrating=assertPhysicsCheckpointProducer(checkpoint,checkpointMigration);
     await RAPIER.init();
-    return new PhysicsWorld(options, checkpoint);
+    return new PhysicsWorld(options, checkpoint, migrating?{token:migratedCheckpoint,mode:checkpointMigration}:undefined);
   }
 
   constructor({
     terrain, groundHeight=zero, radius=Infinity, gravity={x:0,y:-9.81,z:0},
     waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity,
-  }={}, checkpoint) {
+  }={}, checkpoint, migration) {
     if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) ||
         ![gravity?.x, gravity?.y, gravity?.z].every(Number.isFinite) || !(minElevation<=maxElevation)) {
       throw new TypeError('Invalid world configuration');
@@ -239,7 +241,7 @@ export class PhysicsWorld{
     this.queriesStale = !checkpoint;
     if(checkpoint!==undefined){
       // Check again after initialization and guard the direct JS constructor.
-      assertPhysicsCheckpointProducer(checkpoint);
+      assertPhysicsCheckpointProducer(checkpoint,migration?.token===migratedCheckpoint?migration.mode:undefined);
       assertRapierVersion();
       const bytes=checkpoint.bytes;
       if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
@@ -262,6 +264,11 @@ export class PhysicsWorld{
       this.controller.enableAutostep(.24,.1,true);
       this.controller.enableSnapToGround(.19);
       this.#indexColliders();
+      if(migration?.token===migratedCheckpoint){
+        // Apply current predictive contact policy to the restored dynamics,
+        // without advancing the simulation or waking sleeping bodies.
+        this.world.forEachRigidBody(body=>{if(body.isDynamic()&&!body.isSleeping())this.#sweep(body,true)});
+      }
     } catch (error) {
       this.world.free();
       throw error;

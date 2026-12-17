@@ -1,3 +1,4 @@
+import {planCheckpointMigration} from './checkpoint-migration.js';
 import {assertWorldCheckpointProducer} from './world-checkpoint.js';
 import {MOTION_STEP} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
@@ -26,8 +27,8 @@ function inputPair(input,name){
 export async function createSpatialWaterExchange2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
     ['nx','nz','dx','dz','density','bodyMass','initialBodyPosition','initialBodyVelocity','depth','dischargeX','dischargeZ','dragCoefficient',
-      'snapshot'].includes(k)),'options');
-  const {nx,nz,dx,dz,density,bodyMass,dragCoefficient,snapshot}=options;
+      'snapshot','checkpointMigration'].includes(k)),'options');
+  const {nx,nz,dx,dz,density,bodyMass,dragCoefficient,snapshot,checkpointMigration}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,4)&&bounded(dz,.001,4),'cell dimensions');
   need(bounded(density,1,25_000)&&bounded(bodyMass,.01,25_000),'density or body mass');
@@ -50,8 +51,8 @@ export async function createSpatialWaterExchange2D(options){
     ];
   }
   stencil(position);
-  const makeWater=(depth,dischargeX,dischargeZ,snapshot)=>createShallowWater2D({
-    nx,nz,dx,dz,boundary:'reflecting',depth,dischargeX,dischargeZ,snapshot,
+  const makeWater=(depth,dischargeX,dischargeZ,snapshot,checkpointMigration)=>createShallowWater2D({
+    nx,nz,dx,dz,boundary:'reflecting',depth,dischargeX,dischargeZ,snapshot,checkpointMigration,
   });
   const initialWater=makeWater(options.depth,options.dischargeX,options.dischargeZ);
   const initial=initialWater.state();
@@ -61,20 +62,21 @@ export async function createSpatialWaterExchange2D(options){
   const config=JSON.stringify(configuration);
   if(snapshot!==undefined){
     need(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
-    assertWorldCheckpointProducer(snapshot.world);
+    assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
+    if(checkpointMigration!==undefined)planCheckpointMigration(snapshot);
     need(Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&snapshot.tick===snapshot.world.physics.tick&&
       snapshot.water?.time===(snapshot.tick===0?0:MOTION_STEP),'checkpoint clocks');
   }
   // Validate both producers/configuration before allocating a Wasm World.
-  let water=snapshot===undefined?initialWater:makeWater(initial.depth,initial.dischargeX,initial.dischargeZ,snapshot.water);
+  let water=snapshot===undefined?initialWater:makeWater(initial.depth,initial.dischargeX,initial.dischargeZ,snapshot.water,checkpointMigration);
   const source={format:'this.world/1',scene:{version:'2',nodes:[
     {id:BODY,position:[position[0],2,position[1]],primitive:{kind:'box',width:1,height:1,depth:1}},
   ]},simulation:{gravity:[0,0,0],bodies:[
     {id:BODY,mode:'dynamic',density:bodyMass,shape:{kind:'box',halfExtents:[.5,.5,.5]},
       velocity:[velocity[0],0,velocity[1]]},
   ]}};
-  const makeWorld=snapshot=>createWorld(source,{snapshot,journalLimit:0});
-  let world=await makeWorld(snapshot?.world);
+  const makeWorld=(snapshot,checkpointMigration)=>createWorld(source,{snapshot,journalLimit:0,checkpointMigration});
+  let world=await makeWorld(snapshot?.world,checkpointMigration);
   let disposed=false,busy=false,cleanupFailed=false;
   const live=()=>{if(disposed)throw new Error('Spatial water exchange 2D disposed');};
 

@@ -31,6 +31,8 @@ export interface Movement {id: ActorId; dy: number; grounded: boolean; ceilingHi
 export interface Checkpoint {
   format: 'metagochi.physics/2';
   readonly producer: string;
+  /** Absent only in historical physics/2 checkpoints. */
+  readonly stateCodec?: string;
   bytes: Uint8Array;
   tick: number;
   floor: number;
@@ -105,7 +107,7 @@ export interface TerrainTileCollider {
 export class PhysicsWorld {
   private constructor();
   static create(options?: WorldOptions): Promise<PhysicsWorld>;
-  static restore(checkpoint: Checkpoint, options?: WorldOptions): Promise<PhysicsWorld>;
+  static restore(checkpoint: Checkpoint, options?: WorldOptions, migration?: {checkpointMigration?: CheckpointMigrationMode}): Promise<PhysicsWorld>;
   /** Validate only the version and producer before reading opaque or encoded bytes. */
   static assertCheckpointProducer(checkpoint: unknown): void;
   readonly tickCount: number;
@@ -210,3 +212,26 @@ export interface RigidBodySpec {
    */
   contactEvents?: true;
 }
+
+/** Explicit admission permits a reviewed data conversion, not the old trajectory. */
+export type CheckpointMigrationMode = 'accept-physics-change';
+export const ACCEPT_PHYSICS_CHANGE: CheckpointMigrationMode;
+export type CheckpointMigrationReport =
+  | {readonly mode:'exact-producer'; readonly from:string; readonly to:string; readonly determinism:'same-producer-only'}
+  | {readonly mode:'data-migration'; readonly from:string; readonly to:string; readonly sourceRevision?:string; readonly determinism:'not-guaranteed'};
+export function planCheckpointMigration(snapshot: unknown): CheckpointMigrationReport;
+export function migrateTrustedCheckpoint<T>(snapshot:T, options:{
+  mode:CheckpointMigrationMode;
+  restore:(snapshot:T, mode:CheckpointMigrationMode)=>{checkpoint():T; dispose?():void}|Promise<{checkpoint():T; dispose?():void}>;
+}): Promise<{checkpoint:T;report:CheckpointMigrationReport}>;
+export const PORTABLE_WORLD_JOURNAL_FORMAT:'this.world.journal/1';
+export type PortableWorldJournal = {
+  format:typeof PORTABLE_WORLD_JOURNAL_FORMAT; source:string; producer:string; tick:number;
+  frames:import('./world.js').TickReceipt[]; final:unknown[];
+};
+export function exportWorldJournal(world:Awaited<ReturnType<typeof import('./world.js').createWorld>>):PortableWorldJournal;
+export function replayWorldJournal(source:import('./world.js').WorldDocument,journal:PortableWorldJournal,options?:
+  import('./scene-schema.js').SceneAssetOptions & {mode?:CheckpointMigrationMode;signal?:AbortSignal}):Promise<{
+    checkpoint:import('./world.js').WorldSnapshot;
+    report:{from:string;to:string;tick:number;firstReceiptDifference:number|null;finalMatches:boolean;determinism:'not-guaranteed'};
+  }>;

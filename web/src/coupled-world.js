@@ -29,7 +29,7 @@ function bindSchool(school, bodies) {
 
 // A single authority owns both clocks. No public reference can advance only
 // the rigid world, or alter the field behind an actor's back.
-export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, assetCatalog} = {}) {
+export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, assetCatalog, checkpointMigration} = {}) {
   const document = structuredClone(source);
   record(document, ['format', 'world', 'field', 'school'], 'coupled document');
   if (document.format !== COUPLED_FORMAT) throw new TypeError('Invalid coupled format');
@@ -37,7 +37,7 @@ export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, 
   const sourceKey = JSON.stringify([field, school]);
   if (snapshot !== undefined) {
     if (snapshot?.format !== SNAPSHOT) throw new TypeError('Invalid coupled snapshot');
-    assertWorldCheckpointProducer(snapshot.world);
+    assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
     if (snapshot.source !== sourceKey || snapshot.tick !== snapshot.world.physics.tick)
       throw new TypeError('Coupled snapshot source or tick mismatch');
     snapshot = structuredClone(snapshot);
@@ -46,7 +46,7 @@ export async function createCoupledWorld(source, {wasm, snapshot, journalLimit, 
   const steer = bindSchool(school, bodies);
   const entities = new Set([...bodies, ...actors].map(e => e.id));
   const grid = await createFieldGrid(field, entities, wasm, snapshot);
-  const world = await createWorld(scene, {snapshot: snapshot?.world, journalLimit, assetCatalog});
+  const world = await createWorld(scene, {snapshot: snapshot?.world, journalLimit, assetCatalog, checkpointMigration});
   let disposed = false, stepping = false;
   function live() {
     if (disposed) throw new Error('Coupled world disposed');

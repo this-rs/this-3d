@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 /** Cell-centred, row-major x + nx*z. Depth is m; discharge components are m²/s. */
 export interface ShallowWater2DState {
   time: number;
@@ -8,6 +9,7 @@ export interface ShallowWater2DState {
 export interface ShallowWater2DCheckpoint extends ShallowWater2DState {
   format: 'this-3d.shallow-water-2d/5';
   producer: string;
+  readonly stateCodec?: string;
   config: string;
   drainedVolume: number;
   outletVolumes: number[];
@@ -43,6 +45,7 @@ export interface ShallowWater2DOptions {
   bedElevation?: readonly number[] | Float64Array;
   /** Trusted same-producer state with matching grid, gravity, boundary, and authored bed. */
   snapshot?: ShallowWater2DCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 export interface ShallowWater2D {
   state(): ShallowWater2DState;

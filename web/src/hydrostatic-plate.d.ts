@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 export type HydrostaticPlateSupport = (
   /** Legacy full cell of a unit-width reach. */
   {cell: number; interval?: never} |
@@ -35,10 +36,12 @@ export interface HydrostaticPlateOptions {
   plate: HydrostaticPlateSupport;
   /** Trusted same-producer checkpoint with matching authored inputs. */
   snapshot?: HydrostaticPlateCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 export interface HydrostaticPlateCheckpoint {
   format: 'this-3d.hydrostatic-plate/1';
   producer: string;
+  readonly stateCodec?: string;
   config: string;
   tick: number;
   displacement: number;
@@ -110,10 +113,12 @@ export interface HydrostaticPlate2DOptions {
   /** Re-evaluate the coupled source at 1, 2, 4 or 8 equal subdivisions of each 60 Hz tick; default 1. */
   couplingSubsteps?: 1 | 2 | 4 | 8;
   snapshot?: HydrostaticPlate2DCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 export interface HydrostaticPlate2DCheckpoint {
   readonly format: 'this-3d.hydrostatic-plate-2d/1';
   readonly producer: string;
+  readonly stateCodec?: string;
   readonly config: string;
   readonly tick: number;
   readonly displacement: number;
@@ -165,10 +170,12 @@ export interface HydrostaticPlatePair2DOptions extends Omit<HydrostaticPlate2DOp
   /** Exactly two footprints with disjoint interiors and no shared raster cell, in author order. */
   plates: readonly [HydrostaticPlate2DOptions['plate'], HydrostaticPlate2DOptions['plate']];
   snapshot?: HydrostaticPlatePair2DCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 export interface HydrostaticPlatePair2DCheckpoint {
   readonly format: 'this-3d.hydrostatic-plate-pair-2d/1';
   readonly producer: string;
+  readonly stateCodec?: string;
   readonly config: string;
   readonly tick: number;
   readonly plates: PlatePair<Pick<HydrostaticPlate2DState,'displacement'|'velocity'|'waterWork'|'plateFluidWork'>>;

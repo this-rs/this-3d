@@ -1,4 +1,4 @@
-import {advanceFrame, MOTION_STEP, PhysicsWorld, SceneMotion} from '@this-rs/3d';
+import {advanceFrame, MOTION_STEP, PhysicsWorld, SceneMotion, planCheckpointMigration, ACCEPT_PHYSICS_CHANGE, migrateTrustedCheckpoint} from '@this-rs/3d';
 
 export const JOURNAL_FORMAT = 'this.3d.lab.journal/2';
 export const CHECKPOINT_FORMAT = 'this.3d.lab.checkpoint/3';
@@ -90,12 +90,17 @@ function sceneSignature(scene) {
   return JSON.stringify(canonical(scene));
 }
 
-function readCheckpoint(scene, signature, saved) {
+function readCheckpoint(scene, signature, saved, checkpointMigration) {
   if (saved?.format !== CHECKPOINT_FORMAT || saved.sceneId !== scene.id || saved.sceneSignature !== signature) {
     throw new TypeError('Instantané incompatible avec cette scène.');
   }
-  PhysicsWorld.assertCheckpointProducer(saved.physics);
-  if (!Array.isArray(saved.physics?.bytes)
+  if(checkpointMigration===undefined) PhysicsWorld.assertCheckpointProducer(saved.physics);
+  else {
+    if(checkpointMigration!==ACCEPT_PHYSICS_CHANGE)throw new TypeError('Mode de migration invalide.');
+    planCheckpointMigration(saved);
+  }
+  if (!Array.isArray(saved.physics?.bytes) || saved.physics.bytes.length > 64*1024*1024
+    || !saved.physics.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)
     || !Number.isSafeInteger(saved.physics.tick) || saved.physics.tick < 0 || saved.physics.tick > scene.maxSteps
     || saved.frames?.length !== saved.physics.tick || saved.actors?.length !== scene.actors.length
     || !scene.actors.every(({id}, index) => saved.actors[index]?.id === id
@@ -105,25 +110,25 @@ function readCheckpoint(scene, signature, saved) {
   return structuredClone(saved);
 }
 
-function prepareTrial(sceneDefinition, checkpoint, journal) {
+function prepareTrial(sceneDefinition, checkpoint, journal, checkpointMigration) {
   const scene = structuredClone(sceneDefinition);
   const signature = sceneSignature(scene);
-  const saved = checkpoint === undefined ? undefined : readCheckpoint(scene, signature, checkpoint);
+  const saved = checkpoint === undefined ? undefined : readCheckpoint(scene, signature, checkpoint, checkpointMigration);
   if (journal !== undefined && (journal?.format !== JOURNAL_FORMAT || journal.sceneId !== scene.id
     || journal.sceneSignature !== signature || !Array.isArray(journal.frames) || journal.frames.length > scene.maxSteps)) {
     throw new TypeError('Journal incompatible avec cette scène.');
   }
-  return {scene, signature, saved, journal: journal === undefined ? undefined : structuredClone(journal)};
+  return {scene, signature, saved, checkpointMigration, journal: journal === undefined ? undefined : structuredClone(journal)};
 }
 
 /** Crée un essai après validation de la scène exacte de l'instantané ou du journal. */
-export async function createSimulation(sceneDefinition, checkpoint, {journal} = {}) {
-  return openTrial(prepareTrial(sceneDefinition, checkpoint, journal));
+export async function createSimulation(sceneDefinition, checkpoint, {journal, checkpointMigration} = {}) {
+  return openTrial(prepareTrial(sceneDefinition, checkpoint, journal, checkpointMigration));
 }
 
-async function openTrial({scene, signature, saved}) {
+async function openTrial({scene, signature, saved, checkpointMigration}) {
   const world = saved
-    ? await PhysicsWorld.restore({...saved.physics, bytes: Uint8Array.from(saved.physics.bytes)}, WORLD_OPTIONS)
+    ? await PhysicsWorld.restore({...saved.physics, bytes: Uint8Array.from(saved.physics.bytes)}, WORLD_OPTIONS,{checkpointMigration})
     : await PhysicsWorld.create(WORLD_OPTIONS);
   try {
     if (!saved) spawn(world, scene);
@@ -298,4 +303,10 @@ export async function replaySimulation(scene, journal) {
     simulation.dispose();
     throw error;
   }
+}
+
+/** Prépare une nouvelle révision sans écraser l'état historique ni rejouer ses règles. */
+export async function migrateSimulation(scene, checkpoint, {mode}={}) {
+  return migrateTrustedCheckpoint(checkpoint,{mode,restore:(saved,checkpointMigration)=>
+    createSimulation(scene,saved,{checkpointMigration})});
 }

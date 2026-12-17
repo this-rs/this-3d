@@ -16,7 +16,7 @@ function requireValue(condition,field){
 // Single isolated Rapier body coupled to the momentum of one lumped fluid
 // parcel. It is not a mesh sampler or a displacement/free-surface model.
 export async function createReciprocalDrag1D(options){
-  const {bodyMass,fluidMass,dragCoefficient,initialBodyVelocity=0,initialFluidVelocity=0,snapshot}=options??{};
+  const {bodyMass,fluidMass,dragCoefficient,initialBodyVelocity=0,initialFluidVelocity=0,snapshot,checkpointMigration}=options??{};
   requireValue(bounded(bodyMass,.01,25_000),'bodyMass');
   requireValue(bounded(fluidMass,.01,25_000),'fluidMass');
   requireValue(bounded(dragCoefficient,0,1000),'dragCoefficient');
@@ -26,7 +26,7 @@ export async function createReciprocalDrag1D(options){
 
   if(snapshot!==undefined){
     requireValue(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
-    assertWorldCheckpointProducer(snapshot.world);
+    assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
     requireValue(
       bounded(snapshot.fluidMomentum,-fluidMass*(MAX_SPEED+.001),fluidMass*(MAX_SPEED+.001))&&
       Number.isInteger(snapshot.tick)&&snapshot.tick>=0&&snapshot.world?.physics?.tick===snapshot.tick,
@@ -41,7 +41,7 @@ export async function createReciprocalDrag1D(options){
     {id:BODY,mode:'dynamic',density:bodyMass,shape:{kind:'box',halfExtents:[.5,.5,.5]},
       velocity:[initialBodyVelocity,0,0]},
   ]}};
-  const world=await createWorld(source,{snapshot:snapshot?.world,journalLimit:0});
+  const world=await createWorld(source,{snapshot:snapshot?.world,journalLimit:0,checkpointMigration});
   // Equal authored speeds share the actual f32 World initial velocity.
   // Distinct authored speeds are not snapped, and there is no per-tick deadband.
   if(snapshot===undefined&&initialFluidVelocity===initialBodyVelocity){

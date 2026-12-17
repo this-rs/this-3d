@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 export interface ShallowWaterBedMotion {
   /** Final signed height change in metres per cell. Ramp starts at t=0. */
   offsets: readonly number[] | Float64Array;
@@ -21,6 +22,7 @@ export interface ShallowWaterOptions {
   bedMotion?: ShallowWaterBedMotion;
   /** Trusted same-build state with matching grid, boundary, and bed schedule. */
   snapshot?: ShallowWaterCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
   /** Cell-average depth in metres; strictly wet unless allowDry is true. */
   depth: readonly number[] | Float64Array;
   /** Cell-average depth times horizontal velocity, in m²/s. Defaults to zero. */
@@ -34,6 +36,7 @@ export interface ShallowWaterState {
 export interface ShallowWaterCheckpoint extends ShallowWaterState {
   format: 'this-3d.shallow-water/1';
   producer: string;
+  readonly stateCodec?: string;
   config: string;
   bedHydrostatics?: {workOnWater: number; initialMechanicalEnergy: number};
 }
