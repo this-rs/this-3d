@@ -569,3 +569,22 @@ fn world_deltas_become_local_rotations_applied_parent_first() {
     println!("rig: worst distance between the rig's joints and the solution {worst:e}");
     assert!(worst <= 1e-12, "{worst}");
 }
+
+#[test]
+fn aim_normalizes_finite_quaternions_whose_squared_norm_overflows() {
+    for rotation in [[0.0, 0.0, 0.0, 1e200], [f64::MAX, 0.0, 0.0, f64::MAX]] {
+        let scale = rotation.into_iter().map(f64::abs).fold(0.0, f64::max);
+        for weight in [0.0, 1.0] {
+            let at = |rotation| Aim {
+                weight,
+                ..Aim::new([0.0; 3], rotation, [1.0, 0.0, 0.0])
+            };
+            let reference = solve_aim(&at(rotation.map(|x| x / scale))).unwrap();
+            let found = solve_aim(&at(rotation)).unwrap();
+            assert!(found.rotation.into_iter().all(f64::is_finite));
+            assert_eq!(found, reference);
+            let norm_sq: f64 = found.rotation.into_iter().map(|x| x * x).sum();
+            assert!((norm_sq - 1.0).abs() < 1e-12);
+        }
+    }
+}

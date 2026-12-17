@@ -124,6 +124,13 @@ fn mul(a: Quat, b: Quat) -> Quat {
 
 fn normalize(q: Quat) -> Quat {
     let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if n.is_infinite() {
+        // The input can be finite while its squared norm overflows.
+        let max = q.into_iter().map(f64::abs).fold(0.0, f64::max);
+        if max.is_finite() {
+            return normalize(q.map(|part| part / max));
+        }
+    }
     [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
 }
 

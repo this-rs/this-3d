@@ -48,6 +48,11 @@ const mul=(a,b)=>[
 ];
 function normalize(q){
   const n=Math.sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
+  if(n===Infinity){
+    // A finite quaternion can still overflow when its components are squared.
+    const max=Math.max(...q.map(Math.abs));
+    if(Number.isFinite(max))return normalize(q.map(part=>part/max));
+  }
   return [q[0]/n,q[1]/n,q[2]/n,q[3]/n];
 }
 const conjugate=q=>[-q[0],-q[1],-q[2],q[3]];
