@@ -52,6 +52,15 @@ impl core::error::Error for ChunkError {}
 /// [`GridSpec::generator_version`] whenever its output changes.
 pub trait HeightField {
     fn height(&self, x: f64, z: f64) -> f64;
+
+    /// A stable identity of everything that shapes this field's output, such
+    /// as a fingerprint of its settings. It is copied into [`ChunkKey::field`],
+    /// so two fields that differ must not share a non-zero identity. `0`
+    /// (the default) means "not identified": the host then tells fields
+    /// apart with [`GridSpec::seed`] and [`GridSpec::generator_version`].
+    fn identity(&self) -> u64 {
+        0
+    }
 }
 
 impl<F: Fn(f64, f64) -> f64> HeightField for F {
@@ -170,6 +179,29 @@ impl ChunkCoord {
 pub struct ChunkKey {
     pub coord: ChunkCoord,
     pub grid: GridSpec,
+    /// [`HeightField::identity`] of the field that produced the heights.
+    pub field: u64,
+}
+
+/// A portable text form, identical on every target:
+/// `field:seed:generator_version:cells:cell_size:x:z`, where `field`, `seed`
+/// and the IEEE-754 bits of `cell_size` are 16 lower-case hexadecimal digits.
+/// Two keys are equal exactly when their texts are.
+impl fmt::Display for ChunkKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let grid = &self.grid;
+        write!(
+            f,
+            "{:016x}:{:016x}:{}:{}:{:016x}:{}:{}",
+            self.field,
+            grid.seed,
+            grid.generator_version,
+            grid.cells,
+            grid.cell_size.to_bits(),
+            self.coord.x,
+            self.coord.z
+        )
+    }
 }
 
 /// Row-major buffers (`(cells + 1)²` vertices, upward winding), positions in
@@ -189,13 +221,52 @@ impl TerrainChunk {
         coord: ChunkCoord,
         field: &impl HeightField,
     ) -> Result<Self, ChunkError> {
+        let mut chunk = Self {
+            key: ChunkKey {
+                coord,
+                grid,
+                field: 0,
+            },
+            vertices: Vec::new(),
+            normals: Vec::new(),
+            uv: Vec::new(),
+            triangles: Vec::new(),
+        };
+        chunk.regenerate(grid, coord, field, &mut Vec::new())?;
+        Ok(chunk)
+    }
+
+    /// [`Self::generate`] into this chunk's own buffers, with `halo` as the
+    /// temporary height stencil. Once the buffers have grown to a grid's size,
+    /// generating another chunk of that grid allocates nothing. The result is
+    /// bit-identical to a fresh [`Self::generate`]. On error the key is
+    /// unchanged and the four buffers are empty.
+    pub fn regenerate(
+        &mut self,
+        grid: GridSpec,
+        coord: ChunkCoord,
+        field: &impl HeightField,
+        halo: &mut Vec<f64>,
+    ) -> Result<(), ChunkError> {
+        let Self {
+            key,
+            vertices,
+            normals,
+            uv,
+            triangles,
+        } = self;
+        vertices.clear();
+        normals.clear();
+        uv.clear();
+        triangles.clear();
+        halo.clear();
         grid.check(coord)?;
         let cells = i64::from(grid.cells);
         let size = grid.cell_size;
         let (gx, gz) = (i64::from(coord.x) * cells, i64::from(coord.z) * cells);
         let side = grid.cells as usize + 1;
-        let halo = grid.halo_side();
-        let mut heights = Vec::with_capacity(halo * halo);
+        let stride = grid.halo_side();
+        halo.reserve_exact(stride * stride);
         for j in -1..=cells + 1 {
             for i in -1..=cells + 1 {
                 let (x, z) = ((gx + i) as f64 * size, (gz + j) as f64 * size);
@@ -203,17 +274,18 @@ impl TerrainChunk {
                 if !h.is_finite() || libm::fabs(h) > MAX_HEIGHT {
                     return Err(ChunkError::InvalidHeight { x, z });
                 }
-                heights.push(h);
+                halo.push(h);
             }
         }
-        let mut vertices = Vec::with_capacity(side * side);
-        let mut normals = Vec::with_capacity(side * side);
-        let mut uv = Vec::with_capacity(side * side);
+        let heights = halo.as_slice();
+        vertices.reserve_exact(side * side);
+        normals.reserve_exact(side * side);
+        uv.reserve_exact(side * side);
         let cells = grid.cells as usize;
-        let mut triangles = Vec::with_capacity(cells * cells * 6);
+        triangles.reserve_exact(cells * cells * 6);
         for j in 0..side {
             for i in 0..side {
-                let h = (j + 1) * halo + i + 1;
+                let h = (j + 1) * stride + i + 1;
                 let (wx, wz) = (gx + i as i64, gz + j as i64);
                 vertices.push([
                     (wx as f64 * size) as f32,
@@ -222,7 +294,7 @@ impl TerrainChunk {
                 ]);
                 let nx = heights[h - 1] - heights[h + 1];
                 let ny = 2.0 * size;
-                let nz = heights[h - halo] - heights[h + halo];
+                let nz = heights[h - stride] - heights[h + stride];
                 let length = libm::sqrt(nx * nx + ny * ny + nz * nz);
                 normals.push([
                     (nx / length) as f32,
@@ -237,13 +309,12 @@ impl TerrainChunk {
                 }
             }
         }
-        Ok(Self {
-            key: ChunkKey { coord, grid },
-            vertices,
-            normals,
-            uv,
-            triangles,
-        })
+        *key = ChunkKey {
+            coord,
+            grid,
+            field: field.identity(),
+        };
+        Ok(())
     }
 }
 
