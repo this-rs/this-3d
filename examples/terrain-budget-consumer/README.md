@@ -73,3 +73,8 @@ renderer behavior in this API.
 
 For the same terrain API feeding actual browser geometry, see the
 [Three host](../../web/examples/terrain-union).
+
+The same module also pins the procedural relief of
+[`terrain_relief`](../../docs/terrain-relief.md): `relief_digest` hashes the
+bits of 4,096 heights, and `check-wasm.mjs` requires the WebAssembly build to
+return the value the native engine tests pin.

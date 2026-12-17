@@ -169,6 +169,11 @@ crate, and the core crate stays allocation-free and unchanged.
   admit a deduplicated union of up to 16 interests under one cache budget.
   See the [standalone terrain budget consumer](examples/terrain-budget-consumer)
   and [bounded terrain authoring](docs/terrain-authoring.md).
+- `terrain_relief`: a seeded procedural `HeightField` (octaves, ridges,
+  terraces, cliffs) described by a plain-data recipe. It is a pure function of
+  the point, with no global normalisation, so separately generated chunks
+  share bit-identical borders and a recipe gives the same bits natively and
+  on `wasm32`. See [procedural relief](docs/terrain-relief.md).
 - `sync`: snapshots and deltas typed by stable `EntityId` plus incarnation,
   built only through validating constructors, applied atomically. Duplicates and
   stale packets are ignored; a lost or reordered delta is reported so the host

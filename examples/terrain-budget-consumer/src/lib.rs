@@ -411,5 +411,47 @@ fn public_window_union_contract() {
     assert_eq!(run_union().seam_comparisons, 952);
 }
 
+/// FNV-1a over the bits of 4,096 procedural heights spread over ±65 km. The
+/// engine test suite pins the same value natively; `check-wasm.mjs` compares
+/// it on `wasm32`, so a recipe is shown to give the same bits on both.
+pub fn relief_digest() -> u64 {
+    use this_3d_world::terrain_relief::{Relief, ReliefRecipe};
+    let relief = Relief::new(ReliefRecipe {
+        seed: 20_261_217,
+        base: 12.0,
+        amplitude: 240.0,
+        wavelength: 900.0,
+        octaves: 7,
+        ridge: 0.6,
+        terrace_step: 18.0,
+        terrace_strength: 0.7,
+        cliff_height: 45.0,
+        cliff_wavelength: 1_300.0,
+        cliff_sharpness: 0.9,
+        ..ReliefRecipe::default()
+    })
+    .unwrap();
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    for k in 0..4096_i64 {
+        let x = ((k * 7919) % 131_071 - 65_535) as f64 * 1.03125;
+        let z = ((k * 104_729) % 131_071 - 65_535) as f64 * 0.96875;
+        for byte in relief.sample(x, z).to_bits().to_le_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    hash
+}
+
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn verify_terrain_relief() -> u64 {
+    relief_digest()
+}
+
+#[test]
+fn public_relief_contract() {
+    assert_eq!(relief_digest(), 15_284_747_399_647_863_715);
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser;

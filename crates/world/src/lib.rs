@@ -12,3 +12,5 @@ pub mod sync;
 pub mod terrain_edit;
 
 pub mod terrain_lod;
+
+pub mod terrain_relief;
