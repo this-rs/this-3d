@@ -1,7 +1,7 @@
 import {deepEqual,equal,notEqual,ok,rejects,throws} from 'node:assert/strict';
 import test from 'node:test';
 import {Vector3} from 'three';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {loadAssetGlb} from '@this-rs/3d/assets/three';
@@ -118,6 +118,65 @@ test('opt-in pack keeps a named static morph and independent skinned instances; 
    deepEqual(world.checkpoint(),before);equal(world.tick,0);
  } finally {built.dispose();world.dispose();}
 });
+test('shared static morph commits only its two levels and rolls back a late failure on disk',async t=>{
+ const folder=await mkdtemp(join(tmpdir(),'this-level-pack-morph-rollback-'));
+ t.after(()=>rm(folder,{recursive:true,force:true}));
+ const destination=join(folder,'gallery.json'), cooker=createIncrementalLevelPackCooker();
+ const levels=pairFixture();
+ const revised=staticMorph((doc,binary)=>{
+  const index=doc.meshes[0].primitives[0].targets[0].POSITION;
+  const accessor=doc.accessors[index];
+  // Only vertex 1's relative Z displacement changes: 2 -> 4 metres.
+  binary.writeFloatLE(4,doc.bufferViews[accessor.bufferView].byteOffset+5*4);
+  accessor.max[2]=4;
+ });
+ const initial={...morphFormat,assetCatalog:await createAssetCatalog([staticMorph()],{},POSITION_MORPH_PROFILE)};
+ const edited={...morphFormat,assetCatalog:await createAssetCatalog([revised],{},POSITION_MORPH_PROFILE)};
+ const before=await cooker.write(destination,levels,initial);
+ deepEqual(before.validated,['gallery','relay','untouched']);
+ const read=()=>readFile(destination,'utf8');
+ const invalid=structuredClone(levels);
+ // gallery sorts first and its revised dependency passes. relay then fails
+ // real World admission: the rigid body no longer names a scene node.
+ invalid.find(level=>level.id==='relay').document.simulation.bodies[0].id='missing';
+ await rejects(cooker.write(destination,invalid,edited),/body|node/i);
+ equal(await read(),before.text);
+
+ async function observeVisibleVertex(delta){
+  for(const id of ['gallery','relay']){
+   const packed=await loadPackedLevel(await read(),id,morphFormat);
+   const built=await buildSceneV2WithAssets(packed.document.scene,{assetCatalog:packed.assetCatalog});
+   const world=await createWorld(packed.document,{assetCatalog:packed.assetCatalog});
+   try {
+    const beforePose=world.checkpoint();
+    for(const [instance,weight] of id==='gallery'?[['flex-sheet',.25],['sister',.75]]:[['flex-sheet',.25]]){
+     const {root,clips}=built.assets.get(instance);
+     const animator=createAssetAnimator(root,clips,{approvedNames:['flex']});
+     animator.play('flex',{atTick:30});animator.sample(60);
+     setAssetMorphWeights(root,{bow:weight});built.scene.updateMatrixWorld(true);
+     close(root.getObjectByName('Sheet').getVertexPosition(1,new Vector3()).toArray(),[2,0,delta*weight]);
+    }
+    deepEqual(world.checkpoint(),beforePose);
+    world.step();equal(world.tick,1);
+   } finally {built.dispose();world.dispose();}
+  }
+ }
+ await observeVisibleVertex(2);
+ const after=await cooker.write(destination,levels,edited);
+ // A failed transaction must not advance gallery's cache revision.
+ deepEqual(after.validated,['gallery','relay']);deepEqual(after.reused,['untouched']);
+ equal(await read(),after.text);
+ const oldPack=JSON.parse(before.text),newPack=JSON.parse(after.text);
+ equal(newPack.assets[0].id,oldPack.assets[0].id);
+ notEqual(newPack.assets[0].sha256,oldPack.assets[0].sha256);
+ deepEqual(newPack.levels.find(level=>level.id==='untouched'),oldPack.levels.find(level=>level.id==='untouched'));
+ await observeVisibleVertex(4);
+ const same=await cooker.write(destination,levels,edited);
+ equal(same.text,after.text);deepEqual(same.validated,[]);
+ deepEqual(same.reused,['gallery','relay','untouched']);
+ deepEqual(await readdir(folder),['gallery.json']);
+});
+
 function assertThrowsAtomic(a,b){
  let reads=0;
  setAssetMorphWeights(a.root,{get bow(){return ++reads===1?.25:2;}});
