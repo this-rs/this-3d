@@ -256,6 +256,38 @@ fn initial_velocity_is_bounded_by_speed_like_the_web_runtime() {
 }
 
 #[test]
+fn fast_spheres_are_held_by_a_thin_dynamic_plate() {
+    // Every dynamic body has Rapier's CCD flag, and two flagged bodies are
+    // never swept against each other: without the sweep of `fast.rs` both
+    // shots pass through the 2 cm plate.
+    let trace = run(include_bytes!(
+        "../../../web/examples/native-conformance/fast-shot.json"
+    ))
+    .unwrap();
+    let trace = serde_json::to_value(&trace).unwrap();
+    let x = |tick: usize, body: usize| {
+        trace["frames"][tick - 1]["poses"][body]["position"][0]
+            .as_f64()
+            .unwrap()
+    };
+    for tick in 1..=12 {
+        assert!(x(tick, 0).abs() < 1e-3, "plate at tick {tick}");
+        assert!((x(tick, 1) + 0.06).abs() < 1e-3, "400 m/s at tick {tick}");
+        let flight = -3. + 25. * tick as f64 / 60.;
+        let expected = if tick <= 7 { flight } else { -0.06 };
+        assert!(
+            (x(tick, 2) - expected).abs() < 1e-3,
+            "25 m/s at tick {tick}"
+        );
+        let clear = -3. + 400. * tick as f64 / 60.;
+        assert!(
+            (x(tick, 3) - clear).abs() < 2e-4,
+            "clear lane at tick {tick}"
+        );
+    }
+}
+
+#[test]
 fn capsule_admits_bounded_segment_dimensions_and_rejects_unsupported_shape_properties() {
     for (field, invalid_value) in [
         ("halfHeight", json!(null)),
