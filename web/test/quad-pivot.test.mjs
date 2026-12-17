@@ -1,7 +1,8 @@
-import {deepEqual, equal, ok} from 'node:assert/strict';
+import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {Raycaster} from 'three';
+import {createSceneEditor} from '@this-rs/3d/scene-editor';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
 
@@ -50,6 +51,44 @@ test('rotated, offset quad agrees with an independent pivot/extent/UV oracle', (
     equal(agrees(wrongAxis, quality), false);
   }
 });
+
+test('editor exports the shared native quad fixture and restores its geometry on redo', () => {
+  const before = structuredClone(document);
+  const hinge = before.nodes.find(node => node.id === 'hinge');
+  const panel = before.nodes.find(node => node.id === 'panel');
+  hinge.rotation = [0,0,45];
+  panel.scale = [1.25,.5,2];
+  const editor = createSceneEditor(before);
+  const exported = () => JSON.parse(JSON.stringify(editor.snapshot()));
+
+  const edits = [
+    {id: 'hinge', rotation: [0,0,90]},
+    {id: 'panel', scale: [1.5,.5,2]}
+  ];
+  equal(editor.apply(0, edits), 1);
+  // quad_pivot.rs reads this same canonical SceneV2 fixture. Compare the
+  // parsed JSON document rather than requiring identical whitespace.
+  deepEqual(exported(), document);
+  ok(agrees(exported(), 'standard'));
+
+  equal(editor.undo(1), 2);
+  deepEqual(exported(), before);
+  equal(agrees(exported(), 'standard'), false);
+
+  throws(() => editor.apply(2, [
+    edits[0],
+    {id: 'panel', scale: [1.5,Infinity,2]}
+  ]), /finite|scale/i);
+  equal(editor.revision, 2);
+  equal(editor.canRedo, true);
+  deepEqual(exported(), before);
+
+  equal(editor.redo(2), 3);
+  const restored = exported();
+  deepEqual(restored, document);
+  ok(agrees(restored, 'standard'));
+});
+
 
 test('the visually hit panel does not create physical support', async () => {
   const world = await createWorld({format: 'this.world/1', scene: document, simulation: {}});
