@@ -1,6 +1,7 @@
 //! Admission of the atmosphere, post-processing and extra-light blocks of
-//! scene v2. The tracer does not consume them: they are validated with the
-//! same bounds as web/src/scene-environment-schema.js, then ignored.
+//! scene v2, with the same bounds as web/src/scene-environment-schema.js.
+//! Spot and hemisphere lights are traced. `environment`, `post` and the
+//! shadow-map settings are not: `unrendered.rs` reports them to the host.
 use super::{Result, check, color, number, object, xyz};
 use serde_json::Value;
 
@@ -275,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_the_full_blocks_and_traces_the_same_lights() {
+    fn accepts_the_full_blocks_traces_every_light_and_reports_the_rest() {
         let plain = Scene::parse(&doc(json!({"lights":[{"kind":"ambient"}]}))).unwrap();
         let full = Scene::parse(&doc(json!({
             "environment":{"sky":{"mode":"procedural","turbidity":4,"sunDirection":[1,2,3]},
@@ -291,7 +292,25 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(plain.lights.len(), 1);
-        assert_eq!(full.lights.len(), 2);
+        assert_eq!(full.lights.len(), 4);
+        assert!(plain.unrendered.is_empty());
+        let skipped = "accepted by the format, not rendered by this path";
+        let expected = [
+            "environment.environmentLighting",
+            "environment.exposure",
+            "environment.fog",
+            "environment.sky",
+            "environment.toneMapping",
+            "post.bloom",
+            "post.dof",
+            "post.grading",
+            "post.motionBlur",
+            "post.outline",
+            "post.ssao",
+            "lights[3].shadow.softness",
+        ]
+        .map(|path| format!("{path}: {skipped}"));
+        assert_eq!(full.unrendered, expected);
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub struct ColorRenderer {
     pixels: Vec<u8>,
     secondary: Vec<bool>,
     traced: usize,
+    meshes: crate::scene::MeshCache,
 }
 
 impl ColorRenderer {
@@ -30,6 +31,12 @@ impl ColorRenderer {
         Ok(&self.pixels)
     }
 
+    /// Fields of the last rendered scene that this path did not draw. See
+    /// [`crate::unrendered`].
+    pub fn unrendered(&self) -> &[String] {
+        self.prior.as_ref().map_or(&[], |s| &s.unrendered)
+    }
+
     /// Number of fully recomputed pixels in the latest successful frame.
     pub fn traced_pixels(&self) -> usize {
         self.traced
@@ -47,7 +54,7 @@ impl ColorRenderer {
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let scene = Scene::parse(source)?;
+        let scene = Scene::parse_with(source, &mut self.meshes)?;
         let n = (width * height) as usize;
         let layout = (width, height, samples);
         let dirty = self
@@ -91,7 +98,7 @@ impl ColorRenderer {
                     return trace::sky();
                 };
                 let m = &scene.objects[hit.object].surface;
-                secondary |= m.transmit > 0. || m.metal > 0.;
+                secondary |= m.transmit > 0. || m.metal > 0. || m.opacity < 1.;
                 scene.shade(ray, hit)
             };
             let linear = if samples == 1 {

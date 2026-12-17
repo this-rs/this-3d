@@ -39,7 +39,28 @@ impl GpuScene {
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let scene = Scene::parse(source)?;
+        let mut scene = Scene::parse(source)?;
+        // The shader knows ambient, directional and point lights and opaque
+        // or refractive surfaces. What it leaves out is reported, not drawn.
+        let lights = scene.lights.len();
+        scene
+            .lights
+            .retain(|l| !matches!(l, Light::Spot { .. } | Light::Hemisphere { .. }));
+        if scene.lights.len() < lights {
+            scene
+                .unrendered
+                .push("lights: spot and hemisphere lights are not rendered by WebGL optics".into());
+        }
+        if scene.objects.iter().any(|o| o.surface.opacity < 1.) {
+            scene
+                .unrendered
+                .push("materials: opacity is not rendered by WebGL optics".into());
+        }
+        if scene.objects.iter().any(|o| o.shape == Shape::Mesh) {
+            // The shader has analytic kernels only. A bounding box in place
+            // of the triangles would be a wrong image, not an approximation.
+            return Err("WebGL optics does not trace triangle meshes; use the CPU tracer".into());
+        }
         if scene.objects.len() > OBJECTS || scene.lights.len() > LIGHTS || scene.media.len() > 1 {
             return Err(
                 "WebGL optics supports 24 visible objects, 8 lights and 1 glass volume".into(),
@@ -51,6 +72,12 @@ impl GpuScene {
             height,
             samples,
         })
+    }
+
+    /// Authored fields the WebGL path does not draw: the list of
+    /// [`crate::unrendered`] and what the shader itself leaves out.
+    pub fn unrendered(&self) -> &[String] {
+        &self.scene.unrendered
     }
 
     /// The caller can only supply the last successfully presented frame on this canvas.
@@ -92,6 +119,7 @@ impl GpuScene {
                 Shape::Box => 1.,
                 Shape::Plane => 2.,
                 Shape::Cylinder => 3.,
+                Shape::Mesh => unreachable!("refused by parse"),
             };
             objects[0][i] = row(o.position, kind);
             objects[1][i] = row(o.half, f64::from(m.two_sided));
@@ -141,6 +169,7 @@ impl GpuScene {
                     lights[1][i] = row(power, 0.);
                     lights[2][i] = [distance as f32, decay as f32, 0., 0.];
                 }
+                Light::Spot { .. } | Light::Hemisphere { .. } => unreachable!("removed by parse"),
             }
         }
         for (name, data) in ["uLight", "uPower", "uFalloff"].into_iter().zip(&lights) {
@@ -177,5 +206,28 @@ mod tests {
         let old = GpuScene::parse(DEMO, 600, 400, 1).unwrap();
         assert_eq!(scene.regions(Some(&old)), [[0, 0, 600, 400]]);
         assert!(GpuScene::parse(DEMO, 600, 400, 3).is_err());
+    }
+
+    #[test]
+    fn meshes_are_refused_and_untraced_lights_and_opacity_are_reported() {
+        let mesh = r#"{"version":"2","nodes":[{"id":"m",
+            "mesh":{"positions":[0,0,0,1,0,0,0,1,0],"indices":[0,1,2]}}]}"#;
+        let why = GpuScene::parse(mesh, 64, 48, 1).err().unwrap();
+        assert!(why.contains("triangle meshes"), "{why}");
+        let lit = r#"{"version":"2","lights":[{"kind":"ambient"},
+            {"kind":"spot","direction":[0,-1,0]},{"kind":"hemisphere"}],
+            "materials":[{"id":"veil","opacity":0.5}],
+            "nodes":[{"id":"a","primitive":{"kind":"box"},"material":"veil"}]}"#;
+        let scene = GpuScene::parse(lit, 64, 48, 1).unwrap();
+        scene.uniforms(|name, value| {
+            if name == "uLights" {
+                assert_eq!(value, Uniform::Int(1));
+            }
+        });
+        let notes = scene.unrendered();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("lights: spot and hemisphere"));
+        assert!(notes[1].starts_with("materials: opacity"));
+        assert!(crate::unrendered(lit).unwrap().is_empty());
     }
 }
