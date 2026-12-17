@@ -3,6 +3,7 @@
 //! web/test/orthographic-parity.test.mjs, which loads the same fixture.
 use glam::DVec3 as V;
 use serde_json::{Value, json};
+#[cfg(feature = "gpu")]
 use this_3d_optics::gpu::{GpuScene, Uniform};
 use this_3d_optics::{ColorRenderer, Renderer, primary_surfaces};
 
@@ -194,6 +195,7 @@ fn retained_redraws_are_exact_when_the_viewport_is_narrower_than_the_frustum() {
     }
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn webgl_uniforms_carry_parallel_rays_and_dirty_rectangles_cover_the_change() {
     let mut doc = pair(
