@@ -7,3 +7,6 @@ console.log('WASM public terrain consumer: 612 bit-exact border-vertex compariso
 const union=instance.exports.verify_terrain_union();
 if(union!==952)throw new Error('WASM terrain union contract failed: '+union);
 console.log('WASM public terrain union: 952 bit-exact border-vertex comparisons; shared admission and release passed.');
+const relief=BigInt.asUintN(64,instance.exports.verify_terrain_relief());
+if(relief!==15284747399647863715n)throw new Error('WASM procedural relief digest differs from native: '+relief);
+console.log('WASM public procedural relief: 4096 heights bit-identical to the native digest.');
