@@ -16,3 +16,6 @@ pub mod terrain_lod;
 pub mod terrain_relief;
 
 pub mod terrain_tile;
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod web;

@@ -8,3 +8,7 @@ publish = false
 [dependencies]
 this-3d = { path = "../.." }
 libm = "0.2"
+
+[features]
+# C ABI of the terrain tile kernel for `wasm/build.sh --terrain`; wasm32 only.
+web = []
