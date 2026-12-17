@@ -18,8 +18,8 @@ const full = {
 const FULL_FINGERPRINT = '2a5adeed5fb4e403';
 const DEFAULT_FINGERPRINT = '1e64adbc167beaa2';
 const FULL_KEY = '2a5adeed5fb4e403:0000000001352961:1:64:4000000000000000:-3:5';
-const FINE_DIGEST = 3_699_515_265_504_316_379n;
-const COARSE_DIGEST = 1_082_397_223_826_287_515n;
+const FINE_DIGEST = 9_676_054_228_811_187_739n;
+const COARSE_DIGEST = 7_843_264_431_106_407_427n;
 const request = (x, z, lod = 0) => ({recipe: full, x, z, cells: 64, cellSize: 2, lod});
 
 /** FNV-1a over the bytes of positions, normals, indices and heights, as Rust `TerrainTile::digest`. */
@@ -94,7 +94,8 @@ test('a tile is bit-identical to the native one', () => {
   // World-space lattice positions, upward winding, unit normals.
   deepEqual([...fine.positions.slice(0, 3)].map((v, i) => i === 1 || v), [-384, true, 640]);
   deepEqual([fine.positions.at(-3), fine.positions.at(-1)], [-256, 768]);
-  deepEqual([...fine.indices.slice(0, 6)], [0, 65, 66, 0, 66, 1]);
+  // Each cell is split from (i + 1, j) to (i, j + 1), as a Rapier height field splits it.
+  deepEqual([...fine.indices.slice(0, 6)], [0, 65, 1, 1, 65, 66]);
   for (let n = 0; n < 65 * 65; n++) {
     const [x, y, z] = fine.normals.subarray(3 * n, 3 * n + 3);
     ok(Math.abs(Math.hypot(x, y, z) - 1) < 1e-6 && y > 0);
@@ -162,34 +163,55 @@ test('every buffer owns its memory and survives a transfer from a Worker', async
   }
 });
 
-test('the heights and the triangles describe the same ground to a physics engine', async () => {
+test('the heights and the triangles are one surface inside every cell, across seams, at every level', async () => {
   await RAPIER.init();
-  const tile = terrain.generateTile({...request(-3, 5, 1), heightOrder: 'column-major'});
-  const {cells, size, x, z} = tile;
-  const probe = build => {
-    const world = new RAPIER.World({x: 0, y: 0, z: 0});
-    build(world);
-    world.step();
-    return (px, pz) => {
-      const hit = world.castRay(new RAPIER.Ray({x: px, y: 1000, z: pz}, {x: 0, y: -1, z: 0}), 2000, true);
-      return 1000 - hit.timeOfImpact;
-    };
-  };
-  const field = probe(world => world.createCollider(
-    RAPIER.ColliderDesc.heightfield(cells, cells, tile.heights, {x: size, y: 1, z: size})
-      .setTranslation((x + 0.5) * size, 0, (z + 0.5) * size)));
-  const mesh = probe(world => world.createCollider(RAPIER.ColliderDesc.trimesh(tile.positions, tile.indices)));
-  let probes = 0;
-  for (let j = 1; j < cells; j += 3) {
-    for (let i = 1; i < cells; i += 5) {
-      const n = j * (cells + 1) + i;
-      const [px, py, pz] = tile.positions.subarray(3 * n, 3 * n + 3);
-      ok(Math.abs(field(px, pz) - py) < 1e-3, `height field at vertex ${i},${j}`);
-      ok(Math.abs(mesh(px, pz) - py) < 1e-3, `triangle mesh at vertex ${i},${j}`);
-      probes++;
+  const down = {x: 0, y: -1, z: 0};
+  let state = 20261217;
+  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (let lod = 0; lod <= 6; lod++) {
+    // Three tiles around the corner (-256, 640): two seams and the point where they meet.
+    const tiles = [[-3, 5], [-2, 5], [-3, 4]].map(([x, z]) => terrain.generateTile({...request(x, z, lod), heightOrder: 'column-major'}));
+    const {cells, cellSize, size} = tiles[0];
+    const fields = new RAPIER.World({x: 0, y: 0, z: 0}), meshes = new RAPIER.World({x: 0, y: 0, z: 0});
+    for (const tile of tiles) {
+      fields.createCollider(RAPIER.ColliderDesc.heightfield(cells, cells, tile.heights, {x: size, y: 1, z: size})
+        .setTranslation((tile.x + 0.5) * size, 0, (tile.z + 0.5) * size));
+      meshes.createCollider(RAPIER.ColliderDesc.trimesh(tile.positions, tile.indices));
     }
+    fields.step(); meshes.step();
+    const height = (world, x, z) => {
+      const hit = world.castRay(new RAPIER.Ray({x, y: 1000, z}, down), 2000, true);
+      return hit ? 1000 - hit.timeOfImpact : null;
+    };
+    // The middle of a cell on the other diagonal, from the four corners: what a
+    // mesh split the other way would show there.
+    const corner = (tile, i, j) => tile.heights[i * (cells + 1) + j];
+    let worst = 0, apart = 0, probes = 0;
+    for (let n = 0; n < 2500; n++) {
+      // Inside the L the three tiles cover, away from its outer border.
+      let [x, z] = [-384 + random() * 256, 512 + random() * 256];
+      if (x > -256 && z < 640) continue;
+      const kind = n % 5;
+      if (kind === 0) x = -256;                                      // on the seam between -3,5 and -2,5
+      else if (kind === 1) z = 640;                                  // on the seam between -3,5 and -3,4
+      else if (kind === 2) [x, z] = [x, z].map(v => (Math.floor(v / cellSize) + 0.5) * cellSize); // a cell centre
+      else if (kind === 3) x = Math.round(x / cellSize) * cellSize;  // on a lattice line
+      // Keep off the outer border of the L, where a vertical ray may graze past the last triangle.
+      if (x <= -383.5 || x >= -128.5 || z <= 512.5 || z >= 767.5 || (x >= -256 && z <= 640)) continue;
+      const [field, mesh] = [height(fields, x, z), height(meshes, x, z)];
+      ok(field !== null && mesh !== null, `lod ${lod}: a hole at ${x}, ${z}`);
+      worst = Math.max(worst, Math.abs(field - mesh));
+      probes++;
+      if (kind === 2 && x < -256 && z > 640) {
+        const [i, j] = [Math.floor((x + 384) / cellSize), Math.floor((z - 640) / cellSize)];
+        apart = Math.max(apart, Math.abs((corner(tiles[0], i, j) + corner(tiles[0], i + 1, j + 1)) / 2 - field));
+      }
+    }
+    ok(probes > 900, `lod ${lod}: ${probes} probes`);
+    ok(worst < 1e-3, `lod ${lod}: the mesh and the height field are ${worst} m apart`);
+    ok(apart > 0.05, `lod ${lod}: the probes can tell the two diagonals apart (${apart} m)`);
+    fields.free(); meshes.free();
   }
-  ok(probes > 60);
 });
 
 test('a tile becomes a Three geometry without a copy', () => {

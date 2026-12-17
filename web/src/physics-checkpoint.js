@@ -24,9 +24,12 @@ export function capturePhysics(physics) {
   const constraints = physics.constraints.map(({anchor, top, bell}) => ({
     anchor: anchor.handle, top: top.handle, bell: bell.handle
   }));
+  const terrainTiles = Array.from(physics.terrainTiles, ([key, tile]) => ({
+    key, collider: tile.collider.handle, cells: tile.cells, size: tile.size, origin: [...tile.origin]
+  }));
   return {
     format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, bytes: physics.world.takeSnapshot(),
-    tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints
+    tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints, terrainTiles
   };
 }
 
@@ -52,6 +55,11 @@ export function bindCheckpoint(physics, saved) {
   }
   for (const item of saved.props) {
     physics.props.set(item.key, {id: item.key, kind: item.kind, radius: item.radius, body: body(item.body)});
+  }
+  for (const tile of saved.terrainTiles ?? []) {
+    const shape = collider(tile.collider);
+    physics.terrainTiles.set(tile.key, {collider: shape, cells: tile.cells, size: tile.size, origin: [...tile.origin]});
+    physics.terrainHandles.add(shape.handle);
   }
   physics.constraints = saved.constraints.map(c => ({anchor: body(c.anchor), top: body(c.top), bell: body(c.bell)}));
   physics.tickCount = saved.tick;

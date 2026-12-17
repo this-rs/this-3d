@@ -39,8 +39,8 @@ fn request(x: i32, z: i32, lod: u32) -> TileRequest {
 const FULL_FINGERPRINT: u64 = 0x2a5a_deed_5fb4_e403;
 const DEFAULT_FINGERPRINT: u64 = 0x1e64_adbc_167b_eaa2;
 const FULL_KEY: &str = "2a5adeed5fb4e403:0000000001352961:1:64:4000000000000000:-3:5";
-const FINE_DIGEST: u64 = 3_699_515_265_504_316_379;
-const COARSE_DIGEST: u64 = 1_082_397_223_826_287_515;
+const FINE_DIGEST: u64 = 9_676_054_228_811_187_739;
+const COARSE_DIGEST: u64 = 7_843_264_431_106_407_427;
 
 #[test]
 fn a_recipe_has_one_fingerprint_on_every_target_and_it_is_part_of_the_key() {
@@ -135,6 +135,103 @@ fn chunks_carry_the_identity_of_their_field() {
     assert_ne!(plain.key, shaped.key);
     let editor = TerrainEditor::new(grid, relief, 16, 2).unwrap();
     assert_eq!(editor.generate_chunk(coord).unwrap().chunk.key, shaped.key);
+}
+
+/// The height a Rapier or Parry height field gives inside a cell: two
+/// triangles split along the diagonal from `(i + 1, j)` to `(i, j + 1)`.
+fn height_field(tile: &TerrainTile, x: f64, z: f64) -> f64 {
+    let grid = tile.chunk().key.grid;
+    let (cells, size) = (grid.cells() as usize, grid.cell_size());
+    let origin = tile.chunk().vertices[0];
+    let (u, w) = (
+        (x - f64::from(origin[0])) / size,
+        (z - f64::from(origin[2])) / size,
+    );
+    let (i, j) = ((u as usize).min(cells - 1), (w as usize).min(cells - 1));
+    let (fx, fz) = (u - i as f64, w - j as f64);
+    let h = |i: usize, j: usize| f64::from(tile.heights()[j * (cells + 1) + i]);
+    let (a, b, c, d) = (h(i, j), h(i + 1, j), h(i, j + 1), h(i + 1, j + 1));
+    if fx + fz <= 1.0 {
+        a + (b - a) * fx + (c - a) * fz
+    } else {
+        d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+    }
+}
+
+/// The height of the rendered mesh: the triangle of `triangles` over the point.
+fn rendered(tile: &TerrainTile, x: f64, z: f64) -> f64 {
+    let chunk = tile.chunk();
+    let grid = chunk.key.grid;
+    let (cells, size) = (grid.cells() as usize, grid.cell_size());
+    let origin = chunk.vertices[0];
+    let i = (((x - f64::from(origin[0])) / size) as usize).min(cells - 1);
+    let j = (((z - f64::from(origin[2])) / size) as usize).min(cells - 1);
+    let cell = &chunk.triangles[(j * cells + i) * 6..][..6];
+    let mut best = (f64::INFINITY, 0.0);
+    for t in cell.chunks(3) {
+        let [p, q, r] = [t[0], t[1], t[2]].map(|n| chunk.vertices[n as usize].map(f64::from));
+        let det = (q[2] - r[2]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[2] - r[2]);
+        let l0 = ((q[2] - r[2]) * (x - r[0]) + (r[0] - q[0]) * (z - r[2])) / det;
+        let l1 = ((r[2] - p[2]) * (x - r[0]) + (p[0] - r[0]) * (z - r[2])) / det;
+        let l2 = 1.0 - l0 - l1;
+        // How far outside this triangle the point is; 0 inside.
+        let outside = (-l0).max(-l1).max(-l2).max(0.0);
+        if outside < best.0 {
+            best = (outside, l0 * p[1] + l1 * q[1] + l2 * r[1]);
+        }
+    }
+    assert!(
+        best.0 < 1e-9,
+        "the point is over one of the two triangles of its cell"
+    );
+    best.1
+}
+
+#[test]
+fn the_triangles_and_a_height_field_are_one_surface_inside_every_cell_at_every_level() {
+    let relief = Relief::new(full()).unwrap();
+    let mut tile = TerrainTile::new();
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut random = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for lod in 0..=6 {
+        tile.generate(&relief, request(-3, 5, lod)).unwrap();
+        let (mut worst, mut apart) = (0.0_f64, 0.0_f64);
+        for n in 0..4_000 {
+            // Strictly inside the tile; one point in four on the cell centre,
+            // where the two possible diagonals differ most.
+            let cell = 2.0 * f64::from(1u32 << lod);
+            let (mut x, mut z) = (-384.0 + 128.0 * random(), 640.0 + 128.0 * random());
+            if n % 4 == 0 {
+                x = -384.0 + ((x + 384.0) / cell).floor() * cell + cell / 2.0;
+                z = 640.0 + ((z - 640.0) / cell).floor() * cell + cell / 2.0;
+            }
+            let (mesh, field) = (rendered(&tile, x, z), height_field(&tile, x, z));
+            worst = worst.max((mesh - field).abs());
+            // The other diagonal, for scale: what the mesh used to be.
+            let h = |dx: f64, dz: f64| height_field(&tile, x + dx, z + dz);
+            if n % 4 == 0 {
+                let half = cell / 2.0 - 1e-9;
+                let other = (h(-half, -half) + h(half, half)) / 2.0;
+                apart = apart.max((other - field).abs());
+            }
+        }
+        assert!(
+            worst < 1e-4,
+            "lod {lod}: mesh and height field differ by {worst} m"
+        );
+        assert!(
+            apart > 0.05,
+            "lod {lod}: the test can tell the diagonals apart ({apart} m)"
+        );
+    }
+    // The first cell, spelled out: (0,0) (0,1) (1,0), then (1,0) (0,1) (1,1).
+    tile.generate(&relief, request(-3, 5, 0)).unwrap();
+    assert_eq!(tile.chunk().triangles[..6], [0, 65, 1, 1, 65, 66]);
 }
 
 #[test]

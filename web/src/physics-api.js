@@ -1,6 +1,6 @@
-import {PhysicsWorld} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT, PhysicsWorld, STATIC_POSITION_LIMIT} from './physics.js';
 
-export {PhysicsWorld};
+export {DYNAMIC_POSITION_LIMIT, PhysicsWorld, STATIC_POSITION_LIMIT};
 
 // Resolve all commands against the same world, then advance exactly one tick.
 // Check the whole batch first so malformed input cannot queue a partial frame.

@@ -13,6 +13,14 @@ export function validateCollisionGroups(groups) {
   return membership*0x10000+filter;
 }
 const MAX_COMPOUND_PARTS=16;
+// Authored positions are bounded: Rapier keeps them in f32, whose step grows
+// with the distance to the origin (measured in docs/world-position-range.md).
+// A dynamic body integrates its velocity into that step: at 4 km a body
+// sliding at 0.01 m/s no longer moves at all. What never integrates a
+// velocity (fixed and kinematic bodies, terrain tiles) stays exact to a
+// fraction of a millimetre much further out.
+export const DYNAMIC_POSITION_LIMIT=1000;
+export const STATIC_POSITION_LIMIT=32768;
 const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
 const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
 // Rapier preserves the f32 magnitude it is given here, so normalize validated
@@ -103,6 +111,37 @@ function primitiveCollider(R,shape){
 }
 
 
+// A static terrain tile: a square height field of `cells` × `cells` cells,
+// `size` metres a side, whose minimum corner sits at `origin`. Heights are
+// metres above `origin[1]`. Validated whole before any Rapier object exists.
+const MAX_TILE_CELLS=256, MAX_TILE_HEIGHT=1e6;
+export function validateTerrainTile(spec){
+  if(!hasFields(spec,['heights','cells','size','origin','heightOrder','friction','collisionGroups']))
+    throw new TypeError('Invalid terrain tile: expected {heights, cells, size, origin?, heightOrder?, friction?, collisionGroups?}');
+  const {heights,cells,size,origin=[0,0,0],heightOrder='column-major',friction=.95,collisionGroups}=spec;
+  if(!Number.isInteger(cells)||cells<1||cells>MAX_TILE_CELLS)
+    throw new RangeError('terrain tile `cells` must be an integer in 1..=256');
+  if(!tupleIn([size],1,.001,MAX_TILE_HEIGHT))throw new RangeError('terrain tile `size` must be in 0.001..=1000000 metres');
+  if(!tupleIn(origin,3,-STATIC_POSITION_LIMIT,STATIC_POSITION_LIMIT)||origin[0]+size>STATIC_POSITION_LIMIT||origin[2]+size>STATIC_POSITION_LIMIT)
+    throw new RangeError('terrain tile `origin` must be [x, y, z] with the whole tile within ±'+STATIC_POSITION_LIMIT+' metres');
+  if(heightOrder!=='column-major'&&heightOrder!=='row-major')
+    throw new RangeError('terrain tile `heightOrder` must be "column-major" or "row-major"');
+  if(!tupleIn([friction],1,0,1))throw new RangeError('terrain tile `friction` must be in 0..=1');
+  const side=cells+1;
+  if(!(heights instanceof Float32Array)||heights.length!==side*side)
+    throw new TypeError('terrain tile `heights` must be a Float32Array of (cells + 1)² values');
+  for(let n=0;n<heights.length;n++)
+    if(!(Math.abs(heights[n])<=MAX_TILE_HEIGHT))throw new RangeError('terrain tile `heights` must be finite and within ±1000000 metres');
+  // Rapier reads a column-major matrix: index i × side + j for the sample i
+  // steps along +x and j along +z. Row-major input is transposed into a copy.
+  let matrix=heights;
+  if(heightOrder==='row-major'){
+    matrix=new Float32Array(heights.length);
+    for(let j=0;j<side;j++)for(let i=0;i<side;i++)matrix[i*side+j]=heights[j*side+i];
+  }
+  return {matrix,cells,size,origin,friction,groups:validateCollisionGroups(collisionGroups)};
+}
+
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
 
@@ -150,6 +189,10 @@ export class PhysicsWorld{
     this.R = RAPIER;
     this.pets = new Map();
     this.props = new Map();
+    // Terrain tiles by host ID, and their collider handles for the paths
+    // that treat terrain apart from every other solid.
+    this.terrainTiles = new Map();
+    this.terrainHandles = new Set();
     this.constraints = [];
     this.tickCount = 0;
     // Colliders added since the last step are invisible to shape casts.
@@ -199,6 +242,50 @@ export class PhysicsWorld{
     const hit=this.footContact(id,x,z,sole);
     return hit?hit.relative:null;
   }
+  // Terrain is the creation-time floor and every tile added since.
+  isTerrain=collider=>collider.handle===this.floorCollider.handle||this.terrainHandles.has(collider.handle);
+  get terrainTileCount(){return this.terrainTiles.size}
+  hasTerrainTile(id){return this.terrainTiles.has(id)}
+  #terrainCollider(spec){
+    const {matrix,cells,size,origin,friction,groups}=validateTerrainTile(spec);
+    const desc=this.R.ColliderDesc.heightfield(cells,cells,matrix,{x:size,y:1,z:size})
+      .setTranslation(origin[0]+size/2,origin[1],origin[2]+size/2).setFriction(friction);
+    if(groups!==undefined)desc.setCollisionGroups(groups);
+    // Fixed and bodiless: a tile never moves; replace it to change it.
+    return {collider:this.world.createCollider(desc),cells,size,origin:[...origin]};
+  }
+  // Static height-field terrain that can come and go after creation, keyed by
+  // a host ID. Rays, sweeps and the character controller see the change at
+  // the next refreshQueries(), advanceFrame() or step().
+  addTerrainTile(id,spec){
+    if(!['string','number'].includes(typeof id)||this.terrainTiles.has(id))throw new TypeError('Invalid or duplicate terrain tile ID');
+    const tile=this.#terrainCollider(spec);
+    this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
+    this.queriesStale=true;
+    return tile.collider;
+  }
+  // Swap the surface of a tile in one call: the new collider exists before
+  // the old one goes, and an invalid spec leaves the old one in place.
+  replaceTerrainTile(id,spec){
+    const old=this.terrainTiles.get(id);
+    if(!old)throw new RangeError('Unknown terrain tile: '+id);
+    const tile=this.#terrainCollider(spec);
+    this.terrainHandles.delete(old.collider.handle);
+    this.world.removeCollider(old.collider,true);
+    this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
+    this.queriesStale=true;
+    return tile.collider;
+  }
+  // Bodies resting on the tile are woken, so they fall on the next step.
+  removeTerrainTile(id){
+    const tile=this.terrainTiles.get(id);
+    if(!tile)return false;
+    this.terrainHandles.delete(tile.collider.handle);
+    this.world.removeCollider(tile.collider,true);
+    this.terrainTiles.delete(id);
+    this.queriesStale=true;
+    return true;
+  }
   addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.world.createCollider(staticBox(this.R,[w,h,d]),rb);this.queriesStale=true;return rb}
   addPet(id,x,z,radius=.72,elevation=0){
     const highWater=elevation>this.maxElevation?this.waterAt(x,z):null;
@@ -232,7 +319,7 @@ export class PhysicsWorld{
     const minNormal=Math.cos(this.controller.maxSlopeClimbAngle()),tolerance=this.controller.offset()+.009;
     const hit=this.world.castShape(position||pet.body.translation(),pet.body.rotation(),{x:0,y:-1,z:0},
       pet.collider.shape,0,tolerance/minNormal,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet.collider,undefined,
-      support?collider=>collider.handle===support.handle:undefined);
+      typeof support==='function'?support:support?collider=>collider.handle===support.handle:undefined);
     return !!hit&&hit.normal1.y>=minNormal&&hit.time_of_impact*hit.normal1.y<=tolerance;
   }
   obstacleHeight(id,dx,dz){
@@ -275,7 +362,7 @@ export class PhysicsWorld{
       (separating??=new Set()).add(peer.collider.handle);
     }
     const riders=ridersClearOfStep(this,id,dx,vertical,dz);
-    const terrainFilter=underground||separating?collider=>(!underground||collider.handle!==this.floorCollider.handle)&&!separating?.has(collider.handle):undefined;
+    const terrainFilter=underground||separating?collider=>(!underground||!this.isTerrain(collider))&&!separating?.has(collider.handle):undefined;
     const filter=riders?collider=>!riders.has(collider.handle)&&(!terrainFilter||terrainFilter(collider)):terrainFilter;
     const flags=this.R.QueryFilterFlags.EXCLUDE_SENSORS;
     const desired={x:dx,y:vertical,z:dz};
@@ -296,13 +383,13 @@ export class PhysicsWorld{
       let floorOnly=count>0;
       for(let i=0;floorOnly&&i<count;i++){
         const contact=this.controller.computedCollision(i);
-        floorOnly=contact?.toi===0&&contact.collider?.handle===this.floorCollider.handle&&contact.normal1.y>=.9999;
+        floorOnly=contact?.toi===0&&!!contact.collider&&this.isTerrain(contact.collider)&&contact.normal1.y>=.9999;
       }
       if(floorOnly){
         this.controller.computeColliderMovement(o.collider,{x:dx,y:0,z:dz},flags,undefined,filter);
         const tangent=this.controller.computedMovement();
         const landed={x:p.x+tangent.x,y:p.y+tangent.y,z:p.z+tangent.z};
-        if(!obstructed(tangent)&&this.hasSupport(id,landed,this.floorCollider)){
+        if(!obstructed(tangent)&&this.hasSupport(id,landed,this.isTerrain)){
           c=tangent;grounded=true;
         }
       }
@@ -328,7 +415,8 @@ export class PhysicsWorld{
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity=[0,0,0], fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0, collisionGroups, sensor}=spec;
-    if(!tupleIn(position,3,-1000,1000)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
+    const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
+    if(!tupleIn(position,3,-reach,reach)||!tupleIn(velocity,3,-100,100)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
       throw new TypeError('Invalid body parameters');
