@@ -206,6 +206,11 @@ impl fmt::Display for ChunkKey {
 
 /// Row-major buffers (`(cells + 1)²` vertices, upward winding), positions in
 /// world metres, one UV tile per cell.
+///
+/// Each cell is two triangles split along the diagonal from `(i + 1, j)` to
+/// `(i, j + 1)`. A Rapier or Parry height field built from the same heights
+/// splits its cells the same way, so the rendered mesh and that collider are
+/// the same surface inside every cell, not only at the vertices.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerrainChunk {
     pub key: ChunkKey,
@@ -305,7 +310,9 @@ impl TerrainChunk {
                 if i < cells && j < cells {
                     let n = (j * side + i) as u32;
                     let s = side as u32;
-                    triangles.extend_from_slice(&[n, n + s, n + s + 1, n, n + s + 1, n + 1]);
+                    // Split along (i + 1, j)-(i, j + 1): the diagonal of a Rapier or
+                    // Parry height field, so the mesh and that collider are one surface.
+                    triangles.extend_from_slice(&[n, n + s, n + 1, n + 1, n + s, n + s + 1]);
                 }
             }
         }

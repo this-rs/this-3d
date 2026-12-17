@@ -67,7 +67,7 @@ is a non-negative safe integer or a `bigint` up to `2 ** 64 − 1`.
 | `size` | Tile side in metres, the same at every level. |
 | `positions` | `Float32Array`, world-space XYZ of `(cells + 1)²` vertices. Vertex `j × (cells + 1) + i` is `i` steps along +x and `j` along +z. |
 | `normals` | `Float32Array`, one unit normal per vertex, from a centred stencil that reaches one sample into the neighbouring tiles. |
-| `indices` | `Uint32Array`, `cells² × 6` indices, counter-clockwise seen from +y. |
+| `indices` | `Uint32Array`, `cells² × 6` indices, counter-clockwise seen from +y. Each cell is two triangles split along the diagonal from vertex `(i + 1, j)` to vertex `(i, j + 1)`: `(i, j) (i, j + 1) (i + 1, j)`, then `(i + 1, j) (i, j + 1) (i + 1, j + 1)`. This is the split of a Rapier or Parry height field, see below. |
 | `heights` | `Float32Array`, the y of every vertex. Row-major follows the vertex order; column-major is index `i × (cells + 1) + j`, the matrix a Rapier height field takes. |
 | `minHeight`, `maxHeight` | Lowest and highest vertex height, for bounds without a scan. |
 | `coarseIndices`, `coarseError` | Only with `coarseView`: alternate indices into the same vertices and their conservative vertical error in metres. |
@@ -108,7 +108,11 @@ recipe fingerprint : seed : relief version : cells : cellSize bits : x : z
   level 0 of the tile with `2 ** n` times larger cells share a key: they are
   the same data.
 - The key is the same natively and on `wasm32`. Equal keys mean bit-identical
-  buffers on every target, for as long as the relief version is unchanged.
+  positions, normals and heights on every target, for as long as the relief
+  version is unchanged. `indices` are not terrain data: they depend only on
+  `cells` and on the engine revision (see "One surface" below), so a host
+  that stores tiles should store the vertex data and take the indices of the
+  engine it runs.
 - `heightOrder` and `coarseView` are not part of the key: they change the
   layout handed back, not the terrain.
 
@@ -129,9 +133,77 @@ key of every generated chunk.
   every level, far from the origin and across negative coordinates.
 - **Levels nest.** A vertex of level `n` is a vertex of level 0, bit for bit:
   a coarser tile never floats off the fine surface at its own vertices.
-- **Ready for physics.** In the web suite a Rapier 0.21 height field built
-  from the column-major `heights` and a triangle mesh built from `positions`
-  and `indices` return the same ground as the vertices, within 1 mm.
+- **One surface.** The rendered triangles and a height-field collider are
+  the same surface inside every cell, not only at the vertices. A height
+  field has no choice of diagonal: Rapier and Parry split each cell from
+  `(i + 1, j)` to `(i, j + 1)`, so `indices` split it there too. The native
+  suite samples the interior of the cells at levels 0 to 6 against that
+  definition (agreement to 3e-14 m); the web suite casts rays into a Rapier
+  0.21 height field built from the column-major `heights` and into a triangle
+  mesh built from `positions` and `indices`, at cell centres, on lattice
+  lines and on the seams between three neighbouring tiles, at levels 0 to 6,
+  and holds the difference under 1 mm. Both check that their probes would
+  see the other diagonal (0.8 to 3.7 m away on the test relief).
+
+  Before this revision `indices` used the other diagonal, from `(i, j)` to
+  `(i + 1, j + 1)`. Vertices, normals, heights and keys are unchanged; the
+  index buffer and therefore the two pinned tile digests changed. A host that
+  rendered `indices` over a height-field collider saw the ground and the
+  contact surface part by up to the cell's twist (metres on rough relief); a
+  host that built its own index buffer to work around it can drop it. The
+  coarse view (`coarseIndices`) is a different, coarser surface by design:
+  its distance to this one is bounded by `coarseError`.
+
+## Tiles as colliders
+
+`PhysicsWorld` takes such a tile as static ground at any time after the world
+was created, under an ID the host chooses, and gives it back by that ID:
+
+```js
+const origin = [tile.x * tile.size, 0, tile.z * tile.size];   // minimum corner
+physics.addTerrainTile(tile.key, {heights: tile.heights, cells: tile.cells, size: tile.size, origin});
+physics.replaceTerrainTile(tile.key, {heights: finer.heights, cells: finer.cells, size: finer.size, origin});
+physics.removeTerrainTile(tile.key);   // true, or false for an unknown ID
+physics.hasTerrainTile(tile.key); physics.terrainTileCount;
+```
+
+| Field | Meaning |
+|---|---|
+| `heights` | `Float32Array` of `(cells + 1)²` metres above `origin[1]`, finite, within ±1e6. Copied: the caller keeps its buffer. |
+| `cells` | Cells per side, 1 to 256. |
+| `size` | Side in metres, 0.001 to 1e6. |
+| `origin` | Minimum corner `[x, y, z]`, default `[0, 0, 0]`; the whole tile within ±32 768 m ([why](world-position-range.md)). |
+| `heightOrder` | `'column-major'` (default, index `i * (cells + 1) + j`) or `'row-major'` (index `j * (cells + 1) + i`, transposed into a copy). |
+| `friction` | 0 to 1, default 0.95, the friction of the creation-time floor. |
+| `collisionGroups` | `[membership, filter]`, as for rigid bodies. |
+
+- The tile is one fixed height-field collider with no body. Each cell is
+  split from `(i + 1, j)` to `(i, j + 1)`: the surface of `indices`.
+- A tile is validated whole before anything is created. A duplicate ID, an
+  unknown ID given to `replaceTerrainTile` or an invalid tile throws and
+  leaves the world, and the tile in place, as they were.
+- `replaceTerrainTile` creates the new collider before it removes the old
+  one, between two ticks: no tick ever sees a hole. A body resting on the old
+  surface is woken; if the new surface is higher, the solver pushes it out
+  over the following ticks, as for any overlap. Replace a tile with one whose
+  surface is close (another level of detail), not as a lift.
+- `removeTerrainTile` wakes what rested on the tile, which falls from the
+  next tick.
+- Rays, sweeps, `footContact` and the character controller see a change at
+  the next `refreshQueries()`, `advanceFrame()` or `step()`; `advanceFrame`
+  refreshes before it resolves movements, so a tile added before a frame
+  carries the actors of that frame.
+- To the character controller a tile is terrain exactly as the creation-time
+  floor is: `terrainPermeable` moves pass through it, and the flat-ground
+  recovery applies on it.
+- Tiles are part of `checkpoint()` and come back from `PhysicsWorld.restore`
+  under the same IDs. A checkpoint written before tiles existed restores
+  with none.
+- The suite adds, replaces and removes a thousand tiles and checks that the
+  collider and body counts and the size of the serialized world end where
+  they started.
+
+Without `PhysicsWorld`, the same tile is this Rapier collider:
 
 ```js
 const collider = RAPIER.ColliderDesc

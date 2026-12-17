@@ -37,6 +37,35 @@ export interface Checkpoint {
   pets: Array<{key: ActorId; body: number; collider: number; radius: number; height: number}>;
   props: Array<{key: ActorId; body: number; kind: string; radius: number}>;
   constraints: Array<{anchor: number; top: number; bell: number}>;
+  terrainTiles?: Array<{key: ActorId; collider: number; cells: number; size: number; origin: Vec3Array}>;
+}
+/**
+ * Reach, in metres from the origin on each axis, of the position of a dynamic
+ * rigid body. Positions are f32: further out, slow motion is no longer
+ * integrated faithfully (see `docs/world-position-range.md`).
+ */
+export declare const DYNAMIC_POSITION_LIMIT: 1000;
+/** Reach of what integrates no velocity: fixed and kinematic rigid bodies and terrain tiles. */
+export declare const STATIC_POSITION_LIMIT: 32768;
+/** A square height-field terrain tile for {@link PhysicsWorld.addTerrainTile}. */
+export interface TerrainTileCollider {
+  /** `(cells + 1) ** 2` heights in metres above `origin[1]`, finite, within ±1e6. */
+  heights: Float32Array;
+  /** Cells per side, an integer in 1..=256. */
+  cells: number;
+  /** Side of the tile in metres, 0.001..=1e6. */
+  size: number;
+  /** Minimum corner `[x, y, z]`; the tile spans `x..x + size` and `z..z + size`. Default `[0, 0, 0]`. */
+  origin?: Vec3Array;
+  /**
+   * `'column-major'` (default): index `i * (cells + 1) + j` for the sample `i`
+   * steps along +x and `j` along +z, as `@this-rs/3d/terrain` returns with
+   * `heightOrder: 'column-major'`. `'row-major'`: index `j * (cells + 1) + i`.
+   */
+  heightOrder?: 'column-major' | 'row-major';
+  /** 0..=1, default 0.95 (the creation-time floor). */
+  friction?: number;
+  collisionGroups?: [number, number];
 }
 export class PhysicsWorld {
   private constructor();
@@ -47,6 +76,20 @@ export class PhysicsWorld {
   readonly tickCount: number;
   /** Make colliders added since the last step visible to the next movement. */
   refreshQueries(): void;
+  /**
+   * Add a static height-field terrain tile under a new ID. Each cell is split
+   * from `(i + 1, j)` to `(i, j + 1)`, the split of `@this-rs/3d/terrain`
+   * indices. Queries and the character controller see it from the next
+   * `refreshQueries()`, `advanceFrame()` or `step()`. Throws on a duplicate ID
+   * or an invalid tile, without changing the world.
+   */
+  addTerrainTile(id: ActorId, tile: TerrainTileCollider): unknown;
+  /** Replace the tile of an existing ID; an invalid tile leaves the old one in place. */
+  replaceTerrainTile(id: ActorId, tile: TerrainTileCollider): unknown;
+  /** Remove a tile and wake what rested on it. Returns false for an unknown ID. */
+  removeTerrainTile(id: ActorId): boolean;
+  hasTerrainTile(id: ActorId): boolean;
+  readonly terrainTileCount: number;
   addActor(id: ActorId, x: number, z: number, radius?: number, elevation?: number): unknown;
   attachActorAtFeet(id: ActorId, x: number, y: number, z: number, radius: number): unknown;
   resizeActor(id: ActorId, radius: number, halfHeight?: number): void;
@@ -54,6 +97,11 @@ export class PhysicsWorld {
   makeBall(id: ActorId, x: number, y: number, z: number, options?: {radius?: number; restitution?: number; kind?: string; density?: number}): unknown;
   getPosition(id: ActorId): Vector;
   footContact(id: ActorId, x: number, z: number, sole?: number): {height: number; relative: number; normal: Vector; body: unknown} | null;
+  /**
+   * `spec.position` must lie within ±{@link DYNAMIC_POSITION_LIMIT} metres for
+   * a dynamic body and within ±{@link STATIC_POSITION_LIMIT} for a fixed or
+   * kinematic one.
+   */
   addRigidBody(id: ActorId, spec: RigidBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
   addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, limits: [number,number]): unknown;
