@@ -1,4 +1,4 @@
-import type {Checkpoint, CollisionGroups, RigidShape, Vec3Array, QuaternionArray} from './index.js';
+import type {Checkpoint, CollisionGroups, FixedConvexShape, RigidShape, Vec3Array, QuaternionArray} from './index.js';
 import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
 export type WorldJoint = {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array} & (
@@ -24,7 +24,11 @@ export type WorldDocument = {
       /** Actor-free world; unscaled root primitive matches a fixed, unjointed single cuboid. */
       {id:string; mode:'fixed'; resizeBox:true; shape:{kind:'box';halfExtents:Vec3Array};
        activation?:never; sensor?:never; transit?:never; friction?:number; restitution?:number;
-       collisionGroups?:CollisionGroups})[];
+       collisionGroups?:CollisionGroups} |
+      /** Web-only fixed convex solid with an unscaled, non-instanced scene root. */
+      {id:string; mode:'fixed'; shape:FixedConvexShape;
+        activation?:never; sensor?:never; transit?:never; resizeBox?:never; velocity?:never;
+        density?:number; friction?:number; restitution?:number; collisionGroups?:CollisionGroups})[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
     joints?: WorldJoint[];
   };
