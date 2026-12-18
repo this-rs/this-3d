@@ -44,9 +44,11 @@ export async function replayWorldJournal(source,journal,{assetCatalog,mode,signa
      journal.tick>MAX_FRAMES||!Array.isArray(journal.frames)||journal.frames.length!==journal.tick||
      !Array.isArray(journal.final)||journal.frames.some((frame,i)=>frame?.tick!==i+1||!Array.isArray(frame.commands)))
     throw new TypeError('Invalid or incomplete portable World journal');
+  signal?.throwIfAborted();
   journal=structuredClone(journal);
   const world=await createWorld(source,{assetCatalog,journalLimit:0});
   try{
+    signal?.throwIfAborted();
     const initial=world.checkpoint();
     if(initial.source!==journal.source)throw new TypeError('Journal source or asset catalog mismatch');
     const changed=initial.physics.producer!==journal.producer;

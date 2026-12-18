@@ -164,3 +164,20 @@ test('historic numeric codecs and two-leaf water exchange migrate without losing
     });
   }
 });
+
+test('portable journal respects cancellation before replay or during initialization, even from tick zero',async t=>{
+  const {exportWorldJournal,replayWorldJournal}=await import('@this-rs/3d');
+  const w=await createWorld(data.source);t.after(()=>w.dispose());
+  const journal=exportWorldJournal(w);
+  equal(journal.tick,0);
+  equal((await replayWorldJournal(data.source,journal)).report.tick,0);
+
+  const pre=new AbortController();
+  pre.abort();
+  await rejects(replayWorldJournal(data.source,journal,{signal:pre.signal}),{name:'AbortError'});
+
+  const inflight=new AbortController();
+  const replay=replayWorldJournal(data.source,journal,{signal:inflight.signal});
+  inflight.abort();
+  await rejects(replay,{name:'AbortError'});
+});
