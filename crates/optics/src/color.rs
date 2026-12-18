@@ -1,6 +1,6 @@
 //! Stateless colour evaluation and conservative reuse for a retained viewport.
 //! Neither path allocates a temporal history, depth or motion buffers.
-use crate::{Scene, encode_pixel, trace, validate_canvas};
+use crate::{PreparedStaticAssets, Scene, encode_pixel, trace, validate_canvas};
 use glam::DVec3;
 
 #[derive(Default)]
@@ -27,7 +27,21 @@ impl ColorRenderer {
         height: u32,
         samples: u32,
     ) -> Result<&[u8], String> {
-        self.draw(source, width, height, samples, true)?;
+        self.draw(source, width, height, samples, true, None)?;
+        Ok(&self.pixels)
+    }
+
+    /// Render local static assets prepared by the host, without reading files,
+    /// resolving URLs, hashing bytes or rebuilding the asset hierarchies.
+    pub fn render_with_assets(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        assets: &PreparedStaticAssets,
+    ) -> Result<&[u8], String> {
+        self.draw(source, width, height, samples, true, Some(assets))?;
         Ok(&self.pixels)
     }
 
@@ -49,12 +63,13 @@ impl ColorRenderer {
         height: u32,
         samples: u32,
         retain: bool,
+        assets: Option<&PreparedStaticAssets>,
     ) -> Result<(), String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let scene = Scene::parse_with(source, &mut self.meshes)?;
+        let scene = Scene::parse_with_assets(source, &mut self.meshes, assets)?;
         let n = (width * height) as usize;
         let layout = (width, height, samples);
         let dirty = self
@@ -171,6 +186,6 @@ pub fn render_json_with_samples(
     samples: u32,
 ) -> Result<Vec<u8>, String> {
     let mut view = ColorRenderer::default();
-    view.draw(source, width, height, samples, false)?;
+    view.draw(source, width, height, samples, false, None)?;
     Ok(view.pixels)
 }
