@@ -149,3 +149,80 @@ fn closed_dry_sill_near_balance_and_validation() {
     assert_eq!(model().advance(&mut dry, -1.), Err(ExchangeError::TimeStep));
     assert_eq!(dry, [SILL, 0.02]);
 }
+
+#[test]
+fn slot_root_reuse_preserves_native_binary64_results_across_the_sill() {
+    // Measured on the previous kernel, not rounded decimal expectations.
+    // Includes dry receiver, same level as the sill, partially wet, reverse
+    // and exactly at the slot top.
+    let m = model();
+    for (heights, expected) in [
+        (
+            [0.38, 0.04],
+            [
+                0x3fa7ea2093584395,
+                0x3f9da8ef3197407f,
+                0x3fd600b8d53ee748,
+                0x3fadbfac072d58a2,
+            ],
+        ),
+        (
+            [0.38, 0.1],
+            [
+                0x3fa7ea2093584395,
+                0x3f9d99b13ce3b2f3,
+                0x3fd601e9ac5cee57,
+                0x3fbe399d4b1d2d90,
+            ],
+        ),
+        (
+            [0.38, 0.18],
+            [
+                0x3fa6f3aa477ba147,
+                0x3f9bb63addeff005,
+                0x3fd627aeebc7f992,
+                0x3fc9347a09fa95ca,
+            ],
+        ),
+        (
+            [0.21, 0.12],
+            [
+                0x3f8b6ea726f3e86f,
+                0x3f806d3e2f3b29cf,
+                0x3fc998bed263db9d,
+                0x3fc0006d639adefe,
+            ],
+        ),
+        (
+            [0.18, 0.38],
+            [
+                0xbfa6f3aa477ba147,
+                0xbf9c9e25f482d88d,
+                0x3fcb82f35ed848e0,
+                0x3fd733be09919bdc,
+            ],
+        ),
+        (
+            [0.38, 0.3],
+            [
+                0x3fa02a234f4bf3bc,
+                0x3f9184212be4538f,
+                0x3fd6f398edb0e1cb,
+                0x3fd3e25c7eea1e77,
+            ],
+        ),
+    ] {
+        let q = m.discharge(heights).unwrap();
+        let mut next = heights;
+        let v = m.advance(&mut next, 0.7).unwrap().volume_0_to_1_m3;
+        assert_eq!(
+            [
+                q.to_bits(),
+                v.to_bits(),
+                next[0].to_bits(),
+                next[1].to_bits()
+            ],
+            expected
+        );
+    }
+}

@@ -240,9 +240,19 @@ impl RectangularSlot {
         let exposed_start = self.sill_m.max(low);
         let exposed_end = top.min(high);
         let exposed_len = (exposed_end - exposed_start).max(0.);
-        let submerged = (immersed_len / self.height_m) * sqrt(high - low);
+        let exposed_from_receiver = low >= self.sill_m;
+        let gap_root = if exposed_from_receiver {
+            sqrt(high - low)
+        } else {
+            0.
+        };
+        let submerged = (immersed_len / self.height_m) * gap_root;
         let exposed = if exposed_len > 0. {
-            let x = sqrt(high - exposed_start);
+            let x = if exposed_from_receiver {
+                gap_root
+            } else {
+                sqrt(high - exposed_start)
+            };
             let y = sqrt(high - exposed_end);
             // Stable difference of (high-z)^(3/2) at the endpoints.
             (2. / 3.) * (exposed_len / self.height_m) * ((x * x + x * y + y * y) / (x + y))
