@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 import type {Checkpoint, CollisionGroups, FixedConvexShape, RigidShape, Vec3Array, QuaternionArray} from './index.js';
 import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
@@ -132,7 +133,7 @@ export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number}[]};
-export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; journalLimit?: number}): Promise<{
+export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;

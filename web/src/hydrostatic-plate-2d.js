@@ -1,3 +1,4 @@
+import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
@@ -12,9 +13,9 @@ function need(condition,field){
 const hasKeys=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
 
 export function createHydrostaticPlate2D(options){
-  need(hasKeys(options,['nx','nz','dx','dz','gravity','density','depth','dischargeX','dischargeZ','plate','couplingSubsteps','snapshot']),
+  need(hasKeys(options,['nx','nz','dx','dz','gravity','density','depth','dischargeX','dischargeZ','plate','couplingSubsteps','snapshot','checkpointMigration']),
     'options');
-  const {nx,nz,dx,dz,gravity=9.81,density,plate,couplingSubsteps=1,snapshot}=options;
+  const {nx,nz,dx,dz,gravity=9.81,density,plate,couplingSubsteps=1,snapshot,checkpointMigration}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.01,4)&&bounded(dz,.01,4)&&bounded(gravity,.001,100)&&bounded(density,1,25_000),'units');
   need([1,2,4,8].includes(couplingSubsteps),'coupling substeps');
@@ -49,7 +50,10 @@ export function createHydrostaticPlate2D(options){
   if(couplingSubsteps!==1)configuration.push({couplingSubsteps});
   const config=JSON.stringify(configuration);
   if(snapshot!==undefined){
-    need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&snapshot.config===config,
+    if(checkpointMigration===undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER,
+      'checkpoint producer or configuration');
+    admitNumericCheckpoint(snapshot,FORMAT,checkpointMigration);
+    need(snapshot.config===config,
       'checkpoint producer or configuration');
     need(Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&bounded(snapshot.displacement,-1,1)&&
       bounded(snapshot.velocity,-.9,.9)&&Number.isFinite(snapshot.waterWork)&&Number.isFinite(snapshot.plateFluidWork),
@@ -78,7 +82,7 @@ export function createHydrostaticPlate2D(options){
   }
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,config,tick,displacement,velocity,waterWork,
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,displacement,velocity,waterWork,
       plateFluidWork,water:waterCopy()};
   }
   function step(atTick){

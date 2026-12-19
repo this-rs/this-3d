@@ -1,3 +1,4 @@
+import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
@@ -39,8 +40,8 @@ function preparePlate(value,nx,nz,dx,dz,gravity){
 // plate gets precedence, nor can either publish a partially staged update.
 export function createHydrostaticPlatePair2D(options){
   need(keys(options,['nx','nz','dx','dz','gravity','density','depth','dischargeX','dischargeZ',
-    'plates','couplingSubsteps','snapshot']),'options');
-  const {nx,nz,dx,dz,gravity=9.81,density,plates,couplingSubsteps=1,snapshot}=options;
+    'plates','couplingSubsteps','snapshot','checkpointMigration']),'options');
+  const {nx,nz,dx,dz,gravity=9.81,density,plates,couplingSubsteps=1,snapshot,checkpointMigration}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.01,4)&&bounded(dz,.01,4)&&bounded(gravity,.001,100)&&bounded(density,1,25_000),'units');
   need([1,2,4,8].includes(couplingSubsteps),'coupling substeps');
@@ -70,7 +71,10 @@ export function createHydrostaticPlatePair2D(options){
     [...initial.depth],[...initial.dischargeX],[...initial.dischargeZ]]);
   let tick=0,water=initial;
   if(snapshot!==undefined){
-    need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&snapshot.config===config,
+    if(checkpointMigration===undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER,
+      'checkpoint producer or configuration');
+    admitNumericCheckpoint(snapshot,FORMAT,checkpointMigration);
+    need(snapshot.config===config,
       'checkpoint producer or configuration');
     need(Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&Array.isArray(snapshot.plates)&&
       snapshot.plates.length===2,'checkpoint state');
@@ -98,7 +102,7 @@ export function createHydrostaticPlatePair2D(options){
   }
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,config,tick,plates:bodies.map(p=>({...p})),water:waterCopy()};
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,plates:bodies.map(p=>({...p})),water:waterCopy()};
   }
   function step(atTick){
     live();

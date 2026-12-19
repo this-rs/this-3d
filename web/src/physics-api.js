@@ -22,3 +22,5 @@ export function advanceFrame(physics, commands = []) {
   physics.step();
   return {tick: physics.tickCount, movements};
 }
+
+export {ACCEPT_PHYSICS_CHANGE,planCheckpointMigration,migrateTrustedCheckpoint} from './checkpoint-migration.js';

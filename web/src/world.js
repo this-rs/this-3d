@@ -165,7 +165,7 @@ function sphereTransit(start,end,center,radius){
 }
 
 // Headless authority: Three.js, DOM, LLM and memory are not dependencies.
-export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog}={}){
+export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog,checkpointMigration}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
   const document=structuredClone(source), cfg=normalize(document,assetCatalog);
   const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved}=cfg;
@@ -177,11 +177,11 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     ?[document,assetIds.map(id=>[id,assetCatalog.metadata(id).sha256])]
     :document);
   if(snapshot!==undefined){
-    assertWorldCheckpointProducer(snapshot);
+    assertWorldCheckpointProducer(snapshot,checkpointMigration);
     if(snapshot.source!==sourceKey||!Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK))
       throw new TypeError('Snapshot does not match world document or asset catalog');
   }
-  const world=snapshot?await PhysicsWorld.restore(snapshot.physics):await PhysicsWorld.create({gravity:pt(gravity),terrain});
+  const world=snapshot?await PhysicsWorld.restore(snapshot.physics,undefined,{checkpointMigration}):await PhysicsWorld.create({gravity:pt(gravity),terrain});
   try {
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};

@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 import type {TickReceipt, WorldSnapshot} from './world.js';
 
 export interface SpatialWaterCells {
@@ -33,6 +34,7 @@ export interface SpatialWaterExchangeOptions {
   dragCoefficient?: number;
   /** Trusted same-build checkpoint with matching options. */
   snapshot?: SpatialWaterCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 
 export interface SpatialWaterState {
@@ -89,6 +91,7 @@ export interface SpatialWaterExchange2DOptions {
   /** Opt-in frozen-source linear drag, kg/s (0–1000). Explicit impulses are then rejected. */
   dragCoefficient?: number;
   snapshot?: SpatialWaterExchange2DCheckpoint;
+  checkpointMigration?: CheckpointMigrationMode;
 }
 export interface SpatialWaterExchange2DCheckpoint {
   readonly format: 'this-3d.spatial-water-exchange-2d/1';

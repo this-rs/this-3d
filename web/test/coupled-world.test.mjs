@@ -192,3 +192,27 @@ test('paired 8 s vivarium trial isolates response to a moving source and account
   ok(enabled.mean + .5 < control.mean);
   console.log('Mean distance to beacon (m)', {enabled:enabled.mean,control:control.mean});
 });
+
+test('coupled migration preserves both clocks, field cells and kernel with a real historical inner World',async t=>{
+  const {migrateTrustedCheckpoint,ACCEPT_PHYSICS_CHANGE}=await import('@this-rs/3d');
+  const historic=JSON.parse(await readFile(new URL('./fixtures/checkpoint-migration.json',import.meta.url)),(_,v)=>
+    v?.base64?Uint8Array.from(Buffer.from(v.base64,'base64')):v);
+  const doc={format:'this.coupled/1',world:historic.source,
+    field:{size:[2,1,1],origin:[0,0,0],spacing:1,diffusion:[0,0],rates:[0,0],seeds:[{position:[.5,.5,.5],amount:[1,2]}]}};
+  const w=await open(t,doc);w.step();w.step();
+  const current=w.checkpoint();
+  // Actual pre-267 rigid bytes; current field bank with the identical source,
+  // kernel and tick. This specifically qualifies the nested owner boundary.
+  const snapshot={...current,world:historic.fixtures[0].snapshot};
+  await rejects(createCoupledWorld(doc,{wasm,snapshot}),/producer/);
+  const restore=(snapshot,checkpointMigration)=>createCoupledWorld(doc,{wasm,snapshot,checkpointMigration});
+  const {checkpoint,report}=await migrateTrustedCheckpoint(snapshot,{mode:ACCEPT_PHYSICS_CHANGE,restore});
+  equal(report.determinism,'not-guaranteed');
+  equal(checkpoint.tick,2);
+  deepEqual(checkpoint.values,current.values);
+  equal(checkpoint.kernel,current.kernel);
+  const resumed=await open(t,doc,checkpoint);
+  deepEqual(resumed.pose('shot'),historic.fixtures[0].poses[1][1]);
+  await rejects(migrateTrustedCheckpoint({...snapshot,kernel:'invalid'},
+    {mode:ACCEPT_PHYSICS_CHANGE,restore}),/kernel/);
+});

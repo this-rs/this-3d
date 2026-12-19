@@ -26,7 +26,7 @@ function inputCells(values,count,field){
 // A signed impulse between an isolated World cube and the water cell under
 // its centre, prescribed by the host or computed by local linear drag.
 export async function createSpatialWaterExchange1D(options){
-  const {cellWidth,density,bodyMass,initialBodyVelocity=0,depth,discharge,dragCoefficient,snapshot}=options??{};
+  const {cellWidth,density,bodyMass,initialBodyVelocity=0,depth,discharge,dragCoefficient,snapshot,checkpointMigration}=options??{};
   requireValue(bounded(cellWidth,.001,4),'cellWidth');
   requireValue(bounded(density,1,25_000),'density');
   requireValue(bounded(bodyMass,.01,25_000),'bodyMass');
@@ -42,7 +42,7 @@ export async function createSpatialWaterExchange1D(options){
   const config=JSON.stringify(configuration);
   if(snapshot!==undefined){
     requireValue(snapshot?.format===FORMAT&&snapshot.config===config,'checkpoint');
-    assertWorldCheckpointProducer(snapshot.world);
+    assertWorldCheckpointProducer(snapshot.world,checkpointMigration);
     requireValue(
       Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&snapshot.tick===snapshot.world?.physics?.tick&&
       snapshot.water?.depth instanceof Float64Array&&snapshot.water?.discharge instanceof Float64Array,
@@ -60,8 +60,8 @@ export async function createSpatialWaterExchange1D(options){
     {id:BODY,mode:'dynamic',density:bodyMass,shape:{kind:'box',halfExtents:[.5,.5,.5]},
       velocity:[initialBodyVelocity,0,0]},
   ]}};
-  const makeWorld=snapshot=>createWorld(source,{snapshot,journalLimit:0});
-  let world=await makeWorld(snapshot?.world);
+  const makeWorld=(snapshot,checkpointMigration)=>createWorld(source,{snapshot,journalLimit:0,checkpointMigration});
+  let world=await makeWorld(snapshot?.world,checkpointMigration);
   let disposed=false, busy=false, cleanupFailed=false;
   const live=()=>{if(disposed)throw new Error('Spatial water exchange disposed');};
 

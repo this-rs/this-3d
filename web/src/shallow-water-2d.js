@@ -1,3 +1,4 @@
+import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 
 const FILM_DEPTH=1e-10; // metres; never used as a depth floor
@@ -9,8 +10,8 @@ const bounded=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
 
 export function createShallowWater2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
-    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','outlets','snapshot'].includes(k)), 'options');
-  const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',allowDry=false,snapshot}=options;
+    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','outlets','snapshot','checkpointMigration'].includes(k)), 'options');
+  const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',allowDry=false,snapshot,checkpointMigration}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,10000)&&bounded(dz,.001,10000)&&bounded(gravity,.001,100),'units');
   need(boundary==='periodic'||boundary==='reflecting','boundary');
@@ -52,8 +53,10 @@ export function createShallowWater2D(options){
   if(authoredBed)need(authoredBed.every(value=>bounded(value,-1e4,1e4)),'bed elevation bounds');
   const bed=authoredBed?.some(value=>value!==authoredBed[0])?authoredBed:undefined;
   const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,allowDry,authoredBed&&Array.from(authoredBed),ports]);
-  if(snapshot!==undefined)need(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&
-    snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
+  if(snapshot!==undefined){
+    admitNumericCheckpoint(snapshot,FORMAT,checkpointMigration);
+    need(snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
+  }
   const validate=allowDry
     ? (h,x,z)=>need(bounded(h,0,1e4)&&(h<=FILM_DEPTH ? x===0&&z===0 :
       bounded(Math.hypot(x/h,z/h),0,1000)),'nonnegative depth, dry discharge or speed bounds')
@@ -80,7 +83,7 @@ export function createShallowWater2D(options){
     time=snapshot.time;
   }
   const state=()=>({time,depth:h.slice(),dischargeX:qx.slice(),dischargeZ:qz.slice()});
-  const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,config,drainedVolume:total(drained),outletVolumes:Array.from(drained),...state()});
+  const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,drainedVolume:total(drained),outletVolumes:Array.from(drained),...state()});
   function advance(seconds){
     need(bounded(seconds,1e-9,60)&&time+seconds>time&&time+seconds<=Number.MAX_SAFE_INTEGER,'duration');
     let H=h,X=qx,Z=qz,elapsed=0,substeps=0;

@@ -5,3 +5,6 @@ export {
   CINEMATIC_EASES, CINEMATIC_FORMAT, CINEMATIC_LIMITS, captureCinematicState, checkCinematic, cinematicTargets,
   createCinematicPlayer, eventsBetween, resolveCinematicCamera, restoreCinematicState, sampleCinematic, validateCinematic,
 } from './cinematic.js';
+
+export {ACCEPT_PHYSICS_CHANGE,planCheckpointMigration,migrateTrustedCheckpoint} from './checkpoint-migration.js';
+export {PORTABLE_WORLD_JOURNAL_FORMAT,exportWorldJournal,replayWorldJournal} from './world-journal.js';

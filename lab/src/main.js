@@ -132,7 +132,7 @@ function advance() {
     if (sim.tick >= replay.frames.length) {
       replay = null;
       playing = false;
-      report(`Relecture terminée : ${sim.tick} pas reproduits.`);
+      report(`Relecture terminée : ${sim.tick} pas de commandes appliqués (trajectoire non attestée).`);
     }
   } else {
     retainedJournals.delete(data.id);

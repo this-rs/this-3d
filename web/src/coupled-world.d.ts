@@ -1,3 +1,4 @@
+import type {CheckpointMigrationMode} from './index.js';
 import type {Vec3Array} from './index.js';
 import type {SceneAssetOptions} from './scene-schema.js';
 import type {createWorld, WorldDocument, WorldSnapshot} from './world.js';
@@ -38,5 +39,6 @@ export function createCoupledWorld(source: CoupledDocument, options: SceneAssetO
   /** Trusted field.wasm bytes from wasm/build.sh --field. */
   wasm: Uint8Array;
   snapshot?: CoupledSnapshot;
+  checkpointMigration?: CheckpointMigrationMode;
   journalLimit?: number;
 }): Promise<CoupledWorld>;

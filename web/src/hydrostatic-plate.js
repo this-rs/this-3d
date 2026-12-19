@@ -1,3 +1,4 @@
+import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater1D} from './shallow-water.js';
@@ -39,9 +40,9 @@ function plateFootprint(cell,interval,n,dx){
 // One vertical bed plate, in one cell or a bounded physical interval.
 // A fixed-tick host co-simulation, not a moving-mesh 3-D fluid solver.
 export function createHydrostaticPlate1D(options){
-  requireValue(optionsWithKeys(options,['cellWidth','gravity','density','bedElevation','depth','discharge','plate','snapshot']),
+  requireValue(optionsWithKeys(options,['cellWidth','gravity','density','bedElevation','depth','discharge','plate','snapshot','checkpointMigration']),
     'options');
-  const {cellWidth,gravity=9.81,density,depth:initialDepth,discharge:initialDischarge,bedElevation,plate,snapshot}=options;
+  const {cellWidth,gravity=9.81,density,depth:initialDepth,discharge:initialDischarge,bedElevation,plate,snapshot,checkpointMigration}=options;
   requireValue(bounded(cellWidth,.01,4),'cellWidth');
   requireValue(bounded(gravity,.001,100),'gravity');
   requireValue(bounded(density,1,25_000),'density');
@@ -63,7 +64,10 @@ export function createHydrostaticPlate1D(options){
   const config=JSON.stringify([cellWidth,gravity,density,[...h0],[...q0],[...bed],
     selection,mass,restDisplacement,preload,stiffness,damping,initialDisplacement,initialVelocity]);
   if(snapshot!==undefined){
-    requireValue(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER&&snapshot.config===config,
+    if(checkpointMigration===undefined)requireValue(snapshot?.format===FORMAT&&snapshot.producer===CHECKPOINT_PRODUCER,
+      'checkpoint producer or configuration');
+    admitNumericCheckpoint(snapshot,FORMAT,checkpointMigration);
+    requireValue(snapshot.config===config,
       'checkpoint producer or configuration');
     requireValue(Number.isInteger(snapshot.tick)&&bounded(snapshot.tick,0,MAX_TICK)&&
       bounded(snapshot.displacement,-1,1)&&bounded(snapshot.velocity,-.9,.9)&&Number.isFinite(snapshot.waterWork),
@@ -96,7 +100,7 @@ export function createHydrostaticPlate1D(options){
 
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,config,tick,displacement,velocity,waterWork,
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,displacement,velocity,waterWork,
       water:{depth:depth.slice(),discharge:discharge.slice()}};
   }
 
