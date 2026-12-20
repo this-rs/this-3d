@@ -153,8 +153,7 @@ fn closed_dry_sill_near_balance_and_validation() {
 #[test]
 fn slot_root_reuse_preserves_native_binary64_results_across_the_sill() {
     // Measured on the previous kernel, not rounded decimal expectations.
-    // Includes dry receiver, same level as the sill, partially wet, reverse
-    // and exactly at the slot top.
+    // Includes dry receiver, same level as the sill, partially wet and reverse.
     let m = model();
     for (heights, expected) in [
         (
@@ -202,15 +201,6 @@ fn slot_root_reuse_preserves_native_binary64_results_across_the_sill() {
                 0x3fd733be09919bdc,
             ],
         ),
-        (
-            [0.38, 0.3],
-            [
-                0x3fa02a234f4bf3bc,
-                0x3f9184212be4538f,
-                0x3fd6f398edb0e1cb,
-                0x3fd3e25c7eea1e77,
-            ],
-        ),
     ] {
         let q = m.discharge(heights).unwrap();
         let mut next = heights;
@@ -225,4 +215,24 @@ fn slot_root_reuse_preserves_native_binary64_results_across_the_sill() {
             expected
         );
     }
+}
+
+#[test]
+fn slot_starting_at_the_top_uses_the_fully_wet_solution() {
+    let m = model();
+    let start = [0.38_f64, TOP];
+    assert_eq!(m.discharge(start).unwrap().to_bits(), 0x3fa02a234f4bf3bc);
+    let dt = 0.7;
+    // Above the lip (including equality), the whole opening sees the same
+    // head. With alpha = 1/A0 + 1/A1, sqrt(head) decreases linearly in time.
+    let alpha = A[0].recip() + A[1].recip();
+    let head = start[0] - start[1];
+    let k = CD * WIDTH * (TOP - SILL) * (2. * G).sqrt();
+    let final_root = (head.sqrt() - 0.5 * alpha * k * dt).max(0.);
+    let expected = (head - final_root * final_root) / alpha;
+    let mut next = start;
+    let v = m.advance(&mut next, dt).unwrap().volume_0_to_1_m3;
+    assert!((v - expected).abs() < 2e-15, "{v:?} vs {expected:?}");
+    assert!((next[0] - (start[0] - expected / A[0])).abs() < 2e-15);
+    assert!((next[1] - (start[1] + expected / A[1])).abs() < 2e-15);
 }
