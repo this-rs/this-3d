@@ -175,7 +175,8 @@ impl RectangularSlot {
         if low > self.submerged.port_top_m {
             return self.submerged.advance(surfaces_m, dt_s);
         }
-        if dt_s == 0. || self.ordered_discharge(high, low) == 0. {
+        let initial_discharge = self.ordered_discharge(high, low);
+        if dt_s == 0. || initial_discharge == 0. {
             return Ok(Exchange {
                 volume_0_to_1_m3: 0.,
             });
@@ -196,7 +197,19 @@ impl RectangularSlot {
         // because donor pressure decreases and receiver pressure increases.
         // Retain the lower root bracket of v = dt*Q(h(v)), never an upper
         // bracket that would overdraw. Runtime is bounded independent of dt.
-        let (mut lower, mut upper) = (0., bound);
+        // Inventory alone is an excessively wide bracket on tiny steps:
+        // with 64 halvings, a positive transfer can then round down to
+        // zero in the receipt even though the flow law is nonzero.
+        // Q is non-increasing, so dt*Q(initial) also bounds the solution.
+        // Leave the ordinary bracket unchanged; use two times the flow
+        // bound in the extreme regime to allow for floating-point rounding.
+        let flow_bound = dt_s * initial_discharge;
+        let upper_bound = if flow_bound < bound / 4_294_967_296. {
+            2. * flow_bound
+        } else {
+            bound
+        };
+        let (mut lower, mut upper) = (0., upper_bound);
         for _ in 0..64 {
             let v = lower + (upper - lower) * 0.5;
             if v == lower || v == upper {
