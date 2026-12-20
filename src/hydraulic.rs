@@ -72,10 +72,16 @@ impl SubmergedLink {
         if surfaces_m.iter().any(|h| *h <= self.port_top_m) {
             return Err(ExchangeError::UnsubmergedPort);
         }
+        Ok(self.advance_wet(surfaces_m, dt_s))
+    }
+
+    // Internal callers may start with the receiver exactly at the lip.
+    // The public SubmergedLink contract remains strictly above the lip.
+    fn advance_wet(self, surfaces_m: &mut [f64; 2], dt_s: f64) -> Exchange {
         if surfaces_m[0] == surfaces_m[1] || self.conductance == 0. || dt_s == 0. {
-            return Ok(Exchange {
+            return Exchange {
                 volume_0_to_1_m3: 0.,
-            });
+            };
         }
         let hi = usize::from(surfaces_m[1] > surfaces_m[0]);
         let lo = 1 - hi;
@@ -100,9 +106,9 @@ impl SubmergedLink {
         }
         *surfaces_m = next;
         let direction = if hi == 0 { 1. } else { -1. };
-        Ok(Exchange {
+        Exchange {
             volume_0_to_1_m3: direction * (swept * reduced_area),
-        })
+        }
     }
 }
 
@@ -161,8 +167,9 @@ impl RectangularSlot {
         Ok(if surfaces_m[0] > surfaces_m[1] { q } else { -q })
     }
 
-    /// Exact fully submerged step where possible, otherwise one bounded
-    /// backward-Euler step of the signed inventory transfer. Refuses invalid
+    /// Exact fully submerged step where possible, otherwise a bounded
+    /// backward-Euler partial segment up to the lip, then an exact wet
+    /// remainder when the receiver crosses it. Refuses invalid
     /// input atomically; neither dry sill nor equal levels can be overshot.
     pub fn advance(self, surfaces_m: &mut [f64; 2], dt_s: f64) -> Result<Exchange, ExchangeError> {
         if !(0. ..=3600.).contains(&dt_s) {
@@ -172,8 +179,9 @@ impl RectangularSlot {
         let hi = usize::from(surfaces_m[1] > surfaces_m[0]);
         let lo = 1 - hi;
         let (high, low) = (surfaces_m[hi], surfaces_m[lo]);
-        if low > self.submerged.port_top_m {
-            return self.submerged.advance(surfaces_m, dt_s);
+        let top = self.submerged.port_top_m;
+        if low >= top {
+            return Ok(self.submerged.advance_wet(surfaces_m, dt_s));
         }
         let initial_discharge = self.ordered_discharge(high, low);
         if dt_s == 0. || initial_discharge == 0. {
@@ -193,6 +201,32 @@ impl RectangularSlot {
                 (low + v / b).clamp(low, equilibrium),
             )
         };
+        // Find when the existing implicit segment reaches the lip:
+        // v_lip = t_lip * Q(depths(v_lip)). If equilibrium is at/below
+        // the lip, the receiver cannot enter fully submerged flow.
+        if equilibrium > top {
+            let at_lip = (top - low) * b;
+            let (donor_at_lip, _) = depths(at_lip);
+            let q_lip = self.ordered_discharge(donor_at_lip, top);
+            if q_lip > 0. && at_lip < bound {
+                let t_lip = at_lip / q_lip;
+                if dt_s >= t_lip {
+                    let mut lip_surfaces = *surfaces_m;
+                    lip_surfaces[hi] = donor_at_lip;
+                    lip_surfaces[lo] = top;
+                    let wet = self.submerged.advance_wet(&mut lip_surfaces, dt_s - t_lip);
+                    let volume = (at_lip + wet.volume_0_to_1_m3.abs()).min(bound);
+                    // Reconstruct from the original inventory rather than
+                    // committing two separately rounded surface updates.
+                    let (h, l) = depths(volume);
+                    surfaces_m[hi] = h;
+                    surfaces_m[lo] = l;
+                    return Ok(Exchange {
+                        volume_0_to_1_m3: if hi == 0 { volume } else { -volume },
+                    });
+                }
+            }
+        }
         // Along fixed total inventory, Q decreases with exchanged volume
         // because donor pressure decreases and receiver pressure increases.
         // Retain the lower root bracket of v = dt*Q(h(v)), never an upper
