@@ -370,6 +370,21 @@
    ]
   },
   {
+   "id": "physics-concurrent-init-not-shared",
+   "issue": 15,
+   "why": "Worlds created or restored at the same time each start the physics backend again and end up as one world.",
+   "file": "web/src/physics.js",
+   "find": "const initRapier=()=>rapierReady??=RAPIER.init().catch(error=>{rapierReady=undefined;throw error;});",
+   "replace": "const initRapier=()=>RAPIER.init();",
+   "tests": [
+    "test/world-concurrent-create.test.mjs"
+   ],
+   "fails": [
+    "worlds created at the same time, before any other, are separate worlds",
+    "worlds restored at the same time in a fresh process are separate worlds too"
+   ]
+  },
+  {
    "id": "nav-volume-ignored",
    "issue": 176,
    "why": "the planner stands the agent wherever there is ground, whatever its volume",

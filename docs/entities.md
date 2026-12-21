@@ -87,9 +87,12 @@ largest population of one-node entities next to a floor is **255**; a
 thousand is refused at admission, before any world exists. One tick carries
 at most 32 births. The test builds 1, 100 and 255 entities and reports, on
 the machine that runs it and without any claim: about 0.2, 2.4 and 1.4 ms
-per tick, and checkpoints of 88 thousand, 4.0 million and 10.8 million
-characters once serialized as JSON — roughly 42 thousand characters per
-body, which is the cost that bounds this design long before the step time.
+per tick, and checkpoints of 10.6 kB, 387 kB and 1.03 MB (binary physics
+state plus the JSON around it) — about 4 kB per body. An earlier version of
+this page gave figures about ten times larger: they counted the characters of
+`JSON.stringify`, which writes each byte of the binary state as an
+`"index":value` pair, and were a measure of that encoding, not of the
+checkpoint.
 
 ## Limits
 
