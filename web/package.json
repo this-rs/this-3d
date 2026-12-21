@@ -13,6 +13,10 @@
       "types": "./presentation/spatial-audio.d.ts",
       "import": "./presentation/spatial-audio.js"
     },
+    "./ui-anchors": {
+      "types": "./presentation/ui-anchors.d.ts",
+      "import": "./presentation/ui-anchors.js"
+    },
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.js"
@@ -221,7 +225,7 @@
     "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs",
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs && node scripts/ui-anchors-browser.cjs",
     "optics": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && python3 -m http.server 8031 --bind 127.0.0.1",
     "optics:offline": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/optics-offline.mjs && node scripts/leptos-offline.mjs"
   },

@@ -737,6 +737,147 @@
    "fails": [
     "a trace is the only source of faults: every lost receipt is asked for once and resent once"
    ]
+  },
+  {
+   "id": "ui-projection-flipped",
+   "issue": 180,
+   "why": "Anchors are placed with the screen Y axis upside down.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "out.y=rect.top+(1-ndc[1])/2*rect.height;",
+   "replace": "out.y=rect.top+(1+ndc[1])/2*rect.height;",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "anchors land where the renderer’s own camera projects them, for perspective and orthographic views"
+   ]
+  },
+  {
+   "id": "ui-behind-camera-projected",
+   "issue": 180,
+   "why": "A point behind the camera is given a screen position.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "    if(!(clip[3]>EPSILON)){out.state='behind';return out;}\n",
+   "replace": "",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "anchors land where the renderer’s own camera projects them, for perspective and orthographic views"
+   ]
+  },
+  {
+   "id": "ui-direction-ignores-side",
+   "issue": 180,
+   "why": "A directional move may go to a target that is not in that direction.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "if(item===from||along<=EPSILON)continue;",
+   "replace": "if(item===from)continue;",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "the same script on keyboard, gamepad and touch gives the same actions, the same focus and the same activations"
+   ]
+  },
+  {
+   "id": "ui-tap-takes-farthest",
+   "issue": 180,
+   "why": "A tap on overlapping targets takes the one farthest from the camera.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": ".sort((a,b)=>a.depth-b.depth||byOrder(a,b))[0];",
+   "replace": ".sort((a,b)=>b.depth-a.depth||byOrder(a,b))[0];",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "a tap focuses and activates the nearest target under it; outside every target nothing happens"
+   ]
+  },
+  {
+   "id": "ui-applied-while-blurred",
+   "issue": 180,
+   "why": "Actions are applied although the window has lost focus.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "      if(sample.focused===false)return events;\n",
+   "replace": "",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "focus is dropped, never moved, when its anchor leaves the view or is disabled; a blurred window activates nothing"
+   ]
+  },
+  {
+   "id": "ui-focus-kept-on-hidden-anchor",
+   "issue": 180,
+   "why": "Focus stays on an anchor that left the view or was disabled.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "      if(focused!==null&&!focusable().some(item=>item.id===focused))move(null,'unavailable',events);\n",
+   "replace": "",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "focus is dropped, never moved, when its anchor leaves the view or is disabled; a blurred window activates nothing"
+   ]
+  },
+  {
+   "id": "ui-disabled-anchor-focusable",
+   "issue": 180,
+   "why": "A disabled anchor can be focused and activated.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "items.filter(item=>item.interactive&&!item.disabled&&item.state==='visible')",
+   "replace": "items.filter(item=>item.interactive&&item.state==='visible')",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "focus is dropped, never moved, when its anchor leaves the view or is disabled; a blurred window activates nothing"
+   ]
+  },
+  {
+   "id": "ui-unnamed-anchor-accepted",
+   "issue": 180,
+   "why": "An anchor without a label is accepted.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "  if(typeof label!=='string'||!label.trim()||label.length>120)throw new TypeError(id+': an anchor needs a label of 1 to 120 characters');\n",
+   "replace": "",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "every focusable anchor is described with a role, a name and its place; unnamed or too small targets are refused"
+   ]
+  },
+  {
+   "id": "ui-small-target-accepted",
+   "issue": 180,
+   "why": "A target under 24 CSS pixels is accepted.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "side>=UI_MIN_TARGET&&side<=MAX_TARGET",
+   "replace": "side>=1&&side<=MAX_TARGET",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "every focusable anchor is described with a role, a name and its place; unnamed or too small targets are refused"
+   ]
+  },
+  {
+   "id": "ui-target-not-centred",
+   "issue": 180,
+   "why": "A target is laid out beside its anchor instead of around it; seen by the real-browser check.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "left:out.x-anchor.size[0]/2,top:out.y-anchor.size[1]/2",
+   "replace": "left:out.x,top:out.y",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
   }
  ]
 }

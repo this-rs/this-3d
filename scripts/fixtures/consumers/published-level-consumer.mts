@@ -18,6 +18,7 @@ import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordI
   NET_VERSION, type HostVerdict, type InjectionTrace, type NetMessage} from '@this-rs/3d/session';
 import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
+import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
 import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
   type WorldSnapshot} from '@this-rs/3d/world';
 import type {AssetRevisionPreview} from '@this-rs/3d/asset-revisions';
@@ -321,6 +322,24 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   world.step([], {despawns: despawnEntities(world, ['north.box'], 1)});
   assert.deepEqual(resolveNodePoses(level.document, world).absent, ['north.box']);
   world.dispose();
+}
+{
+  // UI anchors with no DOM: the identity view puts the origin in the middle of the drawing area.
+  const anchors: UiAnchor[] = [
+    {id: 'go', position: [0, 0, 0], label: 'Start', role: 'button'},
+    {id: 'score', position: [.5, .5, 0], label: 'Score: 0', role: 'status'},
+    {id: 'gone', position: [3, 0, 0], label: 'Off screen', role: 'button'}];
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const projected = projectAnchors(anchors, {viewProjection: identity, rect: {left: 0, top: 0, width: 200, height: 100}});
+  assert.deepEqual(projected.map(item => [item.state, item.x, item.y]), [['visible', 100, 50], ['visible', 150, 25], ['outside', null, null]]);
+  const ring = createFocusRing();
+  ring.update(projected);
+  const events: FocusEvent[] = ring.apply({pressed: ['ui.next', 'ui.activate']});
+  assert.deepEqual(events, [{type: 'focus', from: null, to: 'go', cause: 'next'}, {type: 'activate', id: 'go'}]);
+  assert.deepEqual(ring.pointer({x: 100, y: 50}), [{type: 'activate', id: 'go'}]);
+  assert.equal(ring.describe().focusOrder.length, 1);
+  assert.throws(() => projectAnchors([{id: 'tiny', position: [0, 0, 0], label: 'Tiny', role: 'button', target: [UI_MIN_TARGET - 1, 44]}],
+    {viewProjection: identity, rect: {left: 0, top: 0, width: 200, height: 100}}), RangeError);
 }
 const rest: Pose = {hip: {rotation: [0, 0, 0, 1], position: [0, 1, 0]}};
 assert.deepEqual(blendPoses(rest).hip?.position, [0, 1, 0]);

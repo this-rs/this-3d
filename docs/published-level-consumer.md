@@ -36,6 +36,7 @@ nothing else:
 | Another texture | a different pack and resource identity, the same receipts |
 | Module port | the logic the prefab names is supplied by the host, pushes once, and its push is in the journal |
 | Input host | a command for the current tick is accepted, one too far ahead is refused |
+| UI anchors | a world point lands in the middle of the drawing area, focus and activation follow an input sample and a tap, an undersized target is refused |
 | Session | over encoded bytes: greeting welcomed, command accepted, a command of another run refused, another wire version refused; a recorded fault trace replays the same fates and throws past its end |
 
 The script also imports, with their types, the other entry points delivered
