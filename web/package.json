@@ -89,6 +89,10 @@
       "types": "./src/world.d.ts",
       "import": "./src/world.js"
     },
+    "./modules": {
+      "types": "./src/modules.d.ts",
+      "import": "./src/modules.js"
+    },
     "./navigation": {
       "types": "./src/navigation.d.ts",
       "import": "./src/navigation.js"

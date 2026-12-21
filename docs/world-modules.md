@@ -1,0 +1,99 @@
+# Host modules: declared capabilities, budgets and reload at the tick boundary
+
+`@this-rs/3d/modules` is a port for host-supplied behaviour that should
+not live in the engine core. A module is a pure tick function. The host
+hands it only what it declared and was granted, bounds what it may return,
+and can replace it between two ticks with rollback.
+
+```js
+import {MODULE_API, createModuleHost} from '@this-rs/3d/modules';
+
+const host = createModuleHost(world, {grants: {seeker: ['pose', 'raycast', 'intent:scout']}});
+host.register({
+  api: MODULE_API, id: 'seeker', version: 1,
+  requires: ['pose', 'intent:scout'],
+  budget: {commands: 4, stateBytes: 256, millis: 2},
+  tick({tick, state, view}) {
+    const me = view.pose('scout').position;
+    return {state: {steps: (state?.steps ?? 0) + 1}, intents: [{actor: 'scout', move: [1, 0]}]};
+  },
+});
+const {receipt, modules} = host.step(hostCommands, hostOptions);
+host.stage(nextVersion);   // takes effect, or is rolled back, at the next step
+```
+
+**This is not a sandbox.** A module is ordinary JavaScript in the host's
+process: nothing here stops it from importing the world or looping forever.
+The port gives trusted code a narrow, checked contract; it does not make
+untrusted code safe.
+
+## Contract
+
+- **Capabilities.** World reads by name (`pose`, `raycast`, the overlap and
+  sweep queries, `rigidBodyKinematics`, `rigidBodyReference`, `jointState`,
+  `removal`), `observe:<actor>`, `intent:<actor>` and `wrench:<body>`. A
+  module must declare what it uses in `requires`, and every entry must be in
+  the host's grant for that module ID, or registration is refused. The view
+  it receives is frozen and holds only what it declared: a granted but
+  undeclared read is not handed over.
+- **Output.** `{state, intents, wrenches}` and nothing else. An intent is
+  accepted only for an actor the module may command, a wrench only for a body
+  it may push; moves stay in the unit disc, forces within 10⁶. The host adds
+  the tick itself.
+- **State.** JSON, held by the host, copied before each call and bounded in
+  bytes. The module keeps nothing between ticks that the host cannot see,
+  save and migrate.
+- **Budgets.** Commands per tick, state bytes, and optionally milliseconds
+  on the host's clock. Any overrun, a thrown error, an unknown output key or
+  a forbidden target is a **fault**: that tick's whole output is discarded,
+  the last good state stays, and the report carries the reason. After
+  `maxStrikes` consecutive faults (default 3) the module is suspended until
+  `resume`; a good tick clears the count.
+- **Reload.** `stage(module)` refuses a statically invalid replacement at
+  once. A valid one is tried at the next tick boundary: its `migrate`
+  receives the old state and version (a version change with no `migrate` is
+  refused), then it runs that tick. If either step fails, the old module runs
+  that tick with its old state and the report says `rolled-back` and why.
+- **One world step.** All accepted commands and the host's own go to a
+  single `world.step`. If the world refuses the batch, nothing is committed:
+  module states, strikes and staged replacements are as they were.
+- **Replay needs no module.** Module output becomes ordinary receipt
+  commands, so a journal replays on a world with no module host.
+
+## Verified
+
+`cd web && node --test test/modules.test.mjs` (6 tests):
+
+- an authorized module walks its actor toward a crate; a cold world replays
+  all 60 receipts with no module, and two hosts agree tick for tick;
+- the view of a module holds exactly `pose`, `observe.guard` and `tick`
+  although `raycast` was granted too; fourteen malformed definitions and
+  four ungranted capability lists are refused;
+- a read-only module (rays and observations every tick) leaves 40 receipts
+  and the checkpoint identical to a world without it;
+- nine kinds of fault (foreign actor, too many commands, move outside the
+  disc, oversized state, cyclic state, extra output key, forbidden wrench,
+  thrown error, no output) each move nothing, keep the last good state and
+  give their reason; an injected clock triggers the time budget, three in a
+  row suspend the module and `resume` restores it;
+- five failing replacements (no migration, migration throws, migrated state
+  too large, first tick faults, first tick throws) are rolled back with the
+  old module, journal, poses and state identical to a host that never staged
+  anything; a valid one migrates its state and takes over on that tick;
+- a tick the world refuses leaves module state, checkpoint and journal
+  untouched and the staged replacement still pending.
+
+Eleven injected defects in the host (ungranted read handed over, grant not
+checked, foreign intent accepted, each of the three budgets ignored, faulty
+state kept, failed replacement installed, missing migration tolerated, no
+suspension, state committed before the world's refusal) each make the test
+fail.
+
+## Limits
+
+No isolation, pre-emption or memory accounting: the time budget is read
+after the call returns, and a module that never returns is not stopped. No
+dependencies or ordering between modules beyond ID order, no module-to-module
+messages, no access to births, removals or resizes, no persistence of module
+state in the world checkpoint (the host saves `state(id)` itself), and no
+installed-consumer or browser run of this port.
