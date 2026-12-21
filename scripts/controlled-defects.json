@@ -2125,6 +2125,221 @@
     "each family answers only when it is asked for; without targets the result is the earlier one",
     "sphere overlap uses actual compound parts, including parent/part rotation and empty regions"
    ]
+  },
+  {
+   "id": "publication-view-before-world",
+   "issue": 173,
+   "why": "The view is changed before the world has accepted the step.",
+   "file": "web/support/cell-publication.js",
+   "find": "        receipt=world.step(commands,{...stepOptions,spawns:[...stepOptions.spawns??[],...births],despawns:[...stepOptions.despawns??[],...removals]});\n",
+   "replace": "        for(const row of change.added)if(!row.replaces)view.show(row.cell,row.resource.visual);\n        receipt=world.step(commands,{...stepOptions,spawns:[...stepOptions.spawns??[],...births],despawns:[...stepOptions.despawns??[],...removals]});\n",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a corrupt or late replacement keeps the pair that is there; a step the world refuses publishes neither half"
+   ]
+  },
+  {
+   "id": "publication-replacement-respawns",
+   "issue": 173,
+   "why": "A new view of a resident cell asks the world for a new body.",
+   "file": "web/support/cell-publication.js",
+   "find": "change.added.filter(row=>!row.replaces&&row.resource.body!==null)",
+   "replace": "change.added.filter(row=>row.resource.body!==null)",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a corrupt or late replacement keeps the pair that is there; a step the world refuses publishes neither half"
+   ]
+  },
+  {
+   "id": "publication-collision-stays-behind",
+   "issue": 173,
+   "why": "A cell leaves the view but its body stays in the world.",
+   "file": "web/support/cell-publication.js",
+   "find": "const removals=change.removed.filter(row=>row.resource.body!==null)",
+   "replace": "const removals=change.removed.filter(()=>false)",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a journey with reversals and requests that never arrive: view, collision and queries agree at every tick and seam"
+   ]
+  },
+  {
+   "id": "publication-view-stays-behind",
+   "issue": 173,
+   "why": "A cell leaves the world but stays on stage.",
+   "file": "web/support/cell-publication.js",
+   "find": "for(const row of change.removed){shown.delete(key(row.cell));onStage('hide',row.cell,row.resource.visual);}",
+   "replace": "for(const row of change.removed){shown.delete(key(row.cell));}",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a journey with reversals and requests that never arrive: view, collision and queries agree at every tick and seam"
+   ]
+  },
+  {
+   "id": "publication-swap-shown-twice",
+   "issue": 173,
+   "why": "A replacement is put on stage beside the view it replaces.",
+   "file": "web/support/cell-publication.js",
+   "find": "          if(row.replaces)onStage('swap',row.cell,row.resource.visual,row.replaces.visual);\n          else onStage('show',row.cell,row.resource.visual);",
+   "replace": "          onStage('show',row.cell,row.resource.visual);",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a corrupt or late replacement keeps the pair that is there; a step the world refuses publishes neither half"
+   ]
+  },
+  {
+   "id": "publication-view-fault-thrown",
+   "issue": 173,
+   "why": "A view that throws breaks the step after the world has advanced.",
+   "file": "web/support/cell-publication.js",
+   "find": "    try{view[name](cell,...args);}\n    catch(error){faults.push({tick:lastTick,cell:[...cell],call:name,reason:String(error?.message??error)});}",
+   "replace": "    view[name](cell,...args);",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a corrupt or late replacement keeps the pair that is there; a step the world refuses publishes neither half"
+   ]
+  },
+  {
+   "id": "residency-refresh-takes-a-slot",
+   "issue": 173,
+   "why": "A new revision of a resident cell takes the loading slot of a cell that is arriving.",
+   "file": "web/support/cell-residency.js",
+   "find": "const noSlot=!row.resident&&arriving()>=maxLoading;",
+   "replace": "const noSlot=count('loading')>=maxLoading;",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "when only the level of detail changes, the view is swapped and the world never hears of it"
+   ]
+  },
+  {
+   "id": "residency-refresh-counts-as-a-cell",
+   "issue": 173,
+   "why": "A new revision of a resident cell is counted as one more cell, and retires a spare one.",
+   "file": "web/support/cell-residency.js",
+   "find": "const noRoom=row.resident?replacing()>=maxReplacing:occupied()>=maxResident;",
+   "replace": "const noRoom=held()>=maxResident;",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "when only the level of detail changes, the view is swapped and the world never hears of it"
+   ]
+  },
+  {
+   "id": "residency-waiting-for-a-slot-retires",
+   "issue": 173,
+   "why": "A cell that only waits for a loading slot retires a spare cell.",
+   "file": "web/support/cell-residency.js",
+   "find": "          if(noRoom&&!row.resident)crowded++;\n",
+   "replace": "          crowded++;\n",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "waiting for a loading slot retires nothing; a new revision has a budget of its own"
+   ]
+  },
+  {
+   "id": "residency-late-result-installed",
+   "issue": 173,
+   "why": "A result that arrives after its request was cancelled is installed.",
+   "file": "web/support/cell-residency.js",
+   "find": "      if(row.loading?.token!==mine){stats.discarded++;release(resource);return;}\n",
+   "replace": "",
+   "tests": [
+    "test/cell-residency.test.mjs"
+   ],
+   "fails": [
+    "a cancelled request is never published, even when its loader ignores the abort and finishes late"
+   ]
+  },
+  {
+   "id": "residency-failed-replacement-drops-resident",
+   "issue": 173,
+   "why": "A replacement that fails takes the resident version with it.",
+   "file": "web/support/cell-residency.js",
+   "find": "      row.loading=undefined;\n      row.failed=String(error?.message??error);",
+   "replace": "      row.loading=undefined;row.resident=undefined;\n      row.failed=String(error?.message??error);",
+   "tests": [
+    "test/cell-publication.test.mjs",
+    "test/cell-residency.test.mjs"
+   ],
+   "fails": [
+    "a corrupt or late replacement keeps the pair that is there; a step the world refuses publishes neither half",
+    "a failed or late replacement keeps the resident version; a refused commit publishes nothing"
+   ]
+  },
+  {
+   "id": "residency-resource-never-released",
+   "issue": 173,
+   "why": "What a cell held is never released.",
+   "file": "web/support/cell-residency.js",
+   "find": "const release=resource=>{stats.disposed++;resource.dispose();};",
+   "replace": "const release=resource=>{stats.disposed++;};",
+   "tests": [
+    "test/cell-publication.test.mjs"
+   ],
+   "fails": [
+    "a journey with reversals and requests that never arrive: view, collision and queries agree at every tick and seam"
+   ]
+  },
+  {
+   "id": "publication-collision-stays-behind-in-browser",
+   "issue": 173,
+   "why": "A cell leaves the view but its body stays: in a real browser the world refuses its rebirth and the journey stops.",
+   "file": "web/support/cell-publication.js",
+   "find": "const removals=change.removed.filter(row=>row.resource.body!==null)",
+   "replace": "const removals=change.removed.filter(()=>false)",
+   "command": [
+    "node",
+    "scripts/cell-streaming-browser.cjs"
+   ],
+   "fails": [
+    "Invalid, conflicting or stale host spawn"
+   ]
+  },
+  {
+   "id": "residency-resource-never-released-in-browser",
+   "issue": 173,
+   "why": "What a cell held is never released: in a real browser, WebGL objects are left behind.",
+   "file": "web/support/cell-residency.js",
+   "find": "const release=resource=>{stats.disposed++;resource.dispose();};",
+   "replace": "const release=resource=>{stats.disposed++;};",
+   "command": [
+    "node",
+    "scripts/cell-streaming-browser.cjs"
+   ],
+   "fails": [
+    "views made and released"
+   ]
+  },
+  {
+   "id": "residency-refresh-takes-a-slot-in-browser",
+   "issue": 173,
+   "why": "A finer view delays the collision of a cell that is arriving: the page no longer produces the world of Node.",
+   "file": "web/support/cell-residency.js",
+   "find": "const noSlot=!row.resident&&arriving()>=maxLoading;",
+   "replace": "const noSlot=count('loading')>=maxLoading;",
+   "command": [
+    "node",
+    "scripts/cell-streaming-browser.cjs"
+   ],
+   "fails": [
+    "the journal of the page is not the journal of Node"
+   ]
   }
  ]
 }

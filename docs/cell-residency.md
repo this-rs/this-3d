@@ -33,11 +33,18 @@ residency.commit(world.tick, ({added, removed}) => {
   within `loadRadius` of the focus cell (Chebyshev distance) are requested,
   nearest first, then by column and row. Resident cells are kept up to
   `keepRadius`: that gap is the hysteresis.
-- **Budgets.** At most `maxLoading` requests in flight. Resident, loading and
-  waiting cells together never exceed `maxResident`, which must hold the whole
-  load radius. When a wanted cell has no room, the farthest resident cells
-  nobody asked for are retired at the next commit. Replacing a resident cell
-  needs one free slot while both versions exist.
+- **Budgets.** At most `maxLoading` new cells in flight. The cells held
+  (resident, arriving or waiting) never exceed `maxResident`, which must hold
+  the whole load radius. When a new cell finds no room, the farthest spare
+  cells (beyond the load radius) are retired at the next commit; a cell that
+  only waits for a loading slot retires nothing.
+- **A new revision has a budget of its own.** At most `maxReplacing` (default
+  1) new revisions of resident cells are in flight or waiting for their
+  commit. While both versions of a cell exist it holds one resource more, so
+  the resources held can reach `maxResident + maxReplacing`; but asking for a
+  new revision never makes another cell leave and never takes the loading slot
+  of a cell that is arriving. Before this rule a refresh could do both: see
+  [cell-publication.md](cell-publication.md).
 - **Cancellation.** A request for a cell that leaves the keep radius gets its
   `AbortSignal`. Whether or not the loader honours it, a result that arrives
   after cancellation is disposed at once and never published; asking for the

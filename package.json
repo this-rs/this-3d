@@ -70,6 +70,10 @@
       "types": "./web/support/cell-residency.d.ts",
       "import": "./web/support/cell-residency.js"
     },
+    "./cell-publication": {
+      "types": "./web/support/cell-publication.d.ts",
+      "import": "./web/support/cell-publication.js"
+    },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"
