@@ -1,5 +1,6 @@
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import test from 'node:test';
+import {checkpointBytes} from '../support/checkpoint-size.mjs';
 import {COMPOSITION_FORMAT, createCompositionLibrary} from '@this-rs/3d/compositions';
 import {describeEntities, despawnEntities, ENTITY_SCHEMA, resolveNodePoses, spawnEntities} from '@this-rs/3d/entities';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
@@ -236,7 +237,7 @@ test('the supported limit is 256 bodies and 32 births per tick; cost is reported
       equal(resolveNodePoses(source, world).nodes.length, count + 1);
       const started = performance.now();
       for (let k = 0; k < 30; k++) world.step();
-      report.push(`${count + 1} bodies: ${((performance.now() - started) / 30).toFixed(2)} ms per tick, checkpoint ${JSON.stringify(world.checkpoint()).length} characters`);
+      report.push(`${count + 1} bodies: ${((performance.now() - started) / 30).toFixed(2)} ms per tick, checkpoint ${checkpointBytes(world.checkpoint()).total} bytes`);
     } finally { world.dispose(); }
   }
   t.diagnostic(report.join('; ') + ' (this machine, not a qualified profile)');

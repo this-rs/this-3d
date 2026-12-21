@@ -200,6 +200,13 @@ function assertRapierVersion() {
 
 // Only the checked static factory can authorize decoding a legacy snapshot.
 const migratedCheckpoint=Symbol('migrated checkpoint');
+// Rapier's loader instantiates its WebAssembly module again for every call
+// that starts before the first has finished, and each new instance replaces
+// the one earlier worlds were built in: their handles then address the same
+// world. One shared promise, so one instance whatever the callers do.
+let rapierReady;
+const initRapier=()=>rapierReady??=RAPIER.init().catch(error=>{rapierReady=undefined;throw error;});
+
 export class PhysicsWorld{
   // Contact events: every known collider by Rapier handle, with the host
   // reference an event names it by. Empty cost until a body opts in.
@@ -213,12 +220,12 @@ export class PhysicsWorld{
   #fresh=[];
   #velocity={x:0,y:0,z:0};
   #unswept=false;
-  static async create(options){await RAPIER.init();assertRapierVersion();return new PhysicsWorld(options)}
+  static async create(options){await initRapier();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
   static async restore(checkpoint, options, {checkpointMigration}={}) {
     const migrating=assertPhysicsCheckpointProducer(checkpoint,checkpointMigration);
-    await RAPIER.init();
+    await initRapier();
     return new PhysicsWorld(options, checkpoint, migrating?{token:migratedCheckpoint,mode:checkpointMigration}:undefined);
   }
 

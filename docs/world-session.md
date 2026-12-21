@@ -112,7 +112,7 @@ command the authority applied was applied at the tick it named. The journal
 replayed with no network gives the same checkpoint.
 
 **Sizes.** Largest command 88 bytes, request 52, greeting 122, welcome 69,
-receipt 435 for two actors. A checkpoint of this world is 85,818 characters.
+receipt 435 for two actors. A checkpoint of this world is 10,655 bytes.
 Per peer and tick: about 110 bytes up, 579 bytes down including resends.
 
 **Load**, clean link, every actor commanding every tick:

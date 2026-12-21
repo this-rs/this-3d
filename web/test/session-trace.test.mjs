@@ -5,6 +5,7 @@ import {createWorld} from '@this-rs/3d/world';
 import {MOTION_STEP} from '@this-rs/3d/motion';
 import {recordInjections, replayInjections} from '@this-rs/3d/session';
 import {SPEED, bench, distance, source} from '../support/session-bench.mjs';
+import {checkpointBytes} from '../support/checkpoint-size.mjs';
 
 // 2 to 5 ticks each way, 12 % loss, 10 % duplication (unequal delays reorder),
 // and fifty ticks during which nothing reaches or leaves beta.
@@ -91,9 +92,9 @@ test('under that trace: bounded error, exact convergence, late commands refused,
   ok(report[0].blind>report[0].worst*1.3,`alpha: uncorrected ${report[0].blind} m against reconciled ${report[0].worst} m`);
   deepEqual([...run.peers[1].statuses].sort(),['connecting','live','silent'],'beta went through the outage');
   // Sizes: a command, a request and a receipt for two actors, against one checkpoint of this world.
-  const checkpoint=JSON.stringify(run.world.checkpoint()).length;
+  const checkpoint=checkpointBytes(run.world.checkpoint()).total;
   ok(host.largest.rcpt<=600&&report.every(row=>row.largest.cmd<=110&&row.largest.need<=64&&row.largest.hello<=128),JSON.stringify([host.largest,report.map(row=>row.largest)]));
-  ok(checkpoint>100*host.largest.rcpt,`a checkpoint is ${checkpoint} characters: none of these messages is one`);
+  ok(checkpoint>10*host.largest.rcpt,`a checkpoint is ${checkpoint} bytes: none of these messages is one`);
   ok(host.throttled===0&&host.malformed===0&&host.oversize===0&&host.unsendable===0&&host.input.queued===0);
   // The same journal read back with no network.
   const offline=await createWorld(source);
