@@ -169,6 +169,10 @@
       "types": "./src/shallow-water-2d.d.ts",
       "import": "./src/shallow-water-2d.js"
     },
+    "./thin-film": {
+      "types": "./src/thin-film.d.ts",
+      "import": "./src/thin-film.js"
+    },
     "./coupled-world": {
       "types": "./src/coupled-world.d.ts",
       "import": "./src/coupled-world.js"
