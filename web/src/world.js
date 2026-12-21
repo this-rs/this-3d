@@ -507,6 +507,98 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       }
       return nearest;
     };
+    // Oriented box and capsule volumes reuse the sphere-query traversal,
+    // filters and solid-box policy. Capsules follow the authored local-Y axis.
+    const volumeIdentity=[0,0,0,1];
+    const queryVolume=(kind,query,label)=>{
+      const {center,rotation=volumeIdentity}=query;
+      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(rotation,4,-2,2)||Math.abs(Math.hypot(...rotation)-1)>1e-6||
+         (kind==='box'?!vec(query.halfExtents,3,.001,QUERY_LIMIT)
+           :!finite(query.radius,.001,QUERY_LIMIT)||!finite(query.halfHeight,.001,QUERY_LIMIT)))
+        throw new TypeError('Invalid world '+label+' bounds');
+      const norm=Math.hypot(...rotation), [x,y,z,w]=rotation.map(value=>value/norm);
+      return {position:pt(center),rotation:{x,y,z,w},
+        shape:kind==='box'?new world.R.Cuboid(...query.halfExtents):new world.R.Capsule(query.halfHeight,query.radius)};
+    };
+    const rotated=({x,y,z,w},[vx,vy,vz])=>{
+      const tx=2*(y*vz-z*vy), ty=2*(z*vx-x*vz), tz=2*(x*vy-y*vx);
+      return [vx+w*tx+y*tz-z*ty,vy+w*ty+z*tx-x*tz,vz+w*tz+x*ty-y*tx];
+    };
+    const intersectsVolume=(volume,position,collider,solid)=>solid
+      ?volume.shape.intersectsShape(position,volume.rotation,solid.shape,solid.position,solid.rotation)
+      :collider.intersectsShape(volume.shape,position,volume.rotation);
+    const volumeKeys={box:['halfExtents'],capsule:['radius','halfHeight']};
+    const overlapVolume=kind=>query=>{
+      live();
+      const label=kind+' overlap';
+      object(query,['center','rotation',...volumeKeys[kind],'mode','excludeBodyIds','maxHits'],'world '+label);
+      const {mode,excludeBodyIds=[],maxHits=32}=query;
+      const volume=queryVolume(kind,query,label);
+      if(!int(maxHits,1,256))throw new TypeError('Invalid world '+label+' bounds');
+      const excluded=queryExclusions(mode,excludeBodyIds);
+      const hits=[];
+      // Read committed colliders directly: no broad-phase refresh or mutation.
+      for(const id of bodyIds){
+        const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
+        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const body=world.props.get(id)?.body;
+        if(!body)continue;
+        const parts=[];
+        for(let i=0;i<body.numColliders();i++){
+          const collider=body.collider(i);
+          if(!intersectsVolume(volume,volume.position,collider,solidBoxForVolume(bodyMode,shape,i,collider)))continue;
+          if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
+          parts.push(i);
+        }
+        if(parts.length)hits.push({id,mode:bodyMode,parts});
+      }
+      return {tick:tickNow(),hits,truncated:false};
+    };
+    const sweepVolume=kind=>query=>{
+      live();
+      const label=kind+' sweep';
+      object(query,['center','rotation',...volumeKeys[kind],'direction','maxDistance','mode','excludeBodyIds'],'world '+label);
+      const {center,direction,maxDistance,mode,excludeBodyIds=[]}=query;
+      const volume=queryVolume(kind,query,label);
+      if(!vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(maxDistance,1e-6,QUERY_LIMIT))
+        throw new TypeError('Invalid world '+label+' bounds');
+      const length=Math.hypot(...direction);
+      if(length<1e-9)throw new TypeError('Degenerate world '+label+' direction');
+      const excluded=queryExclusions(mode,excludeBodyIds);
+      const unit=direction.map(value=>value/length), velocity=pt(unit);
+      let nearest;
+      for(const id of bodyIds){
+        const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
+        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
+        const body=world.props.get(id)?.body;
+        if(!body)continue;
+        for(let part=0;part<body.numColliders();part++){
+          const collider=body.collider(part);
+          const solid=solidBoxForVolume(bodyMode,shape,part,collider);
+          // Same starting-overlap policy as sweepSphere: block at zero
+          // distance without inventing a contact normal.
+          if(intersectsVolume(volume,volume.position,collider,solid))return {
+            id,mode:bodyMode,part,tick:tickNow(),distance:0,center:[...center],initialOverlap:true,normal:null,
+          };
+          if(nearest?.distance===0)continue;
+          const hit=solid
+            ?volume.shape.castShape(volume.position,volume.rotation,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
+            :collider.castShape(stationary,volume.shape,volume.position,volume.rotation,velocity,0,maxDistance,true);
+          if(!hit)continue;
+          const distance=hit.time_of_impact;
+          if(!finite(distance,0,maxDistance)||(nearest&&distance>=nearest.distance))continue;
+          // Rapier reports the normal in the moving volume's local frame:
+          // bring it to world space, then face it against the sweep.
+          const toward=rotated(volume.rotation,xyz(solid?hit.normal1:hit.normal2)), norm=Math.hypot(...toward);
+          if(!Number.isFinite(norm)||norm===0)continue;
+          nearest={id,mode:bodyMode,part,tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
+            initialOverlap:false,normal:toward.map(value=>-value/norm||0)};
+        }
+      }
+      return nearest;
+    };
+    const overlapBox=overlapVolume('box'), overlapCapsule=overlapVolume('capsule');
+    const sweepBox=sweepVolume('box'), sweepCapsule=sweepVolume('capsule');
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
       const own=pose(id), origin=own.position, ownBody=getBody(id), visible=[];
@@ -701,7 +793,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     };
     const handle={
       get tick(){return tickNow()},pose,boxGeometry,
-      rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,step,
+      rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');

@@ -93,6 +93,19 @@ export type WorldSphereSweep = Omit<WorldSphereOverlap,'maxHits'> & {
   /** Maximum travel of the sphere centre in metres. Direction is normalized. */
   maxDistance: number;
 };
+/** Optional unit quaternion [x,y,z,w] (within 1e-6, then normalized); identity by default. */
+type WorldVolumeRotation = {rotation?: QuaternionArray};
+/** Oriented box volume in world metres; same filters and limits as the sphere overlap. */
+export type WorldBoxOverlap = Omit<WorldSphereOverlap,'radius'> & WorldVolumeRotation & {halfExtents: Vec3Array};
+/** Capsule volume along its local Y axis, as for authored capsule colliders. */
+export type WorldCapsuleOverlap = WorldSphereOverlap & WorldVolumeRotation & {halfHeight: number};
+type WorldVolumeTravel = {
+  direction: readonly [number, number, number];
+  /** Maximum travel of the volume centre in metres. Direction is normalized; the rotation is fixed. */
+  maxDistance: number;
+};
+export type WorldBoxSweep = Omit<WorldBoxOverlap,'maxHits'> & WorldVolumeTravel;
+export type WorldCapsuleSweep = Omit<WorldCapsuleOverlap,'maxHits'> & WorldVolumeTravel;
 export type WorldSphereSweepHit = {
   id: string;
   mode: WorldBodyMode;
@@ -151,6 +164,14 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   overlapSphere(query: WorldSphereOverlap): WorldSphereOverlapResult;
   /** Sweep against committed authored bodies; returns the first hit or undefined. */
   sweepSphere(query: WorldSphereSweep): WorldSphereSweepHit | undefined;
+  /** Oriented box against committed authored bodies; same result contract as overlapSphere. */
+  overlapBox(query: WorldBoxOverlap): WorldSphereOverlapResult;
+  /** Local-Y capsule against committed authored bodies; same result contract as overlapSphere. */
+  overlapCapsule(query: WorldCapsuleOverlap): WorldSphereOverlapResult;
+  /** Translate an oriented box; first hit with a world-space normal, or undefined. */
+  sweepBox(query: WorldBoxSweep): WorldSphereSweepHit | undefined;
+  /** Translate a local-Y capsule; first hit with a world-space normal, or undefined. */
+  sweepCapsule(query: WorldCapsuleSweep): WorldSphereSweepHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
