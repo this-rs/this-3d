@@ -114,6 +114,10 @@
       "types": "./web/src/world.d.ts",
       "import": "./web/src/world.js"
     },
+    "./modules": {
+      "types": "./web/src/modules.d.ts",
+      "import": "./web/src/modules.js"
+    },
     "./navigation": {
       "types": "./web/src/navigation.d.ts",
       "import": "./web/src/navigation.js"
