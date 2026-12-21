@@ -1,0 +1,101 @@
+# Input scheduling and client-side prediction
+
+`@this-rs/3d/prediction` adds the two halves that sit either side of a
+transport the engine does not own:
+
+- `createInputHost(world, {actors, maxLead})` queues commands addressed to a
+  tick and applies them when the authoritative world reaches it.
+- `createPredictedClient({createWorld, source, actor, window})` predicts local
+  input ahead of the authority and reconciles when receipts arrive.
+
+```js
+// client
+const command = client.input([1, 0]);          // predicts one tick
+if (command) send(command);                    // {actor, tick, move}
+await client.receive(receiptFromHost);         // any order, duplicates allowed
+client.pose('alpha');                          // predicted
+for (const tick of client.missing()) askAgain(tick);
+
+// host
+host.submit(commandFromClient);                // 'accepted' | 'stale' | 'early' | 'duplicate' | 'unknown'
+broadcast(host.step());                        // the tick receipt
+resend(host.receipt(tick));                    // from the journal
+```
+
+## What crosses the boundary
+
+Only commands and tick receipts: plain, versioned JSON that a host can
+inspect, sign or filter. No physics checkpoint is ever sent. A client holds
+the same world document and reproduces the authority by replaying receipts.
+
+## Rules
+
+- **A late command is refused.** A command for a tick the host has passed is
+  `stale`; it is never applied at a later tick. Commands more than `maxLead`
+  ticks ahead are `early`, a second command for the same actor and tick is a
+  `duplicate`, and an actor the host was not created for is `unknown`.
+- **Receipts are applied in tick order.** Early receipts wait (at most
+  `window` of them), duplicates and already-confirmed ticks are counted and
+  ignored, and a receipt further than `window` ahead is dropped.
+- **Every receipt is checked.** The client replays the receipt's commands on
+  its confirmed world and compares the result with the receipt. A difference
+  means this build cannot follow that authority: the client becomes
+  `desynchronized` and refuses further use. Node and browsers are not assumed
+  to agree bit for bit; this is where a disagreement surfaces.
+- **Reconciliation.** If the receipt equals what was predicted for that tick,
+  nothing else happens. Otherwise the predicted world is rebuilt from the
+  confirmed state and local input still pending is replayed over it.
+- **Bounded lead.** Prediction stops `window` ticks ahead of confirmation:
+  `input` returns `undefined` and predicts nothing until receipts arrive.
+- **Reconnection** is a replay of the missed receipts from the host journal.
+  The journal keeps the world's `journalLimit` receipts (1,024 by default);
+  beyond that a client cannot catch up and must be started again with a host
+  that still holds the whole run.
+
+## Measured
+
+`cd web && node --test test/prediction.test.mjs` (5 tests, about 25 s). A
+seeded link model adds 2 to 5 ticks of delay each way, 12% loss and 10%
+duplication, which also reorders. One host, two clients, one real Rapier
+world each, a shared crate both can push, 360 ticks:
+
+| Quantity | alpha | beta |
+| --- | --- | --- |
+| Largest error of the predicted own position | 0.26 m | 0.20 m |
+| Same inputs with no reconciliation (control) | 0.37 m | 0.54 m |
+| Largest lead over confirmation | 17 ticks | 18 ticks |
+| Rollbacks / matched receipts | 311 / 45 | 311 / 47 |
+| Ticks re-simulated | 3,081 | 3,018 |
+
+106 commands and 107 receipts were lost, 65 messages duplicated, 7 commands
+arrived stale and 61 duplicated at the host. After traffic stops, each
+client's confirmed checkpoint equals the host's and its predicted poses equal
+the authoritative ones exactly; the uncorrected control stays more than 0.2 m
+away. The host journal replayed with no network reproduces the same
+checkpoint. Largest command: 46 bytes of JSON; largest receipt: 391 bytes.
+
+On a clean link own prediction is exact after the first command, and a
+client alone in a world confirms 120 receipts with no rollback.
+
+Nine injected defects (no reconciliation, stale command applied late, stale
+receipts re-applied, receipts not verified, pending input not replayed,
+unbounded lead, unbounded receipt buffer, receipts applied in arrival order,
+duplicate commands accepted) each make the test fail.
+
+## Limits
+
+- **Cost.** A rollback restores a whole world from a checkpoint: 26 ms median
+  for a restore plus 8 ticks on a 2-core Xeon 2.3 GHz, with an 86 kB
+  checkpoint. That is longer than one 60 Hz tick, and with another player
+  moving almost every receipt causes one. This slice proves convergence and
+  bounds, not real-time cost.
+- Another player's input is not predicted: their motion is seen late and
+  corrected by rollback.
+- Actor intents only. Host wrenches, births and removals are replayed from
+  receipts but cannot be predicted by a client.
+- No interest management, snapshots or deltas for late joiners, smoothing of
+  corrections, clock synchronisation, or byte-level codec. The pose
+  snapshot/delta producer in [replication-authority](replication-authority.md)
+  is a separate, render-only path.
+- Same build on both sides in every test. No native Rust client, no browser
+  run, no real socket.
