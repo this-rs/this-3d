@@ -73,6 +73,10 @@
       "types": "./presentation/pose-blend.d.ts",
       "import": "./presentation/pose-blend.js"
     },
+    "./asset-revisions": {
+      "types": "./presentation/asset-revisions.d.ts",
+      "import": "./presentation/asset-revisions.js"
+    },
     "./cinematic/three": {
       "types": "./src/cinematic-three.d.ts",
       "import": "./src/cinematic-three.js"
