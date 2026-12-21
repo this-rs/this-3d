@@ -1154,6 +1154,90 @@
    "fails": [
     "a trailing space is refused"
    ]
+  },
+  {
+   "id": "rigid-friction-lost",
+   "issue": 175,
+   "why": "The friction of a body is not given to its collider: a block that should hold slides.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(0).setRestitution(restitution);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is not accounted for is reported"
+   ]
+  },
+  {
+   "id": "rigid-restitution-lost",
+   "issue": 175,
+   "why": "The restitution of a body is not given to its collider.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(friction).setRestitution(0);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a body that crosses many wall thicknesses in one tick does not tunnel, and leaves with the restitution it was given"
+   ]
+  },
+  {
+   "id": "rigid-fast-body-not-swept",
+   "issue": 175,
+   "why": "A body that has become fast is not swept ahead of its step: it sinks into what it hits.",
+   "file": "web/src/physics.js",
+   "find": "body.setSoftCcdPrediction(fast?SWEEP_DISTANCE:0);",
+   "replace": "body.setSoftCcdPrediction(0);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a body that crosses many wall thicknesses in one tick does not tunnel, and leaves with the restitution it was given"
+   ]
+  },
+  {
+   "id": "rigid-gravity-reversed",
+   "issue": 175,
+   "why": "Gravity is handed to the backend with the wrong sign.",
+   "file": "web/src/physics.js",
+   "find": "    }else this.world=new RAPIER.World(gravity);",
+   "replace": "    }else this.world=new RAPIER.World({x:gravity.x,y:-gravity.y,z:gravity.z});",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
+  },
+  {
+   "id": "rigid-host-force-lost",
+   "issue": 175,
+   "why": "A force asked for by the host is not applied.",
+   "file": "web/src/world.js",
+   "find": "          if(hasForce)body.addForce(pt(force),true);",
+   "replace": "          if(hasForce)body.addForce(pt(force.map(v=>v*.5)),true);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
+  },
+  {
+   "id": "rigid-host-torque-reversed",
+   "issue": 175,
+   "why": "A torque asked for by the host is applied the other way round.",
+   "file": "web/src/world.js",
+   "find": "          if(hasTorque)body.addTorque(pt(torque),true);",
+   "replace": "          if(hasTorque)body.addTorque(pt(torque.map(v=>-v)),true);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
   }
  ]
 }
