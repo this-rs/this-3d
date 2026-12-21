@@ -9,7 +9,9 @@ const sample = {id: 'sample', issue: 1, why: 'x', file: 'docs/scene-primitives.m
 test('the manifest is well formed and every entry names an issue, a reason and a witness', () => {
   a.equal(validate(manifest.defects), manifest.defects);
   a.ok(manifest.defects.length >= 12);
-  for (const change of [{id: 'Not_An_Id'}, {issue: '168'}, {why: ''}, {replace: sample.find}, {tests: []}, {fails: []}, {note: 'x'}])
+  validate([{...sample, tests: undefined, command: ['node', 'scripts/x.cjs']}]);
+  for (const change of [{id: 'Not_An_Id'}, {issue: '168'}, {why: ''}, {replace: sample.find}, {tests: []}, {fails: []}, {note: 'x'},
+    {command: ['node', 'x']}, {tests: undefined}])
     a.throws(() => validate([{...sample, ...change}]), TypeError, JSON.stringify(change));
   a.throws(() => validate([sample, sample]), /repeated/);
 });
