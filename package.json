@@ -110,6 +110,14 @@
       "types": "./web/presentation/pose-blend.d.ts",
       "import": "./web/presentation/pose-blend.js"
     },
+    "./pose-graph": {
+      "types": "./web/presentation/pose-graph.d.ts",
+      "import": "./web/presentation/pose-graph.js"
+    },
+    "./pose-three": {
+      "types": "./web/presentation/pose-three.d.ts",
+      "import": "./web/presentation/pose-three.js"
+    },
     "./asset-revisions": {
       "types": "./web/presentation/asset-revisions.d.ts",
       "import": "./web/presentation/asset-revisions.js"

@@ -85,6 +85,14 @@
       "types": "./presentation/pose-blend.d.ts",
       "import": "./presentation/pose-blend.js"
     },
+    "./pose-graph": {
+      "types": "./presentation/pose-graph.d.ts",
+      "import": "./presentation/pose-graph.js"
+    },
+    "./pose-three": {
+      "types": "./presentation/pose-three.d.ts",
+      "import": "./presentation/pose-three.js"
+    },
     "./asset-revisions": {
       "types": "./presentation/asset-revisions.d.ts",
       "import": "./presentation/asset-revisions.js"

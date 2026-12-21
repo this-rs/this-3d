@@ -1,6 +1,6 @@
-# Qualification des 13 issues ouvertes de this-3d
+# Qualification des 12 issues ouvertes de this-3d
 
-**Instantané du 21 décembre 2026 à `f342caf2`.** Il remplace celui pris le même jour à `c1aac5f9` : huit lots ont été clos depuis l’instantané à 21 lignes (#168, #169, #170, #172, #174, #175, #176, #180) et quittent la liste ; leurs suites décalées sont de nouvelles issues, listées plus bas. Les lignes des treize issues restantes n’ont pas été réauditées, sauf #6, #14, #15 et #165. Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 13 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 et les huit lots clos sont des prérequis, pas des issues ouvertes. #274, RFC ouverte le 17 décembre, n’a aucun témoin fusionné et n’est pas qualifiée ici.
+**Instantané du 21 décembre 2026 à `6f8463a1`.** Il remplace celui pris le même jour à `f342caf2` : neuf lots ont été clos depuis l’instantané à 21 lignes (#168, #169, #170, #171, #172, #174, #175, #176, #180) et quittent la liste ; leurs suites décalées sont de nouvelles issues, listées plus bas. Les lignes des treize issues restantes n’ont pas été réauditées, sauf #6, #14, #15 et #165. Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 13 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 et les huit lots clos sont des prérequis, pas des issues ouvertes. #274, RFC ouverte le 17 décembre, n’a aucun témoin fusionné et n’est pas qualifiée ici.
 
 Source machine : [engine-backlog-qualification.json](engine-backlog-qualification.json). La vérification contrôle la structure et les omissions dans cet instantané. Elle ne déduit pas la dernière liste GitHub, n’exécute pas les témoins et ne clôture rien.
 
@@ -9,7 +9,7 @@ node scripts/check-engine-backlog-qualification.mjs
 node --test scripts/check-engine-backlog-qualification.test.mjs
 ```
 
-**Ordre de traitement.** Aucune des treize lignes n’est prête à clôturer. Ce qui manque reste transversal : rien de ce qui a été livré côté web n’est porté dans le runner Rust natif, et aucune mesure n’existe sur matériel nommé. Les preuves en vrai navigateur couvrent maintenant les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack, dans Chrome et sur rasteriseur logiciel seulement. Viennent ensuite le port de couplage générique (#177) et la ligne par capacité (#165). Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
+**Ordre de traitement.** Aucune des douze lignes n’est prête à clôturer. Ce qui manque reste transversal : rien de ce qui a été livré côté web n’est porté dans le runner Rust natif, et aucune mesure n’existe sur matériel nommé. Les preuves en vrai navigateur couvrent maintenant les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack, dans Chrome et sur rasteriseur logiciel seulement. Viennent ensuite le port de couplage générique (#177) et la ligne par capacité (#165). Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
 
 ## Clôturées depuis l’instantané précédent
 
@@ -24,9 +24,10 @@ Chaque clôture porte, sur l’issue, la preuve case par case rejouée sur `main
 | [#180](https://github.com/this-rs/this-3d/issues/180) Entrées, audio spatial et effets | #288, #311, #312, #316 | 16 | [#315](https://github.com/this-rs/this-3d/issues/315) |
 | [#172](https://github.com/this-rs/this-3d/issues/172) Rendu Three et Leptos | #297, #317 | 5 | [#318](https://github.com/this-rs/this-3d/issues/318) |
 | [#170](https://github.com/this-rs/this-3d/issues/170) Ressources versionnées et cuisson | #294, #299, #320 | 8 | [#319](https://github.com/this-rs/this-3d/issues/319) |
-| [#175](https://github.com/this-rs/this-3d/issues/175) Mécanique rigide et moteurs | #285 et la PR de cet instantané | 6 | [#321](https://github.com/this-rs/this-3d/issues/321) |
+| [#175](https://github.com/this-rs/this-3d/issues/175) Mécanique rigide et moteurs | #285, #322 | 6 | [#321](https://github.com/this-rs/this-3d/issues/321) |
+| [#171](https://github.com/this-rs/this-3d/issues/171) Animation composée et IK | #283 et la PR de cet instantané | 22 | [#323](https://github.com/this-rs/this-3d/issues/323) |
 
-Les suites #304, #306, #308, #313, #315, #318, #319 et #321 sont ouvertes et ne sont pas qualifiées ici : elles n’ont encore aucun témoin fusionné.
+Les suites #304, #306, #308, #313, #315, #318, #319, #321 et #323 sont ouvertes et ne sont pas qualifiées ici : elles n’ont encore aucun témoin fusionné.
 
 **Défauts du moteur trouvés en chemin.** `mountSceneV2` laissait fuir un programme de shaders par montage, accumulait les objets que Three laisse sur le contexte, et dessinait une scène avec l’état WebGL de la précédente ; corrigés dans #317 avec leurs témoins en vrai navigateur. **Deux corrections antérieures.** Des mondes créés ou restaurés en même temps adressaient le même monde physique ; corrigé dans #310 avec son témoin. Les tailles de checkpoint publiées pour #169 et #174 étaient environ dix fois trop grandes (elles mesuraient `JSON.stringify` sur un tableau d’octets) ; un checkpoint pèse environ 4 ko par corps.
 
@@ -34,19 +35,11 @@ Les suites #304, #306, #308, #313, #315, #318, #319 et #321 sont ouvertes et ne 
 
 ### [#6](https://github.com/this-rs/this-3d/issues/6) · Catalogue et chargement d’assets
 
-GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur.
+GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur ; graphe d’animation sur ticks (états, transitions, mélanges à un et deux axes, retarget entre rigs compatibles) dont l’état est une valeur JSON restaurée avec le monde.
 
 - **Vérification :** Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.
 - **Contre-épreuve :** Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides.
 - **Témoins de départ :** [#13](https://github.com/this-rs/this-3d/pull/13), [#19](https://github.com/this-rs/this-3d/pull/19), [#22](https://github.com/this-rs/this-3d/pull/22), [#53](https://github.com/this-rs/this-3d/pull/53), [#61](https://github.com/this-rs/this-3d/pull/61), [#299](https://github.com/this-rs/this-3d/pull/299).
-
-### [#171](https://github.com/this-rs/this-3d/issues/171) · Animation composée et IK
-
-Échantillonnage et fondu de clips, couches masquées, espace de mélange à un axe et root motion en sortie, sans renderer ; pas de machine à états, de retarget ni de jumeau Rust.
-
-- **Vérification :** Brancher le mélange sur l’animateur d’assets, reproduire les poses après restore et vérifier la parité Rust/JS ; mesurer le coût par rig.
-- **Contre-épreuve :** Demande hors portée et quaternion de signe opposé : borne et continuité attendues.
-- **Témoins de départ :** [#13](https://github.com/this-rs/this-3d/pull/13), [#19](https://github.com/this-rs/this-3d/pull/19), [#205](https://github.com/this-rs/this-3d/pull/205), [#206](https://github.com/this-rs/this-3d/pull/206), [#283](https://github.com/this-rs/this-3d/pull/283).
 
 ### [#178](https://github.com/this-rs/this-3d/issues/178) · Charge, appareils et résilience
 
@@ -72,7 +65,7 @@ Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4�
 
 - **Vérification :** Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.
 - **Contre-épreuve :** Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien.
-- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221), [#275](https://github.com/this-rs/this-3d/pull/275), [#276](https://github.com/this-rs/this-3d/pull/276), [#277](https://github.com/this-rs/this-3d/pull/277), [#278](https://github.com/this-rs/this-3d/pull/278), [#298](https://github.com/this-rs/this-3d/pull/298).
+- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221), [#275](https://github.com/this-rs/this-3d/pull/275), [#276](https://github.com/this-rs/this-3d/pull/276), [#277](https://github.com/this-rs/this-3d/pull/277), [#278](https://github.com/this-rs/this-3d/pull/278), [#298](https://github.com/this-rs/this-3d/pull/298), [#322](https://github.com/this-rs/this-3d/pull/322).
 
 ### [#166](https://github.com/this-rs/this-3d/issues/166) · Colliders et requêtes
 
@@ -120,7 +113,7 @@ Remplacement par étapes, résidence d’assets et cellules de collision streame
 
 ### [#165](https://github.com/this-rs/this-3d/issues/165) · Contrat de capacités
 
-Huit lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.
+Neuf lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #171, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.
 
 - **Vérification :** Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.
 - **Contre-épreuve :** Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé.

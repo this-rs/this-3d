@@ -1,12 +1,13 @@
 {
   "schema": 1,
-  "baseline": "f342caf255ab3268de294256e6efeec5bb5d184b",
+  "baseline": "6f8463a1016868df9153b42e7c2acf78133b2c20",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     167,
     168,
     169,
     170,
+    171,
     172,
     174,
     175,
@@ -28,7 +29,7 @@
         61,
         299
       ],
-      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur.",
+      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur ; graphe d’animation sur ticks (états, transitions, mélanges à un et deux axes, retarget entre rigs compatibles) dont l’état est une valeur JSON restaurée avec le monde.",
       "nextProof": "Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.",
       "negative": "Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides."
     },
@@ -49,7 +50,8 @@
         276,
         277,
         278,
-        298
+        298,
+        322
       ],
       "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés.",
       "nextProof": "Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.",
@@ -99,7 +101,7 @@
         317,
         320
       ],
-      "current": "Huit lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Neuf lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #171, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -129,26 +131,6 @@
       "current": "Composés, cylindre, enveloppes convexes fixes bornées, rayon filtré, recouvrement et balayage pour sphère, boîte et capsule orientées, avec élagage par sphère englobante ; pas de volume convexe, pas de cibles terrain ou acteurs, pas de parité native de ces requêtes.",
       "nextProof": "Volume de requête convexe tourné et cible maillage ou heightfield avec oracle de TOI et de normale ; mêmes requêtes dans le runner natif à tolérance annoncée.",
       "negative": "AABB positive mais hull éloigné : la requête exacte doit manquer."
-    },
-    {
-      "issue": 171,
-      "track": "assets",
-      "title": "Animation composée et IK",
-      "status": "partial",
-      "dependsOn": [
-        169,
-        170
-      ],
-      "mergedWitnesses": [
-        13,
-        19,
-        205,
-        206,
-        283
-      ],
-      "current": "Échantillonnage et fondu de clips, couches masquées, espace de mélange à un axe et root motion en sortie, sans renderer ; pas de machine à états, de retarget ni de jumeau Rust.",
-      "nextProof": "Brancher le mélange sur l’animateur d’assets, reproduire les poses après restore et vérifier la parité Rust/JS ; mesurer le coût par rig.",
-      "negative": "Demande hors portée et quaternion de signe opposé : borne et continuité attendues."
     },
     {
       "issue": 173,
