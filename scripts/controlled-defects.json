@@ -368,6 +368,136 @@
    "fails": [
     "the component schema: one record per root, its lifetime, components and parts in propagation order"
    ]
+  },
+  {
+   "id": "nav-volume-ignored",
+   "issue": 176,
+   "why": "the planner stands the agent wherever there is ground, whatever its volume",
+   "file": "web/src/navigation.js",
+   "find": "    if(world.overlapCapsule({center:centre(x,height,z),radius,halfHeight,maxHits:1,...filter}).hits.length)return {reason:'blocked'};\n",
+   "replace": "",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "random 6×6 maps agree with the exhaustive oracle on status and cost"
+   ]
+  },
+  {
+   "id": "nav-crossing-not-swept",
+   "issue": 176,
+   "why": "moving between two cells is not swept with the agent's volume",
+   "file": "web/src/navigation.js",
+   "find": "      direction:[dx,0,dz],maxDistance:Math.hypot(dx,dz),...filter})?'blocked':undefined;",
+   "replace": "      direction:[dx,0,dz],maxDistance:Math.hypot(dx,dz),...filter})&&false?'blocked':undefined;",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "random 6×6 maps agree with the exhaustive oracle on status and cost"
+   ]
+  },
+  {
+   "id": "nav-slope-limit-ignored",
+   "issue": 176,
+   "why": "ground steeper than the limit is walkable",
+   "file": "web/src/navigation.js",
+   "find": "    if(hit.normal[1]<minNormalY)return {reason:'slope'};\n",
+   "replace": "",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "slopes: a 20° ramp is climbed at analytic heights and a 40° ramp is refused"
+   ]
+  },
+  {
+   "id": "nav-step-limit-ignored",
+   "issue": 176,
+   "why": "a rise higher than the step limit is climbed",
+   "file": "web/src/navigation.js",
+   "find": "    if(heightB-heightA>maxStep+HEIGHT_TOLERANCE)return 'step';\n",
+   "replace": "",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "rise and fall limits hold inside the probe margin"
+   ]
+  },
+  {
+   "id": "nav-link-arrival-not-checked",
+   "issue": 176,
+   "why": "a link is taken although its arrival is not ground at the declared height",
+   "file": "web/src/navigation.js",
+   "find": "      if(found.height===undefined||Math.abs(found.height-link.toHeight)>HEIGHT_TOLERANCE)continue;",
+   "replace": "      if(found.height===undefined)continue;",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "declared links and weighted areas: random maps agree with the exhaustive oracle, and the route names the links it took"
+   ]
+  },
+  {
+   "id": "nav-area-factor-ignored",
+   "issue": 176,
+   "why": "a weighted area costs the same as plain ground",
+   "file": "web/src/navigation.js",
+   "find": "      const total=cost[current]+q.factor(next)*Math.hypot(nx-x,found.height-height[current],nz-z);",
+   "replace": "      const total=cost[current]+Math.hypot(nx-x,found.height-height[current],nz-z);",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "declared links and weighted areas: random maps agree with the exhaustive oracle, and the route names the links it took"
+   ]
+  },
+  {
+   "id": "nav-withdrawn-link-accepted",
+   "issue": 176,
+   "why": "a route through a link the query no longer declares is still validated",
+   "file": "web/src/navigation.js",
+   "find": "    if(step.link!==undefined&&(!previous||!link||link.from[0]!==previous.cell[0]",
+   "replace": "    if(step.link!==undefined&&link&&(!previous||link.from[0]!==previous.cell[0]",
+   "tests": [
+    "test/navigation.test.mjs"
+   ],
+   "fails": [
+    "declared links and weighted areas: random maps agree with the exhaustive oracle, and the route names the links it took"
+   ]
+  },
+  {
+   "id": "nav-validation-always-passes",
+   "issue": 176,
+   "why": "a route is never refused once planned",
+   "file": "web/src/navigation.js",
+   "find": "  const fail=(failedAt,reason)=>({valid:false,tick,failedAt,reason,...q.counts});",
+   "replace": "  const fail=()=>({valid:true,tick,...q.counts});",
+   "tests": [
+    "test/navigation.test.mjs",
+    "test/navigation-course.test.mjs"
+   ],
+   "fails": [
+    "step, ledge, void, moving bridge, narrow posts and low beam on one grid",
+    "a controller walks the course: around the void, past the narrow opening, up the ramp, over the steps, around an obstacle that arrives later"
+   ]
+  },
+  {
+   "id": "nav-steering-never-advances",
+   "issue": 176,
+   "why": "the controller keeps heading for a waypoint it has reached",
+   "file": "web/src/navigation.js",
+   "find": "  while(index<last&&Math.hypot(...to(index))<=reach)index++;\n",
+   "replace": "",
+   "tests": [
+    "test/navigation.test.mjs",
+    "test/navigation-course.test.mjs"
+   ],
+   "fails": [
+    "steering is a pure direction: towards the next waypoint, slowing at the goal, standing still before a link",
+    "a controller walks the course: around the void, past the narrow opening, up the ramp, over the steps, around an obstacle that arrives later"
+   ]
   }
  ]
 }

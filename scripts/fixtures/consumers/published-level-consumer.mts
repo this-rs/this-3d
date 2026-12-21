@@ -10,7 +10,7 @@ import {createIncrementalLevelPackCooker, loadPackedLevel, SHARED_TEXTURE_LEVEL_
   type LevelPackResources} from '@this-rs/3d/level-pack';
 import {describeEntities, despawnEntities, resolveNodePoses, spawnEntities, type EntityRecord} from '@this-rs/3d/entities';
 import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
-import {planPath, validatePath, type PathResult} from '@this-rs/3d/navigation';
+import {planPath, steerAlong, validatePath, type PathResult, type Steering} from '@this-rs/3d/navigation';
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
 import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
 import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
@@ -185,6 +185,14 @@ assert.equal(route.status, 'found');
 if (route.status === 'found') {
   assert.equal(validatePath(probe, {grid: {origin: [-4, -4], cell: .5, width: 16, depth: 16}, agent: {radius: .25, halfHeight: .4},
     startHeight: 0, maxStep: .3}, route.path).valid, true);
+  const steering: Steering = steerAlong(route.path, [-3, 0, 2]);
+  assert.equal(steering.done, false);
+  assert.equal(Math.hypot(...steering.move) > .99, true);
+  // A declared link shortens the same query: one stride of cost 1 instead of the walk.
+  const linked = planPath(probe, {grid: {origin: [-4, -4], cell: .5, width: 16, depth: 16}, agent: {radius: .25, halfHeight: .4},
+    start: [2, 12], startHeight: 0, goal: [12, 4], maxStep: .3, links: [{from: [2, 12], to: [12, 4], cost: 1, toHeight: 0}],
+    areas: [{from: [0, 0], to: [3, 3], factor: 4}]});
+  assert.equal(linked.status === 'found' && linked.path.length === 2 && linked.path[1]?.link === 0 && Math.abs(linked.cost - 1) < 1e-9, true);
 }
 probe.dispose();
 
