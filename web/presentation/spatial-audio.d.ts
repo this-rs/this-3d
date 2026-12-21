@@ -18,11 +18,20 @@ export interface SpatialAudioSource {
   maxDistance?:number;
   connected?:boolean;
   muted?:boolean;
+  /** World direction the source points in; required with `cone`. Need not be unit length. */
+  forward?:SpatialAudioVec3;
+  /**
+   * Directivity. Full amplitude within `innerDegrees` (whole angle) around `forward`, `outerGain`
+   * (default 0) beyond `outerDegrees`, linear in the angle between. 0 ≤ inner ≤ outer ≤ 360.
+   */
+  cone?:{innerDegrees:number;outerDegrees:number;outerGain?:number};
 }
 export type SpatialAudioStatus='active'|'disconnected'|'muted'|'unavailable'|'out-of-range'|'voice-limit';
 export interface SpatialAudioCue {
   id:string;distanceMetres:number;pan:number;
   gain:number;left:number;right:number;status:SpatialAudioStatus;
+  /** Cone factor already included in `gain`; present only for a source that declares a cone. */
+  directivity?:number;
 }
 export interface SpatialAudioOptions {
   /** Host reports device availability; no device detection is attempted. */

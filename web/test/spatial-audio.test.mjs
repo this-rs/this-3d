@@ -68,3 +68,34 @@ test('sampling and changing flags do not mutate a frozen pose or retain prior ou
   const c=sampleSpatialAudio(at,[s]);
   equal(b[0].right,0);equal(c[0].right,1);equal(c[0].left,0);
 });
+
+test('a directed source: cone factor against the closed form as the listener walks round it and as the source turns',()=>{
+  const cone={innerDegrees:60,outerDegrees:180,outerGain:.25};
+  const horn=(forward=[0,0,-1])=>({id:'horn',position:[0,0,0],forward,cone,referenceDistance:1});
+  const around=degrees=>{const a=degrees*Math.PI/180;return {...at,position:[2*Math.sin(a),0,-2*Math.cos(a)]};};
+  // Angle off the axis -> factor; the distance term is 1/2 at two metres.
+  const expected=[[0,1],[30,1],[45,.8125],[60,.625],[75,.4375],[90,.25],[150,.25],[180,.25]];
+  for(const [degrees,factor] of expected){
+    const [cue]=sampleSpatialAudio(around(degrees),[horn()]);
+    near(cue.directivity,factor);near(cue.gain,.5*factor);
+    near(cue.left**2+cue.right**2,(.5*factor)**2);
+    // Turning the source by the same angle the other way is the same thing.
+    const a=degrees*Math.PI/180, [turned]=sampleSpatialAudio(around(0),[horn([-3*Math.sin(a),0,-3*Math.cos(a)])]);
+    near(turned.directivity,factor);
+  }
+  // Above the axis counts like beside it; on the source itself there is no direction.
+  near(sampleSpatialAudio({...at,position:[0,2,0]},[horn()])[0].directivity,.25);
+  equal(sampleSpatialAudio(at,[horn()])[0].directivity,1);
+  // Silent behind: the cue is muted, and the quota goes to a source that is heard.
+  const mute={...horn([0,0,1]),id:'mute',cone:{innerDegrees:90,outerDegrees:90}};
+  const [back,front]=sampleSpatialAudio(around(0),[mute,{...horn(),id:'front'}],{maxVoices:1});
+  deepEqual([back.status,back.gain,back.directivity,front.status],['muted',0,0,'active']);
+  // No cone, no field; a cone without a direction, or a malformed one, is refused.
+  equal('directivity' in sampleSpatialAudio(at,[source('plain',[0,0,-2])])[0],false);
+  equal('directivity' in sampleSpatialAudio(at,[source('aimed',[0,0,-2],{forward:[1,0,0]})])[0],false);
+  throws(()=>sampleSpatialAudio(at,[source('a',[0,0,-2],{cone})]),TypeError);
+  throws(()=>sampleSpatialAudio(at,[source('a',[0,0,-2],{forward:[0,0,0],cone})]),RangeError);
+  throws(()=>sampleSpatialAudio(at,[source('a',[0,0,-2],{forward:[0,0,1],cone:{innerDegrees:90,outerDegrees:60}})]),RangeError);
+  throws(()=>sampleSpatialAudio(at,[source('a',[0,0,-2],{forward:[0,0,1],cone:{innerDegrees:10,outerDegrees:60,outerGain:2}})]),RangeError);
+  throws(()=>sampleSpatialAudio(at,[source('a',[0,0,-2],{forward:[0,0,1],cone:{innerDegrees:10,outerDegrees:60,falloff:1}})]),TypeError);
+});
