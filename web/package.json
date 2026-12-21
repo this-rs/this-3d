@@ -49,6 +49,10 @@
       "types": "./src/scene-schema.d.ts",
       "import": "./src/scene-schema.js"
     },
+    "./scene-primitives": {
+      "types": "./src/scene-primitive-contract.d.ts",
+      "import": "./src/scene-primitive-contract.js"
+    },
     "./cinematic": {
       "types": "./presentation/cinematics.d.ts",
       "import": "./presentation/cinematics.js"
