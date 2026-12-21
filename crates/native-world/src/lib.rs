@@ -9,11 +9,13 @@ mod overlaps;
 mod rays;
 mod sensors;
 mod sweeps;
+mod volumes;
 use joints::JointSpec;
 use overlaps::{OverlapSample, OverlapSpec};
 use rays::{RaySample, RaySpec};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
 use sweeps::{SweepSample, SweepSpec};
+use volumes::{VolumeOverlapSample, VolumeSpec, VolumeSweepSample};
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
 /// Native-only envelope. The shared web/native conformance format remains strict.
@@ -47,6 +49,14 @@ struct Fixture {
     overlap_spheres: Vec<OverlapSpec>,
     #[serde(default, rename = "sweepSpheres")]
     sweep_spheres: Vec<SweepSpec>,
+    #[serde(default, rename = "overlapBoxes")]
+    overlap_boxes: Vec<VolumeSpec>,
+    #[serde(default, rename = "overlapCapsules")]
+    overlap_capsules: Vec<VolumeSpec>,
+    #[serde(default, rename = "sweepBoxes")]
+    sweep_boxes: Vec<VolumeSpec>,
+    #[serde(default, rename = "sweepCapsules")]
+    sweep_capsules: Vec<VolumeSpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -479,6 +489,40 @@ impl Document {
     }
 }
 
+/// The box and capsule queries still to run, and what they have returned.
+struct VolumeSchedules<'s, 'a> {
+    overlaps: &'s mut [BTreeMap<u32, Vec<&'a VolumeSpec>>],
+    overlap_samples: &'s mut [Vec<VolumeOverlapSample>; 2],
+    sweeps: &'s mut [BTreeMap<u32, Vec<&'a VolumeSpec>>],
+    sweep_samples: &'s mut [Vec<VolumeSweepSample>; 2],
+}
+
+impl VolumeSchedules<'_, '_> {
+    fn sample(
+        &mut self,
+        tick: u32,
+        physics: &PhysicsWorld,
+        handles: &BTreeMap<&str, RigidBodyHandle>,
+        authored: &BTreeMap<&str, &Body>,
+    ) -> Result<(), Error> {
+        for (schedule, samples) in self
+            .overlaps
+            .iter_mut()
+            .zip(self.overlap_samples.iter_mut())
+        {
+            for query in schedule.remove(&tick).unwrap_or_default() {
+                samples.push(query.overlap(physics, handles, authored)?);
+            }
+        }
+        for (schedule, samples) in self.sweeps.iter_mut().zip(self.sweep_samples.iter_mut()) {
+            for query in schedule.remove(&tick).unwrap_or_default() {
+                samples.push(query.sweep(physics, handles, authored)?);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Trace {
     format: &'static str,
@@ -489,6 +533,14 @@ pub struct Trace {
     overlap_spheres: Vec<OverlapSample>,
     #[serde(rename = "sweepSpheres", skip_serializing_if = "Vec::is_empty")]
     sweep_spheres: Vec<SweepSample>,
+    #[serde(rename = "overlapBoxes", skip_serializing_if = "Vec::is_empty")]
+    overlap_boxes: Vec<VolumeOverlapSample>,
+    #[serde(rename = "overlapCapsules", skip_serializing_if = "Vec::is_empty")]
+    overlap_capsules: Vec<VolumeOverlapSample>,
+    #[serde(rename = "sweepBoxes", skip_serializing_if = "Vec::is_empty")]
+    sweep_boxes: Vec<VolumeSweepSample>,
+    #[serde(rename = "sweepCapsules", skip_serializing_if = "Vec::is_empty")]
+    sweep_capsules: Vec<VolumeSweepSample>,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
@@ -563,6 +615,23 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     let mut overlap_schedule =
         overlaps::schedule(&fixture.overlap_spheres, fixture.ticks, &authored)?;
     let mut sweep_schedule = sweeps::schedule(&fixture.sweep_spheres, fixture.ticks, &authored)?;
+    // Box and capsule volumes: two arrays of overlaps, two of sweeps.
+    let mut volume_overlaps = [
+        (&fixture.overlap_boxes, volumes::Kind::Box),
+        (&fixture.overlap_capsules, volumes::Kind::Capsule),
+    ]
+    .into_iter()
+    .map(|(specs, kind)| volumes::schedule(specs, fixture.ticks, &authored, kind, false))
+    .collect::<Result<Vec<_>, _>>()?;
+    let mut volume_sweeps = [
+        (&fixture.sweep_boxes, volumes::Kind::Box),
+        (&fixture.sweep_capsules, volumes::Kind::Capsule),
+    ]
+    .into_iter()
+    .map(|(specs, kind)| volumes::schedule(specs, fixture.ticks, &authored, kind, true))
+    .collect::<Result<Vec<_>, _>>()?;
+    let mut volume_overlap_samples: [Vec<VolumeOverlapSample>; 2] = [Vec::new(), Vec::new()];
+    let mut volume_sweep_samples: [Vec<VolumeSweepSample>; 2] = [Vec::new(), Vec::new()];
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = 1. / 60.;
@@ -655,6 +724,13 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
         }
     }
+    let mut volumes = VolumeSchedules {
+        overlaps: &mut volume_overlaps,
+        overlap_samples: &mut volume_overlap_samples,
+        sweeps: &mut volume_sweeps,
+        sweep_samples: &mut volume_sweep_samples,
+    };
+    volumes.sample(0, &physics, &handles, &authored)?;
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
@@ -729,6 +805,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
             }
         }
+        volumes.sample(tick, &physics, &handles, &authored)?;
         frames.push(Frame {
             tick,
             poses,
@@ -736,11 +813,17 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             sensor_events,
         });
     }
+    let [overlap_boxes, overlap_capsules] = volume_overlap_samples;
+    let [sweep_boxes, sweep_capsules] = volume_sweep_samples;
     Ok(Trace {
         format,
         frames,
         rays,
         overlap_spheres,
         sweep_spheres,
+        overlap_boxes,
+        overlap_capsules,
+        sweep_boxes,
+        sweep_capsules,
     })
 }

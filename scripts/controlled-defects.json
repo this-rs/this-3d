@@ -1907,6 +1907,196 @@
    "fails": [
     "a module sees only the capabilities it declared and was granted"
    ]
+  },
+  {
+   "id": "query-box-scale-mutated",
+   "issue": 166,
+   "why": "A box volume is queried 1 % larger than asked.",
+   "file": "web/src/world.js",
+   "find": "shape:kind==='box'?new world.R.Cuboid(...query.halfExtents):",
+   "replace": "shape:kind==='box'?new world.R.Cuboid(...query.halfExtents.map(value=>value*1.01)):",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "support on a seam: a volume set down astride two blocks meets a flat top, not an edge"
+   ]
+  },
+  {
+   "id": "query-capsule-scale-mutated",
+   "issue": 166,
+   "why": "A capsule volume is queried with a radius 1 % larger than asked.",
+   "file": "web/src/world.js",
+   "find": "new world.R.Capsule(query.halfHeight,query.radius)",
+   "replace": "new world.R.Capsule(query.halfHeight,query.radius*1.01)",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-mode-filter-omitted",
+   "issue": 166,
+   "why": "The mode filter of a query is ignored.",
+   "file": "web/src/world.js",
+   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "replace": "        if(sensor||excluded.has(id))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-exclusion-omitted",
+   "issue": 166,
+   "why": "The bodies a query excludes are read all the same.",
+   "file": "web/src/world.js",
+   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "replace": "        if(sensor||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-sensor-read",
+   "issue": 166,
+   "why": "A sensor is read by collider queries.",
+   "file": "web/src/world.js",
+   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "replace": "        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-volume-normal-left-local",
+   "issue": 166,
+   "why": "A swept volume reports its normal in its own turned frame.",
+   "file": "web/src/world.js",
+   "find": "const toward=rotated(volume.rotation,xyz(solid?hit.normal1:hit.normal2)), norm=Math.hypot(...toward);",
+   "replace": "const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-volume-tie-band-removed",
+   "issue": 166,
+   "why": "Two blocks equally near a swept box are told apart by rounding noise.",
+   "file": "web/src/world.js",
+   "find": "(nearest&&distance>=nearest.distance-VOLUME_TIE)",
+   "replace": "(nearest&&distance>=nearest.distance)",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "support on a seam: a volume set down astride two blocks meets a flat top, not an edge"
+   ]
+  },
+  {
+   "id": "query-actors-always-read",
+   "issue": 166,
+   "why": "Actors are read by any query that names families, asked for or not.",
+   "file": "web/src/world.js",
+   "find": "      if(families?.actors)for(const id of actorIds){",
+   "replace": "      if(families)for(const id of actorIds){",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one"
+   ]
+  },
+  {
+   "id": "query-ground-always-read",
+   "issue": 166,
+   "why": "The ground is read by any query that names families, asked for or not.",
+   "file": "web/src/world.js",
+   "find": "      if(families?.terrain)visit(",
+   "replace": "      if(families)visit(",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one"
+   ]
+  },
+  {
+   "id": "query-actor-order-authored",
+   "issue": 166,
+   "why": "Actors are read in the order they were authored, not by ID.",
+   "file": "web/src/world.js",
+   "find": "const actorIds=actors.map(actor=>actor.id).sort();",
+   "replace": "const actorIds=actors.map(actor=>actor.id);",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-actor-exclusion-ignored",
+   "issue": 166,
+   "why": "An excluded actor is read all the same.",
+   "file": "web/src/world.js",
+   "find": "        if(families.actorsOut.has(id))continue;\n",
+   "replace": "",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-family-mislabelled",
+   "issue": 166,
+   "why": "An actor or the ground is reported as a body.",
+   "file": "web/src/world.js",
+   "find": ":target.kind==='body'?{kind:'body',id:target.id,...body}:{kind:target.kind,id:target.id};",
+   "replace": ":target.kind==='body'?{kind:'body',id:target.id,...body}:{kind:'body',id:target.id};",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "bodies, actors and the ground are told apart, at the distances their shapes give"
+   ]
+  },
+  {
+   "id": "query-earlier-result-changed",
+   "issue": 166,
+   "why": "A query without targets gains a field its callers never had.",
+   "file": "web/src/world.js",
+   "find": "const named=(families,target,body)=>!families?{id:target.id,...body}",
+   "replace": "const named=(families,target,body)=>!families?{kind:'body',id:target.id,...body}",
+   "tests": [
+    "test/world-query-families.test.mjs",
+    "test/world-overlap-sphere.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one",
+    "sphere overlap uses actual compound parts, including parent/part rotation and empty regions"
+   ]
   }
  ]
 }

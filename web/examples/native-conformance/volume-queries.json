@@ -1,0 +1,1292 @@
+{
+ "format": "this-3d.native-conformance/1",
+ "ticks": 30,
+ "world": {
+  "format": "this.world/1",
+  "scene": {
+   "version": "2",
+   "nodes": [
+    {
+     "id": "wall",
+     "position": [
+      0,
+      3,
+      0
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 2,
+      "depth": 2
+     }
+    },
+    {
+     "id": "gate",
+     "position": [
+      -2,
+      3,
+      0
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 1,
+      "depth": 1
+     }
+    },
+    {
+     "id": "tilted",
+     "position": [
+      0,
+      3,
+      6
+     ],
+     "quaternion": [
+      0,
+      0.3826834323650898,
+      0,
+      0.9238795325112867
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 2,
+      "depth": 2
+     }
+    },
+    {
+     "id": "ball",
+     "position": [
+      0,
+      3,
+      12
+     ],
+     "primitive": {
+      "kind": "sphere",
+      "radius": 0.5
+     }
+    },
+    {
+     "id": "pill",
+     "position": [
+      0,
+      3,
+      18
+     ],
+     "primitive": {
+      "kind": "sphere",
+      "radius": 0.3
+     }
+    },
+    {
+     "id": "compound",
+     "position": [
+      0,
+      3,
+      24
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 0.5,
+      "height": 0.5,
+      "depth": 0.5
+     }
+    },
+    {
+     "id": "blade",
+     "position": [
+      0,
+      3,
+      30
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 0.1,
+      "height": 2,
+      "depth": 2
+     }
+    },
+    {
+     "id": "a-tie",
+     "position": [
+      0,
+      3,
+      35.5
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 1,
+      "depth": 1
+     }
+    },
+    {
+     "id": "z-tie",
+     "position": [
+      0,
+      3,
+      36.5
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 1,
+      "depth": 1
+     }
+    },
+    {
+     "id": "lift",
+     "position": [
+      0,
+      3,
+      42
+     ],
+     "primitive": {
+      "kind": "box",
+      "width": 1,
+      "height": 1,
+      "depth": 1
+     }
+    }
+   ]
+  },
+  "simulation": {
+   "gravity": [
+    0,
+    0,
+    0
+   ],
+   "bodies": [
+    {
+     "id": "wall",
+     "mode": "fixed",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "id": "gate",
+     "mode": "fixed",
+     "sensor": true,
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "tilted",
+     "mode": "fixed",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "id": "ball",
+     "mode": "fixed",
+     "shape": {
+      "kind": "sphere",
+      "radius": 0.5
+     }
+    },
+    {
+     "id": "pill",
+     "mode": "fixed",
+     "shape": {
+      "kind": "capsule",
+      "radius": 0.3,
+      "halfHeight": 0.5
+     }
+    },
+    {
+     "id": "compound",
+     "mode": "fixed",
+     "shape": {
+      "kind": "compound",
+      "parts": [
+       {
+        "shape": {
+         "kind": "box",
+         "halfExtents": [
+          0.25,
+          0.25,
+          0.25
+         ]
+        },
+        "position": [
+         0,
+         0,
+         0
+        ]
+       },
+       {
+        "shape": {
+         "kind": "sphere",
+         "radius": 0.25
+        },
+        "position": [
+         0,
+         1,
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "blade",
+     "mode": "fixed",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.004,
+       1,
+       1
+      ]
+     }
+    },
+    {
+     "id": "a-tie",
+     "mode": "fixed",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "z-tie",
+     "mode": "fixed",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       0.5,
+       0.5
+      ]
+     }
+    },
+    {
+     "id": "lift",
+     "mode": "kinematic",
+     "shape": {
+      "kind": "box",
+      "halfExtents": [
+       0.5,
+       0.5,
+       0.5
+      ]
+     }
+    }
+   ],
+   "paths": [
+    {
+     "id": "lift",
+     "keys": [
+      {
+       "tick": 0,
+       "position": [
+        0,
+        3,
+        42
+       ]
+      },
+      {
+       "tick": 30,
+       "position": [
+        0,
+        5,
+        42
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "overlapBoxes": [
+  {
+   "id": "wall-touch",
+   "tick": 0,
+   "center": [
+    0.699,
+    3,
+    0
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "wall-clear",
+   "tick": 0,
+   "center": [
+    0.701,
+    3,
+    0
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "tilted-aabb-only",
+   "tick": 0,
+   "center": [
+    0.95,
+    3,
+    6.95
+   ],
+   "halfExtents": [
+    0.05,
+    0.05,
+    0.05
+   ]
+  },
+  {
+   "id": "tilted-face-touch",
+   "tick": 0,
+   "center": [
+    0.423556961930742,
+    3,
+    5.576443038069258
+   ],
+   "rotation": [
+    0,
+    0.3826834323650898,
+    0,
+    0.9238795325112867
+   ],
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "tilted-face-clear",
+   "tick": 0,
+   "center": [
+    0.4249711754931151,
+    3,
+    5.575028824506885
+   ],
+   "rotation": [
+    0,
+    0.3826834323650898,
+    0,
+    0.9238795325112867
+   ],
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "compound-both",
+   "tick": 0,
+   "center": [
+    0,
+    3.5,
+    24
+   ],
+   "halfExtents": [
+    0.1,
+    0.6,
+    0.1
+   ]
+  },
+  {
+   "id": "compound-top",
+   "tick": 0,
+   "center": [
+    0,
+    4.3,
+    24
+   ],
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "blade-touch",
+   "tick": 0,
+   "center": [
+    0.103,
+    3,
+    30
+   ],
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "blade-clear",
+   "tick": 0,
+   "center": [
+    0.105,
+    3,
+    30
+   ],
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "seam",
+   "tick": 0,
+   "center": [
+    0.6,
+    3,
+    36
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "seam-excluded",
+   "tick": 0,
+   "center": [
+    0.6,
+    3,
+    36
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "excludeBodyIds": [
+    "a-tie"
+   ]
+  },
+  {
+   "id": "everything",
+   "tick": 0,
+   "center": [
+    0,
+    3,
+    21
+   ],
+   "halfExtents": [
+    3,
+    3,
+    25
+   ]
+  },
+  {
+   "id": "everything-capped",
+   "tick": 0,
+   "center": [
+    0,
+    3,
+    21
+   ],
+   "halfExtents": [
+    3,
+    3,
+    25
+   ],
+   "maxHits": 3
+  },
+  {
+   "id": "everything-kinematic",
+   "tick": 0,
+   "center": [
+    0,
+    3,
+    21
+   ],
+   "halfExtents": [
+    3,
+    3,
+    25
+   ],
+   "mode": "kinematic"
+  },
+  {
+   "id": "lift-before",
+   "tick": 0,
+   "center": [
+    0,
+    5,
+    42
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "lift-after",
+   "tick": 30,
+   "center": [
+    0,
+    5,
+    42
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "lift-left",
+   "tick": 30,
+   "center": [
+    0,
+    3,
+    42
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "gate-only",
+   "tick": 0,
+   "center": [
+    -2,
+    3,
+    0
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  }
+ ],
+ "overlapCapsules": [
+  {
+   "id": "wall-touch",
+   "tick": 0,
+   "center": [
+    0.699,
+    3,
+    0
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "wall-clear",
+   "tick": 0,
+   "center": [
+    0.701,
+    3,
+    0
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "pill-touch",
+   "tick": 0,
+   "center": [
+    0.499,
+    3,
+    18
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "pill-clear",
+   "tick": 0,
+   "center": [
+    0.501,
+    3,
+    18
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "ball-tip-touch",
+   "tick": 0,
+   "center": [
+    0.999,
+    3,
+    12
+   ],
+   "rotation": [
+    0,
+    0,
+    0.7071067811865476,
+    0.7071067811865476
+   ],
+   "radius": 0.1,
+   "halfHeight": 0.4
+  },
+  {
+   "id": "ball-tip-clear",
+   "tick": 0,
+   "center": [
+    1.001,
+    3,
+    12
+   ],
+   "rotation": [
+    0,
+    0,
+    0.7071067811865476,
+    0.7071067811865476
+   ],
+   "radius": 0.1,
+   "halfHeight": 0.4
+  },
+  {
+   "id": "compound-top",
+   "tick": 0,
+   "center": [
+    0.449,
+    4,
+    24
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.1
+  },
+  {
+   "id": "compound-top-clear",
+   "tick": 0,
+   "center": [
+    0.451,
+    4,
+    24
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.1
+  },
+  {
+   "id": "everything",
+   "tick": 30,
+   "center": [
+    0,
+    3,
+    21
+   ],
+   "rotation": [
+    0.7071067811865476,
+    0,
+    0,
+    0.7071067811865476
+   ],
+   "radius": 3,
+   "halfHeight": 25
+  },
+  {
+   "id": "everything-fixed-less",
+   "tick": 30,
+   "center": [
+    0,
+    3,
+    21
+   ],
+   "rotation": [
+    0.7071067811865476,
+    0,
+    0,
+    0.7071067811865476
+   ],
+   "radius": 3,
+   "halfHeight": 25,
+   "mode": "fixed",
+   "excludeBodyIds": [
+    "wall",
+    "pill",
+    "z-tie"
+   ]
+  }
+ ],
+ "sweepBoxes": [
+  {
+   "id": "wall-face",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "wall-turned",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0.3
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "rotation": [
+    0,
+    0.3826834323650898,
+    0,
+    0.9238795325112867
+   ]
+  },
+  {
+   "id": "tilted-face",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    5.7
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "ball-flat",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    12
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "pill-flat",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    18
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "compound-box",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    24
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "compound-sphere",
+   "tick": 0,
+   "center": [
+    3,
+    4,
+    24
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.1,
+    0.1,
+    0.1
+   ]
+  },
+  {
+   "id": "blade-long",
+   "tick": 0,
+   "center": [
+    30,
+    3,
+    30
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "direction": [
+    -2,
+    0,
+    0
+   ],
+   "maxDistance": 60
+  },
+  {
+   "id": "tie",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    36
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "tie-excluded",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    36
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "excludeBodyIds": [
+    "a-tie"
+   ]
+  },
+  {
+   "id": "initial",
+   "tick": 0,
+   "center": [
+    0.6,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 1,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "short",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 2.29,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "lift-before",
+   "tick": 0,
+   "center": [
+    3,
+    5,
+    42
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "lift-after",
+   "tick": 30,
+   "center": [
+    3,
+    5,
+    42
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  {
+   "id": "lift-fixed-only",
+   "tick": 30,
+   "center": [
+    3,
+    5,
+    42
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "mode": "fixed"
+  },
+  {
+   "id": "through-the-gate",
+   "tick": 0,
+   "center": [
+    -5,
+    3,
+    0
+   ],
+   "halfExtents": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "direction": [
+    1,
+    0,
+    0
+   ],
+   "maxDistance": 10
+  }
+ ],
+ "sweepCapsules": [
+  {
+   "id": "wall-upright",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "wall-lying",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0.4
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3,
+   "rotation": [
+    0,
+    0,
+    0.7071067811865476,
+    0.7071067811865476
+   ]
+  },
+  {
+   "id": "tilted-face",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    5.7
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.1,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "ball-upright",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    12
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "pill-side",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    18
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "pill-crossed",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    18
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3,
+   "rotation": [
+    0.7071067811865476,
+    0,
+    0,
+    0.7071067811865476
+   ]
+  },
+  {
+   "id": "compound-sphere",
+   "tick": 0,
+   "center": [
+    3,
+    4,
+    24
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.1
+  },
+  {
+   "id": "blade-long",
+   "tick": 0,
+   "center": [
+    30,
+    3,
+    30
+   ],
+   "radius": 0.2,
+   "halfHeight": 0.3,
+   "direction": [
+    -2,
+    0,
+    0
+   ],
+   "maxDistance": 60
+  },
+  {
+   "id": "tie",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    36
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3,
+   "rotation": [
+    0.7071067811865476,
+    0,
+    0,
+    0.7071067811865476
+   ]
+  },
+  {
+   "id": "initial",
+   "tick": 0,
+   "center": [
+    0.6,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 1,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "short",
+   "tick": 0,
+   "center": [
+    3,
+    3,
+    0
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 2.29,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  },
+  {
+   "id": "lift-after",
+   "tick": 30,
+   "center": [
+    3,
+    5,
+    42
+   ],
+   "direction": [
+    -1,
+    0,
+    0
+   ],
+   "maxDistance": 10,
+   "radius": 0.2,
+   "halfHeight": 0.3
+  }
+ ]
+}

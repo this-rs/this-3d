@@ -1,8 +1,9 @@
 {
   "schema": 1,
-  "baseline": "0855ac778a14e45e290a9d04da3dd7b6e6e79c1d",
+  "baseline": "2fe81402823f8664474f452985194800bcddfaf0",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
+    166,
     167,
     168,
     169,
@@ -54,7 +55,7 @@
         298,
         322
       ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés.",
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web.",
       "nextProof": "Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.",
       "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
     },
@@ -102,38 +103,12 @@
         317,
         320,
         322,
-        324
+        324,
+        326
       ],
-      "current": "Dix lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #171, #172, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Onze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
-    },
-    {
-      "issue": 166,
-      "track": "physics",
-      "title": "Colliders et requêtes",
-      "status": "partial",
-      "dependsOn": [
-        168,
-        167
-      ],
-      "mergedWitnesses": [
-        76,
-        117,
-        119,
-        145,
-        149,
-        182,
-        247,
-        253,
-        257,
-        271,
-        280,
-        284
-      ],
-      "current": "Composés, cylindre, enveloppes convexes fixes bornées, rayon filtré, recouvrement et balayage pour sphère, boîte et capsule orientées, avec élagage par sphère englobante ; pas de volume convexe, pas de cibles terrain ou acteurs, pas de parité native de ces requêtes.",
-      "nextProof": "Volume de requête convexe tourné et cible maillage ou heightfield avec oracle de TOI et de normale ; mêmes requêtes dans le runner natif à tolérance annoncée.",
-      "negative": "AABB positive mais hull éloigné : la requête exacte doit manquer."
     },
     {
       "issue": 173,
