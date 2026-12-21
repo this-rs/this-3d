@@ -1,6 +1,6 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT,PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 import {registerCommittedBoxWorld} from './committed-box-state.js';
@@ -114,7 +114,7 @@ function normalize(source,assetCatalog){
   const joints=list(sim.joints??[],64,'joints');
   for(const j of joints){
     const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
-    object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB']:
+    object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB','options']:
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
     if(bodySpecs.get(j.a)?.shape.kind==='convexHull'||bodySpecs.get(j.b)?.shape.kind==='convexHull')
       throw new TypeError('Fixed convex hull shape does not support joints');
@@ -124,6 +124,18 @@ function normalize(source,assetCatalog){
       if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
       const pose=id=>{const node=sceneNodes.get(id);return {position:node.position??[0,0,0],rotation:quaternion(node)};};
       validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,pose(j.a),pose(j.b));
+      if(j.options!==undefined){
+        object(j.options,['limits','motor'],'revolute joint options');
+        if(j.options.limits!==undefined)validateRevoluteLimits(j.options.limits);
+        const motor=j.options.motor;
+        if(motor!==undefined){
+          // A bounded velocity servo: rad/s, N·m·s/rad and a mandatory N·m cap.
+          object(motor,['velocity','damping','maxForce'],'revolute joint motor');
+          if(!finite(motor.velocity,-100,100)||!finite(motor.damping,1e-6,1e6)||!finite(motor.maxForce,1e-6,MAX_WRENCH_MAGNITUDE))
+            throw new TypeError('Invalid revolute joint motor');
+        }
+        if(j.options.limits===undefined&&motor===undefined)throw new TypeError('Empty revolute joint options');
+      }
     }else if(prismatic){
       if(bodySpecs.get(j.a).mode!=='fixed'||bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid prismatic joint endpoints');
       const pose=id=>{const node=sceneNodes.get(id);return {position:node.position??[0,0,0],rotation:quaternion(node)};};
@@ -232,7 +244,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       for(const {id} of bodies)if(!reserved.has(id))add(id);
       for(const j of joints){
         if(j.kind==='prismatic')world.addPrismaticJoint(j.a,j.b,j.anchorA,j.anchorB,j.axis,j.limits);
-        else if(j.kind==='revolute')world.addRevoluteJoint(j.a,j.b,j.anchorA,j.anchorB,j.axisA,j.axisB);
+        else if(j.kind==='revolute')world.addRevoluteJoint(j.a,j.b,j.anchorA,j.anchorB,j.axisA,j.axisB,j.options?.limits);
         else world.addSphericalJoint(j.a,j.b,j.anchorA,j.anchorB);
       }
       world.refreshQueries();
@@ -347,6 +359,75 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(!state)throw new RangeError('Point spring needs a live dynamic body');
       return samplePointSpring(spring,state,pose(spring.body));
     };
+    // Hinge state is derived from committed body poses and velocities only:
+    // reading it changes nothing and it needs no saved state.
+    const conj=([x,y,z,w])=>[-x,-y,-z,w];
+    const qmul=([ax,ay,az,aw],[bx,by,bz,bw])=>[aw*bx+ax*bw+ay*bz-az*by,aw*by-ax*bz+ay*bw+az*bx,aw*bz+ax*by-ay*bx+az*bw,aw*bw-ax*bx-ay*by-az*bz];
+    const qrot=([x,y,z,w],v)=>rotated({x,y,z,w},v);
+    const hinges=joints.map((j,index)=>{
+      if(j.kind!=='revolute')return undefined;
+      const norm=Math.hypot(...j.axisA), axis=j.axisA.map(v=>v/norm);
+      // The authored assembly defines zero.
+      const rest=qmul(conj(quaternion(sceneNodes.get(j.a))),quaternion(sceneNodes.get(j.b)));
+      return {index,a:j.a,b:j.b,axis,anchorA:j.anchorA,rest,limits:j.options?.limits,motor:j.options?.motor};
+    });
+    // Inertia of one endpoint about the hinge line (parallel-axis theorem);
+    // infinite for a fixed or kinematic endpoint.
+    const hingeInertia=(body,point,n)=>{
+      if(!body.isDynamic())return Infinity;
+      const {m11,m12,m13,m22,m23,m33}=body.effectiveWorldInvInertia();
+      // Solve Iinv·x = n, so that n·I·n = n·x.
+      const c11=m22*m33-m23*m23, c12=m13*m23-m12*m33, c13=m12*m23-m13*m22;
+      const det=m11*c11+m12*c12+m13*c13;
+      if(!(det>0))return Infinity;
+      const c22=m11*m33-m13*m13, c23=m12*m13-m11*m23, c33=m11*m22-m12*m12;
+      const x=[(c11*n[0]+c12*n[1]+c13*n[2])/det,(c12*n[0]+c22*n[1]+c23*n[2])/det,(c13*n[0]+c23*n[1]+c33*n[2])/det];
+      const r=xyz(body.worldCom()).map((v,i)=>v-point[i]);
+      const cross=[r[1]*n[2]-r[2]*n[1],r[2]*n[0]-r[0]*n[2],r[0]*n[1]-r[1]*n[0]];
+      return n[0]*x[0]+n[1]*x[1]+n[2]*x[2]+body.mass()*(cross[0]**2+cross[1]**2+cross[2]**2);
+    };
+    const hingeRead=hinge=>{
+      const first=world.props.get(hinge.a)?.body, second=world.props.get(hinge.b)?.body;
+      if(!first||!second)return undefined;
+      const qa=(({x,y,z,w})=>[x,y,z,w])(first.rotation()), qb=(({x,y,z,w})=>[x,y,z,w])(second.rotation());
+      const turned=qmul(qmul(conj(qa),qb),conj(hinge.rest));
+      let angle=2*Math.atan2(turned[0]*hinge.axis[0]+turned[1]*hinge.axis[1]+turned[2]*hinge.axis[2],turned[3]);
+      if(angle>Math.PI)angle-=2*Math.PI;else if(angle<=-Math.PI)angle+=2*Math.PI;
+      const n=qrot(qa,hinge.axis), wa=xyz(first.angvel()), wb=xyz(second.angvel());
+      const angularVelocity=(wb[0]-wa[0])*n[0]+(wb[1]-wa[1])*n[1]+(wb[2]-wa[2])*n[2];
+      let torque;
+      if(hinge.motor){
+        const origin=xyz(first.translation()), point=qrot(qa,hinge.anchorA).map((v,i)=>v+origin[i]);
+        const inertiaA=hingeInertia(first,point,n), inertiaB=hingeInertia(second,point,n);
+        const inverse=1/inertiaA+1/inertiaB;
+        // Gravity is the one load known in advance: its moment about the hinge
+        // line, so that a brake holds a weight instead of trailing it by a tick.
+        const moment=body=>{
+          if(!body.isDynamic())return 0;
+          const r=xyz(body.worldCom()).map((v,i)=>v-point[i]), weight=body.mass()*gravity[1];
+          return (r[0]*n[2]-r[2]*n[0])*weight;
+        };
+        const drift=MOTION_STEP*(moment(second)/inertiaB-moment(first)/inertiaA);
+        // Proportional to the velocity error expected at the end of the tick:
+        // implicit, so any gain is stable; then capped.
+        const {velocity,damping,maxForce}=hinge.motor;
+        const law=damping*(velocity-angularVelocity-drift)/(1+damping*MOTION_STEP*inverse);
+        torque=Math.max(-maxForce,Math.min(maxForce,law));
+      }
+      return {first,second,n,angle,angularVelocity,torque};
+    };
+    const jointState=index=>{
+      live();
+      if(!int(index,0,joints.length-1))throw new TypeError('Unknown joint');
+      const hinge=hinges[index];
+      if(!hinge)throw new TypeError('Joint state is available for revolute joints only');
+      const state=hingeRead(hinge);
+      if(!state)return undefined;
+      return {joint:index,tick:tickNow(),angle:state.angle,angularVelocity:state.angularVelocity,
+        ...(hinge.limits?{limits:[...hinge.limits]}:{}),
+        ...(hinge.motor?{motor:{targetVelocity:hinge.motor.velocity,torque:state.torque}}:{})};
+    };
+    const motors=hinges.filter(hinge=>hinge?.motor);
     // Conservative bounding spheres of committed colliders, rebuilt lazily
     // once per tick: bodies only move, appear, resize or leave inside step().
     // A query skips the narrow phase for a collider it provably cannot reach.
@@ -771,9 +852,23 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         return {id,blocked:movement.blocked,grounded,
           ...(jump===undefined?{}:{jump}),...(movement.ceilingHit?{ceilingHit:true}:{})};
       });
-      const armed=[];
+      const armed=[], driven=[];
       let removed;
       try{
+        // Motors act as an equal and opposite couple about the hinge axis,
+        // computed from the committed state before any other input applies.
+        for(const hinge of motors){
+          const state=hingeRead(hinge);
+          if(!state)continue;
+          driven.push({hinge,torque:state.torque,before:state.angle});
+          if(state.torque===0)continue;
+          const couple=state.n.map(v=>v*state.torque);
+          for(const [id,body,sign] of [[hinge.b,state.second,1],[hinge.a,state.first,-1]]){
+            if(!body.isDynamic())continue;
+            body.addTorque(pt(couple.map(v=>v*sign)),true);
+            armed.push({id,hasForce:false,hasTorque:true});
+          }
+        }
         for(const {body:id,force,torque} of wrenches){
           const body=world.props.get(id).body;
           const hasForce=force.some(Boolean), hasTorque=torque.some(Boolean);
@@ -828,6 +923,14 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         if(sensorEvents.length)receipt.sensorEvents=sensorEvents;
       }
       if(boxResizes.length)receipt.boxResizes=boxResizes.map(({body,atTick})=>({body,atTick,halfExtents:boxGeometry(body).halfExtents}));
+      if(driven.length){
+        // Work done on the pair this tick: torque × relative angle travelled.
+        receipt.motors=driven.map(({hinge,torque,before})=>{
+          let travel=(hingeRead(hinge)?.angle??before)-before;
+          if(travel>Math.PI)travel-=2*Math.PI;else if(travel<-Math.PI)travel+=2*Math.PI;
+          return {joint:hinge.index,torque,work:torque*travel};
+        });
+      }
       if(wrenches.length)receipt.wrenches=wrenches;
       if(despawns.length)receipt.despawns=despawns;
       if(spawns.length){
@@ -840,7 +943,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     };
     const handle={
       get tick(){return tickNow()},pose,boxGeometry,
-      rigidBodyReference,rigidBodyKinematics,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,step,
+      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,step,
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');

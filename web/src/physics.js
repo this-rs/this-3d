@@ -94,6 +94,13 @@ function rotate(vector,rotation){
 }
 const l2=(a,b)=>Math.hypot(...a.map((value,i)=>value-b[i]));
 
+// Hinge stops in radians, relative to the authored assembly: [min, max]
+// contains zero, stays within half a turn and spans at least 1 mrad.
+export function validateRevoluteLimits(limits){
+  if(!tupleIn(limits,2,-Math.PI,Math.PI)||limits[0]>0||limits[1]<0||limits[1]-limits[0]<.001)
+    throw new TypeError('Invalid revolute joint limits');
+  return limits;
+}
 // Match the same bounded authored geometry in the direct API and World
 // preflight, before creating any joint. Directions use each body's own frame.
 export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
@@ -670,7 +677,7 @@ export class PhysicsWorld{
     const point=([x,y,z])=>({x,y,z});
     return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
   }
-  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB){
+  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB,limits){
     this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid revolute joint endpoints');
@@ -679,8 +686,12 @@ export class PhysicsWorld{
       return {position,rotation:[x,y,z,w]};
     };
     const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,pose(first),pose(second));
-    return this.world.createImpulseJoint(
+    if(limits!==undefined)validateRevoluteLimits(limits);
+    const joint=this.world.createImpulseJoint(
       this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
+    // Stops are solver constraints about the shared axis; zero is the assembly.
+    if(limits!==undefined)joint.setLimits(limits[0],limits[1]);
+    return joint;
   }
   addPrismaticJoint(a,b,anchorA,anchorB,axis,limits){
     this.#rejectConvexJoint(a,b);
