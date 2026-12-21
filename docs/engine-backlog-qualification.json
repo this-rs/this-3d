@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "6f8463a1016868df9153b42e7c2acf78133b2c20",
+  "baseline": "0855ac778a14e45e290a9d04da3dd7b6e6e79c1d",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     167,
@@ -12,6 +12,7 @@
     174,
     175,
     176,
+    179,
     180
   ],
   "issues": [
@@ -71,7 +72,7 @@
         299,
         310
       ],
-      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin).",
+      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin) ; éditeur de monde par commandes (validation, aperçu, commit) hors moteur, inspecteur en lecture seule et premier tick divergent, exercés depuis un paquet installé avec un module autorisé.",
       "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
       "negative": "Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement."
     },
@@ -99,9 +100,11 @@
         312,
         316,
         317,
-        320
+        320,
+        322,
+        324
       ],
-      "current": "Neuf lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #171, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Dix lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #171, #172, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -196,29 +199,6 @@
       "current": "Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4× avec portail de budget ; aucun profil matériel n’est qualifié.",
       "nextProof": "Fixer des seuils sur matériel nommé, puis exécuter la matrice headless, desktop et Web, à froid et à chaud, avec p50/p95/p99 et compteurs de résidence.",
       "negative": "Retrait de disposal ou ajout de délai : le banc détecte fuite ou régression au seuil annoncé."
-    },
-    {
-      "issue": 179,
-      "track": "qualification",
-      "title": "Authoring, modules et inspection",
-      "status": "partial",
-      "dependsOn": [
-        165,
-        167,
-        168,
-        169
-      ],
-      "mergedWitnesses": [
-        217,
-        237,
-        240,
-        242,
-        243,
-        290
-      ],
-      "current": "Distance et section en lecture seule, inspection ciblée, recettes et port de modules à capacités déclarées avec rechargement à la frontière du tick ; pas d’isolation, pas d’exécution depuis un consommateur installé.",
-      "nextProof": "Éditer, inspecter et rejouer depuis un client installé en exerçant le port de modules ; inspecter contacts et premier tick divergent.",
-      "negative": "Version/permission invalide ou quota dépassé : ancien module, journal, poses et état inchangés."
     },
     {
       "issue": 185,

@@ -1,0 +1,115 @@
+import type {EntityRecord} from '../src/entities.js';
+import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldDocument} from '../src/world.js';
+
+export const PROBE_KINDS: readonly ['raycast', 'overlapSphere', 'overlapBox', 'overlapCapsule', 'sweepSphere', 'sweepBox', 'sweepCapsule'];
+export type ProbeKind = typeof PROBE_KINDS[number];
+export const MAX_PROBES: number;
+export const MAX_MARGIN: number;
+export const DEFAULT_MARGIN: number;
+export const DEFAULT_CAPTURE_BYTES: number;
+export const MAX_TRACE: number;
+
+/** What the inspector reads. Only `tick` and `pose` are needed; a read that is missing makes the captures that need it unavailable. */
+export type InspectedWorld = {
+  readonly tick: number;
+  pose(id: string): Pose | undefined;
+  step?(commands?: Intent[], options?: {wrenches?: BodyWrench[]; [option: string]: unknown}): TickReceipt;
+  [read: string]: any;
+};
+
+export type InspectedEntity = {
+  id: string;
+  lifetime: EntityRecord['lifetime'];
+  /** Names of the entity's components in the document. */
+  components: string[];
+  /** Whether the world holds it at this tick. */
+  present: boolean;
+  pose?: {position: [number, number, number]; rotation: [number, number, number, number]};
+  /** Dynamic bodies only. */
+  kinematics?: RigidBodyKinematics;
+  generation?: number;
+  removal?: Despawn;
+};
+
+/**
+ * Pairs of bodies whose shapes overlap at the committed poses once the moving one is grown by `margin`.
+ * Derived from poses and declared shapes, not from the solver: no contact point, normal or impulse.
+ */
+export type TouchingPairs = {
+  margin: number;
+  /** `[a, b]` with `a < b`, in order. A pair of two fixed bodies is never listed; sensors and actors are not either. */
+  pairs: [string, string][];
+  /** Bodies whose lowest point is within `margin` of the implicit ground at y = 0; null when the world has a terrain. */
+  grounded: string[] | null;
+  /** Moving bodies whose shape is neither a sphere, a box nor a capsule: not probed. */
+  skipped: string[];
+  /** A body touched more than 64 others. */
+  truncated: boolean;
+};
+
+export type CaptureRequest = {
+  entities?: boolean;
+  contacts?: boolean;
+  /** Named queries of the world, at most 64. */
+  probes?: readonly {id: string; kind: ProbeKind; query: object}[];
+  resources?: boolean;
+};
+export type Capture = {
+  status: 'ok';
+  tick: number;
+  entities?: InspectedEntity[];
+  contacts?: TouchingPairs;
+  /** `result` is the world's own answer, or null when it found nothing. */
+  probes?: {id: string; kind: ProbeKind; result: unknown}[];
+  resources?: {
+    entities: number; present: number;
+    bodies: {fixed: number; dynamic: number; kinematic: number};
+    sensors: number; actors: number; joints: number; nodes: number; materials: number; textures: number;
+    /** Binary physics state plus the JSON of the rest. */
+    checkpointBytes: number;
+  };
+  /** Size of this capture as JSON, and the wall time it took by the inspector's clock. */
+  cost: {bytes: number; millis: number};
+};
+export type UnavailableCapture = {
+  status: 'unavailable';
+  /** The tick at which it was attempted, when it could be read. */
+  tick: number | null;
+  /** Starts with `over budget:` or `failed:`. */
+  reason: string;
+};
+
+export type InspectorReport = {
+  capture: {ok: number; unavailable: number; maxBytes: number; totalMillis: number; maxMillis: number; reasons: {[kind: string]: number}};
+  /** Steps taken through `inspector.step`. `timed` counts those whose clock readings were usable. */
+  engine: {ticks: number; timed: number; totalMillis: number; maxMillis: number; overBudget: number[]};
+};
+
+/**
+ * Watch a world through its read-only calls. `document` is the document it was created from.
+ * Nothing the inspector does reaches the world; a capture that cannot be taken is returned as
+ * `unavailable`, never thrown.
+ */
+export function createWorldInspector(world: InspectedWorld, document: WorldDocument, options?: {
+  /** How close counts as touching, 0..0.1 m (default 0.002). */
+  margin?: number;
+  /** Per capture. `bytes` defaults to 262,144; `millis` is unlimited unless given. Not charged to the engine. */
+  budget?: {bytes?: number; millis?: number};
+  /** Wall time allowed to one step; ticks beyond it are listed in the report. Not charged to captures. */
+  engineMillis?: number;
+  /** Milliseconds. Default `performance.now`. */
+  now?: () => number;
+}): {
+  capture(request?: CaptureRequest): Capture | UnavailableCapture;
+  /** `world.step` with its wall time noted: the receipt is the world's own, and its errors are too. */
+  step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; [option: string]: unknown}): TickReceipt;
+  report(): InspectorReport;
+};
+
+/**
+ * The first record at which two traces part, or null. A trace lists records with a `tick` in order:
+ * receipts, captures, checkpoints. Typed arrays are compared element by element; `ignore` names
+ * top-level fields to leave out, such as a capture's `cost`.
+ */
+export function firstDivergence(a: readonly unknown[], b: readonly unknown[], options?: {ignore?: readonly string[]}):
+  {tick: number | null; index: number; path: string; a: unknown; b: unknown} | null;

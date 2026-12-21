@@ -1,5 +1,9 @@
 # Scene editor core
 
+For a whole world document (entities with their bodies and actors, materials
+and textures) edited by validate / preview / commit, see the
+[world editor](world-tools.md). This page is the scene-only editor.
+
 This is a renderer-neutral in-memory authoring document, not a viewport,
 content database, World/live collider edit, scene merge, or file format.
 Use `@this-rs/3d/scene-editor` from the web package or the root package.
