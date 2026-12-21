@@ -151,18 +151,28 @@ In the same browser run:
 - the WebGL context is lost for real (`WEBGL_lose_context`) and restored:
   the next frame is the frame before the loss, byte for byte;
 - every WebGL object created and deleted on the context is counted. After
-  twelve mounts and disposals on one canvas nothing of a scene is alive: no
-  buffer, vertex array, program, shader or renderbuffer. What remains is
-  constant: five textures and three framebuffer objects that belong to the
-  canvas's renderer.
+  twelve mounts and disposals on one canvas, and after the lost context,
+  nothing is alive: no buffer, vertex array, program, shader, renderbuffer,
+  texture or framebuffer;
+- the same scene mounted right after a scene with a trail is the same frame.
 
-That count found two things, both fixed here. `dispose()` released the
-renderer before the scene, so the scene's shader program was never deleted:
-one program leaked per mount. And Three's own `dispose()` leaves four
-one-texel textures and three framebuffer objects behind, so a canvas that
-is remounted collected them without bound. A canvas now keeps one renderer
-for its whole life, and a scene is released while that renderer still
-listens.
+That run found three defects of `mountSceneV2`, all fixed here:
+
+1. `dispose()` released the renderer before the scene, so the scene's shader
+   program was never deleted: one program leaked per mount.
+2. Three's own `dispose()` leaves four one-texel textures and three
+   framebuffer objects on the context. A canvas that is remounted collected
+   them without bound: 52 textures and 39 framebuffer objects after twelve
+   mounts.
+3. A new renderer assumes a fresh context. On a canvas that had already
+   shown a scene it inherited that scene's last WebGL state: the plain scene
+   mounted after a scene with a trail differed in 2,646 of 4,608 colour
+   values.
+
+A mount now counts every object created on its context from before its
+renderer exists, releases the scene first, then the renderer, then deletes
+whatever is left; and it starts from a reset WebGL state. The renderer is
+still disposed with the scene, and no listener stays on the canvas.
 
 ### Effects
 

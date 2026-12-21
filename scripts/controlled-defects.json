@@ -994,12 +994,12 @@
    ]
   },
   {
-   "id": "render-renderer-per-mount",
+   "id": "render-context-not-swept",
    "issue": 172,
-   "why": "Every mount builds a renderer of its own on the canvas and leaves it there.",
+   "why": "What the renderer made for itself is left on the context when a scene is disposed.",
    "file": "web/src/scene-v2.js",
-   "find": "  let entry=canvasRenderers.get(canvas);\n  if(!entry){",
-   "replace": "  let entry;\n  if(!entry){",
+   "find": "finally{try{renderer?.dispose();}finally{tracker?.sweep();}}",
+   "replace": "finally{renderer?.dispose();}",
    "command": [
     "node",
     "scripts/render-colour-browser.cjs"
@@ -1021,6 +1021,21 @@
    ],
    "fails": [
     "disabled is the scene without it"
+   ]
+  },
+  {
+   "id": "render-stale-gl-state",
+   "issue": 172,
+   "why": "A scene is drawn from whatever WebGL state the previous scene left on the canvas.",
+   "file": "web/src/scene-v2.js",
+   "find": "    renderer.resetState();\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "a scene mounted after a scene with a trail is drawn the same"
    ]
   }
  ]

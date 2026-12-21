@@ -141,10 +141,8 @@ async function main() {
     }
     assert.ok(cycles[0].busy.buffers > 0 && cycles[0].busy.programs > 0 && cycles[0].busy.vertexArrays > 0, 'the count sees the scene: ' + JSON.stringify(cycles[0].busy));
     for (const {idle} of cycles) assert.deepEqual(idle, cycles[0].idle, 'what stays after dispose does not grow');
-    // What stays belongs to the canvas's one renderer (Three's own textures and framebuffer objects), nothing to a scene.
-    const {textures, framebuffers, ...scene} = cycles[0].idle;
-    assert.deepEqual(scene, {buffers: 0, programs: 0, shaders: 0, renderbuffers: 0, vertexArrays: 0});
-    assert.ok(textures <= 5 && framebuffers <= 3, JSON.stringify(cycles[0].idle));
+    // And it is nothing: not a scene's objects, not the renderer's own.
+    assert.deepEqual(cycles[0].idle, {buffers: 0, textures: 0, programs: 0, shaders: 0, framebuffers: 0, renderbuffers: 0, vertexArrays: 0});
     assert.deepEqual(emptied, cycles[0].idle, 'the same after a lost context');
 
     // 4. Each effect kind draws on its own fixture, and its fallback is the scene without it.
@@ -162,6 +160,9 @@ async function main() {
     const plain = await view(base);
     assert.deepEqual(await view(base), plain, 'the base scene is the same frame twice');
     const changed = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 3) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 8) n++; return n; };
+    // What one scene leaves on the context must not show in the next: a trail ends on blended, depth-less draws.
+    await view({...base, effects: [cases.find(item => item.kind === 'trails').effect]});
+    assert.deepEqual(await view(base), plain, 'a scene mounted after a scene with a trail is drawn the same');
     for (const {kind, effect} of cases) {
       const on = changed(await view({...base, effects: [effect]}), plain);
       const off = await view({...base, effects: [{...effect, enabled: false}]});
