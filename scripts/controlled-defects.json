@@ -202,6 +202,48 @@
    ]
   },
   {
+   "id": "audio-cone-ignored",
+   "issue": 180,
+   "why": "A directed source is heard as if it had no cone.",
+   "file": "web/presentation/spatial-audio.js",
+   "find": "const gain=amplitude*ref/Math.max(ref,d)*(directivity??1);",
+   "replace": "const gain=amplitude*ref/Math.max(ref,d);",
+   "tests": [
+    "test/spatial-audio.test.mjs"
+   ],
+   "fails": [
+    "a directed source: cone factor against the closed form as the listener walks round it and as the source turns"
+   ]
+  },
+  {
+   "id": "audio-cone-seen-from-listener",
+   "issue": 180,
+   "why": "The cone angle is measured as if the source faced the other way.",
+   "file": "web/presentation/spatial-audio.js",
+   "find": "Math.acos(Math.max(-1,Math.min(1,-dot(delta,forward)/d)))",
+   "replace": "Math.acos(Math.max(-1,Math.min(1,dot(delta,forward)/d)))",
+   "tests": [
+    "test/spatial-audio.test.mjs"
+   ],
+   "fails": [
+    "a directed source: cone factor against the closed form as the listener walks round it and as the source turns"
+   ]
+  },
+  {
+   "id": "audio-cone-without-ramp",
+   "issue": 180,
+   "why": "Between the two cones the factor jumps to the outer gain.",
+   "file": "web/presentation/spatial-audio.js",
+   "find": "  return 1+(floor-1)*(angle-inner/2)/(outer/2-inner/2);",
+   "replace": "  return floor;",
+   "tests": [
+    "test/spatial-audio.test.mjs"
+   ],
+   "fails": [
+    "a directed source: cone factor against the closed form as the listener walks round it and as the source turns"
+   ]
+  },
+  {
    "id": "ent-stale-generation-accepted",
    "issue": 169,
    "why": "a command bound to an earlier generation of a body is accepted",
