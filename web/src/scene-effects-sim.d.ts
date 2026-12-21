@@ -9,4 +9,10 @@ export type ParticleState={x:number;y:number;z:number;age:number;life:number;k:n
 export function particleAt(sim:ParticleSim,j:number,t:number,out:ParticleState):boolean;
 /** Writes live particles packed first into the buffers; returns their count. */
 export function fillParticles(sim:ParticleSim,t:number,pos:Float32Array,color:Float32Array,size:Float32Array):number;
+/**
+ * Share one particle budget: highest priority first, then by identifier. A reduced emitter emits
+ * more slowly, so never more than `maxParticles` are alive in total, at any time.
+ */
+export function allocateParticleQuota(emitters:readonly {id:string;sim:ParticleSim;priority?:number}[],options:{maxParticles:number}):
+  {id:string;requested:number;granted:number;sim:ParticleSim}[];
 export class TrailHistory{constructor(segments:number,duration:number);points:{t:number;x:number;y:number;z:number}[];push(t:number,x:number,y:number,z:number):void}

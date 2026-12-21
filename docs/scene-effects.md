@@ -31,6 +31,33 @@ explicit `time`, `render()` uses seconds since mount. Water and volume depend
 only on `time` and `seed`. Trails depend on the sequence of node positions fed
 to `update`.
 
+## One particle budget for a scene
+
+An emitter is bounded on its own (`rate × lifetime`, at most 20,000). A scene
+has one more bound: `allocateParticleQuota(emitters, {maxParticles})` from
+`@this-rs/3d/scene-effects-sim` shares a budget between normalized emitters.
+Highest `priority` first, then by identifier, each is granted what it asks
+for until the budget runs out. A reduced emitter emits more slowly, so its
+particles still live their whole life and never more than `maxParticles` are
+alive in total, at any time. The result is plain data and as stateless as its
+source: a time alone gives the state, before or after a restore.
+
+```js
+const plan = allocateParticleQuota(
+  [{id: 'sparks', sim: normalizeParticles(sparks), priority: 5}, {id: 'smoke', sim: normalizeParticles(smoke)}],
+  {maxParticles: 380});              // [{id, requested, granted, sim}]
+fillParticles(plan[0].sim, time, positions, colors, sizes);
+```
+
+Verified in `web/test/scene-effects.test.mjs`: four emitters asking for 500
+under a budget of 380 are granted 300, 80, 0 and 0; over twelve seconds the
+total never exceeds 380 while the unbounded scene reaches 500, a reduced
+emitter is full in steady state and its oldest particle reaches the end of
+its life; the plan read back from JSON gives the same particles at the same
+time. A world stepped beside effects that are off, on, or under quota gives
+the same receipts, journal and checkpoint. The budget is not applied by
+`buildSceneV2`: a host that wants it calls it.
+
 ```js
 const built = buildSceneV2({version: '2', nodes: [...], effects: [
   {id: 'sparks', kind: 'particles', attach: 'ball', seed: 7, rate: 200, lifetime: 1.5,
