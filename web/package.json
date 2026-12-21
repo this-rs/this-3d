@@ -45,6 +45,10 @@
       "types": "./src/scene-editor.d.ts",
       "import": "./src/scene-editor.js"
     },
+    "./compositions": {
+      "types": "./authoring/compositions.d.ts",
+      "import": "./authoring/compositions.js"
+    },
     "./level-pack": {
       "types": "./authoring/level-pack.d.ts",
       "node": "./authoring/level-pack.js"

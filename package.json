@@ -70,6 +70,10 @@
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"
     },
+    "./compositions": {
+      "types": "./web/authoring/compositions.d.ts",
+      "import": "./web/authoring/compositions.js"
+    },
     "./level-pack": {
       "types": "./web/authoring/level-pack.d.ts",
       "node": "./web/authoring/level-pack.js"
