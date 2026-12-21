@@ -1037,6 +1037,123 @@
    "fails": [
     "a scene mounted after a scene with a trail is drawn the same"
    ]
+  },
+  {
+   "id": "import-up-axis-not-turned",
+   "issue": 170,
+   "why": "A Z-up source is scaled but left lying on its side.",
+   "file": "web/authoring/glb-import.js",
+   "find": "const matrix=up==='z'?[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
+   "replace": "const matrix=[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-up-axis-mirrored",
+   "issue": 170,
+   "why": "Z up is turned to Y up with the old Y pointing the wrong way: a mirror image.",
+   "file": "web/authoring/glb-import.js",
+   "find": "[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:",
+   "replace": "[s,0,0,0, 0,0,s,0, 0,s,0,0, 0,0,0,1]:",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-unit-ignored",
+   "issue": 170,
+   "why": "The declared unit is not applied.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  const s=report.scale;",
+   "replace": "  const s=1;",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-twice-accepted",
+   "issue": 170,
+   "why": "A file already converted is converted again.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  if(marker!==undefined)fail('already imported as '+JSON.stringify(marker));\n",
+   "replace": "",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "metres and Y up is the same bytes; a conversion is deterministic, keeps other extras and is refused a second time"
+   ]
+  },
+  {
+   "id": "import-declared-length-unchecked",
+   "issue": 170,
+   "why": "A header that declares another length than the bytes given is accepted.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  if(view.getUint32(8,true)!==bytes.length)fail('declared length differs from the bytes given');\n",
+   "replace": "",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "malformed, truncated, oversized, multi-scene or mislabelled files are refused before anything is built"
+   ]
+  },
+  {
+   "id": "pack-reader-texture-digest-unchecked",
+   "issue": 170,
+   "why": "A shared texture is used without checking its digest.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "toBase64(bytes) === record.base64 && await sha256(bytes) === digest, 'texture digest mismatch'",
+   "replace": "toBase64(bytes) === record.base64, 'texture digest mismatch'",
+   "tests": [
+    "test/level-pack-shared-texture.test.mjs"
+   ],
+   "fails": [
+    "tampered, missing, oversized and malformed shared data fail closed"
+   ]
+  },
+  {
+   "id": "pack-reader-level-digest-unchecked",
+   "issue": 170,
+   "why": "A level is loaded without checking its digest; seen in the browser.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "    await sha256(utf8(levelDigestText(format, levelId, entry.document, closure))) === entry.sha256, 'level digest mismatch');",
+   "replace": "    true, 'level digest mismatch');",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.cjs"
+   ],
+   "fails": [
+    "a moved node is refused"
+   ]
+  },
+  {
+   "id": "pack-reader-noncanonical-accepted",
+   "issue": 170,
+   "why": "A pack whose bytes are not the canonical ones is accepted; seen in the browser.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "  require(canonical(pack) + '\\n' === text, 'expected canonical pack bytes');\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.cjs"
+   ],
+   "fails": [
+    "a trailing space is refused"
+   ]
   }
  ]
 }
