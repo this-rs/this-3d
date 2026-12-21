@@ -57,7 +57,7 @@ One hand-written fixture,
 with explicit and with default dimensions: authored half extents, the exact
 collider, and what the Rust renderer draws. Both sides load it.
 
-| Kind | Three 0.187.0 (`scene-v2`) | Rust tracer (`this-3d-optics`, used by Leptos) | Rapier collider 0.21.0 |
+| Kind | Three 0.187.0 (`scene-v2`) | Rust tracer (`this-3d-optics` 0.1.0, used by Leptos) | Rapier collider 0.21.0 |
 | --- | --- | --- | --- |
 | box | extents, pivot, rotated axes, UV 0..1 | extents | extents along rotated axes |
 | sphere | same; U overshoots 0..1 by half a segment at the poles | extents | same |
@@ -87,7 +87,32 @@ arrow has no head. That is a declared difference, not parity.
 ```sh
 cd web && npm ci --ignore-scripts && node --test test/scene-primitives.test.mjs
 cargo test --locked -p this-3d-optics --test primitive_contract
+node scripts/check-controlled-defects.mjs --issue 168   # twelve deliberate defects, each must fail a named test
 ```
+
+**The whole authoring chain, per shape.** For one parametrized case of each
+of the seven kinds: the document is validated, the shape is added by an
+editor batch and turned by a second one (a rotation that leaves no axis in
+place), the snapshot is serialized to text and read back identical, an
+editor opened on that text holds the same document, and Three is given the
+contract bounds about the pivot, at the authored place, along the turned
+axes, with unit or face normals and UVs spanning 0..1. Undoing the turn
+restores the previous text and the straight axes; undoing the addition
+removes the shape and leaves the earlier ones; redoing both gives the very
+same text. A mixed batch refused afterwards (a valid addition with a
+non-finite one, a valid move with a non-finite scale) leaves the document
+and all fourteen undo steps intact.
+
+**Controlled defects, reproducible.** `scripts/controlled-defects.json`
+lists twelve defects for this lot and the test each must fail; CI applies
+them one by one. Five change a half-height factor — in the contract
+(cylinder, capsule), in the exact collider, in what Three is given, and in
+what the physics backend is handed — and are caught by the analytic
+fixture or by the comparison with the collider in the world. The others are
+an editor that clears redo before validating, publishes before validating,
+keeps a single undo step or drops a rotation; a renderer that inverts the
+node rotation or lays the quad down; and a coverage table naming a Three
+version the tree does not use.
 
 The web test also checks that the validator and the contract accept and
 refuse the same primitives, that a real world admits the document whose

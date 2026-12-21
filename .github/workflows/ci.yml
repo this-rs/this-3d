@@ -78,6 +78,10 @@ jobs:
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
         working-directory: web
+      - name: Controlled defects must be detected by their witnesses
+        run: |
+          node --test scripts/check-controlled-defects.test.mjs
+          node scripts/check-controlled-defects.mjs
       - name: Mesh budget and native digest of the optics tracer under WebAssembly
         run: node web/scripts/optics-mesh-budget.mjs
       - run: |
