@@ -41,7 +41,7 @@ nothing else:
 | Session | over encoded bytes: greeting welcomed, command accepted, a command of another run refused, another wire version refused; a recorded fault trace replays the same fates and throws past its end |
 
 The script also imports, with their types, the other entry points delivered
-with these features (`pose-blend`, `prediction`, `cell-residency`,
+with these features (`pose-blend`, `pose-graph`, `pose-three`, `prediction`, `cell-residency`,
 `thin-film`, `scene-primitives`, `entities`, `asset-revisions` types), so their
 declarations are compiled by a consumer with `--strict
 --noUncheckedIndexedAccess --skipLibCheck false`.

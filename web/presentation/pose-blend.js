@@ -38,6 +38,16 @@ export function slerpRotation(from,to,weight){
   return unit(from.map((v,i)=>a*v+b*to[i]));
 }
 
+const multiply=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+  a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+// Additive: the layer's departure from its reference, scaled, applied in the bone's own frame.
+const addBone=(base,over,reference,weight)=>{
+  const out={};
+  if(base.rotation)out.rotation=!over.rotation?[...base.rotation]:unit(multiply(base.rotation,
+    slerpRotation([0,0,0,1],multiply([-reference.rotation[0],-reference.rotation[1],-reference.rotation[2],reference.rotation[3]],over.rotation),weight)));
+  if(base.position)out.position=!over.position?[...base.position]:base.position.map((v,i)=>v+(over.position[i]-reference.position[i])*weight);
+  return out;
+};
 const mixBone=(base,over,weight)=>{
   const out={};
   if(base?.rotation||over.rotation)
@@ -51,6 +61,8 @@ const mixBone=(base,over,weight)=>{
 /**
  * Apply layers in order over a base pose. A layer replaces a bone by
  * `weight × mask[bone]`; a bone outside its mask is left exactly as it was.
+ * A layer with a `reference` pose is additive: it adds its departure from
+ * that reference instead of replacing.
  * With `previous`, each output rotation keeps the sign nearest to it.
  */
 export function blendPoses(base,layers=[],options={}){
@@ -60,19 +72,30 @@ export function blendPoses(base,layers=[],options={}){
   const out={};
   for(const name of names)out[name]=mixBone(undefined,base[name],1);
   for(const [index,layer] of layers.entries()){
-    keysOf(layer,['pose','weight','mask'],'layer '+index);
+    keysOf(layer,['pose','weight','mask','reference'],'layer '+index);
     const weight=layer.weight??1;
     if(!finite(weight,0,1))fail('layer '+index+' weight must be within 0..1');
     const boneNames=readPose(layer.pose,'layer '+index+' pose');
     const mask=layer.mask;
     if(mask!==undefined&&(!plain(mask)||Object.keys(mask).length>MAX_BONES||Object.values(mask).some(v=>!finite(v,0,1))))
       fail('layer '+index+' mask must map bone names to weights within 0..1');
+    const reference=layer.reference;
+    if(reference!==undefined){
+      // An additive layer is read against its own reference pose, channel for channel.
+      const referenceNames=readPose(reference,'layer '+index+' reference');
+      if(referenceNames.length!==boneNames.length||boneNames.some(name=>!Object.hasOwn(reference,name)
+        ||!reference[name].rotation!==!layer.pose[name].rotation||!reference[name].position!==!layer.pose[name].position))
+        fail('layer '+index+' reference must pose the same bones and channels as its pose');
+    }
     for(const name of boneNames){
       // An unlisted bone in a mask has weight zero.
       const amount=weight*(mask===undefined?1:mask[name]??0);
       if(amount===0)continue;
       if(!names.has(name))fail('layer '+index+' moves an unknown bone '+name);
-      out[name]=mixBone(out[name],layer.pose[name],amount);
+      if(reference===undefined){out[name]=mixBone(out[name],layer.pose[name],amount);continue;}
+      const over=layer.pose[name];
+      if((over.rotation&&!out[name].rotation)||(over.position&&!out[name].position))fail('layer '+index+' adds to a channel the base does not pose: '+name);
+      out[name]=addBone(out[name],over,reference[name],amount);
     }
   }
   if(options.previous!==undefined){

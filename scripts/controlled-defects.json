@@ -1182,6 +1182,403 @@
    "fails": [
     "a trailing space is refused"
    ]
+  },
+  {
+   "id": "rigid-friction-lost",
+   "issue": 175,
+   "why": "The friction of a body is not given to its collider: a block that should hold slides.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(0).setRestitution(restitution);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is not accounted for is reported"
+   ]
+  },
+  {
+   "id": "rigid-restitution-lost",
+   "issue": 175,
+   "why": "The restitution of a body is not given to its collider.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(friction).setRestitution(0);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a body that crosses many wall thicknesses in one tick does not tunnel, and leaves with the restitution it was given"
+   ]
+  },
+  {
+   "id": "rigid-fast-body-not-swept",
+   "issue": 175,
+   "why": "A body that has become fast is not swept ahead of its step: it sinks into what it hits.",
+   "file": "web/src/physics.js",
+   "find": "body.setSoftCcdPrediction(fast?SWEEP_DISTANCE:0);",
+   "replace": "body.setSoftCcdPrediction(0);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a body that crosses many wall thicknesses in one tick does not tunnel, and leaves with the restitution it was given"
+   ]
+  },
+  {
+   "id": "rigid-gravity-reversed",
+   "issue": 175,
+   "why": "Gravity is handed to the backend with the wrong sign.",
+   "file": "web/src/physics.js",
+   "find": "    }else this.world=new RAPIER.World(gravity);",
+   "replace": "    }else this.world=new RAPIER.World({x:gravity.x,y:-gravity.y,z:gravity.z});",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
+  },
+  {
+   "id": "rigid-host-force-lost",
+   "issue": 175,
+   "why": "A force asked for by the host is not applied.",
+   "file": "web/src/world.js",
+   "find": "          if(hasForce)body.addForce(pt(force),true);",
+   "replace": "          if(hasForce)body.addForce(pt(force.map(v=>v*.5)),true);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
+  },
+  {
+   "id": "rigid-host-torque-reversed",
+   "issue": 175,
+   "why": "A torque asked for by the host is applied the other way round.",
+   "file": "web/src/world.js",
+   "find": "          if(hasTorque)body.addTorque(pt(torque),true);",
+   "replace": "          if(hasTorque)body.addTorque(pt(torque.map(v=>-v)),true);",
+   "tests": [
+    "test/world-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "a force is neither lost nor turned round: impulse, torque and free fall equal the stepped law to rounding"
+   ]
+  },
+  {
+   "id": "graph-fade-weight-reversed",
+   "issue": 171,
+   "why": "A fade runs backwards: it starts on the state it should reach.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "ease(level.fade.ease,(tick-level.since)/level.fade.ticks));",
+   "replace": "ease(level.fade.ease,1-(tick-level.since)/level.fade.ticks));",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "transitions: exact at both ends, the analytic blend in between, document order, a cut and an end of clip"
+   ]
+  },
+  {
+   "id": "graph-transition-order-ignored",
+   "issue": 171,
+   "why": "Transitions are tried last first: document order no longer decides.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "for(const transition of compiled.outgoing.get(level.state)??[]){",
+   "replace": "for(const transition of [...compiled.outgoing.get(level.state)??[]].reverse()){",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "transitions: exact at both ends, the analytic blend in between, document order, a cut and an end of clip"
+   ]
+  },
+  {
+   "id": "graph-destination-clock-not-reset",
+   "issue": 171,
+   "why": "The state a transition reaches keeps the clock of the state it leaves.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "level={state:transition.to,since:tick,fade:",
+   "replace": "level={state:transition.to,since:level.since,fade:",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "transitions: exact at both ends, the analytic blend in between, document order, a cut and an end of clip"
+   ]
+  },
+  {
+   "id": "graph-clip-loop-not-wrapped",
+   "issue": 171,
+   "why": "A looping clip is held on its last key instead of starting again.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "const local=clip.loop?elapsed%clip.length:Math.min(elapsed,clip.length), keys=clip.keys;",
+   "replace": "const local=Math.min(elapsed,clip.length), keys=clip.keys;",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a clip is exact on its keys, linear between them, and held or looped by whole ticks"
+   ]
+  },
+  {
+   "id": "graph-finished-fade-kept",
+   "issue": 171,
+   "why": "A fade that has ended stays in the state value.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "const prune=(level,tick)=>!level.fade||tick>=level.since+level.fade.ticks?",
+   "replace": "const prune=(level,tick)=>!level.fade?",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "transitions: exact at both ends, the analytic blend in between, document order, a cut and an end of clip"
+   ]
+  },
+  {
+   "id": "graph-depth-unbounded",
+   "issue": 171,
+   "why": "Interrupting transitions nest without limit.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "    if(transition.ticks>0&&depthOf(level)>=MAX_FADE_DEPTH)break;\n",
+   "replace": "",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "transitions that keep interrupting each other never nest deeper than the budget, and wait their turn"
+   ]
+  },
+  {
+   "id": "graph-state-fade-dropped-on-save",
+   "issue": 171,
+   "why": "The saved state forgets the fade in progress: a restore in mid-fade pops.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "return JSON.stringify({graph:graph.signature,tick:state.tick,...level});",
+   "replace": "return JSON.stringify({graph:graph.signature,tick:state.tick,...level,fade:null});",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "after a restore the poses come back from the ticks alone, mid-fade included; a cold replay agrees"
+   ]
+  },
+  {
+   "id": "graph-foreign-state-accepted",
+   "issue": 171,
+   "why": "A state saved for another graph is accepted.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "  if(state.graph!==graph.signature)fail('state.graph','this state belongs to another graph');\n",
+   "replace": "",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "after a restore the poses come back from the ticks alone, mid-fade included; a cold replay agrees"
+   ]
+  },
+  {
+   "id": "graph-grid-axes-swapped",
+   "issue": 171,
+   "why": "The two axes of a grid blend read each other's parameter.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "const [i,wx]=along(state.xs,parameters[state.parameters[0]]), [j,wy]=along(state.ys,parameters[state.parameters[1]]);",
+   "replace": "const [i,wx]=along(state.xs,parameters[state.parameters[1]]), [j,wy]=along(state.ys,parameters[state.parameters[0]]);",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "one axis and two axes: exact on the samples, the hand-written blend between them, clamped outside"
+   ]
+  },
+  {
+   "id": "graph-shortest-arc-lost",
+   "issue": 171,
+   "why": "Two keys of opposite sign are blended the long way round.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "      const sign=cosine<0?-1:1;\n",
+   "replace": "      const sign=1;\n",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "the graph blends admitted poses without checking them again, and gives the bits of blendPoses",
+    "superposition: a masked layer and an additive layer over the graph, and one rotation whatever the sign of its keys"
+   ]
+  },
+  {
+   "id": "graph-morphs-not-blended",
+   "issue": 171,
+   "why": "Morph weights stay on the earlier key between two keys.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "morphs[key]=from+((b.morphs[key]??0)-from)*weight;",
+   "replace": "morphs[key]=from;",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a clip is exact on its keys, linear between them, and held or looped by whole ticks"
+   ]
+  },
+  {
+   "id": "retarget-rest-frame-not-compared",
+   "issue": 171,
+   "why": "A clip is carried to a rig whose rest orientation differs.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "    if(Math.abs(dot4(a.rest.rotation,b.rest.rotation))<1-1e-9)fail('map.'+bone,'rest orientation differs between the rigs');\n",
+   "replace": "",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a clip is carried to a compatible rig by angle; rigs that differ in hierarchy or rest frame are refused"
+   ]
+  },
+  {
+   "id": "retarget-hierarchy-not-compared",
+   "issue": 171,
+   "why": "A clip is carried to a rig whose bones hang from other parents.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "    if((a.parent===null)!==(b.parent===null)||(a.parent!==null&&pairs.get(a.parent)!==b.parent))\n      fail('map.'+bone,'its parent is not the counterpart of the source parent');\n",
+   "replace": "",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a clip is carried to a compatible rig by angle; rigs that differ in hierarchy or rest frame are refused"
+   ]
+  },
+  {
+   "id": "retarget-position-not-scaled",
+   "issue": 171,
+   "why": "Retargeted positions are copied as they are, bone lengths and all.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "...(value.position&&{position:value.position.map((v,i)=>b[i]+(v-a[i])*scale)})}];",
+   "replace": "...(value.position&&{position:[...value.position]})}];",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a clip is carried to a compatible rig by angle; rigs that differ in hierarchy or rest frame are refused"
+   ]
+  },
+  {
+   "id": "three-clip-sampled-one-tick-late",
+   "issue": 171,
+   "why": "A Three clip is resampled one tick late.",
+   "file": "web/presentation/pose-three.js",
+   "find": "const time=Math.min(tick/ticksPerSecond,duration), pose={};",
+   "replace": "const time=Math.min((tick+1)/ticksPerSecond,duration), pose={};",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a Three clip resampled on ticks moves the bones exactly as the asset animator does"
+   ]
+  },
+  {
+   "id": "three-open-loop-accepted",
+   "issue": 171,
+   "why": "A looping clip that does not last a whole number of ticks is accepted.",
+   "file": "web/presentation/pose-three.js",
+   "find": "  if(loop&&Math.abs(exact-length)>1e-9)fail('a looping clip must last a whole number of ticks');\n",
+   "replace": "",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a Three clip resampled on ticks moves the bones exactly as the asset animator does"
+   ]
+  },
+  {
+   "id": "blend-mask-ignored",
+   "issue": 171,
+   "why": "A layer ignores its mask and moves every bone it poses.",
+   "file": "web/presentation/pose-blend.js",
+   "find": "const amount=weight*(mask===undefined?1:mask[name]??0);",
+   "replace": "const amount=weight;",
+   "tests": [
+    "test/pose-blend.test.mjs",
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a masked layer moves only its bones, and masking a bone changes the measured foot",
+    "superposition: a masked layer and an additive layer over the graph, and one rotation whatever the sign of its keys"
+   ]
+  },
+  {
+   "id": "blend-additive-replaces",
+   "issue": 171,
+   "why": "An additive layer replaces the bone instead of adding to it.",
+   "file": "web/presentation/pose-blend.js",
+   "find": "      if(reference===undefined){out[name]=mixBone(out[name],layer.pose[name],amount);continue;}\n",
+   "replace": "      {out[name]=mixBone(out[name],layer.pose[name],amount);continue;}\n",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "superposition: a masked layer and an additive layer over the graph, and one rotation whatever the sign of its keys"
+   ]
+  },
+  {
+   "id": "blend-sign-not-kept",
+   "issue": 171,
+   "why": "With a previous pose, an output rotation may still come back with the other sign.",
+   "file": "web/presentation/pose-blend.js",
+   "find": "      if(before&&now&&dot4(before,now)<0)out[name].rotation=now.map(v=>-v);\n",
+   "replace": "",
+   "tests": [
+    "test/pose-blend.test.mjs",
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "opposite-sign quaternions are one rotation: no flip, no collapse, continuous output",
+    "superposition: a masked layer and an additive layer over the graph, and one rotation whatever the sign of its keys"
+   ]
+  },
+  {
+   "id": "blend-root-loop-not-accumulated",
+   "issue": 171,
+   "why": "A looping root track jumps back at every cycle instead of accumulating.",
+   "file": "web/presentation/pose-blend.js",
+   "find": "position:inClip.map((v,i)=>v+cycles*cycle[i])",
+   "replace": "position:inClip",
+   "tests": [
+    "test/pose-blend.test.mjs"
+   ],
+   "fails": [
+    "root motion is an accumulated output; the in-place pose keeps the root still"
+   ]
+  },
+  {
+   "id": "ik-unreachable-reported-reached",
+   "issue": 171,
+   "why": "An unreachable target is reported as reached, with no residual.",
+   "file": "web/presentation/inverse-kinematics.js",
+   "find": "reached:residual<=1e-9*Math.max(reach,1),residual};",
+   "replace": "reached:true,residual:0};",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a planted foot stays planted through a transition, and an unreachable target is bounded and reported"
+   ]
+  },
+  {
+   "id": "ik-weight-ignored",
+   "issue": 171,
+   "why": "The IK weight is ignored: half weight plants the foot fully.",
+   "file": "web/presentation/inverse-kinematics.js",
+   "find": "const rootRotation=fraction(rootFull,weight), midRotation=fraction(midFull,weight);",
+   "replace": "const rootRotation=fraction(rootFull,1), midRotation=fraction(midFull,1);",
+   "tests": [
+    "test/pose-graph.test.mjs"
+   ],
+   "fails": [
+    "a planted foot stays planted through a transition, and an unreachable target is bounded and reported"
+   ]
   }
  ]
 }

@@ -23,6 +23,10 @@ const [dx, , dz] = rootMotionDelta(walkRoot, tick, tick + 1);   // a command for
   layers in order. A layer replaces a bone by `weight × mask[bone]`. A bone not
   listed in a mask is returned exactly as it was; a layer may not introduce a
   bone the base does not have. Inputs are never modified.
+- **Additive layers.** A layer with a `reference` pose adds
+  `reference⁻¹ ⊗ pose`, scaled by `weight × mask[bone]`, in the bone's own
+  frame; positions add `pose − reference`. The reference must pose the same
+  bones and channels as the layer, and the base must pose them too.
 - **Rotation sign.** `q` and `−q` are one rotation. Interpolation takes the
   shortest arc and renormalizes, so two keys of opposite sign neither flip nor
   collapse. With `previous`, each output rotation is returned with the sign
@@ -66,9 +70,9 @@ the test fail.
 
 ## Not covered
 
-No Rust twin yet, so no Rust/JavaScript parity check. No state machine or
-transition graph, no two-axis blend space, no additive layers, no retargeting
-between rigs, no morph targets, no scale, no root rotation, no curve
-interpolation other than linear, and no cost measurement per rig. The engine
-still has no skeleton abstraction: rig compatibility is the host's to check.
-The `createAssetAnimator` crossfade is unchanged and does not use this module.
+No Rust twin yet, so no Rust/JavaScript parity check. No scale, no root
+rotation, no curve interpolation other than linear. States, transitions,
+two-axis blends, clips keyed by ticks, morph weights, retargeting between
+compatible rigs and the cost per rig are in the [animation graph](pose-graph.md),
+which also measures the additive layer. The `createAssetAnimator` crossfade is
+unchanged and does not use this module.

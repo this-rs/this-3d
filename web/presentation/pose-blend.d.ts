@@ -11,6 +11,11 @@ export type PoseLayer = {
   weight?: number;
   /** Per-bone weights within 0..1; an unlisted bone is untouched. Omitted: every bone of the layer. */
   mask?: {readonly [bone: string]: number};
+  /**
+   * Makes the layer additive: each bone receives `reference⁻¹ ⊗ pose` scaled by the weight, applied in
+   * its own frame (positions add `pose − reference`). Must pose the same bones and channels as `pose`.
+   */
+  reference?: Pose;
 };
 
 export const MAX_BONES: number;
