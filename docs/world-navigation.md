@@ -62,6 +62,48 @@ the world as it is now and returns `{valid: true}` or
 `blocked`, `step`, `drop`. A route carries the tick it was planned at; the
 host must validate or replan once the world has advanced.
 
+## Links, weighted areas and steering
+
+Three additions stay inside the same contract: bounded, read-only, no
+decision.
+
+- **Links** — `links: [{from, to, cost, toHeight}]`, at most 32, one way. A
+  connection the grid rules do not give: a ladder, a jump, a door. The
+  arrival cell must be standing room on ground at exactly `toHeight`; the
+  crossing itself is the host's word and is not probed. The waypoint reached
+  through a link carries its index (`link`), and `validatePath` refuses a
+  route whose link the query no longer declares.
+- **Weighted areas** — `areas: [{from, to, factor}]`, at most 32 inclusive
+  rectangles of cells that cost `factor` (1 to 100) times more to enter; the
+  largest covering factor applies. Costs stay non-negative, so the route is
+  still the cheapest on the graph.
+- **Steering** — `steerAlong(path, position, {target, reach})` is a pure
+  function: a unit direction in the ground plane towards the next waypoint,
+  slowed over the last stretch, with the distance to the stretch being
+  walked (`offPath`) and `done`. Before a link it returns no direction and
+  names the link. It reads no world; the host turns the direction into an
+  actor intent and passes `target` back on the next call.
+
+A controller is then a few lines of host code: validate the rest of the
+route every few ticks, plan again when validation fails, steer.
+
+## Exact or approximate
+
+- **Exact**: on the graph the query defines — cells, four neighbours,
+  declared links, weighted areas — the returned route has the lowest cost for
+  the stated agent. This is checked against an exhaustive oracle.
+- **Approximate**: that graph is not the continuous world. A route can be up
+  to √2 times longer than the straight line across open ground, corridors
+  narrower than a cell are only found if a cell centre falls in them, and an
+  obstacle thinner than the gap between two standing capsules is found by the
+  sweep between cells, not by a standing check.
+- **Geometry used**: an upright capsule (`radius`, `halfHeight`) lifted by
+  `radius (1 / cos maxSlope − 1) + skin` above the ground; one downward ray,
+  one capsule overlap and one capsule sweep per cell or edge, against the
+  authored rigid bodies of the world at the committed tick.
+- **Bounds**: 64 × 64 cells, `maxExpanded` cells per search, 32 links, 32
+  areas. Replanning is the host's decision and its cost is one search.
+
 ## Measured
 
 `cd web && node --test test/navigation.test.mjs`:
@@ -81,6 +123,40 @@ host must validate or replan once the world has advanced.
   bridge cell with `ground`, a new plan is `unreachable`, and a twin world
   that was never queried has the same checkpoint.
 
+- 80 seeded 6 × 6 maps with cliffs, four random links (one in four claiming
+  a height a hand's breadth off the real ground) and a weighted rectangle:
+  status and cost agree with the same oracle extended with links and
+  factors (35 found, 43 unreachable). 17 routes use a link, on 6 maps a
+  link decides whether a route exists, 20 routes differ from the unweighted
+  one.
+
+`cd web && node --test test/navigation-course.test.mjs` — **a controller
+walks the course.** One actor (capsule 0.25 m × 0.2 m, 2 m/s) on a 21 × 9
+grid of 0.5 m cells, with a void crossed only on a neck of ground, a wall
+with a 0.4 m opening (too narrow) and a 1.2 m one, a 15° ramp onto a deck
+left by a 0.2 m step down, a 0.15 m dais, and a kinematic block that slides
+onto the straight line to the goal between ticks 150 and 210.
+
+| | |
+| --- | --- |
+| First route | around the void on the neck, through the wide opening, up the ramp, straight to the goal |
+| Replanning | route refused (`blocked`) at ticks 198 and 204, the validation period being 6 ticks; last route passes south of the block |
+| Arrival | tick 490, feet 14 cm from the goal centre (reach 15 cm) |
+| Error | never more than 17.5 cm off the stretch being walked |
+| Latency | 470 ticks of walking against 408 for the first route at full speed |
+| Probes | 1 932 rays, 1 893 overlaps, 1 971 sweeps for three searches and 80 validations |
+| Replay | a cold world fed the journal's commands gives the same receipts, pose and checkpoint |
+
+The same controller with validation switched off walks into the block and
+does not arrive.
+
+Nine controlled defects are listed for this lot in
+`scripts/controlled-defects.json`: the agent's volume ignored, the crossing
+between cells not swept, the slope limit and the step limit ignored, a
+link's arrival not checked, area factors ignored, a withdrawn link still
+validated, a validation that always passes, and steering that never
+advances.
+
 Cost, Node 22 on a 2-core Xeon 2.3 GHz, median of 9, open flat floor:
 
 | Grid and bodies | Probes | Time |
@@ -96,9 +172,11 @@ not on every tick of a large grid.
 
 ## Not covered
 
-No navmesh, no diagonal or any-angle moves, no path smoothing, no links
-(jump, ladder, door), no dynamic-obstacle prediction, no steering, no crowd
-avoidance and no agent decision. Actor capsules, the implicit floor, terrain
+No navmesh, no diagonal or any-angle moves, no path smoothing, no
+dynamic-obstacle prediction (a moving body is seen where it is at the
+committed tick), no crowd avoidance and no agent decision. A link is
+planned and validated but not performed: the jump or the door is the host's.
+A route is not anchored to a moving platform: a waypoint is a world point. Actor capsules, the implicit floor, terrain
 tiles and heightfields are not seen by the underlying queries, so ground must
 be an authored body. Web/Node only; no native Rust parity.
 

@@ -7,10 +7,10 @@ const plain=(value,keys,label)=>{
   if(value===null||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))
     throw new TypeError('Invalid '+label);
 };
-const MAX_SIDE=64, HEIGHT_TOLERANCE=1e-3;
+const MAX_SIDE=64, HEIGHT_TOLERANCE=1e-3, MAX_EXTRAS=32;
 
 function compile(world,query){
-  plain(query,['grid','agent','start','startHeight','goal','maxStep','maxDrop','maxSlope','skin','maxExpanded','excludeBodyIds'],'path query');
+  plain(query,['grid','agent','start','startHeight','goal','maxStep','maxDrop','maxSlope','skin','maxExpanded','excludeBodyIds','links','areas'],'path query');
   const {grid,agent,start,startHeight,goal,maxStep,maxDrop=maxStep,maxSlope=Math.PI/4,skin=.02,excludeBodyIds=[]}=query;
   plain(grid,['origin','cell','width','depth'],'path grid');
   plain(agent,['radius','halfHeight'],'path agent');
@@ -24,6 +24,26 @@ function compile(world,query){
   const inside=point=>tuple(point,2)&&int(point[0],0,width-1)&&int(point[1],0,depth-1);
   if(!inside(start)||!inside(goal))throw new RangeError('Path query endpoints');
   if(!Array.isArray(excludeBodyIds))throw new TypeError('Invalid path query exclusions');
+  // Host-declared connections the grid rules do not give: a ladder, a jump, a
+  // door. One way, with their own cost and the height the agent arrives at.
+  const {links=[],areas=[]}=query;
+  if(!Array.isArray(links)||links.length>MAX_EXTRAS||!Array.isArray(areas)||areas.length>MAX_EXTRAS)throw new RangeError('Path query links or areas');
+  for(const link of links){
+    plain(link,['from','to','cost','toHeight'],'path link');
+    if(!inside(link.from)||!inside(link.to)||(link.from[0]===link.to[0]&&link.from[1]===link.to[1])||
+       !finite(link.cost,1e-6,1e4)||!finite(link.toHeight,-1000,1000))throw new RangeError('Path link bounds');
+  }
+  // Rectangles of cells that cost more to enter: the largest factor covering a cell applies.
+  for(const area of areas){
+    plain(area,['from','to','factor'],'path area');
+    if(!inside(area.from)||!inside(area.to)||area.to[0]<area.from[0]||area.to[1]<area.from[1]||!finite(area.factor,1,100))
+      throw new RangeError('Path area bounds');
+  }
+  const factor=([i,j])=>{
+    let value=1;
+    for(const area of areas)if(i>=area.from[0]&&i<=area.to[0]&&j>=area.from[1]&&j<=area.to[1]&&area.factor>value)value=area.factor;
+    return value;
+  };
   // A sphere resting on a plane tilted by maxSlope touches it off-centre:
   // lift the standing capsule so that allowed ground never counts as a hit.
   const lift=radius*(1/Math.cos(maxSlope)-1)+skin, minNormalY=Math.cos(maxSlope)-1e-6;
@@ -61,7 +81,7 @@ function compile(world,query){
     return world.sweepCapsule({center:centre(x,Math.max(heightA,heightB),z),radius,halfHeight,
       direction:[dx,0,dz],maxDistance:Math.hypot(dx,dz),...filter})?'blocked':undefined;
   };
-  return {width,depth,start,goal,startHeight,maxExpanded,counts,planar,ground,edge};
+  return {width,depth,start,goal,startHeight,maxExpanded,counts,planar,ground,edge,links,factor};
 }
 
 /**
@@ -76,7 +96,7 @@ export function planPath(world,query){
   const first=q.ground(q.start,q.startHeight);
   if(first.height===undefined)return report(first.reason==='blocked'?'blocked-start':'unsupported-start');
   const size=width*depth, cost=new Float64Array(size).fill(Infinity), height=new Float64Array(size).fill(NaN);
-  const parent=new Int32Array(size).fill(-1), closed=new Uint8Array(size), open=[];
+  const parent=new Int32Array(size).fill(-1), closed=new Uint8Array(size), open=[], via=new Int16Array(size).fill(-1);
   const from=key(q.start), to=key(q.goal);
   cost[from]=0;height[from]=first.height;parent[from]=from;open.push(from);
   while(open.length){
@@ -92,7 +112,7 @@ export function planPath(world,query){
       const path=[];
       for(let node=current;;node=parent[node]){
         const [x,z]=q.planar(cellOf(node));
-        path.push({cell:cellOf(node),position:[x,height[node],z]});
+        path.push({cell:cellOf(node),position:[x,height[node],z],...(via[node]<0?{}:{link:via[node]})});
         if(node===from)break;
       }
       return report('found',{cost:cost[current],path:path.reverse()});
@@ -111,9 +131,23 @@ export function planPath(world,query){
       if(!Number.isNaN(height[index])&&Math.abs(height[index]-found.height)>HEIGHT_TOLERANCE)continue;
       if(q.edge([i,j],height[current],next,found.height))continue;
       const [x,z]=q.planar([i,j]), [nx,nz]=q.planar(next);
-      const total=cost[current]+Math.hypot(nx-x,found.height-height[current],nz-z);
+      const total=cost[current]+q.factor(next)*Math.hypot(nx-x,found.height-height[current],nz-z);
       if(total<cost[index]){
-        cost[index]=total;height[index]=found.height;parent[index]=current;open.push(index);
+        cost[index]=total;height[index]=found.height;parent[index]=current;via[index]=-1;open.push(index);
+      }
+    }
+    for(let n=0;n<q.links.length;n++){
+      const link=q.links[n];
+      if(link.from[0]!==i||link.from[1]!==j)continue;
+      const index=key(link.to);
+      if(closed[index])continue;
+      // The arrival must be standable at the declared height; the crossing itself is the host's word.
+      const found=q.ground(link.to,link.toHeight);
+      if(found.height===undefined||Math.abs(found.height-link.toHeight)>HEIGHT_TOLERANCE)continue;
+      if(!Number.isNaN(height[index])&&Math.abs(height[index]-found.height)>HEIGHT_TOLERANCE)continue;
+      const total=cost[current]+link.cost;
+      if(total<cost[index]){
+        cost[index]=total;height[index]=found.height;parent[index]=current;via[index]=n;open.push(index);
       }
     }
   }
@@ -131,19 +165,50 @@ export function validatePath(world,query,path){
   let previous;
   for(let n=0;n<path.length;n++){
     const step=path[n];
-    plain(step,['cell','position'],'path waypoint');
+    plain(step,['cell','position','link'],'path waypoint');
     const {cell,position}=step;
-    if(!tuple(cell,2)||!int(cell[0],0,q.width-1)||!int(cell[1],0,q.depth-1)||!tuple(position,3)||!position.every(v=>finite(v,-1000,1000))||
-       (previous&&Math.abs(cell[0]-previous.cell[0])+Math.abs(cell[1]-previous.cell[1])!==1))
+    if(!tuple(cell,2)||!int(cell[0],0,q.width-1)||!int(cell[1],0,q.depth-1)||!tuple(position,3)||!position.every(v=>finite(v,-1000,1000)))
       throw new TypeError('Invalid path waypoint');
-    const found=q.ground(cell,previous?previous.position[1]:position[1]);
+    // A waypoint reached through a link must name a link the query still declares between those two cells.
+    const link=step.link===undefined?undefined:q.links[step.link];
+    if(step.link!==undefined&&(!previous||!link||link.from[0]!==previous.cell[0]||link.from[1]!==previous.cell[1]||link.to[0]!==cell[0]||link.to[1]!==cell[1]))
+      throw new TypeError('Invalid path waypoint');
+    if(!link&&previous&&Math.abs(cell[0]-previous.cell[0])+Math.abs(cell[1]-previous.cell[1])!==1)throw new TypeError('Invalid path waypoint');
+    const found=q.ground(cell,link?link.toHeight:previous?previous.position[1]:position[1]);
     if(found.height===undefined)return fail(n,found.reason);
     if(Math.abs(found.height-position[1])>HEIGHT_TOLERANCE)return fail(n,'ground');
-    if(previous){
+    if(previous&&!link){
       const reason=q.edge(previous.cell,previous.position[1],cell,found.height);
       if(reason)return fail(n,reason);
     }
     previous=step;
   }
   return {valid:true,tick,...q.counts};
+}
+
+/**
+ * Where an agent at `position` should head to follow `path`: a unit
+ * direction in the ground plane, slowed over the last stretch. `target` is
+ * the waypoint being walked to; pass it back on the next call. Pure: it
+ * reads no world and decides nothing but a direction.
+ */
+export function steerAlong(path,position,{target=1,reach=.15}={}){
+  if(!Array.isArray(path)||path.length<1||path.length>MAX_SIDE*MAX_SIDE)throw new TypeError('Invalid path');
+  if(!tuple(position,3)||!position.every(v=>finite(v,-1000,1000))||!finite(reach,.01,5)||!int(target,0,path.length))
+    throw new TypeError('Invalid steering input');
+  const last=path.length-1;
+  let index=Math.min(target,last);
+  const to=n=>[path[n].position[0]-position[0],path[n].position[2]-position[2]];
+  // Waypoints already within reach are behind us, except the goal itself.
+  while(index<last&&Math.hypot(...to(index))<=reach)index++;
+  const [dx,dz]=to(index),distance=Math.hypot(dx,dz);
+  // Distance to the stretch being walked, in the ground plane.
+  const a=path[Math.max(0,index-1)].position,b=path[index].position,sx=b[0]-a[0],sz=b[2]-a[2],length=sx*sx+sz*sz;
+  const along=length?Math.min(1,Math.max(0,((position[0]-a[0])*sx+(position[2]-a[2])*sz)/length)):0;
+  const offPath=Math.hypot(position[0]-a[0]-along*sx,position[2]-a[2]-along*sz);
+  const done=index===last&&distance<=reach;
+  // A link is not walked: the host performs it, then calls again with the next target.
+  if(path[index].link!==undefined&&!done)return {move:[0,0],target:index,done:false,offPath,link:path[index].link};
+  const scale=done?0:index===last?Math.min(1,distance/(2*reach)):1;
+  return {move:distance>1e-9?[dx/distance*scale,dz/distance*scale]:[0,0],target:index,done,offPath};
 }

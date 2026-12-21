@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
-import {planPath, validatePath} from '@this-rs/3d/navigation';
+import {planPath, steerAlong, validatePath} from '@this-rs/3d/navigation';
 
 const agent={radius:.3,halfHeight:.4};
 const rules={maxStep:.3,maxDrop:.45,maxSlope:Math.PI/6,skin:.02};
@@ -17,7 +17,7 @@ const column=(id,i,j,top)=>({id,min:[i-.5,-1,j-.5],max:[i+.5,top,j+.5]});
 // Independent oracle: exact interval geometry on the authored boxes and a
 // Bellman-Ford fixpoint. It never calls the world or the navigation module.
 const gap=(a0,a1,b0,b1)=>Math.max(0,b0-a1,a0-b1);
-function oracle(boxes,heights,{width,depth,start,goal,radius=agent.radius}){
+function oracle(boxes,heights,{width,depth,start,goal,radius=agent.radius,links=[],areas=[]}){
   const at=([i,j])=>heights[j*width+i];
   // Distance from the volume swept by the capsule's axis to every box.
   const clear=(x0,x1,z0,z1,feet)=>boxes.every(({min,max})=>Math.hypot(
@@ -34,13 +34,20 @@ function oracle(boxes,heights,{width,depth,start,goal,radius=agent.radius}){
   if(!stand(start))return {status:'unsupported-or-blocked-start',edge};
   const cost=new Array(width*depth).fill(Infinity);
   cost[start[1]*width+start[0]]=0;
+  const factor=([i,j])=>Math.max(1,...areas.filter(area=>i>=area.from[0]&&i<=area.to[0]&&j>=area.from[1]&&j<=area.to[1]).map(area=>area.factor));
   for(let changed=true;changed;){
     changed=false;
     for(let j=0;j<depth;j++)for(let i=0;i<width;i++)for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]){
       const b=[i+di,j+dj];
       if(b[0]<0||b[0]>=width||b[1]<0||b[1]>=depth||cost[j*width+i]===Infinity)continue;
-      const next=cost[j*width+i]+edge([i,j],b);
+      const next=cost[j*width+i]+factor(b)*edge([i,j],b);
       if(next<cost[b[1]*width+b[0]]-1e-12){cost[b[1]*width+b[0]]=next;changed=true;}
+    }
+    // A declared link is usable when its arrival is standable at exactly the declared height.
+    for(const {from,to,cost:price,toHeight} of links){
+      const a=from[1]*width+from[0],b=to[1]*width+to[0];
+      if(cost[a]===Infinity||!stand(from)||!stand(to)||at(to)!==toHeight)continue;
+      if(cost[a]+price<cost[b]-1e-12){cost[b]=cost[a]+price;changed=true;}
     }
   }
   const best=cost[goal[1]*width+goal[0]];
@@ -241,4 +248,95 @@ test('budgets, endpoints and malformed queries are reported or refused, never gu
   deepEqual((({valid,failedAt,reason})=>({valid,failedAt,reason}))(validatePath(world,query,forged)),{valid:false,failedAt:2,reason:'ground'});
   world.dispose();
   throws(()=>planPath(world,query),/disposed/);
+});
+
+test('declared links and weighted areas: random maps agree with the exhaustive oracle, and the route names the links it took',async t=>{
+  let state=0x2bad5eed;
+  const random=()=>(state=(Math.imul(state,1664525)+1013904223)>>>0)/2**32;
+  const pick=list=>list[Math.floor(random()*list.length)];
+  const width=6, depth=6, grid={origin:[0,0],cell:1,width,depth};
+  const tally={found:0,unreachable:0,start:0,linked:0,rerouted:0,linkDecides:0};
+  for(let map=0;map<80;map++){
+    const heights=[], boxes=[];
+    for(let j=0;j<depth;j++)for(let i=0;i<width;i++){
+      // More cliffs than in the plain maps: links matter when walking fails.
+      const h=random()<.05?null:pick([0,0,0,0,.2,.2,.2,.9,1.6]);
+      heights.push(h);
+      if(h!==null)boxes.push(column(`c${i}${j}`,i,j,h));
+    }
+    const cell=()=>[Math.floor(random()*width),Math.floor(random()*depth)];
+    const links=[];
+    while(links.length<4){
+      const from=cell(), to=cell(), top=heights[to[1]*width+to[0]];
+      if(from[0]===to[0]&&from[1]===to[1])continue;
+      // One link in four claims a height a hand's breadth off the ground there: it must stay unused.
+      links.push({from,to,cost:.5+3*random(),toHeight:top===null?7:random()<.25?top+.1:top});
+    }
+    const corner=cell(), areas=[{from:corner,to:[Math.min(width-1,corner[0]+2),Math.min(depth-1,corner[1]+1)],factor:1+4*random()}];
+    const world=await createWorld(toWorld(boxes));
+    try{
+      const start=[0,0], goal=[5,5], query={grid,agent,...rules,start,startHeight:heights[0]??0,goal,links,areas};
+      const actual=planPath(world,query), reference=oracle(boxes,heights,{width,depth,start,goal,links,areas});
+      if(reference.status==='unsupported-or-blocked-start'){ok(['unsupported-start','blocked-start'].includes(actual.status));tally.start++;continue;}
+      equal(actual.status,reference.status,'map '+map);
+      tally[actual.status]++;
+      const plain=planPath(world,{...query,links:[],areas:[]});
+      if(plain.status!==actual.status)tally.linkDecides++;
+      if(actual.status!=='found')continue;
+      ok(Math.abs(actual.cost-reference.cost)<1e-6,`map ${map}: cost ${actual.cost} vs oracle ${reference.cost}`);
+      equal(validatePath(world,query,actual.path).valid,true);
+      // Every stride is one cell on foot, or a declared link named on its arrival.
+      for(let n=1;n<actual.path.length;n++){
+        const a=actual.path[n-1].cell, b=actual.path[n], link=links[b.link];
+        if(b.link===undefined)equal(Math.abs(a[0]-b.cell[0])+Math.abs(a[1]-b.cell[1]),1);
+        else{deepEqual([link.from,link.to],[a,b.cell]);ok(Math.abs(b.position[1]-link.toHeight)<1e-5);}
+      }
+      if(actual.path.some(step=>step.link!==undefined)){
+        tally.linked++;
+        // The same route is refused once the link it used is withdrawn or renumbered away.
+        throws(()=>validatePath(world,{...query,links:[]},actual.path),/Invalid path waypoint/);
+      }
+      if(plain.status==='found'&&Math.abs(plain.cost-actual.cost)>1e-6)tally.rerouted++;
+    }finally{world.dispose();}
+  }
+  t.diagnostic(JSON.stringify(tally));
+  ok(tally.found>=15&&tally.linked>=8&&tally.linkDecides>=3&&tally.rerouted>=8,JSON.stringify(tally));
+  const flat=await fresh(t,toWorld([{id:'floor',min:[-1,-1,-1],max:[6,0,6]}]));
+  const base={grid,agent,...rules,start:[0,0],startHeight:0,goal:[5,0]};
+  // A heavy area across the straight line is walked around when the detour is cheaper, and through when it is not.
+  const wall=factor=>planPath(flat,{...base,areas:[{from:[2,0],to:[3,1],factor}]});
+  const about=(value,expected)=>ok(Math.abs(value-expected)<1e-9,value+' vs '+expected);
+  about(wall(1).cost,5);
+  about(wall(1.5).cost,6); // through: two cells at 1.5
+  about(wall(50).cost,9);  // around: four more strides
+  ok(wall(50).path.some(step=>step.cell[1]===2)&&!wall(1.5).path.some(step=>step.cell[1]===2));
+  for(const bad of [{links:[{from:[0,0],to:[0,0],cost:1,toHeight:0}]},{links:[{from:[0,0],to:[9,0],cost:1,toHeight:0}]},
+    {links:[{from:[0,0],to:[1,1],cost:0,toHeight:0}]},{links:[{from:[0,0],to:[1,1],cost:1,toHeight:0,jump:true}]},
+    {links:Array(33).fill({from:[0,0],to:[1,1],cost:1,toHeight:0})},{areas:[{from:[2,2],to:[1,2],factor:2}]},
+    {areas:[{from:[0,0],to:[1,1],factor:.5}]},{areas:[{from:[0,0],to:[1,1],factor:2,name:'mud'}]}])
+    throws(()=>planPath(flat,{...base,...bad}),/Path|Invalid/,JSON.stringify(bad));
+});
+
+test('steering is a pure direction: towards the next waypoint, slowing at the goal, standing still before a link',()=>{
+  const path=[[0,0],[1,0],[1,1],[4,1]].map(([x,z])=>({cell:[x,z],position:[x,0,z]}));
+  deepEqual(steerAlong(path,[0,0,0]),{move:[1,0],target:1,done:false,offPath:0});
+  // Within reach of a waypoint the next one is the target; the distance to the stretch is reported.
+  const turn=steerAlong(path,[.9,0,.05],{target:1});
+  equal(turn.target,2);
+  ok(Math.abs(turn.offPath-.1)<1e-12&&turn.move[1]>.99,JSON.stringify(turn));
+  const drift=steerAlong(path,[2.5,0,1.4],{target:3});
+  ok(Math.abs(drift.offPath-.4)<1e-12&&drift.move[0]>.9&&drift.move[1]<0,JSON.stringify(drift));
+  // The last stretch is walked ever more slowly, and the goal ends it.
+  ok(Math.abs(Math.hypot(...steerAlong(path,[3.775,0,1],{target:3}).move)-.75)<1e-9);
+  equal(Math.hypot(...steerAlong(path,[3.5,0,1],{target:3}).move),1);
+  const arrived=steerAlong(path,[3.9,0,1],{target:3});
+  deepEqual([arrived.move,arrived.target,arrived.done],[[0,0],3,true]);
+  ok(arrived.offPath<1e-12);
+  // The target only moves forward: it is the caller's memory of the route, passed back on each call.
+  equal(steerAlong(path,[1,0,.5],{target:2}).target,2);
+  equal(steerAlong(path,[1,0,.5],{target:3}).target,3);
+  const linked=[...path.slice(0,2),{cell:[5,5],position:[5,2,5],link:0}];
+  deepEqual(steerAlong(linked,[1,0,0],{target:1}),{move:[0,0],target:2,done:false,offPath:0,link:0});
+  for(const bad of [[[],[0,0,0]],[path,[0,0]],[path,[0,NaN,0]],[path,[0,0,0],{reach:0}],[path,[0,0,0],{target:9}]])
+    throws(()=>steerAlong(...bad),TypeError);
 });
