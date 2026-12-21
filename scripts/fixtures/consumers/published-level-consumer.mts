@@ -14,6 +14,8 @@ import {planPath, steerAlong, validatePath, type PathResult, type Steering} from
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
 import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
 import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
+import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordInjections, replayInjections,
+  NET_VERSION, type HostVerdict, type InjectionTrace, type NetMessage} from '@this-rs/3d/session';
 import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
 import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
@@ -284,6 +286,29 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.equal(inputs.submit({actor: 'scout', tick: 9, move: [1, 0]}), 'early');
   assert.equal(inputs.step().commands.length, 1);
   queued.world.dispose();
+}
+{
+  // A session over bytes: greeting, a command, the receipt back, another run refused; faults from a trace.
+  const {level, world} = await open(published.text);
+  const document = await documentDigest(level.document);
+  const session = createSessionHost(world, {actors: ['scout'], run: 'install-1', document, window: 4, history: 8});
+  const net = recordInjections({seed: 5, latency: 1, loss: .5}), wire = net.link('scout:down');
+  const connection = session.connect('peer', {actor: 'scout', send: bytes => { wire.send(world.tick, bytes); }});
+  const say = (message: NetMessage): HostVerdict => connection.receive(encodeMessage(message));
+  assert.equal(say({k: 'hello', document, from: 0}), 'welcome');
+  assert.equal(say({k: 'cmd', run: 'install-1', command: {actor: 'scout', tick: 0, move: [1, 0]}}), 'accepted');
+  assert.equal(say({k: 'cmd', run: 'install-0', command: {actor: 'scout', tick: 1, move: [1, 0]}}), 'run');
+  assert.equal(connection.state, 'new');
+  assert.equal(session.step().commands.length, 1);
+  assert.equal(connection.receive(new TextEncoder().encode('{"v":2,"k":"hello"}')), 'version');
+  const trace: InjectionTrace = JSON.parse(JSON.stringify(net.trace()));
+  assert.equal(trace.channels['scout:down']?.length, 3);
+  const again = replayInjections(trace).link('scout:down'), probe = encodeMessage({k: 'refuse', reason: 'run'});
+  assert.deepEqual(trace.channels['scout:down'], [again.send(0, probe), again.send(0, probe), again.send(1, probe)]);
+  assert.throws(() => again.send(1, probe), /exhausted/);
+  const decoded = decodeMessage(probe);
+  assert.ok(decoded.ok && decoded.message.v === NET_VERSION && decoded.message.k === 'refuse');
+  world.dispose();
 }
 {
   // Entities: the schema of the published document, a block birth and a block retirement.

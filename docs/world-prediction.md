@@ -24,8 +24,9 @@ resend(host.receipt(tick));                    // from the journal
 
 ## What crosses the boundary
 
-Only commands and tick receipts: plain, versioned JSON that a host can
-inspect, sign or filter. No physics checkpoint is ever sent. A client holds
+Only commands and tick receipts: plain JSON that a host can inspect, sign or
+filter. Their versioned wire form, resends, runs and resuming are in
+[sessions](world-session.md). No physics checkpoint is ever sent. A client holds
 the same world document and reproduces the authority by replaying receipts.
 
 ## Rules
@@ -94,8 +95,8 @@ duplicate commands accepted) each make the test fail.
 - Actor intents only. Host wrenches, births and removals are replayed from
   receipts but cannot be predicted by a client.
 - No interest management, snapshots or deltas for late joiners, smoothing of
-  corrections, clock synchronisation, or byte-level codec. The pose
+  corrections, clock synchronisation, or compact binary codec. The pose
   snapshot/delta producer in [replication-authority](replication-authority.md)
   is a separate, render-only path.
 - Same build on both sides in every test. No native Rust client, no browser
-  run, no real socket.
+  run. A loopback socket is exercised in [sessions](world-session.md).

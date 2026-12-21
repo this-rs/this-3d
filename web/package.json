@@ -113,6 +113,10 @@
       "types": "./src/prediction.d.ts",
       "import": "./src/prediction.js"
     },
+    "./session": {
+      "types": "./src/session.d.ts",
+      "import": "./src/session.js"
+    },
     "./decisions": {
       "types": "./src/decision-scheduler.d.ts",
       "import": "./src/decision-scheduler.js"

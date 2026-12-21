@@ -498,6 +498,230 @@
     "steering is a pure direction: towards the next waypoint, slowing at the goal, standing still before a link",
     "a controller walks the course: around the void, past the narrow opening, up the ramp, over the steps, around an obstacle that arrives later"
    ]
+  },
+  {
+   "id": "net-version-not-checked",
+   "issue": 174,
+   "why": "A message of another wire version is read as if it were this one.",
+   "file": "web/src/session.js",
+   "find": "  if(message.v!==NET_VERSION)return {ok:false,reason:'version'};\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "every message is readable versioned JSON within its bound; hostile bytes are refused without throwing"
+   ]
+  },
+  {
+   "id": "net-oversize-accepted",
+   "issue": 174,
+   "why": "A fixed-shape message larger than its bound is accepted.",
+   "file": "web/src/session.js",
+   "find": "  if(bytes.length>limit(message.k,maxReceiptBytes))return {ok:false,reason:'oversize'};\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "every message is readable versioned JSON within its bound; hostile bytes are refused without throwing"
+   ]
+  },
+  {
+   "id": "net-old-run-welcomed",
+   "issue": 174,
+   "why": "A client that still carries another run of the authority is welcomed.",
+   "file": "web/src/session.js",
+   "find": "if((message.run!==undefined&&message.run!==run)||message.from>world.tick){",
+   "replace": "if(message.from>world.tick){",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "another run of the authority is another generation: its receipts are not followed and old commands are not applied"
+   ]
+  },
+  {
+   "id": "net-old-run-command-not-refused",
+   "issue": 174,
+   "why": "A command stamped with another run is not refused as such.",
+   "file": "web/src/session.js",
+   "find": "          if(message.run!==run){stats.foreignRun++;return refuse(peer,'run');}\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "another run of the authority is another generation: its receipts are not followed and old commands are not applied"
+   ]
+  },
+  {
+   "id": "net-client-follows-other-run",
+   "issue": 174,
+   "why": "A client applies receipts of a run it was not welcomed into.",
+   "file": "web/src/session.js",
+   "find": "      if(message.run!==run){stats.foreignRun++;return 'run';}\n      const tick=message.receipt.tick;",
+   "replace": "      const tick=message.receipt.tick;",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "another run of the authority is another generation: its receipts are not followed and old commands are not applied"
+   ]
+  },
+  {
+   "id": "net-evicted-client-welcomed",
+   "issue": 174,
+   "why": "A client older than the retained history is welcomed although it can never catch up.",
+   "file": "web/src/session.js",
+   "find": "            if(message.from<first()-1)return refuse(peer,'evicted');\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-resend-unthrottled",
+   "issue": 174,
+   "why": "Resends ignore the per-tick budget of a peer.",
+   "file": "web/src/session.js",
+   "find": "            if(!peer.budget){stats.throttled++;break;}\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-resend-range-unbounded",
+   "issue": 174,
+   "why": "One request may be answered with more than a window of receipts.",
+   "file": "web/src/session.js",
+   "find": "Math.min(message.to,world.tick,message.from+window-1)",
+   "replace": "Math.min(message.to,world.tick)",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-foreign-actor-accepted",
+   "issue": 174,
+   "why": "A connection may command an actor it was not bound to.",
+   "file": "web/src/session.js",
+   "find": "            if(message.command.actor!==peer.actor){stats.foreignActor++;return 'foreign';}\n",
+   "replace": "",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-transport-error-stops-authority",
+   "issue": 174,
+   "why": "A transport that throws is not contained.",
+   "file": "web/src/session.js",
+   "find": "    try{peer.send(bytes);}catch{peer.state='closed';stats.dropped++;return;}",
+   "replace": "    peer.send(bytes);",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-receipt-over-bound-skipped",
+   "issue": 174,
+   "why": "A receipt over the size bound is silently skipped instead of closing the peers.",
+   "file": "web/src/session.js",
+   "find": "if(bytes)transmit(peer,'rcpt',bytes);else refuse(peer,'oversize','closed');",
+   "replace": "if(bytes)transmit(peer,'rcpt',bytes);",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint"
+   ]
+  },
+  {
+   "id": "net-lost-receipt-never-asked",
+   "issue": 174,
+   "why": "The client never asks again for a receipt that did not arrive.",
+   "file": "web/src/session.js",
+   "find": "          due=now-asked.get(tick)>=retry;",
+   "replace": "          due=false;",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "a trace is the only source of faults: every lost receipt is asked for once and resent once"
+   ]
+  },
+  {
+   "id": "net-trace-exhaustion-ignored",
+   "issue": 174,
+   "why": "A replay that runs past the end of its trace invents a fate.",
+   "file": "web/src/session.js",
+   "find": "        if(at>=fates.length)throw new Error('Injection trace exhausted on '+name);",
+   "replace": "        if(at>=fates.length)return 1;",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "a trace is the only source of faults: every lost receipt is asked for once and resent once"
+   ]
+  },
+  {
+   "id": "net-outage-not-injected",
+   "issue": 174,
+   "why": "Declared outages are not applied to the channels.",
+   "file": "web/src/session.js",
+   "find": "cut.some(o=>now>=o.from&&now<o.to)||random()<loss?-1",
+   "replace": "random()<loss?-1",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "resuming after an outage longer than the window replays receipts; past the retained history the client is refused"
+   ]
+  },
+  {
+   "id": "net-late-command-not-stale",
+   "issue": 174,
+   "why": "A command that arrives after its tick is queued instead of refused.",
+   "file": "web/src/prediction.js",
+   "find": "command.tick<world.tick?'stale'",
+   "replace": "command.tick<0?'stale'",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "a trace is the only source of faults: every lost receipt is asked for once and resent once"
+   ]
+  },
+  {
+   "id": "net-prediction-never-corrected",
+   "issue": 174,
+   "why": "A receipt that disagrees with the prediction does not rebuild it.",
+   "file": "web/src/prediction.js",
+   "find": "    }else await rebuild();",
+   "replace": "    }",
+   "tests": [
+    "test/session.test.mjs"
+   ],
+   "fails": [
+    "a trace is the only source of faults: every lost receipt is asked for once and resent once"
+   ]
   }
  ]
 }

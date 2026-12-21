@@ -36,6 +36,7 @@ nothing else:
 | Another texture | a different pack and resource identity, the same receipts |
 | Module port | the logic the prefab names is supplied by the host, pushes once, and its push is in the journal |
 | Input host | a command for the current tick is accepted, one too far ahead is refused |
+| Session | over encoded bytes: greeting welcomed, command accepted, a command of another run refused, another wire version refused; a recorded fault trace replays the same fates and throws past its end |
 
 The script also imports, with their types, the other entry points delivered
 with these features (`pose-blend`, `prediction`, `cell-residency`,
