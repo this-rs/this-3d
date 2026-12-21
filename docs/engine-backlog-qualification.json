@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "2fe81402823f8664474f452985194800bcddfaf0",
+  "baseline": "41558536914b4e8e73d3ff6656d426a39c006620",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     166,
@@ -10,6 +10,7 @@
     170,
     171,
     172,
+    173,
     174,
     175,
     176,
@@ -73,7 +74,7 @@
         299,
         310
       ],
-      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin) ; éditeur de monde par commandes (validation, aperçu, commit) hors moteur, inspecteur en lecture seule et premier tick divergent, exercés depuis un paquet installé avec un module autorisé.",
+      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin) ; éditeur de monde par commandes (validation, aperçu, commit) hors moteur, inspecteur en lecture seule et premier tick divergent, exercés depuis un paquet installé avec un module autorisé ; cellules publiées entières (vue et collision ensemble, à la frontière du tick), vérifiées pixel contre rayon dans un vrai navigateur.",
       "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
       "negative": "Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement."
     },
@@ -104,32 +105,12 @@
         320,
         322,
         324,
-        326
+        326,
+        329
       ],
-      "current": "Onze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Douze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
-    },
-    {
-      "issue": 173,
-      "track": "runtime",
-      "title": "Streaming et résidence",
-      "status": "partial",
-      "dependsOn": [
-        169,
-        170
-      ],
-      "mergedWitnesses": [
-        108,
-        144,
-        157,
-        163,
-        217,
-        291
-      ],
-      "current": "Remplacement par étapes, résidence d’assets et cellules de collision streamed avec résidence asynchrone bornée ; boîtes fixes déclarées seulement, sans terrain, grandes coordonnées ni mesure mémoire.",
-      "nextProof": "Streamer des tuiles de terrain avec rendu et collider publiés ensemble ; mesurer pic, p95/p99 et mémoire sur un trajet rejoué.",
-      "negative": "Annuler ou corrompre B ; A reste seule paire rendu/collider valide."
     },
     {
       "issue": 177,

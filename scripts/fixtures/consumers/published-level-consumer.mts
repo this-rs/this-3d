@@ -22,6 +22,7 @@ import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives
 import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordInjections, replayInjections,
   NET_VERSION, type HostVerdict, type InjectionTrace, type NetMessage} from '@this-rs/3d/session';
 import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
+import {createCellPublisher, type CellView} from '@this-rs/3d/cell-publication';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
 import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
 import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
@@ -412,3 +413,11 @@ const preview: AssetRevisionPreview = {changes: [], unchanged: [], cost: {triang
 assert.equal(preview.changes.length, 0);
 
 console.log('Published level consumer: source -> pack -> world -> journal -> restore/replay; divergence found at tick 37; refused batch left no trace.');
+
+// Cells published whole: the types of the publisher, with a view that only counts.
+const stageView: CellView<{tile: string}> & {on: number} = {on: 0, show() { this.on++; }, swap() {}, hide() { this.on--; }};
+const cellPublisher = createCellPublisher({cellSize: 4, loadRadius: 0, maxResident: 1, maxReplacing: 1, bodyOf: () => null,
+  prepare: cell => ({visual: {tile: cell.join(',')}, dispose() {}}), view: stageView});
+assert.deepEqual(cellPublisher.focus([0, 0]), [0, 0]);
+assert.deepEqual(cellPublisher.published(), []);
+cellPublisher.close();

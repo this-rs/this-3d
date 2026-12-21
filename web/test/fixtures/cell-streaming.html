@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: streamed cells, their view and their collision in one page</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs",
+  "@this-rs/3d/world":"/src/world.js","@this-rs/3d/cell-publication":"/support/cell-publication.js"}}</script>
+<canvas id="view"></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {BufferAttribute, BufferGeometry, LinearSRGBColorSpace, Mesh, MeshBasicMaterial, OrthographicCamera, Scene, WebGLRenderer} from 'three';
+import {createWorld} from '@this-rs/3d/world';
+import {createCellPublisher} from '@this-rs/3d/cell-publication';
+import {SIZE, TICKS, bodyOf, cells, route, worldSource} from '/support/cell-world-fixture.mjs';
+
+// Every WebGL buffer, program and vertex array created and deleted, and the bytes handed to buffers:
+// what the view holds on the GPU side is counted, not inferred.
+const live={buffers:0,programs:0,vertexArrays:0,textures:0}, peak={...live,bufferBytes:0};
+let bufferBytes=0;
+const sizes=new WeakMap(), bound=new Map();
+{
+  const proto=WebGL2RenderingContext.prototype;
+  for(const [kind,create,destroy] of [['buffers','createBuffer','deleteBuffer'],['programs','createProgram','deleteProgram'],
+    ['vertexArrays','createVertexArray','deleteVertexArray'],['textures','createTexture','deleteTexture']]){
+    const make=proto[create], drop=proto[destroy];
+    proto[create]=function(...args){const object=make.apply(this,args);if(object){live[kind]++;peak[kind]=Math.max(peak[kind],live[kind]);}return object;};
+    proto[destroy]=function(object){
+      if(object){live[kind]--;if(kind==='buffers'){bufferBytes-=sizes.get(object)??0;sizes.delete(object);}}
+      return drop.call(this,object);
+    };
+  }
+  const bind=proto.bindBuffer, data=proto.bufferData;
+  proto.bindBuffer=function(target,buffer){bound.set(target,buffer);return bind.call(this,target,buffer);};
+  proto.bufferData=function(target,source,...rest){
+    const buffer=bound.get(target), bytes=typeof source==='number'?source:source?.byteLength??0;
+    if(buffer){bufferBytes+=bytes-(sizes.get(buffer)??0);sizes.set(buffer,bytes);peak.bufferBytes=Math.max(peak.bufferBytes,bufferBytes);}
+    return data.call(this,target,source,...rest);
+  };
+}
+
+// Seen from above, 20 pixels to the metre: the strip of cells and a margin of bare background around it.
+const WIDTH=680, HEIGHT=280, SCALE=20, LEFT=-3, NEAR_Z=-3;
+const COARSE=[0,150,60], FINE=[40,90,220], BARE=[0,0,0];
+const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+const keyOf=cell=>cell.join(',');
+const percentile=(list,p)=>{const sorted=[...list].sort((a,b)=>a-b);return sorted[Math.min(sorted.length-1,Math.floor(p*sorted.length))];};
+const summary=list=>({median:percentile(list,.5),p95:percentile(list,.95),p99:percentile(list,.99),peak:Math.max(...list)});
+const sha256=async text=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)))].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+
+window.cellStreaming={
+  /** The whole journey of the fixture, drawn every tick. `refresh` asks for a finer view of the walker's cell every so many ticks. */
+  async run({refresh=20,probeEvery=10}={}){
+    const canvas=document.getElementById('view');
+    const renderer=new WebGLRenderer({canvas,antialias:false,preserveDrawingBuffer:true});
+    renderer.setPixelRatio(1);renderer.setSize(WIDTH,HEIGHT,false);renderer.outputColorSpace=LinearSRGBColorSpace;renderer.setClearColor(0x000000,1);
+    const gl=renderer.getContext(), info=gl.getExtension('WEBGL_debug_renderer_info');
+    const scene=new Scene(), camera=new OrthographicCamera(LEFT,LEFT+WIDTH/SCALE,-NEAR_Z,-(NEAR_Z+HEIGHT/SCALE),.1,50);
+    // Looking straight down, +x to the right and +z down the screen.
+    camera.position.set(0,20,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);camera.updateProjectionMatrix();
+    const world=await createWorld(worldSource());
+    const pending=[], due=[], cost={publish:[],submit:[],finish:[]}, mismatches=[];
+    let made=0, released=0, probes=0, seamProbes=0, swaps=0;
+    const publisher=createCellPublisher({cellSize:SIZE,loadRadius:1,keepRadius:2,maxResident:15,maxLoading:3,bodyOf,
+      // The view of a cell: one flat square at the height of its top, finer (another colour) from its second revision on.
+      prepare:(cell,{revision})=>new Promise(resolve=>pending.push({cell,finish(){
+        const [x,z]=[cell[0]*SIZE,cell[1]*SIZE], half=SIZE/2, geometry=new BufferGeometry();
+        geometry.setAttribute('position',new BufferAttribute(new Float32Array([x-half,1,z-half, x-half,1,z+half, x+half,1,z+half, x+half,1,z-half]),3));
+        geometry.setIndex([0,1,2,0,2,3]);
+        const colour=revision>0?FINE:COARSE, material=new MeshBasicMaterial();
+        // The bytes asked for are the bytes drawn: the colour is given, and shown, as linear values.
+        material.color.setRGB(colour[0]/255,colour[1]/255,colour[2]/255,LinearSRGBColorSpace);
+        const mesh=new Mesh(geometry,material);
+        mesh.frustumCulled=false;mesh.userData={cell:keyOf(cell),revision};
+        made++;
+        resolve({visual:mesh,dispose(){released++;geometry.dispose();material.dispose();}});
+      }})),
+      view:{show:(cell,mesh)=>scene.add(mesh),swap:(cell,mesh,previous)=>{scene.remove(previous);scene.add(mesh);swaps++;},hide:(cell,mesh)=>scene.remove(mesh)}});
+    const pixels=new Uint8Array(WIDTH*HEIGHT*4);
+    const colourAt=(x,z)=>{
+      const px=Math.floor((x-LEFT)*SCALE), py=Math.floor((z-NEAR_Z)*SCALE), at=4*((HEIGHT-1-py)*WIDTH+px);
+      return [pixels[at],pixels[at+1],pixels[at+2]];
+    };
+    const same=(a,b)=>a.every((value,i)=>Math.abs(value-b[i])<=2);
+    let peakOnStage=0;
+    for(let tick=0;tick<TICKS;tick++){
+      const position=world.pose('walker').position;
+      let started=performance.now();
+      const here=publisher.focus([position[0],position[2]]);
+      if(refresh&&tick>0&&tick%refresh===0)publisher.invalidate(here);
+      publisher.pump();
+      let spent=performance.now()-started;
+      await flush();
+      for(const request of pending.splice(0))due.push({request,at:request.cell[0]===7?Infinity:tick===0?0:tick+12});
+      if(tick===0)for(let round=0;round<3;round++){
+        for(const row of due.splice(0))row.request.finish();
+        await flush();publisher.pump();await flush();
+        for(const request of pending.splice(0))due.push({request,at:0});
+      }
+      started=performance.now();
+      for(const row of due.filter(row=>row.at<=tick)){due.splice(due.indexOf(row),1);row.request.finish();}
+      spent+=performance.now()-started;
+      await flush();
+      // CPU: preparing what is due, the step of the world and the changes of the view.
+      started=performance.now();
+      publisher.step(world,[world.actor('walker').intent(route(tick),tick)]);
+      cost.publish.push(spent+performance.now()-started);
+      // CPU again: handing the frame to WebGL. Then the other side: waiting until it has drawn it.
+      started=performance.now();
+      renderer.render(scene,camera);
+      const submitted=performance.now();
+      gl.finish();
+      cost.submit.push(submitted-started);cost.finish.push(performance.now()-submitted);
+      peakOnStage=Math.max(peakOnStage,scene.children.length);
+      if(tick%probeEvery)continue;
+      gl.readPixels(0,0,WIDTH,HEIGHT,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      // 1. Every cell of the strip, at its centre: drawn if and only if its body is in the world, in the colour of its revision.
+      const published=new Map(publisher.published().map(row=>[keyOf(row.cell),row.revision]));
+      for(const cell of cells()){
+        const key=keyOf(cell), borne=world.pose(bodyOf(cell))!==undefined, colour=colourAt(cell[0]*SIZE,cell[1]*SIZE);
+        const expected=!borne?BARE:published.get(key)>0?FINE:COARSE;
+        probes++;
+        if(published.has(key)!==borne||!same(colour,expected))mismatches.push({tick,cell:key,borne,published:published.get(key)??null,colour});
+      }
+      // 2. Around the walker's cell: three pixels either side of each seam and at each corner, what is drawn is what a ray finds;
+      //    and on a seam between two drawn cells there is no crack.
+      const cx=here[0]*SIZE, cz=here[1]*SIZE, half=SIZE/2, points=[];
+      for(const side of [-1,1])for(const off of [-.15,.15])points.push([cx+side*(half+off),position[2]],[position[0],cz+side*(half+off)]);
+      for(const sx of [-1,1])for(const sz of [-1,1])for(const ox of [-.15,.15])for(const oz of [-.15,.15])points.push([cx+sx*half+ox,cz+sz*half+oz]);
+      for(const [x,z] of points){
+        const hit=world.raycast({origin:[x,4,z],direction:[0,-1,0],maxDistance:6}), colour=colourAt(x,z), drawn=!same(colour,BARE);
+        probes++;seamProbes++;
+        if(drawn!==(hit!==undefined))mismatches.push({tick,point:[x,z],drawn,hit:hit?.id??null,colour});
+      }
+      for(const [dx,dz] of [[1,0],[0,1]]){
+        const next=[here[0]+dx,here[1]+dz];
+        if(!published.has(keyOf(next))||!published.has(keyOf(here)))continue;
+        // Along the shared edge, pixel by pixel: every one belongs to one of the two cells.
+        for(let step=-1.9;step<=1.9;step+=.05){
+          const x=dx?cx+half:cx+step, z=dx?cz+step:cz+half;
+          probes++;seamProbes++;
+          if(same(colourAt(x,z),BARE)||same(colourAt(x-.05*dx,z-.05*dz),BARE))mismatches.push({tick,crack:[x,z]});
+        }
+      }
+    }
+    const journal=world.journal(), stats=publisher.stats(), onStage=scene.children.length;
+    const digest=await sha256(JSON.stringify(journal)), checkpointBytes=world.checkpoint().physics.bytes.length;
+    const before={...live,bufferBytes};
+    publisher.close();
+    renderer.render(scene,camera);gl.finish();
+    const emptied=scene.children.length;
+    renderer.dispose();world.dispose();
+    return {renderer:info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),ticks:TICKS,
+      probes,seamProbes,mismatches:mismatches.slice(0,8),mismatchCount:mismatches.length,swaps,made,released,
+      stats,peakOnStage,onStage,emptied,cost:{publish:summary(cost.publish),submit:summary(cost.submit),finish:summary(cost.finish)},
+      gl:{peak,beforeClose:before,afterClose:{...live,bufferBytes}},journalDigest:digest,journalTicks:journal.length,checkpointBytes,lost:gl.isContextLost()};
+  },
+};
+document.getElementById('result').textContent='ready';
+</script>

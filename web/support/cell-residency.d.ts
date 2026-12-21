@@ -16,10 +16,16 @@ export function createCellResidency<R extends CellResource>(options: {
   loadRadius: number;
   /** Resident cells are kept up to this distance: hysteresis. Default loadRadius + 1. */
   keepRadius?: number;
-  /** Resident, loading and waiting cells together never exceed this; at least (2·loadRadius + 1)². */
+  /** Cells held (resident, arriving or waiting) never exceed this; at least (2·loadRadius + 1)². */
   maxResident: number;
-  /** Requests in flight at once (default 4). */
+  /** New cells in flight at once (default 4). */
   maxLoading?: number;
+  /**
+   * New revisions of resident cells in flight or waiting for their commit (default 1). They are counted
+   * apart: a refresh holds one resource more while both versions exist, but never retires another cell
+   * and never takes the slot of a cell that is arriving.
+   */
+  maxReplacing?: number;
   /** Build everything a cell needs. An aborted or superseded result is disposed, never published. */
   prepare(cell: CellIndex, context: {signal: AbortSignal; revision: number}): R | Promise<R>;
 }): {

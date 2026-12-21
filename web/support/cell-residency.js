@@ -6,9 +6,9 @@ const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const fail=message=>{throw new TypeError('cell residency: '+message);};
 const keyOf=([i,j])=>i+','+j;
 
-export function createCellResidency({cellSize,loadRadius,keepRadius=loadRadius+1,maxResident,maxLoading=4,prepare}={}){
+export function createCellResidency({cellSize,loadRadius,keepRadius=loadRadius+1,maxResident,maxLoading=4,maxReplacing=1,prepare}={}){
   if(!(typeof cellSize==='number'&&cellSize>0&&cellSize<=1e6)||!int(loadRadius,0,8)||!int(keepRadius,loadRadius,16)||
-     !int(maxLoading,1,64)||typeof prepare!=='function')fail('invalid options');
+     !int(maxLoading,1,64)||!int(maxReplacing,1,64)||typeof prepare!=='function')fail('invalid options');
   // Everything inside the load radius must fit, or the focus could never be covered.
   if(!int(maxResident,(2*loadRadius+1)**2,4096))fail('maxResident must hold the whole load radius');
   const cells=new Map(), failures=[];
@@ -23,6 +23,11 @@ export function createCellResidency({cellSize,loadRadius,keepRadius=loadRadius+1
   const release=resource=>{stats.disposed++;resource.dispose();};
   const count=field=>{let n=0;for(const row of cells.values())if(row[field])n++;return n;};
   const held=()=>count('resident')+count('loading')+count('ready');
+  // Cells that hold anything at all; new cells being prepared; resident cells whose next revision is being
+  // prepared or waits for its commit.
+  const occupied=()=>{let n=0;for(const row of cells.values())if(row.resident||row.loading||row.ready)n++;return n;};
+  const arriving=()=>{let n=0;for(const row of cells.values())if(row.loading&&!row.resident)n++;return n;};
+  const replacing=()=>{let n=0;for(const row of cells.values())if(row.resident&&(row.loading||row.ready))n++;return n;};
   const order=(a,b)=>distance(a.cell)-distance(b.cell)||a.cell[0]-b.cell[0]||a.cell[1]-b.cell[1];
   const alive=()=>{if(closed)throw new Error('cell residency is closed');};
   const start=row=>{
@@ -77,18 +82,28 @@ export function createCellResidency({cellSize,loadRadius,keepRadius=loadRadius+1
       const wanted=[];
       for(let i=focus[0]-loadRadius;i<=focus[0]+loadRadius;i++)for(let j=focus[1]-loadRadius;j<=focus[1]+loadRadius;j++)wanted.push(entry([i,j]));
       wanted.sort(order);
-      let blocked=0;
+      let blocked=0, crowded=0;
       for(const row of wanted){
         const current=row.resident?.revision===row.revision;
         if(current||row.loading||row.ready||row.failed!==undefined)continue;
-        // Replacing a resident cell needs no extra slot once it commits, but it holds one while both exist.
-        if(count('loading')>=maxLoading||held()>=maxResident){blocked++;continue;}
+        // A new revision of a resident cell has a budget of its own (`maxReplacing`): while both versions
+        // exist it holds one resource more, but asking for it neither makes another cell leave nor takes
+        // the loading slot of a cell that is arriving. A new cell needs a slot and room among the cells
+        // held, and may retire a spare one.
+        const noSlot=!row.resident&&arriving()>=maxLoading;
+        const noRoom=row.resident?replacing()>=maxReplacing:occupied()>=maxResident;
+        if(noSlot||noRoom){
+          blocked++;
+          if(noRoom&&!row.resident)crowded++;
+          continue;
+        }
         start(row);
       }
-      // No room for something wanted: retire the farthest cells nobody asked for at the next commit.
-      if(blocked){
+      // No room for a new cell: retire the farthest cells nobody asked for at the next commit.
+      // A cell that only waits for a loading slot retires nothing.
+      if(crowded){
         const spare=[...cells.values()].filter(row=>row.resident&&distance(row.cell)>loadRadius&&!row.evict).sort((a,b)=>order(b,a));
-        for(const row of spare.slice(0,blocked))row.evict=true;
+        for(const row of spare.slice(0,crowded))row.evict=true;
       }
       return {loading:count('loading'),ready:count('ready'),resident:count('resident'),blocked};
     },
