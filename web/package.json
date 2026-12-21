@@ -81,6 +81,10 @@
       "types": "./src/world.d.ts",
       "import": "./src/world.js"
     },
+    "./navigation": {
+      "types": "./src/navigation.d.ts",
+      "import": "./src/navigation.js"
+    },
     "./decisions": {
       "types": "./src/decision-scheduler.d.ts",
       "import": "./src/decision-scheduler.js"

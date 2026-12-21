@@ -1,0 +1,149 @@
+// Bounded grid path queries over a World's committed rigid bodies.
+// Read-only: every probe is a trusted world query at the current tick.
+const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+const tuple=(v,n)=>Array.isArray(v)&&v.length===n;
+const plain=(value,keys,label)=>{
+  if(value===null||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!keys.includes(key)))
+    throw new TypeError('Invalid '+label);
+};
+const MAX_SIDE=64, HEIGHT_TOLERANCE=1e-3;
+
+function compile(world,query){
+  plain(query,['grid','agent','start','startHeight','goal','maxStep','maxDrop','maxSlope','skin','maxExpanded','excludeBodyIds'],'path query');
+  const {grid,agent,start,startHeight,goal,maxStep,maxDrop=maxStep,maxSlope=Math.PI/4,skin=.02,excludeBodyIds=[]}=query;
+  plain(grid,['origin','cell','width','depth'],'path grid');
+  plain(agent,['radius','halfHeight'],'path agent');
+  const {origin,cell,width,depth}=grid, {radius,halfHeight}=agent;
+  if(!tuple(origin,2)||!origin.every(v=>finite(v,-1000,1000))||!finite(cell,.05,10)||!int(width,1,MAX_SIDE)||!int(depth,1,MAX_SIDE)||
+     !finite(radius,.05,2)||!finite(halfHeight,.01,2)||!finite(maxStep,0,2)||!finite(maxDrop,0,10)||
+     !finite(maxSlope,0,1.4)||!finite(skin,.001,.2)||!finite(startHeight,-1000,1000))
+    throw new RangeError('Path query bounds');
+  const maxExpanded=query.maxExpanded??width*depth;
+  if(!int(maxExpanded,1,MAX_SIDE*MAX_SIDE))throw new RangeError('Path query budget');
+  const inside=point=>tuple(point,2)&&int(point[0],0,width-1)&&int(point[1],0,depth-1);
+  if(!inside(start)||!inside(goal))throw new RangeError('Path query endpoints');
+  if(!Array.isArray(excludeBodyIds))throw new TypeError('Invalid path query exclusions');
+  // A sphere resting on a plane tilted by maxSlope touches it off-centre:
+  // lift the standing capsule so that allowed ground never counts as a hit.
+  const lift=radius*(1/Math.cos(maxSlope)-1)+skin, minNormalY=Math.cos(maxSlope)-1e-6;
+  const counts={rays:0,overlaps:0,sweeps:0};
+  const filter=excludeBodyIds.length?{excludeBodyIds:[...excludeBodyIds]}:{};
+  const planar=([i,j])=>[origin[0]+i*cell,origin[1]+j*cell];
+  const centre=(x,height,z)=>[x,height+lift+radius+halfHeight,z];
+  // First walkable surface in [from-maxDrop, from+maxStep] under a cell.
+  // One query runs at one committed tick, so equal probes are answered once.
+  const probed=new Map();
+  const ground=(cellIndex,from)=>{
+    const id=cellIndex[1]*width+cellIndex[0]+':'+from;
+    if(!probed.has(id))probed.set(id,probe(cellIndex,from));
+    return probed.get(id);
+  };
+  const probe=(cellIndex,from)=>{
+    const [x,z]=planar(cellIndex), top=from+maxStep+skin;
+    counts.rays++;
+    const hit=world.raycast({origin:[x,top,z],direction:[0,-1,0],maxDistance:maxStep+maxDrop+2*skin,...filter});
+    if(!hit)return {reason:'ground'};
+    if(hit.normal[1]<minNormalY)return {reason:'slope'};
+    const height=hit.position[1];
+    counts.overlaps++;
+    // Also rejects a ray that started inside a solid and left through its base.
+    if(world.overlapCapsule({center:centre(x,height,z),radius,halfHeight,maxHits:1,...filter}).hits.length)return {reason:'blocked'};
+    return {height};
+  };
+  const edge=(a,heightA,b,heightB)=>{
+    if(heightB-heightA>maxStep+HEIGHT_TOLERANCE)return 'step';
+    if(heightA-heightB>maxDrop+HEIGHT_TOLERANCE)return 'drop';
+    const [x,z]=planar(a), [bx,bz]=planar(b), dx=bx-x, dz=bz-z;
+    counts.sweeps++;
+    // Travel at the higher of the two standing heights: clears a step riser
+    // and a slope, and still meets walls, posts and low ceilings.
+    return world.sweepCapsule({center:centre(x,Math.max(heightA,heightB),z),radius,halfHeight,
+      direction:[dx,0,dz],maxDistance:Math.hypot(dx,dz),...filter})?'blocked':undefined;
+  };
+  return {width,depth,start,goal,startHeight,maxExpanded,counts,planar,ground,edge};
+}
+
+/**
+ * Lowest-cost 4-connected route on a host grid. Optimal on that discrete
+ * graph for the stated agent; not a continuous shortest path.
+ */
+export function planPath(world,query){
+  const q=compile(world,query), {width,depth,counts}=q, tick=world.tick;
+  const key=([i,j])=>j*width+i, cellOf=index=>[index%width,Math.floor(index/width)];
+  let expanded=0;
+  const report=(status,extra={})=>({status,tick,expanded,...counts,cost:null,path:null,...extra});
+  const first=q.ground(q.start,q.startHeight);
+  if(first.height===undefined)return report(first.reason==='blocked'?'blocked-start':'unsupported-start');
+  const size=width*depth, cost=new Float64Array(size).fill(Infinity), height=new Float64Array(size).fill(NaN);
+  const parent=new Int32Array(size).fill(-1), closed=new Uint8Array(size), open=[];
+  const from=key(q.start), to=key(q.goal);
+  cost[from]=0;height[from]=first.height;parent[from]=from;open.push(from);
+  while(open.length){
+    // Lowest cost, then lowest cell index: deterministic and replayable.
+    let best=0;
+    for(let n=1;n<open.length;n++)
+      if(cost[open[n]]<cost[open[best]]||(cost[open[n]]===cost[open[best]]&&open[n]<open[best]))best=n;
+    const current=open[best];
+    open[best]=open.at(-1);open.pop();
+    if(closed[current])continue;
+    closed[current]=1;
+    if(current===to){
+      const path=[];
+      for(let node=current;;node=parent[node]){
+        const [x,z]=q.planar(cellOf(node));
+        path.push({cell:cellOf(node),position:[x,height[node],z]});
+        if(node===from)break;
+      }
+      return report('found',{cost:cost[current],path:path.reverse()});
+    }
+    if(expanded===q.maxExpanded)return report('budget');
+    expanded++;
+    const [i,j]=cellOf(current);
+    for(const [di,dj] of [[1,0],[0,1],[-1,0],[0,-1]]){
+      const next=[i+di,j+dj];
+      if(next[0]<0||next[0]>=width||next[1]<0||next[1]>=depth)continue;
+      const index=key(next);
+      if(closed[index])continue;
+      const found=q.ground(next,height[current]);
+      if(found.height===undefined)continue;
+      // One level per cell: a second, different height is another storey.
+      if(!Number.isNaN(height[index])&&Math.abs(height[index]-found.height)>HEIGHT_TOLERANCE)continue;
+      if(q.edge([i,j],height[current],next,found.height))continue;
+      const [x,z]=q.planar([i,j]), [nx,nz]=q.planar(next);
+      const total=cost[current]+Math.hypot(nx-x,found.height-height[current],nz-z);
+      if(total<cost[index]){
+        cost[index]=total;height[index]=found.height;parent[index]=current;open.push(index);
+      }
+    }
+  }
+  return report('unreachable');
+}
+
+/**
+ * Re-probe a route against the world as it is now. A route planned at an
+ * earlier tick must pass this before use.
+ */
+export function validatePath(world,query,path){
+  if(!Array.isArray(path)||path.length<1||path.length>MAX_SIDE*MAX_SIDE)throw new TypeError('Invalid path');
+  const q=compile(world,{...query,start:path[0]?.cell,goal:path.at(-1)?.cell}), tick=world.tick;
+  const fail=(failedAt,reason)=>({valid:false,tick,failedAt,reason,...q.counts});
+  let previous;
+  for(let n=0;n<path.length;n++){
+    const step=path[n];
+    plain(step,['cell','position'],'path waypoint');
+    const {cell,position}=step;
+    if(!tuple(cell,2)||!int(cell[0],0,q.width-1)||!int(cell[1],0,q.depth-1)||!tuple(position,3)||!position.every(v=>finite(v,-1000,1000))||
+       (previous&&Math.abs(cell[0]-previous.cell[0])+Math.abs(cell[1]-previous.cell[1])!==1))
+      throw new TypeError('Invalid path waypoint');
+    const found=q.ground(cell,previous?previous.position[1]:position[1]);
+    if(found.height===undefined)return fail(n,found.reason);
+    if(Math.abs(found.height-position[1])>HEIGHT_TOLERANCE)return fail(n,'ground');
+    if(previous){
+      const reason=q.edge(previous.cell,previous.position[1],cell,found.height);
+      if(reason)return fail(n,reason);
+    }
+    previous=step;
+  }
+  return {valid:true,tick,...q.counts};
+}
