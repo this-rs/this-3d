@@ -8,6 +8,7 @@ import {createAssetCatalog} from '@this-rs/3d/assets';
 import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionManifest} from '@this-rs/3d/compositions';
 import {createIncrementalLevelPackCooker, loadPackedLevel, SHARED_TEXTURE_LEVEL_PACK_FORMAT,
   type LevelPackResources} from '@this-rs/3d/level-pack';
+import {describeEntities, despawnEntities, resolveNodePoses, spawnEntities, type EntityRecord} from '@this-rs/3d/entities';
 import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
 import {planPath, validatePath, type PathResult} from '@this-rs/3d/navigation';
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
@@ -275,6 +276,18 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.equal(inputs.submit({actor: 'scout', tick: 9, move: [1, 0]}), 'early');
   assert.equal(inputs.step().commands.length, 1);
   queued.world.dispose();
+}
+{
+  // Entities: the schema of the published document, a block birth and a block retirement.
+  const {level, world} = await open(published.text);
+  const records: EntityRecord[] = describeEntities(level.document);
+  assert.deepEqual(records.filter(record => record.lifetime === 'host').map(record => record.id), published.bodies);
+  assert.deepEqual(resolveNodePoses(level.document, world).absent, published.bodies);
+  world.step([], {spawns: spawnEntities(published.bodies, 0, {'south.box': {position: [1, 3, 1]}})});
+  assert.deepEqual(resolveNodePoses(level.document, world).absent, []);
+  world.step([], {despawns: despawnEntities(world, ['north.box'], 1)});
+  assert.deepEqual(resolveNodePoses(level.document, world).absent, ['north.box']);
+  world.dispose();
 }
 const rest: Pose = {hip: {rotation: [0, 0, 0, 1], position: [0, 1, 0]}};
 assert.deepEqual(blendPoses(rest).hip?.position, [0, 1, 0]);

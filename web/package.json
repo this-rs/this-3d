@@ -169,6 +169,10 @@
       "types": "./src/shallow-water-2d.d.ts",
       "import": "./src/shallow-water-2d.js"
     },
+    "./entities": {
+      "types": "./src/entities.d.ts",
+      "import": "./src/entities.js"
+    },
     "./thin-film": {
       "types": "./src/thin-film.d.ts",
       "import": "./src/thin-film.js"
