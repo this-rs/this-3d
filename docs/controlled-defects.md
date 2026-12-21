@@ -32,6 +32,8 @@ CI runs the whole list after the web tests.
 - Not mutation testing of the code base: the list is hand-picked, one defect
   per property a closing criterion names. A defect that is not listed says
   nothing about the tests.
-- Tests are run from `web/` with `node --test`; a defect whose witness is a
-  Rust test or needs a WebAssembly build is not expressible here yet.
+- A witness is either node tests run from `web/` (`tests`, with the names
+  that must fail) or one command run from `web/` (`command`, with text that
+  must appear in its output), which is how a browser script is used. A
+  Rust test is not expressible here yet.
 - The entries match source text literally. They are brittle by design.

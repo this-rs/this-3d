@@ -170,6 +170,36 @@
    "fails": [
     "the published coverage names the versions this tree actually uses"
    ]
+  },
+  {
+   "id": "geo-browser-arrow-without-head",
+   "issue": 168,
+   "why": "the arrow is drawn as its shaft only",
+   "file": "web/src/scene-v2.js",
+   "find": "[r,l*.17],[r*2.6,l*.17],[0,l/2]]",
+   "replace": "[r,l*.17],[r,l*.17],[0,l/2]]",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow: drawn"
+   ]
+  },
+  {
+   "id": "geo-browser-cylinder-height",
+   "issue": 168,
+   "why": "WebGL is given half the declared height of a cylinder",
+   "file": "web/src/scene-v2.js",
+   "find": "case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,",
+   "replace": "case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,(p.height??1)/2,",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "cylinder: drawn"
+   ]
   }
  ]
 }

@@ -70,6 +70,12 @@ collider, and what the Rust renderer draws. Both sides load it.
 - **Three**: geometry bounds within 2 µm of the contract at both quality
   levels, bounds symmetric about the pivot, a corner carried by the node
   matrix to the analytically rotated position.
+- **Three in a real browser**: `web/scripts/primitive-display-browser.cjs`
+  draws every case through WebGL in Chrome (158 on a software rasteriser
+  here and on CI), straight and turned so that no axis stays in place, and
+  measures the silhouette through the same three orthographic views at 1 cm
+  per pixel: all 28 are within one pixel of the contract, arrow head and
+  capsule caps included. A flat shape seen edge-on draws nothing.
 - **Rust tracer**: silhouettes rendered through three orthographic views at
   1 cm per pixel, within one pixel of the declared extents. A `gap` is
   declared in the fixture exactly where the measurement differs from the
@@ -87,7 +93,8 @@ arrow has no head. That is a declared difference, not parity.
 ```sh
 cd web && npm ci --ignore-scripts && node --test test/scene-primitives.test.mjs
 cargo test --locked -p this-3d-optics --test primitive_contract
-node scripts/check-controlled-defects.mjs --issue 168   # twelve deliberate defects, each must fail a named test
+cd web && node scripts/primitive-display-browser.cjs    # needs Chrome; set CHROME_PATH or install playwright's
+node scripts/check-controlled-defects.mjs --issue 168   # fourteen deliberate defects, each must fail its witness
 ```
 
 **The whole authoring chain, per shape.** For one parametrized case of each
@@ -104,8 +111,9 @@ non-finite one, a valid move with a non-finite scale) leaves the document
 and all fourteen undo steps intact.
 
 **Controlled defects, reproducible.** `scripts/controlled-defects.json`
-lists twelve defects for this lot and the test each must fail; CI applies
-them one by one. Five change a half-height factor — in the contract
+lists fourteen defects for this lot and the witness each must fail; CI
+applies them one by one. Two of them are seen by the browser measurement:
+an arrow drawn without its head and a cylinder of half its height. Five change a half-height factor — in the contract
 (cylinder, capsule), in the exact collider, in what Three is given, and in
 what the physics backend is handed — and are caught by the analytic
 fixture or by the comparison with the collider in the world. The others are
@@ -127,8 +135,8 @@ plane given for a quad are measured and refused.
 
 ## Not covered
 
-No GPU output: the tracer is measured on its CPU path and Three on its
-geometry, not on rendered pixels. No UV, normal or texture comparison
-between the two renderers. No new primitive, no cone or torus, no
+The browser measurement is a silhouette on a software rasteriser: no colour,
+no lighting, no hardware GPU. The tracer is measured on its CPU path. No UV,
+normal or texture comparison between the two renderers. No new primitive, no cone or torus, no
 per-backend tessellation budget, and no change to what either renderer
 draws: the capsule and arrow gaps are recorded, not closed.

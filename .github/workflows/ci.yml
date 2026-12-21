@@ -80,6 +80,11 @@ jobs:
         working-directory: web
       - name: Controlled defects must be detected by their witnesses
         run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
           node --test scripts/check-controlled-defects.test.mjs
           node scripts/check-controlled-defects.mjs
       - name: Mesh budget and native digest of the optics tracer under WebAssembly
