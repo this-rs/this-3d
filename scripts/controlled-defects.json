@@ -545,7 +545,7 @@
    "issue": 176,
    "why": "the controller keeps heading for a waypoint it has reached",
    "file": "web/src/navigation.js",
-   "find": "  while(index<last&&Math.hypot(...to(index))<=reach)index++;\n",
+   "find": "  while(index<last&&path[index].link===undefined&&Math.hypot(...to(index))<=reach)index++;\n",
    "replace": "",
    "tests": [
     "test/navigation.test.mjs",
