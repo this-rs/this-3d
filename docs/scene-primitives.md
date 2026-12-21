@@ -1,0 +1,109 @@
+# Scene primitives: one contract for drawing, authoring and collision
+
+`@this-rs/3d/scene-primitives` states, without a renderer, what each of the
+seven SceneV2 primitives is. Renderers, the editor and the world are tested
+against it; it never derives a collider from a mesh.
+
+```js
+import {PRIMITIVE_CONTRACT, primitiveHalfExtents, primitiveCollider, describeNodeRoles} from '@this-rs/3d/scene-primitives';
+
+primitiveHalfExtents({kind: 'capsule', radius: 0.3, halfHeight: 0.6});   // [0.3, 0.9, 0.3]
+primitiveCollider({kind: 'cylinder', radius: 0.5, height: 1.6});         // {kind:'cylinder', radius:0.5, halfHeight:0.8}
+primitiveCollider({kind: 'sphere'}, [1, 1.5, 1]);                        // null: no sphere is an ellipsoid
+describeNodeRoles(worldDocument);                                        // one row per scene node
+```
+
+## Vocabulary
+
+Dimensions are local metres within 0.01–100. Every primitive is centred on
+its node origin, so its bounds are symmetric and the node pose is the pivot
+pose.
+
+| Kind | Fields (default) | Axes | Half extents | Exact collider |
+| --- | --- | --- | --- | --- |
+| `box` | `width`, `height`, `depth` (1) | X, Y, Z | w/2, h/2, d/2 | `box`, any scale |
+| `sphere` | `radius` (0.5) | all | r | `sphere`, uniform scale only |
+| `cylinder` | `radius` (0.5), `height` (1) | Y | r, height/2, r | `cylinder` with `halfHeight = height/2`, equal X and Z scale |
+| `capsule` | `radius` (0.5), `halfHeight` (0.5) | Y | r, halfHeight + r, r | `capsule`, uniform scale only |
+| `plane` | `width`, `depth` (1) | XZ, normal +Y | w/2, 0, d/2 | none |
+| `quad` | `width`, `height` (1) | XY, normal +Z | w/2, h/2, 0 | none |
+| `arrow` | `length` (1), `radius` (0.035 × length) | Y | 2.6 r, length/2, 2.6 r | none |
+
+A capsule's `halfHeight` is its cylindrical part only; a cylinder's `height`
+is its full height. Confusing the two is the mistake the tests inject.
+
+## Visual, physical or proxy
+
+`describeNodeRoles(document)` reads a world document and gives each scene
+node one role:
+
+| Role | Meaning |
+| --- | --- |
+| `visual` | no body: the node is drawn and nothing collides with it |
+| `physical` | its body's collider is exactly the drawn primitive, scale included |
+| `proxy` | its body declares another collider; `differences` lists the fields |
+| `sensor` | its body is a sensor volume |
+| `actor` | it is an actor, moved by the controller capsule |
+
+A body on a mesh or asset node is always a `proxy`, and so is a sphere or
+capsule under a distorting scale: `exact` is `null` and nothing is inferred.
+A box under `scale: 2` whose collider was left at the unscaled size is a
+`proxy` with the three half extents that differ.
+
+## Coverage, measured
+
+One hand-written fixture,
+`crates/optics/tests/fixtures/primitive-contract.json`, holds each kind
+with explicit and with default dimensions: authored half extents, the exact
+collider, and what the Rust renderer draws. Both sides load it.
+
+| Kind | Three 0.187.0 (`scene-v2`) | Rust tracer (`this-3d-optics`, used by Leptos) | Rapier collider 0.21.0 |
+| --- | --- | --- | --- |
+| box | extents, pivot, rotated axes, UV 0..1 | extents | extents along rotated axes |
+| sphere | same; U overshoots 0..1 by half a segment at the poles | extents | same |
+| cylinder | same, UV 0..1 | extents | same |
+| capsule | same; U overshoots like the sphere | **gap**: equal-volume cylinder, half height `halfHeight + 2r/3`, flat ends | same |
+| plane | extents, every normal +Y, UV 0..1 | extents; invisible edge-on | no collider |
+| quad | extents, every normal +Z, UV 0..1 | extents; invisible edge-on | no collider |
+| arrow | extents with the head | **gap**: shaft cylinder only, no head | no collider |
+
+- **Three**: geometry bounds within 2 µm of the contract at both quality
+  levels, bounds symmetric about the pivot, a corner carried by the node
+  matrix to the analytically rotated position.
+- **Rust tracer**: silhouettes rendered through three orthographic views at
+  1 cm per pixel, within one pixel of the declared extents. A `gap` is
+  declared in the fixture exactly where the measurement differs from the
+  authored extents, and the test fails if either side of that statement
+  stops being true.
+- **Collider**: rays along each rotated local axis reach the contract extent
+  within 0.1 mm for the four solids.
+
+The two renderers therefore do **not** draw the same capsule or arrow: a
+capsule is 11% shorter in the tracer for `radius 0.3, halfHeight 0.6`, and an
+arrow has no head. That is a declared difference, not parity.
+
+## Reproduce
+
+```sh
+cd web && npm ci --ignore-scripts && node --test test/scene-primitives.test.mjs
+cargo test --locked -p this-3d-optics --test primitive_contract
+```
+
+The web test also checks that the validator and the contract accept and
+refuse the same primitives, that a real world admits the document whose
+roles are described, and that an editor batch containing an unknown field or
+a non-finite size is refused whole with its redo history intact, for every
+kind. Nine injected defects in the contract (cylinder half height taken for
+its height, capsule bounds without caps, quad taken for a plane, scale
+ignored, a distorted sphere called exact, a collider invented for an arrow,
+unknown fields accepted, a differing proxy called physical, a fixed arrow
+radius) each make the web test fail; on the Rust side a doubled height and a
+plane given for a quad are measured and refused.
+
+## Not covered
+
+No GPU output: the tracer is measured on its CPU path and Three on its
+geometry, not on rendered pixels. No UV, normal or texture comparison
+between the two renderers. No new primitive, no cone or torus, no
+per-backend tessellation budget, and no change to what either renderer
+draws: the capsule and arrow gaps are recorded, not closed.
