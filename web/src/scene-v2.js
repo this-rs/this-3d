@@ -243,9 +243,54 @@ export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
+// Three's dispose() leaves on the context a few objects its renderer made for
+// itself (four one-texel textures and three framebuffer objects in r187). A
+// canvas that is remounted would collect them without bound. So a mount
+// counts every WebGL object created on its context, from before the renderer
+// exists, and deletes whatever is still alive once scene and renderer are
+// gone. Nothing stays patched afterwards.
+const GL_OBJECTS=[['createTexture','deleteTexture'],['createFramebuffer','deleteFramebuffer'],['createRenderbuffer','deleteRenderbuffer'],
+  ['createBuffer','deleteBuffer'],['createVertexArray','deleteVertexArray'],['createProgram','deleteProgram'],['createShader','deleteShader'],
+  ['createSampler','deleteSampler'],['createQuery','deleteQuery'],['createTransformFeedback','deleteTransformFeedback']];
+const trackedContexts=new WeakSet();
+function trackContext(gl){
+  // Two mounts on one context cannot tell their objects apart: the second is left alone.
+  if(!gl||trackedContexts.has(gl))return null;
+  trackedContexts.add(gl);
+  const proto=Object.getPrototypeOf(gl),live=new Map();
+  for(const [create,destroy] of GL_OBJECTS){
+    if(typeof proto[create]!=='function')continue;
+    gl[create]=function(...args){const object=proto[create].apply(gl,args);if(object)live.set(object,destroy);return object;};
+    gl[destroy]=function(object){live.delete(object);return proto[destroy].call(gl,object);};
+  }
+  return {
+    // A lost context takes its objects with it.
+    forget(){live.clear();},
+    sweep(){
+      for(const [create,destroy] of GL_OBJECTS){delete gl[create];delete gl[destroy];}
+      for(const [object,destroy] of live)proto[destroy].call(gl,object);
+      live.clear();trackedContexts.delete(gl);
+    },
+  };
+}
+/** Build the renderer with its context watched from the first object on. */
+function createTrackedRenderer(canvas){
+  const own=Object.hasOwn(canvas,'getContext'),previous=canvas.getContext;
+  let tracker=null,seen=false;
+  canvas.getContext=function(...args){
+    const gl=previous.apply(canvas,args);
+    if(gl&&!seen){seen=true;tracker=trackContext(gl);}
+    return gl;
+  };
+  try{return {renderer:new WebGLRenderer({canvas,antialias:true,alpha:false}),tracker};}
+  catch(error){tracker?.sweep();throw error;}
+  finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
+}
+
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality}={}){
   const high=quality==='high';
-  let renderer,detach=()=>{},listening=false;
+  let renderer,tracker=null,detach=()=>{},listening=false;
+  const forgetContext=()=>tracker?.forget();
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
   let post=null,baked={dispose(){}},viewport=null;
@@ -264,12 +309,17 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const cleanup=()=>{
     try{
       detach();
-      if(listening)canvas.removeEventListener('webglcontextrestored',applyClearColor);
+      if(listening){
+        canvas.removeEventListener('webglcontextrestored',applyClearColor);
+        canvas.removeEventListener('webglcontextlost',forgetContext);
+      }
       for(const [,element] of labels)element.remove();
       labels.length=0;
       post?.dispose();baked.dispose();
-      renderer?.dispose();
-    }finally{built.dispose();}
+    }finally{
+      // Scene first: its programs, buffers and textures are deleted by a renderer that still listens.
+      try{built.dispose();}finally{try{renderer?.dispose();}finally{tracker?.sweep();}}
+    }
   };
   const screen=new Vector3(),forward=new Vector3();
   const updateLabels=()=>{
@@ -297,12 +347,16 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     updateLabels();
   };
   try{
-    renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
+    const made=createTrackedRenderer(canvas);
+    renderer=made.renderer;tracker=made.tracker;
+    // The context may have served another renderer: start from known GL state, not from what it left.
+    renderer.resetState();
     applyClearColor();
     baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
     if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
     // Reapply view settings after Three rebuilds the renderer on restore.
-    canvas.addEventListener('webglcontextrestored',applyClearColor);listening=true;
+    canvas.addEventListener('webglcontextrestored',applyClearColor);
+    canvas.addEventListener('webglcontextlost',forgetContext);listening=true;
     if(overlay){
       for(const node of source.nodes){
         if(!node.label)continue;

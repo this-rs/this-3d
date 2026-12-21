@@ -541,6 +541,34 @@
    ]
   },
   {
+   "id": "nav-steering-skips-nearby-link",
+   "issue": 176,
+   "why": "Horizontal reach consumes an intermediate link that the host has not crossed.",
+   "file": "web/src/navigation.js",
+   "find": "index<last&&path[index].link===undefined&&Math.hypot",
+   "replace": "index<last&&Math.hypot",
+   "tests": [
+    "test/navigation-link-steering.test.mjs"
+   ],
+   "fails": [
+    "a nearby intermediate link is not skipped by horizontal reach"
+   ]
+  },
+  {
+   "id": "nav-steering-finishes-before-final-link",
+   "issue": 176,
+   "why": "Horizontal reach completes a final link before the host acknowledges it.",
+   "file": "web/src/navigation.js",
+   "find": "if(path[index].link!==undefined&&!finalLinkAcknowledged)return",
+   "replace": "if(path[index].link!==undefined&&!finalLinkAcknowledged&&distance>reach)return",
+   "tests": [
+    "test/navigation-link-steering.test.mjs"
+   ],
+   "fails": [
+    "a nearby final link waits for explicit advancement by the host"
+   ]
+  },
+  {
    "id": "nav-steering-never-advances",
    "issue": 176,
    "why": "the controller keeps heading for a waypoint it has reached",
@@ -961,6 +989,198 @@
    ],
    "fails": [
     "AssertionError"
+   ]
+  },
+  {
+   "id": "render-array-colour-read-as-srgb",
+   "issue": 172,
+   "why": "A base colour given as numbers is read as sRGB instead of linear.",
+   "file": "web/src/scene-color.js",
+   "find": "Array.isArray(v)?new Color(...v):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
+   "replace": "Array.isArray(v)?new Color().setRGB(v[0],v[1],v[2],'srgb'):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "colour"
+   ]
+  },
+  {
+   "id": "render-field-of-view-widened",
+   "issue": 172,
+   "why": "The perspective camera is built two degrees wider than the document says.",
+   "file": "web/src/scene-v2.js",
+   "find": ":new PerspectiveCamera(c.fov??45,1,c.near??.1,c.far??100);",
+   "replace": ":new PerspectiveCamera((c.fov??45)+2,1,c.near??.1,c.far??100);",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "silhouette"
+   ]
+  },
+  {
+   "id": "render-context-not-swept",
+   "issue": 172,
+   "why": "What the renderer made for itself is left on the context when a scene is disposed.",
+   "file": "web/src/scene-v2.js",
+   "find": "finally{try{renderer?.dispose();}finally{tracker?.sweep();}}",
+   "replace": "finally{renderer?.dispose();}",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "what stays after dispose does not grow"
+   ]
+  },
+  {
+   "id": "render-disabled-effect-drawn",
+   "issue": 172,
+   "why": "An effect switched off is drawn all the same.",
+   "file": "web/src/scene-effects.js",
+   "find": "item.object.visible=spec.enabled!==false;",
+   "replace": "item.object.visible=true;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "disabled is the scene without it"
+   ]
+  },
+  {
+   "id": "render-stale-gl-state",
+   "issue": 172,
+   "why": "A scene is drawn from whatever WebGL state the previous scene left on the canvas.",
+   "file": "web/src/scene-v2.js",
+   "find": "    renderer.resetState();\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "a scene mounted after a scene with a trail is drawn the same"
+   ]
+  },
+  {
+   "id": "import-up-axis-not-turned",
+   "issue": 170,
+   "why": "A Z-up source is scaled but left lying on its side.",
+   "file": "web/authoring/glb-import.js",
+   "find": "const matrix=up==='z'?[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
+   "replace": "const matrix=[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-up-axis-mirrored",
+   "issue": 170,
+   "why": "Z up is turned to Y up with the old Y pointing the wrong way: a mirror image.",
+   "file": "web/authoring/glb-import.js",
+   "find": "[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:",
+   "replace": "[s,0,0,0, 0,0,s,0, 0,s,0,0, 0,0,0,1]:",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-unit-ignored",
+   "issue": 170,
+   "why": "The declared unit is not applied.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  const s=report.scale;",
+   "replace": "  const s=1;",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
+    "every unit and both axes: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-twice-accepted",
+   "issue": 170,
+   "why": "A file already converted is converted again.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  if(marker!==undefined)fail('already imported as '+JSON.stringify(marker));\n",
+   "replace": "",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "metres and Y up is the same bytes; a conversion is deterministic, keeps other extras and is refused a second time"
+   ]
+  },
+  {
+   "id": "import-declared-length-unchecked",
+   "issue": 170,
+   "why": "A header that declares another length than the bytes given is accepted.",
+   "file": "web/authoring/glb-import.js",
+   "find": "  if(view.getUint32(8,true)!==bytes.length)fail('declared length differs from the bytes given');\n",
+   "replace": "",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "malformed, truncated, oversized, multi-scene or mislabelled files are refused before anything is built"
+   ]
+  },
+  {
+   "id": "pack-reader-texture-digest-unchecked",
+   "issue": 170,
+   "why": "A shared texture is used without checking its digest.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "toBase64(bytes) === record.base64 && await sha256(bytes) === digest, 'texture digest mismatch'",
+   "replace": "toBase64(bytes) === record.base64, 'texture digest mismatch'",
+   "tests": [
+    "test/level-pack-shared-texture.test.mjs"
+   ],
+   "fails": [
+    "tampered, missing, oversized and malformed shared data fail closed"
+   ]
+  },
+  {
+   "id": "pack-reader-level-digest-unchecked",
+   "issue": 170,
+   "why": "A level is loaded without checking its digest; seen in the browser.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "    await sha256(utf8(levelDigestText(format, levelId, entry.document, closure))) === entry.sha256, 'level digest mismatch');",
+   "replace": "    true, 'level digest mismatch');",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.cjs"
+   ],
+   "fails": [
+    "a moved node is refused"
+   ]
+  },
+  {
+   "id": "pack-reader-noncanonical-accepted",
+   "issue": 170,
+   "why": "A pack whose bytes are not the canonical ones is accepted; seen in the browser.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "  require(canonical(pack) + '\\n' === text, 'expected canonical pack bytes');\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.cjs"
+   ],
+   "fails": [
+    "a trailing space is refused"
    ]
   }
  ]

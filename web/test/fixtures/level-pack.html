@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: a cooked level pack loaded in a browser</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<canvas></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {loadPackedLevel} from '/authoring/level-pack-reader.js';
+import {mountSceneV2WithAssets} from '/src/scene-v2.js';
+
+const canvas = document.querySelector('canvas');
+// The page is given the pack's text and nothing else: no path, no URL.
+window.levelPack = {
+  async show(text, levelId, format, width, height) {
+    const level = await loadPackedLevel(text, levelId, {format});
+    const mounted = await mountSceneV2WithAssets(canvas, level.document.scene, {assetCatalog: level.assetCatalog});
+    try {
+      mounted.resize(width, height, 1);
+      mounted.render(0);
+      const gl = canvas.getContext('webgl2'), raw = new Uint8Array(width * height * 4), pixels = new Array(width * height * 3);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const from = 4 * ((height - 1 - y) * width + x), to = 3 * (y * width + x);
+        pixels[to] = raw[from]; pixels[to + 1] = raw[from + 1]; pixels[to + 2] = raw[from + 2];
+      }
+      return {pixels, fingerprint: level.fingerprint, textures: level.textures ?? null,
+        assets: level.assetCatalog.list().map(entry => entry.id), lost: gl.isContextLost()};
+    } finally { mounted.dispose(); }
+  },
+  /** The message of the refusal, or null when the pack loads. */
+  async refusal(text, levelId, format) {
+    try { await loadPackedLevel(text, levelId, {format}); return null; } catch (error) { return String(error.message); }
+  },
+};
+document.getElementById('result').textContent = 'ready';
+</script>
