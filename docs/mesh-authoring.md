@@ -182,6 +182,9 @@ three visual detail levels. A dynamic probe is checked against an unedited
 world; it must still rest on the declared collider, not the sculpted mesh.
 The test uses WebGL pixel readback, not a GPU throughput benchmark.
 
+To show a newly cooked revision in a world that is already running, and undo
+it, see [asset revisions](asset-revisions.md).
+
 ## Deliberate limits
 
 The optional cook crease list splits render-normal fans along the specified edges

@@ -73,6 +73,10 @@
       "types": "./presentation/pose-blend.d.ts",
       "import": "./presentation/pose-blend.js"
     },
+    "./asset-revisions": {
+      "types": "./presentation/asset-revisions.d.ts",
+      "import": "./presentation/asset-revisions.js"
+    },
     "./cinematic/three": {
       "types": "./src/cinematic-three.d.ts",
       "import": "./src/cinematic-three.js"
@@ -164,6 +168,10 @@
     "./shallow-water-2d": {
       "types": "./src/shallow-water-2d.d.ts",
       "import": "./src/shallow-water-2d.js"
+    },
+    "./thin-film": {
+      "types": "./src/thin-film.d.ts",
+      "import": "./src/thin-film.js"
     },
     "./coupled-world": {
       "types": "./src/coupled-world.d.ts",

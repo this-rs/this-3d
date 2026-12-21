@@ -40,7 +40,7 @@ automatic filesystem scan, runtime compiler, or game-specific dependency.
   separately for physics admission. Loading one level does not qualify every
   other level, and the hashes detect disagreement, not malicious authorship.
 - Bounds: 8 levels, 8 MiB total canonical documents, 16 MiB unique embedded
-  GLBs, 32 MiB UTF-8 pack; the original schema and catalog limits still apply.
+  GLBs, 32 MiB UTF-8 pack (256 textures in the shared-texture format); the original schema and catalog limits still apply.
   Validate or limit external input size before decoding it in the host.
 - `writeLevelPack` validates before staging and renames a complete sibling
   candidate atomically on filesystems supporting replacement by rename.
@@ -64,3 +64,75 @@ and approved GLB closure (including provenance). Only identical fingerprints
 skip constructing a headless World. The file is still repacked in full and
 `write` atomically replaces it, even on a no-op. This is not a persistent
 build cache, selective GLB decoding, or support for external texture paths.
+
+## Shared embedded textures (opt-in format)
+
+`SHARED_TEXTURE_LEVEL_PACK_FORMAT` (`this.level-pack/shared-texture/1`) is a
+second storage layout for the same approved GLBs. Pass it as `format` to
+`cookLevelPack`, `writeLevelPack`, the incremental cooker and
+`loadPackedLevel`. The default format and its bytes are unchanged.
+
+```js
+import {createIncrementalLevelPackCooker, loadPackedLevel,
+  SHARED_TEXTURE_LEVEL_PACK_FORMAT as format} from '@this-rs/3d/level-pack';
+
+const cooker = createIncrementalLevelPackCooker();
+const {text, validated, reused, resources} = await cooker.cook(levels, {assetCatalog, format});
+// resources.assets   {cooked: ['crate'], kept: ['barrel', 'lamp']}
+// resources.textures [{sha256, bytes, width, height, assets: ['barrel', 'crate']}, …]
+// resources.bytes    {assets: 31232, stored: 14004}
+const level = await loadPackedLevel(text, 'yard', {format});
+// level.textures     [{sha256, bytes, assets: ['crate']}]
+```
+
+- **One record per distinct PNG.** The cooker finds the byte range of every
+  image embedded in each GLB and stores the asset as an ordered list of
+  parts: literal bytes, or a reference to a texture by SHA-256. A PNG used by
+  several assets, or named twice inside one, is carried once in a `textures`
+  table sorted by hash. Assets keep their own ID, hash, licence and
+  provenance; a texture has no licence of its own.
+- **Exact bytes.** Loading concatenates the parts and hands the result to the
+  asset catalog, which checks the approved hash as before. The cooker proves
+  the same reassembly for every asset it splits before anything is published.
+  Scenes, worlds and renderers receive the same GLB bytes as with the default
+  format.
+- **Targeted rebuild.** The incremental cooker keeps the split of each asset
+  from the last successful cook, keyed by content hash. `resources.assets`
+  lists what was split again and what was kept. A new PNG moves exactly the
+  assets that embed it and the levels that show them; an asset edited
+  without touching its image leaves the texture table byte-identical. The
+  text always equals a cold cook of the same sources. A failed cook or file
+  replacement does not advance the baseline.
+- **Selective decode.** Loading one level decodes only the textures its
+  assets reference, once each, and reports them in `level.textures`.
+- **Refusals on load.** Texture bytes that do not match their recorded hash
+  (`texture digest mismatch`), a missing texture, a texture swapped
+  consistently under a new hash (`asset hash mismatch`), an empty part list,
+  more than 33 parts, an empty literal or two adjacent literals, unknown
+  fields, an unsorted table, and a pack of the other format. Each part is
+  counted against the 16 MiB budget of the selected closure before the asset
+  bytes are put together, so a small pack naming one texture many times is
+  refused without being expanded.
+
+Verified by `cd web && node --test test/level-pack-shared-texture.test.mjs`
+(5 tests) on four quads over two noise PNGs: `planks` in crate, barrel and
+sign, `glow` in lamp and sign; plus one asset naming the same image bytes
+twice. Nineteen injected defects each make a test fail, among them a cache
+keyed by asset ID, a failed attempt leaking into the baseline, an unchecked
+texture hash, an unenforced reference budget, a range one byte short, a
+repeated range not skipped and a texture decoded for an unrelated level.
+
+Limits of this layout:
+
+- Storage and transport only. Each GLB is still decoded on its own at mount:
+  two assets that share a PNG in the pack still produce two GPU textures.
+- Whole-image identity: PNGs that differ by one byte are two textures. No
+  re-encoding, resizing, compression or mip generation.
+- Images are the only typed resource extracted. Meshes, skins, clips and
+  materials stay inside their GLB.
+- Strict default asset profile only; not combined with the POSITION-morph
+  format.
+- The split cache is process-local, holds the last successful cook (bounded
+  by the 16 MiB asset budget) and is never seeded from a pack read from disk.
+- Not exercised in a browser; the pack reader is Node-only like the rest of
+  this module.
