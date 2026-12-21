@@ -149,7 +149,7 @@ export class PhysicsWorld {
   addRigidBody(id: ActorId, spec: RigidBodySpec | FixedConvexBodySpec): unknown;
   addSphericalJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array): unknown;
   addPrismaticJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axis: Vec3Array, limits: [number,number]): unknown;
-  addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array): unknown;
+  addRevoluteJoint(a: ActorId, b: ActorId, anchorA: Vec3Array, anchorB: Vec3Array, axisA: Vec3Array, axisB: Vec3Array, limits?: [number, number]): unknown;
   getRigidPose(id: ActorId): {position: Vec3Array; rotation: QuaternionArray} | undefined;
   /**
    * Set the linear velocity of a dynamic body, in m/s. Throws a RangeError

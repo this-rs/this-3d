@@ -4,9 +4,29 @@ import type {SceneAssetOptions,SceneV2} from './scene-schema.js';
 export const WORLD_FORMAT: 'this.world/1';
 export type WorldJoint = {a: string; b: string; anchorA: Vec3Array; anchorB: Vec3Array} & (
   {kind?: 'spherical'; axisA?: never; axisB?: never; axis?: never; limits?: never} |
-  {kind: 'revolute'; axisA: Vec3Array; axisB: Vec3Array; axis?: never; limits?: never} |
+  {kind: 'revolute'; axisA: Vec3Array; axisB: Vec3Array; axis?: never; limits?: never; options?: WorldHingeOptions} |
   {kind: 'prismatic'; axis: Vec3Array; limits: [number,number]; axisA?: never; axisB?: never}
 );
+/** At least one of `limits` and `motor`. */
+export type WorldHingeOptions = {
+  /** Stops in radians from the authored assembly: [min <= 0, max >= 0], within ±π. */
+  limits?: [number, number];
+  /** Velocity servo: rad/s (±100), N·m·s/rad, and a mandatory torque cap in N·m. */
+  motor?: {velocity: number; damping: number; maxForce: number};
+};
+/** Read-only hinge diagnostic at the committed tick. */
+export type WorldJointState = {
+  joint: number; tick: number;
+  /** Rotation of `b` relative to `a` about the hinge axis since assembly, in (-π, π]. */
+  angle: number;
+  /** Relative angular velocity about the hinge axis, rad/s. */
+  angularVelocity: number;
+  limits?: [number, number];
+  /** `torque` is what the next step would apply, in N·m about the axis on `b`. */
+  motor?: {targetVelocity: number; torque: number};
+};
+/** Torque applied during the tick and its work, torque × relative angle travelled, in J. */
+export type MotorReceipt = {joint: number; torque: number; work: number};
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
   simulation?: {
@@ -145,7 +165,7 @@ export type HostDespawn = {body: string; atTick: number; generation?: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
+export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number}[]};
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
   readonly tick: number;
@@ -157,6 +177,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   /** Resolve the live dynamic body's generation (authored = 0, hosted = birth tick). */
   rigidBodyReference(id: string): RigidBodyReference | undefined;
   rigidBodyKinematics(id: string): RigidBodyKinematics | undefined;
+  /** Revolute joints only, by index in `simulation.joints`; undefined once an endpoint has left the world. */
+  jointState(index: number): WorldJointState | undefined;
   /** Sample a detached current-tick soft point handle; applies nothing. */
   pointSpring(spec: PointSpringSpec): AppliedBodyWrench;
   /** Query authored simulation rigid bodies, not actors, terrain or renderables. */
