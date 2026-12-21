@@ -1,9 +1,14 @@
 {
   "schema": 1,
-  "baseline": "34f8e266dd7c8dafa9e10be442a05f5ac6fc894a",
+  "baseline": "a25ae247186b06b77d042c2e1b3834352e1718b0",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
-    167
+    167,
+    168,
+    169,
+    174,
+    176,
+    180
   ],
   "issues": [
     {
@@ -58,9 +63,10 @@
         155,
         183,
         184,
-        299
+        299,
+        310
       ],
-      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts.",
+      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin).",
       "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
       "negative": "Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement."
     },
@@ -77,9 +83,17 @@
         225,
         243,
         289,
-        299
+        299,
+        302,
+        303,
+        305,
+        307,
+        309,
+        310,
+        311,
+        312
       ],
-      "current": "Témoins de parité déclarée, couverture publiée des primitives avec écarts nommés, premier assemblage source→consommateur→checkpoint depuis un paquet installé sous Node ; pas de ligne par capacité, pas de mesure sur matériel nommé.",
+      "current": "Cinq lots clos case par case sur l’arbre intégrant main (#168, #169, #174, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; premier témoin en vrai navigateur ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -109,52 +123,6 @@
       "current": "Composés, cylindre, enveloppes convexes fixes bornées, rayon filtré, recouvrement et balayage pour sphère, boîte et capsule orientées, avec élagage par sphère englobante ; pas de volume convexe, pas de cibles terrain ou acteurs, pas de parité native de ces requêtes.",
       "nextProof": "Volume de requête convexe tourné et cible maillage ou heightfield avec oracle de TOI et de normale ; mêmes requêtes dans le runner natif à tolérance annoncée.",
       "negative": "AABB positive mais hull éloigné : la requête exacte doit manquer."
-    },
-    {
-      "issue": 168,
-      "track": "assets",
-      "title": "Formes paramétriques",
-      "status": "partial",
-      "dependsOn": [
-        167
-      ],
-      "mergedWitnesses": [
-        212,
-        225,
-        233,
-        234,
-        240,
-        243,
-        249,
-        270,
-        289
-      ],
-      "current": "Sept formes, édition inspectable et contrat sans renderer vérifié sur Three, collider et traceur Rust ; le traceur dessine la capsule en cylindre de même volume et la flèche sans tête, écarts déclarés.",
-      "nextProof": "Fermer ou assumer les écarts capsule et flèche du traceur, puis comparer les deux renderers sur pixels rendus plutôt que sur géométrie et silhouettes.",
-      "negative": "Muter demi-hauteur ou pivot : rendre le défaut visible et le refuser par un oracle spatial indépendant."
-    },
-    {
-      "issue": 169,
-      "track": "runtime",
-      "title": "Entités et transactions",
-      "status": "partial",
-      "dependsOn": [
-        168,
-        167
-      ],
-      "mergedWitnesses": [
-        161,
-        183,
-        213,
-        225,
-        246,
-        281,
-        291,
-        292
-      ],
-      "current": "Naissances réservées sphère, boîte et capsule à pose hôte, corps streamed réutilisables avec génération, compositions versionnées instanciées à l’authoring ; pas de transaction générique visuel/corps/capteur/joint au même tick ni de schéma de composants.",
-      "nextProof": "Instancier et retirer une composition en bloc dans un monde en marche, au même tick, avec propagation parent/local/monde, puis rejouer à froid.",
-      "negative": "Cycle, génération périmée ou dernière opération invalide : pose, événements et checkpoint préservés."
     },
     {
       "issue": 170,
@@ -245,25 +213,6 @@
       "negative": "Annuler ou corrompre B ; A reste seule paire rendu/collider valide."
     },
     {
-      "issue": 174,
-      "track": "runtime",
-      "title": "Réplication et réseau",
-      "status": "partial",
-      "dependsOn": [
-        169,
-        167
-      ],
-      "mergedWitnesses": [
-        147,
-        152,
-        155,
-        286
-      ],
-      "current": "Autorité de poses, file d’entrées adressées au tick et prédiction avec rollback sur reçus, deux clients Rapier sous lien dégradé simulé ; un rollback dure plus qu’un tick et les deux côtés ont le même build.",
-      "nextProof": "Transport hôte remplaçable et codec versionné ; rollback sous le budget d’un tick ; client d’un autre build suivant la même autorité.",
-      "negative": "Sans correction, l’erreur dépasse le seuil mesuré et la sonde doit refuser."
-    },
-    {
       "issue": 175,
       "track": "physics",
       "title": "Mécanique rigide et moteurs",
@@ -283,26 +232,6 @@
       "current": "Oracles rigides et impulsions ; butées et moteur de vitesse borné sur charnière Web avec budget de travail ; le moteur du backend Web est mesuré inutilisable et la parité native n’a pas été remesurée.",
       "nextProof": "Remesurer le moteur natif contre la même loi ; pente, empilement et corps rapide avec dérive, pénétration et coût.",
       "negative": "Signe inversé ou moteur désactivé doit échouer ; diagnostic sans effet sur le rejeu."
-    },
-    {
-      "issue": 176,
-      "track": "runtime",
-      "title": "Navigation et contrôleurs",
-      "status": "partial",
-      "dependsOn": [
-        166,
-        169
-      ],
-      "mergedWitnesses": [
-        44,
-        58,
-        198,
-        282,
-        284
-      ],
-      "current": "Requête de chemin bornée pour capsule avec revalidation, sur grille déclarée par l’hôte ; pas de navmesh, de liens ni de cibles terrain ou acteurs.",
-      "nextProof": "Ancrage sur plateforme mobile et liens (saut, porte) sur la même grille ; invalidation ciblée ; latence mesurée sur matériel nommé.",
-      "negative": "Obstacle déplacé : le trajet devenu invalide est refusé avant usage."
     },
     {
       "issue": 177,
@@ -370,28 +299,6 @@
       "current": "Distance et section en lecture seule, inspection ciblée, recettes et port de modules à capacités déclarées avec rechargement à la frontière du tick ; pas d’isolation, pas d’exécution depuis un consommateur installé.",
       "nextProof": "Éditer, inspecter et rejouer depuis un client installé en exerçant le port de modules ; inspecter contacts et premier tick divergent.",
       "negative": "Version/permission invalide ou quota dépassé : ancien module, journal, poses et état inchangés."
-    },
-    {
-      "issue": 180,
-      "track": "qualification",
-      "title": "Entrées, audio spatial et effets",
-      "status": "partial",
-      "dependsOn": [
-        169,
-        167
-      ],
-      "mergedWitnesses": [
-        205,
-        206,
-        232,
-        236,
-        248,
-        256,
-        288
-      ],
-      "current": "Pistes événements, labels, particules, audio spatial échantillonné et entrées avec rebinding et axes analogiques ; pas d’orientation de source audio ni d’ancrages UI.",
-      "nextProof": "Mesurer la directivité d’une source audio orientée, puis qualifier ancrages UI et particules sous quota à horloge explicite.",
-      "negative": "Sans dispositif ou audio désactivé, reçus de simulation identiques."
     },
     {
       "issue": 185,
