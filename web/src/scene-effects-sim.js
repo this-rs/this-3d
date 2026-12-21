@@ -90,6 +90,34 @@ export function fillParticles(s,t,pos,col,size){
   }
   return live;
 }
+/**
+ * Share one particle budget between emitters. In priority order (highest
+ * first, then by identifier) each emitter is granted what it asks for until
+ * the budget runs out; a granted emitter emits at a rate reduced to its
+ * share, so at no time are more than `maxParticles` alive in total. The
+ * returned simulations are as stateless as their sources: a time alone gives
+ * the state, before or after a restore.
+ */
+export function allocateParticleQuota(emitters,{maxParticles}={}){
+  if(!Number.isInteger(maxParticles)||maxParticles<0||maxParticles>1_000_000)throw new RangeError('maxParticles');
+  if(!Array.isArray(emitters)||emitters.length>1024)throw new RangeError('At most 1024 emitters');
+  const seen=new Set();
+  const rows=emitters.map((emitter,index)=>{
+    if(emitter===null||typeof emitter!=='object'||typeof emitter.id!=='string'||!emitter.id||seen.has(emitter.id))throw new TypeError('Emitter needs a unique identifier');
+    seen.add(emitter.id);
+    const {id,sim,priority=0}=emitter;
+    if(sim===null||typeof sim!=='object'||!Number.isInteger(sim.count)||sim.count<0||!(sim.lifetime>0)||!(sim.rate>=0))throw new TypeError(id+': a normalized particle simulation');
+    if(typeof priority!=='number'||!Number.isFinite(priority))throw new TypeError(id+': priority');
+    return {id,sim,priority,index,requested:sim.count,granted:0};
+  });
+  let left=maxParticles;
+  for(const row of [...rows].sort((a,b)=>b.priority-a.priority||(a.id<b.id?-1:a.id>b.id?1:0))){
+    row.granted=Math.min(row.requested,left);
+    left-=row.granted;
+  }
+  return rows.map(({id,sim,requested,granted})=>({id,requested,granted,
+    sim:granted===requested?sim:{...sim,rate:granted/sim.lifetime,count:granted}}));
+}
 /** Ring-buffer of world positions for a ribbon; sample() is deterministic in the pushed history. */
 export class TrailHistory{
   constructor(segments,duration){this.segments=segments;this.duration=duration;this.points=[];}

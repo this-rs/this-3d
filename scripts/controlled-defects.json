@@ -557,6 +557,48 @@
    ]
   },
   {
+   "id": "fx-quota-ignores-priority",
+   "issue": 180,
+   "why": "The particle budget is handed out without regard to priority.",
+   "file": "web/src/scene-effects-sim.js",
+   "find": "sort((a,b)=>b.priority-a.priority||(a.id<b.id?-1:a.id>b.id?1:0))",
+   "replace": "sort((a,b)=>(a.id<b.id?-1:a.id>b.id?1:0))",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "one particle budget shared by priority: never more alive than the quota at any time, and a time alone gives the state after a restore"
+   ]
+  },
+  {
+   "id": "fx-quota-not-enforced",
+   "issue": 180,
+   "why": "Every emitter is granted what it asks for, whatever the budget.",
+   "file": "web/src/scene-effects-sim.js",
+   "find": "    row.granted=Math.min(row.requested,left);",
+   "replace": "    row.granted=row.requested;",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "one particle budget shared by priority: never more alive than the quota at any time, and a time alone gives the state after a restore"
+   ]
+  },
+  {
+   "id": "fx-quota-cuts-lives-short",
+   "issue": 180,
+   "why": "A reduced emitter keeps its rate, so its particles vanish before the end of their life.",
+   "file": "web/src/scene-effects-sim.js",
+   "find": "{...sim,rate:granted/sim.lifetime,count:granted}",
+   "replace": "{...sim,count:granted}",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "one particle budget shared by priority: never more alive than the quota at any time, and a time alone gives the state after a restore"
+   ]
+  },
+  {
    "id": "net-version-not-checked",
    "issue": 174,
    "why": "A message of another wire version is read as if it were this one.",
