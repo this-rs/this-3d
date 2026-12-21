@@ -14,6 +14,9 @@ import {describeEntities, despawnEntities, resolveNodePoses, spawnEntities, type
 import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
 import {planPath, steerAlong, validatePath, type PathResult, type Steering} from '@this-rs/3d/navigation';
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
+import {GRAPH_FORMAT, admitPoseGraph, advanceGraph, decodeGraphState, encodeGraphState, initialGraphState, poseOf, replayGraph,
+  resolveRigPose, retargetClip, type GraphStateValue, type PoseClip, type PoseGraphDocument, type Rig} from '@this-rs/3d/pose-graph';
+import {bindPose, poseClipFromAnimation} from '@this-rs/3d/pose-three';
 import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
 import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
 import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordInjections, replayInjections,
@@ -356,6 +359,37 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
 const rest: Pose = {hip: {rotation: [0, 0, 0, 1], position: [0, 1, 0]}};
 assert.deepEqual(blendPoses(rest).hip?.position, [0, 1, 0]);
 assert.deepEqual(rootMotionDelta({loop: true, keys: [{tick: 0, position: [0, 0, 0]}, {tick: 10, position: [1, 0, 0]}]}, 0, 5), [.5, 0, 0]);
+
+// An animation graph on ticks: a transition, a state kept as JSON, and a clip carried to a taller rig.
+const half = Math.SQRT1_2;
+const legRig: Rig = {bones: [{name: 'hip', rest: {position: [0, 1, 0]}}, {name: 'knee', parent: 'hip', rest: {position: [0, -.5, 0]}}]};
+const swing: PoseClip = {length: 20, loop: true, keys: [
+  {tick: 0, pose: {hip: {rotation: [0, 0, 0, 1]}}}, {tick: 10, pose: {hip: {rotation: [0, 0, half, half]}}}, {tick: 20, pose: {hip: {rotation: [0, 0, 0, 1]}}}]};
+const graphDocument: PoseGraphDocument = {format: GRAPH_FORMAT, rig: legRig,
+  clips: {still: {length: 1, keys: [{tick: 0, pose: {hip: {rotation: [0, 0, 0, 1]}}}]}, swing},
+  parameters: {speed: {default: 0, min: 0, max: 4}},
+  states: {still: {clip: 'still'}, swing: {clip: 'swing'}}, initial: 'still',
+  transitions: [{from: 'still', to: 'swing', ticks: 4, when: [{parameter: 'speed', above: .5}]}]};
+const poseGraph = admitPoseGraph(graphDocument);
+let graphState: GraphStateValue = initialGraphState(poseGraph);
+for (let tick = 1; tick <= 14; tick++) graphState = advanceGraph(poseGraph, graphState, {speed: 1});
+assert.equal(graphState.state, 'swing');
+assert.equal(graphState.fade, null);
+const swung = poseOf(poseGraph, decodeGraphState(poseGraph, encodeGraphState(poseGraph, graphState)), {speed: 1});
+assert.equal(swung.elapsed, 13);
+// 13 ticks into the swing the hip has turned back to 63°: the knee hangs half a metre along that direction.
+const kneeAt = resolveRigPose(legRig, swung.pose).knee?.position ?? [0, 0, 0];
+assert.ok(Math.abs(kneeAt[0] - .5 * Math.sin(.7 * Math.PI / 2)) < 1e-12 && Math.abs(kneeAt[1] - (1 - .5 * Math.cos(.7 * Math.PI / 2))) < 1e-12);
+assert.deepEqual(replayGraph(poseGraph, [{tick: 1, parameters: {speed: 1}}], 14), graphState);
+const tallRig: Rig = {bones: [{name: 'pelvis', rest: {position: [0, 1.5, 0]}}, {name: 'shin', parent: 'pelvis', rest: {position: [0, -.75, 0]}}]};
+assert.equal(retargetClip(swing, {from: legRig, to: tallRig, map: {hip: 'pelvis', knee: 'shin'}}).scale, 1.5);
+assert.throws(() => admitPoseGraph({...graphDocument, initial: 'run'}), /graph\.initial: unknown state/);
+// The Three bridge is typed against the members it reads, so it needs no Three here.
+const sampledTrack = {name: 'hip.position', getValueSize: () => 3, createInterpolant: () => ({evaluate: (time: number) => [time, 0, 0]})};
+assert.equal(poseClipFromAnimation({duration: .5, tracks: [sampledTrack]}).clip.keys[15]?.pose.hip?.position?.[0], .25);
+const bone = {name: 'hip', quaternion: {fromArray(_: readonly number[]) {}, toArray: () => [0, 0, 0, 1]}, position: {fromArray(_: readonly number[]) {}, toArray: () => [0, 1, 0]}};
+const skeleton = {name: 'figure', traverse(visit: (node: unknown) => void) { visit(this); visit(bone); }};
+assert.deepEqual(bindPose(skeleton, ['hip']).read().hip?.position, [0, 1, 0]);
 const film = createThinFilm2D({nx: 8, ny: 2, length: .2, width: .05, slope: .3, viscosity: 1e-4, thickness: 1e-3});
 const drained: ThinFilmReceipt = film.advance(.1);
 assert.equal(film.checkpoint().format, THIN_FILM_FORMAT);
