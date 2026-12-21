@@ -118,10 +118,18 @@ Three things are compared, pairwise, and each measure has its own threshold:
 | Measure, WebGL against the tracer | Threshold | Measured (Chrome 158, llvmpipe) |
 | --- | --- | --- |
 | Silhouette: pixels covered differently, all on an edge of the reference | 6 per frame, none inside | 1 and 0 |
-| Depth along the camera axis, flat faces and mesh | 0.1 mm | 6.6 µm |
+| Depth along the camera axis, flat faces and mesh | 0.1 mm, plus what an eighth of a pixel of depth slope explains | 6.6 µm |
 | Depth, ball | 20 mm | 6.3 mm |
 | Colour, flat faces and mesh, sRGB bytes per channel | 5 | 3.2 |
 | Colour, ball | 6 | 2.5 |
+
+The allowance on depth is for the rasteriser, not for the contract: the API
+promises four sub-pixel bits, so a vertex may be drawn a sixteenth of a pixel
+from where it is, and on a surface seen at a slant the sampled point moves
+along the depth slope. At 48 × 32 one pixel is 26 cm wide on the wall. A
+face seen head-on has no slope and must be within 0.1 mm. Chrome's
+SwiftShader in CI uses that allowance (3.7 mm on the slanted wall); llvmpipe
+does not need it.
 
 The colour gap on flat faces is real and one-sided: WebGL is darker by up to
 three bytes. Three's standard material is not a pure Lambert surface at

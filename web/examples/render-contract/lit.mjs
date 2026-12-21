@@ -50,7 +50,7 @@ export function effectCases() {
   const effects = [
     {id: 'sparks', kind: 'particles', position: [0, 1.4, 0], emitter: 'sphere', radius: .5, rate: 400, lifetime: 2, seed: 7, speed: [0, .2], gravity: [0, 0, 0]},
     {id: 'scorch', kind: 'decals', size: [2.5, 2.5], position: [1.6, .01, 1.2], color: '#ff2200', pattern: 'splat'},
-    {id: 'wake', kind: 'trails', attach: 'ball', width: .5, duration: 4, color: '#ffee00'},
+    {id: 'wake', kind: 'trails', attach: 'ball', width: 1.2, duration: 4, color: '#ffee00'},
     {id: 'mark', kind: 'billboards', icon: 'disc', size: 1.2, position: [-1.6, 1.4, .5], color: '#00ff66'},
     {id: 'sea', kind: 'water', size: [5, 3], position: [0, .05, 2.4], color: '#0066ff'},
     {id: 'fog', kind: 'volume', size: [3, 2, 2], position: [0, 1, 1.5], density: 2.5, color: '#ffffff'},

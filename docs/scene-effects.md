@@ -29,7 +29,7 @@ Every kind has its own fixture over one small lit scene
 
 | Kind | Three scene, real WebGL | Disabled (`enabled: false`) | Rust tracer |
 | --- | --- | --- | --- |
-| `particles`, `decals`, `trails`, `billboards`, `water`, `volume`, `glow` | drawn: 20 to 1,236 of 1,536 pixels change on its fixture | the scene without it, byte for byte | not drawn, reported as `effects (1: kind)`; the image is the scene without it, exactly |
+| `particles`, `decals`, `trails`, `billboards`, `water`, `volume`, `glow` | drawn: 58 to 1,252 of 1,536 pixels change on its fixture | the scene without it, byte for byte | not drawn, reported as `effects (1: kind)`; the image is the scene without it, exactly |
 
 A kind nobody defined is refused by both validators: there is no silent
 fallback. Checked by `node scripts/render-colour-browser.cjs` in a real

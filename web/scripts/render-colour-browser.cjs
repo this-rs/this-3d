@@ -22,10 +22,27 @@ const DEPTH = {flat: 1e-4, ball: .02};
 const COLOUR = {flat: 5, ball: 6};
 const SILHOUETTE = 6;      // pixels per frame that may differ, all of them on an edge of the reference
 const OTHER_SURFACE = .1;  // a depth this far off is another surface, not an inaccuracy
+// A rasteriser may place a vertex a sixteenth of a pixel away from where it is
+// (four sub-pixel bits is all the API promises). On a surface seen at a slant
+// that moves the sampled point along the depth slope, so depth is allowed
+// what an eighth of a pixel of slope can explain, on top of its threshold.
+const SUBPIXEL = 1 / 8;
+
+/** Largest depth step to a neighbour of the same node, in metres per pixel. */
+function slope(frame, index) {
+  const x = index % width, y = (index - x) / width, id = frame.ids[index];
+  let steepest = 0;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= width || ny >= height || frame.ids[ny * width + nx] !== id) continue;
+    steepest = Math.max(steepest, Math.abs(frame.depth[ny * width + nx] - frame.depth[index]) * depthUnit);
+  }
+  return steepest;
+}
 
 function judge(frame, shot, depth, encode) {
   const inside = interior(frame.ids);
-  const report = {silhouette: 0, offEdge: 0, depth: 0, colour: 0, judged: 0, worstDepth: {flat: 0, ball: 0}, worstColour: {flat: 0, ball: 0}};
+  const report = {silhouette: 0, offEdge: 0, depth: 0, colour: 0, judged: 0, worstDepth: {flat: 0, ball: 0}, worstFacing: 0, worstColour: {flat: 0, ball: 0}};
   for (let index = 0; index < width * height; index++) {
     const id = frame.ids[index], metres = frame.depth[index] * depthUnit, kind = id === 3 ? 'ball' : 'flat';
     const covered = depth[index] > 0;
@@ -36,9 +53,11 @@ function judge(frame, shot, depth, encode) {
     }
     if (!id || !inside[index]) continue;
     report.judged++;
-    const off = Math.abs(depth[index] - metres);
+    const off = Math.abs(depth[index] - metres), steep = slope(frame, index);
     report.worstDepth[kind] = Math.max(report.worstDepth[kind], off);
-    if (off > DEPTH[kind]) report.depth++;
+    // Where the surface faces the camera there is no slope to hide behind.
+    if (kind === 'flat' && steep < 1e-5) report.worstFacing = Math.max(report.worstFacing, off);
+    if (off > DEPTH[kind] + SUBPIXEL * steep) report.depth++;
     let worst = 0;
     for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(shot[3 * index + k] - encode(frame.colour[3 * index + k] * colourUnit)));
     report.worstColour[kind] = Math.max(report.worstColour[kind], worst);
@@ -64,7 +83,7 @@ async function main() {
   let browser;
   try {
     browser = await chromium.launch({...(process.env.CHROME_PATH ? {executablePath: process.env.CHROME_PATH} : {}),
-      args: ['--no-proxy-server', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+      args: ['--no-proxy-server', ...(process.env.CHROME_ARGS ?? '--use-angle=swiftshader --enable-unsafe-swiftshader').split(' ')]});
     const origin = 'http://127.0.0.1:' + server.address().port;
     const page = await browser.newPage({serviceWorkers: 'block'}), errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -90,6 +109,7 @@ async function main() {
       shots.push({pixels: shot.pixels, depth});
       assert.ok(report.silhouette <= SILHOUETTE && report.offEdge === 0, `${name} silhouette: ${JSON.stringify(report)}`);
       assert.equal(report.depth, 0, `${name} depth: ${JSON.stringify(report.worstDepth)}`);
+      assert.ok(report.worstFacing <= DEPTH.flat, `${name}: a face seen head-on is within ${DEPTH.flat} m`);
       assert.equal(report.colour, 0, `${name} colour: ${JSON.stringify(report.worstColour)}`);
       assert.ok(report.judged > 400, name + ': every node has interior pixels that are judged');
     }
@@ -132,9 +152,9 @@ async function main() {
     const view = async scene => {
       await call('mount', scene, width, height);
       await call('capture', seconds / 3);
-      await call('move', 'ball', .6);
+      await call('move', 'ball', 1);
       await call('capture', 2 * seconds / 3);
-      await call('move', 'ball', .6);
+      await call('move', 'ball', 1);
       const shot = await call('capture', seconds);
       await call('dispose');
       return shot.pixels;
@@ -146,7 +166,7 @@ async function main() {
       const on = changed(await view({...base, effects: [effect]}), plain);
       const off = await view({...base, effects: [{...effect, enabled: false}]});
       effects.push({kind, pixels: on});
-      assert.ok(on >= 12, `${kind} draws: ${on} pixels changed`);
+      assert.ok(on >= 20, `${kind} draws: ${on} pixels changed`);
       assert.deepEqual(off, plain, kind + ' disabled is the scene without it, byte for byte');
       assert.deepEqual(await call('live'), cycles[0].idle, kind + ' leaves nothing alive');
     }
