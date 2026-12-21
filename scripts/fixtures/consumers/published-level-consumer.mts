@@ -8,6 +8,8 @@ import {createAssetCatalog} from '@this-rs/3d/assets';
 import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionManifest} from '@this-rs/3d/compositions';
 import {createIncrementalLevelPackCooker, loadPackedLevel, SHARED_TEXTURE_LEVEL_PACK_FORMAT,
   type LevelPackResources} from '@this-rs/3d/level-pack';
+import {loadPackedLevel as loadInBrowserToo} from '@this-rs/3d/level-pack/load';
+import {importGlb, GLB_IMPORT_FORMAT, type GlbImportReport} from '@this-rs/3d/glb-import';
 import {describeEntities, despawnEntities, resolveNodePoses, spawnEntities, type EntityRecord} from '@this-rs/3d/entities';
 import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
 import {planPath, steerAlong, validatePath, type PathResult, type Steering} from '@this-rs/3d/navigation';
@@ -322,6 +324,16 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   world.step([], {despawns: despawnEntities(world, ['north.box'], 1)});
   assert.deepEqual(resolveNodePoses(level.document, world).absent, ['north.box']);
   world.dispose();
+}
+{
+  // The reader a browser runs is the very function Node runs, and the offline import is typed.
+  assert.equal(loadInBrowserToo, loadPackedLevel);
+  const sign = quad('sign-cm', 1, png(40));
+  assert.equal(importGlb(new Uint8Array(sign.bytes)).report.changed, false);
+  const converted: {bytes: Uint8Array; report: GlbImportReport} = importGlb(new Uint8Array(sign.bytes), {unit: 'cm', up: 'z'});
+  assert.deepEqual([converted.report.format, converted.report.scale, converted.report.roots], [GLB_IMPORT_FORMAT, .01, 1]);
+  assert.notEqual(sha256(converted.bytes), sign.sha256);
+  assert.throws(() => importGlb(converted.bytes, {unit: 'cm', up: 'z'}), /already imported/);
 }
 {
   // UI anchors with no DOM: the identity view puts the origin in the middle of the drawing area.

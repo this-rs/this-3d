@@ -65,6 +65,36 @@ skip constructing a headless World. The file is still repacked in full and
 `write` atomically replaces it, even on a no-op. This is not a persistent
 build cache, selective GLB decoding, or support for external texture paths.
 
+## Loading in a browser
+
+Cooking and writing need Node. Reading does not:
+`@this-rs/3d/level-pack/load` exports the same `loadPackedLevel` with
+nothing that only Node has (Web Crypto for the digests, no file, no
+`Buffer`). `@this-rs/3d/level-pack` re-exports that one function, so every
+check a pack goes through in the Node tests is the code a browser runs.
+
+```js
+import {loadPackedLevel} from '@this-rs/3d/level-pack/load';
+import {mountSceneV2WithAssets} from '@this-rs/3d/scene-v2';
+
+const level = await loadPackedLevel(packText, 'gallery', {format});   // the host fetched the text
+const view = await mountSceneV2WithAssets(canvas, level.document.scene, {assetCatalog: level.assetCatalog});
+```
+
+The page is handed the pack's text; it reads no URL and no path of its own.
+
+`CHROME_PATH=… node scripts/level-pack-browser.cjs` cooks a pack in Node
+(an asset [imported](glb-import.md) from centimetres and Z up, two assets
+sharing one embedded texture) and has a real Chrome load and draw it:
+
+- the level digest computed in the browser is the one Node finds, and only
+  the closure of the chosen level is decoded;
+- one texture record serves both assets: each shows its exact colour over
+  100 × 100 and 200 × 100 pixels, at its own place;
+- a changed base64 character, a trailing space, a renamed level, another
+  format or an unknown level are refused in the browser;
+- every request the page makes is recorded: code and nothing else.
+
 ## Shared embedded textures (opt-in format)
 
 `SHARED_TEXTURE_LEVEL_PACK_FORMAT` (`this.level-pack/shared-texture/1`) is a

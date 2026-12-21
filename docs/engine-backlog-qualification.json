@@ -1,11 +1,13 @@
 {
   "schema": 1,
-  "baseline": "a25ae247186b06b77d042c2e1b3834352e1718b0",
+  "baseline": "c1aac5f9f40630a5aba0c33cebcfbed946d411a2",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     167,
     168,
     169,
+    170,
+    172,
     174,
     176,
     180
@@ -25,7 +27,7 @@
         61,
         299
       ],
-      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil.",
+      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur.",
       "nextProof": "Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.",
       "negative": "Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides."
     },
@@ -91,9 +93,11 @@
         309,
         310,
         311,
-        312
+        312,
+        316,
+        317
       ],
-      "current": "Cinq lots clos case par case sur l’arbre intégrant main (#168, #169, #174, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; premier témoin en vrai navigateur ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Sept lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #172, #174, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -125,31 +129,6 @@
       "negative": "AABB positive mais hull éloigné : la requête exacte doit manquer."
     },
     {
-      "issue": 170,
-      "track": "assets",
-      "title": "Ressources versionnées et cuisson",
-      "status": "partial",
-      "dependsOn": [
-        6,
-        168
-      ],
-      "mergedWitnesses": [
-        139,
-        141,
-        226,
-        230,
-        245,
-        250,
-        251,
-        255,
-        269,
-        294
-      ],
-      "current": "Packs et cuisson de maillages déterministes ; rig animé et morphs POSITION statiques bornés qualifiés à travers le pack hors ligne ; textures embarquées portées une fois et reconstruction ciblée par ressource dans un format optionnel ; pas de texture GPU partagée au montage, pas de poids de morph animés, pas d’unités ni d’axes à l’import.",
-      "nextProof": "Importer une source en centimètres et Z vers le haut avec conversion vérifiée par un sommet connu ; un clip anime les poids de morph à travers le même pack ; chargement dans un vrai navigateur.",
-      "negative": "No-op PNG/GLB identiques ; échec tardif de cuisson conserve le pack précédent."
-    },
-    {
       "issue": 171,
       "track": "assets",
       "title": "Animation composée et IK",
@@ -168,28 +147,6 @@
       "current": "Échantillonnage et fondu de clips, couches masquées, espace de mélange à un axe et root motion en sortie, sans renderer ; pas de machine à états, de retarget ni de jumeau Rust.",
       "nextProof": "Brancher le mélange sur l’animateur d’assets, reproduire les poses après restore et vérifier la parité Rust/JS ; mesurer le coût par rig.",
       "negative": "Demande hors portée et quaternion de signe opposé : borne et continuité attendues."
-    },
-    {
-      "issue": 172,
-      "track": "assets",
-      "title": "Rendu Three et Leptos",
-      "status": "partial",
-      "dependsOn": [
-        168,
-        167
-      ],
-      "mergedWitnesses": [
-        163,
-        224,
-        225,
-        228,
-        231,
-        236,
-        297
-      ],
-      "current": "Parités ciblées (dont identifiants terrain), matériaux et transferts optimisés ; premières surfaces en perspective (identifiants et profondeur) accordées entre la scène Three et le traceur Rust sur un maillage en mouvement, avec un écart déclaré de 33 mm sur la sphère en qualité par défaut ; aucune parité de couleur.",
-      "nextProof": "Comparer le RGB linéaire d’une scène éclairée sans effets entre une capture WebGL réelle et le traceur, avec seuil de couleur distinct des seuils de silhouette et de profondeur.",
-      "negative": "Altérer gamma ou espace couleur : divergence détectée, avec mode de repli testé."
     },
     {
       "issue": 173,

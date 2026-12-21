@@ -78,6 +78,14 @@
       "types": "./web/authoring/compositions.d.ts",
       "import": "./web/authoring/compositions.js"
     },
+    "./level-pack/load": {
+      "types": "./web/authoring/level-pack-reader.d.ts",
+      "import": "./web/authoring/level-pack-reader.js"
+    },
+    "./glb-import": {
+      "types": "./web/authoring/glb-import.d.ts",
+      "import": "./web/authoring/glb-import.js"
+    },
     "./level-pack": {
       "types": "./web/authoring/level-pack.d.ts",
       "node": "./web/authoring/level-pack.js"
