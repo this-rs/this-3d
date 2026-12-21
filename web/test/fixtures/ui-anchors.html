@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>UI anchors mirrored into a page</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  #stage { position: absolute; left: 40px; top: 20px; width: 800px; height: 600px; }
+  #stage > * { position: fixed; box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none; }
+</style>
+<div id="stage"></div><p id="result"></p>
+<script type="module">
+import {createInputActionSampler} from '/presentation/input-actions.js';
+import {createFocusRing, projectAnchors} from '/presentation/ui-anchors.js';
+
+// The host's part: mirror the description into elements it owns, feed real
+// events to the sampler, and move DOM focus where the ring says.
+const tags = {button: 'button', link: 'a', checkbox: 'input'};
+const keys = {Tab: 'next', KeyQ: 'previous', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'activate'};
+const sampler = createInputActionSampler(Object.entries(keys).map(([control, command]) => ({kind: 'keyboard', control, action: 'ui.' + command})));
+const ring = createFocusRing(), stage = document.getElementById('stage'), log = [];
+let pending = [], tick = 0;
+function mirror() {
+  const {focusOrder, others, focused} = ring.describe();
+  stage.replaceChildren(...focusOrder.map(item => {
+    const element = document.createElement(tags[item.role]);
+    if (item.role === 'link') element.href = '#' + item.id;
+    if (item.role === 'checkbox') element.type = 'checkbox';
+    element.id = item.id;
+    element.setAttribute('aria-label', item.label);
+    element.setAttribute('aria-posinset', item.position);
+    element.setAttribute('aria-setsize', item.of);
+    element.tabIndex = item.focused ? 0 : -1;
+    Object.assign(element.style, {left: item.target.left + 'px', top: item.target.top + 'px', width: item.target.width + 'px', height: item.target.height + 'px'});
+    return element;
+  }), ...others.filter(item => !item.hidden).map(item => {
+    const element = document.createElement(item.role === 'button' ? 'button' : 'span');
+    element.id = item.id;
+    if (item.role === 'status') element.setAttribute('role', 'status');
+    if (item.disabled) element.disabled = true;
+    element.textContent = item.label;
+    return element;
+  }));
+  if (focused) document.getElementById(focused).focus(); else document.activeElement?.blur();
+}
+const record = events => { log.push(...events); if (events.length) mirror(); };
+addEventListener('keydown', event => {
+  if (!(event.code in keys)) return;
+  event.preventDefault();
+  if (!event.repeat) pending.push({type: 'digital', kind: 'keyboard', device: 'main', control: event.code, down: true, epoch: sampler.epoch});
+});
+addEventListener('keyup', event => {
+  if (event.code in keys) pending.push({type: 'digital', kind: 'keyboard', device: 'main', control: event.code, down: false, epoch: sampler.epoch});
+});
+// A click arrives after the browser's own focus handling for the tap, so DOM focus set here stays.
+addEventListener('click', event => {
+  event.preventDefault();
+  record(ring.pointer({x: event.clientX, y: event.clientY}));
+  if (ring.focused) document.getElementById(ring.focused).focus();
+});
+window.uiAnchors = {
+  show(anchors, viewProjection) {
+    const rect = stage.getBoundingClientRect();
+    record(ring.update(projectAnchors(anchors, {viewProjection, rect: {left: rect.left, top: rect.top, width: rect.width, height: rect.height}})));
+    mirror();
+    return ring.describe();
+  },
+  // One engine tick: the events the page received since the last one.
+  step() { record(ring.apply(sampler.sample(++tick, pending.splice(0)))); },
+  state: () => ({log: log.slice(), focused: ring.focused, active: document.activeElement?.id ?? null,
+    boxes: Object.fromEntries([...stage.children].map(element => { const box = element.getBoundingClientRect(); return [element.id, [box.left, box.top, box.width, box.height]]; }))}),
+  topmost: (x, y) => document.elementFromPoint(x, y)?.id ?? null,
+};
+document.getElementById('result').textContent = 'ready';
+</script>

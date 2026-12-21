@@ -38,6 +38,10 @@
       "types": "./web/presentation/spatial-audio.d.ts",
       "import": "./web/presentation/spatial-audio.js"
     },
+    "./ui-anchors": {
+      "types": "./web/presentation/ui-anchors.d.ts",
+      "import": "./web/presentation/ui-anchors.js"
+    },
     ".": {
       "types": "./web/src/index.d.ts",
       "import": "./web/src/index.js"
