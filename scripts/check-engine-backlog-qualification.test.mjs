@@ -3,9 +3,9 @@ import {strict as a} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {verifyQualification} from './check-engine-backlog-qualification.mjs';
 const m=JSON.parse(readFileSync(new URL('../docs/engine-backlog-qualification.json',import.meta.url)));
-test('each of the 21 qualified issues has a named verification gate',()=>{
- const r=verifyQualification(m);a.equal(r.count,21);a.equal(r.qualifiedForClosure,0);
- a.deepEqual(r.tracks,{assets:7,physics:5,runtime:5,qualification:4});
+test('each of the 16 qualified issues has a named verification gate',()=>{
+ const r=verifyQualification(m);a.equal(r.count,16);a.equal(r.qualifiedForClosure,0);
+ a.deepEqual(r.tracks,{assets:6,physics:5,runtime:2,qualification:3});
 });
 test('a silently omitted or repeated issue is refused',()=>{
  for(const bad of [{...m,issues:m.issues.slice(1)},{...m,issues:[m.issues[1],...m.issues.slice(1)]}])
