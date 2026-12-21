@@ -347,6 +347,37 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(!state)throw new RangeError('Point spring needs a live dynamic body');
       return samplePointSpring(spring,state,pose(spring.body));
     };
+    // Conservative bounding spheres of committed colliders, rebuilt lazily
+    // once per tick: bodies only move, appear, resize or leave inside step().
+    // A query skips the narrow phase for a collider it provably cannot reach.
+    const QUERY_PAD=.05;
+    let boundsTick=-1;
+    const bounds=new Map();
+    const boundOf=(id,part,collider,solid)=>{
+      if(boundsTick!==tickNow()){bounds.clear();boundsTick=tickNow();}
+      const key=id+'\u0000'+part;
+      let bound=bounds.get(key);
+      if(!bound){
+        const types=world.R.ShapeType, type=collider.shapeType();
+        const radius=solid?Math.hypot(...xyz(solid.shape.halfExtents))
+          :type===types.Ball?collider.radius()
+          :type===types.Cuboid?Math.hypot(...xyz(collider.halfExtents()))
+          :type===types.Capsule?collider.halfHeight()+collider.radius()
+          :type===types.Cylinder?Math.hypot(collider.halfHeight(),collider.radius())
+          :Infinity; // hulls, meshes: never pruned
+        bound={centre:xyz(collider.translation()),radius:Number.isFinite(radius)?radius:Infinity};
+        bounds.set(key,bound);
+      }
+      return bound;
+    };
+    // Distance from a collider centre to the segment origin + t·unit, 0<=t<=length.
+    const beyond=({centre,radius},origin,unit,length,reach)=>{
+      if(radius===Infinity)return false;
+      const dx=centre[0]-origin[0], dy=centre[1]-origin[1], dz=centre[2]-origin[2];
+      const along=Math.max(0,Math.min(length,dx*unit[0]+dy*unit[1]+dz*unit[2]));
+      return Math.hypot(dx-along*unit[0],dy-along*unit[1],dz-along*unit[2])>radius+reach+QUERY_PAD;
+    };
+    const still=[0,0,0];
     const queryExclusions=(mode,excludeBodyIds)=>{
       if(mode!==undefined&&!BODY_MODES.includes(mode))throw new TypeError('Invalid world collider query mode');
       const excluded=new Set();
@@ -376,6 +407,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         const body=world.props.get(id)?.body;
         if(!body)continue;
         for(let i=0;i<body.numColliders();i++){
+          if(beyond(boundOf(id,i,body.collider(i)),origin,unit,maxDistance,0))continue;
           const hit=body.collider(i).castRayAndGetNormal(ray,maxDistance,false);
           if(!hit||!finite(hit.timeOfImpact,0,maxDistance)||
              (nearest&&hit.timeOfImpact>=nearest.distance))continue;
@@ -419,8 +451,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         if(!body)continue;
         const parts=[];
         for(let i=0;i<body.numColliders();i++){
-          const collider=body.collider(i);
-          if(!intersectsSphere(sphere,position,collider,solidBoxForVolume(bodyMode,shape,i,collider)))continue;
+          const collider=body.collider(i), solid=solidBoxForVolume(bodyMode,shape,i,collider);
+          if(beyond(boundOf(id,i,collider,solid),center,still,0,radius))continue;
+          if(!intersectsSphere(sphere,position,collider,solid))continue;
           if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
           parts.push(i);
         }
@@ -479,6 +512,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         for(let part=0;part<body.numColliders();part++){
           const collider=body.collider(part);
           const solid=solidBoxForVolume(bodyMode,shape,part,collider);
+          if(beyond(boundOf(id,part,collider,solid),center,unit,maxDistance,radius))continue;
           // Starting overlap reports no unique contact normal and blocks even
           // when travelling out; callers can use overlapSphere for all parts.
           if(intersectsSphere(sphere,origin,collider,solid))return {
@@ -524,6 +558,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         throw new TypeError('Invalid world '+label+' bounds');
       const norm=Math.hypot(...rotation), [x,y,z,w]=rotation.map(value=>value/norm);
       return {position:pt(center),rotation:{x,y,z,w},
+        reach:kind==='box'?Math.hypot(...query.halfExtents):query.halfHeight+query.radius,
         shape:kind==='box'?new world.R.Cuboid(...query.halfExtents):new world.R.Capsule(query.halfHeight,query.radius)};
     };
     const rotated=({x,y,z,w},[vx,vy,vz])=>{
@@ -551,8 +586,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         if(!body)continue;
         const parts=[];
         for(let i=0;i<body.numColliders();i++){
-          const collider=body.collider(i);
-          if(!intersectsVolume(volume,volume.position,collider,solidBoxForVolume(bodyMode,shape,i,collider)))continue;
+          const collider=body.collider(i), solid=solidBoxForVolume(bodyMode,shape,i,collider);
+          if(beyond(boundOf(id,i,collider,solid),query.center,still,0,volume.reach))continue;
+          if(!intersectsVolume(volume,volume.position,collider,solid))continue;
           if(hits.length===maxHits)return {tick:tickNow(),hits,truncated:true};
           parts.push(i);
         }
@@ -581,6 +617,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         for(let part=0;part<body.numColliders();part++){
           const collider=body.collider(part);
           const solid=solidBoxForVolume(bodyMode,shape,part,collider);
+          if(beyond(boundOf(id,part,collider,solid),center,unit,maxDistance,volume.reach))continue;
           // Same starting-overlap policy as sweepSphere: block at zero
           // distance without inventing a contact normal.
           if(intersectsVolume(volume,volume.position,collider,solid))return {

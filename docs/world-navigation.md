@@ -85,13 +85,14 @@ Cost, Node 22 on a 2-core Xeon 2.3 GHz, median of 9, open flat floor:
 
 | Grid and bodies | Probes | Time |
 | --- | --- | --- |
-| 8 × 8, 64 bodies | 64 rays, 64 overlaps, 112 sweeps | 44 ms |
-| 15 × 15, 225 bodies | 225 rays, 225 overlaps, 420 sweeps | 0.50 s |
+| 8 × 8, 64 bodies | 64 rays, 64 overlaps, 112 sweeps | 13 ms |
+| 15 × 15, 225 bodies | 225 rays, 225 overlaps, 420 sweeps | 57 ms |
 
-Every world query is linear in authored colliders and uses no broad phase,
-so a full search costs cells × colliders. This is the main limit of the
-slice: it is suitable for planning at a boundary, not for per-tick use on a
-large grid.
+Before the world queries pruned far colliders by bounding sphere, the same
+searches took 44 ms and 0.50 s. Each query still visits every authored
+collider, so a full search remains cells × colliders in the worst case
+(hull or mesh colliders, or everything within reach): plan at a boundary,
+not on every tick of a large grid.
 
 ## Not covered
 

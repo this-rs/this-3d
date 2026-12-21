@@ -251,3 +251,39 @@ test('invalid volumes, rotations and budgets are refused before traversal',async
   throws(()=>world.overlapBox(boxQuery),/disposed/);
   throws(()=>world.sweepCapsule({...capsuleQuery,...travel}),/disposed/);
 });
+
+test('bounding-sphere pruning keeps near hits and far misses exact near the edge of the scene position range',async t=>{
+  // Scene positions end at ±1,000 m: 5 cm of overlap and 10 cm of gap there.
+  const far=990;
+  const source=scene([n('slab',[far,2,-far]),n('pill',[far-3,2,-far]),n('near',[0,2,0]),n('hull',[6,2,0])],{gravity:[0,0,0],bodies:[
+    b('slab','fixed',box(.5,.5,.5)),b('pill','fixed',{kind:'capsule',radius:.2,halfHeight:.6}),b('near','fixed',ball(.4)),
+    b('hull','fixed',{kind:'convexHull',points:[[-.5,-.5,-.5],[.5,-.5,-.5],[0,.5,0],[0,-.5,.5]]})]});
+  const world=await fresh(t,source);
+  const ids=result=>result.hits.map(row=>row.id);
+  deepEqual(ids(world.overlapSphere({center:[far+.75,2,-far],radius:.3})),['slab']);
+  deepEqual(ids(world.overlapSphere({center:[far+.9,2,-far],radius:.3})),[]);
+  deepEqual(ids(world.overlapBox({center:[far,2.75,-far],halfExtents:[.3,.3,.3]})),['slab']);
+  deepEqual(ids(world.overlapCapsule({center:[far-3,3.15,-far],radius:.2,halfHeight:.2})),['pill']);
+  deepEqual(ids(world.overlapCapsule({center:[far-3,3.3,-far],radius:.2,halfHeight:.2})),[]);
+  deepEqual(ids(world.overlapBox({center:[far-1.5,2,-far],halfExtents:[2,3,2]})),['pill','slab'],'a large query still reaches both');
+  equal(world.raycast({origin:[far-10,2,-far],direction:[1,0,0],maxDistance:20}).id,'pill');
+  equal(world.raycast({origin:[far-10,2,-far],direction:[1,0,0],maxDistance:6}),undefined,'range ends before the capsule');
+  equal(world.raycast({origin:[far-10,3.2,-far],direction:[1,0,0],maxDistance:20}),undefined,'passes above both');
+  const sweep=world.sweepSphere({center:[far-10,2,-far],radius:.25,direction:[1,0,0],maxDistance:20});
+  ok(sweep.id==='pill'&&Math.abs(sweep.distance-(7-.2-.25))<.02);
+  equal(world.sweepBox({center:[far-1.5,2,-far-10],halfExtents:[.3,.3,.3],direction:[0,0,1],maxDistance:30}),undefined,'threads the gap between capsule and slab');
+  equal(world.sweepBox({center:[far-.9,2,-far-10],halfExtents:[.3,.3,.3],direction:[0,0,1],maxDistance:30}),undefined,'10 cm clear of the slab');
+  equal(world.sweepBox({center:[far-.7,2,-far-10],halfExtents:[.3,.3,.3],direction:[0,0,1],maxDistance:30}).id,'slab');
+  // Shapes without a cheap bound (convex hull) are never pruned.
+  deepEqual(ids(world.overlapSphere({center:[6,2,0],radius:.1})),['hull']);
+  equal(world.sweepCapsule({center:[6,6,0],radius:.1,halfHeight:.2,direction:[0,-1,0],maxDistance:9}).id,'hull');
+  equal(world.raycast({origin:[6,9,0],direction:[0,-1,0],maxDistance:9}).id,'hull');
+  // A query that reaches from the origin to the far bodies in one sweep.
+  // Kilometre-long sweeps: one meets the hull on its way, one passes over everything,
+  // one runs the whole diagonal and ends on the far slab.
+  equal(world.sweepSphere({center:[0,2,6],radius:.3,direction:[far,0,-far-6],maxDistance:9999}).id,'hull');
+  equal(world.sweepSphere({center:[0,8,6],radius:.3,direction:[far,0,-far-6],maxDistance:9999}),undefined);
+  const diagonal=world.sweepSphere({center:[0,2.2,-1.5],radius:.3,direction:[far,0,-far+1.5],maxDistance:9999});
+  ok(diagonal.id==='slab'&&Math.abs(diagonal.distance-Math.hypot(far,far-1.5))<1.5,'reached the far slab after '+diagonal.distance+' m');
+  equal(world.sweepSphere({center:[2,2,0],radius:.3,direction:[-1,0,0],maxDistance:5}).id,'near');
+});
