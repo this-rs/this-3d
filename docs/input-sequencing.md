@@ -62,9 +62,60 @@ to the previous sample. Two held controls can own the same action, and a
 same-tick handoff does not falsely release it. Repeats are idempotent. A pulse
 pressed and released entirely inside one tick is deliberately not retained.
 Malformed events or budget overflow reject the entire sample with its tick
-still available. The binding table is fixed per sampler, at most 256 bindings,
-events per tick and held device/control slots; to change it, the host hands
-off to another sampler after releasing existing inputs and discarding the old
-sampler’s queued events. No browser bindings,
-analog deadzones, input accessibility UI, host queue integration or transfer
-of state across sessions is implied.
+still available. A sampler holds at most 256 bindings, 256 events per tick and
+256 live device/control slots, digital and analog together. No browser
+bindings, input accessibility UI, host queue integration or transfer of state
+across sessions is implied.
+
+### Rebinding
+
+`sampler.rebind(bindings)` replaces the whole table at once and returns the
+new epoch. It is an epoch boundary like a focus change: every held control is
+released at the next sample, events stamped with the earlier epoch are
+ignored, and a control that is still physically down must be pressed again
+before it counts under its new meaning. The new table is validated in full
+first; an invalid one leaves bindings, epoch and held input unchanged.
+
+### Axes
+
+A binding carries either an `action` or an `axis`, with an optional `scale`
+in [−1, 1] (not zero, default 1):
+
+```js
+const sampler = createInputActionSampler([
+  {kind: 'keyboard', control: 'KeyD', axis: 'move.x'},
+  {kind: 'keyboard', control: 'KeyA', axis: 'move.x', scale: -1},
+  {kind: 'gamepad', control: 'LeftX', axis: 'move.x'},
+  {kind: 'gamepad', control: 'LeftY', axis: 'move.z'},
+], {deadzone: 0.2});
+const {axes} = sampler.sample(tick, [{type: 'analog', kind: 'gamepad', device: 'p1', control: 'LeftX', value: 0.6, epoch: 0}]);
+world.step([world.actor(id).intent(axesToMove(axes, 'move.x', 'move.z'), world.tick)]);
+```
+
+- An `analog` event carries a deflection in [−1, 1]. A digital control bound
+  to an axis counts as 1 while down. An analog event on a control bound to
+  an action is ignored: there is no threshold here.
+- The deadzone applies to each analog control: a deflection at or inside it
+  reads zero and the rest is rescaled so that full deflection still reads 1
+  (`0.6` with a `0.2` deadzone reads `0.5`).
+- An axis is the sum of its live controls times their scales, clamped to
+  [−1, 1], so opposite keys cancel and a key plus a stick saturates. The sum
+  does not depend on the order of events within a tick.
+- A receipt lists every declared axis in name order under `axes`. A sampler
+  with no axis binding returns the earlier receipt shape, without `axes`.
+- `axesToMove(axes, x, z)` clamps two axes to the unit disc, which is the
+  shape of a world actor intent; an unnormalized diagonal is refused by the
+  world.
+
+`cd web && node --test test/input-axes.test.mjs` plays one intent as a
+keyboard, a gamepad and a touch trace: the three give identical receipts,
+identical world receipts and checkpoints for a driven actor, and the actor
+ends at the analytic position (40 ticks straight, 40 on the normalized
+diagonal) to 0.1 mm. It also covers the deadzone arithmetic, summing and
+clamping, focus loss, rebinding with an invalid table, the shared 256-slot
+budget, and an unfocused sampler leaving a world identical to an idle one.
+Ten injected defects in the sampler each make these tests fail.
+
+Not covered: response curves, per-control deadzones, radial deadzones across
+two axes, chords and sequences, hold or tap timing, analog-to-action
+thresholds, device hot-plug policy, and any browser or native device API.

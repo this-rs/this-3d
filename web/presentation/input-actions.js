@@ -12,27 +12,64 @@ function sortedDifference(left, right) {
   return [...left].filter(action => !right.has(action)).sort();
 }
 
-/** Sample digital logical actions on explicit host ticks, without any DOM access. */
-export function createInputActionSampler(bindings, {initialTick = 0, focused = true} = {}) {
-  if (!natural(initialTick) || typeof focused !== 'boolean') throw new TypeError('invalid initial input state');
+const magnitude = value => typeof value === 'number' && Number.isFinite(value) && value >= -1 && value <= 1;
+
+// A binding maps one control either to a named action or to a named axis.
+function compile(bindings) {
   checkedList(bindings, 'bindings');
   const map = new Map();
   for (const binding of bindings) {
-    if (!binding || !kinds.has(binding.kind) || !token(binding.control) || !token(binding.action)) {
+    const hasAction = binding?.action !== undefined, hasAxis = binding?.axis !== undefined;
+    if (!binding || !kinds.has(binding.kind) || !token(binding.control) || hasAction === hasAxis ||
+        (hasAction && (!token(binding.action) || binding.scale !== undefined)) ||
+        (hasAxis && (!token(binding.axis) || (binding.scale !== undefined && (!magnitude(binding.scale) || binding.scale === 0))))) {
       throw new TypeError('invalid input binding');
     }
     const key = controlKey(binding.kind, binding.control);
     if (map.has(key)) throw new TypeError('duplicate input binding');
-    map.set(key, binding.action);
+    map.set(key, hasAction ? {action: binding.action} : {axis: binding.axis, scale: binding.scale ?? 1});
   }
+  return map;
+}
 
-  let previousTick = initialTick, epoch = 0, slots = new Map();
+/**
+ * Sample logical actions and axes on explicit host ticks, without any DOM
+ * access. `deadzone` applies to each analog control before axes are summed.
+ */
+export function createInputActionSampler(bindings, {initialTick = 0, focused = true, deadzone = 0} = {}) {
+  if (!natural(initialTick) || typeof focused !== 'boolean') throw new TypeError('invalid initial input state');
+  if (typeof deadzone !== 'number' || !(deadzone >= 0 && deadzone <= .9)) throw new RangeError('input deadzone must be within 0..0.9');
+  let map = compile(bindings);
+  const shaped = value => {
+    const size = Math.abs(value);
+    return size <= deadzone ? 0 : Math.sign(value) * (size - deadzone) / (1 - deadzone);
+  };
+
+  // slots: held digital actions. levels: non-zero contributions to an axis.
+  let previousTick = initialTick, epoch = 0, slots = new Map(), levels = new Map(), reported = new Set();
   return Object.freeze({
+    get epoch() { return epoch; },
+    /**
+     * Replace every binding at once. All held controls are released and a
+     * new epoch starts, so events stamped before the change are ignored.
+     * An invalid set changes nothing. Returns the epoch to stamp events with.
+     */
+    rebind(next) {
+      const compiled = compile(next);
+      if (epoch === Number.MAX_SAFE_INTEGER) throw new RangeError('focus epoch exhausted');
+      map = compiled;
+      slots = new Map();
+      levels = new Map();
+      return ++epoch;
+    },
     sample(tick, events) {
       if (!natural(tick) || tick <= previousTick) throw new RangeError('input tick must increase');
       checkedList(events, 'events');
       let nextEpoch = epoch, nextFocused = focused, ignored = 0;
-      const nextSlots = new Map(slots);
+      const nextSlots = new Map(slots), nextLevels = new Map(levels);
+      const room = slot => {
+        if (!nextSlots.has(slot) && !nextLevels.has(slot) && nextSlots.size + nextLevels.size >= MAX_COUNT) throw new RangeError('held input budget exhausted');
+      };
       for (const event of events) {
         if (event?.type === 'focus') {
           if (typeof event.focused !== 'boolean') throw new TypeError('invalid focus state');
@@ -41,17 +78,25 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
           nextFocused = event.focused;
           nextEpoch++;
           nextSlots.clear();
-        } else if (event?.type === 'digital' && kinds.has(event.kind) && token(event.device) &&
-                   token(event.control) && typeof event.down === 'boolean' && natural(event.epoch)) {
-          const action = map.get(controlKey(event.kind, event.control));
-          if (!nextFocused || event.epoch !== nextEpoch || action === undefined) {
+          nextLevels.clear();
+        } else if ((event?.type === 'digital' || event?.type === 'analog') && kinds.has(event.kind) && token(event.device) &&
+                   token(event.control) && natural(event.epoch) &&
+                   (event.type === 'digital' ? typeof event.down === 'boolean' : magnitude(event.value))) {
+          const target = map.get(controlKey(event.kind, event.control));
+          // An analog control cannot drive an action: there is no threshold here.
+          if (!nextFocused || event.epoch !== nextEpoch || target === undefined ||
+              (event.type === 'analog' && target.axis === undefined)) {
             ignored++;
             continue;
           }
           const slot = slotKey(event.kind, event.device, event.control);
-          if (event.down) {
-            if (!nextSlots.has(slot) && nextSlots.size >= MAX_COUNT) throw new RangeError('held input budget exhausted');
-            nextSlots.set(slot, action);
+          if (target.axis !== undefined) {
+            const level = (event.type === 'digital' ? (event.down ? 1 : 0) : shaped(event.value)) * target.scale;
+            if (level === 0) nextLevels.delete(slot);
+            else { room(slot); nextLevels.set(slot, {axis: target.axis, level}); }
+          } else if (event.down) {
+            room(slot);
+            nextSlots.set(slot, target.action);
           } else {
             nextSlots.delete(slot);
           }
@@ -59,16 +104,42 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
           throw new TypeError('invalid input event');
         }
       }
-      const before = new Set(slots.values()), after = new Set(nextSlots.values());
+      const after = new Set(nextSlots.values());
       const result = {
         tick, epoch: nextEpoch, focused: nextFocused, held: [...after].sort(),
-        pressed: sortedDifference(after, before), released: sortedDifference(before, after), ignored,
+        pressed: sortedDifference(after, reported), released: sortedDifference(reported, after), ignored,
       };
+      // Axes appear only when a binding declares one. Every declared axis is
+      // listed, in name order, as the clamped sum of its live controls.
+      const names = [...new Set([...map.values()].filter(target => target.axis !== undefined).map(target => target.axis))].sort();
+      if (names.length) {
+        const sums = new Map(names.map(name => [name, 0]));
+        // Sum in slot order so the result does not depend on event order.
+        for (const slot of [...nextLevels.keys()].sort()) {
+          const {axis, level} = nextLevels.get(slot);
+          sums.set(axis, sums.get(axis) + level);
+        }
+        result.axes = Object.fromEntries(names.map(name => [name, Math.max(-1, Math.min(1, sums.get(name)))]));
+      }
       previousTick = tick;
       epoch = nextEpoch;
       focused = nextFocused;
       slots = nextSlots;
+      levels = nextLevels;
+      reported = after;
       return result;
     },
   });
+}
+
+/**
+ * Two sampled axes as a planar move within the unit disc, the shape a world
+ * actor intent takes. Missing axes count as zero.
+ */
+export function axesToMove(axes, x, z) {
+  if (axes === null || typeof axes !== 'object' || !token(x) || !token(z)) throw new TypeError('invalid axes or axis name');
+  const a = axes[x] ?? 0, b = axes[z] ?? 0;
+  if (!magnitude(a) || !magnitude(b)) throw new RangeError('axis value out of range');
+  const length = Math.hypot(a, b);
+  return length > 1 ? [a / length, b / length] : [a, b];
 }
