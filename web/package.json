@@ -89,6 +89,10 @@
       "types": "./src/navigation.d.ts",
       "import": "./src/navigation.js"
     },
+    "./prediction": {
+      "types": "./src/prediction.d.ts",
+      "import": "./src/prediction.js"
+    },
     "./decisions": {
       "types": "./src/decision-scheduler.d.ts",
       "import": "./src/decision-scheduler.js"
