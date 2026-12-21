@@ -243,6 +243,33 @@ export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
+// One renderer per canvas, for the life of the canvas. Three's dispose()
+// leaves four one-texel textures and three framebuffer objects on the
+// context; a canvas remounted many times would collect them without bound.
+// Resources of a scene are released by the scene, while the renderer lives.
+const canvasRenderers=new WeakMap();
+function acquireRenderer(canvas){
+  let entry=canvasRenderers.get(canvas);
+  if(!entry){
+    const renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
+    entry={renderer,users:0,shadowType:renderer.shadowMap.type,transmissionScale:renderer.transmissionResolutionScale};
+    canvasRenderers.set(canvas,entry);
+  }else if(!entry.users){
+    // Anything may have drawn on this context since the last scene left.
+    entry.renderer.resetState();
+    entry.renderer.shadowMap.type=entry.shadowType;
+    entry.renderer.transmissionResolutionScale=entry.transmissionScale;
+  }
+  entry.users++;
+  return entry.renderer;
+}
+function releaseRenderer(canvas){
+  const entry=canvasRenderers.get(canvas);
+  if(!entry||--entry.users)return;
+  entry.renderer.setRenderTarget(null);
+  entry.renderer.renderLists.dispose();
+}
+
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality}={}){
   const high=quality==='high';
   let renderer,detach=()=>{},listening=false;
@@ -268,8 +295,10 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       for(const [,element] of labels)element.remove();
       labels.length=0;
       post?.dispose();baked.dispose();
-      renderer?.dispose();
-    }finally{built.dispose();}
+    }finally{
+      // Scene first: its programs, buffers and textures are deleted by a renderer that still listens.
+      try{built.dispose();}finally{if(renderer)releaseRenderer(canvas);}
+    }
   };
   const screen=new Vector3(),forward=new Vector3();
   const updateLabels=()=>{
@@ -297,7 +326,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     updateLabels();
   };
   try{
-    renderer=new WebGLRenderer({canvas,antialias:true,alpha:false});
+    renderer=acquireRenderer(canvas);
     applyClearColor();
     baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
     if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);

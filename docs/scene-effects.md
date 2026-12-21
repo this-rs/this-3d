@@ -21,6 +21,20 @@ Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 | `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | Ray-marched local fog box (24 steps), optional light shafts. |
 | `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Additive Fresnel rim shell around the first mesh of the node. |
 
+## Fallback of each kind
+
+Every kind has its own fixture over one small lit scene
+(`effectCases()` in `web/examples/render-contract/lit.mjs`, stored in
+`crates/optics/tests/fixtures/lit-reference-scenes.json`).
+
+| Kind | Three scene, real WebGL | Disabled (`enabled: false`) | Rust tracer |
+| --- | --- | --- | --- |
+| `particles`, `decals`, `trails`, `billboards`, `water`, `volume`, `glow` | drawn: 20 to 1,236 of 1,536 pixels change on its fixture | the scene without it, byte for byte | not drawn, reported as `effects (1: kind)`; the image is the scene without it, exactly |
+
+A kind nobody defined is refused by both validators: there is no silent
+fallback. Checked by `node scripts/render-colour-browser.cjs` in a real
+browser and `cargo test -p this-3d-optics --test lit_reference`.
+
 ## Determinism
 
 Particles are a closed-form function of `(seed, slot, time)`: particle `k`
@@ -33,8 +47,9 @@ to `update`.
 
 ## One particle budget for a scene
 
-An emitter is bounded on its own (`rate × lifetime`, at most 20,000). A scene
-has one more bound: `allocateParticleQuota(emitters, {maxParticles})` from
+An emitter is bounded on its own (`rate × lifetime`, at most 20,000), and
+validation refuses a document whose emitters could hold more than 100,000
+particles together. Below that refusal a host can share a smaller budget: `allocateParticleQuota(emitters, {maxParticles})` from
 `@this-rs/3d/scene-effects-sim` shares a budget between normalized emitters.
 Highest `priority` first, then by identifier, each is granted what it asks
 for until the budget runs out. A reduced emitter emits more slowly, so its

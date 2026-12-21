@@ -6,7 +6,8 @@ making. This page covers that first layer for a **perspective camera, a
 moving mesh, occlusion and clip planes**: node IDs and depth, judged
 separately. The orthographic counterpart is in [scene-camera.md](scene-camera.md).
 
-It does not cover colour: no RGB, no lighting, no WebGL pixel is compared.
+Colour comes after, on a lit version of the same scene and in a real
+browser: see [Colour, in WebGL](#colour-in-webgl).
 
 ## The contract
 
@@ -87,22 +88,104 @@ Injected by hand, 21 defects, each making a test fail:
   shape, ID order, clip planes, last hit instead of nearest. The closed-form
   anchors, the package picking or the Rust tracer object in every case.
 
+## Colour, in WebGL
+
+Two frames of the scene above (the axis frame, and one where the mesh has
+turned, the ball has moved and the camera has left the axis) under an
+ambient and a directional light, matte materials, no shadow and no effect
+(`web/examples/render-contract/lit.mjs`).
+
+| Meaning | Rule |
+| --- | --- |
+| Colour values | linear RGB; a colour given as numbers is linear, a `#hex` colour is sRGB |
+| Matte surface | `baseColor × (ambient + Σ directional × max(0, n · −direction)) / π`, per channel, light colour times intensity |
+| Normal | the face of a box; the sphere itself; for an inline mesh without `normals`, the area-weighted vertex normals interpolated across the triangle |
+| Output | sRGB transfer on linear values, no tone mapping unless the document asks for one |
+
+Three things are compared, pairwise, and each measure has its own threshold:
+
+- **Closed form against the tracer** (`web/test/render-colour.test.mjs`).
+  The oracle shades with neither renderer: it takes from Three's ray caster
+  only which triangle a pixel centre sees, and intersects the ball as an
+  exact sphere. The tracer's stored image
+  (`crates/optics/tests/fixtures/lit-reference-tracer.json`) agrees within
+  the rounding of the file: colour 5 × 10⁻⁵, depth 5.2 µm, one pixel on an
+  edge. In Rust, the wall is also checked against the formula worked out by
+  hand, at 2 × 10⁻⁵ (`cargo test -p this-3d-optics --test lit_reference`).
+- **Real WebGL against the tracer** (`node scripts/render-colour-browser.cjs`).
+  The scene is mounted by `mountSceneV2`, drawn by the browser and read back.
+
+| Measure, WebGL against the tracer | Threshold | Measured (Chrome 158, llvmpipe) |
+| --- | --- | --- |
+| Silhouette: pixels covered differently, all on an edge of the reference | 6 per frame, none inside | 1 and 0 |
+| Depth along the camera axis, flat faces and mesh | 0.1 mm | 6.6 µm |
+| Depth, ball | 20 mm | 6.3 mm |
+| Colour, flat faces and mesh, sRGB bytes per channel | 5 | 3.2 |
+| Colour, ball | 6 | 2.5 |
+
+The colour gap on flat faces is real and one-sided: WebGL is darker by up to
+three bytes. Three's standard material is not a pure Lambert surface at
+roughness 1; the tracer is, to five decimal places.
+
+Read without the sRGB transfer, the same bytes fail on colour alone, with
+depth and silhouette unchanged; the other frame's reference fails on
+silhouette. Seven faults are also shown to be caught: in the oracle, a gamma
+curve applied to linear values, a missing π, a base colour read as sRGB and
+a reversed light; in the tracer, π replaced by 3 (injected by hand); and in
+the engine a numeric colour read as sRGB and a field of view widened by two
+degrees, both replayed by CI against the browser check together with a
+renderer built per mount and a disabled effect that is drawn.
+
+### Context loss and what stays alive
+
+In the same browser run:
+
+- the WebGL context is lost for real (`WEBGL_lose_context`) and restored:
+  the next frame is the frame before the loss, byte for byte;
+- every WebGL object created and deleted on the context is counted. After
+  twelve mounts and disposals on one canvas nothing of a scene is alive: no
+  buffer, vertex array, program, shader or renderbuffer. What remains is
+  constant: five textures and three framebuffer objects that belong to the
+  canvas's renderer.
+
+That count found two things, both fixed here. `dispose()` released the
+renderer before the scene, so the scene's shader program was never deleted:
+one program leaked per mount. And Three's own `dispose()` leaves four
+one-texel textures and three framebuffer objects behind, so a canvas that
+is remounted collected them without bound. A canvas now keeps one renderer
+for its whole life, and a scene is released while that renderer still
+listens.
+
+### Effects
+
+Each of the seven effect kinds has its own fixture and its own fallback: see
+[scene-effects.md](scene-effects.md#fallback-of-each-kind).
+
+No speed is measured or claimed here.
+
 ## Reproduce
 
 ```sh
-cd web && node --test test/render-contract.test.mjs          # 4 tests
-cargo test -p this-3d-optics --test perspective_motion       # 3 tests
+cd web && node --test test/render-contract.test.mjs test/render-colour.test.mjs   # 8 tests
+cargo test -p this-3d-optics --test perspective_motion --test lit_reference          # 6 tests
 node web/examples/render-contract/generate.mjs --check       # the stored reference is current, byte for byte
+node web/examples/render-contract/lit-generate.mjs --check   # so are the lit scenes
+cd web && CHROME_PATH=… node scripts/render-colour-browser.cjs   # real browser: colour, context loss, leaks, effects
 ```
 
 ## Limits
 
-- **No colour.** Linear RGB, sRGB encoding, lights, shadows, transmission and
-  post-processing are not compared here. A mutated gamma is not detected by
-  this witness.
-- **Not WebGL.** The Three side is the scene and camera handed to Three,
-  sampled by a CPU ray cast. Rasterisation rules, depth-buffer precision,
-  context loss and real browsers are outside.
+- **Colour is compared for matte surfaces under an ambient and a directional
+  light.** Point and spot lights, shadows, metals, gloss, transmission,
+  textures, tone mapping, environment and post-processing are not compared
+  in colour between WebGL and the tracer.
+- **One browser, one software rasteriser.** Chrome with llvmpipe or
+  SwiftShader. No GPU, no other engine, no named hardware, and so no claim
+  about speed.
+- The first-surface reference of the first sections is still a CPU ray cast
+  of the Three scene; WebGL enters for the two lit frames only.
+- The count of live objects sees creations and deletions, not bytes: it
+  proves nothing is left, not how much memory a scene takes.
 - **Pixel centres only**, at 48 × 32. No antialiasing, no sub-pixel coverage.
 - Primitives covered: box, sphere, inline closed mesh. Cylinders, capsules,
   quads, planes, arrows, instancing, assets, parenting and non-uniform scale
