@@ -78,6 +78,19 @@ export type RigidBodyKinematics = {
   /** World effective inverse angular inertia, row-major, in 1/(kg·m²). */
   worldInverseInertia: [Vec3Array, Vec3Array, Vec3Array];
 };
+export type WorldTargetFamily = 'bodies' | 'actors' | 'terrain';
+/**
+ * Names the families of colliders a query reads. Hits then carry their `kind`. Whatever the order
+ * given here, bodies are read first by ID, then actors by ID, then the ground.
+ */
+export type WorldQueryFamilies = {
+  /** One to three distinct families. `mode` and `excludeBodyIds` narrow the bodies only. */
+  targets: readonly WorldTargetFamily[];
+  /** Distinct actor IDs to omit, for instance the actor asking. */
+  excludeActorIds?: readonly string[];
+};
+/** An actor's capsule, or the ground the world was created with (`id` is `ground`). */
+export type WorldOtherTarget = {kind: 'actor'; id: string} | {kind: 'terrain'; id: 'ground'};
 /** Trusted-host finite ray in world space; direction need not be normalized. */
 export type WorldRay = {
   origin: Vec3Array; direction: Vec3Array; maxDistance: number;
@@ -92,6 +105,8 @@ export type WorldRayHit = {
   /** Unit world-space surface normal, oriented against the ray. */
   normal: Vec3Array;
 };
+/** A ray hit of a query that named `targets`. */
+export type WorldFamilyRayHit = Omit<WorldRayHit, 'id'> & ({kind: 'body'; id: string} | WorldOtherTarget);
 export type WorldBodyMode = 'fixed' | 'dynamic' | 'kinematic';
 export type WorldSphereOverlap = {
   /** World centre and radius in metres. */
@@ -108,6 +123,12 @@ export type WorldSphereOverlapResult = {
   /** In lexical ID order; parts are zero-based authored indexes (0 for a primitive). */
   hits: {id: string; mode: WorldBodyMode; parts: number[]}[];
   /** True when at least one further matching body was omitted. */
+  truncated: boolean;
+};
+/** An overlap result of a query that named `targets`: bodies with their parts, then actors, then the ground. */
+export type WorldFamilyOverlapResult = {
+  tick: number;
+  hits: ({kind: 'body'; id: string; mode: WorldBodyMode; parts: number[]} | WorldOtherTarget)[];
   truncated: boolean;
 };
 export type WorldSphereSweep = Omit<WorldSphereOverlap,'maxHits'> & {
@@ -136,6 +157,15 @@ export type WorldSphereSweepHit = {
   /** Travel of the sphere centre in metres; zero for starting overlap. */
   distance: number;
   /** World centre of the sphere at impact, not a surface contact point. */
+  center: Vec3Array;
+} & (
+  {initialOverlap: true; normal: null} |
+  {initialOverlap: false; normal: Vec3Array}
+);
+/** A sweep hit of a query that named `targets`. An actor or the ground has no `mode` and no `part`. */
+export type WorldFamilySweepHit = ({kind: 'body'; id: string; mode: WorldBodyMode; part: number} | WorldOtherTarget) & {
+  tick: number;
+  distance: number;
   center: Vec3Array;
 } & (
   {initialOverlap: true; normal: null} |
@@ -188,19 +218,26 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   jointState(index: number): WorldJointState | undefined;
   /** Sample a detached current-tick soft point handle; applies nothing. */
   pointSpring(spec: PointSpringSpec): AppliedBodyWrench;
-  /** Query authored simulation rigid bodies, not actors, terrain or renderables. */
+  /** With `targets`: authored bodies, actors and the ground, each hit named by its `kind`. Without: authored bodies only, never renderables. */
+  raycast(query: WorldRay & WorldQueryFamilies): WorldFamilyRayHit | undefined;
   raycast(query: WorldRay): WorldRayHit | undefined;
   /** Query authored simulation rigid bodies, not actors, implicit terrain or renderables. */
+  overlapSphere(query: WorldSphereOverlap & WorldQueryFamilies): WorldFamilyOverlapResult;
   overlapSphere(query: WorldSphereOverlap): WorldSphereOverlapResult;
   /** Sweep against committed authored bodies; returns the first hit or undefined. */
+  sweepSphere(query: WorldSphereSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepSphere(query: WorldSphereSweep): WorldSphereSweepHit | undefined;
   /** Oriented box against committed authored bodies; same result contract as overlapSphere. */
+  overlapBox(query: WorldBoxOverlap & WorldQueryFamilies): WorldFamilyOverlapResult;
   overlapBox(query: WorldBoxOverlap): WorldSphereOverlapResult;
   /** Local-Y capsule against committed authored bodies; same result contract as overlapSphere. */
+  overlapCapsule(query: WorldCapsuleOverlap & WorldQueryFamilies): WorldFamilyOverlapResult;
   overlapCapsule(query: WorldCapsuleOverlap): WorldSphereOverlapResult;
   /** Translate an oriented box; first hit with a world-space normal, or undefined. */
+  sweepBox(query: WorldBoxSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepBox(query: WorldBoxSweep): WorldSphereSweepHit | undefined;
   /** Translate a local-Y capsule; first hit with a world-space normal, or undefined. */
+  sweepCapsule(query: WorldCapsuleSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepCapsule(query: WorldCapsuleSweep): WorldSphereSweepHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
   removal(id: string): Despawn | undefined;

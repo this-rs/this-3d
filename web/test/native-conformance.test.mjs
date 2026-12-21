@@ -1111,3 +1111,169 @@ test('capsule refinement preserves legacy order for disjoint tangent contenders 
     }finally{world.dispose();}
   }
 });
+
+// Oriented box and capsule volumes: overlaps and sweeps, against one fixture of
+// bodies placed so that every expected answer can be written by hand.
+const volumeInput=readFileSync(new URL('../examples/native-conformance/volume-queries.json',import.meta.url));
+const volumeFixture=JSON.parse(volumeInput);
+const VOLUME_KINDS=[['overlapBoxes','overlapBox'],['overlapCapsules','overlapCapsule'],['sweepBoxes','sweepBox'],['sweepCapsules','sweepCapsule']];
+const scheduled=specs=>specs.slice().sort((a,b)=>a.tick-b.tick||(a.id<b.id?-1:1));
+// Declared bands. Flat: a face of the moving volume against a face of the target. Curved: a sphere, a
+// capsule or an edge is involved, and the cast is iterative.
+const FLAT={distance:2e-4,normal:1e-3}, CURVED={distance:2e-3,normal:5e-3};
+function assertVolumeGeometry(samples,label){
+  const r=Math.SQRT1_2, X=[1,0,0], T=[r,0,-r], every=['a-tie','ball','blade','compound','lift','pill','tilted','wall','z-tie'];
+  // Overlaps: the bodies touched, in ID order, with the parts of each. Pairs named touch/clear straddle a surface by 1 mm.
+  const overlaps={
+    overlapBoxes:{'wall-touch':['wall'],'wall-clear':[],'tilted-aabb-only':[],'tilted-face-touch':['tilted'],'tilted-face-clear':[],
+      'compound-both':[['compound',[0,1]]],'compound-top':[['compound',[1]]],'blade-touch':['blade'],'blade-clear':[],
+      seam:['a-tie','z-tie'],'seam-excluded':['z-tie'],everything:every.map(id=>id==='compound'?[id,[0,1]]:id),
+      'everything-capped':['a-tie','ball','blade'],'everything-kinematic':['lift'],'lift-before':[],'lift-after':['lift'],'lift-left':[],'gate-only':[]},
+    overlapCapsules:{'wall-touch':['wall'],'wall-clear':[],'pill-touch':['pill'],'pill-clear':[],'ball-tip-touch':['ball'],'ball-tip-clear':[],
+      'compound-top':[['compound',[1]]],'compound-top-clear':[],everything:every.map(id=>id==='compound'?[id,[0,1]]:id),
+      'everything-fixed-less':['a-tie','ball','blade',['compound',[0,1]],'tilted']},
+  };
+  // Sweeps along -x from x = 3 unless said otherwise: [body, part, distance, normal, band]. The distance is the gap
+  // between the two shapes along the travel, from their dimensions.
+  const sweeps={
+    sweepBoxes:{'wall-face':['wall',0,3-.5-.2,X,FLAT],'wall-turned':['wall',0,3-.5-.2*Math.SQRT2,X,FLAT],
+      'tilted-face':['tilted',0,3-((.5+.1*Math.SQRT2)/r-.3),T,FLAT],'ball-flat':['ball',0,3-.5-.2,X,CURVED],'pill-flat':['pill',0,3-.3-.2,X,CURVED],
+      'compound-box':['compound',0,3-.25-.1,X,FLAT],'compound-sphere':['compound',1,3-.25-.1,X,CURVED],'blade-long':['blade',0,30-.004-.2,X,FLAT],
+      tie:['a-tie',0,2.3,X,FLAT],'tie-excluded':['z-tie',0,2.3,X,FLAT],initial:['wall',0,0,null,FLAT],
+      'lift-after':['lift',0,2.3,X,FLAT],'through-the-gate':['wall',0,5-.5-.2,[-1,0,0],FLAT]},
+    sweepCapsules:{'wall-upright':['wall',0,3-.5-.2,X,FLAT],'wall-lying':['wall',0,3-.5-.3-.2,X,CURVED],
+      'tilted-face':['tilted',0,3-((.5+.1)/r-.3),T,FLAT],'ball-upright':['ball',0,3-.5-.2,X,CURVED],'pill-side':['pill',0,3-.3-.2,X,CURVED],
+      'pill-crossed':['pill',0,3-.3-.2,X,CURVED],'compound-sphere':['compound',1,3-.25-.2,X,CURVED],'blade-long':['blade',0,30-.004-.2,X,FLAT],
+      // A lying capsule touches both blocks of the seam along one line: either may be the nearer by a hair.
+      tie:[['a-tie','z-tie'],0,2.3,X,CURVED],initial:['wall',0,0,null,FLAT],'lift-after':['lift',0,2.3,X,FLAT]},
+  };
+  const worst={flat:0,curved:0,flatAt:'',curvedAt:''};
+  for(const [field] of VOLUME_KINDS){
+    const specs=scheduled(volumeFixture[field]), got=samples[field];
+    equal(got.length,specs.length,label+' '+field);
+    for(const [i,spec] of specs.entries()){
+      const sample=got[i], name=label+' '+field+' '+spec.id;
+      equal(sample.id,spec.id,name);equal(sample.tick,spec.tick,name);
+      if(field.startsWith('overlap')){
+        const expected=overlaps[field][spec.id];
+        ok(expected,name+': no expectation written');
+        deepEqual(sample.hits.map(hit=>[hit.id,hit.parts]),expected.map(entry=>Array.isArray(entry)?entry:[entry,[0]]),name);
+        equal(sample.truncated,spec.id==='everything-capped',name);
+        for(const hit of sample.hits)equal(hit.mode,hit.id==='lift'?'kinematic':'fixed',name);
+        continue;
+      }
+      const expected=sweeps[field][spec.id];
+      if(!expected){equal(sample.hit,null,name+' misses');continue;}
+      const [target,part,distance,normal,band]=expected, hit=sample.hit;
+      ok(hit,name+' hits');
+      ok(Array.isArray(target)?target.includes(hit.id):hit.id===target,name+' body '+hit.id);
+      equal(hit.part,part,name);equal(hit.tick,spec.tick,name);equal(hit.mode,hit.id==='lift'?'kinematic':'fixed',name);
+      equal(hit.initialOverlap,normal===null,name);
+      const error=Math.abs(hit.distance-distance);
+      ok(error<=band.distance&&hit.distance<=spec.maxDistance,name+' distance '+hit.distance+' for '+distance);
+      const length=Math.hypot(...spec.direction);
+      near(hit.center,spec.center.map((value,k)=>value+spec.direction[k]/length*hit.distance),1e-9,name+' centre is the start moved by the distance');
+      if(normal)near(hit.normal,normal,band.normal,name+' normal');else equal(hit.normal,null,name);
+      const kind=band===FLAT?'flat':'curved';
+      if(error>worst[kind]){worst[kind]=error;worst[kind+'At']=field+' '+spec.id;}
+    }
+  }
+  return worst;
+}
+async function webVolumeSamples(fixture=volumeFixture){
+  const world=await createWorld(fixture.world);
+  try{
+    const samples={}, all=VOLUME_KINDS.flatMap(([field,method])=>scheduled(fixture[field]??[]).map(spec=>({field,method,spec})))
+      .sort((a,b)=>a.spec.tick-b.spec.tick);
+    for(const [field] of VOLUME_KINDS)samples[field]=[];
+    const ask=(target,{method,spec:{id,tick,...query}})=>method.startsWith('overlap')
+      ?{id,tick,...(({hits,truncated})=>({hits,truncated}))(target[method](query))}:{id,tick,hit:target[method](query)??null};
+    let half;
+    for(const entry of all){
+      // Taken once the first batch is answered, to ask it again of a restored world.
+      if(entry.spec.tick>0&&!half)half={snapshot:world.checkpoint(),asked:all.filter(other=>other.spec.tick===0)};
+      while(world.tick<entry.spec.tick)world.step();
+      const checkpoint=world.checkpoint();
+      samples[entry.field].push(ask(world,entry));
+      deepEqual(world.checkpoint(),checkpoint,'a volume query changes nothing');
+    }
+    // Before and after a checkpoint: restored worlds give the same answers, at tick 0 and at the last tick.
+    const last=await createWorld(fixture.world,{snapshot:world.checkpoint()});
+    try{
+      for(const entry of all.filter(other=>other.spec.tick===world.tick))
+        deepEqual(ask(last,entry),samples[entry.field].find(sample=>sample.id===entry.spec.id&&sample.tick===entry.spec.tick),'restored '+entry.spec.id);
+    }finally{last.dispose();}
+    if(half){
+      const first=await createWorld(fixture.world,{snapshot:half.snapshot});
+      try{
+        for(const entry of half.asked)
+          deepEqual(ask(first,entry),samples[entry.field].find(sample=>sample.id===entry.spec.id&&sample.tick===0),'restored '+entry.spec.id);
+      }finally{first.dispose();}
+    }
+    return samples;
+  }finally{world.dispose();}
+}
+// What two runners must agree on: the same bodies, parts and flags, and distances inside the declared band.
+function volumeDifference(native,web){
+  for(const [field] of VOLUME_KINDS){
+    const a=native[field]??[], b=web[field]??[];
+    if(a.length!==b.length)return field+': '+a.length+' samples for '+b.length;
+    for(const [i,sample] of a.entries()){
+      const other=b[i], name=field+' '+sample.id;
+      if(sample.id!==other.id||sample.tick!==other.tick)return name+': not the same query';
+      if(field.startsWith('overlap')){
+        if(JSON.stringify([sample.hits,sample.truncated])!==JSON.stringify([other.hits,other.truncated]))return name+': '+JSON.stringify(sample.hits)+' for '+JSON.stringify(other.hits);
+        continue;
+      }
+      if(!sample.hit||!other.hit){if(sample.hit||other.hit)return name+': one hits, the other misses';continue;}
+      const {id,distance,center,normal,...flags}=sample.hit, {id:otherId,distance:d,center:c,normal:n,...otherFlags}=other.hit;
+      const curved=sample.id==='tie'&&field==='sweepCapsules';
+      if(JSON.stringify(flags)!==JSON.stringify(otherFlags)||(id!==otherId&&!curved))return name+': '+JSON.stringify({id,...flags})+' for '+JSON.stringify({id:otherId,...otherFlags});
+      if(Math.abs(distance-d)>CURVED.distance)return name+': distance '+distance+' for '+d;
+      if(!normal!==!n||(normal&&Math.hypot(...normal.map((value,k)=>value-n[k]))>CURVED.normal))return name+': normal '+normal+' for '+n;
+    }
+  }
+  return null;
+}
+test('World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint',async()=>{
+  const web=await webVolumeSamples(), worst=assertVolumeGeometry(web,'Web');
+  console.log('Web volume sweeps: largest error '+(worst.flat*1e6).toFixed(2)+' µm on flat contacts ('+worst.flatAt+'), '+(worst.curved*1e6).toFixed(0)+' µm on curved ones ('+worst.curvedAt+')');
+  equal(volumeDifference(web,web),null);
+  // The comparison has teeth: a volume 1 % larger, or a filter left out, is a difference.
+  const mutate=edit=>{const copy=structuredClone(volumeFixture);edit(copy);return copy;};
+  const larger=await webVolumeSamples(mutate(fixture=>{for(const [field] of VOLUME_KINDS)for(const spec of fixture[field]){
+    if(spec.halfExtents)spec.halfExtents=spec.halfExtents.map(value=>value*1.01);else spec.radius*=1.01;}}));
+  ok(volumeDifference(larger,web)!==null,'a scaled volume goes unseen');
+  const unfiltered=await webVolumeSamples(mutate(fixture=>{for(const [field] of VOLUME_KINDS)for(const spec of fixture[field])delete spec.mode;}));
+  ok(/everything-kinematic/.test(volumeDifference(unfiltered,web)),volumeDifference(unfiltered,web));
+  const unexcluded=await webVolumeSamples(mutate(fixture=>{for(const [field] of VOLUME_KINDS)for(const spec of fixture[field])delete spec.excludeBodyIds;}));
+  ok(/seam-excluded/.test(volumeDifference(unexcluded,web)),volumeDifference(unexcluded,web));
+});
+test('native scheduled box and capsule volumes match the Web world inside the declared bands',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+  const native=nativeTrace(volumeInput), web=await webVolumeSamples();
+  // Asking changes no native frame.
+  const {overlapBoxes,overlapCapsules,sweepBoxes,sweepCapsules,...unqueried}=volumeFixture;
+  deepEqual(native.frames,nativeTrace(JSON.stringify(unqueried)).frames);
+  const worst=assertVolumeGeometry(native,'native');
+  console.log('native volume sweeps: largest error '+(worst.flat*1e6).toFixed(2)+' µm on flat contacts ('+worst.flatAt+'), '+(worst.curved*1e6).toFixed(0)+' µm on curved ones ('+worst.curvedAt+')');
+  equal(volumeDifference(native,web),null);
+  let apart=0;
+  for(const field of ['sweepBoxes','sweepCapsules'])for(const [i,sample] of native[field].entries())
+    if(sample.hit)apart=Math.max(apart,Math.abs(sample.hit.distance-web[field][i].hit.distance));
+  console.log('native and Web sweep distances differ by at most '+(apart*1e6).toFixed(2)+' µm');
+  // The same teeth on the native side: its volumes scaled by 1 %, its mode filter or its exclusions removed.
+  const mutated=edit=>{const copy=structuredClone(volumeFixture);edit(copy);return nativeTrace(JSON.stringify(copy));};
+  const each=visit=>fixture=>{for(const [field] of VOLUME_KINDS)for(const spec of fixture[field])visit(spec);};
+  ok(volumeDifference(mutated(each(spec=>{if(spec.halfExtents)spec.halfExtents=spec.halfExtents.map(value=>value*1.01);else spec.radius*=1.01;})),web)!==null,'a scaled native volume goes unseen');
+  ok(/everything-kinematic/.test(volumeDifference(mutated(each(spec=>{delete spec.mode;})),web)));
+  ok(/seam-excluded/.test(volumeDifference(mutated(each(spec=>{delete spec.excludeBodyIds;})),web)));
+  // A malformed native query is refused, not answered.
+  for(const edit of [fixture=>{fixture.overlapBoxes[0].radius=.2;},fixture=>{fixture.overlapCapsules[0].halfExtents=[.1,.1,.1];},
+    fixture=>{fixture.sweepBoxes[0].maxHits=4;},fixture=>{fixture.overlapBoxes[0].direction=[1,0,0];},fixture=>{fixture.sweepBoxes[0].rotation=[0,0,0,2];},
+    fixture=>{fixture.sweepCapsules[0].direction=[0,0,0];},fixture=>{fixture.overlapBoxes[0].halfExtents=[0,1,1];},fixture=>{fixture.overlapBoxes[1].id=fixture.overlapBoxes[0].id;},
+    fixture=>{fixture.sweepBoxes[0].excludeBodyIds=['nobody'];},fixture=>{fixture.overlapCapsules[0].tick=31;}]){
+    const copy=structuredClone(volumeFixture);edit(copy);
+    const done=spawnSync(process.env.THIS_3D_NATIVE_RUNNER,[],{input:JSON.stringify(copy),encoding:'utf8',timeout:10000});
+    ok(done.status!==0&&/Invalid or duplicate native (box|capsule) (overlap|sweep)/.test(done.stderr),String(edit)+' → '+done.stderr.slice(0,200));
+  }
+});

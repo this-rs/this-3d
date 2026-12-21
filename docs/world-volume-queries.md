@@ -34,7 +34,7 @@ The curved-pair sweep error is over-travel, so a caller that needs clearance mus
 
 ## Not covered
 
-No convex-hull or mesh query volume, no rotation during a sweep, no all-hits sweep, no collision-layer filtering, no actor, terrain or heightfield targets, and no native Rust parity: this is the Web/Node world only. No throughput claim is made.
+No convex-hull or mesh query volume, no rotation during a sweep, no all-hits sweep, no collision-layer filtering. Actors and the ground as targets, a support on a seam, a turned convex hull and the comparison with the native runner are in [world-query-families.md](world-query-families.md). No throughput claim is made.
 
 ## Reproduce
 
