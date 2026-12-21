@@ -62,6 +62,10 @@
       "types": "./web/support/staged-replacement.d.ts",
       "import": "./web/support/staged-replacement.js"
     },
+    "./cell-residency": {
+      "types": "./web/support/cell-residency.d.ts",
+      "import": "./web/support/cell-residency.js"
+    },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"

@@ -719,7 +719,15 @@ export class PhysicsWorld{
     if(!this.queriesStale)return;
     const dt=this.world.timestep;
     this.world.timestep=0;
-    try{this.#advance(this.tickCount);}
+    try{
+      this.#advance(this.tickCount);
+      // Measured on the pinned backend: the first step of no duration taken
+      // after a timed one leaves scene queries finding nothing (rays, sweeps
+      // and the character controller all miss) until the next step. A second
+      // one restores them and changes no body. Before any timed step one is
+      // enough, and is kept so that first ticks are unchanged.
+      if(this.tickCount>0)this.#advance(this.tickCount);
+    }
     finally{this.world.timestep=dt;}
     this.#unswept=true;
     this.queriesStale=false;

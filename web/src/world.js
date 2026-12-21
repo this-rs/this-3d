@@ -36,7 +36,7 @@ function normalize(source,assetCatalog){
   const gravity=sim.gravity??[0,-9.81,0];
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],256,'bodies');
-  const entityIds=new Set(), bodySpecs=new Map(), reserved=new Set();
+  const entityIds=new Set(), bodySpecs=new Map(), reserved=new Set(), streamed=new Set();
   let colliderCount=actors.length,sensorCount=0;
   for(const a of actors){
     object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
@@ -59,9 +59,14 @@ function normalize(source,assetCatalog){
         :shape.kind==='sphere'?primitive.radius===shape.radius
         :shape.kind==='box'?boxExtents(shape.halfExtents)&&[primitive.width,primitive.height,primitive.depth].every((v,i)=>v===2*shape.halfExtents[i])
         :shape.kind==='capsule'&&primitive.radius===shape.radius&&primitive.halfHeight===shape.halfHeight;
-      if(b.activation!=='host'||b.mode!=='dynamic'||!matching||
-         (node.scale!==undefined&&node.scale!==1)||
-         Object.keys(b).some(key=>!['id','mode','shape','activation'].includes(key)))
+      const plainNode=(node.scale===undefined||node.scale===1)&&Object.keys(b).every(key=>['id','mode','shape','activation'].includes(key));
+      if(b.activation==='streamed'){
+        // A streamed body is a fixed box the host may publish, retire and
+        // publish again at tick boundaries: a cell of static collision.
+        if(b.mode!=='fixed'||shape?.kind!=='box'||!matching||!plainNode)
+          throw new TypeError('Streamed body requires a fixed box matching its unscaled scene primitive');
+        streamed.add(b.id);
+      }else if(b.activation!=='host'||b.mode!=='dynamic'||!matching||!plainNode)
         throw new TypeError('Host spawn requires a reserved dynamic sphere, box or capsule matching its unscaled scene primitive');
       reserved.add(b.id);
     }
@@ -151,7 +156,7 @@ function normalize(source,assetCatalog){
        !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
     terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
   }
-  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved};
+  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed};
 }
 
 function quaternion(node){
@@ -186,7 +191,7 @@ function sphereTransit(start,end,center,radius){
 export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog,checkpointMigration}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
   const document=structuredClone(source), cfg=normalize(document,assetCatalog);
-  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved}=cfg;
+  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
@@ -207,7 +212,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     const authoredBodies=new Map(bodies.map(b=>[b.id,b]));
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));
-    const hostRemovable=id=>dynamicBodies.has(id)&&!jointEndpoints.has(id);
+    const hostRemovable=id=>(dynamicBodies.has(id)||streamed.has(id))&&!jointEndpoints.has(id);
     const add=(id,birth={})=>{
       const spec=authoredBodies.get(id), node=sceneNodes.get(id);
       world.addRigidBody(id,{...spec,position:birth.position??node.position??[0,0,0],rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
@@ -822,7 +827,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
         const {body,atTick,position,rotation}=command;
         // The optional birth pose is checked here with the backend's own
         // bounds, so nothing can fail after the solver interval has run.
-        if(!reserved.has(body)||births.has(body)||adding.has(body)||atTick!==current||
+        // A one-shot body is born once. A streamed one may return after it
+        // has left; its generation is then the tick of its latest birth.
+        if(!reserved.has(body)||(streamed.has(body)?world.props.has(body):births.has(body))||adding.has(body)||atTick!==current||
            (position!==undefined&&!vec(position,3,-DYNAMIC_POSITION_LIMIT,DYNAMIC_POSITION_LIMIT))||
            (rotation!==undefined&&(!vec(rotation,4,-1,1)||Math.abs(Math.hypot(...rotation)-1)>1e-4)))
           throw new TypeError('Invalid, conflicting or stale host spawn');
@@ -903,7 +910,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       if(spawns.length){
         for(const {body:id,position,rotation} of spawns)add(id,{position,rotation});
         world.refreshQueries();
-        for(const {body:id} of spawns)births.set(id,{id,tick:tickNow()});
+        for(const {body:id} of spawns){births.set(id,{id,tick:tickNow()});tombstones.delete(id);}
       }
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};

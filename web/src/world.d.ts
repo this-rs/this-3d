@@ -42,6 +42,8 @@ export type WorldDocument = {
       )) |
       /** Physically absent until committed by the host; the collider is exactly the unscaled root primitive. */
       {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}|{kind:'box';halfExtents:Vec3Array}|{kind:'capsule';radius:number;halfHeight:number}} |
+      /** A cell of static collision: a fixed box the host may publish, retire and publish again at tick boundaries. */
+      {id:string; mode:'fixed'; activation:'streamed'; shape:{kind:'box';halfExtents:Vec3Array}} |
       /** Actor-free world; unscaled root primitive matches a fixed, unjointed single cuboid. */
       {id:string; mode:'fixed'; resizeBox:true; shape:{kind:'box';halfExtents:Vec3Array};
        activation?:never; sensor?:never; transit?:never; friction?:number; restitution?:number;
