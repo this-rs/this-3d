@@ -18,6 +18,9 @@ import {cookLevelPack, loadPackedLevel} from '@this-rs/3d/level-pack';
 import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
+import {createCouplingPort, type CouplingReceipt} from '@this-rs/3d/coupling-port';
+import {nodeCellDrag, shallowWaterSide, springLatticeSide} from '@this-rs/3d/coupling-sides';
+import {createSpringLattice, ropeLattice, type LatticeCheckpoint} from '@this-rs/3d/spring-lattice';
 import {createCinematicPlayer, checkCinematic, sampleCinematic, validateCinematic,
   type Cinematic, type CinematicSample} from '@this-rs/3d/cinematic';
 
@@ -238,3 +241,21 @@ const tail: ChainIkSolution = solveChainIk({joints:[[0,0,0],[0,1,0],[0,2,0]], ta
 assert.equal(tail.joints.length, 3);
 // @ts-expect-error a two-bone chain needs its target.
 assert.throws(() => solveTwoBoneIk({root:[0,1,0], mid:[0,.5,0], tip:[0,0,0]}), RangeError);
+
+// A tethered rope in a stream, through the coupling port: one window, then a stale tick refused.
+const tether = ropeLattice({dt: 1/240, segments: 4, from: [1.125, 0, 0], spacing: .25, mass: 2, stiffness: 2000,
+  damping: 20, breakStrain: .05, pinned: [0]});
+const ropeSide = springLatticeSide(tether, {id: 'rope'});
+const reach = shallowWaterSide({cellWidth: .25, depth: Array(16).fill(1), discharge: Array(16).fill(.5)}, {period: 1/240});
+const coupling = createCouplingPort({dt: 1/240, quantity: {name: 'streamwise momentum', unit: 'kg·m/s'},
+  sides: [ropeSide, reach], law: nodeCellDrag({coefficient: 20, scheme: 'relaxed'})});
+const firstWindow: CouplingReceipt = coupling.advance(0);
+assert.equal(firstWindow.tick, 1);
+assert.ok(firstWindow.transferred < 0, 'the water gave momentum to the rope');
+assert.deepEqual(coupling.manifest.sides.map(side => side.id), ['rope', 'water']);
+assert.throws(() => coupling.advance(0), /stale tick/);
+assert.throws(() => createCouplingPort({dt: 1/240,
+  // @ts-expect-error the exchanged unit is one of the port's units.
+  quantity: {name: 'force', unit: 'N'}, sides: [ropeSide, reach], law: nodeCellDrag({coefficient: 1})}), RangeError);
+const savedRope: LatticeCheckpoint = createSpringLattice(tether).checkpoint();
+assert.equal(savedRope.format, 'this.spring-lattice/1');

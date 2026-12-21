@@ -258,3 +258,17 @@ test('cell spelling and exactly aligned interval are identical in state and rece
   const short=setup(t,{...spec,plate:{...rest,interval:[5.05,5.15]}});
   near(short.step(0).downwardWaterLoad,density*gravity*.1*h,1e-9);
 });
+
+test('a late water refusal publishes nothing of a plate that was already moving',t=>{
+  // The balanced plate of the witness above predicts the velocity it already has, so a plate published before
+  // the water has accepted would go unseen. This one is 50 N out of balance: its prediction is a new velocity,
+  // within stroke and speed, and it is the water stage that refuses (the deep narrow reach cannot take the stroke).
+  const moving=setup(t,{cellWidth:.01,gravity:100,density:1,depth:[1e4,1e4,1e4],
+    plate:{cell:1,mass:50,preload:15_050,stiffness:0,damping:0}});
+  const before=moving.checkpoint();
+  throws(()=>moving.step(0),/Invalid shallow-water state bounds/);
+  deepEqual(moving.checkpoint(),before);
+  deepEqual(moving.state().velocity,0);
+  throws(()=>moving.step(0),/Invalid shallow-water state bounds/);
+  deepEqual(moving.checkpoint(),before);
+});

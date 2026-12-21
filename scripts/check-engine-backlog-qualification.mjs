@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 
-const knownSnapshot = [6,14,15,165,177,178,185,190,209];
+const knownSnapshot = [6,14,15,165,178,185,190,209];
 const tracks = new Set(['assets','physics','runtime','qualification']);
 const states = new Set(['roadmap','partial']);
 const bad = message => { throw new Error('engine qualification: '+message); };

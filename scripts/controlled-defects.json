@@ -2340,6 +2340,804 @@
    "fails": [
     "the journal of the page is not the journal of Node"
    ]
+  },
+  {
+   "id": "lattice-link-force-not-reciprocal",
+   "issue": 177,
+   "why": "One end of a link is pulled half as hard as the other: the lattice makes momentum.",
+   "file": "web/src/spring-lattice.js",
+   "find": "f[3*b]-=tension*ux;f[3*b+1]-=tension*uy;f[3*b+2]-=tension*uz;",
+   "replace": "f[3*b]-=.5*tension*ux;f[3*b+1]-=.5*tension*uy;f[3*b+2]-=.5*tension*uz;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "momentum: nothing is made inside the lattice, and what pins and gravity give is counted"
+   ]
+  },
+  {
+   "id": "lattice-spring-sign-reversed",
+   "issue": 177,
+   "why": "A stretched link pushes its ends apart.",
+   "file": "web/src/spring-lattice.js",
+   "find": "const tension=stiffness*(length-rest)+damping*closing;",
+   "replace": "const tension=-stiffness*(length-rest)+damping*closing;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a held chain follows its exact normal mode: second order with Verlet, first with Euler"
+   ]
+  },
+  {
+   "id": "lattice-second-kick-missing",
+   "issue": 177,
+   "why": "Velocity Verlet loses its second half kick.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
+   "replace": "      const dampedAfter=accumulate(forces);",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a held chain follows its exact normal mode: second order with Verlet, first with Euler"
+   ]
+  },
+  {
+   "id": "lattice-threshold-on-stretch-not-strain",
+   "issue": 177,
+   "why": "The threshold is read in metres instead of as a share of the rest length.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(stretch/rest>breakStrain){intact[l]=false;",
+   "replace": "if(stretch>breakStrain){intact[l]=false;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a link breaks at its threshold and not before: slow pull, and sudden load"
+   ]
+  },
+  {
+   "id": "lattice-squeeze-breaks",
+   "issue": 177,
+   "why": "A squeezed link breaks like a stretched one.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(stretch/rest>breakStrain){intact[l]=false;",
+   "replace": "if(Math.abs(stretch)/rest>breakStrain){intact[l]=false;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a link breaks at its threshold and not before: slow pull, and sudden load"
+   ]
+  },
+  {
+   "id": "lattice-broken-link-still-pulls",
+   "issue": 177,
+   "why": "A broken link keeps pulling.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      if(!intact[l])continue;\n      const {a,b,stiffness,rest,damping}=links[l];",
+   "replace": "      const {a,b,stiffness,rest,damping}=links[l];",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a sheet torn in two: the cut, the pieces and what each carries away"
+   ]
+  },
+  {
+   "id": "lattice-released-energy-not-counted",
+   "issue": 177,
+   "why": "The energy a link held when it broke vanishes from the ledger.",
+   "file": "web/src/spring-lattice.js",
+   "find": "intact[l]=false;broken.push(l);ledger.released+=.5*stiffness*stretch*stretch;}",
+   "replace": "intact[l]=false;broken.push(l);}",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "every joule is accounted for across forces, moving pins, damping and rupture"
+   ]
+  },
+  {
+   "id": "lattice-pieces-ignore-rupture",
+   "issue": 177,
+   "why": "Pieces are counted over all links, broken or not.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(intact[l]){const a=find(links[l].a), b=find(links[l].b);",
+   "replace": "if(true){const a=find(links[l].a), b=find(links[l].b);",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a sheet torn in two: the cut, the pieces and what each carries away"
+   ]
+  },
+  {
+   "id": "lattice-pin-impulse-not-counted",
+   "issue": 177,
+   "why": "What the pins give the free nodes is left out of the momentum ledger.",
+   "file": "web/src/spring-lattice.js",
+   "find": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt+freeMass*gravity[k]*dt;",
+   "replace": "freeMass*gravity[k]*dt;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "momentum: nothing is made inside the lattice, and what pins and gravity give is counted"
+   ]
+  },
+  {
+   "id": "lattice-gravity-impulse-not-counted",
+   "issue": 177,
+   "why": "What gravity gives the free nodes is left out of the momentum ledger.",
+   "file": "web/src/spring-lattice.js",
+   "find": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt+freeMass*gravity[k]*dt;",
+   "replace": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt;",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "momentum: nothing is made inside the lattice, and what pins and gravity give is counted"
+   ]
+  },
+  {
+   "id": "lattice-pin-work-half",
+   "issue": 177,
+   "why": "The work of a moving pin is counted with the force it held at the start of the tick only.",
+   "file": "web/src/spring-lattice.js",
+   "find": "ledger.pins+=.5*(held[3*node+k]+reaction[3*node+k])*(x[3*node+k]-before[3*node+k]);",
+   "replace": "ledger.pins+=held[3*node+k]*(x[3*node+k]-before[3*node+k]);",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a link breaks at its threshold and not before: slow pull, and sudden load"
+   ]
+  },
+  {
+   "id": "lattice-damper-not-counted",
+   "issue": 177,
+   "why": "What the dampers take is not counted.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      damped+=damping*closing*closing;\n",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "every joule is accounted for across forces, moving pins, damping and rupture"
+   ]
+  },
+  {
+   "id": "lattice-moving-pin-has-no-speed",
+   "issue": 177,
+   "why": "The dampers of a link do not feel the speed of the pin that moves it.",
+   "file": "web/src/spring-lattice.js",
+   "find": "for(const {node,position} of pins)for(let k=0;k<3;k++)v[3*node+k]=(position[k]-x[3*node+k])/dt;",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "every joule is accounted for across forces, moving pins, damping and rupture"
+   ]
+  },
+  {
+   "id": "lattice-resume-forgets-rupture",
+   "issue": 177,
+   "why": "A restored lattice has all its links again.",
+   "file": "web/src/spring-lattice.js",
+   "find": "    saved.intact.forEach((flag,l)=>{intact[l]=flag;});\n",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit, in place and afresh; a foreign or damaged one changes nothing"
+   ]
+  },
+  {
+   "id": "lattice-resume-forgets-ledger",
+   "issue": 177,
+   "why": "A restored lattice starts its energy ledger again.",
+   "file": "web/src/spring-lattice.js",
+   "find": "    for(const name of ['external','pins','dissipated','released'])ledger[name]=saved.ledger[name];\n",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit, in place and afresh; a foreign or damaged one changes nothing"
+   ]
+  },
+  {
+   "id": "lattice-foreign-checkpoint-accepted",
+   "issue": 177,
+   "why": "A checkpoint of another lattice is put back.",
+   "file": "web/src/spring-lattice.js",
+   "find": "    if(saved.lattice!==key)fail('this checkpoint belongs to another lattice');\n",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit, in place and afresh; a foreign or damaged one changes nothing"
+   ]
+  },
+  {
+   "id": "lattice-force-on-pin-accepted",
+   "issue": 177,
+   "why": "A force on a pinned node is accepted and ignored.",
+   "file": "web/src/spring-lattice.js",
+   "find": "pushed.has(row.node)||nodes[row.node].pinned||!vec3(row.force)",
+   "replace": "pushed.has(row.node)||!vec3(row.force)",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "admission is bounded and a refused step changes nothing"
+   ]
+  },
+  {
+   "id": "lattice-rupture-before-closing-force",
+   "issue": 177,
+   "why": "A link that breaks takes no part in the tick that breaks it: the pin that pulled it did less work than the link released.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
+   "replace": "      for(let l=0;l<links.length;l++){const {a,b,rest,breakStrain}=links[l];if(intact[l]&&breakStrain!==null&&(Math.hypot(x[3*b]-x[3*a],x[3*b+1]-x[3*a+1],x[3*b+2]-x[3*a+2])-rest)/rest>breakStrain){intact[l]=false;ledger.released+=.5*links[l].stiffness*(Math.hypot(x[3*b]-x[3*a],x[3*b+1]-x[3*a+1],x[3*b+2]-x[3*a+2])-rest)**2;}}\n      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a link breaks at its threshold and not before: slow pull, and sudden load"
+   ]
+  },
+  {
+   "id": "port-publishes-first-side-early",
+   "issue": 177,
+   "why": "A side that has stepped is published before the other has accepted.",
+   "file": "web/src/coupling-port.js",
+   "find": "staged[s]=rows[s].side.advance(staged[s],pending[s],limits[rows[s].id]);",
+   "replace": "staged[s]=committed[s]=rows[s].side.advance(staged[s],pending[s],limits[rows[s].id]);",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "port-clock-advances-on-refusal",
+   "issue": 177,
+   "why": "The clock moves before the window is accepted.",
+   "file": "web/src/coupling-port.js",
+   "find": "    const staged=[committed[0],committed[1]], views=",
+   "replace": "    tick++;\n    const staged=[committed[0],committed[1]], views=",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "port-exchange-not-checked",
+   "issue": 177,
+   "why": "An exchange that makes or loses the quantity is let through.",
+   "file": "web/src/coupling-port.js",
+   "find": "if(Math.abs(sum[0]+sum[1])>LEDGER_SHARE*(size[0]+size[1]))fail('the exchange is not conservative');",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a cut coupling and a reversed one are told apart"
+   ]
+  },
+  {
+   "id": "port-account-not-checked",
+   "issue": 177,
+   "why": "A side whose account does not close is published.",
+   "file": "web/src/coupling-port.js",
+   "find": "if(Math.abs(residual[s])>LEDGER_SHARE*(Math.abs(before)+Math.abs(after)+gross[s]+Math.abs(outside)))fail('the account of '+rows[s].id+' does not close');",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a cut coupling and a reversed one are told apart"
+   ]
+  },
+  {
+   "id": "port-outside-supply-ignored",
+   "issue": 177,
+   "why": "What a side took from outside the port is not in its account.",
+   "file": "web/src/coupling-port.js",
+   "find": "residual[s]=after-before-received[s]-outside;",
+   "replace": "residual[s]=after-before-received[s];",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "an anchored rope holds below the threshold stream and breaks at its anchor above it; the pin takes the momentum"
+   ]
+  },
+  {
+   "id": "port-stale-tick-accepted",
+   "issue": 177,
+   "why": "A window is run for a tick that is not the port's.",
+   "file": "web/src/coupling-port.js",
+   "find": "    if(expectedTick!==tick)fail('stale tick: the port is at '+tick);\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "port-stride-ignored",
+   "issue": 177,
+   "why": "Every side steps at every fine tick, whatever its period.",
+   "file": "web/src/coupling-port.js",
+   "find": "        if((fine+1)%rows[s].stride!==0)continue;\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "each side on its own period: the window, the stale reading and the account"
+   ]
+  },
+  {
+   "id": "port-pending-not-cleared",
+   "issue": 177,
+   "why": "What a side received over one step is handed to it again at the next.",
+   "file": "web/src/coupling-port.js",
+   "find": "        views[s]=rows[s].side.view(staged[s]);\n        pending[s].fill(0);",
+   "replace": "        views[s]=rows[s].side.view(staged[s]);",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "each side on its own period: the window, the stale reading and the account"
+   ]
+  },
+  {
+   "id": "port-stale-view",
+   "issue": 177,
+   "why": "The law keeps reading a side as it was at the start of the window.",
+   "file": "web/src/coupling-port.js",
+   "find": "        views[s]=rows[s].side.view(staged[s]);\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "each side on its own period: the window, the stale reading and the account"
+   ]
+  },
+  {
+   "id": "port-units-not-compared",
+   "issue": 177,
+   "why": "Sides that exchange different units are joined.",
+   "file": "web/src/coupling-port.js",
+   "find": "  if(side.unit!==unit)fail(",
+   "replace": "  if(false)fail(",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "the manifest names units, periods and resolution; the port admits only what it can account for"
+   ]
+  },
+  {
+   "id": "port-observable-not-compared",
+   "issue": 177,
+   "why": "A law is joined to sides that show it another observable.",
+   "file": "web/src/coupling-port.js",
+   "find": "  if(side.observes!==reads)fail(",
+   "replace": "  if(false)fail(",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "the manifest names units, periods and resolution; the port admits only what it can account for"
+   ]
+  },
+  {
+   "id": "port-window-is-product",
+   "issue": 177,
+   "why": "The window is the product of the strides, not their least common multiple.",
+   "file": "web/src/coupling-port.js",
+   "find": "const window=rows[0].stride/gcd(rows[0].stride,rows[1].stride)*rows[1].stride;",
+   "replace": "const window=rows[0].stride*rows[1].stride;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "each side on its own period: the window, the stale reading and the account"
+   ]
+  },
+  {
+   "id": "port-transferred-wrong-side",
+   "issue": 177,
+   "why": "The transfer is read on the side that gave.",
+   "file": "web/src/coupling-port.js",
+   "find": "    ledger.transferred+=received[1];",
+   "replace": "    ledger.transferred+=received[0];",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "port-foreign-checkpoint-accepted",
+   "issue": 177,
+   "why": "A checkpoint of another port is put back.",
+   "file": "web/src/coupling-port.js",
+   "find": "    if(saved.port!==signature)fail('this checkpoint belongs to another port');\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a port checkpoint resumes bit for bit across the rupture; another port or a damaged state is refused whole"
+   ]
+  },
+  {
+   "id": "port-resume-forgets-clock",
+   "issue": 177,
+   "why": "A restored port starts its clock again.",
+   "file": "web/src/coupling-port.js",
+   "find": "committed=restored;tick=saved.tick;",
+   "replace": "committed=restored;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a port checkpoint resumes bit for bit across the rupture; another port or a damaged state is refused whole"
+   ]
+  },
+  {
+   "id": "port-manifest-forgets-resolution",
+   "issue": 177,
+   "why": "The resolution of a side is not part of what the port signs.",
+   "file": "web/src/coupling-port.js",
+   "find": "channels:side.channels,resolution:{...side.resolution},identity:side.identity}};",
+   "replace": "channels:side.channels,resolution:{},identity:side.identity}};",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "the manifest names units, periods and resolution; the port admits only what it can account for"
+   ]
+  },
+  {
+   "id": "drag-sign-reversed",
+   "issue": 177,
+   "why": "The drag pushes the node away from the water speed, and the water away from the node.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        intoNet[i]+=impulse;\n        intoWater[cell]-=impulse;",
+   "replace": "        intoNet[i]-=impulse;\n        intoWater[cell]+=impulse;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "reciprocal work: what the water loses, the net gains, less what the drag takes"
+   ]
+  },
+  {
+   "id": "drag-reaction-missing",
+   "issue": 177,
+   "why": "The water gives momentum to the net and loses none.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        intoNet[i]+=impulse;\n        intoWater[cell]-=impulse;",
+   "replace": "        intoNet[i]+=impulse;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "drag-cut",
+   "issue": 177,
+   "why": "The drag passes nothing.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        }else impulse=c*(u-net.velocity[i])*dt;",
+   "replace": "        }else impulse=0;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a cut coupling and a reversed one are told apart"
+   ]
+  },
+  {
+   "id": "drag-relaxed-wrong-mass",
+   "issue": 177,
+   "why": "The relaxed law takes the mass of the node for the mass of the pair.",
+   "file": "web/src/coupling-sides.js",
+   "find": "const reduced=net.mass[i]*cellMass/(net.mass[i]+cellMass);",
+   "replace": "const reduced=net.mass[i];",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "drag-no-wrap",
+   "issue": 177,
+   "why": "A node that leaves the reach by one end does not come back by the other.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        if(water.periodic)cell=((cell%water.cells)+water.cells)%water.cells;\n        else if(cell<0||cell>=water.cells)continue;",
+   "replace": "        if(cell<0||cell>=water.cells)continue;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "lattice-side-impulse-as-force",
+   "issue": 177,
+   "why": "The lattice side hands the lattice an impulse where it expects a force.",
+   "file": "web/src/coupling-sides.js",
+   "find": "force[axis]=received[i]/period;",
+   "replace": "force[axis]=received[i];",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "lattice-side-no-rollback",
+   "issue": 177,
+   "why": "A lattice side that refuses a strain keeps the step it refused.",
+   "file": "web/src/coupling-sides.js",
+   "find": "            working.restore(state);\n            fail('the lattice refuses a strain above '+limits.maxStrain);",
+   "replace": "            fail('the lattice refuses a strain above '+limits.maxStrain);",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "lattice-side-steps-from-stale-state",
+   "issue": 177,
+   "why": "After a refused window the lattice side steps on from the state that was never published.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      if(state!==latest){working.restore(state);latest=state;}\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "water-side-steps-from-stale-state",
+   "issue": 177,
+   "why": "After a refused window the water side steps on from the state that was never published.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      if(state!==latest){solver=open(state);latest=state;}\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "water-side-limit-ignored",
+   "issue": 177,
+   "why": "The water side accepts an impulse above the limit it was given.",
+   "file": "web/src/coupling-sides.js",
+   "find": "if(limits.maxImpulse!==undefined&&Math.abs(received[cell])>limits.maxImpulse)fail(",
+   "replace": "if(false)fail(",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a side that refuses late publishes nothing, and the next window is the one that would have been"
+   ]
+  },
+  {
+   "id": "water-side-shows-discharge",
+   "issue": 177,
+   "why": "The water side shows the law its discharge where it expects a speed.",
+   "file": "web/src/coupling-sides.js",
+   "find": "view.velocity[i]=state.depth[i]>0?state.discharge[i]/state.depth[i]:0;",
+   "replace": "view.velocity[i]=state.discharge[i];",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a net at rest in a uniform stream follows the two-body oracle: first order, or exact; volume and momentum hold"
+   ]
+  },
+  {
+   "id": "lattice-side-pin-supply-hidden",
+   "issue": 177,
+   "why": "The lattice side does not say what its pins took.",
+   "file": "web/src/coupling-sides.js",
+   "find": "    supplied:state=>state.ledger.impulse[axis],",
+   "replace": "    supplied:()=>0,",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "an anchored rope holds below the threshold stream and breaks at its anchor above it; the pin takes the momentum"
+   ]
+  },
+  {
+   "id": "water-side-account-with-walls",
+   "issue": 177,
+   "why": "A reach with walls claims an account it cannot keep.",
+   "file": "web/src/coupling-sides.js",
+   "find": "  if(periodic&&level){side.amount=momentum;side.supplied=()=>0;}",
+   "replace": "  side.amount=momentum;side.supplied=()=>0;",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "the manifest names units, periods and resolution; the port admits only what it can account for"
+   ]
+  },
+  {
+   "id": "water-flux-makes-volume",
+   "issue": 177,
+   "why": "The mass flux out of a cell is not the flux into its neighbour: the reach makes water.",
+   "file": "web/src/shallow-water.js",
+   "find": "hNext[i] = h[i] - ratio * (hf[i] - (wallOnLeft ? 0 : hf[left]));",
+   "replace": "hNext[i] = h[i] - ratio * (1.001 * hf[i] - (wallOnLeft ? 0 : hf[left]));",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "an anchored rope holds below the threshold stream and breaks at its anchor above it; the pin takes the momentum"
+   ]
+  },
+  {
+   "id": "plate-water-load-cut",
+   "issue": 177,
+   "why": "The plate does not feel the water above it.",
+   "file": "web/src/hydrostatic-plate.js",
+   "find": "const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;",
+   "replace": "const netUpwardForce=upwardSupportForce-weight;",
+   "tests": [
+    "test/hydrostatic-plate.test.mjs"
+   ],
+   "fails": [
+    "both preload signs match independent one-tick mechanics, conservative depth exchange and signed bed work"
+   ]
+  },
+  {
+   "id": "plate-water-load-reversed",
+   "issue": 177,
+   "why": "The water above the plate lifts it.",
+   "file": "web/src/hydrostatic-plate.js",
+   "find": "const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;",
+   "replace": "const netUpwardForce=upwardSupportForce-weight+downwardWaterLoad;",
+   "tests": [
+    "test/hydrostatic-plate.test.mjs"
+   ],
+   "fails": [
+    "both preload signs match independent one-tick mechanics, conservative depth exchange and signed bed work"
+   ]
+  },
+  {
+   "id": "plate-bed-motion-cut",
+   "issue": 177,
+   "why": "The plate moves and the bed under the water does not.",
+   "file": "web/src/hydrostatic-plate.js",
+   "find": "for(const {index,fraction} of footprint)offsets[index]=fraction*stroke;",
+   "replace": "for(const {index,fraction} of footprint)offsets[index]=0*fraction*stroke;",
+   "tests": [
+    "test/hydrostatic-plate.test.mjs"
+   ],
+   "fails": [
+    "release generates signed work and remote waves without volume drift, with exact restored receipts"
+   ]
+  },
+  {
+   "id": "plate-bed-motion-reversed",
+   "issue": 177,
+   "why": "The bed under the water moves against the plate.",
+   "file": "web/src/hydrostatic-plate.js",
+   "find": "for(const {index,fraction} of footprint)offsets[index]=fraction*stroke;",
+   "replace": "for(const {index,fraction} of footprint)offsets[index]=-fraction*stroke;",
+   "tests": [
+    "test/hydrostatic-plate.test.mjs"
+   ],
+   "fails": [
+    "release generates signed work and remote waves without volume drift, with exact restored receipts"
+   ]
+  },
+  {
+   "id": "plate-published-before-water-accepts",
+   "issue": 177,
+   "why": "The plate is published before the water stage has accepted the tick.",
+   "file": "web/src/hydrostatic-plate.js",
+   "find": "    const offsets=new Float64Array(n);\n    const stroke=nextDisplacement-displacement;",
+   "replace": "    const offsets=new Float64Array(n);\n    const stroke=nextDisplacement-displacement;\n    velocity=nextVelocity;",
+   "tests": [
+    "test/hydrostatic-plate.test.mjs"
+   ],
+   "fails": [
+    "a late water refusal publishes nothing of a plate that was already moving"
+   ]
+  },
+  {
+   "id": "lattice-bounds-not-checked",
+   "issue": 177,
+   "why": "A lattice that leaves its bounds is published, up to infinity.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(!(Math.abs(x[i])<=LATTICE_LIMIT)||!(Math.abs(v[i])<=LATTICE_LIMIT)){",
+   "replace": "if(false){",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "the announced stability bound is where the lattice stops being stable, and a lattice that leaves its bounds is refused whole"
+   ]
+  },
+  {
+   "id": "lattice-bounds-refusal-keeps-step",
+   "issue": 177,
+   "why": "A step refused for leaving the bounds stays in the lattice.",
+   "file": "web/src/spring-lattice.js",
+   "find": "        x.set(before);v.set(speed);\n        fail('the lattice left its bounds; the step is refused');",
+   "replace": "        fail('the lattice left its bounds; the step is refused');",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "the announced stability bound is where the lattice stops being stable, and a lattice that leaves its bounds is refused whole"
+   ]
+  },
+  {
+   "id": "port-migration-mode-not-passed",
+   "issue": 177,
+   "why": "The port admits a checkpoint of another build but does not tell its sides: the lattice inside is refused, or admitted without having been asked.",
+   "file": "web/src/coupling-port.js",
+   "find": "const restored=rows.map((row,s)=>row.side.decode(saved.sides[s],options.checkpointMigration));",
+   "replace": "const restored=rows.map((row,s)=>row.side.decode(saved.sides[s],'accept-physics-change'));",
+   "tests": [
+    "test/coupling-port.test.mjs"
+   ],
+   "fails": [
+    "a port checkpoint resumes bit for bit across the rupture; another port or a damaged state is refused whole"
+   ]
+  },
+  {
+   "id": "lattice-foreign-build-accepted",
+   "issue": 177,
+   "why": "A lattice checkpoint written by another build is continued without being asked.",
+   "file": "web/src/spring-lattice.js",
+   "find": "    admitNumericCheckpoint(saved,LATTICE_FORMAT,mode);\n",
+   "replace": "",
+   "tests": [
+    "test/spring-lattice.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit, in place and afresh; a foreign or damaged one changes nothing"
+   ]
   }
  ]
 }

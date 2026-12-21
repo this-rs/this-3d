@@ -234,6 +234,18 @@
       "types": "./web/src/entities.d.ts",
       "import": "./web/src/entities.js"
     },
+    "./spring-lattice": {
+      "types": "./web/src/spring-lattice.d.ts",
+      "import": "./web/src/spring-lattice.js"
+    },
+    "./coupling-port": {
+      "types": "./web/src/coupling-port.d.ts",
+      "import": "./web/src/coupling-port.js"
+    },
+    "./coupling-sides": {
+      "types": "./web/src/coupling-sides.d.ts",
+      "import": "./web/src/coupling-sides.js"
+    },
     "./thin-film": {
       "types": "./web/src/thin-film.d.ts",
       "import": "./web/src/thin-film.js"

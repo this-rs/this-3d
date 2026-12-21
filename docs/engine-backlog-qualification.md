@@ -1,6 +1,6 @@
-# Qualification des 9 issues ouvertes de this-3d
+# Qualification des 8 issues ouvertes de this-3d
 
-**Instantané du 21 décembre 2026 à `41558536`.** Il remplace celui pris le même jour à `2fe81402` : douze lots ont été clos depuis l’instantané à 21 lignes (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #179, #180) et quittent la liste ; leurs suites décalées sont de nouvelles issues, listées plus bas. Les lignes des treize issues restantes n’ont pas été réauditées, sauf #6, #14, #15 et #165. Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 13 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 et les huit lots clos sont des prérequis, pas des issues ouvertes. #274, RFC ouverte le 17 décembre, n’a aucun témoin fusionné et n’est pas qualifiée ici.
+**Instantané du 21 décembre 2026 à `41ad1cc1`.** Il remplace celui pris le même jour à `41558536` : treize lots ont été clos depuis l’instantané à 21 lignes (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180) et quittent la liste ; leurs suites décalées sont de nouvelles issues, listées plus bas. Les lignes des huit issues restantes n’ont pas été réauditées, sauf #6, #14, #15 et #165. Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 8 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 et les treize lots clos sont des prérequis, pas des issues ouvertes. #274, RFC ouverte le 17 décembre, n’a aucun témoin fusionné et n’est pas qualifiée ici.
 
 Source machine : [engine-backlog-qualification.json](engine-backlog-qualification.json). La vérification contrôle la structure et les omissions dans cet instantané. Elle ne déduit pas la dernière liste GitHub, n’exécute pas les témoins et ne clôture rien.
 
@@ -9,7 +9,7 @@ node scripts/check-engine-backlog-qualification.mjs
 node --test scripts/check-engine-backlog-qualification.test.mjs
 ```
 
-**Ordre de traitement.** Aucune des neuf lignes n’est prête à clôturer. Ce qui manque reste transversal : rien de ce qui a été livré côté web n’est porté dans le runner Rust natif, et aucune mesure n’existe sur matériel nommé. Les preuves en vrai navigateur couvrent maintenant les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack, dans Chrome et sur rasteriseur logiciel seulement. Viennent ensuite le port de couplage générique (#177) et la ligne par capacité (#165). Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
+**Ordre de traitement.** Aucune des huit lignes n’est prête à clôturer. Ce qui manque reste transversal : rien de ce qui a été livré côté web n’est porté dans le runner Rust natif, et aucune mesure n’existe sur matériel nommé. Les preuves en vrai navigateur couvrent maintenant les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack, dans Chrome et sur rasteriseur logiciel seulement. Viennent ensuite l’eau, les brèches et l’imbibition (#185), qui peuvent maintenant s’appuyer sur le port de couplage, et la ligne par capacité (#165). Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
 
 ## Clôturées depuis l’instantané précédent
 
@@ -28,9 +28,10 @@ Chaque clôture porte, sur l’issue, la preuve case par case rejouée sur `main
 | [#171](https://github.com/this-rs/this-3d/issues/171) Animation composée et IK | #283, #324 | 22 | [#323](https://github.com/this-rs/this-3d/issues/323) |
 | [#179](https://github.com/this-rs/this-3d/issues/179) Authoring, modules et inspection | #290, #326 | 25 | [#325](https://github.com/this-rs/this-3d/issues/325) |
 | [#166](https://github.com/this-rs/this-3d/issues/166) Colliders et requêtes | #280, #284, #329 | 13 | [#328](https://github.com/this-rs/this-3d/issues/328) |
-| [#173](https://github.com/this-rs/this-3d/issues/173) Streaming et résidence | #291 et la PR de cet instantané | 15 | [#330](https://github.com/this-rs/this-3d/issues/330) |
+| [#173](https://github.com/this-rs/this-3d/issues/173) Streaming et résidence | #291, #331 | 15 | [#330](https://github.com/this-rs/this-3d/issues/330) |
+| [#177](https://github.com/this-rs/this-3d/issues/177) Couplage de solveurs | #298, #300 et la PR de cet instantané | 57 | [#332](https://github.com/this-rs/this-3d/issues/332) |
 
-Les suites #304, #306, #308, #313, #315, #318, #319, #321, #323, #325, #328 et #330 sont ouvertes et ne sont pas qualifiées ici : elles n’ont encore aucun témoin fusionné.
+Les suites #304, #306, #308, #313, #315, #318, #319, #321, #323, #325, #328, #330 et #332 sont ouvertes et ne sont pas qualifiées ici : elles n’ont encore aucun témoin fusionné.
 
 **Défauts du moteur trouvés en chemin.** `mountSceneV2` laissait fuir un programme de shaders par montage, accumulait les objets que Three laisse sur le contexte, et dessinait une scène avec l’état WebGL de la précédente ; corrigés dans #317 avec leurs témoins en vrai navigateur. **Deux corrections antérieures.** Des mondes créés ou restaurés en même temps adressaient le même monde physique ; corrigé dans #310 avec son témoin. Les tailles de checkpoint publiées pour #169 et #174 étaient environ dix fois trop grandes (elles mesuraient `JSON.stringify` sur un tableau d’octets) ; un checkpoint pèse environ 4 ko par corps. Un acteur posé monte de 15 mm au-dessus de sa hauteur de départ et saute de 8 mm en un tick à une couture entre deux blocs ; mesuré, non corrigé, suivi dans #327. Demander une vue plus fine d’une cellule pouvait retarder de douze ticks la collision d’une cellule voisine, ou en faire partir une autre ; corrigé dans la résidence avec son témoin.
 
@@ -64,19 +65,11 @@ Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4�
 
 ### [#14](https://github.com/this-rs/this-3d/issues/14) · Physique et fluides
 
-Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web.
+Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web. ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise.
 
-- **Vérification :** Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.
+- **Vérification :** Mettre un corps du monde derrière le port de couplage (film mince, bassin ou treillis attaché à un corps), avec bilan de volume et de quantité de mouvement sur le même pas.
 - **Contre-épreuve :** Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien.
-- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221), [#275](https://github.com/this-rs/this-3d/pull/275), [#276](https://github.com/this-rs/this-3d/pull/276), [#277](https://github.com/this-rs/this-3d/pull/277), [#278](https://github.com/this-rs/this-3d/pull/278), [#298](https://github.com/this-rs/this-3d/pull/298), [#322](https://github.com/this-rs/this-3d/pull/322).
-
-### [#177](https://github.com/this-rs/this-3d/issues/177) · Couplage de solveurs
-
-Couples inertes, travail champ, fracture 1D et couple plaque–bassin sur un pas versionné avec registre de travail et reprise ; couplage coupé, signe inversé et échec tardif discriminent les tests ; pas de transaction de solveurs générique.
-
-- **Vérification :** Extraire un port de couplage commun à deux couples existants, avec étagement, registre et rollback, sans changer leurs reçus.
-- **Contre-épreuve :** Participant qui refuse après étagement de l’autre, ordre des participants permuté : mêmes reçus ou aucun.
-- **Témoins de départ :** [#56](https://github.com/this-rs/this-3d/pull/56), [#105](https://github.com/this-rs/this-3d/pull/105), [#106](https://github.com/this-rs/this-3d/pull/106), [#118](https://github.com/this-rs/this-3d/pull/118), [#122](https://github.com/this-rs/this-3d/pull/122), [#138](https://github.com/this-rs/this-3d/pull/138), [#298](https://github.com/this-rs/this-3d/pull/298), [#300](https://github.com/this-rs/this-3d/pull/300).
+- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221), [#275](https://github.com/this-rs/this-3d/pull/275), [#276](https://github.com/this-rs/this-3d/pull/276), [#277](https://github.com/this-rs/this-3d/pull/277), [#278](https://github.com/this-rs/this-3d/pull/278), [#298](https://github.com/this-rs/this-3d/pull/298), [#300](https://github.com/this-rs/this-3d/pull/300), [#322](https://github.com/this-rs/this-3d/pull/322).
 
 ### [#185](https://github.com/this-rs/this-3d/issues/185) · Eau, brèches, imbibition et optique
 
@@ -94,15 +87,15 @@ Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niv
 
 - **Vérification :** Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.
 - **Contre-épreuve :** Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement.
-- **Témoins de départ :** [#147](https://github.com/this-rs/this-3d/pull/147), [#155](https://github.com/this-rs/this-3d/pull/155), [#183](https://github.com/this-rs/this-3d/pull/183), [#184](https://github.com/this-rs/this-3d/pull/184), [#299](https://github.com/this-rs/this-3d/pull/299).
+- **Témoins de départ :** [#147](https://github.com/this-rs/this-3d/pull/147), [#155](https://github.com/this-rs/this-3d/pull/155), [#183](https://github.com/this-rs/this-3d/pull/183), [#184](https://github.com/this-rs/this-3d/pull/184), [#299](https://github.com/this-rs/this-3d/pull/299), [#310](https://github.com/this-rs/this-3d/pull/310), [#331](https://github.com/this-rs/this-3d/pull/331).
 
 ### [#165](https://github.com/this-rs/this-3d/issues/165) · Contrat de capacités
 
-Douze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.
+Treize lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.
 
 - **Vérification :** Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.
 - **Contre-épreuve :** Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé.
-- **Témoins de départ :** [#184](https://github.com/this-rs/this-3d/pull/184), [#225](https://github.com/this-rs/this-3d/pull/225), [#243](https://github.com/this-rs/this-3d/pull/243), [#289](https://github.com/this-rs/this-3d/pull/289), [#299](https://github.com/this-rs/this-3d/pull/299).
+- **Témoins de départ :** [#184](https://github.com/this-rs/this-3d/pull/184), [#225](https://github.com/this-rs/this-3d/pull/225), [#243](https://github.com/this-rs/this-3d/pull/243), [#289](https://github.com/this-rs/this-3d/pull/289), [#299](https://github.com/this-rs/this-3d/pull/299), [#302](https://github.com/this-rs/this-3d/pull/302), [#303](https://github.com/this-rs/this-3d/pull/303), [#305](https://github.com/this-rs/this-3d/pull/305), [#307](https://github.com/this-rs/this-3d/pull/307), [#309](https://github.com/this-rs/this-3d/pull/309), [#310](https://github.com/this-rs/this-3d/pull/310), [#311](https://github.com/this-rs/this-3d/pull/311), [#312](https://github.com/this-rs/this-3d/pull/312), [#316](https://github.com/this-rs/this-3d/pull/316), [#317](https://github.com/this-rs/this-3d/pull/317), [#320](https://github.com/this-rs/this-3d/pull/320), [#322](https://github.com/this-rs/this-3d/pull/322), [#324](https://github.com/this-rs/this-3d/pull/324), [#326](https://github.com/this-rs/this-3d/pull/326), [#329](https://github.com/this-rs/this-3d/pull/329), [#331](https://github.com/this-rs/this-3d/pull/331).
 
 ### [#190](https://github.com/this-rs/this-3d/issues/190) · Compositions et identité de PNJ
 

@@ -30,7 +30,8 @@ export const ACCEPT_PHYSICS_CHANGE='accept-physics-change';
 // version is part of the codec; breaking mapping changes bump this contract.
 const NUMERIC_BINDING='this-3d.numeric-state/1';
 const numericFormats=new Set(['this-3d.shallow-water/1','this-3d.shallow-water-2d/5',
-  'this-3d.hydrostatic-plate/1','this-3d.hydrostatic-plate-2d/1','this-3d.hydrostatic-plate-pair-2d/1']);
+  'this-3d.hydrostatic-plate/1','this-3d.hydrostatic-plate-2d/1','this-3d.hydrostatic-plate-pair-2d/1',
+  'this.spring-lattice/1','this.coupling-port/1']);
 export const numericStateCodec=format=>NUMERIC_BINDING+':'+format;
 function leaves(snapshot){
   if(numericFormats.has(snapshot?.format))return [snapshot];
