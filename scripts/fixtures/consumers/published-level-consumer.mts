@@ -186,6 +186,14 @@ assert.deepEqual(level.textures?.map(texture => texture.assets), [['board', 'sig
 assert.deepEqual(level.assetCatalog.list().map(asset => asset.id), ['board', 'sign']);
 // The reserved crates are not in the world until the script gives birth to them.
 assert.equal(probe.raycast({origin: [0, 6, -1], direction: [0, -1, 0], maxDistance: 20})?.id, 'floor');
+// With `targets` a hit says which family it belongs to, and the types follow.
+const family = probe.raycast({origin: [0, 6, -1], direction: [0, -1, 0], maxDistance: 20, targets: ['bodies', 'terrain']});
+assert.equal(family?.kind, 'body');
+const everyFamily = probe.overlapSphere({center: [0, 1, 0], radius: 40, targets: ['bodies', 'actors', 'terrain']});
+assert.equal(everyFamily.hits.at(-1)?.kind, 'terrain');
+for (const hit of everyFamily.hits) if (hit.kind === 'body') assert.ok(hit.parts.length > 0 && hit.mode.length > 0); else assert.equal(typeof hit.id, 'string');
+const settled = probe.sweepBox({center: [0, 9, 9], halfExtents: [.1, .1, .1], direction: [0, -1, 0], maxDistance: 20, targets: ['terrain']});
+assert.ok(settled && settled.kind === 'terrain' && settled.id === 'ground' && settled.normal !== null && settled.normal[1] > .99);
 // A path for the scout across the empty yard, checked again by the validator.
 const route: PathResult = planPath(probe, {grid: {origin: [-4, -4], cell: .5, width: 16, depth: 16},
   agent: {radius: .25, halfHeight: .4}, start: [2, 12], startHeight: 0, goal: [12, 4], maxStep: .3});
