@@ -74,6 +74,14 @@
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"
     },
+    "./world-editor": {
+      "types": "./web/authoring/world-editor.d.ts",
+      "import": "./web/authoring/world-editor.js"
+    },
+    "./world-inspect": {
+      "types": "./web/authoring/world-inspect.d.ts",
+      "import": "./web/authoring/world-inspect.js"
+    },
     "./compositions": {
       "types": "./web/authoring/compositions.d.ts",
       "import": "./web/authoring/compositions.js"

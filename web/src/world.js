@@ -188,6 +188,15 @@ function sphereTransit(start,end,center,radius){
 }
 
 // Headless authority: Three.js, DOM, LLM and memory are not dependencies.
+/**
+ * The admission `createWorld` applies to its document, alone: no physics is
+ * created and nothing is initialized. Throws what `createWorld` would throw
+ * for the same document; the source is not modified.
+ */
+export function validateWorldDocument(source,{assetCatalog}={}){
+  normalize(structuredClone(source),assetCatalog);
+}
+
 export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalog,checkpointMigration}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
   const document=structuredClone(source), cfg=normalize(document,assetCatalog);
