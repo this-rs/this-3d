@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "ffb7cda9be622db3979be475232a26e387af46b8",
+  "baseline": "34f8e266dd7c8dafa9e10be442a05f5ac6fc894a",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     167
@@ -17,9 +17,10 @@
         19,
         22,
         53,
-        61
+        61,
+        299
       ],
-      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés.",
+      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil.",
       "nextProof": "Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.",
       "negative": "Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides."
     },
@@ -39,11 +40,12 @@
         275,
         276,
         277,
-        278
+        278,
+        298
       ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; ce ne sont pas un solveur de surface libre 3D intégré.",
-      "nextProof": "Isoler une résolution de film incliné avec deux maillages et vérifier volume, signe et convergence.",
-      "negative": "Inverser la pente et fermer la sortie ; le flux doit inverser ou s’annuler, le volume rester borné."
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré.",
+      "nextProof": "Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.",
+      "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
     },
     {
       "issue": 15,
@@ -55,11 +57,12 @@
         147,
         155,
         183,
-        184
+        184,
+        299
       ],
-      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; réseau et cycle de vie ont des témoins distincts.",
-      "nextProof": "Faire tourner un niveau publié avec assemblage, commande, corps et ressources dans un client installé et un témoin natif, puis restaurer/rejouer.",
-      "negative": "Déplacer une composante au tick 37 ou refuser la dernière commande d’un lot et identifier la première divergence."
+      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts.",
+      "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
+      "negative": "Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement."
     },
     {
       "issue": 165,
@@ -73,10 +76,11 @@
         184,
         225,
         243,
-        289
+        289,
+        299
       ],
-      "current": "Témoins de parité déclarée, couverture publiée des primitives avec écarts nommés et documentation de limites ; cette matrice rend visible le travail restant.",
-      "nextProof": "Qualifier un assemblage source→consommateur→checkpoint sur les backends annoncés, à la même révision.",
+      "current": "Témoins de parité déclarée, couverture publiée des primitives avec écarts nommés, premier assemblage source→consommateur→checkpoint depuis un paquet installé sous Node ; pas de ligne par capacité, pas de mesure sur matériel nommé.",
+      "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
     {
@@ -170,10 +174,11 @@
         250,
         251,
         255,
-        269
+        269,
+        294
       ],
-      "current": "Packs et cuisson de maillages déterministes ; rig animé et morphs POSITION statiques bornés qualifiés à travers le pack hors ligne et un client installé ; pas de texture partagée entre ressources, pas de poids de morph animés ni de pipeline incrémental généralisé.",
-      "nextProof": "Deux ressources partagent une texture avec invalidation ciblée ; un clip anime les poids de morph à travers le même pack.",
+      "current": "Packs et cuisson de maillages déterministes ; rig animé et morphs POSITION statiques bornés qualifiés à travers le pack hors ligne ; textures embarquées portées une fois et reconstruction ciblée par ressource dans un format optionnel ; pas de texture GPU partagée au montage, pas de poids de morph animés, pas d’unités ni d’axes à l’import.",
+      "nextProof": "Importer une source en centimètres et Z vers le haut avec conversion vérifiée par un sommet connu ; un clip anime les poids de morph à travers le même pack ; chargement dans un vrai navigateur.",
       "negative": "No-op PNG/GLB identiques ; échec tardif de cuisson conserve le pack précédent."
     },
     {
@@ -211,11 +216,12 @@
         225,
         228,
         231,
-        236
+        236,
+        297
       ],
-      "current": "Parités ciblées (dont identifiants terrain), matériaux et transferts optimisés ; pas de parité profondeur/RGB générale.",
-      "nextProof": "Rendre un même maillage et caméra sous mouvement sur les deux backends ; comparer IDs, profondeur et RGB linéaire séparément.",
-      "negative": "Altérer gamma ou projection : divergence détectée, avec mode de repli testé."
+      "current": "Parités ciblées (dont identifiants terrain), matériaux et transferts optimisés ; premières surfaces en perspective (identifiants et profondeur) accordées entre la scène Three et le traceur Rust sur un maillage en mouvement, avec un écart déclaré de 33 mm sur la sphère en qualité par défaut ; aucune parité de couleur.",
+      "nextProof": "Comparer le RGB linéaire d’une scène éclairée sans effets entre une capture WebGL réelle et le traceur, avec seuil de couleur distinct des seuils de silhouette et de profondeur.",
+      "negative": "Altérer gamma ou espace couleur : divergence détectée, avec mode de repli testé."
     },
     {
       "issue": 173,
@@ -313,11 +319,13 @@
         106,
         118,
         122,
-        138
+        138,
+        298,
+        300
       ],
-      "current": "Couples inertes, travail champ et fracture 1D ; pas de transaction de solveurs générique.",
-      "nextProof": "Porter un seul couple plaque–bassin sur un pas versionné, avec ledger volume/impulsion/travail et reprise.",
-      "negative": "Couple désactivé, signe inversé, échec après staging : aucune publication partielle."
+      "current": "Couples inertes, travail champ, fracture 1D et couple plaque–bassin sur un pas versionné avec registre de travail et reprise ; couplage coupé, signe inversé et échec tardif discriminent les tests ; pas de transaction de solveurs générique.",
+      "nextProof": "Extraire un port de couplage commun à deux couples existants, avec étagement, registre et rollback, sans changer leurs reçus.",
+      "negative": "Participant qui refuse après étagement de l’autre, ordre des participants permuté : mêmes reçus ou aucun."
     },
     {
       "issue": 178,
@@ -404,11 +412,12 @@
         218,
         221,
         278,
-        279
+        279,
+        298
       ],
-      "current": "Coupons et bacs bornés, exutoires 2D et optique séparée ; pas de couplage incliné complet visible.",
-      "nextProof": "Film sur rectangle incliné avec section d’ouverture connue et oracle de débit visqueux ; exporter ensuite une surface du même tick.",
-      "negative": "Cas fermé, perméabilité nulle et ouverture sous-maille ; l’optique ne modifie pas les reçus."
+      "current": "Coupons et bacs bornés, exutoires 2D, optique séparée et film mince sur rectangle incliné avec ouverture de section connue et surface exportée au même tick ; pas d’inertie, pas de coupon poreux couplé au film, aucun rendu de la surface.",
+      "nextProof": "Coupler un coupon poreux au film (masse absorbée distincte de la masse sortie) et rendre la surface exportée sur les deux adaptateurs.",
+      "negative": "Perméabilité nulle, orifice fermé, ouverture sous-maille ; l’optique ne modifie pas les reçus."
     },
     {
       "issue": 190,
@@ -447,10 +456,11 @@
         230,
         240,
         243,
-        272
+        272,
+        296
       ],
-      "current": "Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés ; assets GLB statiques préparés par l’hôte admis dans l’optique CPU, sans skin, morph ni texture.",
-      "nextProof": "Remplacer au tick, par ID/révision, l’asset édité d’un monde avancé, puis undo ; rendre le même artefact sur les deux adaptateurs.",
+      "current": "Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés ; assets GLB statiques préparés par l’hôte admis dans l’optique CPU ; révision d’un asset statique remplacée entre deux ticks côté Three, avec annulation, sans effet sur le monde.",
+      "nextProof": "Montrer la même révision au même tick sur le traceur Rust ; mesurer mémoire résidente et temps de frame du remplacement sur matériel nommé.",
       "negative": "Ne jamais changer le collider, la pose ni les reçus lors du remplacement purement visuel ; détecter une arête dure perdue."
     }
   ]

@@ -33,6 +33,7 @@ try{
   const tarball=join(staging,packed[0].filename);
 
   npmConsumer('headless-consumer',[tarball],{headless:true});
+  npmConsumer('published-level-consumer',[tarball],{headless:true});
   npmConsumer('visual-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
 
   const rust=join(staging,'rust');
