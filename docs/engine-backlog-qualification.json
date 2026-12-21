@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "c1aac5f9f40630a5aba0c33cebcfbed946d411a2",
+  "baseline": "f342caf255ab3268de294256e6efeec5bb5d184b",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     167,
@@ -9,6 +9,7 @@
     170,
     172,
     174,
+    175,
     176,
     180
   ],
@@ -50,7 +51,7 @@
         278,
         298
       ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré.",
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés.",
       "nextProof": "Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.",
       "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
     },
@@ -95,9 +96,10 @@
         311,
         312,
         316,
-        317
+        317,
+        320
       ],
-      "current": "Sept lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #172, #174, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Huit lots clos case par case sur l’arbre intégrant main (#168, #169, #170, #172, #174, #175, #176, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -168,27 +170,6 @@
       "current": "Remplacement par étapes, résidence d’assets et cellules de collision streamed avec résidence asynchrone bornée ; boîtes fixes déclarées seulement, sans terrain, grandes coordonnées ni mesure mémoire.",
       "nextProof": "Streamer des tuiles de terrain avec rendu et collider publiés ensemble ; mesurer pic, p95/p99 et mémoire sur un trajet rejoué.",
       "negative": "Annuler ou corrompre B ; A reste seule paire rendu/collider valide."
-    },
-    {
-      "issue": 175,
-      "track": "physics",
-      "title": "Mécanique rigide et moteurs",
-      "status": "partial",
-      "dependsOn": [
-        166,
-        167
-      ],
-      "mergedWitnesses": [
-        18,
-        46,
-        94,
-        222,
-        227,
-        285
-      ],
-      "current": "Oracles rigides et impulsions ; butées et moteur de vitesse borné sur charnière Web avec budget de travail ; le moteur du backend Web est mesuré inutilisable et la parité native n’a pas été remesurée.",
-      "nextProof": "Remesurer le moteur natif contre la même loi ; pente, empilement et corps rapide avec dérive, pénétration et coût.",
-      "negative": "Signe inversé ou moteur désactivé doit échouer ; diagnostic sans effet sur le rejeu."
     },
     {
       "issue": 177,
