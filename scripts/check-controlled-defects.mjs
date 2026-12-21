@@ -33,7 +33,8 @@ export function validate(defects) {
 export const failed = output => [...output.matchAll(/^not ok \d+ - (.*)$/gm)].map(match => match[1]);
 
 function runTests(tests) {
-  const done = spawnSync(process.execPath, ['--test', ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  // The reporter is named: the default differs between Node versions when the output is not a terminal.
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
   if (done.error) throw done.error;
   return {status: done.status, failures: failed(done.stdout ?? '')};
 }
