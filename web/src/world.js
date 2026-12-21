@@ -1,6 +1,6 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT,PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRigidShape} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {validateSceneV2} from './scene-schema.js';
 import {registerCommittedBoxWorld} from './committed-box-state.js';
@@ -52,11 +52,17 @@ function normalize(source,assetCatalog){
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     if(b.activation!==undefined){
       const node=sceneNodes.get(b.id);
-      if(b.activation!=='host'||b.mode!=='dynamic'||b.shape?.kind!=='sphere'||
-         node.primitive?.kind!=='sphere'||node.primitive.radius!==b.shape.radius||
+      // The collider must be the authored primitive itself, never derived
+      // from a render mesh: each admitted kind states its own dimensions.
+      const shape=b.shape, primitive=node.primitive;
+      const matching=shape?.kind!==primitive?.kind?false
+        :shape.kind==='sphere'?primitive.radius===shape.radius
+        :shape.kind==='box'?boxExtents(shape.halfExtents)&&[primitive.width,primitive.height,primitive.depth].every((v,i)=>v===2*shape.halfExtents[i])
+        :shape.kind==='capsule'&&primitive.radius===shape.radius&&primitive.halfHeight===shape.halfHeight;
+      if(b.activation!=='host'||b.mode!=='dynamic'||!matching||
          (node.scale!==undefined&&node.scale!==1)||
          Object.keys(b).some(key=>!['id','mode','shape','activation'].includes(key)))
-        throw new TypeError('Host spawn requires a reserved dynamic sphere matching its unscaled scene primitive');
+        throw new TypeError('Host spawn requires a reserved dynamic sphere, box or capsule matching its unscaled scene primitive');
       reserved.add(b.id);
     }
     if (b.resizeBox!==undefined) {
@@ -190,9 +196,9 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));
     const hostRemovable=id=>dynamicBodies.has(id)&&!jointEndpoints.has(id);
-    const add=id=>{
+    const add=(id,birth={})=>{
       const spec=authoredBodies.get(id), node=sceneNodes.get(id);
-      world.addRigidBody(id,{...spec,position:node.position??[0,0,0],rotation:quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
+      world.addRigidBody(id,{...spec,position:birth.position??node.position??[0,0,0],rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
     };
     if(snapshot){
       for(const row of list(snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')){
@@ -694,12 +700,16 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       despawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const spawns=[], adding=new Set();
       for(const command of list(options.spawns===undefined?[]:options.spawns,32,'host spawns')){
-        object(command,['body','atTick'],'host spawn');
-        const {body,atTick}=command;
-        if(!reserved.has(body)||births.has(body)||adding.has(body)||atTick!==current)
+        object(command,['body','atTick','position','rotation'],'host spawn');
+        const {body,atTick,position,rotation}=command;
+        // The optional birth pose is checked here with the backend's own
+        // bounds, so nothing can fail after the solver interval has run.
+        if(!reserved.has(body)||births.has(body)||adding.has(body)||atTick!==current||
+           (position!==undefined&&!vec(position,3,-DYNAMIC_POSITION_LIMIT,DYNAMIC_POSITION_LIMIT))||
+           (rotation!==undefined&&(!vec(rotation,4,-1,1)||Math.abs(Math.hypot(...rotation)-1)>1e-4)))
           throw new TypeError('Invalid, conflicting or stale host spawn');
         adding.add(body);
-        spawns.push({body,atTick});
+        spawns.push({body,atTick,...(position===undefined?{}:{position:[...position]}),...(rotation===undefined?{}:{rotation:[...rotation]})});
       }
       spawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const transitStarts=transitBodies.size?new Map():undefined;
@@ -759,7 +769,7 @@ export async function createWorld(source,{snapshot,journalLimit=1024,assetCatalo
       // A birth is admitted into the new committed state, not the solver's
       // previous interval. Populate Rapier's queries before exposing it.
       if(spawns.length){
-        for(const {body:id} of spawns)add(id);
+        for(const {body:id,position,rotation} of spawns)add(id,{position,rotation});
         world.refreshQueries();
         for(const {body:id} of spawns)births.set(id,{id,tick:tickNow()});
       }
