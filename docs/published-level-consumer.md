@@ -39,7 +39,7 @@ nothing else:
 
 The script also imports, with their types, the other entry points delivered
 with these features (`pose-blend`, `prediction`, `cell-residency`,
-`thin-film`, `scene-primitives`, `asset-revisions` types), so their
+`thin-film`, `scene-primitives`, `entities`, `asset-revisions` types), so their
 declarations are compiled by a consumer with `--strict
 --noUncheckedIndexedAccess --skipLibCheck false`.
 

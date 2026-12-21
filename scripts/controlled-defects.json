@@ -200,6 +200,174 @@
    "fails": [
     "cylinder: drawn"
    ]
+  },
+  {
+   "id": "ent-stale-generation-accepted",
+   "issue": 169,
+   "why": "a command bound to an earlier generation of a body is accepted",
+   "file": "web/src/world.js",
+   "find": "      if(generation!==undefined&&(!int(generation,0,MAX_TICK)||generation!==rigidBodyGeneration(body)))",
+   "replace": "      if(generation!==undefined&&(!int(generation,0,MAX_TICK)))",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "cycle, stale generation, overflow and a refusal at the end of a batch leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "ent-double-birth-in-one-batch",
+   "issue": 169,
+   "why": "the same identity may be born twice in one batch",
+   "file": "web/src/world.js",
+   "find": "births.has(body))||adding.has(body)||atTick!==current||",
+   "replace": "births.has(body))||atTick!==current||",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "cycle, stale generation, overflow and a refusal at the end of a batch leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "ent-restore-forgets-births",
+   "issue": 169,
+   "why": "a restored world does not know which reserved bodies were born",
+   "file": "web/src/world.js",
+   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')",
+   "replace": "[],reserved.size,'snapshot births')",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "cold replay and restore from a checkpoint give the same receipts and the same poses for every part"
+   ]
+  },
+  {
+   "id": "ent-journal-omits-births",
+   "issue": 169,
+   "why": "the receipt does not record the births it performed",
+   "file": "web/src/world.js",
+   "find": "        receipt.spawns=spawns;\n",
+   "replace": "",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "cold replay and restore from a checkpoint give the same receipts and the same poses for every part"
+   ]
+  },
+  {
+   "id": "ent-parts-ignore-the-world-pose",
+   "issue": 169,
+   "why": "parts are placed from the authored transform of their root, not from the world",
+   "file": "web/src/entities.js",
+   "find": "        position=[...pose.position];rotation=rotationOf({quaternion:pose.rotation});",
+   "replace": "        rotation=rotationOf({quaternion:pose.rotation});",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-propagation-order-reversed",
+   "issue": 169,
+   "why": "a child's matrix is multiplied on the wrong side of its parent's",
+   "file": "web/src/entities.js",
+   "find": "      const matrix=multiply(above.matrix,compose(position,rotation,scale));",
+   "replace": "      const matrix=multiply(compose(position,rotation,scale),above.matrix);",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-euler-order",
+   "issue": 169,
+   "why": "authored degrees are composed about Z, then Y, then X",
+   "file": "web/src/entities.js",
+   "find": "  return [s1*c2*c3+c1*s2*s3,c1*s2*c3-s1*c2*s3,c1*c2*s3+s1*s2*c3,c1*c2*c3-s1*s2*s3];",
+   "replace": "  return [s1*c2*c3-c1*s2*s3,c1*s2*c3+s1*c2*s3,c1*c2*s3-s1*s2*c3,c1*c2*c3+s1*s2*s3];",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-absent-not-reported",
+   "issue": 169,
+   "why": "an entity the world does not hold is silently dropped",
+   "file": "web/src/entities.js",
+   "find": "        if(!pose){absent.push(node.id);continue;}",
+   "replace": "        if(!pose){continue;}",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-retire-without-generation",
+   "issue": 169,
+   "why": "a retire batch is not bound to the generation the world holds",
+   "file": "web/src/entities.js",
+   "find": "    return {body,atTick,generation:reference.generation};",
+   "replace": "    return {body,atTick};",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-birth-pose-ignored",
+   "issue": 169,
+   "why": "the birth pose chosen by the host is dropped from the batch",
+   "file": "web/src/entities.js",
+   "find": "  return ids.map(body=>({body,atTick,...structuredClone(placements[body]??{})}));",
+   "replace": "  return ids.map(body=>({body,atTick}));",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "two copies are born in one tick, one is turned, the other retired: poses, parts, queries and receipts agree"
+   ]
+  },
+  {
+   "id": "ent-lifetime-always-authored",
+   "issue": 169,
+   "why": "the schema says every entity is in the world from the first tick",
+   "file": "web/src/entities.js",
+   "find": "      lifetime:body?.activation??'authored',",
+   "replace": "      lifetime:'authored',",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "the component schema: one record per root, its lifetime, components and parts in propagation order"
+   ]
+  },
+  {
+   "id": "ent-parts-out-of-order",
+   "issue": 169,
+   "why": "parts are listed children first",
+   "file": "web/src/entities.js",
+   "find": "      parts:ordered.filter(entry=>entry.root===root&&entry.node!==root).map(entry=>entry.node.id)};",
+   "replace": "      parts:ordered.filter(entry=>entry.root===root&&entry.node!==root).map(entry=>entry.node.id).reverse()};",
+   "tests": [
+    "test/entities.test.mjs"
+   ],
+   "fails": [
+    "the component schema: one record per root, its lifetime, components and parts in propagation order"
+   ]
   }
  ]
 }
