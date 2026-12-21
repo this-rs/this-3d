@@ -1,0 +1,87 @@
+// Reproducible negative controls. Each entry of controlled-defects.json puts
+// one deliberate defect into a source file, runs the witness tests that are
+// supposed to notice, and requires them to fail. The file is restored whatever
+// happens. A defect nobody notices, or one whose `find` text is gone, fails
+// this script.
+//
+//   node scripts/check-controlled-defects.mjs [--issue 168] [--id geo-...]
+import {spawnSync} from 'node:child_process';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const manifest = JSON.parse(readFileSync(new URL('controlled-defects.json', import.meta.url), 'utf8'));
+
+export function validate(defects) {
+  const seen = new Set();
+  for (const defect of defects) {
+    const {id, issue, why, file, find, replace, tests, command, fails} = defect;
+    const text = value => typeof value === 'string' && value.length > 0;
+    if (!text(id) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id) || seen.has(id)) throw new TypeError('defect ID missing, malformed or repeated: ' + id);
+    seen.add(id);
+    if (!Number.isInteger(issue) || !text(why) || !text(file) || !text(find) || typeof replace !== 'string' || find === replace)
+      throw new TypeError(id + ': issue, why, file, find and a different replace are required');
+    // The witness is either node tests, whose failed names are read, or one command run from web/, whose output is read.
+    const list = value => Array.isArray(value) && value.length > 0 && value.every(text);
+    if ((tests === undefined) === (command === undefined) || !list(tests ?? command) || !list(fails))
+      throw new TypeError(id + ': exactly one of tests and command, and fails, are non-empty lists');
+    if (Object.keys(defect).some(key => !['id', 'issue', 'why', 'file', 'find', 'replace', 'tests', 'command', 'fails'].includes(key)))
+      throw new TypeError(id + ': unknown field');
+  }
+  return defects;
+}
+
+// Names of the top-level tests that failed, from node's TAP output.
+export const failed = output => [...output.matchAll(/^not ok \d+ - (.*)$/gm)].map(match => match[1]);
+
+function runWitness({tests, command}) {
+  if (tests) return runTests(tests);
+  const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  if (done.error) throw done.error;
+  // A command has no test names: `fails` is looked for in what it printed.
+  return {status: done.status, failures: [(done.stdout ?? '') + (done.stderr ?? '')]};
+}
+function runTests(tests) {
+  // The reporter is named: the default differs between Node versions when the output is not a terminal.
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  if (done.error) throw done.error;
+  return {status: done.status, failures: failed(done.stdout ?? '')};
+}
+
+export function check(defects, {log = () => {}} = {}) {
+  const baselines = new Map(), results = [];
+  for (const defect of defects) {
+    const key = (defect.tests ?? defect.command).join(' ');
+    if (!baselines.has(key)) {
+      const clean = runWitness(defect);
+      if (clean.status !== 0) throw new Error('the witness fails before any defect: ' + key + ' → ' + clean.failures.join(' | ').slice(-2000));
+      baselines.set(key, true);
+    }
+    const path = root + defect.file, original = readFileSync(path, 'utf8');
+    const count = original.split(defect.find).length - 1;
+    if (count !== 1) throw new Error(defect.id + ': `find` occurs ' + count + ' times in ' + defect.file + ' (expected once)');
+    let outcome;
+    try {
+      writeFileSync(path, original.replace(defect.find, defect.replace));
+      outcome = runWitness(defect);
+    } finally {
+      writeFileSync(path, original);
+    }
+    const missing = defect.fails.filter(name => !outcome.failures.some(failure => failure.includes(name)));
+    const detected = outcome.status !== 0 && missing.length === 0;
+    results.push({id: defect.id, issue: defect.issue, detected, failures: defect.tests ? outcome.failures : [], missing});
+    log((detected ? 'detected  ' : 'SURVIVED  ') + '#' + defect.issue + ' ' + defect.id + (detected ? '' : ' — expected to fail: ' + missing.join(' | ')));
+  }
+  return results;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const option = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
+  const issue = option('--issue'), id = option('--id');
+  const selected = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && (id === undefined || defect.id === id));
+  if (!selected.length) { console.error('no controlled defect selected'); process.exit(1); }
+  const results = check(selected, {log: line => console.log(line)});
+  const survived = results.filter(result => !result.detected);
+  console.log(JSON.stringify({defects: results.length, detected: results.length - survived.length, survived: survived.map(result => result.id)}));
+  process.exit(survived.length ? 1 : 0);
+}

@@ -1,0 +1,205 @@
+{
+ "about": "Deliberate defects and the witness tests that must fail on each. Run with node scripts/check-controlled-defects.mjs.",
+ "defects": [
+  {
+   "id": "geo-cylinder-half-height-contract",
+   "issue": 168,
+   "why": "the contract takes a cylinder's height for its half height",
+   "file": "web/src/scene-primitive-contract.js",
+   "find": "    case 'cylinder': return [p.radius,p.height/2,p.radius];",
+   "replace": "    case 'cylinder': return [p.radius,p.height,p.radius];",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "the contract, the scene table and the shared fixture state the same vocabulary"
+   ]
+  },
+  {
+   "id": "geo-capsule-half-height-contract",
+   "issue": 168,
+   "why": "the contract forgets the caps of a capsule",
+   "file": "web/src/scene-primitive-contract.js",
+   "find": "    case 'capsule': return [p.radius,p.halfHeight+p.radius,p.radius];",
+   "replace": "    case 'capsule': return [p.radius,p.halfHeight,p.radius];",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "the contract, the scene table and the shared fixture state the same vocabulary"
+   ]
+  },
+  {
+   "id": "geo-cylinder-half-height-collider",
+   "issue": 168,
+   "why": "the exact collider of a cylinder is given its full height as half height",
+   "file": "web/src/scene-primitive-contract.js",
+   "find": "{kind:'cylinder',radius:p.radius*sx,halfHeight:p.height*sy/2}",
+   "replace": "{kind:'cylinder',radius:p.radius*sx,halfHeight:p.height*sy}",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "the exact collider of each solid has the contract extents in the world, along rotated axes"
+   ]
+  },
+  {
+   "id": "geo-capsule-half-height-three",
+   "issue": 168,
+   "why": "Three is given the capsule's half height as the length of its cylindrical part",
+   "file": "web/src/scene-v2.js",
+   "find": "case 'capsule': return new CapsuleGeometry(p.radius??.5,2*(p.halfHeight??.5),",
+   "replace": "case 'capsule': return new CapsuleGeometry(p.radius??.5,(p.halfHeight??.5),",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "Three draws every primitive at the contract extents, pivot, axes, normals and UV range"
+   ]
+  },
+  {
+   "id": "geo-cylinder-half-height-physics",
+   "issue": 168,
+   "why": "the physics backend is handed twice the declared half height of a cylinder",
+   "file": "web/src/physics.js",
+   "find": "if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(shape.halfHeight,shape.radius);",
+   "replace": "if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(2*shape.halfHeight,shape.radius);",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "the exact collider of each solid has the contract extents in the world, along rotated axes"
+   ]
+  },
+  {
+   "id": "geo-editor-refused-batch-forgets-redo",
+   "issue": 168,
+   "why": "a batch that will be refused has already cleared the redo history",
+   "file": "web/src/scene-editor.js",
+   "find": "  function publish(expectedRevision, candidate) {\n    validateSceneV2(candidate, validation);",
+   "replace": "  function publish(expectedRevision, candidate) {\n    future.length = 0;\n    validateSceneV2(candidate, validation);",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "an editor batch with an unknown field or a non-finite size is refused whole, for every kind"
+   ]
+  },
+  {
+   "id": "geo-editor-publishes-before-validation",
+   "issue": 168,
+   "why": "the candidate document becomes current before it is validated",
+   "file": "web/src/scene-editor.js",
+   "find": "  function publish(expectedRevision, candidate) {\n    validateSceneV2(candidate, validation);",
+   "replace": "  function publish(expectedRevision, candidate) {\n    const kept = current; current = candidate;\n    validateSceneV2(candidate, validation);\n    current = kept;",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "an editor batch with an unknown field or a non-finite size is refused whole, for every kind",
+    "each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo"
+   ]
+  },
+  {
+   "id": "geo-editor-undo-drops-history",
+   "issue": 168,
+   "why": "an edit keeps only the latest earlier state",
+   "file": "web/src/scene-editor.js",
+   "find": "    remember(past, current);\n    current = candidate;",
+   "replace": "    past.length = 0;\n    remember(past, current);\n    current = candidate;",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo"
+   ]
+  },
+  {
+   "id": "geo-editor-quaternion-not-stored",
+   "issue": 168,
+   "why": "a rotation patch is accepted but not written to the document",
+   "file": "web/src/scene-editor.js",
+   "find": "            if (key === 'quaternion') delete node.rotation;",
+   "replace": "            if (key === 'quaternion') { delete node.rotation; delete node.quaternion; }",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo"
+   ]
+  },
+  {
+   "id": "geo-three-euler-order",
+   "issue": 168,
+   "why": "the renderer applies the node rotation in another order",
+   "file": "web/src/scene-v2.js",
+   "find": "    if(spec.quaternion)visual.quaternion.fromArray(spec.quaternion).normalize();",
+   "replace": "    if(spec.quaternion)visual.quaternion.fromArray(spec.quaternion).normalize().invert();",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo",
+    "Three draws every primitive at the contract extents, pivot, axes, normals and UV range"
+   ]
+  },
+  {
+   "id": "geo-three-quad-is-a-plane",
+   "issue": 168,
+   "why": "the quad is drawn lying down, like a plane",
+   "file": "web/src/scene-v2.js",
+   "find": "    case 'quad': return new PlaneGeometry(p.width??1,p.height??1);",
+   "replace": "    case 'quad': return new PlaneGeometry(p.width??1,p.height??1).rotateX(-Math.PI/2);",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo"
+   ]
+  },
+  {
+   "id": "geo-doc-version-stale",
+   "issue": 168,
+   "why": "the published coverage names a Three version the tree does not use",
+   "file": "docs/scene-primitives.md",
+   "find": "| Kind | Three 0.187.0 (`scene-v2`)",
+   "replace": "| Kind | Three 0.186.0 (`scene-v2`)",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "the published coverage names the versions this tree actually uses"
+   ]
+  },
+  {
+   "id": "geo-browser-arrow-without-head",
+   "issue": 168,
+   "why": "the arrow is drawn as its shaft only",
+   "file": "web/src/scene-v2.js",
+   "find": "[r,l*.17],[r*2.6,l*.17],[0,l/2]]",
+   "replace": "[r,l*.17],[r,l*.17],[0,l/2]]",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow: drawn"
+   ]
+  },
+  {
+   "id": "geo-browser-cylinder-height",
+   "issue": 168,
+   "why": "WebGL is given half the declared height of a cylinder",
+   "file": "web/src/scene-v2.js",
+   "find": "case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,",
+   "replace": "case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,(p.height??1)/2,",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "cylinder: drawn"
+   ]
+  }
+ ]
+}

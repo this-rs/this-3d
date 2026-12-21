@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: primitive silhouettes in WebGL</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<canvas width="300" height="300"></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {WebGLRenderer} from 'three';
+import {buildSceneV2} from '/src/scene-v2.js';
+
+// Three metres across 300 pixels: one pixel is one centimetre, as in
+// crates/optics/tests/primitive_contract.rs.
+const SIZE = 300, METRES_PER_PIXEL = .01;
+const canvas = document.querySelector('canvas');
+const renderer = new WebGLRenderer({canvas, antialias: false, alpha: true, preserveDrawingBuffer: true});
+renderer.setPixelRatio(1);
+renderer.setSize(SIZE, SIZE, false);
+renderer.setClearColor(0x000000, 0);
+const gl = renderer.getContext(), pixels = new Uint8Array(SIZE * SIZE * 4);
+
+// Half extents of what was drawn along the image X and Y axes, in metres, or null when nothing is.
+function silhouette(primitive, quaternion, position, up) {
+  const built = buildSceneV2({version: '2',
+    camera: {kind: 'orthographic', position, target: [0, 0, 0], up, left: -1.5, right: 1.5, bottom: -1.5, top: 1.5, far: 50},
+    lights: [{kind: 'ambient'}],
+    nodes: [{id: 'shape', primitive, ...(quaternion ? {quaternion} : {})}]});
+  try {
+    renderer.render(built.scene, built.camera);
+    gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let x0 = SIZE, x1 = -1, y0 = SIZE, y1 = -1, drawn = 0;
+    for (let i = 0; i < SIZE * SIZE; i++) if (pixels[4 * i + 3]) {
+      const x = i % SIZE, y = (i - x) / SIZE;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      drawn++;
+    }
+    return drawn ? {x: (x1 - x0 + 1) * METRES_PER_PIXEL / 2, y: (y1 - y0 + 1) * METRES_PER_PIXEL / 2, drawn} : null;
+  } finally { built.dispose(); }
+}
+// Measured half extents [x, y, z] from three views; an axis no view can see is zero.
+function measured(primitive, quaternion) {
+  const front = silhouette(primitive, quaternion, [0, 0, 10], [0, 1, 0]);
+  const side = silhouette(primitive, quaternion, [10, 0, 0], [0, 1, 0]);
+  const top = silhouette(primitive, quaternion, [0, 10, 0], [0, 0, -1]);
+  return {half: [front?.x ?? top?.x ?? 0, front?.y ?? side?.y ?? 0, side?.x ?? top?.y ?? 0],
+    views: {front: front?.drawn ?? 0, side: side?.drawn ?? 0, top: top?.drawn ?? 0}};
+}
+window.primitiveDisplay = cases => {
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  return {
+    renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    version: gl.getParameter(gl.VERSION),
+    lost: gl.isContextLost(),
+    rows: cases.map(({name, primitive}) => ({name,
+      straight: measured(primitive),
+      // 120 degrees about (1,1,1): X goes to Y, Y to Z, Z to X.
+      turned: measured(primitive, [.5, .5, .5, .5])})),
+  };
+};
+document.getElementById('result').textContent = 'ready';
+</script>

@@ -57,7 +57,7 @@ One hand-written fixture,
 with explicit and with default dimensions: authored half extents, the exact
 collider, and what the Rust renderer draws. Both sides load it.
 
-| Kind | Three 0.187.0 (`scene-v2`) | Rust tracer (`this-3d-optics`, used by Leptos) | Rapier collider 0.21.0 |
+| Kind | Three 0.187.0 (`scene-v2`) | Rust tracer (`this-3d-optics` 0.1.0, used by Leptos) | Rapier collider 0.21.0 |
 | --- | --- | --- | --- |
 | box | extents, pivot, rotated axes, UV 0..1 | extents | extents along rotated axes |
 | sphere | same; U overshoots 0..1 by half a segment at the poles | extents | same |
@@ -70,6 +70,12 @@ collider, and what the Rust renderer draws. Both sides load it.
 - **Three**: geometry bounds within 2 µm of the contract at both quality
   levels, bounds symmetric about the pivot, a corner carried by the node
   matrix to the analytically rotated position.
+- **Three in a real browser**: `web/scripts/primitive-display-browser.cjs`
+  draws every case through WebGL in Chrome (158 on a software rasteriser
+  here and on CI), straight and turned so that no axis stays in place, and
+  measures the silhouette through the same three orthographic views at 1 cm
+  per pixel: all 28 are within one pixel of the contract, arrow head and
+  capsule caps included. A flat shape seen edge-on draws nothing.
 - **Rust tracer**: silhouettes rendered through three orthographic views at
   1 cm per pixel, within one pixel of the declared extents. A `gap` is
   declared in the fixture exactly where the measurement differs from the
@@ -87,7 +93,34 @@ arrow has no head. That is a declared difference, not parity.
 ```sh
 cd web && npm ci --ignore-scripts && node --test test/scene-primitives.test.mjs
 cargo test --locked -p this-3d-optics --test primitive_contract
+cd web && node scripts/primitive-display-browser.cjs    # needs Chrome; set CHROME_PATH or install playwright's
+node scripts/check-controlled-defects.mjs --issue 168   # fourteen deliberate defects, each must fail its witness
 ```
+
+**The whole authoring chain, per shape.** For one parametrized case of each
+of the seven kinds: the document is validated, the shape is added by an
+editor batch and turned by a second one (a rotation that leaves no axis in
+place), the snapshot is serialized to text and read back identical, an
+editor opened on that text holds the same document, and Three is given the
+contract bounds about the pivot, at the authored place, along the turned
+axes, with unit or face normals and UVs spanning 0..1. Undoing the turn
+restores the previous text and the straight axes; undoing the addition
+removes the shape and leaves the earlier ones; redoing both gives the very
+same text. A mixed batch refused afterwards (a valid addition with a
+non-finite one, a valid move with a non-finite scale) leaves the document
+and all fourteen undo steps intact.
+
+**Controlled defects, reproducible.** `scripts/controlled-defects.json`
+lists fourteen defects for this lot and the witness each must fail; CI
+applies them one by one. Two of them are seen by the browser measurement:
+an arrow drawn without its head and a cylinder of half its height. Five change a half-height factor — in the contract
+(cylinder, capsule), in the exact collider, in what Three is given, and in
+what the physics backend is handed — and are caught by the analytic
+fixture or by the comparison with the collider in the world. The others are
+an editor that clears redo before validating, publishes before validating,
+keeps a single undo step or drops a rotation; a renderer that inverts the
+node rotation or lays the quad down; and a coverage table naming a Three
+version the tree does not use.
 
 The web test also checks that the validator and the contract accept and
 refuse the same primitives, that a real world admits the document whose
@@ -102,8 +135,8 @@ plane given for a quad are measured and refused.
 
 ## Not covered
 
-No GPU output: the tracer is measured on its CPU path and Three on its
-geometry, not on rendered pixels. No UV, normal or texture comparison
-between the two renderers. No new primitive, no cone or torus, no
+The browser measurement is a silhouette on a software rasteriser: no colour,
+no lighting, no hardware GPU. The tracer is measured on its CPU path. No UV,
+normal or texture comparison between the two renderers. No new primitive, no cone or torus, no
 per-backend tessellation budget, and no change to what either renderer
 draws: the capsule and arrow gaps are recorded, not closed.

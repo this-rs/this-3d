@@ -200,3 +200,84 @@ test('an editor batch with an unknown field or a non-finite size is refused whol
   equal(editor.redo(2),3);
   deepEqual(editor.snapshot().nodes.map(node=>node.id),['reference','good']);
 });
+
+test('each shape goes through the whole authoring chain: document, validation, editor batch, serialization, display, undo and redo',()=>{
+  // One parametrized case per kind: dimensions that are not the defaults.
+  const shaped=Object.keys(PRIMITIVE_CONTRACT.kinds).map(kind=>cases.find(c=>c.primitive.kind===kind&&Object.keys(c.primitive).length>1));
+  equal(shaped.length,7);ok(shaped.every(Boolean));
+  const source={version:'2',nodes:[{id:'origin',primitive:{kind:'box'}}]};
+  validateSceneV2(source);
+  const editor=createSceneEditor(source);
+  // What a renderer is given for one node: bounds, pivot, a corner, normals and UVs.
+  const shown=(document,id,primitive)=>{
+    const built=buildSceneV2(document);
+    try{
+      built.scene.updateMatrixWorld(true);
+      const object=built.objects.get(id),{geometry}=object;
+      geometry.computeBoundingBox();
+      const normals=geometry.attributes.normal.array,uvs=geometry.attributes.uv?.array,{normal}=PRIMITIVE_CONTRACT.kinds[primitive.kind];
+      for(let k=0;k<normals.length;k+=3){
+        const n=[normals[k],normals[k+1],normals[k+2]];
+        ok(normal?all(n,normal,1e-6):near(Math.hypot(...n),1,1e-4),id+' normals');
+      }
+      if(primitive.kind!=='arrow')ok(uvs&&Math.max(...uvs)>.99&&Math.min(...uvs)<.01&&uvs.every(v=>v>-.03&&v<1.03),id+' UVs');
+      return {max:geometry.boundingBox.max.toArray(),min:geometry.boundingBox.min.toArray(),
+        pivot:object.getWorldPosition(new Vector3()).toArray(),
+        corner:(half=>new Vector3(...half).applyMatrix4(object.matrixWorld).toArray())(primitiveHalfExtents(primitive))};
+    }finally{built.dispose();}
+  };
+  let revision=0;
+  shaped.forEach(({name,primitive,half},i)=>{
+    const id='shape-'+i,position=[3*i-9,1.5,-2];
+    // Editor batches: the shape is added, then turned so that no axis stays in place.
+    revision=editor.applyTopology(revision,[{kind:'addPrimitive',id,primitive,position}]);
+    const added=JSON.stringify(editor.snapshot());
+    revision=editor.apply(revision,[{id,quaternion:cycle}]);
+    // Serialization: the text is the document, and an editor opened on it holds the same document.
+    const text=JSON.stringify(editor.snapshot()),reread=JSON.parse(text);
+    deepEqual(reread,editor.snapshot());
+    validateSceneV2(reread);
+    deepEqual(createSceneEditor(reread).snapshot(),reread);
+    deepEqual(reread.nodes.find(node=>node.id===id),{id,primitive,position,quaternion:cycle});
+    // Display: contract bounds about the pivot, at the authored place, along the turned axes.
+    const drawn=shown(reread,id,primitive);
+    ok(all(drawn.max,half)&&all(drawn.min,half.map(v=>-v)),name+' bounds '+drawn.max);
+    deepEqual(drawn.pivot,position);
+    ok(all(drawn.corner,turned(half).map((v,k)=>v+position[k]),1e-5),name+' turned corner '+drawn.corner);
+    // Undo the turn: same bounds and pivot, axes back in place.
+    revision=editor.undo(revision);
+    equal(JSON.stringify(editor.snapshot()),added);
+    const straight=shown(editor.snapshot(),id,primitive);
+    ok(all(straight.max,half)&&all(straight.corner,half.map((v,k)=>v+position[k]),1e-5),name+' after undo');
+    // Undo the addition: the shape is gone, the earlier ones are untouched.
+    revision=editor.undo(revision);
+    deepEqual(editor.snapshot().nodes.map(node=>node.id),['origin',...shaped.slice(0,i).map((_,k)=>'shape-'+k)]);
+    // Redo both: the very same text.
+    revision=editor.redo(editor.redo(revision));
+    equal(JSON.stringify(editor.snapshot()),text);
+    equal(editor.canRedo,false);
+  });
+  equal(editor.snapshot().nodes.length,8);
+  // A refused mixed batch in the middle of that history loses none of it.
+  const before=JSON.stringify(editor.snapshot());
+  throws(()=>editor.applyTopology(revision,[{kind:'addPrimitive',id:'late',primitive:{kind:'sphere'}},
+    {kind:'addPrimitive',id:'broken',primitive:{kind:'capsule',halfHeight:Infinity}}]),/primitive/i);
+  throws(()=>editor.apply(revision,[{id:'shape-0',position:[0,0,0]},{id:'shape-1',scale:NaN}]),TypeError);
+  equal(JSON.stringify(editor.snapshot()),before);
+  for(let k=0;k<14;k++)revision=editor.undo(revision);
+  deepEqual(editor.snapshot(),source);
+  equal(editor.canUndo,false);
+});
+
+test('the published coverage names the versions this tree actually uses',()=>{
+  const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+  const doc=read('../../docs/scene-primitives.md'),lock=JSON.parse(read('../package-lock.json')).packages;
+  const three=lock['node_modules/three'].version,rapier=lock['node_modules/@dimforge/rapier3d-compat'].version;
+  const optics=/^version = "([^"]+)"/m.exec(read('../../crates/optics/Cargo.toml'))[1];
+  ok(doc.includes('Three '+three),'Three '+three);
+  ok(doc.includes('Rapier collider '+rapier),'Rapier '+rapier);
+  ok(doc.includes('`this-3d-optics` '+optics),'this-3d-optics '+optics);
+  // Every kind has a row, and both declared gaps of the tracer are in the table.
+  for(const kind of Object.keys(PRIMITIVE_CONTRACT.kinds))ok(new RegExp('^\\| `?'+kind+'`? ','m').test(doc),kind+' row');
+  ok(/\*\*gap\*\*: equal-volume cylinder/.test(doc)&&/\*\*gap\*\*: shaft cylinder only, no head/.test(doc));
+});
