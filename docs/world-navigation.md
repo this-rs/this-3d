@@ -81,7 +81,9 @@ decision.
   function: a unit direction in the ground plane towards the next waypoint,
   slowed over the last stretch, with the distance to the stretch being
   walked (`offPath`) and `done`. Before a link it returns no direction and
-  names the link. It reads no world; the host turns the direction into an
+  names the link even when its landing is already within horizontal reach.
+  After executing a link, the host advances `target` to the next index
+  (`path.length` if the link is final). The helper reads no world; the host turns the direction into an
   actor intent and passes `target` back on the next call.
 
 A controller is then a few lines of host code: validate the rest of the
