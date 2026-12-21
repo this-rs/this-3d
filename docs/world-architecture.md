@@ -32,8 +32,10 @@ a real Rapier execution path, not a document-only proposal.
   tickets are not durable; a restart requires fresh perception. In headless
   synchronous experiments, simply await the policy before calling the next step
   instead. Neither mode performs a live model call itself.
-- A trusted host may reserve a one-shot rigid sphere in the authored World.
-  Declare a root SceneV2 sphere of explicit radius and unit scale, and a
+- A trusted host may reserve a one-shot rigid sphere, box or capsule in the
+  authored World, optionally born at a host-chosen pose
+  ([contract](world-host-spawn.md)).
+  Declare a root SceneV2 primitive of explicit dimensions and unit scale, and a
   matching dynamic body with `activation:'host'`. That ID is absent from
   physical poses and queries until `step(commands,{spawns:[{body,atTick}]})`
   publishes the next tick. All commands validate before any state changes;

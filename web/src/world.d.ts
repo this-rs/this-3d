@@ -20,8 +20,8 @@ export type WorldDocument = {
         {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: {kind:'sphere';radius:number}; transit:'kinematic-sphere'}
       )) |
-      /** Physically absent until committed by the host; geometry is an unchanged authored sphere. */
-      {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}} |
+      /** Physically absent until committed by the host; the collider is exactly the unscaled root primitive. */
+      {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}|{kind:'box';halfExtents:Vec3Array}|{kind:'capsule';radius:number;halfHeight:number}} |
       /** Actor-free world; unscaled root primitive matches a fixed, unjointed single cuboid. */
       {id:string; mode:'fixed'; resizeBox:true; shape:{kind:'box';halfExtents:Vec3Array};
        activation?:never; sensor?:never; transit?:never; friction?:number; restitution?:number;
@@ -138,7 +138,8 @@ export type Observation = {tick: number; self: Pose; visible: Pose[]};
 /** Trusted-host resize for a matching fixed, unsensored, unjointed cuboid. */
 export type HostBoxResize = {body:string; atTick:number; halfExtents:Vec3Array};
 export type WorldBoxGeometry = Pose & {tick:number; halfExtents:Vec3Array};
-export type HostSpawn = {body:string; atTick:number};
+/** Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose. */
+export type HostSpawn = {body:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray};
 export type Spawn = {id:string; tick:number; position:Vec3Array};
 export type HostDespawn = {body: string; atTick: number; generation?: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
