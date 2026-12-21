@@ -962,6 +962,81 @@
    "fails": [
     "AssertionError"
    ]
+  },
+  {
+   "id": "render-array-colour-read-as-srgb",
+   "issue": 172,
+   "why": "A base colour given as numbers is read as sRGB instead of linear.",
+   "file": "web/src/scene-color.js",
+   "find": "Array.isArray(v)?new Color(...v):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
+   "replace": "Array.isArray(v)?new Color().setRGB(v[0],v[1],v[2],'srgb'):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "colour"
+   ]
+  },
+  {
+   "id": "render-field-of-view-widened",
+   "issue": 172,
+   "why": "The perspective camera is built two degrees wider than the document says.",
+   "file": "web/src/scene-v2.js",
+   "find": ":new PerspectiveCamera(c.fov??45,1,c.near??.1,c.far??100);",
+   "replace": ":new PerspectiveCamera((c.fov??45)+2,1,c.near??.1,c.far??100);",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "silhouette"
+   ]
+  },
+  {
+   "id": "render-context-not-swept",
+   "issue": 172,
+   "why": "What the renderer made for itself is left on the context when a scene is disposed.",
+   "file": "web/src/scene-v2.js",
+   "find": "finally{try{renderer?.dispose();}finally{tracker?.sweep();}}",
+   "replace": "finally{renderer?.dispose();}",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "what stays after dispose does not grow"
+   ]
+  },
+  {
+   "id": "render-disabled-effect-drawn",
+   "issue": 172,
+   "why": "An effect switched off is drawn all the same.",
+   "file": "web/src/scene-effects.js",
+   "find": "item.object.visible=spec.enabled!==false;",
+   "replace": "item.object.visible=true;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "disabled is the scene without it"
+   ]
+  },
+  {
+   "id": "render-stale-gl-state",
+   "issue": 172,
+   "why": "A scene is drawn from whatever WebGL state the previous scene left on the canvas.",
+   "file": "web/src/scene-v2.js",
+   "find": "    renderer.resetState();\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.cjs"
+   ],
+   "fails": [
+    "a scene mounted after a scene with a trail is drawn the same"
+   ]
   }
  ]
 }
