@@ -1,6 +1,6 @@
 # Qualification des 21 issues ouvertes de this-3d
 
-**Instantané du 15 décembre 2026 à `055c055a`.** Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 21 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 déjà clôturée est un prérequis, pas une 22e issue ouverte.
+**Instantané du 21 décembre 2026 à `ffb7cda9`.** Il remplace celui du 15 décembre (`055c055a`) et ajoute les PR fusionnées depuis, #245 à #292, lorsque leur description nomme l’issue ; quatorze PR sans issue nommée (#252, #254, #258 à #268, #273) ne sont pas attribuées, et les lignes dont le texte n’a pas changé n’ont pas été réauditées. Il sépare les acquis répertoriés des critères restant à vérifier ; il ne signifie ni que les 21 issues sont terminées, ni que les workflows historiques ont été réexécutés. #6, #14 et #15 restent des feuilles de route. #167 déjà clôturée est un prérequis, pas une 22e issue ouverte. #274, RFC ouverte le 17 décembre, n’a aucun témoin fusionné et n’est pas qualifiée ici.
 
 Source machine : [engine-backlog-qualification.json](engine-backlog-qualification.json). La vérification contrôle la structure et les omissions dans cet instantané. Elle ne déduit pas la dernière liste GitHub, n’exécute pas les témoins et ne clôture rien.
 
@@ -9,7 +9,7 @@ node scripts/check-engine-backlog-qualification.mjs
 node --test scripts/check-engine-backlog-qualification.test.mjs
 ```
 
-**Ordre de traitement.** Valider en premier les fondations #168/#166/#169 sur une scène commune, pour débloquer éditeur, modules, streaming, réseau et navigation. Maintenir en parallèle un lot physique borné (#175/#185) et un lot assets/rendu (#170/#172/#209). Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
+**Ordre de traitement.** Les fondations #168/#166/#169 ont chacune reçu une tranche vérifiée ; il leur reste la parité native, le volume convexe et la transaction d’entités en bloc. Les lots sans aucun témoin depuis le 15 décembre sont #170, #172, #177, #185 et #209 : ils passent en tête, avec la remesure du moteur natif signalée par #175. Aucun écart qualité n’est déclaré clos sans le témoin positif, son négatif et l’arbre exact.
 
 ## Géométrie, ressources et rendu
 
@@ -23,27 +23,27 @@ GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés.
 
 ### [#168](https://github.com/this-rs/this-3d/issues/168) · Formes paramétriques
 
-Sept formes et édition inspectable ; pas de parité exhaustive des rôles et transformations.
+Sept formes, édition inspectable et contrat sans renderer vérifié sur Three, collider et traceur Rust ; le traceur dessine la capsule en cylindre de même volume et la flèche sans tête, écarts déclarés.
 
-- **Vérification :** Une scène paramétrée couvre pivots, UV, normales, rôles semantiques et collisions des sept formes en Three et Leptos.
+- **Vérification :** Fermer ou assumer les écarts capsule et flèche du traceur, puis comparer les deux renderers sur pixels rendus plutôt que sur géométrie et silhouettes.
 - **Contre-épreuve :** Muter demi-hauteur ou pivot : rendre le défaut visible et le refuser par un oracle spatial indépendant.
-- **Témoins de départ :** [#212](https://github.com/this-rs/this-3d/pull/212), [#225](https://github.com/this-rs/this-3d/pull/225), [#233](https://github.com/this-rs/this-3d/pull/233), [#234](https://github.com/this-rs/this-3d/pull/234), [#240](https://github.com/this-rs/this-3d/pull/240), [#243](https://github.com/this-rs/this-3d/pull/243).
+- **Témoins de départ :** [#212](https://github.com/this-rs/this-3d/pull/212), [#225](https://github.com/this-rs/this-3d/pull/225), [#233](https://github.com/this-rs/this-3d/pull/233), [#234](https://github.com/this-rs/this-3d/pull/234), [#240](https://github.com/this-rs/this-3d/pull/240), [#243](https://github.com/this-rs/this-3d/pull/243), [#249](https://github.com/this-rs/this-3d/pull/249), [#270](https://github.com/this-rs/this-3d/pull/270), [#289](https://github.com/this-rs/this-3d/pull/289).
 
 ### [#170](https://github.com/this-rs/this-3d/issues/170) · Ressources versionnées et cuisson
 
-Packs et cuisson de maillages déterministes ; pipeline incrémental généralisé et morphs non qualifiés.
+Packs et cuisson de maillages déterministes ; rig animé et morphs POSITION statiques bornés qualifiés à travers le pack hors ligne et un client installé ; pas de texture partagée entre ressources, pas de poids de morph animés ni de pipeline incrémental généralisé.
 
-- **Vérification :** Deux ressources partagent une texture ; un rig avec morph traverse un import hors ligne, l’invalidation ciblée et un client installé.
+- **Vérification :** Deux ressources partagent une texture avec invalidation ciblée ; un clip anime les poids de morph à travers le même pack.
 - **Contre-épreuve :** No-op PNG/GLB identiques ; échec tardif de cuisson conserve le pack précédent.
-- **Témoins de départ :** [#139](https://github.com/this-rs/this-3d/pull/139), [#141](https://github.com/this-rs/this-3d/pull/141), [#226](https://github.com/this-rs/this-3d/pull/226), [#230](https://github.com/this-rs/this-3d/pull/230).
+- **Témoins de départ :** [#139](https://github.com/this-rs/this-3d/pull/139), [#141](https://github.com/this-rs/this-3d/pull/141), [#226](https://github.com/this-rs/this-3d/pull/226), [#230](https://github.com/this-rs/this-3d/pull/230), [#245](https://github.com/this-rs/this-3d/pull/245), [#250](https://github.com/this-rs/this-3d/pull/250), [#251](https://github.com/this-rs/this-3d/pull/251), [#255](https://github.com/this-rs/this-3d/pull/255), [#269](https://github.com/this-rs/this-3d/pull/269).
 
 ### [#171](https://github.com/this-rs/this-3d/issues/171) · Animation composée et IK
 
-Échantillonnage et fondu de clips ; ne prouvent ni mélange masqué et IK, ni déplacement physique de l’avatar.
+Échantillonnage et fondu de clips, couches masquées, espace de mélange à un axe et root motion en sortie, sans renderer ; pas de machine à états, de retarget ni de jumeau Rust.
 
-- **Vérification :** Mélanger sur un rig de deux os, poser le pied par IK, puis comparer déplacement de racine à la collision sans renderer.
+- **Vérification :** Brancher le mélange sur l’animateur d’assets, reproduire les poses après restore et vérifier la parité Rust/JS ; mesurer le coût par rig.
 - **Contre-épreuve :** Demande hors portée et quaternion de signe opposé : borne et continuité attendues.
-- **Témoins de départ :** [#13](https://github.com/this-rs/this-3d/pull/13), [#19](https://github.com/this-rs/this-3d/pull/19), [#205](https://github.com/this-rs/this-3d/pull/205), [#206](https://github.com/this-rs/this-3d/pull/206).
+- **Témoins de départ :** [#13](https://github.com/this-rs/this-3d/pull/13), [#19](https://github.com/this-rs/this-3d/pull/19), [#205](https://github.com/this-rs/this-3d/pull/205), [#206](https://github.com/this-rs/this-3d/pull/206), [#283](https://github.com/this-rs/this-3d/pull/283).
 
 ### [#172](https://github.com/this-rs/this-3d/issues/172) · Rendu Three et Leptos
 
@@ -55,19 +55,19 @@ Parités ciblées (dont identifiants terrain), matériaux et transferts optimis�
 
 ### [#178](https://github.com/this-rs/this-3d/issues/178) · Charge, appareils et résilience
 
-Des mesures CPU/GPU ciblées et tests de ressources ne couvrent pas tous les profils.
+Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4× avec portail de budget ; aucun profil matériel n’est qualifié.
 
-- **Vérification :** Matrice 1×/2×/4× sur matériel nommé, niveaux identiques, froid/chaud et p50/p95/p99 avec compteurs de résidence.
+- **Vérification :** Fixer des seuils sur matériel nommé, puis exécuter la matrice headless, desktop et Web, à froid et à chaud, avec p50/p95/p99 et compteurs de résidence.
 - **Contre-épreuve :** Retrait de disposal ou ajout de délai : le banc détecte fuite ou régression au seuil annoncé.
-- **Témoins de départ :** [#104](https://github.com/this-rs/this-3d/pull/104), [#144](https://github.com/this-rs/this-3d/pull/144), [#217](https://github.com/this-rs/this-3d/pull/217), [#236](https://github.com/this-rs/this-3d/pull/236).
+- **Témoins de départ :** [#104](https://github.com/this-rs/this-3d/pull/104), [#144](https://github.com/this-rs/this-3d/pull/144), [#217](https://github.com/this-rs/this-3d/pull/217), [#236](https://github.com/this-rs/this-3d/pull/236), [#287](https://github.com/this-rs/this-3d/pull/287).
 
 ### [#209](https://github.com/this-rs/this-3d/issues/209) · Maillages détaillés et références
 
-Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés.
+Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés ; assets GLB statiques préparés par l’hôte admis dans l’optique CPU, sans skin, morph ni texture.
 
 - **Vérification :** Remplacer au tick, par ID/révision, l’asset édité d’un monde avancé, puis undo ; rendre le même artefact sur les deux adaptateurs.
 - **Contre-épreuve :** Ne jamais changer le collider, la pose ni les reçus lors du remplacement purement visuel ; détecter une arête dure perdue.
-- **Témoins de départ :** [#210](https://github.com/this-rs/this-3d/pull/210), [#211](https://github.com/this-rs/this-3d/pull/211), [#212](https://github.com/this-rs/this-3d/pull/212), [#226](https://github.com/this-rs/this-3d/pull/226), [#230](https://github.com/this-rs/this-3d/pull/230), [#240](https://github.com/this-rs/this-3d/pull/240), [#243](https://github.com/this-rs/this-3d/pull/243).
+- **Témoins de départ :** [#210](https://github.com/this-rs/this-3d/pull/210), [#211](https://github.com/this-rs/this-3d/pull/211), [#212](https://github.com/this-rs/this-3d/pull/212), [#226](https://github.com/this-rs/this-3d/pull/226), [#230](https://github.com/this-rs/this-3d/pull/230), [#240](https://github.com/this-rs/this-3d/pull/240), [#243](https://github.com/this-rs/this-3d/pull/243), [#272](https://github.com/this-rs/this-3d/pull/272).
 
 ## Physique et fluides
 
@@ -77,23 +77,23 @@ Des mesures CPU/GPU ciblées et tests de ressources ne couvrent pas tous les pro
 
 - **Vérification :** Isoler une résolution de film incliné avec deux maillages et vérifier volume, signe et convergence.
 - **Contre-épreuve :** Inverser la pente et fermer la sortie ; le flux doit inverser ou s’annuler, le volume rester borné.
-- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221).
+- **Témoins de départ :** [#51](https://github.com/this-rs/this-3d/pull/51), [#96](https://github.com/this-rs/this-3d/pull/96), [#105](https://github.com/this-rs/this-3d/pull/105), [#148](https://github.com/this-rs/this-3d/pull/148), [#204](https://github.com/this-rs/this-3d/pull/204), [#221](https://github.com/this-rs/this-3d/pull/221), [#275](https://github.com/this-rs/this-3d/pull/275), [#276](https://github.com/this-rs/this-3d/pull/276), [#277](https://github.com/this-rs/this-3d/pull/277), [#278](https://github.com/this-rs/this-3d/pull/278).
 
 ### [#166](https://github.com/this-rs/this-3d/issues/166) · Colliders et requêtes
 
-Composés, cylindre, rayon, recouvrement et balayage sphère ; les requêtes ne couvrent pas encore tout le terrain ni les acteurs.
+Composés, cylindre, enveloppes convexes fixes bornées, rayon filtré, recouvrement et balayage pour sphère, boîte et capsule orientées, avec élagage par sphère englobante ; pas de volume convexe, pas de cibles terrain ou acteurs, pas de parité native de ces requêtes.
 
-- **Vérification :** Tester hull tourné, lame et couture avec oracle de TOI et normale, filtres et reprise.
+- **Vérification :** Volume de requête convexe tourné et cible maillage ou heightfield avec oracle de TOI et de normale ; mêmes requêtes dans le runner natif à tolérance annoncée.
 - **Contre-épreuve :** AABB positive mais hull éloigné : la requête exacte doit manquer.
-- **Témoins de départ :** [#76](https://github.com/this-rs/this-3d/pull/76), [#117](https://github.com/this-rs/this-3d/pull/117), [#119](https://github.com/this-rs/this-3d/pull/119), [#145](https://github.com/this-rs/this-3d/pull/145), [#149](https://github.com/this-rs/this-3d/pull/149), [#182](https://github.com/this-rs/this-3d/pull/182).
+- **Témoins de départ :** [#76](https://github.com/this-rs/this-3d/pull/76), [#117](https://github.com/this-rs/this-3d/pull/117), [#119](https://github.com/this-rs/this-3d/pull/119), [#145](https://github.com/this-rs/this-3d/pull/145), [#149](https://github.com/this-rs/this-3d/pull/149), [#182](https://github.com/this-rs/this-3d/pull/182), [#247](https://github.com/this-rs/this-3d/pull/247), [#253](https://github.com/this-rs/this-3d/pull/253), [#257](https://github.com/this-rs/this-3d/pull/257), [#271](https://github.com/this-rs/this-3d/pull/271), [#280](https://github.com/this-rs/this-3d/pull/280), [#284](https://github.com/this-rs/this-3d/pull/284).
 
 ### [#175](https://github.com/this-rs/this-3d/issues/175) · Mécanique rigide et moteurs
 
-Oracles rigides et impulsions ; moteurs/limites surtout natifs, travail du moteur non paritaire.
+Oracles rigides et impulsions ; butées et moteur de vitesse borné sur charnière Web avec budget de travail ; le moteur du backend Web est mesuré inutilisable et la parité native n’a pas été remesurée.
 
-- **Vérification :** Charnière sous charge gravitaire puis freinage : mesurer la réaction et le travail, répéter Web/natif au raffinement.
+- **Vérification :** Remesurer le moteur natif contre la même loi ; pente, empilement et corps rapide avec dérive, pénétration et coût.
 - **Contre-épreuve :** Signe inversé ou moteur désactivé doit échouer ; diagnostic sans effet sur le rejeu.
-- **Témoins de départ :** [#18](https://github.com/this-rs/this-3d/pull/18), [#46](https://github.com/this-rs/this-3d/pull/46), [#94](https://github.com/this-rs/this-3d/pull/94), [#222](https://github.com/this-rs/this-3d/pull/222), [#227](https://github.com/this-rs/this-3d/pull/227).
+- **Témoins de départ :** [#18](https://github.com/this-rs/this-3d/pull/18), [#46](https://github.com/this-rs/this-3d/pull/46), [#94](https://github.com/this-rs/this-3d/pull/94), [#222](https://github.com/this-rs/this-3d/pull/222), [#227](https://github.com/this-rs/this-3d/pull/227), [#285](https://github.com/this-rs/this-3d/pull/285).
 
 ### [#177](https://github.com/this-rs/this-3d/issues/177) · Couplage de solveurs
 
@@ -109,7 +109,7 @@ Coupons et bacs bornés, exutoires 2D et optique séparée ; pas de couplage inc
 
 - **Vérification :** Film sur rectangle incliné avec section d’ouverture connue et oracle de débit visqueux ; exporter ensuite une surface du même tick.
 - **Contre-épreuve :** Cas fermé, perméabilité nulle et ouverture sous-maille ; l’optique ne modifie pas les reçus.
-- **Témoins de départ :** [#123](https://github.com/this-rs/this-3d/pull/123), [#188](https://github.com/this-rs/this-3d/pull/188), [#193](https://github.com/this-rs/this-3d/pull/193), [#214](https://github.com/this-rs/this-3d/pull/214), [#215](https://github.com/this-rs/this-3d/pull/215), [#216](https://github.com/this-rs/this-3d/pull/216), [#218](https://github.com/this-rs/this-3d/pull/218), [#221](https://github.com/this-rs/this-3d/pull/221).
+- **Témoins de départ :** [#123](https://github.com/this-rs/this-3d/pull/123), [#188](https://github.com/this-rs/this-3d/pull/188), [#193](https://github.com/this-rs/this-3d/pull/193), [#214](https://github.com/this-rs/this-3d/pull/214), [#215](https://github.com/this-rs/this-3d/pull/215), [#216](https://github.com/this-rs/this-3d/pull/216), [#218](https://github.com/this-rs/this-3d/pull/218), [#221](https://github.com/this-rs/this-3d/pull/221), [#278](https://github.com/this-rs/this-3d/pull/278), [#279](https://github.com/this-rs/this-3d/pull/279).
 
 ## Runtime, monde et réseau
 
@@ -123,66 +123,66 @@ Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; résea
 
 ### [#169](https://github.com/this-rs/this-3d/issues/169) · Entités et transactions
 
-Création/retrait bornés, hiérarchie visuelle et sockets en exemple ; pas de transaction générique visuel/corps/capteur au même tick.
+Naissances réservées sphère, boîte et capsule à pose hôte, corps streamed réutilisables avec génération, compositions versionnées instanciées à l’authoring ; pas de transaction générique visuel/corps/capteur/joint au même tick ni de schéma de composants.
 
-- **Vérification :** Instancier deux fois la même composition via l’API publique, éditer et retirer une seule copie, rejouer à froid.
+- **Vérification :** Instancier et retirer une composition en bloc dans un monde en marche, au même tick, avec propagation parent/local/monde, puis rejouer à froid.
 - **Contre-épreuve :** Cycle, génération périmée ou dernière opération invalide : pose, événements et checkpoint préservés.
-- **Témoins de départ :** [#161](https://github.com/this-rs/this-3d/pull/161), [#183](https://github.com/this-rs/this-3d/pull/183), [#213](https://github.com/this-rs/this-3d/pull/213), [#225](https://github.com/this-rs/this-3d/pull/225).
+- **Témoins de départ :** [#161](https://github.com/this-rs/this-3d/pull/161), [#183](https://github.com/this-rs/this-3d/pull/183), [#213](https://github.com/this-rs/this-3d/pull/213), [#225](https://github.com/this-rs/this-3d/pull/225), [#246](https://github.com/this-rs/this-3d/pull/246), [#281](https://github.com/this-rs/this-3d/pull/281), [#291](https://github.com/this-rs/this-3d/pull/291), [#292](https://github.com/this-rs/this-3d/pull/292).
 
 ### [#173](https://github.com/this-rs/this-3d/issues/173) · Streaming et résidence
 
-Budgets, LOD et remplacement atomique qualifiés séparément.
+Remplacement par étapes, résidence d’assets et cellules de collision streamed avec résidence asynchrone bornée ; boîtes fixes déclarées seulement, sans terrain, grandes coordonnées ni mesure mémoire.
 
-- **Vérification :** Trajet asynchrone A→B→A avec B lent : mesurer transition, coutures et compteurs CPU/GPU, garder collisions stables.
+- **Vérification :** Streamer des tuiles de terrain avec rendu et collider publiés ensemble ; mesurer pic, p95/p99 et mémoire sur un trajet rejoué.
 - **Contre-épreuve :** Annuler ou corrompre B ; A reste seule paire rendu/collider valide.
-- **Témoins de départ :** [#108](https://github.com/this-rs/this-3d/pull/108), [#144](https://github.com/this-rs/this-3d/pull/144), [#157](https://github.com/this-rs/this-3d/pull/157), [#163](https://github.com/this-rs/this-3d/pull/163), [#217](https://github.com/this-rs/this-3d/pull/217).
+- **Témoins de départ :** [#108](https://github.com/this-rs/this-3d/pull/108), [#144](https://github.com/this-rs/this-3d/pull/144), [#157](https://github.com/this-rs/this-3d/pull/157), [#163](https://github.com/this-rs/this-3d/pull/163), [#217](https://github.com/this-rs/this-3d/pull/217), [#291](https://github.com/this-rs/this-3d/pull/291).
 
 ### [#174](https://github.com/this-rs/this-3d/issues/174) · Réplication et réseau
 
-Autorité, tickets et deux clients TCP en exercice entier ; pas encore une session Rapier complète.
+Autorité de poses, file d’entrées adressées au tick et prédiction avec rollback sur reçus, deux clients Rapier sous lien dégradé simulé ; un rollback dure plus qu’un tick et les deux côtés ont le même build.
 
-- **Vérification :** Deux clients Rapier sous trace de latence/perte/duplication, reconnexion, prédiction/réconciliation et replay.
+- **Vérification :** Transport hôte remplaçable et codec versionné ; rollback sous le budget d’un tick ; client d’un autre build suivant la même autorité.
 - **Contre-épreuve :** Sans correction, l’erreur dépasse le seuil mesuré et la sonde doit refuser.
-- **Témoins de départ :** [#147](https://github.com/this-rs/this-3d/pull/147), [#152](https://github.com/this-rs/this-3d/pull/152), [#155](https://github.com/this-rs/this-3d/pull/155).
+- **Témoins de départ :** [#147](https://github.com/this-rs/this-3d/pull/147), [#152](https://github.com/this-rs/this-3d/pull/152), [#155](https://github.com/this-rs/this-3d/pull/155), [#286](https://github.com/this-rs/this-3d/pull/286).
 
 ### [#176](https://github.com/this-rs/this-3d/issues/176) · Navigation et contrôleurs
 
-Grille côté hôte et balayage devant obstacle mobile ; pas de requête de chemin publique unifiée.
+Requête de chemin bornée pour capsule avec revalidation, sur grille déclarée par l’hôte ; pas de navmesh, de liens ni de cibles terrain ou acteurs.
 
-- **Vérification :** Borner PathQuery et valider pente, marche, vide et plateforme sur la même grille et oracle spatial.
+- **Vérification :** Ancrage sur plateforme mobile et liens (saut, porte) sur la même grille ; invalidation ciblée ; latence mesurée sur matériel nommé.
 - **Contre-épreuve :** Obstacle déplacé : le trajet devenu invalide est refusé avant usage.
-- **Témoins de départ :** [#44](https://github.com/this-rs/this-3d/pull/44), [#58](https://github.com/this-rs/this-3d/pull/58), [#198](https://github.com/this-rs/this-3d/pull/198).
+- **Témoins de départ :** [#44](https://github.com/this-rs/this-3d/pull/44), [#58](https://github.com/this-rs/this-3d/pull/58), [#198](https://github.com/this-rs/this-3d/pull/198), [#282](https://github.com/this-rs/this-3d/pull/282), [#284](https://github.com/this-rs/this-3d/pull/284).
 
 ## Qualification et consommateurs
 
 ### [#165](https://github.com/this-rs/this-3d/issues/165) · Contrat de capacités
 
-Témoins de parité déclarée et documentation de limites ; cette matrice rend visible le travail restant.
+Témoins de parité déclarée, couverture publiée des primitives avec écarts nommés et documentation de limites ; cette matrice rend visible le travail restant.
 
 - **Vérification :** Qualifier un assemblage source→consommateur→checkpoint sur les backends annoncés, à la même révision.
 - **Contre-épreuve :** Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé.
-- **Témoins de départ :** [#184](https://github.com/this-rs/this-3d/pull/184), [#225](https://github.com/this-rs/this-3d/pull/225), [#243](https://github.com/this-rs/this-3d/pull/243).
+- **Témoins de départ :** [#184](https://github.com/this-rs/this-3d/pull/184), [#225](https://github.com/this-rs/this-3d/pull/225), [#243](https://github.com/this-rs/this-3d/pull/243), [#289](https://github.com/this-rs/this-3d/pull/289).
 
 ### [#179](https://github.com/this-rs/this-3d/issues/179) · Authoring, modules et inspection
 
-Distance et section en lecture seule, inspection ciblée et recettes ; pas de rechargement de module borné dans un vrai consommateur.
+Distance et section en lecture seule, inspection ciblée, recettes et port de modules à capacités déclarées avec rechargement à la frontière du tick ; pas d’isolation, pas d’exécution depuis un consommateur installé.
 
-- **Vérification :** Éditer, inspecter et rejouer depuis un client installé ; recharger une seule capacité fournie par l’hôte à la frontière du tick.
+- **Vérification :** Éditer, inspecter et rejouer depuis un client installé en exerçant le port de modules ; inspecter contacts et premier tick divergent.
 - **Contre-épreuve :** Version/permission invalide ou quota dépassé : ancien module, journal, poses et état inchangés.
-- **Témoins de départ :** [#217](https://github.com/this-rs/this-3d/pull/217), [#237](https://github.com/this-rs/this-3d/pull/237), [#240](https://github.com/this-rs/this-3d/pull/240), [#242](https://github.com/this-rs/this-3d/pull/242), [#243](https://github.com/this-rs/this-3d/pull/243).
+- **Témoins de départ :** [#217](https://github.com/this-rs/this-3d/pull/217), [#237](https://github.com/this-rs/this-3d/pull/237), [#240](https://github.com/this-rs/this-3d/pull/240), [#242](https://github.com/this-rs/this-3d/pull/242), [#243](https://github.com/this-rs/this-3d/pull/243), [#290](https://github.com/this-rs/this-3d/pull/290).
 
 ### [#180](https://github.com/this-rs/this-3d/issues/180) · Entrées, audio spatial et effets
 
-Pistes événements, labels et particules ; pas de mixage spatial générique attesté au moteur.
+Pistes événements, labels, particules, audio spatial échantillonné et entrées avec rebinding et axes analogiques ; pas d’orientation de source audio ni d’ancrages UI.
 
-- **Vérification :** Un port d’écouteur/source spatial optionnel : mesurer atténuation/orientation, puis faire un témoin indépendant de mapping d’entrée.
+- **Vérification :** Mesurer la directivité d’une source audio orientée, puis qualifier ancrages UI et particules sous quota à horloge explicite.
 - **Contre-épreuve :** Sans dispositif ou audio désactivé, reçus de simulation identiques.
-- **Témoins de départ :** [#205](https://github.com/this-rs/this-3d/pull/205), [#206](https://github.com/this-rs/this-3d/pull/206), [#232](https://github.com/this-rs/this-3d/pull/232), [#236](https://github.com/this-rs/this-3d/pull/236).
+- **Témoins de départ :** [#205](https://github.com/this-rs/this-3d/pull/205), [#206](https://github.com/this-rs/this-3d/pull/206), [#232](https://github.com/this-rs/this-3d/pull/232), [#236](https://github.com/this-rs/this-3d/pull/236), [#248](https://github.com/this-rs/this-3d/pull/248), [#256](https://github.com/this-rs/this-3d/pull/256), [#288](https://github.com/this-rs/this-3d/pull/288).
 
 ### [#190](https://github.com/this-rs/this-3d/issues/190) · Compositions et identité de PNJ
 
-Compositions en exemples et ports de décisions/mémoire ; un exemple scripté ne prouve pas une incarnation durable.
+Bibliothèque de compositions versionnées à l’authoring, exemples et ports de décisions/mémoire ; un exemple scripté ne prouve pas une incarnation durable.
 
 - **Vérification :** Deux instances exactes d’un prefab, sources isolées ; redémarrer moteur/base puis changer un corps en gardant l’identité autorisée.
 - **Contre-épreuve :** Autre acteur, autre branche, rejeu, absence de droit et ticket périmé : rien n’est transmis ni dupliqué. Connexion IA côté hôte.
-- **Témoins de départ :** [#164](https://github.com/this-rs/this-3d/pull/164), [#183](https://github.com/this-rs/this-3d/pull/183), [#213](https://github.com/this-rs/this-3d/pull/213).
+- **Témoins de départ :** [#164](https://github.com/this-rs/this-3d/pull/164), [#183](https://github.com/this-rs/this-3d/pull/183), [#213](https://github.com/this-rs/this-3d/pull/213), [#292](https://github.com/this-rs/this-3d/pull/292).

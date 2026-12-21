@@ -3,7 +3,7 @@ import {strict as a} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {verifyQualification} from './check-engine-backlog-qualification.mjs';
 const m=JSON.parse(readFileSync(new URL('../docs/engine-backlog-qualification.json',import.meta.url)));
-test('each of the 21 open issues has a named verification gate',()=>{
+test('each of the 21 qualified issues has a named verification gate',()=>{
  const r=verifyQualification(m);a.equal(r.count,21);a.equal(r.qualifiedForClosure,0);
  a.deepEqual(r.tracks,{assets:7,physics:5,runtime:5,qualification:4});
 });
