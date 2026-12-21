@@ -169,6 +169,11 @@ export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number}[]};
+/**
+ * The document admission of `createWorld`, alone: no physics is created and nothing is initialized.
+ * Throws what `createWorld` would throw for this document. The source is not modified.
+ */
+export function validateWorldDocument(source: WorldDocument, options?: SceneAssetOptions): void;
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;

@@ -5,6 +5,10 @@ not live in the engine core. A module is a pure tick function. The host
 hands it only what it declared and was granted, bounds what it may return,
 and can replace it between two ticks with rollback.
 
+The port is measured together with the world editor and the inspector in
+[world-tools.md](world-tools.md): a refused migration, a module over budget
+and a failed capture leave the run as it was.
+
 ```js
 import {MODULE_API, createModuleHost} from '@this-rs/3d/modules';
 

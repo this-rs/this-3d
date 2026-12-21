@@ -175,6 +175,10 @@ about any device.
 | 64 | 60 µs | 95 µs | under 5 µs |
 | 256 | 390 µs | 610 µs | under 5 µs |
 
+These are warm medians. The same bench with 120 samples inside the test
+process, cold, gives up to twice as much: 14 and 19 µs for 4 bones, 55 and
+57 µs for 24, 100 and 200 µs for 64, 620 and 920 µs for 256.
+
 The cost of a pose does not grow in proportion between 64 and 256 bones
 (6.5 times for 4 times the bones). The cause was not looked for.
 

@@ -1551,6 +1551,362 @@
    "fails": [
     "a planted foot stays planted through a transition, and an unreachable target is bounded and reported"
    ]
+  },
+  {
+   "id": "editor-preview-commits",
+   "issue": 179,
+   "why": "A preview moves the document.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      const {ok,findings,document,changes}=evaluate(commands);\n      return {ok,findings,document,changes,revision};",
+   "replace": "      const {ok,findings,document,changes}=evaluate(commands);\n      if(ok)current=freeze(structuredClone(document));\n      return {ok,findings,document,changes,revision};",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "validate and preview change nothing; commit applies a whole batch, at the revision it was written for"
+   ]
+  },
+  {
+   "id": "editor-stale-revision-accepted",
+   "issue": 179,
+   "why": "A batch written for an older revision is applied.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    if(expected!==revision)throw new RangeError(",
+   "replace": "    if(false)throw new RangeError(",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "validate and preview change nothing; commit applies a whole batch, at the revision it was written for"
+   ]
+  },
+  {
+   "id": "editor-candidate-not-admitted",
+   "issue": 179,
+   "why": "The edited document is no longer put to the world's own admission.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      try{validateWorldDocument(draft,{assetCatalog});}\n      catch(error){findings.push({command:null,path:'document',message:String(error?.message??error)});}\n",
+   "replace": "",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a refused batch names its fault and leaves document, revision and history as they were"
+   ]
+  },
+  {
+   "id": "editor-faulty-command-skipped",
+   "issue": 179,
+   "why": "A batch with a faulty command is applied without it: the transaction is no longer whole.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    const ok=findings.length===0;\n",
+   "replace": "    const ok=findings.every(finding=>finding.command!==null);\n",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a refused batch names its fault and leaves document, revision and history as they were"
+   ]
+  },
+  {
+   "id": "editor-body-order-lost",
+   "issue": 179,
+   "why": "An edited body moves to the end of the list, which changes the world built from it.",
+   "file": "web/authoring/world-editor.js",
+   "find": "if(index===-1)rest.push(entry);else rest.splice(index,0,entry);",
+   "replace": "rest.push(entry);",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "validate and preview change nothing; commit applies a whole batch, at the revision it was written for"
+   ]
+  },
+  {
+   "id": "editor-removed-entity-keeps-components",
+   "issue": 179,
+   "why": "An entity is removed but its body and actor stay behind.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      for(const list of ['bodies','actors']){\n        if(!simulation[list])continue;",
+   "replace": "      for(const list of []){\n        if(!simulation[list])continue;",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "components, entities and resources are edited in one transaction"
+   ]
+  },
+  {
+   "id": "editor-undo-does-not-restore",
+   "issue": 179,
+   "why": "Undo counts a revision but leaves the document as it is.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    current=from.pop();\n",
+   "replace": "    from.pop();\n",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "validate and preview change nothing; commit applies a whole batch, at the revision it was written for"
+   ]
+  },
+  {
+   "id": "editor-history-unbounded",
+   "issue": 179,
+   "why": "The undo history ignores its limit.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      if(undone.length>historyLimit)undone.shift();\n",
+   "replace": "",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "validate and preview change nothing; commit applies a whole batch, at the revision it was written for"
+   ]
+  },
+  {
+   "id": "editor-starts-the-physics",
+   "issue": 179,
+   "why": "Opening an editor starts the physics in the background.",
+   "file": "web/authoring/world-editor.js",
+   "find": "  validateWorldDocument(source,{assetCatalog});\n",
+   "replace": "  validateWorldDocument(source,{assetCatalog});\n  import('../src/world.js').then(module=>module.createWorld(source)).then(world=>world.dispose());\n",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the editor and the inspector load and work without starting the physics, and name no renderer"
+   ]
+  },
+  {
+   "id": "world-admission-skipped",
+   "issue": 179,
+   "why": "The document admission offered to tools checks nothing.",
+   "file": "web/src/world.js",
+   "find": "export function validateWorldDocument(source,{assetCatalog}={}){\n  normalize(structuredClone(source),assetCatalog);\n}",
+   "replace": "export function validateWorldDocument(source,{assetCatalog}={}){\n}",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a refused batch names its fault and leaves document, revision and history as they were"
+   ]
+  },
+  {
+   "id": "inspect-imports-the-physics",
+   "issue": 179,
+   "why": "The inspector pulls the physics binding into whatever loads it.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "import {describeEntities} from '../src/entities.js';",
+   "replace": "import {describeEntities} from '../src/entities.js';\nimport '../src/physics.js';",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the editor and the inspector load and work without starting the physics, and name no renderer"
+   ]
+  },
+  {
+   "id": "inspect-capture-steps-the-world",
+   "issue": 179,
+   "why": "A capture steps the world before reading its contacts.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        if(request.contacts)out.contacts=touching();",
+   "replace": "        if(request.contacts){world.step([]);out.contacts=touching();}",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "inspecting is read-only: the same receipts and checkpoints with every capture, with failed captures, and with none"
+   ]
+  },
+  {
+   "id": "inspect-capture-error-thrown",
+   "issue": 179,
+   "why": "A capture that fails throws into the run instead of being reported.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        return unavailable(tick,'failed: '+String(error?.message??error));",
+   "replace": "        throw error;",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a capture that cannot be taken is reported, not thrown, and the next one works"
+   ]
+  },
+  {
+   "id": "inspect-byte-budget-ignored",
+   "issue": 179,
+   "why": "A capture over its byte budget is returned all the same.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        if(bytes>maxBytes)return unavailable(tick,'over budget: '+bytes+' bytes for a budget of '+maxBytes);\n",
+   "replace": "",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "inspecting is read-only: the same receipts and checkpoints with every capture, with failed captures, and with none",
+    "a capture that cannot be taken is reported, not thrown, and the next one works"
+   ]
+  },
+  {
+   "id": "inspect-time-budget-ignored",
+   "issue": 179,
+   "why": "A capture over its time budget is returned all the same.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        if(maxMillis!==undefined&&!(millis<=maxMillis))return unavailable(tick,'over budget: '+millis+' ms for a budget of '+maxMillis);\n",
+   "replace": "",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a capture that cannot be taken is reported, not thrown, and the next one works",
+    "capture time and engine time are counted apart, each against its own budget"
+   ]
+  },
+  {
+   "id": "inspect-capture-time-charged-to-engine",
+   "issue": 179,
+   "why": "The time of a capture is added to the engine total.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        if(Number.isFinite(millis)){counts.totalMillis+=millis;",
+   "replace": "        if(Number.isFinite(millis)){engine.totalMillis+=millis;counts.totalMillis+=millis;",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "capture time and engine time are counted apart, each against its own budget"
+   ]
+  },
+  {
+   "id": "inspect-step-needs-its-clock",
+   "issue": 179,
+   "why": "A clock that fails makes the step itself fail.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "      try{started=now();}catch{started=NaN;}\n",
+   "replace": "      started=now();\n",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a capture that cannot be taken is reported, not thrown, and the next one works"
+   ]
+  },
+  {
+   "id": "inspect-margin-ignored",
+   "issue": 179,
+   "why": "Boxes are probed at their exact size: a gap under the margin is not a pair.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "halfExtents:shape.halfExtents.map(v=>v+margin)",
+   "replace": "halfExtents:shape.halfExtents",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none at 1 mm"
+   ]
+  },
+  {
+   "id": "inspect-ground-ignores-rotation",
+   "issue": 179,
+   "why": "The lowest point of a box is taken as if it were never turned.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "  return pose.position[1]-Math.abs(2*(x*y+w*z))*hx-Math.abs(up)*hy-Math.abs(2*(y*z-w*x))*hz;",
+   "replace": "  return pose.position[1]-hy;",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none at 1 mm"
+   ]
+  },
+  {
+   "id": "inspect-pairs-duplicated",
+   "issue": 179,
+   "why": "A pair of moving bodies is listed once from each side.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "        pairs.set(pair[0]+'\\n'+pair[1],pair);",
+   "replace": "        pairs.set(body.id+'\\n'+hit.id,pair);",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a capture reads entities, touching pairs, probes and resources at the committed tick"
+   ]
+  },
+  {
+   "id": "divergence-extra-field-unseen",
+   "issue": 179,
+   "why": "A field present in the second trace only is not compared.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "    for(const key of [...new Set([...Object.keys(a),...Object.keys(b)])]){",
+   "replace": "    for(const key of Object.keys(a)){",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the first tick at which two runs part is found, in receipts and in captures"
+   ]
+  },
+  {
+   "id": "divergence-stops-at-shorter-trace",
+   "issue": 179,
+   "why": "Records beyond the end of the shorter trace are not compared.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "  for(let index=0;index<Math.max(a.length,b.length);index++){\n    const left=a[index], right=b[index];",
+   "replace": "  for(let index=0;index<Math.min(a.length,b.length);index++){\n    const left=a[index], right=b[index];",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the first tick at which two runs part is found, in receipts and in captures"
+   ]
+  },
+  {
+   "id": "module-command-budget-not-enforced",
+   "issue": 179,
+   "why": "A module may send more commands than its budget.",
+   "file": "web/src/modules.js",
+   "find": "intents.length+wrenches.length>module.budget.commands)",
+   "replace": "false)",
+   "tests": [
+    "test/modules.test.mjs",
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "budgets: every kind of overrun is a fault with its reason; three in a row suspend the module",
+    "a refused migration, a module over budget and a failed capture leave the run as it was"
+   ]
+  },
+  {
+   "id": "module-failed-migration-committed",
+   "issue": 179,
+   "why": "A replacement whose migration fails is committed with an empty state.",
+   "file": "web/src/modules.js",
+   "find": "const carried=next.migrate?next.migrate(structuredClone(slot.state),slot.module.version)",
+   "replace": "const carried=next.migrate?(()=>{try{return next.migrate(structuredClone(slot.state),slot.module.version);}catch{return null;}})()",
+   "tests": [
+    "test/modules.test.mjs",
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a staged replacement is proven at the tick boundary and rolled back whole if it fails",
+    "a refused migration, a module over budget and a failed capture leave the run as it was"
+   ]
+  },
+  {
+   "id": "module-ungranted-capability-registered",
+   "issue": 179,
+   "why": "A module is registered with a capability the host did not grant.",
+   "file": "web/src/modules.js",
+   "find": "    if(missing.length)throw new TypeError('module: '+module.id+' requires a capability it was not granted: '+missing[0]);\n",
+   "replace": "",
+   "tests": [
+    "test/modules.test.mjs"
+   ],
+   "fails": [
+    "a module sees only the capabilities it declared and was granted"
+   ]
   }
  ]
 }
