@@ -199,16 +199,18 @@ export function steerAlong(path,position,{target=1,reach=.15}={}){
   const last=path.length-1;
   let index=Math.min(target,last);
   const to=n=>[path[n].position[0]-position[0],path[n].position[2]-position[2]];
-  // Waypoints already within reach are behind us, except the goal itself.
-  while(index<last&&Math.hypot(...to(index))<=reach)index++;
+  // Only walking waypoints can be consumed by horizontal reach.
+  while(index<last&&path[index].link===undefined&&Math.hypot(...to(index))<=reach)index++;
   const [dx,dz]=to(index),distance=Math.hypot(dx,dz);
   // Distance to the stretch being walked, in the ground plane.
   const a=path[Math.max(0,index-1)].position,b=path[index].position,sx=b[0]-a[0],sz=b[2]-a[2],length=sx*sx+sz*sz;
   const along=length?Math.min(1,Math.max(0,((position[0]-a[0])*sx+(position[2]-a[2])*sz)/length)):0;
   const offPath=Math.hypot(position[0]-a[0]-along*sx,position[2]-a[2]-along*sz);
+  // Only the host advances past a link. For a final link, path.length
+  // acknowledges the crossing without clamping the returned target back.
+  const finalLinkAcknowledged=target===path.length&&path[last].link!==undefined;
+  if(path[index].link!==undefined&&!finalLinkAcknowledged)return {move:[0,0],target:index,done:false,offPath,link:path[index].link};
   const done=index===last&&distance<=reach;
-  // A link is not walked: the host performs it, then calls again with the next target.
-  if(path[index].link!==undefined&&!done)return {move:[0,0],target:index,done:false,offPath,link:path[index].link};
   const scale=done?0:index===last?Math.min(1,distance/(2*reach)):1;
-  return {move:distance>1e-9?[dx/distance*scale,dz/distance*scale]:[0,0],target:index,done,offPath};
+  return {move:distance>1e-9?[dx/distance*scale,dz/distance*scale]:[0,0],target:finalLinkAcknowledged?target:index,done,offPath};
 }
