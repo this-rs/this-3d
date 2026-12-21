@@ -51,6 +51,35 @@ definition; each still has its own stable ID.
 - No overlap test is made at birth. The host owns placement; use
   [volume queries](world-volume-queries.md) first if clearance matters.
 
+## Streamed fixed bodies
+
+`activation:'streamed'` reserves a **fixed box** instead: a cell of static
+collision. Its source rules are those of a reserved box (unscaled root
+primitive equal to the collider, no other option, no joint). It differs from
+a one-shot body in three ways:
+
+- it is removed with an ordinary host removal (`despawns`), although it is
+  fixed;
+- once removed it may be born again, any number of times. Its generation is
+  the tick of its latest birth, so a removal carrying the generation of an
+  earlier life is refused, and `world.removal(id)` is cleared by a rebirth;
+- it cannot be born and removed in the same tick: a replacement takes two.
+
+A one-shot `activation:'host'` body is unchanged: it is still born once.
+[Cell residency](cell-residency.md) is the scheduler meant to drive these.
+
+## A birth no longer blinds scene queries
+
+Measured on the pinned backend: after a timed step, the first refresh of no
+duration left every scene query empty until the next step whenever something
+was moving at about 3 m/s or more. A birth triggers such a refresh, so on the
+following tick an actor anywhere in the world found no ground, was reported
+ungrounded and dropped 2.7 mm, and a jump requested on that tick was
+`unsupported`. The refresh now runs a second pass, which restores the queries
+and changes no body. `cd web && node --test test/query-refresh.test.mjs` scans
+seven motion cases over five tick counts and compares a world with a birth to
+one without, tick for tick; both tests fail without the second pass.
+
 ## Receipts, replay and checkpoints
 
 `receipt.spawns` holds the accepted commands in lexical body order, including
