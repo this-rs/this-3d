@@ -1,0 +1,295 @@
+// A published level, from source to checkpoint, through public entry points
+// only and from a fresh install: compositions -> level pack with a shared
+// texture -> World -> commands -> journal -> restore and replay, then two
+// controlled faults. No Three, no file, no network.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {createAssetCatalog} from '@this-rs/3d/assets';
+import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionManifest} from '@this-rs/3d/compositions';
+import {createIncrementalLevelPackCooker, loadPackedLevel, SHARED_TEXTURE_LEVEL_PACK_FORMAT,
+  type LevelPackResources} from '@this-rs/3d/level-pack';
+import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
+import {planPath, validatePath, type PathResult} from '@this-rs/3d/navigation';
+import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
+import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
+import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
+import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
+import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
+import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
+  type WorldSnapshot} from '@this-rs/3d/world';
+import type {AssetRevisionPreview} from '@this-rs/3d/asset-revisions';
+
+assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
+const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+// --- Source ---------------------------------------------------------------
+// A 2 x 2 RGB PNG with a stored (uncompressed) image block, and a quad that embeds it.
+function png(shade: number): Buffer {
+  const crcTable = Array.from({length: 256}, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Uint8Array): number => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = (crcTable[(c ^ byte) & 255] ?? 0) ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), 8 + data.length);
+    return out;
+  };
+  const raw = Buffer.from([0, shade, 20, 40, 60, 80, shade, 0, 90, shade, 10, 30, 50, 70]);
+  let a = 1, b = 0;
+  for (const byte of raw) { a = (a + byte) % 65521; b = (b + a) % 65521; }
+  const stored = Buffer.concat([Buffer.from([0x78, 0x01, 0x01, raw.length, 0, 255 - raw.length, 255]), raw, Buffer.alloc(4)]);
+  stored.writeUInt32BE(((b << 16) | a) >>> 0, stored.length - 4);
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(2, 0);
+  header.writeUInt32BE(2, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', stored), chunk('IEND', Buffer.alloc(0))]);
+}
+function quad(id: string, width: number, image: Buffer) {
+  const views: {buffer: 0; byteOffset: number; byteLength: number}[] = [], sections: Buffer[] = [];
+  let size = 0;
+  const view = (bytes: Buffer): number => {
+    views.push({buffer: 0, byteOffset: size, byteLength: bytes.length});
+    const padded = Buffer.alloc((bytes.length + 3) & ~3);
+    bytes.copy(padded);
+    sections.push(padded);
+    size += padded.length;
+    return views.length - 1;
+  };
+  const floats = (values: number[]): Buffer => Buffer.from(new Float32Array(values).buffer);
+  const position = view(floats([0, 0, 0, width, 0, 0, 0, 1, 0, width, 1, 0]));
+  const picture = view(image);
+  const uv = view(floats([0, 0, 1, 0, 0, 1, 1, 1]));
+  const index = view(Buffer.from(new Uint16Array([0, 1, 2, 1, 3, 2]).buffer));
+  const json = Buffer.from(JSON.stringify({asset: {version: '2.0'}, scene: 0, scenes: [{nodes: [0]}], nodes: [{mesh: 0}],
+    meshes: [{primitives: [{attributes: {POSITION: 0, TEXCOORD_0: 1}, indices: 2, material: 0}]}],
+    materials: [{pbrMetallicRoughness: {baseColorTexture: {index: 0}}}], textures: [{source: 0}],
+    images: [{bufferView: picture, mimeType: 'image/png'}],
+    accessors: [
+      {bufferView: position, componentType: 5126, count: 4, type: 'VEC3', min: [0, 0, 0], max: [width, 1, 0]},
+      {bufferView: uv, componentType: 5126, count: 4, type: 'VEC2'},
+      {bufferView: index, componentType: 5123, count: 6, type: 'SCALAR'}],
+    bufferViews: views, buffers: [{byteLength: size}]}));
+  const jsonLength = (json.length + 3) & ~3, bytes = Buffer.alloc(28 + jsonLength + size);
+  bytes.writeUInt32LE(0x46546c67, 0);
+  bytes.writeUInt32LE(2, 4);
+  bytes.writeUInt32LE(bytes.length, 8);
+  bytes.writeUInt32LE(jsonLength, 12);
+  bytes.writeUInt32LE(0x4e4f534a, 16);
+  bytes.fill(32, 20, 20 + jsonLength);
+  json.copy(bytes, 20);
+  bytes.writeUInt32LE(size, 20 + jsonLength);
+  bytes.writeUInt32LE(0x004e4942, 24 + jsonLength);
+  Buffer.concat(sections).copy(bytes, 28 + jsonLength);
+  return {id, bytes, sha256: sha256(bytes), license: 'CC0-1.0', provenance: 'Original synthetic consumer quad'};
+}
+
+const crate: CompositionManifest = {format: COMPOSITION_FORMAT, id: 'crate', revision: 1,
+  parameters: {size: {type: 'number', default: .6, min: .2, max: 2}},
+  nodes: [{id: 'box', primitive: {kind: 'box', width: {param: 'size'}, height: {param: 'size'}, depth: {param: 'size'}}}],
+  bodies: [{node: 'box', mode: 'dynamic', collider: 'exact', activation: 'host'}],
+  modules: [{ref: 'stirrer', version: 1, config: {push: 3}}]};
+
+type Script = {intents: {[tick: number]: Intent[]}; spawns: {[tick: number]: HostSpawn[]}; wrenches: {[tick: number]: BodyWrench[]}};
+type Published = {text: string; script: Script; resources: LevelPackResources; planks: string; bodies: string[]};
+
+async function publish(planksShade: number): Promise<Published> {
+  const base: WorldDocument = {format: 'this.world/1', seed: 7, scene: {version: '2', title: 'Published yard', nodes: [
+    {id: 'floor', position: [0, -.1, 0], primitive: {kind: 'box', width: 12, height: .2, depth: 12}},
+    {id: 'scout', position: [-3, 0, 2], primitive: {kind: 'capsule', radius: .25, halfHeight: .4}},
+    {id: 'sign', position: [2, 0, -3], asset: 'sign'},
+    {id: 'board', position: [-2, 0, -3], asset: 'board'},
+  ]}, simulation: {actors: [{id: 'scout', speed: 2, sight: 6}],
+    bodies: [{id: 'floor', mode: 'fixed', shape: {kind: 'box', halfExtents: [6, .1, 6]}}]}};
+  const library = createCompositionLibrary([crate]);
+  const {document, instances, roles} = library.instantiate(base, [
+    {name: 'north', composition: {id: 'crate', revision: 1}, placement: [0, 3, -1]},
+    {name: 'south', composition: {id: 'crate', revision: 1}, placement: [0, 3, 1], parameters: {size: .9}},
+  ]);
+  const bodies = instances.flatMap(instance => instance.bodies);
+  assert.deepEqual(bodies, ['north.box', 'south.box']);
+  assert.deepEqual(instances.map(instance => instance.parameters['size']), [.6, .9]);
+  assert.equal(roles.find(role => role.id === 'south.box')?.role, 'physical');
+  // The roles returned for the instances are those the whole document gives the same nodes.
+  assert.deepEqual(roles, describeNodeRoles(document).filter(role => /^(north|south)\./.test(role.id)));
+  assert.deepEqual(describeNodeRoles(document).map(role => role.role), ['physical', 'actor', 'visual', 'visual', 'physical', 'physical']);
+  assert.deepEqual(primitiveCollider({kind: 'box', width: .9, height: .9, depth: .9}), {kind: 'box', halfExtents: [.45, .45, .45]});
+
+  const planks = png(planksShade), assets = [quad('sign', 1, planks), quad('board', 2, planks)];
+  const cooker = createIncrementalLevelPackCooker();
+  const report = await cooker.cook([{id: 'yard', document}], {assetCatalog: await createAssetCatalog(assets),
+    format: SHARED_TEXTURE_LEVEL_PACK_FORMAT});
+  assert.ok(report.resources);
+  // The command script is plain data, published next to the pack.
+  const script: Script = {intents: {}, spawns: {}, wrenches: {}};
+  for (let tick = 0; tick < 60; tick++) script.intents[tick] = [{actor: 'scout', observedAt: tick, move: [1, 0]}];
+  script.spawns[10] = [{body: 'north.box', atTick: 10}];
+  script.spawns[12] = [{body: 'south.box', atTick: 12, position: [.2, 4, 1.1]}];
+  script.wrenches[37] = [{body: 'north.box', atTick: 37, force: [40, 0, 0]}];
+  return {text: report.text, script, resources: report.resources, planks: sha256(planks), bodies};
+}
+
+// --- Consumer -------------------------------------------------------------
+// Everything below receives the pack text and the script, nothing else.
+type Run = {journal: TickReceipt[]; final: WorldSnapshot; middle: WorldSnapshot; document: WorldDocument};
+async function open(text: string) {
+  const level = await loadPackedLevel(text, 'yard', {format: SHARED_TEXTURE_LEVEL_PACK_FORMAT});
+  return {level, world: await createWorld(level.document, {assetCatalog: level.assetCatalog})};
+}
+type World = Awaited<ReturnType<typeof open>>['world'];
+const stepScript = (world: World, script: Script, tick: number): TickReceipt =>
+  world.step(script.intents[tick] ?? [], {spawns: script.spawns[tick] ?? [], wrenches: script.wrenches[tick] ?? []});
+async function play(text: string, script: Script): Promise<Run> {
+  const {level, world} = await open(text);
+  try {
+    let middle: WorldSnapshot | undefined;
+    for (let tick = 0; tick < 60; tick++) {
+      assert.equal(world.tick, tick);
+      stepScript(world, script, tick);
+      if (world.tick === 30) middle = world.checkpoint();
+    }
+    assert.ok(middle);
+    return {journal: world.journal(), final: world.checkpoint(), middle, document: level.document};
+  } finally { world.dispose(); }
+}
+const firstDivergence = (a: readonly TickReceipt[], b: readonly TickReceipt[]): number => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    try { assert.deepEqual(a[i], b[i]); } catch { return i; }
+  }
+  return -1;
+};
+
+const published = await publish(200);
+// The two assets share one texture, carried once.
+assert.deepEqual(published.resources.textures.map(texture => [texture.sha256, texture.assets]), [[published.planks, ['board', 'sign']]]);
+assert.ok(published.resources.bytes.stored < published.resources.bytes.assets);
+const {level, world: probe} = await open(published.text);
+assert.deepEqual(level.textures?.map(texture => texture.assets), [['board', 'sign']]);
+assert.deepEqual(level.assetCatalog.list().map(asset => asset.id), ['board', 'sign']);
+// The reserved crates are not in the world until the script gives birth to them.
+assert.equal(probe.raycast({origin: [0, 6, -1], direction: [0, -1, 0], maxDistance: 20})?.id, 'floor');
+// A path for the scout across the empty yard, checked again by the validator.
+const route: PathResult = planPath(probe, {grid: {origin: [-4, -4], cell: .5, width: 16, depth: 16},
+  agent: {radius: .25, halfHeight: .4}, start: [2, 12], startHeight: 0, goal: [12, 4], maxStep: .3});
+assert.equal(route.status, 'found');
+if (route.status === 'found') {
+  assert.equal(validatePath(probe, {grid: {origin: [-4, -4], cell: .5, width: 16, depth: 16}, agent: {radius: .25, halfHeight: .4},
+    startHeight: 0, maxStep: .3}, route.path).valid, true);
+}
+probe.dispose();
+
+const first = await play(published.text, published.script), second = await play(published.text, published.script);
+assert.equal(first.journal.length, 60);
+assert.equal(firstDivergence(first.journal, second.journal), -1);
+assert.deepEqual(second.final, first.final);
+// The script did something: both crates were born and one was pushed.
+assert.deepEqual(first.journal.flatMap(row => row.spawned ?? []).map(spawn => spawn.id), ['north.box', 'south.box']);
+assert.equal(first.journal[37]?.wrenches?.[0]?.body, 'north.box');
+assert.ok(first.journal.every(row => row.commands.length === 1));
+
+// Cold replay from the journal alone, then restore at tick 30 and finish the script.
+{
+  const {world} = await open(published.text);
+  for (const row of first.journal) {
+    assert.deepEqual(world.step(row.commands, {wrenches: row.wrenches ?? [], despawns: row.despawns ?? [], spawns: row.spawns ?? []}), row);
+  }
+  assert.deepEqual(world.checkpoint(), first.final);
+  world.dispose();
+  const resumed = await createWorld(first.document, {assetCatalog: (await open(published.text)).level.assetCatalog, snapshot: first.middle});
+  assert.equal(resumed.tick, 30);
+  for (let tick = 30; tick < 60; tick++) assert.deepEqual(stepScript(resumed, published.script, tick), first.journal[tick]);
+  assert.deepEqual(resumed.checkpoint(), first.final);
+  resumed.dispose();
+}
+
+// Fault 1: one command changed at tick 37. The first divergent receipt is tick 37, not later.
+{
+  const tampered: Script = structuredClone(published.script);
+  tampered.wrenches[37] = [{body: 'north.box', atTick: 37, force: [41, 0, 0]}];
+  const other = await play(published.text, tampered);
+  assert.equal(firstDivergence(first.journal, other.journal), 37);
+  assert.notDeepEqual(other.final, first.final);
+  // Removing the command is seen at the same place.
+  const silent: Script = structuredClone(published.script);
+  delete silent.wrenches[37];
+  assert.equal(firstDivergence(first.journal, (await play(published.text, silent)).journal), 37);
+}
+
+// Fault 2: the last command of a batch is refused. Nothing of the batch is applied.
+{
+  const {world} = await open(published.text);
+  for (let tick = 0; tick < 20; tick++) stepScript(world, published.script, tick);
+  const before = world.checkpoint(), rows = world.journal().length;
+  assert.throws(() => world.step([{actor: 'scout', observedAt: 20, move: [0, 1]}], {
+    wrenches: [{body: 'south.box', atTick: 20, force: [0, 50, 0]}],
+    spawns: [{body: 'ghost.box', atTick: 20}]}));
+  assert.equal(world.tick, 20);
+  assert.equal(world.journal().length, rows);
+  assert.deepEqual(world.checkpoint(), before);
+  // The world is still usable and still on the published trajectory.
+  assert.deepEqual(stepScript(world, published.script, 20), first.journal[20]);
+  world.dispose();
+}
+
+// A different texture is a different publication: same script, same physics, other resource identity.
+{
+  const repainted = await publish(90);
+  assert.notEqual(repainted.planks, published.planks);
+  assert.notEqual(repainted.text, published.text);
+  const run = await play(repainted.text, repainted.script);
+  assert.equal(firstDivergence(first.journal, run.journal), -1);
+}
+
+// --- The other entry points of the same install, typed and exercised once -----
+{
+  const {world} = await open(published.text);
+  // The logic the crate manifest names by reference, supplied by this host.
+  const stirrer: ModuleDefinition<{pushes: number}> = {api: MODULE_API, id: 'stirrer', version: 1,
+    requires: ['pose', 'wrench:north.box'], budget: {commands: 1, stateBytes: 64},
+    tick: ({tick, state}) => tick === 11
+      ? {state: {pushes: (state?.pushes ?? 0) + 1}, wrenches: [{body: 'north.box', force: [0, 0, 5]}]}
+      : {state}};
+  const host = createModuleHost(world, {grants: {stirrer: ['pose', 'wrench:north.box']}});
+  host.register(stirrer, {pushes: 0});
+  for (let tick = 0; tick < 14; tick++) {
+    const {receipt, modules} = host.step(published.script.intents[tick] ?? [], {spawns: published.script.spawns[tick] ?? []});
+    assert.equal(receipt.tick, tick + 1);
+    assert.deepEqual(modules.map(report => report.status), ['ok']);
+  }
+  assert.deepEqual(host.state('stirrer')?.state, {pushes: 1});
+  assert.equal(world.journal()[11]?.wrenches?.[0]?.body, 'north.box');
+  world.dispose();
+  const queued = await open(published.text);
+  const inputs = createInputHost(queued.world, {actors: ['scout'], maxLead: 4});
+  const verdict: InputVerdict = inputs.submit({actor: 'scout', tick: 0, move: [1, 0]});
+  assert.equal(verdict, 'accepted');
+  assert.equal(inputs.submit({actor: 'scout', tick: 9, move: [1, 0]}), 'early');
+  assert.equal(inputs.step().commands.length, 1);
+  queued.world.dispose();
+}
+const rest: Pose = {hip: {rotation: [0, 0, 0, 1], position: [0, 1, 0]}};
+assert.deepEqual(blendPoses(rest).hip?.position, [0, 1, 0]);
+assert.deepEqual(rootMotionDelta({loop: true, keys: [{tick: 0, position: [0, 0, 0]}, {tick: 10, position: [1, 0, 0]}]}, 0, 5), [.5, 0, 0]);
+const film = createThinFilm2D({nx: 8, ny: 2, length: .2, width: .05, slope: .3, viscosity: 1e-4, thickness: 1e-3});
+const drained: ThinFilmReceipt = film.advance(.1);
+assert.equal(film.checkpoint().format, THIN_FILM_FORMAT);
+assert.ok(Math.abs(drained.residual) < 1e-18 && drained.left === 0);
+const cells = createCellResidency<{dispose(): void}>({cellSize: 4, loadRadius: 1, keepRadius: 2, maxResident: 16, maxLoading: 2,
+  prepare: async () => ({dispose() {}})});
+cells.focus([0, 0]);
+const noChange: CellChange<{dispose(): void}> | undefined = undefined;
+assert.equal(noChange, undefined);
+cells.close();
+const preview: AssetRevisionPreview = {changes: [], unchanged: [], cost: {triangles: 0, vertices: 0}};
+assert.equal(preview.changes.length, 0);
+
+console.log('Published level consumer: source -> pack -> world -> journal -> restore/replay; divergence found at tick 37; refused batch left no trace.');
