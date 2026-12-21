@@ -5,6 +5,7 @@
 // a module is ordinary JavaScript and nothing here isolates it from the
 // process.
 export const MODULE_API='this.module/1';
+const STATE_ENCODER=new TextEncoder();
 const READS=['pose','raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule',
   'rigidBodyKinematics','rigidBodyReference','jointState','removal'];
 const LIMITS={modules:32,commands:64,stateBytes:1<<20,strikes:16};
@@ -66,7 +67,8 @@ export function createModuleHost(world,{grants={},maxStrikes=3,now=()=>performan
     let text;
     try{text=JSON.stringify(state);}catch{throw new RangeError('state is not JSON');}
     if(text===undefined)throw new RangeError('state is not JSON');
-    if(text.length>module.budget.stateBytes)throw new RangeError('state exceeds '+module.budget.stateBytes+' bytes');
+    const limit=module.budget.stateBytes;
+    if(text.length>limit||STATE_ENCODER.encode(text).byteLength>limit)throw new RangeError('state exceeds '+limit+' bytes');
     return JSON.parse(text);
   };
   // Run one tick of a module against a detached copy of its state. Returns
