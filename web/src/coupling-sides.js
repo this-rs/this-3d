@@ -1,8 +1,11 @@
-// Adapters that put two solvers of this package behind a coupling port, and
-// the drag law that joins them: a spring lattice and a shallow-water reach
-// exchange streamwise momentum, node by node and cell by cell.
+// Adapters that put solvers of this package behind a coupling port, and the
+// laws that join them. A spring lattice and a shallow-water reach exchange
+// streamwise momentum, node by node and cell by cell; a thin film and a porous
+// coupon exchange volume, cell by column.
+import {createPorousCoupon} from './porous-coupon.js';
 import {createShallowWater1D} from './shallow-water.js';
 import {createSpringLattice} from './spring-lattice.js';
+import {createThinFilm2D} from './thin-film.js';
 
 const fail=message=>{throw new RangeError('coupling side: '+message);};
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
@@ -192,4 +195,142 @@ export function nodeCellDrag(options){
       }
     },
   };
+}
+
+/**
+ * A thin film as one side of a volume port. A state is a film checkpoint. What came in and went out through
+ * the film's own edges is what it took from outside the port.
+ */
+export function thinFilmSide(film,options={}){
+  only(options,['id','period'],'film side options');
+  const {id='film',period}=options;
+  if(typeof id!=='string'||!finite(period,1e-6,60))fail('invalid film side options');
+  if(!plain(film)||film.snapshot!==undefined)fail('the film side takes plain film options, without snapshot');
+  let solver=createThinFilm2D(film);
+  const first=solver.checkpoint(), {nx,ny,dx,dy}=solver, n=nx*ny, cellArea=dx*dy;
+  let latest=first;
+  const views=new WeakMap();
+  const volume=state=>{let sum=0;for(let i=0;i<n;i++)sum+=state.thickness[i];return sum*cellArea;};
+  return {
+    id,unit:'m³',observes:'m',period,channels:n,resolution:{period,nx,ny,dx,dy},identity:digest(first.config+':'+period),
+    initial:()=>first,
+    view(state){
+      let view=views.get(state);
+      if(!view){view={nx,ny,dx,dy,cellArea,period,thickness:state.thickness};views.set(state,view);}
+      return view;
+    },
+    amount:volume,
+    supplied:state=>state.entered-state.left,
+    advance(state,received,limits={}){
+      only(limits,[],'film limits');
+      const exchange=[];
+      for(let cell=0;cell<n;cell++)if(received[cell]!==0)exchange.push({cell,volume:received[cell]});
+      if(state!==latest){solver=createThinFilm2D({...film,snapshot:state});latest=state;}
+      solver.advance(period,{exchange});
+      latest=solver.checkpoint();
+      return latest;
+    },
+    encode:state=>({...state,thickness:Array.from(state.thickness)}),
+    decode(saved){
+      if(!plain(saved)||!Array.isArray(saved.thickness))fail('invalid film state');
+      return createThinFilm2D({...film,snapshot:{...saved,thickness:Float64Array.from(saved.thickness)}}).checkpoint();
+    },
+    /** m³ on the plane, through the edges and exchanged so far, and the film's own round-off. */
+    measure(state){
+      const held=volume(state);
+      return {volume:held,initial:state.initial,entered:state.entered,left:state.left,exchanged:state.exchanged,residual:held-(state.initial+state.entered-state.left+state.exchanged)};
+    },
+  };
+}
+
+/**
+ * A porous coupon as one side of a volume port: column `i` lies on film cell `cells[i]`. A state is a coupon
+ * checkpoint. The coupon takes nothing from outside the port.
+ */
+export function porousCouponSide(spec,options={}){
+  only(options,['id','period','cells'],'coupon side options');
+  const {id='coupon',period,cells}=options;
+  if(typeof id!=='string'||!finite(period,1e-6,60))fail('invalid coupon side options');
+  const working=createPorousCoupon(spec), scratch=createPorousCoupon(spec), columns=working.columns;
+  if(!Array.isArray(cells)||cells.length!==columns||!cells.every(cell=>int(cell,0,1e9))||new Set(cells).size!==columns)fail('one distinct film cell per column');
+  const first=working.checkpoint(), where=Int32Array.from(cells);
+  let latest=first;
+  const views=new WeakMap();
+  const read=state=>{scratch.restore(state);return scratch;};
+  return {
+    id,unit:'m³',observes:'m³',period,channels:columns,resolution:{period,columns,layers:spec.closure?.layers??1},identity:working.signature+':'+digest(JSON.stringify(cells))+':'+period,
+    initial:()=>first,
+    view(state){
+      let view=views.get(state);
+      // What each column would take over one of its own periods from a face kept wet.
+      if(!view){view={columns,cells:where,period,demand:read(state).demand(period)};views.set(state,view);}
+      return view;
+    },
+    amount:state=>read(state).ledger().stored,
+    supplied:()=>0,
+    advance(state,received,limits={}){
+      only(limits,[],'coupon limits');
+      if(state!==latest){working.restore(state);latest=state;}
+      working.advance(period,received);
+      latest=working.checkpoint();
+      return latest;
+    },
+    encode:state=>structuredClone(state),
+    decode(saved,checkpointMigration){scratch.restore(saved,{checkpointMigration});return scratch.checkpoint();},
+    measure(state){const coupon=read(state);return {...coupon.ledger(),...coupon.state()};},
+  };
+}
+
+/**
+ * Capillary uptake between a film (first side) and a coupon lying on it (second side): each column takes what
+ * it asks for, or what the film holds over its cell if that is less. Nothing goes back to the film.
+ */
+export function capillaryUptake(options={}){
+  only(options,['wetting'],'uptake options');
+  // A film thinner than this wets nothing: the scheme spreads a front into numbers that are not a film.
+  const {wetting=1e-9}=options;
+  if(!finite(wetting,1e-12,1e-3))fail('the wetting thickness is 1e-12 to 1e-3 m');
+  return {
+    id:'capillary-uptake/1/'+wetting,
+    reads:['m','m³'],
+    exchange(film,coupon,dt,intoFilm,intoCoupon){
+      for(let column=0;column<coupon.columns;column++){
+        const cell=coupon.cells[column];
+        if(cell>=intoFilm.length)fail('column '+column+' lies on a cell the film does not have');
+        // Each side is read as it last was: over one of its own periods the column asks for its whole demand,
+        // and the film can give all its cell holds, so each fine tick moves that share of both.
+        if(!(film.thickness[cell]>=wetting))continue;
+        const wanted=coupon.demand[column]*dt/coupon.period, held=film.thickness[cell]*film.cellArea*dt/film.period;
+        const taken=Math.min(wanted,held);
+        if(!(taken>0))continue;
+        intoCoupon[column]+=taken;
+        intoFilm[cell]-=taken;
+      }
+    },
+  };
+}
+
+/**
+ * The film cells a rectangle of the plane covers, and the area of each that it covers: a coupon need not sit
+ * on cell boundaries. `x` and `y` are `[from, to]` in metres along and across the plane.
+ */
+export function couponFootprint(grid,rectangle){
+  only(grid,['nx','ny','dx','dy'],'grid');
+  only(rectangle,['x','y'],'rectangle');
+  const {nx,ny,dx,dy}=grid;
+  if(!int(nx,1,65536)||!int(ny,1,65536)||!finite(dx,1e-9,1e6)||!finite(dy,1e-9,1e6))fail('invalid grid');
+  const span=(range,size)=>Array.isArray(range)&&range.length===2&&finite(range[0],0,size)&&finite(range[1],0,size)&&range[1]>range[0];
+  if(!span(rectangle.x,nx*dx)||!span(rectangle.y,ny*dy))fail('the rectangle must lie on the plane and have an area');
+  const cells=[], areas=[];
+  for(let j=0;j<ny;j++){
+    const across=Math.min(rectangle.y[1],(j+1)*dy)-Math.max(rectangle.y[0],j*dy);
+    // An edge that falls on a cell boundary may overlap the next cell by a rounding: that is not coverage.
+    if(!(across>1e-9*dy))continue;
+    for(let i=0;i<nx;i++){
+      const along=Math.min(rectangle.x[1],(i+1)*dx)-Math.max(rectangle.x[0],i*dx);
+      if(!(along>1e-9*dx))continue;
+      cells.push(i+nx*j);areas.push(along*across);
+    }
+  }
+  return {cells,areas};
 }

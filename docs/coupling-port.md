@@ -37,7 +37,8 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
   began faster is the same port.
 - **Units.** The exchanged unit is one of `kg·m/s`, `kg`, `m³`, `J`, `mol`.
   Both sides must declare exactly the port's unit and show exactly the
-  observable the law reads. Tags are compared, never converted.
+  observable the law reads — one for both sides, or one for each
+  (`reads: ['m', 'm³']`). Tags are compared, never converted.
 - **Sub-steps.** Each side's `period` is a whole number of fine ticks (its
   stride, at most 64). A window is the least common multiple of the two
   strides (at most 256 fine ticks). At every fine tick the law is evaluated on
@@ -60,7 +61,7 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
   to; `advance` returns a new one. An adapter may keep a working solver as a
   cache, and must put it back when handed any other state: that is the
   rollback of a participant.
-- **Bounds.** Two sides, one scalar quantity, at most 4096 channels a side.
+- **Bounds.** Two sides, one scalar quantity, at most 65 536 channels a side.
 
 ### The adapters
 
@@ -70,6 +71,14 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
 - `shallowWaterSide(reach, {id, period, density})`: a one-metre-wide
   [shallow-water](shallow-water-1d.md) reach. It gives an account only when
   both ends wrap over a level bed.
+- `thinFilmSide(film, {id, period})`: a [thin film](thin-film.md) exchanging
+  volume cell by cell; what crosses its own edges is what it took from outside
+  the port. `porousCouponSide(spec, {id, period, cells})`: a
+  [porous coupon](porous-coupon.md), one column a film cell.
+  `capillaryUptake()`: each column takes its demand, or what the film holds if
+  that is less. `couponFootprint(grid, rectangle)`: the cells a rectangle
+  covers and the area of each that it covers. Verified in
+  [tray-recipe.md](tray-recipe.md).
 - `nodeCellDrag({coefficient, scheme, origin})`: linear drag between each free
   node and the cell it sits in. `explicit` passes `c (u − v) dt` and is stable
   for `c dt < 2 × reduced mass`. `relaxed` passes what the node and its cell

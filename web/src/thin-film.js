@@ -55,13 +55,16 @@ export function createThinFilm2D(options){
     for(let i=0;i<values.length;i++)total+=values[i];
     return total;
   };
-  let h,tick=0,time=0,entered=0,left=0,initial;
+  let h,tick=0,time=0,entered=0,left=0,exchanged=0,initial;
   if(snapshot!==undefined){
     need(snapshot&&typeof snapshot==='object'&&snapshot.format===THIN_FILM_FORMAT&&snapshot.config===config,'checkpoint');
     need(Number.isInteger(snapshot.tick)&&snapshot.tick>=0&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER)&&
       bounded(snapshot.entered,0,1e12)&&bounded(snapshot.left,0,1e12)&&bounded(snapshot.initial,0,1e12),'checkpoint ledger');
+    // A checkpoint written before films could exchange with anything has exchanged nothing.
+    need(snapshot.exchanged===undefined||bounded(snapshot.exchanged,-1e12,1e12),'checkpoint ledger');
     h=copy(snapshot.thickness,'checkpoint thickness');
     ({tick,time,entered,left,initial}=snapshot);
+    exchanged=snapshot.exchanged??0;
   }else{
     const authored=options.thickness;
     h=typeof authored==='number'?copy(new Float64Array(n).fill(authored),'thickness'):copy(authored,'thickness');
@@ -71,9 +74,28 @@ export function createThinFilm2D(options){
   // Volume per second through each face, positive towards +x or +y.
   const fx=new Float64Array((nx+1)*ny),fy=new Float64Array(nx*(ny+1));
 
-  function advance(seconds){
+  // `exchange` hands the film what another participant gives it, or takes what it takes (a negative volume),
+  // cell by cell, before the film moves. A cell cannot give what it does not hold: such a step is refused.
+  function advance(seconds,stepOptions){
     need(bounded(seconds,1e-9,3600),'step');
-    let H=h.slice(),elapsed=0,substeps=0,inVolume=0,outVolume=0;
+    let H=h.slice(),elapsed=0,substeps=0,inVolume=0,outVolume=0,received=0;
+    if(stepOptions!==undefined){
+      need(stepOptions&&typeof stepOptions==='object'&&!Array.isArray(stepOptions)&&Object.keys(stepOptions).every(k=>k==='exchange'),'step options');
+      const exchange=stepOptions.exchange??[];
+      need(Array.isArray(exchange)&&exchange.length<=n,'exchange');
+      const seen=new Set();
+      for(let k=0;k<exchange.length;k++){
+        const row=exchange[k];
+        need(row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).every(key=>key==='cell'||key==='volume')&&
+          Number.isInteger(row.cell)&&row.cell>=0&&row.cell<n&&!seen.has(row.cell)&&bounded(row.volume,-1e3,1e3),'exchange['+k+']');
+        seen.add(row.cell);
+        const value=H[row.cell]+row.volume/(dx*dy);
+        // Taking all a cell holds may land a rounding below zero; anything more is a cell asked for what it lacks.
+        need(value>=-4*Number.EPSILON*H[row.cell]-1e-290&&value<=10,'exchange['+k+']: cell '+row.cell+' cannot give or hold that volume');
+        H[row.cell]=value>0?value:0;
+        received+=row.volume;
+      }
+    }
     const next=new Float64Array(n);
     while(elapsed<seconds){
       let top=0;
@@ -116,12 +138,12 @@ export function createThinFilm2D(options){
       elapsed=reached;
     }
     // Nothing above touched the published state: a refused step leaves it whole.
-    h=H;tick++;time+=seconds;entered+=inVolume;left+=outVolume;
-    return {tick,time,substeps,inflow:inVolume,outflow:outVolume,...ledger()};
+    h=H;tick++;time+=seconds;entered+=inVolume;left+=outVolume;exchanged+=received;
+    return {tick,time,substeps,inflow:inVolume,outflow:outVolume,exchange:received,...ledger()};
   }
   function ledger(){
     const volume=sum(h)*dx*dy;
-    return {volume,entered,left,residual:volume-(initial+entered-left)};
+    return {volume,entered,left,exchanged,residual:volume-(initial+entered-left+exchanged)};
   }
   // The simulated field itself, sampled at cell centres in the plane's frame:
   // x along the plane, y the thickness, z across. Reading it changes nothing.
@@ -142,6 +164,6 @@ export function createThinFilm2D(options){
     get tick(){return tick;},get time(){return time;},
     advance,ledger,surface,
     thickness:()=>h.slice(),
-    checkpoint:()=>({format:THIN_FILM_FORMAT,config,tick,time,entered,left,initial,thickness:h.slice()}),
+    checkpoint:()=>({format:THIN_FILM_FORMAT,config,tick,time,entered,left,exchanged,initial,thickness:h.slice()}),
   });
 }

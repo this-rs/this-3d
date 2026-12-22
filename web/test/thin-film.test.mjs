@@ -217,3 +217,37 @@ test('the exported surface is the simulated field of the same tick, and reading 
   positions.fill(0);
   ok(film.thickness().every(value => value > 0));
 });
+
+test('a film gives and takes volume cell by cell, counted in its ledger; a cell cannot give what it lacks', () => {
+  const options = {nx: 8, ny: 4, length: .8, width: .4, slope: 0, viscosity: 1e-4, thickness: 1e-3};
+  const cell = .1 * .1, film = createThinFilm2D(options), quiet = createThinFilm2D(options);
+  // A level film with nothing exchanged is the film it always was, whether or not an empty exchange is named.
+  deepEqual(film.advance(.5, {exchange: []}), {...quiet.advance(.5)});
+  deepEqual(film.advance(.5, {}), quiet.advance(.5));
+  deepEqual(film.checkpoint(), quiet.checkpoint());
+  equal(film.ledger().exchanged, 0);
+  // Take 30 % of one cell and give to another, in a step too short for the film to move much.
+  const taken = .3 * 1e-3 * cell, receipt = film.advance(1e-6, {exchange: [{cell: 10, volume: -taken}, {cell: 21, volume: 2 * taken}]});
+  ok(Math.abs(receipt.exchange - taken) < 1e-20 && Math.abs(receipt.exchanged - taken) < 1e-20, 'net received: ' + receipt.exchange);
+  ok(Math.abs(film.thickness()[10] - .7e-3) < 1e-9 && Math.abs(film.thickness()[21] - 1.6e-3) < 1e-9);
+  ok(Math.abs(receipt.volume - (32 * 1e-3 * cell + taken)) < 1e-18 && Math.abs(receipt.residual) < 1e-18, 'the ledger closes: ' + receipt.residual);
+  // Taking all a cell holds leaves it dry, exactly.
+  const dry = createThinFilm2D({...options, thickness: Array.from({length: 32}, (_, i) => i === 5 ? 3.3e-4 : 0)});
+  const all = dry.advance(1e-9, {exchange: [{cell: 5, volume: -3.3e-4 * cell}]});
+  deepEqual([...dry.thickness()], Array(32).fill(0));
+  ok(Math.abs(all.residual) < 1e-20);
+  // Refusals: more than the cell holds, a cell named twice, a cell that is not there, a number that is not one.
+  const before = film.checkpoint();
+  for (const exchange of [[{cell: 10, volume: -1e-3 * cell}], [{cell: 3, volume: 1e-9}, {cell: 3, volume: 1e-9}], [{cell: 32, volume: 1e-9}], [{cell: 3, volume: NaN}],
+    [{cell: 3, volume: 1e-9, to: 4}], [{cell: 3, volume: 1}], 'all', [null]]) throws(() => film.advance(.1, {exchange}), /Invalid thin film exchange/);
+  throws(() => film.advance(.1, {withdraw: []}), /Invalid thin film step options/);
+  deepEqual(film.checkpoint(), before);
+  // The exchange is in the checkpoint; one written before films exchanged anything is read as having exchanged nothing.
+  const twin = createThinFilm2D({...options, snapshot: film.checkpoint()});
+  deepEqual(twin.advance(.5, {exchange: [{cell: 0, volume: 1e-7}]}), film.advance(.5, {exchange: [{cell: 0, volume: 1e-7}]}));
+  deepEqual(twin.checkpoint(), film.checkpoint());
+  const {exchanged, ...old} = quiet.checkpoint();
+  equal(exchanged, 0);
+  equal(createThinFilm2D({...options, snapshot: old}).ledger().exchanged, 0);
+  throws(() => createThinFilm2D({...options, snapshot: {...old, exchanged: Infinity}}), /checkpoint ledger/);
+});

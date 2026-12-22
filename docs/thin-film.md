@@ -67,6 +67,16 @@ another configuration.
 **Replay.** A film rebuilt from a checkpoint gives the same receipts, field
 for field, as the one that kept running.
 
+**Exchange.** `advance(seconds, {exchange: [{cell, volume}]})` hands the film
+what another participant gives it, or takes what it takes (a negative volume),
+cell by cell, before the film moves. A cell cannot give what it does not hold:
+such a step is refused, never clipped. The net volume received is in the
+receipt (`exchange`), in the ledger and in the checkpoint (`exchanged`), and in
+the residual. A film that exchanges nothing is the film it always was; a
+checkpoint written before this existed is read as having exchanged nothing.
+This is how a [porous coupon](porous-coupon.md) drinks from the film, through
+the [coupling port](coupling-port.md): see [tray-recipe.md](tray-recipe.md).
+
 **Surface.** `surface()` returns the simulated field of the current tick at
 cell centres, as an inline mesh in the plane's frame (x along the plane, y the
 thickness, z across; counter-clockwise from above). Each vertex height is the
@@ -81,6 +91,9 @@ cell too wide, inflow or outflow missing from the ledger, a stability bound
 ten times too loose, a refused step already published, a foreign checkpoint
 accepted, a ledger restarting at a restore, a surface one tick late, wound
 the other way, rescaled, or disturbing the field, and each refusal removed.
+Nineteen defects of this file, the exchange included, are now registered in
+`scripts/controlled-defects.json` and replayed by the CI
+(`node scripts/check-controlled-defects.mjs --issue 185`).
 
 ## Limits
 
@@ -94,8 +107,9 @@ the other way, rescaled, or disturbing the field, and each refusal removed.
 - First order in space and time. Deep or very mobile films need many
   substeps: the explicit bound shrinks as `h³`.
 - One plane, one rectangle, uniform grid, constant viscosity, one inflow edge
-  and one opening on the opposite edge. No obstacles, no cut cells, no
-  porous exchange, no coupling to a body or to the shallow-water solvers.
+  and one opening on the opposite edge. No obstacles, no cut cells in the
+  film itself, no coupling to a body or to the shallow-water solvers. Porous
+  exchange is through `exchange` only: the film does not model the coupon.
 - The opening is free run-off under gravity. It is not a weir, an orifice
   under head, or a pipe.
 - The surface mesh stops half a cell short of each edge and carries no

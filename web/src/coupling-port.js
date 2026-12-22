@@ -9,7 +9,7 @@ import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 export const PORT_FORMAT='this.coupling-port/1';
 /** Exchanged quantities the port admits. Tags are compared, never converted. */
 export const PORT_UNITS=Object.freeze(['kg·m/s','kg','m³','J','mol']);
-export const MAX_PORT_STRIDE=64, MAX_PORT_WINDOW=256, MAX_PORT_CHANNELS=4096, MAX_PORT_TICK=0x7fffffff;
+export const MAX_PORT_STRIDE=64, MAX_PORT_WINDOW=256, MAX_PORT_CHANNELS=65536, MAX_PORT_TICK=0x7fffffff;
 // How far a sum may sit from what the account says, as a share of the amounts that entered it.
 const LEDGER_SHARE=1e-9;
 
@@ -64,13 +64,18 @@ export function createCouplingPort(config,options={}){
   name(quantity.name,'quantity.name');
   if(!PORT_UNITS.includes(quantity.unit))fail('unknown exchange unit '+String(quantity.unit));
   if(!plain(law)||typeof law.exchange!=='function')fail('expected a law with exchange()');
-  name(law.id,'law.id');name(law.reads,'law.reads');
+  name(law.id,'law.id');
+  // One observable for both sides, or one for each: what the law reads of the first side, then of the second.
+  const pair=Array.isArray(law.reads);
+  if(pair&&law.reads.length!==2)fail('law.reads names one observable, or one for each side');
+  const reads=pair?[...law.reads]:[law.reads,law.reads];
+  reads.forEach(read=>name(read,'law.reads'));
   if(!Array.isArray(sides)||sides.length!==2)fail('a port joins exactly two sides');
-  const rows=sides.map((side,index)=>readSide(side,dt,quantity.unit,law.reads,index));
+  const rows=sides.map((side,index)=>readSide(side,dt,quantity.unit,reads[index],index));
   if(rows[0].id===rows[1].id)fail('the two sides need distinct ids');
   const window=rows[0].stride/gcd(rows[0].stride,rows[1].stride)*rows[1].stride;
   if(window>MAX_PORT_WINDOW)fail('the two periods meet only every '+window+' fine ticks; at most '+MAX_PORT_WINDOW);
-  const manifest=freeze({format:PORT_FORMAT,dt,window,quantity:{name:quantity.name,unit:quantity.unit},law:{id:law.id,reads:law.reads},sides:rows.map(row=>row.card)});
+  const manifest=freeze({format:PORT_FORMAT,dt,window,quantity:{name:quantity.name,unit:quantity.unit},law:{id:law.id,reads:pair?reads:reads[0]},sides:rows.map(row=>row.card)});
   const signature=digest(JSON.stringify(manifest));
 
   let tick=0, committed=rows.map(row=>row.side.initial());
