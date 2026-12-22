@@ -31,16 +31,37 @@ export type NodePose = {
   /** Column-major 4 × 4 world matrix, translation in elements 12 to 14. */
   matrix: number[];
 };
-/** Roots first, parents before children. `absent` lists the entities the world does not hold; their parts are not listed. */
-export function resolveNodePoses(document: WorldDocument, world: {readonly tick: number; pose(id: string): Pose | undefined}):
-  {tick: number; nodes: NodePose[]; absent: string[]};
+/**
+ * Roots first, parents before children. `absent` lists the entities the world does not hold; their parts are not listed.
+ * Identities the document does not name come last, each with the parts of its model, called `<identity>/<part>`.
+ */
+export function resolveNodePoses(document: WorldDocument, world: {readonly tick: number; pose(id: string): Pose | undefined;
+  admitted?(): readonly {id: string; like: string}[]}): {tick: number; nodes: NodePose[]; absent: string[]};
 
-/** Spawn commands for one tick; `placements` may give a birth pose per entity. */
+/** Spawn commands for one tick; `placements` may give a birth pose per entity, and `like` the model of one the document does not name. */
 export function spawnEntities(ids: readonly string[], atTick: number,
-  placements?: {readonly [id: string]: {position?: Vec3Array; rotation?: QuaternionArray}}): HostSpawn[];
+  placements?: {readonly [id: string]: {position?: Vec3Array; rotation?: QuaternionArray; like?: string}}): HostSpawn[];
 /** Despawn commands for one tick, each bound to the generation the world holds now. Dynamic bodies only. */
 export function despawnEntities(world: {rigidBodyReference(id: string): {body: string; generation: number} | undefined},
   ids: readonly string[], atTick: number): HostDespawn[];
+
+/** Reserved bodies linked by joints: born together, retired together, with those joints. */
+export type AssemblyRecord = {
+  bodies: string[];
+  /** Indices in `simulation.joints`. */
+  joints: number[];
+  /** Fixed bodies of the document the assembly is jointed to. */
+  anchors: string[];
+};
+export function describeAssemblies(document: WorldDocument): AssemblyRecord[];
+/** The assembly of a reserved body, or undefined when no joint holds it. */
+export function assemblyOf(document: WorldDocument, id: string): AssemblyRecord | undefined;
+/** Spawn commands giving birth to the whole assembly of `id`. `placement` moves and turns that body; the others follow as one rigid thing. */
+export function spawnAssembly(document: WorldDocument, id: string, atTick: number,
+  placement?: {position?: Vec3Array; rotation?: QuaternionArray}): HostSpawn[];
+/** Despawn commands retiring all that the world still holds of the assembly of `id`, bound to their generations. */
+export function despawnAssembly(world: {rigidBodyReference(id: string): {body: string; generation: number} | undefined},
+  document: WorldDocument, id: string, atTick: number): HostDespawn[];
 
 /** What `describeInstances`, `spawnInstances` and `despawnInstances` read of a composition instance record. */
 export type InstanceRecord = {name: string; composition: {id: string; revision: number}; bodies: readonly string[]; actors?: readonly string[]};

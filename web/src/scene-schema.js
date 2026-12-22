@@ -21,7 +21,9 @@ const list = (v, n, p) => {
   require(Array.isArray(v) && v.length <= n, p, 'expected at most ' + n + ' entries');
   return Array.from(v);
 };
-const id = (v, p) => require(typeof v === 'string' && v.length <= 64 && /^[a-z0-9]+([-.][a-z0-9]+)*$/.test(v), p, 'invalid id');
+/** The rule of every node ID: lower case letters and digits, joined by single dots or dashes, 64 characters at most. */
+export const isSceneId = v => typeof v === 'string' && v.length <= 64 && /^[a-z0-9]+([-.][a-z0-9]+)*$/.test(v);
+const id = (v, p) => require(isSceneId(v), p, 'invalid id');
 const field = (v, check, path) => {if (v !== undefined) require(check(v), path, 'invalid value')};
 const addId = (map, row, p) => {id(row.id,p);require(!map.has(row.id),p,'duplicate id');map.set(row.id,row)};
 const isBool = v => typeof v === 'boolean';
