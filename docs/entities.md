@@ -80,6 +80,42 @@ double birth in one batch, a restore that forgets births, parts placed from
 the authored transform instead of the world, a matrix product on the wrong
 side, a wrong angle order and a retire batch without generation.
 
+## Composition instances at run time
+
+An instance of a [composition](compositions.md) is several entities. Three
+functions treat it as one thing, from the document and the records that
+`instantiate` returned:
+
+```js
+import {describeInstances, spawnInstances, despawnInstances} from '@this-rs/3d/entities';
+
+describeInstances(document, instances, world);
+// [{name: 'east', composition: {id: 'crate', revision: 2}, tick: 20, state: 'partial',
+//   entities: [{id: 'east.box', kind: 'body', lifetime: 'host', present: false},
+//              {id: 'east.pad', kind: 'sensor', lifetime: 'authored', present: true}]}, …]
+world.step([], {spawns: spawnInstances(document, instances, ['east', 'west'], world.tick, {west: [0, 0, -2]})});
+world.step([], {despawns: despawnInstances(world, document, instances, ['east'], world.tick)});
+```
+
+- `spawnInstances` lists every reserved body of the named instances for one
+  tick. An offset moves a whole instance from its authored place; the bodies
+  keep their arrangement. An instance that reserved nothing is refused: it is
+  in the world from the first tick.
+- `despawnInstances` lists every dynamic body the world holds for the named
+  instances, each bound to its generation.
+- The world validates the whole step before changing anything, so the
+  instances are born, or retired, together or not at all.
+
+`cd web && node --test test/composition-runtime.test.mjs`, fourth test: two
+crates are offered for birth three times with a batch the world refuses late
+(a last command naming a body that cannot be born, a wrench out of range, a
+stale tick). After each refusal the checkpoint, the journal, the poses a
+renderer would draw, the instance states and the state of a running module
+are identical. Accepted, both are born in the same tick, the moved one at its
+new place with its label 0.5 m above it. A retirement batch built one tick
+earlier, and one carrying a wrong generation, are refused whole. The run,
+births and retirements included, replays on a cold world.
+
 ## The limit actually supported
 
 A scene holds at most 256 nodes and a world at most 256 bodies, so the

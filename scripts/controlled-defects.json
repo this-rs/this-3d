@@ -4222,6 +4222,539 @@
    "fails": [
     "a rest-state startup approaches the independently known plane Poiseuille profile"
    ]
+  },
+  {
+   "id": "composition-asset-revision-not-checked",
+   "issue": 190,
+   "why": "Un asset épinglé à une révision est accepté quelle que soit la révision du catalogue.",
+   "file": "web/authoring/compositions.js",
+   "find": "        check(held.sha256===asset.revision,entry.name",
+   "replace": "        check(true||held.sha256===asset.revision,entry.name",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-asset-without-catalog",
+   "issue": 190,
+   "why": "Un asset épinglé est instancié sans catalogue pour le vérifier.",
+   "file": "web/authoring/compositions.js",
+   "find": "        check(options.assetCatalog!==undefined,entry.name+'.'+where+' shows asset '",
+   "replace": "        check(true,entry.name+'.'+where+' shows asset '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-asset-exact-collider",
+   "issue": 190,
+   "why": "Un collider « exact » est admis pour un asset, donc dérivé de rien.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(body.collider!=='exact'||nodes.get(body.node).asset===undefined,",
+   "replace": "    check(true||body.collider!=='exact'||nodes.get(body.node).asset===undefined,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-socket-visible",
+   "issue": 190,
+   "why": "Un socket devient un nœud visible de la scène.",
+   "file": "web/authoring/compositions.js",
+   "find": "primitive:{kind:'arrow',length:.1,radius:.01},visible:false,...root(",
+   "replace": "primitive:{kind:'arrow',length:.1,radius:.01},...root(",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-socket-unparented",
+   "issue": 190,
+   "why": "Un socket perd son parent et ne suit plus le corps qui le porte.",
+   "file": "web/authoring/compositions.js",
+   "find": "visible:false,...root(socket.position??[0,0,0],socket.parent),",
+   "replace": "visible:false,...root(socket.position??[0,0,0],undefined),",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-mount-in-world-space",
+   "issue": 190,
+   "why": "Une instance montée est placée dans le monde au lieu de pendre à son socket.",
+   "file": "web/authoring/compositions.js",
+   "find": "      ...(parent!==undefined?{parent:qualify(parent)}:anchor===undefined?{}:{parent:anchor})});",
+   "replace": "      ...(parent!==undefined?{parent:qualify(parent)}:{})});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-mount-carries-bodies",
+   "issue": 190,
+   "why": "Une instance montée sur un socket garde ses corps, que le monde refuserait sous un parent.",
+   "file": "web/authoring/compositions.js",
+   "find": "          check(!entry.bodies.length&&!entry.actors.length,placement.name+' is mounted on a socket and cannot carry bodies or actors');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-mount-unknown-socket",
+   "issue": 190,
+   "why": "Un montage sur un socket inconnu est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "          check(anchor!==undefined,placement.mount.instance+' has no socket '+placement.mount.socket+' for '+placement.name);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-joint-endpoint-foreign",
+   "issue": 190,
+   "why": "Un joint vers une pièce imbriquée qui n’a pas ce corps est émis tel quel.",
+   "file": "web/authoring/compositions.js",
+   "find": "      for(const end of ends)check(record.bodies.includes(end),where+'joint endpoint '+end+' is not a body of this instance');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-joint-parameter-ignored",
+   "issue": 190,
+   "why": "La butée paramétrée d’un joint n’est pas résolue pour l’instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "      out.joints.push({...deep(rest,values),a:ends[0],b:ends[1]});",
+   "replace": "      out.joints.push({...deep(rest,settle(manifest,undefined,where)),a:ends[0],b:ends[1]});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-joint-index-local",
+   "issue": 190,
+   "why": "L’indice d’un joint est compté dans l’instance et non dans le document.",
+   "file": "web/authoring/compositions.js",
+   "find": "      record.joints.push({index:out.joints.length,a:ends[0],b:ends[1],kind:joint.kind??'spherical'});",
+   "replace": "      record.joints.push({index:record.joints.length,a:ends[0],b:ends[1],kind:joint.kind??'spherical'});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-joint-endpoint-unchecked",
+   "issue": 190,
+   "why": "Un joint vers un nœud qui n’est pas un corps est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "    for(const end of [joint.a,joint.b])check(end.includes('.')||bodies.has(end),where+'joint endpoint '+end+' is not a local body');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-actor-speed-default",
+   "issue": 190,
+   "why": "La vitesse paramétrée d’un acteur est ignorée.",
+   "file": "web/authoring/compositions.js",
+   "find": "      for(const field of ['radius','speed','sight','jumpSpeed'])if(actor[field]!==undefined)entry[field]=resolve(actor[field],values);",
+   "replace": "      for(const field of ['radius','sight','jumpSpeed'])if(actor[field]!==undefined)entry[field]=resolve(actor[field],values);",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module"
+   ]
+  },
+  {
+   "id": "composition-actor-on-child",
+   "issue": 190,
+   "why": "Un acteur est admis sur un nœud enfant ou déjà pris.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(nodes.has(actor.node)&&nodes.get(actor.node).parent===undefined&&!bodies.has(actor.node)&&!actors.has(actor.node),",
+   "replace": "    check(true||nodes.has(actor.node)&&nodes.get(actor.node).parent===undefined&&!bodies.has(actor.node)&&!actors.has(actor.node),",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-port-not-resolved",
+   "issue": 190,
+   "why": "Un port de module garde le chemin local au lieu de l’ID de l’instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "        ports[name]=record.ids[inside(target)]??record.sockets[inside(target)];",
+   "replace": "        ports[name]=target;",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-port-target-unchecked",
+   "issue": 190,
+   "why": "Un port câblé vers rien dans le manifeste est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "      check(target.includes('.')||nodes.has(target)||sockets.has(target),where+'port '+name+' of module '+module.ref+' points at no local node or socket: '+target);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-module-ref-as-path",
+   "issue": 190,
+   "why": "Une référence de module peut être un chemin ou une URL.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(token(module.ref)&&Number.isSafeInteger(module.version)&&module.version>0,where+'invalid module reference');",
+   "replace": "    check(typeof module.ref==='string'&&Number.isSafeInteger(module.version)&&module.version>0,where+'invalid module reference');",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-module-config-shared",
+   "issue": 190,
+   "why": "La configuration d’un module n’est pas résolue par instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "config:deep(module.config??{},values),...(module.ports===undefined?{}:{ports})});",
+   "replace": "config:module.config??{},...(module.ports===undefined?{}:{ports})});",
+   "tests": [
+    "test/composition-runtime.test.mjs",
+    "test/compositions.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes",
+    "two instances of one composition, with pinned nested parts and validated overrides"
+   ]
+  },
+  {
+   "id": "instances-birth-partial",
+   "issue": 190,
+   "why": "La naissance d’une instance oublie l’offset de ses corps réservés : elle naît à sa place d’origine.",
+   "file": "web/src/entities.js",
+   "find": "      ...(offset&&bodies.get(body).activation==='host'?{position:(nodes.get(body).position??[0,0,0]).map((v,i)=>v+offset[i])}:{})});",
+   "replace": "      });",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-birth-of-authored",
+   "issue": 190,
+   "why": "Une instance sans corps réservé donne un lot de naissance vide au lieu d’un refus.",
+   "file": "web/src/entities.js",
+   "find": "    need(reserved.length>0,'instance '+row.name+' reserved nothing: it is in the world from the first tick');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-birth-wrong-tick",
+   "issue": 190,
+   "why": "Le lot de naissance est daté du tick suivant.",
+   "file": "web/src/entities.js",
+   "find": "    for(const body of reserved)spawns.push({body,atTick,",
+   "replace": "    for(const body of reserved)spawns.push({body,atTick:atTick+1,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-retire-unbound",
+   "issue": 190,
+   "why": "Le retrait d’une instance n’est pas lié à la génération tenue par le monde.",
+   "file": "web/src/entities.js",
+   "find": "    for(const {body,reference} of held)despawns.push({body,atTick,generation:reference.generation});",
+   "replace": "    for(const {body} of held)despawns.push({body,atTick});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-state-counts-absent",
+   "issue": 190,
+   "why": "Une instance dont un corps manque est dite entière.",
+   "file": "web/src/entities.js",
+   "find": "      state:!entities.length||held===entities.length?'whole':held===0?'absent':'partial',entities};",
+   "replace": "      state:!entities.length||held>0?'whole':held===0?'absent':'partial',entities};",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-offset-foreign",
+   "issue": 190,
+   "why": "Un offset pour une instance hors du lot est ignoré en silence.",
+   "file": "web/src/entities.js",
+   "find": "  need(offsets&&typeof offsets==='object'&&Object.keys(offsets).every(name=>names.includes(name)),'offset for an instance that is not in the batch');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "logic-version-not-pinned",
+   "issue": 190,
+   "why": "Le registre lie la logique par son nom sans regarder la version demandée.",
+   "file": "web/src/modules.js",
+   "find": "        const logic=table.get(ref+'@'+version);",
+   "replace": "        const logic=table.get(ref+'@'+version)??[...table.values()].find(row=>row.ref===ref);",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-port-type-unchecked",
+   "issue": 190,
+   "why": "Un port typé accepte n’importe quel nœud.",
+   "file": "web/src/modules.js",
+   "find": "          if(found===undefined||(kind!=='node'&&found!==kind))throw",
+   "replace": "          if(found===undefined)throw",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-port-unwired",
+   "issue": 190,
+   "why": "Un port non câblé est lié à rien.",
+   "file": "web/src/modules.js",
+   "find": "          if(id===undefined)throw new TypeError(where+'port '+name+' is not wired');",
+   "replace": "          if(id===undefined)continue;",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-grant-ignored",
+   "issue": 190,
+   "why": "Une logique est liée sans que l’hôte ait accordé ses capacités.",
+   "file": "web/src/modules.js",
+   "find": "        if(missing)throw new TypeError(where+'requires a capability it was not granted: '+missing);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-grant-per-ref-only",
+   "issue": 190,
+   "why": "L’accord donné à une instance vaut pour toutes.",
+   "file": "web/src/modules.js",
+   "find": "        const allowed=new Set(grants[instance]?.[ref]??[]);",
+   "replace": "        const allowed=new Set(Object.values(grants).flatMap(row=>row[ref]??[]));",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-unvalidated",
+   "issue": 190,
+   "why": "Une configuration hors de sa plage déclarée est acceptée.",
+   "file": "web/src/modules.js",
+   "find": "      if(!fits)throw new TypeError(where+'configuration '+name+' is outside its declared '",
+   "replace": "      if(false)throw new TypeError(where+'configuration '+name+' is outside its declared '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-unknown-key",
+   "issue": 190,
+   "why": "Une clé de configuration inconnue est acceptée.",
+   "file": "web/src/modules.js",
+   "find": "    for(const name of Object.keys(given))if(declared[name]===undefined)throw new TypeError(where+'unknown configuration '+name);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-not-frozen",
+   "issue": 190,
+   "why": "La configuration d’une instance reste modifiable par la logique.",
+   "file": "web/src/modules.js",
+   "find": "        const context=freeze({ports:{...ports},config:settle(logic,reference.config??{},where)});",
+   "replace": "        const context={ports:{...ports},config:settle(logic,reference.config??{},where)};",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module"
+   ]
+  },
+  {
+   "id": "logic-capability-wrong-port-kind",
+   "issue": 190,
+   "why": "Une capacité est admise sur un port du mauvais genre.",
+   "file": "web/src/modules.js",
+   "find": "    if(ports[port]!==NEEDS[verb])throw new TypeError(where+verb+' needs a port of kind '",
+   "replace": "    if(false)throw new TypeError(where+verb+' needs a port of kind '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-capability-resolved-to-port-name",
+   "issue": 190,
+   "why": "La capacité accordée garde le nom du port au lieu de l’ID de l’instance.",
+   "file": "web/src/modules.js",
+   "find": "        const concrete=logic.requires.map(need=>READS.includes(need)?need:need.split(':')[0]+':'+ports[need.split(':')[1]]);",
+   "replace": "        const concrete=[...logic.requires];",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
+  },
+  {
+   "id": "logic-ref-with-path",
+   "issue": 190,
+   "why": "Une logique peut être enregistrée sous un chemin.",
+   "file": "web/src/modules.js",
+   "find": "  if(!token(logic.ref)||logic.ref.includes('.')||!int(logic.version,1,0x7fffffff))throw new TypeError('module: invalid logic reference or version');",
+   "replace": "  if(typeof logic.ref!=='string'||!int(logic.version,1,0x7fffffff))throw new TypeError('module: invalid logic reference or version');",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-migrate-without-context",
+   "issue": 190,
+   "why": "La migration d’une logique liée ne reçoit pas le câblage de son instance.",
+   "file": "web/src/modules.js",
+   "find": "            ...(logic.migrate===undefined?{}:{migrate:(state,from)=>logic.migrate(state,from,context)})}});",
+   "replace": "            ...(logic.migrate===undefined?{}:{migrate:(state,from)=>logic.migrate(state,from,{ports:{},config:{}})})}});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
+  },
+  {
+   "id": "logic-initial-state-shared",
+   "issue": 190,
+   "why": "Toutes les instances partent du même objet d’état initial.",
+   "file": "web/src/modules.js",
+   "find": "          initial:logic.initial===undefined?null:structuredClone(logic.initial),",
+   "replace": "          initial:logic.initial===undefined?null:logic.initial,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
   }
  ]
 }
