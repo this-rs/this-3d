@@ -1618,8 +1618,8 @@
    "issue": 179,
    "why": "The edited document is no longer put to the world's own admission.",
    "file": "web/authoring/world-editor.js",
-   "find": "      try{validateWorldDocument(draft,{assetCatalog});}\n      catch(error){findings.push({command:null,path:'document',message:String(error?.message??error)});}\n",
-   "replace": "",
+   "find": "    try{validateWorldDocument(draft,{assetCatalog});}\n    catch(error){\n",
+   "replace": "    try{}\n    catch(error){\n",
    "tests": [
     "test/world-tools.test.mjs"
    ],
@@ -1660,8 +1660,8 @@
    "issue": 179,
    "why": "An entity is removed but its body and actor stay behind.",
    "file": "web/authoring/world-editor.js",
-   "find": "      for(const list of ['bodies','actors']){\n        if(!simulation[list])continue;",
-   "replace": "      for(const list of []){\n        if(!simulation[list])continue;",
+   "find": "  for(const list of Object.values(COMPONENTS)){\n    if(!draft.simulation[list])continue;",
+   "replace": "  for(const list of []){\n    if(!draft.simulation[list])continue;",
    "tests": [
     "test/world-tools.test.mjs"
    ],
@@ -1715,9 +1715,9 @@
    "id": "world-admission-skipped",
    "issue": 179,
    "why": "The document admission offered to tools checks nothing.",
-   "file": "web/src/world.js",
-   "find": "export function validateWorldDocument(source,{assetCatalog}={}){\n  normalize(structuredClone(source),assetCatalog);\n}",
-   "replace": "export function validateWorldDocument(source,{assetCatalog}={}){\n}",
+   "file": "web/src/world-document.js",
+   "find": "  normalizeWorldDocument(structuredClone(source),assetCatalog);\n}",
+   "replace": "}",
    "tests": [
     "test/world-tools.test.mjs"
    ],
@@ -1758,7 +1758,7 @@
    "issue": 179,
    "why": "A capture that fails throws into the run instead of being reported.",
    "file": "web/authoring/world-inspect.js",
-   "find": "        return unavailable(tick,'failed: '+String(error?.message??error));",
+   "find": "        return unavailable(tick,reason.startsWith('over budget: ')?reason:'failed: '+reason);",
    "replace": "        throw error;",
    "tests": [
     "test/world-tools.test.mjs"
@@ -1787,8 +1787,8 @@
    "issue": 179,
    "why": "A capture over its time budget is returned all the same.",
    "file": "web/authoring/world-inspect.js",
-   "find": "        if(maxMillis!==undefined&&!(millis<=maxMillis))return unavailable(tick,'over budget: '+millis+' ms for a budget of '+maxMillis);\n",
-   "replace": "",
+   "find": "const maxBytes=budget.bytes??DEFAULT_CAPTURE_BYTES, maxMillis=budget.millis;",
+   "replace": "const maxBytes=budget.bytes??DEFAULT_CAPTURE_BYTES, maxMillis=undefined;",
    "tests": [
     "test/world-tools.test.mjs"
    ],
@@ -1842,7 +1842,7 @@
   {
    "id": "inspect-ground-ignores-rotation",
    "issue": 179,
-   "why": "The lowest point of a box is taken as if it were never turned.",
+   "why": "On a view that is asked body by body, the lowest point of a box is taken as if it were never turned.",
    "file": "web/authoring/world-inspect.js",
    "find": "  return pose.position[1]-Math.abs(2*(x*y+w*z))*hx-Math.abs(up)*hy-Math.abs(2*(y*z-w*x))*hz;",
    "replace": "  return pose.position[1]-hy;",
@@ -1856,7 +1856,7 @@
   {
    "id": "inspect-pairs-duplicated",
    "issue": 179,
-   "why": "A pair of moving bodies is listed once from each side.",
+   "why": "On a view that is asked body by body, a pair of moving bodies is listed once from each side.",
    "file": "web/authoring/world-inspect.js",
    "find": "        pairs.set(pair[0]+'\\n'+pair[1],pair);",
    "replace": "        pairs.set(body.id+'\\n'+hit.id,pair);",
@@ -1864,7 +1864,7 @@
     "test/world-tools.test.mjs"
    ],
    "fails": [
-    "a capture reads entities, touching pairs, probes and resources at the committed tick"
+    "the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none at 1 mm"
    ]
   },
   {
@@ -1899,7 +1899,7 @@
    "id": "module-command-budget-not-enforced",
    "issue": 179,
    "why": "A module may send more commands than its budget.",
-   "file": "web/src/modules.js",
+   "file": "web/src/module-contract.js",
    "find": "intents.length+wrenches.length>module.budget.commands)",
    "replace": "false)",
    "tests": [
@@ -1931,8 +1931,8 @@
    "id": "module-ungranted-capability-registered",
    "issue": 179,
    "why": "A module is registered with a capability the host did not grant.",
-   "file": "web/src/modules.js",
-   "find": "    if(missing.length)throw new TypeError('module: '+module.id+' requires a capability it was not granted: '+missing[0]);\n",
+   "file": "web/src/module-contract.js",
+   "find": "  if(missing.length)throw new TypeError('module: '+module.id+' requires a capability it was not granted: '+missing[0]);\n",
    "replace": "",
    "tests": [
     "test/modules.test.mjs"
@@ -6584,7 +6584,7 @@
    "id": "assembly-ball-joint-anywhere",
    "issue": 306,
    "why": "A ball joint is born whatever the distance between its two ends.",
-   "file": "web/src/physics.js",
+   "file": "web/src/rigid-admission.js",
    "find": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)throw new TypeError('Spherical joint anchors must initially meet');",
    "replace": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1)throw new TypeError('Spherical joint anchors must initially meet');",
    "tests": [
@@ -6599,7 +6599,7 @@
    "id": "assembly-on-a-moving-body",
    "issue": 306,
    "why": "A reserved body may be jointed to a body that moves.",
-   "file": "web/src/world.js",
+   "file": "web/src/world-document.js",
    "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
    "replace": "    const admissible=id=>hosted(id)||!reserved.has(id);",
    "tests": [
@@ -6613,7 +6613,7 @@
    "id": "assembly-on-a-streamed-cell",
    "issue": 306,
    "why": "A reserved body may be jointed to a cell that comes and goes.",
-   "file": "web/src/world.js",
+   "file": "web/src/world-document.js",
    "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
    "replace": "    const admissible=id=>hosted(id)||!born||bodySpecs.get(id)?.mode==='fixed';",
    "tests": [
@@ -6627,7 +6627,7 @@
    "id": "assembly-too-large-to-be-born",
    "issue": 306,
    "why": "A document may link more bodies than one tick can give birth to.",
-   "file": "web/src/world.js",
+   "file": "web/src/world-document.js",
    "find": "    if(assembly.bodies.size>MAX_BIRTHS)throw new RangeError('Assembly exceeds the births of one tick');\n",
    "replace": "",
    "tests": [
@@ -6641,7 +6641,7 @@
    "id": "assembly-chain-is-not-one",
    "issue": 306,
    "why": "Two joints that share a body make two assemblies.",
-   "file": "web/src/world.js",
+   "file": "web/src/world-document.js",
    "find": "      for(const id of known?.bodies??[])assembly.bodies.add(id);\n",
    "replace": "",
    "tests": [
@@ -10267,6 +10267,727 @@
    ],
    "fails": [
     "refused for the same reason"
+   ]
+  },
+  {
+   "id": "contacts-left-out-points-counted",
+   "issue": 325,
+   "why": "Points that the solver left out are added with what they had received before.",
+   "file": "web/src/physics.js",
+   "find": "for(const i of each?solvedPoints(manifold,distances,firsts):distances.keys()){",
+   "replace": "for(const i of distances.keys()){",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "every impulse the solver gave is told: without friction, each body's momentum changes by its contacts and its weight"
+   ]
+  },
+  {
+   "id": "contacts-doubtful-total-called-exact",
+   "issue": 325,
+   "why": "A total against a mesh that may count a point left out is told as exact.",
+   "file": "web/src/physics.js",
+   "find": "        exact=impulse.every(v=>v===0)||patches.every(({points:list})=>list.length<=4&&list.every(point=>point.distance<CONTACT_REACH));\n",
+   "replace": "        exact=true;\n",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "every impulse the solver gave is told: without friction, each body's momentum changes by its contacts and its weight"
+   ]
+  },
+  {
+   "id": "contacts-force-of-the-other-side",
+   "issue": 325,
+   "why": "The force of a pair is given to the wrong one of the two when the backend tells it the other way round.",
+   "file": "web/src/physics.js",
+   "find": "back?[-back.x*dt,-back.y*dt,-back.z*dt]",
+   "replace": "back?[back.x*dt,back.y*dt,back.z*dt]",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "at rest, the contacts carry the weight of what stands on them: on a body, on the flat ground, on a relief"
+   ]
+  },
+  {
+   "id": "contacts-asleep-impulse-repeated",
+   "issue": 325,
+   "why": "Between two bodies asleep the last impulse is told again, though the solver did not run.",
+   "file": "web/src/physics.js",
+   "find": "impulse=each&&!asleep?manifold.contactImpulse(i):0;",
+   "replace": "impulse=each?manifold.contactImpulse(i):0;",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "asleep, nothing is applied and the row says so; ahead of a fast body, the solver acts at a distance"
+   ]
+  },
+  {
+   "id": "contacts-told-after-a-birth",
+   "issue": 325,
+   "why": "A world restored from a tick that ended with a birth tells what is left of its contacts.",
+   "file": "web/src/world.js",
+   "find": "&&world.tickCount>0&&snapshot.contactsMoved!==true);",
+   "replace": "&&world.tickCount>0);",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "after a restore the contacts are those of the step before the checkpoint, as far as the backend kept them"
+   ]
+  },
+  {
+   "id": "contacts-lost-by-a-departure",
+   "issue": 325,
+   "why": "What a body that leaves had carried is lost with it.",
+   "file": "web/src/physics.js",
+   "find": "    this.holdContacts();this.contactsCurrent=false;\n",
+   "replace": "    this.contactsCurrent=false;\n",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "after a restore the contacts are those of the step before the checkpoint, as far as the backend kept them"
+   ]
+  },
+  {
+   "id": "contacts-unknown-total-told-as-none",
+   "issue": 325,
+   "why": "Against a mesh, after a restore, no load is told where the total is not known.",
+   "file": "web/src/physics.js",
+   "find": "if(!this.#account.rows){impulse=null;exact=false;}",
+   "replace": "if(!this.#account.rows){impulse=[0,0,0];exact=false;}",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "after a restore the contacts are those of the step before the checkpoint, as far as the backend kept them"
+   ]
+  },
+  {
+   "id": "contacts-part-not-named",
+   "issue": 325,
+   "why": "The part of a compound body that touches is not told.",
+   "file": "web/src/world.js",
+   "find": "ref.kind==='body'?{kind:'body',id:ref.id,part:ref.part}",
+   "replace": "ref.kind==='body'?{kind:'body',id:ref.id}",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "contacts name parts, actors and the ground, and one body's can be asked for alone"
+   ]
+  },
+  {
+   "id": "touching-two-that-cannot-move",
+   "issue": 325,
+   "why": "Two fixed bodies that touch are told as a pair.",
+   "file": "web/src/pair-sweep.js",
+   "find": "if(!(solid.moves||other.moves)||solid.rank===other.rank",
+   "replace": "if(solid.rank===other.rank",
+   "tests": [
+    "test/world-touching.test.mjs"
+   ],
+   "fails": [
+    "every pair nearer than the margin is told once, with its distance: against closed forms"
+   ]
+  },
+  {
+   "id": "touching-sweep-closes-too-soon",
+   "issue": 325,
+   "why": "The sweep lets go of a body before the next has passed it.",
+   "file": "web/src/pair-sweep.js",
+   "find": "if(other.high[0]<solid.low[0])continue;",
+   "replace": "if(other.high[0]<solid.high[0])continue;",
+   "tests": [
+    "test/world-touching.test.mjs"
+   ],
+   "fails": [
+    "every pair nearer than the margin is told once, with its distance: against closed forms"
+   ]
+  },
+  {
+   "id": "touching-actor-in-the-air",
+   "issue": 325,
+   "why": "The margin of an actor counts from its capsule, which never comes nearer to its ground than two centimetres.",
+   "file": "web/src/world.js",
+   "find": "reach:margin+(kind==='actor'?STANDING_GAP:0)",
+   "replace": "reach:margin",
+   "tests": [
+    "test/world-touching.test.mjs"
+   ],
+   "fails": [
+    "the ground, actors, meshes, hulls and parts all count; sensors do not"
+   ]
+  },
+  {
+   "id": "distance-stops-early",
+   "issue": 325,
+   "why": "The distance between two shapes is told before it is reached.",
+   "file": "web/src/convex-distance.js",
+   "find": "if(gap-dot(v,next.w)<=fine*gap||",
+   "replace": "if(gap-dot(v,next.w)<=1e-4*gap||",
+   "tests": [
+    "test/convex-distance.test.mjs"
+   ],
+   "fails": [
+    "a distance is proven by its own two points and by the plane between them, for every pair of shapes"
+   ]
+  },
+  {
+   "id": "depth-of-faces-alone",
+   "issue": 325,
+   "why": "Two shapes crossed edge against edge are told as deep as through the faces of one of them.",
+   "file": "web/src/convex-distance.js",
+   "find": "for(let i=0;i<edges.length;i++)for(let j=i+1;j<edges.length;j++){",
+   "replace": "for(let i=0;i<first.edges.length;i++)for(let j=i+1;j<first.edges.length;j++){",
+   "tests": [
+    "test/convex-distance.test.mjs"
+   ],
+   "fails": [
+    "shapes that meet are as deep as their shortest way out: no direction gives a shorter one, and one gives it"
+   ]
+  },
+  {
+   "id": "editor-refusal-without-its-author",
+   "issue": 325,
+   "why": "A document the world refuses is refused without saying which command is to blame.",
+   "file": "web/authoring/world-editor.js",
+   "find": "findings.push({command:guilty?.at(-1)??null,",
+   "replace": "findings.push({command:null,",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "a document the world refuses names the commands its refusal needs, and the place",
+    "the commands named are a smallest set, by trying every part of the batch"
+   ]
+  },
+  {
+   "id": "editor-named-set-too-large",
+   "issue": 325,
+   "why": "Commands that the refusal does not need are named with those it needs.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      if(meets(without))found=without;else i++;\n",
+   "replace": "      meets(without);i++;\n",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "the commands named are a smallest set, by trying every part of the batch"
+   ]
+  },
+  {
+   "id": "editor-author-of-another-refusal",
+   "issue": 325,
+   "why": "The commands named are those of any refusal, not of the one that is told.",
+   "file": "web/authoring/world-editor.js",
+   "find": "return other!==undefined&&said(other)===said(refusal);",
+   "replace": "return other!==undefined;",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "the commands named are a smallest set, by trying every part of the batch"
+   ]
+  },
+  {
+   "id": "editor-search-without-end",
+   "issue": 325,
+   "why": "The search for the commands to blame admits as many candidates as it likes.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    if(left--<=0)throw new RangeError('spent');\n",
+   "replace": "",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "the search for the commands at fault is bounded, on a batch of any size"
+   ]
+  },
+  {
+   "id": "editor-reparent-moves-the-node",
+   "issue": 325,
+   "why": "A node that changes parent keeps no place at all.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      Object.assign(target,placed);\n",
+   "replace": "",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "a node changes parent and stays where it is, by Three's own scene graph"
+   ]
+  },
+  {
+   "id": "editor-reparent-skew-accepted",
+   "issue": 325,
+   "why": "A node that its new parent would skew is put somewhere near.",
+   "file": "web/authoring/world-editor.js",
+   "find": "Math.max(Math.abs(dot(u,v)),Math.abs(dot(v,w)),Math.abs(dot(w,u)))>1e-9",
+   "replace": "Math.max(Math.abs(dot(u,v)),Math.abs(dot(v,w)),Math.abs(dot(w,u)))>2",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "a node changes parent and stays where it is, by Three's own scene graph"
+   ]
+  },
+  {
+   "id": "editor-rename-leaves-the-joints",
+   "issue": 325,
+   "why": "A joint still names the body as it was called before.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    for(const joint of simulation.joints??[])for(const end of ['a','b'])if(joint[end]===from)joint[end]=to;\n",
+   "replace": "",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "a renamed document is the same world, name for name"
+   ]
+  },
+  {
+   "id": "editor-place-counted-as-it-moves",
+   "issue": 325,
+   "why": "A joint is pointed at by its place among those the batch has left so far.",
+   "file": "web/authoring/world-editor.js",
+   "find": "      const entries=draft[holder][list].filter(entry=>entry!==places[list][command.at]);\n",
+   "replace": "      const entries=draft[holder][list].filter((entry,i)=>i!==command.at);\n",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "joints and lights are pointed at by their place in the document the batch was written for"
+   ]
+  },
+  {
+   "id": "admission-place-not-told",
+   "issue": 325,
+   "why": "A refusal of the world does not say where in the document.",
+   "file": "web/src/document-place.js",
+   "find": "if(error!==null&&typeof error==='object'&&error.place===undefined)error.place=",
+   "replace": "if(error===undefined)error.place=",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "a document the world refuses names the commands its refusal needs, and the place"
+   ]
+  },
+  {
+   "id": "profile-sensors-in-the-receipt",
+   "issue": 325,
+   "why": "The time of the sensors is counted as that of the receipt.",
+   "file": "web/src/world.js",
+   "find": "      if(profile)lap('sense');\n",
+   "replace": "      if(profile)phases.sense=0;\n",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "the time is found where the work is: actors, solver, sensors, births"
+   ]
+  },
+  {
+   "id": "profile-parts-are-not-the-whole",
+   "issue": 325,
+   "why": "The total of a step is not that of its parts.",
+   "file": "web/src/world.js",
+   "find": "      if(profile)lap('settle');\n",
+   "replace": "      if(profile){lap('settle');since=clock();}\n",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "the breakdown of a step has one reading at each boundary, and its parts are the whole"
+   ]
+  },
+  {
+   "id": "gpu-timer-waits-for-a-deleted-query",
+   "issue": 325,
+   "why": "A query that the owner of the context deleted is waited for, and none after it is ever read.",
+   "file": "web/authoring/world-profile.js",
+   "find": "        if(there===null){waiting.shift();counts.discarded++;continue;}\n",
+   "replace": "",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "GPU passes are timed by name, read when ready, and thrown away when the GPU was interrupted"
+   ]
+  },
+  {
+   "id": "gpu-timer-keeps-an-interrupted-time",
+   "issue": 325,
+   "why": "A time taken while the GPU was interrupted is kept.",
+   "file": "web/authoring/world-profile.js",
+   "find": "      if(gl.getParameter(ext.GPU_DISJOINT_EXT)){counts.discarded+=ready.length;drop();return 0;}\n",
+   "replace": "",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "GPU passes are timed by name, read when ready, and thrown away when the GPU was interrupted"
+   ]
+  },
+  {
+   "id": "gpu-timer-gone-with-its-context",
+   "issue": 325,
+   "why": "A context that comes back is never timed again.",
+   "file": "web/authoring/world-profile.js",
+   "find": "onBack=()=>{lost=false;({ext}=elapsedTimer(gl));};",
+   "replace": "onBack=()=>{};",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "GPU passes are timed by name, read when ready, and thrown away when the GPU was interrupted"
+   ]
+  },
+  {
+   "id": "wasm-memory-of-ready-modules-missed",
+   "issue": 325,
+   "why": "The memory of an instance made from a module compiled before is not seen.",
+   "file": "web/authoring/world-profile.js",
+   "find": "note(result instanceof wasm.Instance?result:result?.instance)",
+   "replace": "note(result?.instance)",
+   "tests": [
+    "test/world-profile.test.mjs"
+   ],
+   "fails": [
+    "the memory of the physics is followed from outside, and only grows"
+   ]
+  },
+  {
+   "id": "capture-goes-on-past-its-time",
+   "issue": 325,
+   "why": "A capture that has spent its time goes on reading to the end.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "          if(!(spent<=maxMillis))throw new Error('over budget: '+spent+' ms for a budget of '+maxMillis);\n",
+   "replace": "",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "a capture that cannot be taken is reported, not thrown, and the next one works"
+   ]
+  },
+  {
+   "id": "divergence-tolerance-unread",
+   "issue": 325,
+   "why": "Two engines that round differently part at the first tick whatever is tolerated.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "const found=differ(left,right,'',ignore,tolerance);",
+   "replace": "const found=differ(left,right,'',ignore,0);",
+   "tests": [
+    "test/world-tools.test.mjs"
+   ],
+   "fails": [
+    "the first tick at which two runs part is found, in receipts and in captures"
+   ]
+  },
+  {
+   "id": "cell-late-answer-waited-for",
+   "issue": 325,
+   "why": "A module that never answers holds the world up for ever.",
+   "file": "web/src/module-sandbox.js",
+   "find": "          const over=()=>end('time budget exceeded: ended after '+module.budget.millis+' ms');\n",
+   "replace": "          const over=()=>{};\n",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "a tick that is not answered in time is ended, whatever the module does, and the others are not held up"
+   ]
+  },
+  {
+   "id": "cell-reads-without-end",
+   "issue": 325,
+   "why": "A module may read the world as often as it likes in a tick.",
+   "file": "web/src/module-sandbox.js",
+   "find": "      if(++current.reads>MAX_READS)return end('more than '+MAX_READS+' reads in a tick');\n",
+   "replace": "",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "memory, reads, messages and grants are bounded, and a fault ends the cell, not the host"
+   ]
+  },
+  {
+   "id": "cell-globals-left",
+   "issue": 325,
+   "why": "What the language offers besides the language is left within reach of a module.",
+   "file": "web/src/module-sandbox.js",
+   "find": "for(const name of ${JSON.stringify(WITHHELD)}){",
+   "replace": "for(const name of []){",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "nothing of the process is within reach: no require, no clock, no code from text, no memory outside the heap"
+   ]
+  },
+  {
+   "id": "cell-replacement-not-kept",
+   "issue": 325,
+   "why": "A replacement that was proven is not the one that runs next.",
+   "file": "web/src/module-sandbox.js",
+   "find": "slot.cell=run.cell;slot.module=run.cell.module;",
+   "replace": "slot.cell=run.cell;",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "a replacement is proven in a cell of its own; refused, the old one goes on; strikes suspend"
+   ]
+  },
+  {
+   "id": "cell-world-moved-unnoticed",
+   "issue": 325,
+   "why": "Commands decided on one tick are given to the world at another.",
+   "file": "web/src/module-sandbox.js",
+   "find": "          if(world.tick!==tick)throw new Error('module: the world moved while its modules were thinking');\n",
+   "replace": "",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "the world is stepped once, by the host alone, and a batch it refuses leaves the modules as they were"
+   ]
+  },
+  {
+   "id": "studio-saved-states-outlive-the-document",
+   "issue": 325,
+   "why": "A state saved before an edit is taken up again after it.",
+   "file": "web/examples/world-studio/studio.mjs",
+   "find": "    saves=new Map();\n    take(",
+   "replace": "    saves??=new Map();\n    take(",
+   "tests": [
+    "test/world-studio.test.mjs"
+   ],
+   "fails": [
+    "what the studio shows after an edit is what the edited document does, from its first tick"
+   ]
+  },
+  {
+   "id": "studio-compares-a-run-with-itself",
+   "issue": 325,
+   "why": "The run of an edited document is put against itself, and nothing is ever seen to change.",
+   "file": "web/examples/world-studio/studio.mjs",
+   "find": "return before&&compare(before,trace);",
+   "replace": "return before&&compare(trace,trace);",
+   "tests": [
+    "test/world-studio.test.mjs"
+   ],
+   "fails": [
+    "an edit is shown where it first acts: the bounce of the pad, when the drop reaches it"
+   ]
+  },
+  {
+   "id": "studio-edits-at-the-same-time",
+   "issue": 325,
+   "why": "Two edits asked for at once are made at once.",
+   "file": "web/examples/world-studio/studio.mjs",
+   "find": "const next=last.then(()=>{",
+   "replace": "const next=Promise.resolve().then(()=>{",
+   "tests": [
+    "test/world-studio.test.mjs"
+   ],
+   "fails": [
+    "what is asked at once is done in turn, and nothing after the studio is closed"
+   ]
+  },
+  {
+   "id": "contacts-row-turned-without-its-impulse",
+   "issue": 325,
+   "why": "A row put in the order of names keeps the impulse of the other order.",
+   "file": "web/src/world.js",
+   "find": "impulse:row.impulse&&flip(row.impulse),",
+   "replace": "impulse:row.impulse,",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "every impulse the solver gave is told: without friction, each body's momentum changes by its contacts and its weight"
+   ]
+  },
+  {
+   "id": "distance-flat-simplex-has-an-inside",
+   "issue": 325,
+   "why": "Four points almost in one plane are taken for a solid that holds the origin.",
+   "file": "web/src/convex-distance.js",
+   "find": "const flat=Math.abs(volume)<=1e-14*size**3;",
+   "replace": "const flat=false;",
+   "tests": [
+    "test/convex-distance.test.mjs"
+   ],
+   "fails": [
+    "a distance is proven by its own two points and by the plane between them, for every pair of shapes"
+   ]
+  },
+  {
+   "id": "editor-node-draws-two-things",
+   "issue": 325,
+   "why": "A node given a primitive keeps the mesh it had.",
+   "file": "web/authoring/world-editor.js",
+   "find": "    if(drawn.length)for(const field of SOURCES)delete target[field];\n",
+   "replace": "",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "every part of a document has its command, and undo gives back the very same text"
+   ]
+  },
+  {
+   "id": "cell-read-beyond-its-grant",
+   "issue": 325,
+   "why": "A module reads what it did not declare and was not granted.",
+   "file": "web/src/module-sandbox.js",
+   "find": "else if(READS.includes(name)&&module.requires.includes(name))",
+   "replace": "else if(READS.includes(name))",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "memory, reads, messages and grants are bounded, and a fault ends the cell, not the host"
+   ]
+  },
+  {
+   "id": "cell-process-with-every-permission",
+   "issue": 325,
+   "why": "The process of a cell may do what the host may.",
+   "file": "web/src/module-sandbox-node.js",
+   "find": "export const CELL_FLAGS=['--permission','--disallow-code-generation-from-strings'];",
+   "replace": "export const CELL_FLAGS=[];",
+   "tests": [
+    "test/module-sandbox.test.mjs"
+   ],
+   "fails": [
+    "nothing of the process is within reach: no require, no clock, no code from text, no memory outside the heap"
+   ]
+  },
+  {
+   "id": "studio-edit-goes-back-to-the-start",
+   "issue": 325,
+   "why": "After an edit the world is shown at its first tick, not at the one that was looked at.",
+   "file": "web/examples/world-studio/studio.mjs",
+   "find": "    take(await build(document));\n    await seek(tick);\n",
+   "replace": "    take(await build(document));\n",
+   "tests": [
+    "test/world-studio.test.mjs"
+   ],
+   "fails": [
+    "what the studio shows after an edit is what the edited document does, from its first tick"
+   ]
+  },
+  {
+   "id": "contacts-corner-told-twice",
+   "issue": 325,
+   "why": "Two equal faces tell each of their corners twice.",
+   "file": "web/src/physics.js",
+   "find": "const twin=points.find(seen=>near(seen.position,position,1e-4)&&near(seen.normal,normal,1e-3));",
+   "replace": "const twin=undefined;",
+   "tests": [
+    "test/world-contacts.test.mjs"
+   ],
+   "fails": [
+    "at rest, the contacts carry the weight of what stands on them: on a body, on the flat ground, on a relief"
+   ]
+  },
+  {
+   "id": "studio-press-read-from-the-corner-of-the-page",
+   "issue": 325,
+   "why": "A press in the view is read from the corner of the page, and chooses what is beside.",
+   "file": "web/examples/world-studio/view.mjs",
+   "find": "rect: canvas.getBoundingClientRect()});",
+   "replace": "rect: {left: 0, top: 0, width: canvas.clientWidth, height: canvas.clientHeight}});",
+   "command": [
+    "node",
+    "scripts/world-studio-browser.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "studio-force-not-drawn",
+   "issue": 325,
+   "why": "The force of a contact is in the table and not in the picture.",
+   "file": "web/examples/world-studio/view.mjs",
+   "find": "for (const mesh of arrows) { mesh.count = count;",
+   "replace": "for (const mesh of arrows) { mesh.count = 0;",
+   "command": [
+    "node",
+    "scripts/world-studio-browser.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "studio-author-of-a-refusal-not-marked",
+   "issue": 325,
+   "why": "A refused batch does not show which of its commands is to blame.",
+   "file": "web/examples/world-studio/view.mjs",
+   "find": "echo(batch, done.findings);",
+   "replace": "echo(batch);",
+   "command": [
+    "node",
+    "scripts/world-studio-browser.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "cell-frame-without-its-policy",
+   "issue": 325,
+   "why": "The frame of a cell may load what it likes: a module tells the world what it saw.",
+   "file": "web/src/module-sandbox.js",
+   "find": "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:\">",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/module-sandbox-browser.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "cell-frame-left-behind",
+   "issue": 325,
+   "why": "The frame of a cell that ended stays in the page.",
+   "file": "web/src/module-sandbox.js",
+   "find": "near.postMessage(null);frame.remove();near.close();",
+   "replace": "near.postMessage(null);near.close();",
+   "command": [
+    "node",
+    "scripts/module-sandbox-browser.mjs"
+   ],
+   "fails": [
+    "the frame of a cell goes with it"
+   ]
+  },
+  {
+   "id": "studio-cut-off-on-a-phone",
+   "issue": 325,
+   "why": "On a phone the page keeps its two columns, and half of it is out of reach.",
+   "file": "web/examples/world-studio/studio.css",
+   "find": "@media(max-width:820px)",
+   "replace": "@media(max-width:320px)",
+   "command": [
+    "node",
+    "scripts/world-studio-browser.mjs"
+   ],
+   "fails": [
+    "AssertionError"
    ]
   }
  ]

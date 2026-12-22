@@ -1,5 +1,5 @@
 import type {EntityRecord} from '../src/entities.js';
-import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldDocument} from '../src/world.js';
+import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldContacts, WorldDocument, WorldProfile} from '../src/world.js';
 
 export const PROBE_KINDS: readonly ['raycast', 'overlapSphere', 'overlapBox', 'overlapCapsule', 'sweepSphere', 'sweepBox', 'sweepCapsule'];
 export type ProbeKind = typeof PROBE_KINDS[number];
@@ -32,24 +32,27 @@ export type InspectedEntity = {
 };
 
 /**
- * Pairs of bodies whose shapes overlap at the committed poses once the moving one is grown by `margin`.
- * Derived from poses and declared shapes, not from the solver: no contact point, normal or impulse.
+ * Pairs no further apart than `margin` at the committed poses, by name: `world.touching` when the world offers it.
+ * A view that does not is asked once per moving body: spheres, boxes and capsules only, no actor, and no ground but
+ * the implicit flat one.
  */
 export type TouchingPairs = {
   margin: number;
-  /** `[a, b]` with `a < b`, in order. A pair of two fixed bodies is never listed; sensors and actors are not either. */
+  /** `[a, b]` with `a < b`, in order, bodies and actors. A pair of two fixed bodies is never listed; sensors are not either. */
   pairs: [string, string][];
-  /** Bodies whose lowest point is within `margin` of the implicit ground at y = 0; null when the world has a terrain. */
+  /** What touches the ground; null when a view without `touching` has a terrain. */
   grounded: string[] | null;
-  /** Moving bodies whose shape is neither a sphere, a box nor a capsule: not probed. */
+  /** Moving bodies a view without `touching` could not be asked about. */
   skipped: string[];
-  /** A body touched more than 64 others. */
+  /** In such a view, a body touched more than 64 others. */
   truncated: boolean;
 };
 
 export type CaptureRequest = {
   entities?: boolean;
   contacts?: boolean;
+  /** What the solver did with each contact, for a world created with `contacts: true`. */
+  solver?: boolean;
   /** Named queries of the world, at most 64. */
   probes?: readonly {id: string; kind: ProbeKind; query: object}[];
   resources?: boolean;
@@ -59,6 +62,7 @@ export type Capture = {
   tick: number;
   entities?: InspectedEntity[];
   contacts?: TouchingPairs;
+  solver?: WorldContacts;
   /** `result` is the world's own answer, or null when it found nothing. */
   probes?: {id: string; kind: ProbeKind; result: unknown}[];
   resources?: {
@@ -82,7 +86,9 @@ export type UnavailableCapture = {
 export type InspectorReport = {
   capture: {ok: number; unavailable: number; maxBytes: number; totalMillis: number; maxMillis: number; reasons: {[kind: string]: number}};
   /** Steps taken through `inspector.step`. `timed` counts those whose clock readings were usable. */
-  engine: {ticks: number; timed: number; totalMillis: number; maxMillis: number; overBudget: number[]};
+  engine: {ticks: number; timed: number; totalMillis: number; maxMillis: number; overBudget: number[];
+    /** For a world created with a clock: the milliseconds of `WorldProfile`, added up over `steps`. */
+    parts?: {steps: number; backend: WorldProfile['backend']} & Omit<WorldProfile, 'tick' | 'backend'>};
 };
 
 /**
@@ -93,7 +99,10 @@ export type InspectorReport = {
 export function createWorldInspector(world: InspectedWorld, document: WorldDocument, options?: {
   /** How close counts as touching, 0..0.1 m (default 0.002). */
   margin?: number;
-  /** Per capture. `bytes` defaults to 262,144; `millis` is unlimited unless given. Not charged to the engine. */
+  /**
+   * Per capture. `bytes` defaults to 262,144; `millis` is unlimited unless given, and is looked at between two reads: a
+   * capture stops at the first that finds it spent, but one read is never interrupted. Not charged to the engine.
+   */
   budget?: {bytes?: number; millis?: number};
   /** Wall time allowed to one step; ticks beyond it are listed in the report. Not charged to captures. */
   engineMillis?: number;
@@ -109,7 +118,8 @@ export function createWorldInspector(world: InspectedWorld, document: WorldDocum
 /**
  * The first record at which two traces part, or null. A trace lists records with a `tick` in order:
  * receipts, captures, checkpoints. Typed arrays are compared element by element; `ignore` names
- * top-level fields to leave out, such as a capture's `cost`.
+ * top-level fields to leave out, such as a capture's `cost`; numbers no further apart than `tolerance` (default 0)
+ * are the same, for traces of engines that round differently.
  */
-export function firstDivergence(a: readonly unknown[], b: readonly unknown[], options?: {ignore?: readonly string[]}):
+export function firstDivergence(a: readonly unknown[], b: readonly unknown[], options?: {ignore?: readonly string[]; tolerance?: number}):
   {tick: number | null; index: number; path: string; a: unknown; b: unknown} | null;

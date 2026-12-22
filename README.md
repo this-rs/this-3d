@@ -385,6 +385,13 @@ headless validation scene. The [actor memory adapter](docs/embodiment.md)
 is optional. Navigation, game rules, inference and account management remain
 with the host.
 
+[The world tools](docs/world-tools.md) edit such a document by commands, watch
+the world it makes, say [what its contacts did](docs/world-contacts.md) and
+where a step spends its time. The
+[world studio](web/examples/world-studio) puts them on one page.
+[Modules](docs/world-modules.md) add behaviour, trusted or in a cell of their
+own.
+
 See the [engine roadmap](docs/engine-roadmap.md) for the planned game and
 scientific-simulation milestones and their acceptance gates.
 

@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: modules that are not trusted, in a browser</title>
+<link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<pre id="result">waiting</pre>
+<script type="module">
+import {createWorld} from '/src/world.js';
+import {createModuleHost} from '/src/modules.js';
+import {createSandboxedModuleHost, openBrowserCell} from '/src/module-sandbox.js';
+import {MODULES} from '/test/fixtures/module-sandbox.mjs';
+import {yard} from '/support/world-tools-fixture.mjs';
+
+const hosted = async (module, use, options = {}) => {
+  const world = await createWorld(yard), host = createSandboxedModuleHost(world, {open: openBrowserCell, grants: {[module.id]: module.requires}, ...options});
+  try { host.register(module); return await use(host, world); } finally { host.close(); world.dispose(); }
+};
+const median = list => list.sort((a, b) => a - b)[list.length >> 1];
+window.sandbox = {
+  herd: ticks => hosted(MODULES.herder.untrusted, async (host, world) => {
+    for (let i = 0; i < ticks; i++) { const {modules: [report]} = await host.step(); if (report.status !== 'ok') throw new Error(report.reason); }
+    return {visible: world.visible(), state: host.state('herder').state, cells: host.cells};
+  }),
+  async trusted(ticks) {
+    const world = await createWorld(yard), {requires, trusted} = MODULES.herder, host = createModuleHost(world, {grants: {herder: requires}});
+    try { host.register(trusted); for (let i = 0; i < ticks; i++) host.step(); return {visible: world.visible(), state: host.state('herder').state}; } finally { world.dispose(); }
+  },
+  loop: millis => hosted(MODULES.looping(millis), async host => {
+    const reports = []; let beats = 0, tookMillis = 0;
+    for (let i = 0; i < 3; i++) {
+      const counting = setInterval(() => { beats += i === 1; }, 10), from = performance.now();
+      const {modules: [report]} = await host.step();
+      clearInterval(counting);
+      if (i === 1) tookMillis = performance.now() - from;
+      reports.push(report.reason ?? report.status);
+    }
+    return {reports, beats, tookMillis, state: host.state('looping').state, cells: host.cells};
+  }),
+  async probe(url) {
+    let during;
+    const state = await hosted(MODULES.probing(url), async host => {
+      const {modules: [report]} = await host.step();
+      if (report.status !== 'ok') throw new Error(report.reason);
+      during = document.querySelectorAll('iframe').length;
+      return host.state('probing').state;
+    });
+    return {state, frames: {during, after: document.querySelectorAll('iframe').length}};
+  },
+  async faults() {
+    const reasons = [];
+    for (const module of MODULES.faulty) reasons.push(await hosted(module, async host => (await host.step()).modules[0].reason.replace(/^(the code of the module could not be run).*/, '$1')));
+    return reasons;
+  },
+  async cost(ticks) {
+    const run = reads => hosted(MODULES.idle(reads), async host => {
+      const from = performance.now();
+      await host.step();
+      const start = performance.now() - from, times = [];
+      for (let i = 0; i < ticks; i++) { const at = performance.now(); await host.step(); times.push(performance.now() - at); }
+      return {start, tick: median(times)};
+    });
+    const plain = await run(0), reading = await run(8), round = value => Math.round(value * 1000) / 1000;
+    return {start: round(plain.start), tick: round(plain.tick), read: round((reading.tick - plain.tick) / 8)};
+  },
+};
+document.getElementById('result').textContent = 'ready';
+</script>

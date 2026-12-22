@@ -212,7 +212,7 @@ export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
-export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number;like?:string}[]};
+export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number;like?:string}[]; /** Taken when the backend had moved on from the contacts of the last step: a birth or a departure ended it, or none was taken. */ contactsMoved?: true};
 export const VISIBLE_FORMAT: 'this.visible/1';
 /**
  * A world as anyone can read it, in plain numbers and by ID: where everything is and how it moves, what was born and
@@ -225,12 +225,79 @@ export type VisibleState = {format: 'this.visible/1'; tick: number;
   /** Every body that can move or was published by the host; `velocity` and `spin` for the dynamic ones. */
   bodies: {id: string; position: Vec3Array; rotation: [number, number, number, number]; velocity?: Vec3Array; spin?: Vec3Array}[];
   born?: {id: string; tick: number; like?: string}[]; gone?: Despawn[]; boxes?: {id: string; halfExtents: Vec3Array}[]};
-/**
- * The document admission of `createWorld`, alone: no physics is created and nothing is initialized.
- * Throws what `createWorld` would throw for this document. The source is not modified.
- */
-export function validateWorldDocument(source: WorldDocument, options?: SceneAssetOptions): void;
-export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; /** Start from a visible state of this document, instead of a snapshot. Refused if it does not hold exactly what the document says a world holds. */ visible?: VisibleState; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
+export {validateWorldDocument} from './world-document.js';
+export type {DocumentPlace} from './world-document.js';
+
+/** One side of a pair of solids. The ground, flat or a mesh, is `{kind: 'terrain', id: 'ground'}`. */
+export type WorldSolid = {kind: 'body' | 'actor'; id: string} | {kind: 'terrain'; id: 'ground'};
+/** Pairs of solids no further apart than `margin` at the committed poses, one of them at least able to move. */
+export type WorldTouching = {
+  tick: number;
+  margin: number;
+  /**
+   * In the order of the bodies by ID, then the actors, then the ground. `distance` is in metres, negative inside
+   * one another; that of a body to a mesh is to its nearest triangle. Sensors are not solids.
+   */
+  pairs: {a: WorldSolid; b: WorldSolid; distance: number}[];
+};
+export type WorldContactPoint = {
+  /** On the surface of `a`, at its committed pose. */
+  position: [number, number, number];
+  /** Unit, from `a` to `b`. */
+  normal: [number, number, number];
+  /** Between the two points that met, along the normal, at the committed poses. */
+  distance: number;
+  /** N·s given to `b` along the normal during the last step. Between two convex shapes only. */
+  impulse?: number;
+};
+export type WorldContact = {
+  /** `part` is the index of the collider in a compound body. */
+  a: WorldSolid & {part?: number};
+  b: WorldSolid & {part?: number};
+  /** Both sides were asleep or fixed: the solver did not run for them, and nothing was applied. */
+  asleep?: true;
+  /**
+   * What the solver gave `b` along the normals during the last step, in N·s; `a` was given the opposite. Friction is
+   * not in it: the backend does not tell it. Null when the backend no longer knows: against a mesh, after a restore.
+   */
+  impulse: [number, number, number] | null;
+  /**
+   * Against a mesh the backend tells a total that can also count a point it left out this time, with what that
+   * point had received before. False when that is possible, and when `impulse` is null.
+   */
+  exact: boolean;
+  points: WorldContactPoint[];
+};
+export type WorldContacts = {
+  tick: number;
+  /**
+   * False when nothing is known of the last step: the world has not taken one, or was restored from a checkpoint
+   * taken at a tick that ended with a birth or a departure. No contact is then told, rather than some of them.
+   */
+  solved: boolean;
+  contacts: WorldContact[];
+  truncated: boolean;
+};
+/** Milliseconds by the clock the world was given. The parts from `admit` to `report` add up to `total`. */
+export type WorldProfile = {
+  tick: number;
+  total: number;
+  /** Commands checked. */
+  admit: number;
+  /** Paths and actors moved. */
+  actors: number;
+  /** Forces applied and the physics backend run. */
+  solve: number;
+  /** Departures and births, and the queries refreshed for them. */
+  settle: number;
+  /** Sensors. */
+  sense: number;
+  /** Receipt and journal. */
+  report: number;
+  /** The backend's own breakdown of its step, by its own clock: broad and narrow phase, solver, swept bodies. */
+  backend: {step: number; broad: number; narrow: number; solver: number; sweep: number};
+};
+export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; /** Start from a visible state of this document, instead of a snapshot. Refused if it does not hold exactly what the document says a world holds. */ visible?: VisibleState; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number; /** Keep the account of the contacts of each step, for `contacts()`. Changes nothing of the run (default false). */ contacts?: boolean; /** A clock, in milliseconds, for `profile()`: `() => performance.now()`. Changes nothing of the run. */ profile?: () => number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
@@ -267,6 +334,12 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   /** Translate a local-Y capsule; first hit with a world-space normal, or undefined. */
   sweepCapsule(query: WorldCapsuleSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepCapsule(query: WorldCapsuleSweep): WorldSphereSweepHit | undefined;
+  /** Every pair of solids that touch, in one pass. `margin` is 0..0.1 m (default 0.002); for a pair an actor is in, it counts from the 2 cm its capsule floats above its ground. */
+  touching(query?: {margin?: number}): WorldTouching;
+  /** What the solver did with each contact during the last step. Refused by a world created without `contacts: true`. `maxContacts` is 1..4096 (default 1024). */
+  contacts(query?: {of?: string; maxContacts?: number}): WorldContacts;
+  /** Where the time of the last step went; null before any, or for a world created without `profile`. */
+  profile(): WorldProfile | null;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
   /** Why a body of the document is gone. An admitted identity is forgotten: its removal is in the receipt only. */
   removal(id: string): Despawn | undefined;

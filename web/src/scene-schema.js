@@ -3,6 +3,7 @@ import {SCENE_TABLE as T} from './scene-table.js';
 import {isAssetCatalog,isAssetId} from './asset-catalog.js';
 import {validateEnvironment,validatePost,validateShadow,validateExtraLight,LIGHT_KINDS_EXTRA} from './scene-environment-schema.js';
 import {validateSceneEffects} from './scene-effects-schema.js';
+import {placed} from './document-place.js';
 
 // Field lists, limits and texture parameter ranges come from the table shared
 // with the Rust optics parser (crates/optics/src/scene-table.json).
@@ -87,16 +88,16 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
   const textures = new Map(), materials = new Map(), nodes = new Map();
-  for (const t of list(scene.textures ?? [],L.textures,'textures')) {
+  list(scene.textures ?? [],L.textures,'textures').forEach((t,at) => placed('scene.textures['+at+']',t?.id,() => {
     record(t,keys(T.fields.texture),'texture');
     require(t.kind === 'procedural','texture.kind','only local procedural textures are supported');
     validateProcedural(t.procedural);
     addId(textures,t,'texture.id');
-  }
-  for (const m of list(scene.materials ?? [],L.materials,'materials')) {
+  }));
+  list(scene.materials ?? [],L.materials,'materials').forEach((m,at) => placed('scene.materials['+at+']',m?.id,() => {
     validateMaterial(m,textures);
     addId(materials,m,'material.id');
-  }
+  }));
   const dimensions=(p,names)=>{
     record(p,new Set(['kind',...names]),'primitive');
     for(const k of names)field(p[k],v=>num(v,.01,100),'primitive.'+k);
@@ -110,7 +111,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   const sourceNodes=list(scene.nodes,L.nodes,'nodes');
   let instanced=0;
   require(sourceNodes.length>0,'nodes','expected at least one node');
-  for(const n of sourceNodes){
+  sourceNodes.forEach((n,at)=>placed('scene.nodes['+at+']',n?.id,()=>{
     record(n,keys(T.fields.node),'node');
     for(const k of ['visible','castsShadow','receivesShadow']) field(n[k],isBool,'node.'+k);
     field(n.parent,v=>typeof v==='string','node.parent');
@@ -154,7 +155,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
         require(assetBudget[field]>=0,'node.asset','asset '+field+' budget exceeded');
       }
       addId(nodes,n,'node.id');
-      continue;
+      return;
     }
     if(n.primitive!==undefined){
       const p=n.primitive;
@@ -166,7 +167,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
         'primitive','procedural texture coordinates are not supported for arrows (use triplanar mapping)');
       require(!used?.vertexColors,'primitive','vertexColors requires an inline mesh with colors');
       addId(nodes,n,'node.id');
-      continue;
+      return;
     }
     const m=n.mesh;
     record(m,keys(T.fields.mesh),'node.mesh');
@@ -186,15 +187,15 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
       'mesh.uvs','required for textured material');
     require((m.colors!==undefined)===(material?.vertexColors===true),'mesh.colors','colors and a vertexColors material must be used together');
     addId(nodes,n,'node.id');
-  }
-  for(const n of nodes.values()){
+  }));
+  sourceNodes.forEach((n,at)=>placed('scene.nodes['+at+']',n.id,()=>{
     const seen=new Set([n.id]);let parent=n.parent;
     while(parent!==undefined){
       require(nodes.has(parent)&&!seen.has(parent)&&seen.size<=L.parentDepth,'node.parent','unknown parent, cycle, or excessive depth');
       seen.add(parent);parent=nodes.get(parent).parent;
     }
-  }
-  if(scene.camera!==undefined){
+  }));
+  if(scene.camera!==undefined)placed('scene.camera',undefined,()=>{
     const c=scene.camera;
     record(c,keys('kind position target up fov near far left right bottom top zoom'),'camera');
     require(['perspective','orthographic'].includes(c.kind??'perspective'),'camera.kind','unsupported camera');
@@ -213,9 +214,9 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
       field(c.fov,v=>num(v,1,120),'camera.fov');
       require(['left','right','top','bottom','zoom'].every(k=>c[k]===undefined),'camera','unexpected perspective bounds');
     }
-  }
+  });
   let shadowLights=0;
-  for(const l of list(scene.lights??[],16,'lights')){
+  list(scene.lights??[],16,'lights').forEach((l,at)=>placed('scene.lights['+at+']',undefined,()=>{
     record(l,keys('kind color intensity direction position distance decay castsShadow shadowExtent shadow angle penumbra skyColor groundColor'),'light');
     require(['ambient','directional','point',...LIGHT_KINDS_EXTRA].includes(l.kind),'light.kind','unsupported light');
     field(l.color,isColor,'light.color');
@@ -244,10 +245,10 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
       field(l.distance,v=>num(v,0,10000),'light.distance');
       field(l.decay,v=>num(v,0,4),'light.decay');
     } else require(['position','distance','decay'].every(k=>l[k]===undefined),'light','only point and spot lights use position/distance/decay');
-  }
-  validateEnvironment(scene.environment);
-  validatePost(scene.post);
-  validateSceneEffects(scene.effects,new Set(nodes.keys()),scene.effectLimits);
+  }));
+  placed('scene.environment',undefined,()=>validateEnvironment(scene.environment));
+  placed('scene.post',undefined,()=>validatePost(scene.post));
+  placed('scene.effects',undefined,()=>validateSceneEffects(scene.effects,new Set(nodes.keys()),scene.effectLimits));
   return scene;
 }
 

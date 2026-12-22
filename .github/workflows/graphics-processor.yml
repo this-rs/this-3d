@@ -24,3 +24,6 @@ jobs:
       - name: The render contract on a graphics processor, in three engines
         working-directory: web
         run: node scripts/render-colour-browser.mjs blink gecko webkit --gpu
+      - name: The time of a pass, told by the graphics processor itself
+        working-directory: web
+        run: node scripts/world-tools-browser.mjs blink --gpu

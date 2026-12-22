@@ -1,15 +1,24 @@
 // The engine's tools from a fresh install, through public entry points only:
-// edit a world document outside any engine, build the world, inspect it,
-// replay its journal, then run an authorised test module. No Three, no file,
-// no network.
+// edit a world document outside any engine, build the world, inspect it, ask
+// what its solver did, replay its journal, then run a test module, trusted
+// and not. No Three, no network.
 import assert from 'node:assert/strict';
-import {createWorld, validateWorldDocument, type TickReceipt, type WorldDocument} from '@this-rs/3d/world';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, symlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createWorld, validateWorldDocument, type TickReceipt, type WorldContacts, type WorldDocument, type WorldProfile} from '@this-rs/3d/world';
 import {createWorldEditor, type WorldEditCommand, type WorldEditFinding} from '@this-rs/3d/world-editor';
 import {createWorldInspector, firstDivergence, type Capture, type UnavailableCapture} from '@this-rs/3d/world-inspect';
 import {createModuleHost, createModuleRegistry, MODULE_API, type BoundModule, type LogicDefinition, type ModuleDefinition} from '@this-rs/3d/modules';
+import {createSandboxedModuleHost, type SandboxedModule} from '@this-rs/3d/module-sandbox';
+import {openNodeCell} from '@this-rs/3d/module-sandbox/node';
+import {readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
 import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionInstance, type CompositionManifest} from '@this-rs/3d/compositions';
 import {describeInstances, spawnInstances, type InstanceState} from '@this-rs/3d/entities';
 
+// Before the first world: the memory of the physics is followed from its start.
+const memory = watchWasmMemory();
 const cube = (size: number) => ({kind: 'box' as const, width: size, height: size, depth: size});
 const source: WorldDocument = {format: 'this.world/1', scene: {version: '2',
   materials: [{id: 'paint', baseColor: '#cc3322'}],
@@ -23,11 +32,11 @@ const source: WorldDocument = {format: 'this.world/1', scene: {version: '2',
     {id: 'ball', mode: 'dynamic', shape: {kind: 'sphere', radius: .2}},
     {id: 'crate', mode: 'dynamic', shape: {kind: 'box', halfExtents: [.25, .25, .25]}}]}};
 
-// 1. Edit. A refused batch says where; nothing moves until a commit.
+// 1. Edit. A refused batch says which command and where; nothing moves until a commit.
 const editor = createWorldEditor(source);
 const bad: WorldEditCommand[] = [{kind: 'setTransform', id: 'crate', position: [2, .3, 0]}, {kind: 'removeMaterial', id: 'paint'}];
 const findings: WorldEditFinding[] = editor.validate(bad).findings;
-assert.deepEqual(findings.map(finding => [finding.command, finding.path]), [[null, 'document']]);
+assert.deepEqual(findings.map(finding => [finding.command, finding.path, finding.place?.path, finding.place?.id]), [[1, 'document', 'scene.nodes[1]', 'ball']]);
 assert.throws(() => editor.commit(0, bad), /world edit: document: node\.material/);
 const bouncy: WorldEditCommand[] = [
   {kind: 'setBody', id: 'ball', body: {mode: 'dynamic', shape: {kind: 'sphere', radius: .2}, restitution: .8}},
@@ -44,6 +53,19 @@ assert.deepEqual(editor.snapshot(), source);
 assert.equal(editor.redo(2), 3);
 const edited = editor.snapshot();
 validateWorldDocument(edited);
+// An installation with this package alone, no physics and no renderer beside it: the editor works there, a world cannot.
+const alone = mkdtempSync(join(tmpdir(), 'this-3d-editor-'));
+try {
+  mkdirSync(join(alone, 'node_modules', '@this-rs'), {recursive: true});
+  symlinkSync(join(import.meta.dirname, 'node_modules', '@this-rs', '3d'), join(alone, 'node_modules', '@this-rs', '3d'), 'junction');
+  const there = (code: string) => spawnSync(process.execPath, ['--preserve-symlinks', '--input-type=module', '-e', code], {cwd: alone, encoding: 'utf8'});
+  const told = there(`import {createWorldEditor} from '@this-rs/3d/world-editor';
+    const editor = createWorldEditor(${JSON.stringify(source)});
+    console.log(JSON.stringify([editor.validate(${JSON.stringify(bad)}).findings, editor.commit(0, ${JSON.stringify(bouncy)}).revision]));`);
+  assert.equal(told.status, 0, told.stderr);
+  assert.deepEqual(JSON.parse(told.stdout), [findings, 1]);
+  assert.match(there("import '@this-rs/3d/world';").stderr, /ERR_MODULE_NOT_FOUND.*|Cannot find package '@dimforge/);
+} finally { rmSync(alone, {recursive: true, force: true}); }
 
 // 2. Build and inspect.
 const commandsAt = (world: {tick: number; actor(id: string): {intent(move: [number, number], observedAt: number): TickReceipt['commands'][number]}}) =>
@@ -65,7 +87,7 @@ const start = run.captures[0];
 assert.ok(start?.status === 'ok');
 assert.deepEqual(start.entities?.map(entity => entity.id), ['pad', 'ball', 'crate', 'walker']);
 assert.deepEqual(start.contacts?.pairs, []);
-assert.deepEqual(start.contacts?.grounded, ['crate']);
+assert.deepEqual(start.contacts?.grounded, ['crate', 'walker']);
 assert.deepEqual(start.resources?.bodies, {fixed: 1, dynamic: 2, kinematic: 0});
 assert.equal(run.report.capture.unavailable, 0);
 assert.equal(run.report.engine.ticks, 90);
@@ -74,6 +96,24 @@ const touching = run.captures.map(capture => capture.status === 'ok' && capture.
 const landed = touching.indexOf(true);
 assert.ok(landed > 20 && landed < 40, 'landed at tick ' + landed);
 assert.ok(touching.slice(landed).includes(false), 'the ball rebounds off the pad');
+
+// What the solver did, how near things are, where the time went: asked for when the world is created.
+const watched = await createWorld(edited, {contacts: true, profile: () => performance.now()});
+while (watched.tick < 30) watched.step(commandsAt(watched));
+const {solved, contacts}: WorldContacts = watched.contacts({of: 'crate'});
+const weight = (watched.rigidBodyKinematics('crate')?.mass ?? NaN) * 9.81 / 60;
+assert.ok(memory.bytes() > 65536 && memory.bytes() % 65536 === 0 && ((await readHeap())?.bytes ?? 0) > 1e6);
+assert.deepEqual([solved, contacts.map(row => [row.a.id, row.b.kind, row.asleep === undefined])], [true, [['crate', 'terrain', true]]]);
+assert.ok(Math.abs((contacts[0]?.impulse?.[1] ?? NaN) + weight) < 1e-4, 'the ground carries the crate');
+assert.ok(watched.touching({margin: .01}).pairs.some(({a, b, distance}) => a.id === 'crate' && b.id === 'ground' && Math.abs(distance) < .01));
+const spent: WorldProfile | null = watched.profile();
+assert.ok(spent && Math.abs(spent.admit + spent.actors + spent.solve + spent.settle + spent.sense + spent.report - spent.total) < 1e-9);
+while (watched.tick < 90) watched.step(commandsAt(watched));
+assert.equal(watched.contacts({of: 'crate'}).contacts[0]?.asleep, true, 'at rest for a while, the crate sleeps');
+const unwatched = await createWorld(edited, {snapshot: run.final});
+assert.deepEqual(watched.visible(), unwatched.visible(), 'watching changed nothing');
+unwatched.dispose();
+watched.dispose();
 
 // 3. Replay: the journal on a cold world, and the first tick at which another run parts from it.
 const cold = await createWorld(edited);
@@ -115,6 +155,23 @@ const again: TickReceipt[] = [];
 for (const row of hosted.journal()) again.push(bare.step(row.commands));
 assert.equal(firstDivergence(hosted.journal(), again), null);
 assert.deepEqual(bare.checkpoint(), hosted.checkpoint());
+// The same rule as a text nobody trusts, in a process of its own: the same journal. A loop in it is ended, not waited for.
+const guarded = await createWorld(edited);
+const herding: SandboxedModule = {api: MODULE_API, id: 'herder', version: 1, requires: ['pose', 'intent:walker'], budget: {commands: 1, stateBytes: 64, millis: 1000},
+  code: `return {async tick({state, view}) {
+    const me = (await view.pose('walker')).position, goal = (await view.pose('crate')).position;
+    const dx = goal[0] - me[0], dz = goal[2] - me[2], length = Math.hypot(dx, dz) || 1;
+    if (state?.steps === 60) for (;;);
+    return {state: {steps: (state?.steps ?? 0) + 1}, intents: [{actor: 'walker', move: [dx / length, dz / length]}]};
+  }};`};
+const cells = createSandboxedModuleHost(guarded, {open: openNodeCell, grants: {herder: ['pose', 'intent:walker']}});
+try {
+  cells.register(herding);
+  for (let tick = 0; tick < 60; tick++) assert.deepEqual((await cells.step()).modules.map(report => report.status), ['ok']);
+  assert.equal(firstDivergence(hosted.journal(), guarded.journal()), null);
+  assert.deepEqual((await cells.step()).modules.map(report => [report.status, report.reason]), [['fault', 'time budget exceeded: ended after 1000 ms']]);
+  assert.deepEqual([guarded.tick, cells.state('herder')?.state], [61, {steps: 60}]);
+} finally { cells.close(); guarded.dispose(); }
 hosted.dispose();
 bare.dispose();
 
@@ -178,5 +235,5 @@ assert.deepEqual(quiet.checkpoint(), stageWorld.checkpoint());
 stageWorld.dispose();
 quiet.dispose();
 
-console.log('Tools consumer: edited outside the engine -> world -> inspected -> replayed; divergence found at tick ' + parted?.tick +
-  '; module run replayed with no module; two instances of one prefab and a shared logic from the installed package.');
+console.log('Tools consumer: edited with no engine installed -> world -> inspected, contacts and time told -> replayed; divergence found at tick ' + parted?.tick +
+  '; the same module trusted and in a cell; module run replayed with no module; two instances of one prefab and a shared logic from the installed package.');

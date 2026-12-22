@@ -42,4 +42,6 @@ jobs:
           else
             (cd web && npx playwright-core install --with-deps chromium)
           fi
-          THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node web/scripts/abi-runtime-witness.mjs
+          export THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world"
+          node web/scripts/abi-runtime-witness.mjs
+          node web/scripts/world-tools-browser.mjs blink

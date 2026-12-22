@@ -26,10 +26,10 @@ const {receipt, modules} = host.step(hostCommands, hostOptions);
 host.stage(nextVersion);   // takes effect, or is rolled back, at the next step
 ```
 
-**This is not a sandbox.** A module is ordinary JavaScript in the host's
+**This host is not a sandbox.** A module is ordinary JavaScript in the host's
 process: nothing here stops it from importing the world or looping forever.
-The port gives trusted code a narrow, checked contract; it does not make
-untrusted code safe.
+The port gives trusted code a narrow, checked contract. For code that is not
+trusted, the same contract is held by a [cell apart](#code-that-is-not-trusted).
 
 ## Contract
 
@@ -145,11 +145,79 @@ A world read such as `pose` is not narrowed to the instance: a logic granted
 rule outside the tick, a player, a model behind a harness — does not go
 through a module: it holds a [decision ticket](world-decision-witness.md).
 
+## Code that is not trusted
+
+`@this-rs/3d/module-sandbox` runs each module in a cell of its own: a process
+under Node, a worker inside a frame without an origin in a page. The contract
+is the one above, with two differences for who writes the module: its code is
+a text, and its reads are awaited.
+
+```js
+import {MODULE_API} from '@this-rs/3d/modules';
+import {createSandboxedModuleHost, openBrowserCell} from '@this-rs/3d/module-sandbox';
+import {openNodeCell} from '@this-rs/3d/module-sandbox/node';   // under Node
+
+const host = createSandboxedModuleHost(world, {open: openBrowserCell, grants: {seeker: ['pose', 'intent:scout']}});
+host.register({
+  api: MODULE_API, id: 'seeker', version: 1, requires: ['pose', 'intent:scout'],
+  budget: {commands: 4, stateBytes: 256, millis: 20},             // the time budget is required
+  code: `return {async tick({state, view}) {
+    const {position} = await view.pose('scout');
+    return {state: {steps: (state?.steps ?? 0) + 1}, intents: [{actor: 'scout', move: [Math.sign(3 - position[0]), 0]}]};
+  }};`,
+});
+const {receipt, modules} = await host.step(hostCommands, hostOptions);
+host.close();                                                    // ends every cell
+```
+
+- **The cell holds nothing of the world.** A read is a message; the host
+  answers it if the module declared it and was granted it, and ends the cell
+  if not. At most 256 reads a tick, and every message has a bounded length,
+  known before it is parsed.
+- **A tick that is not answered in time is ended**, whatever the module is
+  doing: an endless loop, a promise that never settles, promises that never
+  end. The host's own thread is never held. The fault counts as any other; the
+  module starts again in a new cell from its last good state. A cell may be
+  given up to 10 s; a module in the host's own thread, 1 s.
+- **All modules read the committed state at the same time**, and their commands
+  go to the world together, in the order of their IDs whoever answered first:
+  one world step, the same journal as with trusted modules, to the bit.
+- **Under Node** the cell is a process with an empty environment, none of
+  Node's permissions (files, processes, threads), no code from text, a heap of
+  64 MB by default, and in it a context where only the language exists: no
+  `require`, no `process`, no clock. It needs Node 22.13.
+- **In a page** the frame has an origin of its own and a policy that lets
+  nothing load: no network, no storage, nothing of the page. The document
+  must allow the frame; a page whose policy forbids inline scripts in it
+  cannot host one.
+
+A thread was tried for Node and rejected: a heap limit given to the process
+overrides that of its threads, and one allocation larger than what is left
+ends the whole process.
+
+`cd web && node --test test/module-sandbox.test.mjs` (6 tests) and, in Chrome,
+Firefox and WebKitGTK, `node scripts/module-sandbox-browser.mjs blink gecko
+webkit`: the same run as in the thread of the host, bit for bit; the three ways of
+not answering above, each ended in time with the others served; memory, reads,
+messages and grants bounded; what is out of reach, name by name. A cell starts
+in 54 to 69 ms in Chrome, 17 ms in Firefox and WebKitGTK; a tick takes 0.4 to
+1 ms, a read 0.1 to 0.25 ms, on the machine named in [world tools](world-tools.md#cost).
+
 ## Limits
 
-No isolation, pre-emption or memory accounting: the time budget is read
-after the call returns, and a module that never returns is not stopped. No
-dependencies or ordering between modules beyond ID order, no module-to-module
-messages, no access to births, removals or resizes, no persistence of module
-state in the world checkpoint (the host saves `state(id)` itself), and no
-browser run of this port.
+For a module host: no pre-emption or memory accounting, that is what the cell
+is for. For both: no dependencies or ordering between modules beyond ID order,
+no module-to-module messages, no access to births, removals or resizes, and no
+persistence of module state in the world checkpoint (the host saves
+`state(id)` itself).
+
+For a cell:
+
+- **Memory in a page is not bounded.** A browser gives no limit for a worker:
+  a module can fill the tab within its time. Under Node it is bounded.
+- **The network is within reach of an escape** from the context under Node 22
+  and 24, whose permissions do not cover it. The context itself offers none.
+- **The time budget is wall time.** A busy machine can end an honest module; a
+  cell of 20 ms on a tick of 16 is a choice of the host.
+- **A tick is asynchronous**: the world must not be stepped by anyone else
+  while its modules think, and the host refuses to commit if it was.

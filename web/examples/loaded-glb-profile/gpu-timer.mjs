@@ -1,12 +1,7 @@
 // WebGL 2 EXT_disjoint_timer_query_webgl2. Check availability on a later
 // browser frame; never force completion with finish, readPixels, or a
 // blocking QUERY_RESULT read. Results are nanoseconds, not CPU wall time.
-export function elapsedTimer(gl){
-  const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
-  if(!ext)return {ext:null,counterBits:null};
-  const bits=gl.getQuery(ext.TIME_ELAPSED_EXT,ext.QUERY_COUNTER_BITS_EXT);
-  return bits>0?{ext,counterBits:bits}:{ext:null,counterBits:bits??null};
-}
+export {elapsedTimer} from '../../authoring/world-profile.js';
 
 export async function collectGpuPass(gl,ext,draw,nextFrame,{frames,maxWaitFrames=24,prepare}){
   const queries=new Set(),nanoseconds=[];

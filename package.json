@@ -94,6 +94,10 @@
       "types": "./web/authoring/world-inspect.d.ts",
       "import": "./web/authoring/world-inspect.js"
     },
+    "./world-profile": {
+      "types": "./web/authoring/world-profile.d.ts",
+      "import": "./web/authoring/world-profile.js"
+    },
     "./compositions": {
       "types": "./web/authoring/compositions.d.ts",
       "import": "./web/authoring/compositions.js"
@@ -174,9 +178,21 @@
       "types": "./web/src/world.d.ts",
       "import": "./web/src/world.js"
     },
+    "./world-document": {
+      "types": "./web/src/world-document.d.ts",
+      "import": "./web/src/world-document.js"
+    },
     "./modules": {
       "types": "./web/src/modules.d.ts",
       "import": "./web/src/modules.js"
+    },
+    "./module-sandbox": {
+      "types": "./web/src/module-sandbox.d.ts",
+      "import": "./web/src/module-sandbox.js"
+    },
+    "./module-sandbox/node": {
+      "types": "./web/src/module-sandbox-node.d.ts",
+      "node": "./web/src/module-sandbox-node.js"
     },
     "./navigation": {
       "types": "./web/src/navigation.d.ts",

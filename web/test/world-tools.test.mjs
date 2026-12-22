@@ -191,12 +191,12 @@ test('the editor and the inspector load and work without starting the physics, a
     visit(resolve(here,entry));
     return {packages:[...packages].sort(),files:seen.size};
   };
-  // The inspector names no package at all. The editor reaches the world's admission, which sits beside
-  // the physics binding: that package is named, and the run below shows it is never started.
-  // Neither names a renderer.
+  // Neither names a package: the admission of a document lives apart from the physics binding, and the
+  // engine reaches that same admission.
   deepEqual(packagesOf('../authoring/world-inspect.js').packages,[]);
-  deepEqual(packagesOf('../authoring/world-editor.js').packages,['@dimforge/rapier3d-compat']);
-  ok(packagesOf('../authoring/world-editor.js').files>3);
+  deepEqual(packagesOf('../authoring/world-editor.js').packages,[]);
+  ok(packagesOf('../authoring/world-editor.js').files>8);
+  deepEqual(packagesOf('../src/world.js').packages,['@dimforge/rapier3d-compat']);
   // Dynamically: every way of starting WebAssembly is counted. Editing, validating and comparing traces
   // start none; creating a world from the edited document does, which shows the counter sees the engine.
   const script=`
@@ -246,7 +246,7 @@ test('a capture reads entities, touching pairs, probes and resources at the comm
   deepEqual(start.entities.find(entity=>entity.id==='walker').components,['transform','visual','actor']);
   deepEqual(start.entities.find(entity=>entity.id==='gate').components,['transform','visual','sensor']);
   // Touching pairs: the stack, not the sensor that overlaps it, not the ball still in the air; the puck is on the ground.
-  deepEqual(start.contacts,{margin:.002,pairs:[['base','crate'],['crate','lid']],grounded:['puck'],skipped:[],truncated:false});
+  deepEqual(start.contacts,{margin:.002,pairs:[['base','crate'],['crate','lid']],grounded:['puck','walker'],skipped:[],truncated:false});
   // Probes are the world's own queries, by name.
   deepEqual(start.probes[0],{id:'down',kind:'raycast',result:world.raycast(everything.probes[0].query)});
   deepEqual(start.probes[0].result,{id:'lid',tick:0,distance:3.5,position:[0,1.5,0],normal:[0,1,0]});
@@ -263,7 +263,7 @@ test('a capture reads entities, touching pairs, probes and resources at the comm
     world.step(walk(world));
     const {contacts}=inspector.capture({contacts:true});
     if(contacts.pairs.some(pair=>pair[0]==='ball'&&pair[1]==='pad'))landed.push(world.tick);
-    deepEqual(contacts.grounded,['puck']);
+    deepEqual(contacts.grounded,['puck','walker']);
   }
   deepEqual(landed,Array.from({length:30},(_,i)=>31+i));
   deepEqual(inspector.capture({probes:[everything.probes[1]]}).probes[0].result.hits.map(hit=>hit.id),['ball','pad']);
@@ -289,14 +289,17 @@ test('the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none a
       {id:'knot',mode:'dynamic',shape:{kind:'compound',parts:[{shape:{kind:'sphere',radius:.2},position:[0,0,0]}]}}]}};
   const world=await fresh(t,still);
   const at=margin=>createWorldInspector(world,still,{margin}).capture({contacts:true}).contacts;
-  deepEqual(at(.002),{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
-  deepEqual(at(.001),{margin:.001,pairs:[],grounded:[],skipped:['knot'],truncated:false});
+  deepEqual(at(.002),{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:[],truncated:false});
+  deepEqual(at(.001),{margin:.001,pairs:[],grounded:[],skipped:[],truncated:false});
+  // A view of the world that offers no `touching`: one query per body, which knows three shapes and says which it left out.
+  const asking=({tick,pose,overlapSphere,overlapBox,overlapCapsule})=>({tick,pose,overlapSphere,overlapBox,overlapCapsule});
+  deepEqual(createWorldInspector(asking(world),still).capture({contacts:true}).contacts,{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
   // A box turned 45° about Z reaches (0.3 + 0.1)/√2 below its centre: 0.283 m, so 0.217 m above the ground here.
   deepEqual(at(.1).grounded,['low','rod']);
   const lowered=structuredClone(still);
   lowered.scene.nodes[3].position[1]=.4/Math.SQRT2+.0015;
   const other=await fresh(t,lowered);
-  deepEqual(createWorldInspector(other,lowered).capture({contacts:true}).contacts.grounded,['low','rod','tilted']);
+  for(const view of [other,asking(other)])deepEqual(createWorldInspector(view,lowered).capture({contacts:true}).contacts.grounded,['low','rod','tilted']);
   deepEqual(createWorldInspector(other,lowered,{margin:.001}).capture({contacts:true}).contacts.grounded,[]);
   throws(()=>createWorldInspector(world,still,{margin:.5}),/margin/);throws(()=>createWorldInspector(world,still,{margin:-1}),/margin/);
 });
@@ -345,11 +348,16 @@ test('inspecting is read-only: the same receipts and checkpoints with every capt
 test('a capture that cannot be taken is reported, not thrown, and the next one works',async t=>{
   const world=await fresh(t), {clock,wrapped,now}=charged(world);
   // Over the byte budget, then over the time budget (four reads at 0.5 ms for a budget of 1 ms).
-  const tight=createWorldInspector(wrapped,yard,{budget:{bytes:600,millis:1},now});
-  const large=tight.capture({entities:true});
+  const small=createWorldInspector(wrapped,yard,{budget:{bytes:600},now}), tight=createWorldInspector(wrapped,yard,{budget:{bytes:600,millis:1},now});
+  const large=small.capture({entities:true});
   deepEqual([large.status,large.tick],['unavailable',0]);ok(/^over budget: \d{4} bytes for a budget of 600$/.test(large.reason),large.reason);
+  const before=clock.reads;
   deepEqual(tight.capture({probes:Array.from({length:4},(_,i)=>({id:'p'+i,kind:'raycast',query:everything.probes[0].query}))}),
-    {status:'unavailable',tick:0,reason:'over budget: 2 ms for a budget of 1'});
+    {status:'unavailable',tick:0,reason:'over budget: 1.5 ms for a budget of 1'});
+  // It stopped at the third read: the fourth was never asked of the world.
+  equal(clock.reads,before+3);
+  // The same between two entities: this one would have taken 14 ms.
+  equal(tight.capture({entities:true}).reason,'over budget: 2 ms for a budget of 1');
   equal(tight.capture({probes:[everything.probes[0]]}).status,'ok');
   // A world that does not offer a read, or whose read fails.
   const narrow={tick:world.tick,pose:id=>world.pose(id)};
@@ -393,7 +401,8 @@ test('capture time and engine time are counted apart, each against its own budge
   deepEqual(engine,{ticks:20,timed:20,totalMillis:80,maxMillis:4,overBudget:Array.from({length:20},(_,i)=>i+1)});
   // Each capture read the world 8 + 6 + 6 + 8 times (poses, kinematics, references, removals).
   equal(capture.ok,20);equal(capture.maxMillis,capture.totalMillis/20);
-  equal(capture.totalMillis,clock.t-80);equal(capture.maxMillis,14);
+  // One more read, on the inspector's side: whether this world tells where its steps go. It does not, and is not asked again.
+  equal(capture.totalMillis,clock.t-80-.5);equal(capture.maxMillis,14);
   // With the budgets exchanged, the captures are refused and the steps are in budget.
   const swapped=createWorldInspector(wrapped,yard,{engineMillis:10,budget:{millis:3},now});
   swapped.step(walk(world));
@@ -449,6 +458,10 @@ test('the first tick at which two runs part is found, in receipts and in capture
   deepEqual(firstDivergence([{tick:1,bytes:Uint8Array.of(1,2,3)}],[{tick:1,bytes:Uint8Array.of(1,2,4)}]),{tick:1,index:0,path:'bytes[2]',a:3,b:4});
   deepEqual(firstDivergence([{tick:1,v:NaN}],[{tick:1,v:NaN}]),null);
   deepEqual(firstDivergence([{tick:1,v:0}],[{tick:1,v:-0}]),{tick:1,index:0,path:'v',a:0,b:-0});
+  // Within a tolerance numbers are the same, and only numbers.
+  deepEqual(firstDivergence([{tick:1,v:[1,2]},{tick:2,v:[1,2]}],[{tick:1,v:[1.001,2]},{tick:2,v:[1,2.01]}],{tolerance:.005}),{tick:2,index:1,path:'v[1]',a:2,b:2.01});
+  equal(firstDivergence([{tick:1,v:'1'}],[{tick:1,v:1}],{tolerance:9}).path,'v');
+  for(const tolerance of [-1,NaN,'1'])throws(()=>firstDivergence([],[],{tolerance}),/invalid options/);
   throws(()=>firstDivergence({},[]),/a trace is a list/);throws(()=>firstDivergence([],[],{ignore:'cost'}),/invalid options/);
 });
 
@@ -498,7 +511,7 @@ test('a refused migration, a module over budget and a failed capture leave the r
 
 test('cost of a step and of each capture, measured for three scene sizes',async()=>{
   const rows=[];
-  for(const bodies of [8,64,256])rows.push(await measureInspection({bodies,samples:20}));
+  for(const bodies of [8,64,256])rows.push(await measureInspection({bodies,rounds:3,least:2}));
   for(const row of rows){
     ok(row.stepMillis>0&&row.entitiesMillis>0&&row.contactsMillis>0&&row.resourcesMillis>0);
     // An order-of-magnitude ceiling only; the measured figures are in docs/world-tools.md.
