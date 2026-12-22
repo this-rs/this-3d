@@ -186,7 +186,7 @@ test('stale, early, duplicate and foreign commands are refused by the host and n
   deepEqual(host.step(),control.step());
   const applied=host.step();
   deepEqual(applied.commands,[{actor:'alpha',observedAt:6,move:[1,0]}]);
-  deepEqual(host.stats(),{accepted:1,stale:1,early:1,duplicate:1,unknown:1,queued:0});
+  deepEqual(host.stats(),{accepted:1,stale:1,early:1,duplicate:1,unknown:1,repaired:0,queued:0});
   deepEqual(host.receipt(7),applied);equal(host.receipt(8),undefined);equal(host.receipt(0),undefined);
   throws(()=>createInputHost(world,{actors:['ghost']}),/Unknown actor/);
   throws(()=>createInputHost(world,{actors:['alpha','alpha']}),TypeError);
