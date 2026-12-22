@@ -5,7 +5,11 @@ fn slot_wetting_is_continuous_in_both_directions() {
     // At the lip, d(sqrt(head))/dt = -1/8 for these equal tanks.
     let slot = RectangularSlot::new([1.; 2], 0.125, 0.5, 1. / 3., 1., 0.5).unwrap();
     let top = 0.5_f64;
-    let adjacent = [f64::from_bits(top.to_bits() - 1), top, f64::from_bits(top.to_bits() + 1)];
+    let adjacent = [
+        f64::from_bits(top.to_bits() - 1),
+        top,
+        f64::from_bits(top.to_bits() + 1),
+    ];
     for low in adjacent {
         for reverse in [false, true] {
             let old = if reverse { [low, 0.75] } else { [0.75, low] };
@@ -19,7 +23,10 @@ fn slot_wetting_is_continuous_in_both_directions() {
 
     let strict = SubmergedLink::new([1.; 2], top, 0.125, 1., 0.5).unwrap();
     let mut at_lip = [0.75, top];
-    assert_eq!(strict.advance(&mut at_lip, 3.), Err(ExchangeError::UnsubmergedPort));
+    assert_eq!(
+        strict.advance(&mut at_lip, 3.),
+        Err(ExchangeError::UnsubmergedPort)
+    );
     assert_eq!(at_lip, [0.75, top]);
 }
 
