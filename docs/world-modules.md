@@ -93,6 +93,58 @@ state kept, failed replacement installed, missing migration tolerated, no
 suspension, state committed before the world's refusal) each make the test
 fail.
 
+## Logic shared between objects: typed ports
+
+A module names world IDs, so it belongs to one object. A **logic** is the
+same thing written against named, typed ports. The host keeps a registry of
+the logics it provides; a [composition](compositions.md) only names one and
+wires its ports. A scene never brings code, a path or a URL.
+
+```js
+import {MODULE_API, createModuleHost, createModuleRegistry} from '@this-rs/3d/modules';
+
+const registry = createModuleRegistry([{
+  api: MODULE_API, ref: 'seek', version: 2,
+  ports: {self: 'actor'},                          // 'actor' | 'body' | 'sensor' | 'node'
+  requires: ['pose', 'intent:self'],               // capabilities name ports, not IDs
+  config: {x: {type: 'number', min: -50, max: 50, default: 0}, reach: {type: 'number', min: .1, max: 5, default: .5}},
+  budget: {commands: 1, stateBytes: 128}, initial: {steps: 0},
+  tick({state, view, ports, config}) {
+    const me = view.pose(ports.self).position;     // ports.self is 'mara.body' for one instance, 'scout.hull' for another
+    return {state: {steps: state.steps + 1}, intents: [{actor: ports.self, move: [Math.sign(config.x - me[0]), 0]}]};
+  }}]);
+// The host decides, instance by instance, in port terms.
+const bound = registry.bind(document, instances, {grants: {mara: {seek: ['pose', 'intent:self']}, scout: {seek: ['pose', 'intent:self']}}});
+const host = createModuleHost(world, {grants: bound.grants});
+for (const row of bound.modules) host.register(row.module, row.initial);
+```
+
+- **Typed ports.** `intent` and `observe` need an `actor` port, `wrench` a
+  `body` port. Binding checks every wire against the document: an actor port
+  on a body, a body port on a sensor or a socket, a missing or an unknown
+  port are refused with the instance and the port in the message.
+- **Version.** The composition pins `ref` and `version`. A host that provides
+  the logic at another version is told which ones it has.
+- **Grants.** `grants[instance][ref]` lists what the host allows that
+  instance, in port terms. Each bound module gets them resolved to its own
+  IDs and nothing else: `mara.seek` may command `mara.body`, not `noor.body`.
+- **Configuration.** Declared as numbers with a range, choices or booleans;
+  validated per instance and frozen, like the wiring.
+- **One module per instance.** `bind` returns ordinary modules named
+  `<instance>.<ref>`, each with its own state, started from its own copy of
+  `initial`. Everything above on budgets, faults, suspension and reload
+  applies to each one separately: a new version can be staged for one
+  instance and rolled back without touching its twin.
+
+Verified by `cd web && node --test test/composition-runtime.test.mjs`
+(see [compositions.md](compositions.md)) and from an installed package by
+`scripts/fixtures/consumers/tools-consumer.mts`.
+
+A world read such as `pose` is not narrowed to the instance: a logic granted
+`pose` can read any pose, as any module can. An **external controller** — a
+rule outside the tick, a player, a model behind a harness — does not go
+through a module: it holds a [decision ticket](world-decision-witness.md).
+
 ## Limits
 
 No isolation, pre-emption or memory accounting: the time budget is read
@@ -100,4 +152,4 @@ after the call returns, and a module that never returns is not stopped. No
 dependencies or ordering between modules beyond ID order, no module-to-module
 messages, no access to births, removals or resizes, no persistence of module
 state in the world checkpoint (the host saves `state(id)` itself), and no
-installed-consumer or browser run of this port.
+browser run of this port.

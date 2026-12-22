@@ -3830,7 +3830,7 @@
    "issue": 185,
    "why": "A wall is missing where the film ends: the volume is not closed.",
    "file": "web/presentation/film-scene.js",
-   "find": "    if(!isWet(i,j-1))indices.push(a,b,b+1,a,b+1,a+1);\n",
+   "find": "    if(!north)indices.push(a,b,b+1,a,b+1,a+1);\n",
    "replace": "",
    "tests": [
     "test/film-scene.test.mjs"
@@ -3844,8 +3844,8 @@
    "issue": 185,
    "why": "A wall of the volume faces inward.",
    "file": "web/presentation/film-scene.js",
-   "find": "    if(!isWet(i+1,j))indices.push(b,d,d+1,b,d+1,b+1);",
-   "replace": "    if(!isWet(i+1,j))indices.push(b,d+1,d,b,b+1,d+1);",
+   "find": "    if(!east)indices.push(b,d,d+1,b,d+1,b+1);",
+   "replace": "    if(!east)indices.push(b,d+1,d,b,b+1,d+1);",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -4221,6 +4221,1470 @@
    ],
    "fails": [
     "a rest-state startup approaches the independently known plane Poiseuille profile"
+   ]
+  },
+  {
+   "id": "composition-asset-revision-not-checked",
+   "issue": 190,
+   "why": "Un asset épinglé à une révision est accepté quelle que soit la révision du catalogue.",
+   "file": "web/authoring/compositions.js",
+   "find": "        check(held.sha256===asset.revision,entry.name",
+   "replace": "        check(true||held.sha256===asset.revision,entry.name",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-asset-without-catalog",
+   "issue": 190,
+   "why": "Un asset épinglé est instancié sans catalogue pour le vérifier.",
+   "file": "web/authoring/compositions.js",
+   "find": "        check(options.assetCatalog!==undefined,entry.name+'.'+where+' shows asset '",
+   "replace": "        check(true,entry.name+'.'+where+' shows asset '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-asset-exact-collider",
+   "issue": 190,
+   "why": "Un collider « exact » est admis pour un asset, donc dérivé de rien.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(body.collider!=='exact'||nodes.get(body.node).asset===undefined,",
+   "replace": "    check(true||body.collider!=='exact'||nodes.get(body.node).asset===undefined,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-socket-visible",
+   "issue": 190,
+   "why": "Un socket devient un nœud visible de la scène.",
+   "file": "web/authoring/compositions.js",
+   "find": "primitive:{kind:'arrow',length:.1,radius:.01},visible:false,...root(",
+   "replace": "primitive:{kind:'arrow',length:.1,radius:.01},...root(",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-socket-unparented",
+   "issue": 190,
+   "why": "Un socket perd son parent et ne suit plus le corps qui le porte.",
+   "file": "web/authoring/compositions.js",
+   "find": "visible:false,...root(socket.position??[0,0,0],socket.parent),",
+   "replace": "visible:false,...root(socket.position??[0,0,0],undefined),",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-mount-in-world-space",
+   "issue": 190,
+   "why": "Une instance montée est placée dans le monde au lieu de pendre à son socket.",
+   "file": "web/authoring/compositions.js",
+   "find": "      ...(parent!==undefined?{parent:qualify(parent)}:anchor===undefined?{}:{parent:anchor})});",
+   "replace": "      ...(parent!==undefined?{parent:qualify(parent)}:{})});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-mount-carries-bodies",
+   "issue": 190,
+   "why": "Une instance montée sur un socket garde ses corps, que le monde refuserait sous un parent.",
+   "file": "web/authoring/compositions.js",
+   "find": "          check(!entry.bodies.length&&!entry.actors.length,placement.name+' is mounted on a socket and cannot carry bodies or actors');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-mount-unknown-socket",
+   "issue": 190,
+   "why": "Un montage sur un socket inconnu est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "          check(anchor!==undefined,placement.mount.instance+' has no socket '+placement.mount.socket+' for '+placement.name);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-joint-endpoint-foreign",
+   "issue": 190,
+   "why": "Un joint vers une pièce imbriquée qui n’a pas ce corps est émis tel quel.",
+   "file": "web/authoring/compositions.js",
+   "find": "      for(const end of ends)check(record.bodies.includes(end),where+'joint endpoint '+end+' is not a body of this instance');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-joint-parameter-ignored",
+   "issue": 190,
+   "why": "La butée paramétrée d’un joint n’est pas résolue pour l’instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "      out.joints.push({...deep(rest,values),a:ends[0],b:ends[1]});",
+   "replace": "      out.joints.push({...deep(rest,settle(manifest,undefined,where)),a:ends[0],b:ends[1]});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-joint-index-local",
+   "issue": 190,
+   "why": "L’indice d’un joint est compté dans l’instance et non dans le document.",
+   "file": "web/authoring/compositions.js",
+   "find": "      record.joints.push({index:out.joints.length,a:ends[0],b:ends[1],kind:joint.kind??'spherical'});",
+   "replace": "      record.joints.push({index:record.joints.length,a:ends[0],b:ends[1],kind:joint.kind??'spherical'});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each"
+   ]
+  },
+  {
+   "id": "composition-joint-endpoint-unchecked",
+   "issue": 190,
+   "why": "Un joint vers un nœud qui n’est pas un corps est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "    for(const end of [joint.a,joint.b])check(end.includes('.')||bodies.has(end),where+'joint endpoint '+end+' is not a local body');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-actor-speed-default",
+   "issue": 190,
+   "why": "La vitesse paramétrée d’un acteur est ignorée.",
+   "file": "web/authoring/compositions.js",
+   "find": "      for(const field of ['radius','speed','sight','jumpSpeed'])if(actor[field]!==undefined)entry[field]=resolve(actor[field],values);",
+   "replace": "      for(const field of ['radius','sight','jumpSpeed'])if(actor[field]!==undefined)entry[field]=resolve(actor[field],values);",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module"
+   ]
+  },
+  {
+   "id": "composition-actor-on-child",
+   "issue": 190,
+   "why": "Un acteur est admis sur un nœud enfant ou déjà pris.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(nodes.has(actor.node)&&nodes.get(actor.node).parent===undefined&&!bodies.has(actor.node)&&!actors.has(actor.node),",
+   "replace": "    check(true||nodes.has(actor.node)&&nodes.get(actor.node).parent===undefined&&!bodies.has(actor.node)&&!actors.has(actor.node),",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-port-not-resolved",
+   "issue": 190,
+   "why": "Un port de module garde le chemin local au lieu de l’ID de l’instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "        ports[name]=record.ids[inside(target)]??record.sockets[inside(target)];",
+   "replace": "        ports[name]=target;",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-port-target-unchecked",
+   "issue": 190,
+   "why": "Un port câblé vers rien dans le manifeste est accepté.",
+   "file": "web/authoring/compositions.js",
+   "find": "      check(target.includes('.')||nodes.has(target)||sockets.has(target),where+'port '+name+' of module '+module.ref+' points at no local node or socket: '+target);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-module-ref-as-path",
+   "issue": 190,
+   "why": "Une référence de module peut être un chemin ou une URL.",
+   "file": "web/authoring/compositions.js",
+   "find": "    check(token(module.ref)&&Number.isSafeInteger(module.version)&&module.version>0,where+'invalid module reference');",
+   "replace": "    check(typeof module.ref==='string'&&Number.isSafeInteger(module.version)&&module.version>0,where+'invalid module reference');",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "composition-module-config-shared",
+   "issue": 190,
+   "why": "La configuration d’un module n’est pas résolue par instance.",
+   "file": "web/authoring/compositions.js",
+   "find": "config:deep(module.config??{},values),...(module.ports===undefined?{}:{ports})});",
+   "replace": "config:module.config??{},...(module.ports===undefined?{}:{ports})});",
+   "tests": [
+    "test/composition-runtime.test.mjs",
+    "test/compositions.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes",
+    "two instances of one composition, with pinned nested parts and validated overrides"
+   ]
+  },
+  {
+   "id": "instances-birth-partial",
+   "issue": 190,
+   "why": "La naissance d’une instance oublie l’offset de ses corps réservés : elle naît à sa place d’origine.",
+   "file": "web/src/entities.js",
+   "find": "      ...(offset&&bodies.get(body).activation==='host'?{position:(nodes.get(body).position??[0,0,0]).map((v,i)=>v+offset[i])}:{})});",
+   "replace": "      });",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-birth-of-authored",
+   "issue": 190,
+   "why": "Une instance sans corps réservé donne un lot de naissance vide au lieu d’un refus.",
+   "file": "web/src/entities.js",
+   "find": "    need(reserved.length>0,'instance '+row.name+' reserved nothing: it is in the world from the first tick');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-birth-wrong-tick",
+   "issue": 190,
+   "why": "Le lot de naissance est daté du tick suivant.",
+   "file": "web/src/entities.js",
+   "find": "    for(const body of reserved)spawns.push({body,atTick,",
+   "replace": "    for(const body of reserved)spawns.push({body,atTick:atTick+1,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-retire-unbound",
+   "issue": 190,
+   "why": "Le retrait d’une instance n’est pas lié à la génération tenue par le monde.",
+   "file": "web/src/entities.js",
+   "find": "    for(const {body,reference} of held)despawns.push({body,atTick,generation:reference.generation});",
+   "replace": "    for(const {body} of held)despawns.push({body,atTick});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-state-counts-absent",
+   "issue": 190,
+   "why": "Une instance dont un corps manque est dite entière.",
+   "file": "web/src/entities.js",
+   "find": "      state:!entities.length||held===entities.length?'whole':held===0?'absent':'partial',entities};",
+   "replace": "      state:!entities.length||held>0?'whole':held===0?'absent':'partial',entities};",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "instances-offset-foreign",
+   "issue": 190,
+   "why": "Un offset pour une instance hors du lot est ignoré en silence.",
+   "file": "web/src/entities.js",
+   "find": "  need(offsets&&typeof offsets==='object'&&Object.keys(offsets).every(name=>names.includes(name)),'offset for an instance that is not in the batch');",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "an instance is born whole at a tick or not at all; a late refusal leaves state, render, physics and journal as they were"
+   ]
+  },
+  {
+   "id": "logic-version-not-pinned",
+   "issue": 190,
+   "why": "Le registre lie la logique par son nom sans regarder la version demandée.",
+   "file": "web/src/modules.js",
+   "find": "        const logic=table.get(ref+'@'+version);",
+   "replace": "        const logic=table.get(ref+'@'+version)??[...table.values()].find(row=>row.ref===ref);",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails",
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-port-type-unchecked",
+   "issue": 190,
+   "why": "Un port typé accepte n’importe quel nœud.",
+   "file": "web/src/modules.js",
+   "find": "          if(found===undefined||(kind!=='node'&&found!==kind))throw",
+   "replace": "          if(found===undefined)throw",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-port-unwired",
+   "issue": 190,
+   "why": "Un port non câblé est lié à rien.",
+   "file": "web/src/modules.js",
+   "find": "          if(id===undefined)throw new TypeError(where+'port '+name+' is not wired');",
+   "replace": "          if(id===undefined)continue;",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-grant-ignored",
+   "issue": 190,
+   "why": "Une logique est liée sans que l’hôte ait accordé ses capacités.",
+   "file": "web/src/modules.js",
+   "find": "        if(missing)throw new TypeError(where+'requires a capability it was not granted: '+missing);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-grant-per-ref-only",
+   "issue": 190,
+   "why": "L’accord donné à une instance vaut pour toutes.",
+   "file": "web/src/modules.js",
+   "find": "        const allowed=new Set(grants[instance]?.[ref]??[]);",
+   "replace": "        const allowed=new Set(Object.values(grants).flatMap(row=>row[ref]??[]));",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-unvalidated",
+   "issue": 190,
+   "why": "Une configuration hors de sa plage déclarée est acceptée.",
+   "file": "web/src/modules.js",
+   "find": "      if(!fits)throw new TypeError(where+'configuration '+name+' is outside its declared '",
+   "replace": "      if(false)throw new TypeError(where+'configuration '+name+' is outside its declared '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-unknown-key",
+   "issue": 190,
+   "why": "Une clé de configuration inconnue est acceptée.",
+   "file": "web/src/modules.js",
+   "find": "    for(const name of Object.keys(given))if(declared[name]===undefined)throw new TypeError(where+'unknown configuration '+name);",
+   "replace": "",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-config-not-frozen",
+   "issue": 190,
+   "why": "La configuration d’une instance reste modifiable par la logique.",
+   "file": "web/src/modules.js",
+   "find": "        const context=freeze({ports:{...ports},config:settle(logic,reference.config??{},where)});",
+   "replace": "        const context={ports:{...ports},config:settle(logic,reference.config??{},where)};",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module"
+   ]
+  },
+  {
+   "id": "logic-capability-wrong-port-kind",
+   "issue": 190,
+   "why": "Une capacité est admise sur un port du mauvais genre.",
+   "file": "web/src/modules.js",
+   "find": "    if(ports[port]!==NEEDS[verb])throw new TypeError(where+verb+' needs a port of kind '",
+   "replace": "    if(false)throw new TypeError(where+verb+' needs a port of kind '",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-capability-resolved-to-port-name",
+   "issue": 190,
+   "why": "La capacité accordée garde le nom du port au lieu de l’ID de l’instance.",
+   "file": "web/src/modules.js",
+   "find": "        const concrete=logic.requires.map(need=>READS.includes(need)?need:need.split(':')[0]+':'+ports[need.split(':')[1]]);",
+   "replace": "        const concrete=[...logic.requires];",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "one library holds a door, an interactive object, a vehicle and a character; a real world admits two of each",
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
+  },
+  {
+   "id": "logic-ref-with-path",
+   "issue": 190,
+   "why": "Une logique peut être enregistrée sous un chemin.",
+   "file": "web/src/modules.js",
+   "find": "  if(!token(logic.ref)||logic.ref.includes('.')||!int(logic.version,1,0x7fffffff))throw new TypeError('module: invalid logic reference or version');",
+   "replace": "  if(typeof logic.ref!=='string'||!int(logic.version,1,0x7fffffff))throw new TypeError('module: invalid logic reference or version');",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "missing dependency, cycle, incompatible revision and bad wiring are refused with a diagnostic, and nothing changes"
+   ]
+  },
+  {
+   "id": "logic-migrate-without-context",
+   "issue": 190,
+   "why": "La migration d’une logique liée ne reçoit pas le câblage de son instance.",
+   "file": "web/src/modules.js",
+   "find": "            ...(logic.migrate===undefined?{}:{migrate:(state,from)=>logic.migrate(state,from,context)})}});",
+   "replace": "            ...(logic.migrate===undefined?{}:{migrate:(state,from)=>logic.migrate(state,from,{ports:{},config:{}})})}});",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
+  },
+  {
+   "id": "logic-initial-state-shared",
+   "issue": 190,
+   "why": "Toutes les instances partent du même objet d’état initial.",
+   "file": "web/src/modules.js",
+   "find": "          initial:logic.initial===undefined?null:structuredClone(logic.initial),",
+   "replace": "          initial:logic.initial===undefined?null:logic.initial,",
+   "tests": [
+    "test/composition-runtime.test.mjs"
+   ],
+   "fails": [
+    "two instances of one prefab share nothing mutable; one logic drives other prefabs; a cold world replays with no library or module",
+    "a logic is replaced for one instance at a tick boundary, and rolled back when its migration fails"
+   ]
+  },
+  {
+   "id": "cast-forged-ticket-accepted",
+   "issue": 190,
+   "why": "Un ticket dont un champ a été modifié est accepté tel qu’il revient.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(JSON.stringify(ticket)!==JSON.stringify(row.ticket))return {...loose,reason:'forged-ticket'};",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-foreign-branch-accepted",
+   "issue": 190,
+   "why": "Un ticket d’une autre branche est accepté.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(ticket.world!==worldId||ticket.branch!==branch)return {...loose,reason:'foreign-ticket'};",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-stale-incarnation-accepted",
+   "issue": 190,
+   "why": "Un ticket de l’incarnation précédente commande le nouveau corps.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(!record?.body||record.incarnation!==row.ticket.incarnation)return refuse('stale-incarnation');",
+   "replace": "      if(!record?.body)return refuse('stale-incarnation');",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-stale-body-accepted",
+   "issue": 190,
+   "why": "Une réponse est acceptée pour un corps que le monde ne tient plus.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(!live(record.body))return refuse('stale-body');",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-body-generation-ignored",
+   "issue": 190,
+   "why": "Un corps dynamique est reconnu à son ID seul, sans sa génération.",
+   "file": "web/src/incarnation.js",
+   "find": "  const live=handle=>handle.kind==='actor'?world.pose(handle.id)!=null:world.rigidBodyReference(handle.id)?.generation===handle.generation;",
+   "replace": "  const live=handle=>handle.kind==='actor'?world.pose(handle.id)!=null:true;",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over",
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-ticket-reused",
+   "issue": 190,
+   "why": "Un ticket sert deux fois.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(row.state==='used')return event(row,'rejected','already-used');",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing",
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-expired-accepted",
+   "issue": 190,
+   "why": "Une réponse plus vieille que la limite en ticks est acceptée.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(world.tick-row.ticket.observedAt>maxAgeTicks)return refuse('expired');",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-wall-budget-ignored",
+   "issue": 190,
+   "why": "Le budget de décision sur l’horloge de l’hôte est ignoré.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(maxMillis!==undefined&&now()-row.issued>maxMillis)return refuse('over-budget');",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-capability-ignored",
+   "issue": 190,
+   "why": "Une intention est acceptée sans la capacité accordée.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(allowed&&!record.capabilities.includes(allowed))return refuse('not-permitted',kind);",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-refusal-keeps-ticket",
+   "issue": 190,
+   "why": "Un ticket refusé reste utilisable.",
+   "file": "web/src/incarnation.js",
+   "find": "      const refuse=(reason,kind)=>{spend(row);return event(row,'rejected',reason,kind);};",
+   "replace": "      const refuse=(reason,kind)=>event(row,'rejected',reason,kind);",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing",
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-superseded-accepted",
+   "issue": 190,
+   "why": "L’ancien ticket d’un personnage reste valable après un plus récent.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(previous){previous.handle?.cancel();previous.state='superseded';}",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-two-characters-one-body",
+   "issue": 190,
+   "why": "Deux personnages peuvent être liés au même corps.",
+   "file": "web/src/incarnation.js",
+   "find": "    need(!carried.has(keyOf(handle)),handle.id+' already carries '+carried.get(keyOf(handle)));\n    const record={character,incarnation:",
+   "replace": "    const record={character,incarnation:",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-incarnation-not-counted",
+   "issue": 190,
+   "why": "Un nouveau corps garde le numéro d’incarnation de l’ancien.",
+   "file": "web/src/incarnation.js",
+   "find": "    const record={character,incarnation:(roster.get(character)?.incarnation??0)+1,body:handle,",
+   "replace": "    const record={character,incarnation:roster.get(character)?.incarnation??1,body:handle,",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over",
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-rebind-keeps-plan",
+   "issue": 190,
+   "why": "Après un changement de corps, la marche en cours continue dans l’ancien.",
+   "file": "web/src/incarnation.js",
+   "find": "    if(plan){halted.add(record.body.id);plan.reason='stale-incarnation';}",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-speech-to-unseen",
+   "issue": 190,
+   "why": "La parole atteint un personnage que l’orateur ne percevait pas.",
+   "file": "web/src/incarnation.js",
+   "find": "        if(!row.visible.has(listener.body.id))return refuse('out-of-reach',kind);",
+   "replace": "",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "speech reaches who the speaker could perceive, as an accepted event, and nobody else"
+   ]
+  },
+  {
+   "id": "cast-speech-to-everyone",
+   "issue": 190,
+   "why": "La parole est remise à tous les personnages.",
+   "file": "web/src/incarnation.js",
+   "find": "        const box=heard.get(to)??[];\n        box.push(structuredClone(said));\n        if(box.length>LIMITS.heard)box.shift();\n        heard.set(to,box);",
+   "replace": "        for(const character of roster.keys()){const box=heard.get(character)??[];box.push(structuredClone(said));heard.set(character,box);}",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "speech reaches who the speaker could perceive, as an accepted event, and nobody else"
+   ]
+  },
+  {
+   "id": "cast-speech-heard-twice",
+   "issue": 190,
+   "why": "Une parole entendue est remise à chaque tour.",
+   "file": "web/src/incarnation.js",
+   "find": "      const mail=heard.get(character)??[];\n      heard.delete(character);",
+   "replace": "      const mail=heard.get(character)??[];",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "speech reaches who the speaker could perceive, as an accepted event, and nobody else"
+   ]
+  },
+  {
+   "id": "cast-speech-to-ended-incarnation",
+   "issue": 190,
+   "why": "Une parole est remise à une incarnation terminée avant le tick.",
+   "file": "web/src/incarnation.js",
+   "find": "        if(!speaker?.body||speaker.incarnation!==row.ticket.incarnation||!listener?.body){",
+   "replace": "        if(!speaker?.body||speaker.incarnation!==row.ticket.incarnation){",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "speech reaches who the speaker could perceive, as an accepted event, and nobody else"
+   ]
+  },
+  {
+   "id": "cast-push-without-generation",
+   "issue": 190,
+   "why": "La poussée d’un corps dynamique ne porte pas sa génération.",
+   "file": "web/src/incarnation.js",
+   "find": "        wrenches.push({body:record.body.id,atTick:tick,generation:record.body.generation,",
+   "replace": "        wrenches.push({body:record.body.id,atTick:tick,",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "another body under the same identity is a new incarnation; a body that changed hands carries nothing over"
+   ]
+  },
+  {
+   "id": "cast-checkpoint-other-branch",
+   "issue": 190,
+   "why": "Une table d’identités d’une autre branche est restaurée.",
+   "file": "web/src/incarnation.js",
+   "find": "    need(checkpoint.world===worldId&&checkpoint.branch===branch,",
+   "replace": "    need(true||checkpoint.world===worldId&&checkpoint.branch===branch,",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-checkpoint-other-tick",
+   "issue": 190,
+   "why": "Une table d’identités est restaurée sur un monde à un autre tick.",
+   "file": "web/src/incarnation.js",
+   "find": "    need(checkpoint.tick===world.tick,",
+   "replace": "    need(true||checkpoint.tick===world.tick,",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-checkpoint-binds-dead-body",
+   "issue": 190,
+   "why": "Au redémarrage, un personnage est relié à un corps que le monde ne tient pas.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(live(handle)&&!carried.has(keyOf(handle))){record.body=handle;carried.set(keyOf(handle),saved.character);}",
+   "replace": "      if(true){record.body=handle;carried.set(keyOf(handle),saved.character);}",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-checkpoint-forgets-sequence",
+   "issue": 190,
+   "why": "Au redémarrage, la séquence des paroles acceptées repart de zéro.",
+   "file": "web/src/incarnation.js",
+   "find": "    sequence=checkpoint.sequence;nextTicket=checkpoint.tickets;",
+   "replace": "    nextTicket=checkpoint.tickets;",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-checkpoint-reissues-tickets",
+   "issue": 190,
+   "why": "Au redémarrage, les numéros de ticket repartent de zéro : un ancien ticket redevient valable.",
+   "file": "web/src/incarnation.js",
+   "find": "    sequence=checkpoint.sequence;nextTicket=checkpoint.tickets;",
+   "replace": "    sequence=checkpoint.sequence;",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "cast-step-bypasses-host",
+   "issue": 190,
+   "why": "Le pas du monde ne passe pas par le pas de l’hôte : le module ne tourne plus.",
+   "file": "web/src/incarnation.js",
+   "find": "  const route=step??((commands,options)=>world.step(commands,options));",
+   "replace": "  const route=(commands,options)=>world.step(commands,options);",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "a ticketed character and a rule module share one world step"
+   ]
+  },
+  {
+   "id": "cast-observation-of-another-body",
+   "issue": 190,
+   "why": "Le tour d’un personnage observe depuis le corps d’un autre.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(record.body.kind==='actor'){handle=scheduler.begin(record.body.id);observation=handle.observation;}",
+   "replace": "      if(record.body.kind==='actor'){handle=scheduler.begin(record.body.id);observation=world.actor([...carried.keys()][0].slice(6)).observe();}",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "the identity table survives a restart; tickets and plans do not"
+   ]
+  },
+  {
+   "id": "story-brief-all-facts",
+   "issue": 190,
+   "why": "Le dossier d’un personnage contient tous les faits canoniques, même ceux qu’il ignore.",
+   "file": "web/src/narrative.js",
+   "find": "        canon:[...facts.values()].filter(fact=>entry.knows.has(fact.id)&&open.has(fact.chapter)).map(fact=>({...fact}))};",
+   "replace": "        canon:[...facts.values()].filter(fact=>open.has(fact.chapter)).map(fact=>({...fact}))};",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a story is game data: a versioned profile and the canonical facts a character knows, chapter by chapter"
+   ]
+  },
+  {
+   "id": "story-brief-future-chapters",
+   "issue": 190,
+   "why": "Le dossier contient les faits des chapitres à venir.",
+   "file": "web/src/narrative.js",
+   "find": "        canon:[...facts.values()].filter(fact=>entry.knows.has(fact.id)&&open.has(fact.chapter)).map(fact=>({...fact}))};",
+   "replace": "        canon:[...facts.values()].filter(fact=>entry.knows.has(fact.id)).map(fact=>({...fact}))};",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a story is game data: a versioned profile and the canonical facts a character knows, chapter by chapter"
+   ]
+  },
+  {
+   "id": "story-unknown-fact-known",
+   "issue": 190,
+   "why": "Un personnage peut connaître un fait que l’histoire ne contient pas.",
+   "file": "web/src/narrative.js",
+   "find": "    need(Array.isArray(character.knows??[])&&(character.knows??[]).every(id=>facts.has(id))&&",
+   "replace": "    need(Array.isArray(character.knows??[])&&",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a story is game data: a versioned profile and the canonical facts a character knows, chapter by chapter"
+   ]
+  },
+  {
+   "id": "story-profile-extra-field",
+   "issue": 190,
+   "why": "Un profil accepte un champ libre.",
+   "file": "web/src/narrative.js",
+   "find": "    only(character.profile,['version','name','role','voice','goals'],'profile of '+character.id);",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a story is game data: a versioned profile and the canonical facts a character knows, chapter by chapter"
+   ]
+  },
+  {
+   "id": "memory-space-without-branch",
+   "issue": 190,
+   "why": "L’espace de mémoire ne dépend pas de la branche.",
+   "file": "web/src/narrative.js",
+   "find": "const spaceOf=({world,campaign,branch,character})=>MEMORY_FORMAT+'/'+world+'/'+campaign+'/'+branch+'/'+character;",
+   "replace": "const spaceOf=({world,campaign,character})=>MEMORY_FORMAT+'/'+world+'/'+campaign+'/main/'+character;",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "memory-space-without-character",
+   "issue": 190,
+   "why": "Tous les personnages d’une branche partagent un espace.",
+   "file": "web/src/narrative.js",
+   "find": "const spaceOf=({world,campaign,branch,character})=>MEMORY_FORMAT+'/'+world+'/'+campaign+'/'+branch+'/'+character;",
+   "replace": "const spaceOf=({world,campaign,branch})=>MEMORY_FORMAT+'/'+world+'/'+campaign+'/'+branch+'/all';",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it",
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "memory-id-without-incarnation",
+   "issue": 190,
+   "why": "L’ancre d’un souvenir ne porte pas l’incarnation.",
+   "file": "web/src/narrative.js",
+   "find": "const idOf=record=>record.space+'/'+record.incarnation+'/'+record.tick+'/'+record.kind+'/'+record.ordinal;",
+   "replace": "const idOf=record=>record.space+'/0/'+record.tick+'/'+record.kind+'/'+record.ordinal;",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "memory-class-kind-unchecked",
+   "issue": 190,
+   "why": "Une note du contrôleur peut être écrite dans la classe attestée.",
+   "file": "web/src/narrative.js",
+   "find": "    need(MEMORY_CLASSES.includes(cls)&&KINDS[cls].includes(kind),'a '+String(cls)+' record cannot be a '+String(kind));",
+   "replace": "    need(MEMORY_CLASSES.includes(cls),'a '+String(cls)+' record cannot be a '+String(kind));",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "memory-conflict-overwrites",
+   "issue": 190,
+   "why": "Un autre fait sous la même ancre remplace le premier dans la base.",
+   "file": "web/src/narrative.js",
+   "find": "      if(held!==line)throw new Error('Conflicting memory record '+record.id);\n      return 'kept';",
+   "replace": "      rows.set(record.id,line);\n      return 'kept';",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "memory-outbox-conflict-silent",
+   "issue": 190,
+   "why": "Deux faits différents sous la même ancre dans la file : le second est ignoré sans bruit.",
+   "file": "web/src/narrative.js",
+   "find": "      if(JSON.stringify(twin)!==JSON.stringify(record))throw new Error('narrative: conflicting record for '+record.id);\n      return {status:'queued',id:record.id};",
+   "replace": "      return {status:'queued',id:record.id};",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "memory-outbox-unbounded",
+   "issue": 190,
+   "why": "La file de publication n’a pas de borne.",
+   "file": "web/src/narrative.js",
+   "find": "    if(outbox.length>=limit)throw new RangeError(",
+   "replace": "    if(false)throw new RangeError(",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing"
+   ]
+  },
+  {
+   "id": "memory-publish-drops-on-failure",
+   "issue": 190,
+   "why": "Quand la base échoue, l’enregistrement en cours est jeté.",
+   "file": "web/src/narrative.js",
+   "find": "        catch(error){\n          status='lost';failure=String(error?.message??error);\n          return {status,published,kept,pending:outbox.length,error:failure};",
+   "replace": "        catch(error){\n          status='lost';failure=String(error?.message??error);outbox.shift();\n          return {status,published,kept,pending:outbox.length,error:failure};",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing"
+   ]
+  },
+  {
+   "id": "memory-loss-not-reported",
+   "issue": 190,
+   "why": "Une base qui échoue laisse le statut « bound ».",
+   "file": "web/src/narrative.js",
+   "find": "        catch(error){\n          status='lost';failure=String(error?.message??error);\n          return {status,published,kept,pending:outbox.length,error:failure};",
+   "replace": "        catch(error){\n          failure=String(error?.message??error);\n          return {status,published,kept,pending:outbox.length,error:failure};",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "memory-resume-not-reported",
+   "issue": 190,
+   "why": "Une file revenue d’un checkpoint n’est pas signalée comme reprise.",
+   "file": "web/src/narrative.js",
+   "find": "    if(outbox.length&&store){status='resumed';resumed=outbox.length;}",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing"
+   ]
+  },
+  {
+   "id": "memory-checkpoint-without-outbox",
+   "issue": 190,
+   "why": "Le checkpoint de la mémoire oublie la file en attente.",
+   "file": "web/src/narrative.js",
+   "find": "    checkpoint:()=>({format:MEMORY_FORMAT,space,pending:structuredClone(outbox)}),",
+   "replace": "    checkpoint:()=>({format:MEMORY_FORMAT,space,pending:[]}),",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing"
+   ]
+  },
+  {
+   "id": "memory-checkpoint-other-branch",
+   "issue": 190,
+   "why": "Une file sauvée sur une autre branche est reprise.",
+   "file": "web/src/narrative.js",
+   "find": "    need(checkpoint.world===world&&checkpoint.campaign===campaign&&checkpoint.branch===branch,",
+   "replace": "    need(true||checkpoint.world===world&&checkpoint.campaign===campaign&&checkpoint.branch===branch,",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing"
+   ]
+  },
+  {
+   "id": "memory-recall-future",
+   "issue": 190,
+   "why": "Le rappel rend des souvenirs postérieurs au tick demandé.",
+   "file": "web/src/narrative.js",
+   "find": "        const waiting=outbox.filter(row=>row.class===cls&&row.tick<=through&&!rows.some(held=>held.id===row.id));",
+   "replace": "        const waiting=outbox.filter(row=>row.class===cls&&!rows.some(held=>held.id===row.id));",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "memory-recall-ignores-outbox",
+   "issue": 190,
+   "why": "Ce qui n’est pas encore publié n’est pas rappelé.",
+   "file": "web/src/narrative.js",
+   "find": "        const waiting=outbox.filter(row=>row.class===cls&&row.tick<=through&&!rows.some(held=>held.id===row.id));",
+   "replace": "        const waiting=[];",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing",
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class",
+    "a small context budget drops the oldest memories and says how many; a character with no space is told memory is absent"
+   ]
+  },
+  {
+   "id": "memory-recall-unchecked-rows",
+   "issue": 190,
+   "why": "Une ligne altérée dans la base est rendue telle quelle.",
+   "file": "web/src/narrative.js",
+   "find": "        for(const row of rows){\n          checkRecord(row,space);",
+   "replace": "        for(const row of rows){",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it"
+   ]
+  },
+  {
+   "id": "memory-source-any-space",
+   "issue": 190,
+   "why": "Une source est résolue dans l’espace de n’importe quel personnage.",
+   "file": "web/src/narrative.js",
+   "find": "      if(typeof id!=='string'||!id.startsWith(space+'/')||!store)return undefined;",
+   "replace": "      if(typeof id!=='string'||!store)return undefined;",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "memory-unprovisioned-gets-space",
+   "issue": 190,
+   "why": "Un personnage non provisionné reçoit un espace à la demande.",
+   "file": "web/src/narrative.js",
+   "find": "      need(memory,'no memory space was provisioned for '+String(character)+' on '+world+'/'+campaign+'/'+branch);\n      return memory;",
+   "replace": "      return memory??createCharacterMemory({world,campaign,branch,character},store,outbox);",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix"
+   ]
+  },
+  {
+   "id": "obrain-query-not-filtered",
+   "issue": 190,
+   "why": "La requête Obrain ne filtre pas sur l’espace.",
+   "file": "web/src/narrative.js",
+   "find": "'MATCH (m:CharacterMemory) WHERE m._agent = $rspace AND m._class = $rclass AND m._tick <= $through'",
+   "replace": "'MATCH (m:CharacterMemory) WHERE m._class = $rclass AND m._tick <= $through'",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it"
+   ]
+  },
+  {
+   "id": "obrain-write-not-durable",
+   "issue": 190,
+   "why": "Une écriture Obrain est rapportée sans checkpoint.",
+   "file": "web/src/narrative.js",
+   "find": "        // Durable before it is reported, on a first write and on a retry alike.\n        db.checkpoint();",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it"
+   ]
+  },
+  {
+   "id": "obrain-retry-duplicates",
+   "issue": 190,
+   "why": "Une écriture rejouée crée un second nœud.",
+   "file": "web/src/narrative.js",
+   "find": "        if(!held.length){\n          db.createNode(",
+   "replace": "        if(true){\n          db.createNode(",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "one space per character and branch; a write is idempotent on its anchor; the four classes never mix",
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it"
+   ]
+  },
+  {
+   "id": "host-note-unsourced-accepted",
+   "issue": 190,
+   "why": "Une note peut citer une source qui n’était pas dans le contexte du tour.",
+   "file": "web/src/narrative.js",
+   "find": "      const sourced=shaped&&notes.every(note=>note.source===undefined||shown?.has(note.source)===true);",
+   "replace": "      const sourced=shaped;",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "host-note-attested-class",
+   "issue": 190,
+   "why": "Une note du contrôleur peut se déclarer attestée.",
+   "file": "web/src/narrative.js",
+   "find": "(note.class==='memory'||note.class==='hypothesis')&&text(note.text,LIMITS.note));",
+   "replace": "MEMORY_CLASSES.includes(note.class)&&text(note.text,LIMITS.note));",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "host-refusal-attested",
+   "issue": 190,
+   "why": "Un refus est enregistré comme un événement attesté.",
+   "file": "web/src/narrative.js",
+   "find": "        if(decision.status!=='committed'&&decision.status!=='stopped')continue;",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "host-decision-attested-for-other",
+   "issue": 190,
+   "why": "Une décision est attestée dans la mémoire d’un autre personnage.",
+   "file": "web/src/narrative.js",
+   "find": "        record(decision.character,'attested','decision',{incarnation:decision.incarnation,tick:decision.validatedAt,ordinal},",
+   "replace": "        record(cast.incarnation('noor')?'noor':decision.character,'attested','decision',{incarnation:decision.incarnation,tick:decision.validatedAt,ordinal},",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "host-heard-as-attested",
+   "issue": 190,
+   "why": "Ce qui est entendu est rangé parmi les faits attestés.",
+   "file": "web/src/narrative.js",
+   "find": "        record(said.to.character,'dialogue','heard',",
+   "replace": "        record(said.to.character,'attested','heard',",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "host-speaker-not-recorded",
+   "issue": 190,
+   "why": "La parole n’est pas enregistrée pour celui qui l’a dite.",
+   "file": "web/src/narrative.js",
+   "find": "        record(said.from.character,'dialogue','said',{incarnation:said.from.incarnation,tick:said.tick,ordinal:said.seq%(LIMITS.ordinal+1)},{to:said.to.character,text:said.text,seq:said.seq});",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "host-percept-not-recorded",
+   "issue": 190,
+   "why": "Le percept d’un tour n’est pas enregistré.",
+   "file": "web/src/narrative.js",
+   "find": "      record(character,'attested','percept',{incarnation:ticket.incarnation,tick:ticket.observedAt},{observation});",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out",
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class",
+    "a small context budget drops the oldest memories and says how many; a character with no space is told memory is absent"
+   ]
+  },
+  {
+   "id": "host-context-over-budget",
+   "issue": 190,
+   "why": "Le contexte dépasse son budget d’octets sans rien retirer.",
+   "file": "web/src/narrative.js",
+   "find": "      while(bytesOf(context)>contextBytes){",
+   "replace": "      while(false){",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a small context budget drops the oldest memories and says how many; a character with no space is told memory is absent"
+   ]
+  },
+  {
+   "id": "host-context-trims-newest",
+   "issue": 190,
+   "why": "Le contexte retire les souvenirs les plus récents d’abord.",
+   "file": "web/src/narrative.js",
+   "find": "        longest.pop();trimmed++;",
+   "replace": "        longest.shift();trimmed++;",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a small context budget drops the oldest memories and says how many; a character with no space is told memory is absent"
+   ]
+  },
+  {
+   "id": "host-recall-beyond-observation",
+   "issue": 190,
+   "why": "Le contexte d’un tour contient des souvenirs postérieurs à son observation.",
+   "file": "web/src/narrative.js",
+   "find": "      const remembered=space?await space.recall({through:ticket.observedAt,limit:recall}):",
+   "replace": "      const remembered=space?await space.recall({through:LIMITS.tick,limit:recall}):",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "host-source-not-resolved",
+   "issue": 190,
+   "why": "Une note qui cite une source est rendue sans dire si la source existe encore.",
+   "file": "web/src/narrative.js",
+   "find": "        row.source=cited&&(cited.class==='attested'||cited.class==='dialogue')?{id:cited.id,class:cited.class,kind:cited.kind,tick:cited.tick}:{id:row.data.source,missing:true};",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "two characters, one obstacle: each knows what it perceived, was told, or noted, and it stays sorted by class"
+   ]
+  },
+  {
+   "id": "host-memory-of-other-branch",
+   "issue": 190,
+   "why": "L’hôte narratif accepte la mémoire d’une autre branche.",
+   "file": "web/src/narrative.js",
+   "find": "  need(memory===undefined||(typeof memory?.open==='function'&&memory.world===cast.world&&memory.branch===cast.branch),",
+   "replace": "  need(memory===undefined||(typeof memory?.open==='function'),",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "host-decision-time-not-measured",
+   "issue": 190,
+   "why": "Le délai de décision n’est pas mesuré.",
+   "file": "web/src/narrative.js",
+   "find": "          row.decisionTicks.last=ticks;row.decisionTicks.max=Math.max(row.decisionTicks.max,ticks);",
+   "replace": "",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "host-notes-kept-when-refused",
+   "issue": 190,
+   "why": "Les notes d’une réponse refusée sont gardées.",
+   "file": "web/src/narrative.js",
+   "find": "        if(decision.status==='queued'){\n          // What was accepted goes",
+   "replace": "        if(true){\n          // What was accepted goes",
+   "tests": [
+    "test/narrative.test.mjs"
+   ],
+   "fails": [
+    "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "volume-welds-opposite-wet-quads",
+   "issue": 185,
+   "why": "A southern wet quad reuses its diagonally opposite northern quad's vertical edge.",
+   "file": "web/presentation/film-scene.js",
+   "find": "const a=vertex(j*nx+i,!north&&!west&&isWet(i-1,j-1));",
+   "replace": "const a=vertex(j*nx+i);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "diagonally wet quads share coordinates but not the vertical edge indices"
    ]
   }
  ]

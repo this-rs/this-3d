@@ -183,3 +183,123 @@ export function createModuleHost(world,{grants={},maxStrikes=3,now=()=>performan
   };
   return host;
 }
+
+// --- Logic shared between objects ------------------------------------------
+// A logic is a module written against named, typed ports instead of world
+// IDs. The host keeps a registry of the logics it provides; a composition
+// only names one (`ref`, `version`) and wires its ports. Binding checks the
+// wiring against the document and yields one ordinary module per instance,
+// each with its own state, its own frozen configuration and capabilities
+// resolved to that instance alone.
+export const PORT_KINDS=Object.freeze(['actor','body','sensor','node']);
+const NEEDS={observe:'actor',intent:'actor',wrench:'body'};
+const REGISTRY_LIMITS={logics:64,ports:8,config:16,instances:64};
+const freeze=value=>{
+  if(value!==null&&typeof value==='object'){for(const inner of Object.values(value))freeze(inner);Object.freeze(value);}
+  return value;
+};
+
+function readLogic(logic){
+  only(logic,['api','ref','version','ports','requires','config','budget','tick','migrate','initial'],'logic definition');
+  if(logic.api!==MODULE_API)throw new TypeError('module: unsupported api '+String(logic.api));
+  if(!token(logic.ref)||logic.ref.includes('.')||!int(logic.version,1,0x7fffffff))throw new TypeError('module: invalid logic reference or version');
+  const where='module: '+logic.ref+'@'+logic.version+': ';
+  const ports=logic.ports??{};
+  if(!plain(ports)||Object.keys(ports).length>REGISTRY_LIMITS.ports||
+     Object.entries(ports).some(([name,kind])=>!token(name)||name.includes('.')||!PORT_KINDS.includes(kind)))throw new TypeError(where+'invalid typed ports');
+  if(!Array.isArray(logic.requires)||logic.requires.length>64||new Set(logic.requires).size!==logic.requires.length)throw new TypeError(where+'invalid capability list');
+  for(const need of logic.requires){
+    if(READS.includes(need))continue;
+    const [verb,port,...rest]=String(need).split(':');
+    if(rest.length||NEEDS[verb]===undefined||ports[port]===undefined)throw new TypeError(where+'capability '+String(need)+' names no declared port');
+    if(ports[port]!==NEEDS[verb])throw new TypeError(where+verb+' needs a port of kind '+NEEDS[verb]+', '+port+' is a '+ports[port]);
+  }
+  const config=logic.config??{};
+  if(!plain(config)||Object.keys(config).length>REGISTRY_LIMITS.config)throw new TypeError(where+'invalid configuration declaration');
+  for(const [name,spec] of Object.entries(config)){
+    const number=spec?.type==='number'&&Number.isFinite(spec.min)&&Number.isFinite(spec.max)&&spec.min<=spec.max&&typeof spec.default==='number'&&spec.default>=spec.min&&spec.default<=spec.max;
+    const choice=spec?.type==='choice'&&Array.isArray(spec.values)&&spec.values.length>0&&spec.values.length<=16&&spec.values.every(value=>typeof value==='string')&&spec.values.includes(spec.default);
+    const flag=spec?.type==='boolean'&&typeof spec.default==='boolean';
+    if(!token(name)||!(number||choice||flag))throw new TypeError(where+'invalid declaration of configuration '+name);
+  }
+  // The rest is what any module must satisfy; the capabilities are checked once resolved.
+  readModule({api:logic.api,id:logic.ref,version:logic.version,requires:[],budget:logic.budget,tick:logic.tick,
+    ...(logic.migrate===undefined?{}:{migrate:logic.migrate})});
+  if(logic.initial!==undefined)JSON.stringify(logic.initial);
+  return logic;
+}
+
+/** The logics this host provides. Nothing is loaded from a scene: a scene can only name one of them. */
+export function createModuleRegistry(logics){
+  if(!Array.isArray(logics)||!logics.length||logics.length>REGISTRY_LIMITS.logics)throw new TypeError('module: expected 1..'+REGISTRY_LIMITS.logics+' logic definitions');
+  const table=new Map();
+  for(const logic of logics){
+    const key=readLogic(logic).ref+'@'+logic.version;
+    if(table.has(key))throw new TypeError('module: duplicate logic '+key);
+    table.set(key,logic);
+  }
+  const settle=(logic,given,where)=>{
+    const declared=logic.config??{},values={};
+    if(!plain(given))throw new TypeError(where+'configuration must be an object');
+    for(const name of Object.keys(given))if(declared[name]===undefined)throw new TypeError(where+'unknown configuration '+name);
+    for(const [name,spec] of Object.entries(declared)){
+      const value=given[name]??spec.default;
+      const fits=spec.type==='number'?typeof value==='number'&&value>=spec.min&&value<=spec.max
+        :spec.type==='choice'?spec.values.includes(value):typeof value==='boolean';
+      if(!fits)throw new TypeError(where+'configuration '+name+' is outside its declared '+(spec.type==='number'?'range '+spec.min+'..'+spec.max:spec.type));
+      values[name]=value;
+    }
+    return values;
+  };
+  return {
+    has:(ref,version)=>table.has(ref+'@'+version),
+    list:()=>[...table.keys()].sort(),
+    /**
+     * One module per module reference of these instances. `grants` is the
+     * host's decision, per instance scope and logic, written with port names:
+     * `{north: {follow: ['pose', 'observe:self', 'intent:self']}}`.
+     */
+    bind(document,instances,{grants={}}={}){
+      if(!plain(document)||!Array.isArray(document.scene?.nodes))throw new TypeError('module: expected a world document');
+      if(!Array.isArray(instances)||instances.length>REGISTRY_LIMITS.instances||!plain(grants))throw new TypeError('module: expected instance records and the grants of the host');
+      const nodes=new Set(document.scene.nodes.map(node=>node.id));
+      const bodies=new Map((document.simulation?.bodies??[]).map(body=>[body.id,body]));
+      const actors=new Set((document.simulation?.actors??[]).map(actor=>actor.id));
+      const kindOf=id=>actors.has(id)?'actor':bodies.has(id)?(bodies.get(id).sensor?'sensor':'body'):nodes.has(id)?'node':undefined;
+      const modules=[],resolved={};
+      for(const reference of instances.flatMap(row=>row.modules??[])){
+        const {instance,ref,version}=reference;
+        const where='module: '+instance+'.'+ref+': ';
+        const logic=table.get(ref+'@'+version);
+        if(!logic){
+          const held=[...table.values()].filter(row=>row.ref===ref).map(row=>row.version);
+          throw new TypeError(where+(held.length?'the composition asks for version '+version+', this host provides '+held.join(', '):'this host provides no logic named '+ref));
+        }
+        const wired=reference.ports??{},ports={};
+        for(const name of Object.keys(wired))if(logic.ports?.[name]===undefined)throw new TypeError(where+'unknown port '+name);
+        for(const [name,kind] of Object.entries(logic.ports??{})){
+          const id=wired[name];
+          if(id===undefined)throw new TypeError(where+'port '+name+' is not wired');
+          const found=kindOf(id);
+          // Any simulated entity is also a node; the reverse is not true.
+          if(found===undefined||(kind!=='node'&&found!==kind))throw new TypeError(where+'port '+name+' expects a '+kind+', '+String(id)+' is '+(found===undefined?'not in the document':'a '+found));
+          ports[name]=id;
+        }
+        const allowed=new Set(grants[instance]?.[ref]??[]);
+        const missing=logic.requires.find(need=>!allowed.has(need));
+        if(missing)throw new TypeError(where+'requires a capability it was not granted: '+missing);
+        const id=instance+'.'+ref;
+        if(!token(id))throw new TypeError(where+'the module ID '+id+' is too long');
+        const concrete=logic.requires.map(need=>READS.includes(need)?need:need.split(':')[0]+':'+ports[need.split(':')[1]]);
+        const context=freeze({ports:{...ports},config:settle(logic,reference.config??{},where)});
+        modules.push({instance,ref,version,ports:context.ports,config:context.config,
+          initial:logic.initial===undefined?null:structuredClone(logic.initial),
+          module:{api:MODULE_API,id,version,requires:[...new Set(concrete)],budget:{...logic.budget},
+            tick:({tick,state,view})=>logic.tick({tick,state,view,ports:context.ports,config:context.config}),
+            ...(logic.migrate===undefined?{}:{migrate:(state,from)=>logic.migrate(state,from,context)})}});
+        resolved[id]=[...new Set(concrete)];
+      }
+      return {modules,grants:resolved};
+    },
+  };
+}

@@ -274,6 +274,14 @@
       "types": "./web/src/embodiment.d.ts",
       "import": "./web/src/embodiment.js"
     },
+    "./incarnation": {
+      "types": "./web/src/incarnation.d.ts",
+      "import": "./web/src/incarnation.js"
+    },
+    "./narrative": {
+      "types": "./web/src/narrative.d.ts",
+      "import": "./web/src/narrative.js"
+    },
     "./terrain": {
       "types": "./web/src/terrain.d.ts",
       "import": "./web/src/terrain.js"

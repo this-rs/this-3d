@@ -145,3 +145,85 @@ export function despawnEntities(world,ids,atTick){
     return {body,atTick,generation:reference.generation};
   });
 }
+
+// --- Composition instances at run time --------------------------------------
+// A world document is closed when the world is created. What a host can do
+// later is give birth to the entities an instance reserved, all in one tick
+// or not at all, and retire them the same way.
+function instanceTable(document,instances){
+  need(document&&typeof document==='object'&&Array.isArray(document.scene?.nodes),'expected a world document');
+  need(Array.isArray(instances)&&instances.every(row=>row&&typeof row.name==='string'&&Array.isArray(row.bodies)),'expected the instance records of a composition library');
+  const table=new Map(instances.map(row=>[row.name,row]));
+  need(table.size===instances.length,'two instance records share a name');
+  return table;
+}
+const pick=(table,names)=>{
+  need(Array.isArray(names)&&names.length>0&&new Set(names).size===names.length,'expected distinct instance names');
+  return names.map(name=>{
+    need(table.has(name),'unknown instance '+String(name));
+    return table.get(name);
+  });
+};
+
+/**
+ * Every composition instance, entity by entity, at the world's committed
+ * tick: who decides its lifetime, whether the world holds it, and the
+ * generation of a dynamic body.
+ */
+export function describeInstances(document,instances,world){
+  const table=instanceTable(document,instances);
+  need(Number.isInteger(world?.tick)&&typeof world.pose==='function'&&typeof world.rigidBodyReference==='function','expected a world');
+  const bodies=new Map((document.simulation?.bodies??[]).map(body=>[body.id,body]));
+  return [...table.values()].map(row=>{
+    const entities=[...row.bodies.map(id=>({id,kind:bodies.get(id)?.sensor?'sensor':'body',lifetime:bodies.get(id)?.activation??'authored'})),
+      ...(row.actors??[]).map(id=>({id,kind:'actor',lifetime:'authored'}))].map(entity=>{
+        const present=world.pose(entity.id)!=null,generation=world.rigidBodyReference(entity.id)?.generation;
+        return {...entity,present,...(generation===undefined?{}:{generation})};
+      });
+    const held=entities.filter(entity=>entity.present).length;
+    return {name:row.name,composition:{...row.composition},tick:world.tick,
+      state:!entities.length||held===entities.length?'whole':held===0?'absent':'partial',entities};
+  });
+}
+
+/**
+ * The spawn commands that give birth, in one tick, to every reserved entity
+ * of the named instances. `offsets[name]` moves a whole instance from its
+ * authored place; the parts keep their arrangement.
+ */
+export function spawnInstances(document,instances,names,atTick,offsets={}){
+  const rows=pick(instanceTable(document,instances),names);
+  need(Number.isInteger(atTick)&&atTick>=0,'atTick must be a non-negative integer');
+  need(offsets&&typeof offsets==='object'&&Object.keys(offsets).every(name=>names.includes(name)),'offset for an instance that is not in the batch');
+  const bodies=new Map((document.simulation?.bodies??[]).map(body=>[body.id,body]));
+  const nodes=new Map(document.scene.nodes.map(node=>[node.id,node]));
+  const spawns=[];
+  for(const row of rows){
+    const offset=offsets[row.name];
+    need(offset===undefined||(Array.isArray(offset)&&offset.length===3&&offset.every(Number.isFinite)),'invalid offset of '+row.name);
+    const reserved=row.bodies.filter(id=>bodies.get(id)?.activation!==undefined);
+    need(reserved.length>0,'instance '+row.name+' reserved nothing: it is in the world from the first tick');
+    for(const body of reserved)spawns.push({body,atTick,
+      ...(offset&&bodies.get(body).activation==='host'?{position:(nodes.get(body).position??[0,0,0]).map((v,i)=>v+offset[i])}:{})});
+    need(!offset||reserved.every(id=>bodies.get(id).activation==='host'),'instance '+row.name+' holds streamed cells, which are published where they were authored');
+  }
+  return spawns;
+}
+
+/**
+ * The despawn commands that retire, in one tick, every entity of the named
+ * instances that a host may retire, each bound to the generation the world
+ * holds now.
+ */
+export function despawnInstances(world,document,instances,names,atTick){
+  const rows=pick(instanceTable(document,instances),names);
+  need(Number.isInteger(atTick)&&atTick>=0,'atTick must be a non-negative integer');
+  need(typeof world?.rigidBodyReference==='function','expected a world');
+  const despawns=[];
+  for(const row of rows){
+    const held=row.bodies.map(body=>({body,reference:world.rigidBodyReference(body)})).filter(entry=>entry.reference);
+    need(held.length>0,'instance '+row.name+' has no dynamic body in the world');
+    for(const {body,reference} of held)despawns.push({body,atTick,generation:reference.generation});
+  }
+  return despawns;
+}

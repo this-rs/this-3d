@@ -1,4 +1,4 @@
-import type {Intent, BodyWrench, TickReceipt, Pose, Observation} from './world.js';
+import type {Intent, BodyWrench, TickReceipt, Pose, Observation, WorldDocument} from './world.js';
 
 export const MODULE_API: 'this.module/1';
 /**
@@ -63,4 +63,52 @@ export function createModuleHost(world: HostedWorld, options?: {
   state(id: string): {id: string; version: number; status: 'ok' | 'suspended'; strikes: number; state: unknown} | undefined;
   resume(id: string): void;
   step(commands?: Intent[], options?: Parameters<HostedWorld['step']>[1]): {receipt: TickReceipt; modules: ModuleReport[]};
+};
+
+export const PORT_KINDS: readonly ['actor', 'body', 'sensor', 'node'];
+export type PortKind = typeof PORT_KINDS[number];
+export type LogicConfig = {type: 'number'; min: number; max: number; default: number}
+  | {type: 'choice'; values: string[]; default: string} | {type: 'boolean'; default: boolean};
+/**
+ * A module written against named, typed ports instead of world IDs, so that
+ * several objects can share it. `requires` names ports: `observe:self`,
+ * `intent:self` (an `actor` port), `wrench:subject` (a `body` port).
+ */
+export type LogicDefinition<S = unknown> = {
+  api: typeof MODULE_API;
+  /** Lower-case token without dots: what a composition names. */
+  ref: string;
+  version: number;
+  ports?: {readonly [port: string]: PortKind};
+  requires: readonly ModuleCapability[];
+  config?: {readonly [name: string]: LogicConfig};
+  budget: ModuleDefinition['budget'];
+  /** `ports` maps each port to the world ID it is wired to for this instance; both it and `config` are frozen. */
+  tick(input: {tick: number; state: S | null; view: ModuleView; ports: {readonly [port: string]: string};
+    config: {readonly [name: string]: number | string | boolean}}): ReturnType<ModuleDefinition<S>['tick']>;
+  migrate?(state: unknown, fromVersion: number, context: {ports: {readonly [port: string]: string};
+    config: {readonly [name: string]: number | string | boolean}}): S | null;
+  /** JSON state every instance starts from. */
+  initial?: S | null;
+};
+export type BoundModule = {
+  /** Instance scope, as in the composition record: `north`, `north.front`. */
+  instance: string; ref: string; version: number;
+  ports: {readonly [port: string]: string}; config: {readonly [name: string]: number | string | boolean};
+  initial: unknown;
+  /** An ordinary module for `createModuleHost`, with the ID `<instance>.<ref>`. */
+  module: ModuleDefinition<any>;
+};
+type ModuleReference = {instance: string; ref: string; version: number; config?: {[key: string]: unknown}; ports?: {[port: string]: string}};
+/** The logics a host provides. A scene names one by `ref` and `version`; it never brings code, a path or a URL. */
+export function createModuleRegistry(logics: readonly LogicDefinition<any>[]): {
+  has(ref: string, version: number): boolean;
+  list(): string[];
+  /**
+   * One module per module reference of these instances, wiring checked against the document.
+   * `grants[instance][ref]` lists what the host allows, written with port names.
+   */
+  bind(document: WorldDocument, instances: readonly {modules?: readonly ModuleReference[]}[],
+    options?: {grants?: {readonly [instance: string]: {readonly [ref: string]: readonly ModuleCapability[]}}}):
+    {modules: BoundModule[]; grants: {[moduleId: string]: ModuleCapability[]}};
 };
