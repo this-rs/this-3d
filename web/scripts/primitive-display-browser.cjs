@@ -102,9 +102,10 @@ async function main() {
       assert.ok(near(row.turned.half, turned), `${row.name} turned by the shader: drawn ${row.turned.half}, contract ${turned}`);
       for (const axis of [0, 1, 2]) tracedWorst = Math.max(tracedWorst, Math.abs(row.straight.half[axis] - half[axis]), Math.abs(row.turned.half[axis] - turned[axis]));
     }
-    // And its normals are those of the contract: a white matte shape under
-    // one directional light reads the cosine between the two. Shape, camera
-    // and light turned together leave the picture as it was.
+    // And its normals are those of the contract, under its law of matter: a
+    // white matte shape under one directional light. Shape, camera and light
+    // turned together leave the picture as it was.
+    const {matter} = await import('../examples/render-contract/law.mjs');
     const toward = unit([.5, .6, .8]), shaded = {pixels: 0, worstByte: 0};
     for (const {name, primitive} of cases.filter(c => ['capsule', 'arrow'].includes(c.name)))
       for (const quaternion of [[0, 0, 0, 1], unit([.31, -.52, .24, .76])]) {
@@ -117,12 +118,13 @@ async function main() {
           const n = normal((i % 300 + .5 - 150) * .01, (149.5 - Math.floor(i / 300)) * .01);
           if (!n) continue;
           count++;
-          const expected = encode(Math.max(0, n[0] * toward[0] + n[1] * toward[1] + n[2] * toward[2]));
+          const cosine = Math.max(0, n[0] * toward[0] + n[1] * toward[1] + n[2] * toward[2]);
+          const expected = encode(cosine * Math.PI * matter({roughness: 1}, n, [0, 0, 1]).towards(toward)[0]);
           shaded.worstByte = Math.max(shaded.worstByte, Math.abs(byte - expected));
         }
         assert.ok(count > 1500, `${name}: ${count} pixels compared`);
         shaded.pixels += count;
-        assert.ok(shaded.worstByte <= 1.5, `${name} by the shader: ${shaded.worstByte} bytes from the light on the contract's surface`);
+        assert.ok(shaded.worstByte <= 1.5, `${name} by the shader: ${shaded.worstByte} bytes from the law on the contract's surface`);
       }
     console.log(JSON.stringify({browser: browser.version(), webgl: report.version, renderer: report.renderer,
       cases: report.rows.length, orientations: 2, worstCentimetres: +(worst * 100).toFixed(2), toleranceCentimetres: TOLERANCE * 100,

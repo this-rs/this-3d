@@ -83,17 +83,41 @@ const view = await mountSceneV2WithAssets(canvas, level.document.scene, {assetCa
 
 The page is handed the pack's text; it reads no URL and no path of its own.
 
-`CHROME_PATH=… node scripts/level-pack-browser.cjs` cooks a pack in Node
-(an asset [imported](glb-import.md) from centimetres and Z up, two assets
-sharing one embedded texture) and has a real Chrome load and draw it:
+`node scripts/level-pack-browser.mjs blink gecko webkit` cooks two packs in
+Node (an asset [imported](glb-import.md) from centimetres and Z up, one from
+a left-handed program, two assets sharing one embedded picture, and a plate
+with animated morphs, as it was written and as gltfpack
+[packed it](glb-expand.md)) and has real browsers load and draw them. Chrome
+158, Firefox 162 and WebKitGTK 2.52.6 give the same pixels:
 
 - the level digest computed in the browser is the one Node finds, and only
   the closure of the chosen level is decoded;
 - one texture record serves both assets: each shows its exact colour over
   100 × 100 and 200 × 100 pixels, at its own place;
+- the shared picture is decoded once and uploaded once, counted on the WebGL
+  context itself, for two assets that each hold it twice. Every texture
+  object is deleted with the view and the bitmap closed. An asset that is
+  loaded after the first frame uploads nothing either;
+- at fourteen ticks of two clips, the plate is the parallelogram its two
+  weights say, to a pixel;
 - a changed base64 character, a trailing space, a renamed level, another
   format or an unknown level are refused in the browser;
 - every request the page makes is recorded: code and nothing else.
+
+## Animated morphs
+
+`POSITION_MORPH_LEVEL_PACK_FORMAT` with a catalog of the
+`three-position-morph` profile carries named `POSITION` morph targets (at
+most eight a mesh) and clips that animate their weights, `LINEAR` or `STEP`,
+along with the joints. A weight goes from nothing to all of a target: a clip
+that goes beyond is refused, as is one that gives another number of weights
+than the mesh has targets. Every weight counts as a key in the budget.
+`createAssetAnimator` samples them at the tick it is given, forwards or back.
+
+`cd web && node --test test/level-pack-rig.test.mjs`: a corner that two
+targets move, through a cooked pack, at ten ticks of a linear and of a
+stepped clip, against the formula of its keys; two instances that share
+nothing; a World that is not touched.
 
 ## Shared embedded textures (opt-in format)
 
@@ -154,8 +178,10 @@ repeated range not skipped and a texture decoded for an unrelated level.
 
 Limits of this layout:
 
-- Storage and transport only. Each GLB is still decoded on its own at mount:
-  two assets that share a PNG in the pack still produce two GPU textures.
+- A layout of the storage. Each GLB is still decoded on its own at mount,
+  but for its pictures: the ones that several assets of a scene embed are
+  decoded and uploaded once, whatever the format of the pack. That is by the
+  digest of the picture, within one scene; two scenes do not share.
 - Whole-image identity: PNGs that differ by one byte are two textures. No
   re-encoding, resizing, compression or mip generation.
 - Images are the only typed resource extracted. Meshes, skins, clips and
@@ -164,5 +190,4 @@ Limits of this layout:
   format.
 - The split cache is process-local, holds the last successful cook (bounded
   by the 16 MiB asset budget) and is never seeded from a pack read from disk.
-- Not exercised in a browser; the pack reader is Node-only like the rest of
-  this module.
+- Cooking and writing are Node only; reading is not.

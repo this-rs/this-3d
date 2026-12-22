@@ -12,16 +12,16 @@ function link(server){
 function verify(result,preflight){
   assert.equal(result.repeat,6);
   assert.ok(result.warm>1000);
-  assert.deepEqual(result.ownership,{geometry:6,skeleton:6,material:6,bitmap:6});
-  assert.equal(result.footprint.sourceTexels,6*128*128);
-  assert.deepEqual(result.active.images,Array.from({length:6},()=>[128,128]));
-  assert.deepEqual(result.released.images,Array.from({length:6},()=>[0,0]));
+  assert.deepEqual(result.ownership,{geometry:6,skeleton:6,material:6,bitmap:1});
+  assert.equal(result.footprint.sourceTexels,128*128);
+  assert.deepEqual(result.active.images,[[128,128]]);
+  assert.deepEqual(result.released.images,[[0,0]]);
   assert.deepEqual(result.tooWide,{name:'TypeError',message:'GLB: invalid limit bytes'});
   assert.deepEqual(result.changedSupplier,{name:'TypeError',message:'GLB: invalid GLB 2.0 header'});
   assert.deepEqual(result.broken,Array.from({length:2},()=>({name:'TypeError',
     message:'GLB: failed to decode embedded texture for asset broken-banner'})));
-  assert.deepEqual(result.finished,{images:Array.from({length:7},()=>[0,0]),rejected:2,
-    blobs:{created:9,revoked:9,live:0}});
+  assert.deepEqual(result.finished,{images:[[0,0],[0,0]],rejected:2,
+    blobs:{created:4,revoked:4,live:0}});
   assert.equal(preflight.onPlacement,2,'only the two unbranded calls must inspect again');
   assert.equal(preflight.throughDeepValidator,4,'two immutable catalog entries and two unbranded calls');
 }
@@ -102,7 +102,7 @@ async function main(){
     const preflight={onPlacement:called('inspectLocalGlb'),throughDeepValidator:called('inspect')};
     const issued=await page.evaluate(()=>window.repeatPlacementAuditUrls());
     assert.deepEqual(postBootstrap,issued);
-    assert.equal(issued.length,9);
+    assert.equal(issued.length,4);
     assert.ok(issued.every(url=>url.startsWith('blob:'+origin+'/')));
     const faultUrls=issued.slice(-2);
     assert.equal(errors.filter(e=>e.kind==='console'&&e.message.includes("Couldn't load texture")).length,2);

@@ -32,23 +32,23 @@ peak decode scratch memory, textures, whole-process heap or GPU memory.
    bytes. It is rejected before starting a candidate build or decoding
    another image; the original scene identity, pixels and counts remain intact.
 2. An in-budget candidate adds a digest-approved synthetic GLB with a
-   corrupt PNG. Chrome's actual image decoder fails, after eight prior
-   images decode successfully. Their bitmaps close and the reservation is
-   released. The original eight bitmaps remain open, and the same original
+   corrupt PNG. Chrome's actual image decoder fails, after the two pictures
+   of the candidate decode successfully. Their bitmaps close and the
+   reservation is released. The original two remain open, and the same original
    checker and renderer counts are still visible.
 3. The valid candidate succeeds. While its graph is detached, the combined
    charge is 2,635,424 bytes and the observed CPU arrays occupy **2,626,944
-   bytes**. The unchanged old frame has 24 geometries and 17 textures
+   bytes**. The unchanged old frame has 24 geometries and 11 textures
    recorded by Three. The host attaches the candidate and verifies its
    actual checker before disposing the old graph; the renderer reports
-   **48 geometries and 33 textures during this handover**. These are object
+   **48 geometries and 21 textures during this handover**. These are object
    counts, not a physical GPU peak bound. If a candidate handover fails
    its pixel check, this example restores the old scene.
 
 Chrome 158 and Three 0.187.0 reproduced the old checker at 2,940 warm
 pixels, then the new checker at 2,940 in the opposite region on Metal.
 After teardown the renderer holds no scene geometry and retains its own
-one texture, all 24 successful bitmaps are closed, and all 25 page-local
+one texture, all 6 successful bitmaps are closed, and all 7 page-local
 blob URLs (including the corrupt one) are revoked. No external requests.
 This does not measure displayed-frame timing, stalls, production memory,
 resource reclamation by the driver, or network streaming.

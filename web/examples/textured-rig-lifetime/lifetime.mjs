@@ -143,7 +143,7 @@ async function run({rigs=12,cycles=8}={}){
       }
       await nextFrame();
       batch.after=draw();
-      batch.bitmaps=observer.takeImages(rigs);
+      batch.bitmaps=observer.takeImages(1);
       const urls=observer.snapshot();
       batch.blobs={created:urls.created-before.created,revoked:urls.revoked-before.revoked,live:urls.live};
       batches.push(batch);

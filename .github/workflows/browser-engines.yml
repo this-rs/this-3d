@@ -26,3 +26,9 @@ jobs:
       - name: What a directed source sounds like, out of three engines
         working-directory: web
         run: node scripts/audio-output.mjs blink gecko webkit
+      - name: The render contract in two more engines
+        working-directory: web
+        run: node scripts/render-colour-browser.mjs gecko webkit
+      - name: Level packs loaded and drawn in two more engines
+        working-directory: web
+        run: node scripts/level-pack-browser.mjs gecko webkit

@@ -79,7 +79,8 @@ async function main(){
     });
     const {ceiling,charges,attempts,before,over,failed,staged,detached,commitFrame,after,end}=result;
     const empty=[0,0],live=[128,128],small=[2,2];
-    const textures=Array.from({length:4},()=>[live,small]).flat();
+    // One checker and one small banner a view, whatever the number of their placements.
+    const textures=[live,small];
     const closed=n=>Array(n).fill(empty);
     const audit=(images,created,rejected=0)=>({images,rejected,blobs:{created,revoked:created,live:0}});
     const equalOld=state=>{
@@ -91,7 +92,7 @@ async function main(){
     assert.ok(charges.normal+charges.excessive>ceiling.decodedBytes);
     assert.ok(charges.normal+charges.malformed<=ceiling.decodedBytes);
     assert.ok(before.frame.pixels.old>100&&before.frame.pixels.candidate===0);
-    assert.deepEqual(before.images,audit(textures,8));
+    assert.deepEqual(before.images,audit(textures,2));
     equalOld(over);equalOld(failed);equalOld(detached);
     assert.equal(over.error,'Overlapping decoded-byte budget exceeded before candidate load');
     assert.equal(over.attempts,0);
@@ -100,10 +101,10 @@ async function main(){
     assert.equal(failed.attempts,1);
     assert.deepEqual(over.state,before.state);
     assert.deepEqual(failed.state,before.state);
-    assert.deepEqual(failed.images,audit([...textures,...closed(8)],17,1));
+    assert.deepEqual(failed.images,audit([...textures,...closed(2)],5,1));
     assert.deepEqual(attempts.map(a=>a.state.reserved),[charges.malformed,charges.candidate]);
     for(const entry of attempts)assert.deepEqual(entry.frame,before.frame);
-    assert.deepEqual(detached.images,audit([...textures,...closed(8),...textures],25,1));
+    assert.deepEqual(detached.images,audit([...textures,...closed(2),...textures],7,1));
     assert.deepEqual(staged,{...detached.state,cpuGeometryBytes:before.cpuGeometryBytes*2});
     assert.ok(staged.cpuGeometryBytes<=ceiling.cpuGeometryBytes);
     assert.ok(commitFrame.pixels.old===0&&commitFrame.pixels.candidate>100);
@@ -112,15 +113,15 @@ async function main(){
     assert.deepEqual(after.frame.pixels,commitFrame.pixels);
     assert.equal(after.frame.geometries,before.frame.geometries);
     assert.equal(after.frame.textures,before.frame.textures);
-    assert.deepEqual(after.images,audit([...closed(16),...textures],25,1));
+    assert.deepEqual(after.images,audit([...closed(4),...textures],7,1));
     assert.deepEqual(end.state,{currentBytes:0,stagedBytes:0,reserved:0});
     assert.deepEqual(end.frame,{calls:0,triangles:0,geometries:0,textures:1,pixels:{old:0,candidate:0}});
-    assert.deepEqual(end.images,audit(closed(24),25,1));
+    assert.deepEqual(end.images,audit(closed(6),7,1));
     const issued=await page.evaluate(()=>window.stageAuditUrls());
     assert.deepEqual(external,[]);
     assert.deepEqual(postBootstrap,issued);
     assert.ok(issued.every(url=>url.startsWith('blob:'+origin+'/')));
-    const faultUrl=issued[16];
+    const faultUrl=issued[4];
     assert.ok(errors.every(e=>e.kind==='console'&&(
       e.message===`THREE.GLTFLoader: Couldn't load texture ${faultUrl}`||
       (e.url===faultUrl&&e.message==='Failed to load resource: net::ERR_FILE_NOT_FOUND')

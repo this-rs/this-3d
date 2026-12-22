@@ -1,7 +1,7 @@
 // Three realisation of scene v2 `post`, on the EffectComposer of three/addons.
 // Order: scene, ssao, dof, bloom, motion blur, tone mapping (OutputPass), then
 // one display-space finishing pass for grading, vignette, grain and outline.
-import {Vector2} from 'three';
+import {HalfFloatType, Vector2, WebGLRenderTarget} from 'three';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -56,7 +56,8 @@ const hex = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#
 
 // Builds the composer for a mounted scene. The caller owns disposal.
 export function createPost(renderer, scene, camera, post, width = 1, height = 1) {
-  const composer = new EffectComposer(renderer);
+  // Four samples a pixel, as the canvas has: without them a scene loses its smooth edges as soon as a pass follows.
+  const composer = new EffectComposer(renderer, new WebGLRenderTarget(width, height, {type: HalfFloatType, samples: 4}));
   composer.setSize(width, height);
   composer.addPass(new RenderPass(scene, camera));
   const plan = postPlan(post), passes = {};
@@ -91,9 +92,16 @@ export function createPost(renderer, scene, camera, post, width = 1, height = 1)
     composer.setPixelRatio(ratio);composer.setSize(w, h);
     if (passes.finish) passes.finish.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio));
   };
+  const clear = new Color();
   const render = (seconds = 0) => {
     // Match the explicit scene clock even when seeking back or replaying the same frame.
     if (passes.finish) passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;
+    // The empty background is cleared with the colour as it was last told, which is ready for the screen: the output
+    // pass would encode it a second time. Told again before a target that holds light, it is light too.
+    const shown = renderer.getRenderTarget();
+    renderer.setRenderTarget(composer.readBuffer);
+    renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
+    renderer.setRenderTarget(shown);
     composer.render();
   };
   return {composer, passes, plan, resize, render, dispose() {composer.dispose();}};

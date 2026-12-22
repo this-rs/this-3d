@@ -11,7 +11,8 @@ const ID=/^[a-z0-9][a-z0-9._-]{0,62}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const CATALOGS=new WeakMap();
 export const POSITION_MORPH_PROFILE='three-position-morph';
-const MAX_TARGETS=8, MAX_POSITION_DELTA=10_000;
+// A mesh rounded to 16-bit steps moves by whole steps, and its node gives them their size.
+const MAX_TARGETS=8, MAX_POSITION_DELTA=1<<16;
 // Brand means each private byte snapshot passed inspect(): catalog options
 // can only lower ASSET_LIMITS, and read() can return only independent copies.
 export const isAssetCatalog=value=>CATALOGS.has(value);
@@ -297,7 +298,7 @@ function inspect(bytes,limits,allowMorph){
       }
     }
   }
-  const names=new Set(),checkedTimes=new Set();let animationKeys=0;
+  const names=new Set(),checkedTimes=new Set(),checkedWeights=new Set();let animationKeys=0;
   for(const animation of list(doc.animations,limits.clips,'clips')){
     if(typeof animation?.name!=='string'||!animation.name.trim()||animation.name.length>96||names.has(animation.name))
       fail('clips must be named and unique');
@@ -307,11 +308,22 @@ function inspect(bytes,limits,allowMorph){
       const s=item(samplers,channel?.sampler,'animation sampler');
       const a=item(accessors,s?.input,'animation input'), b=item(accessors,s?.output,'animation output');
       const path=channel.target?.path;
-      item(nodes,channel.target?.node,'animation node');
+      const moved=item(nodes,channel.target?.node,'animation node');
+      // One weight a target at each time: as many numbers as targets, in the order of the mesh.
+      const targets=path==='weights'&&allowMorph?morphCounts[moved.mesh]??0:0;
       if(a.type!=='SCALAR'||a.componentType!==5126||b.componentType!==5126||
-         !['translation','rotation','scale'].includes(path)||b.type!==(path==='rotation'?'VEC4':'VEC3')||
-         !['LINEAR','STEP'].includes(s.interpolation??'LINEAR')||a.count!==b.count)fail('unsupported animation channel');
-      animationKeys+=a.count;if(animationKeys>limits.animationKeys)fail('animation key budget');
+         !(targets?b.type==='SCALAR'&&b.count===a.count*targets:
+           ['translation','rotation','scale'].includes(path)&&b.type===(path==='rotation'?'VEC4':'VEC3')&&a.count===b.count)||
+         !['LINEAR','STEP'].includes(s.interpolation??'LINEAR'))fail('unsupported animation channel');
+      animationKeys+=b.count;if(animationKeys>limits.animationKeys)fail('animation key budget');
+      // The displacement budget of a target is for a weight of one: no clip goes beyond it.
+      if(targets&&!checkedWeights.has(s.output)){
+        for(let i=0,offset=b.view.offset+b.offset;i<b.count;i++,offset+=b.stride){
+          const w=reader.getFloat32(offset,true);
+          if(!(w>=0&&w<=1))fail('animated morph weight outside 0..1');
+        }
+        checkedWeights.add(s.output);
+      }
       if(!checkedTimes.has(s.input)){
         let prev=-1;
         for(let i=0,offset=a.view.offset+a.offset;i<a.count;i++,offset+=a.stride){

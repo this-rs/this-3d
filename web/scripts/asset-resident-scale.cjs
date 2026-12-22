@@ -54,7 +54,7 @@ async function run(browser,origin){
       }finally{clearTimeout(timer);}
     });
     assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
-    assert.equal(postBootstrap.length,32);
+    assert.equal(postBootstrap.length,8);
     assert.ok(postBootstrap.every(url=>url.startsWith('blob:'+origin+'/')));
     return {...result,postBootstrapBlobRequests:postBootstrap.length,externalRequests:external.length};
   }finally{await page.close();}
@@ -101,14 +101,15 @@ function verify(result){
     [freed,[true,false,false]],[staged,[true,false,false,true]],[bothVisible,[true,false,false,true]],
     [handedOff,[false,false,false,true]],[end,[false,false,false,false]]];
   for(const [phase,open] of groups){
-    assert.deepEqual(phase.audit.blobs,{created:8*open.length,revoked:8*open.length,live:0});
-    assert.deepEqual(phase.audit.bitmaps.map(x=>!x.closed),open.flatMap(live=>Array(8).fill(live)));
+    // An assembly decodes two pictures, the one of its cloths and the one of its banners.
+    assert.deepEqual(phase.audit.blobs,{created:2*open.length,revoked:2*open.length,live:0});
+    assert.deepEqual(phase.audit.bitmaps.map(x=>!x.closed),open.flatMap(live=>Array(2).fill(live)));
     for(let i=0;i<open.length;i++){
-      const group=phase.audit.bitmaps.slice(i*8,(i+1)*8);
-      assert.equal(group.filter(b=>b.width===128&&b.height===128).length,4);
-      assert.equal(group.filter(b=>b.width===2&&b.height===2).length,4);
+      const group=phase.audit.bitmaps.slice(i*2,(i+1)*2);
+      assert.equal(group.filter(b=>b.width===128&&b.height===128).length,1);
+      assert.equal(group.filter(b=>b.width===2&&b.height===2).length,1);
     }
-    phase.audit={...phase.audit,bitmaps:{decoded:8*open.length,open:8*open.filter(Boolean).length}};
+    phase.audit={...phase.audit,bitmaps:{decoded:2*open.length,open:2*open.filter(Boolean).length}};
   }
 }
 async function main(){

@@ -1,0 +1,26 @@
+name: Graphics processor
+# Started by hand: hosted Macs with a graphics processor are few, and a job that waits in vain for one ends as cancelled.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  graphics-processor:
+    # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
+    # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: The machine
+        run: |
+          sw_vers
+          system_profiler SPHardwareDataType SPDisplaysDataType | grep -v 'Serial\|UUID\|UDID'
+          sudo safaridriver --enable
+      - name: The render contract on a graphics processor, in three engines
+        working-directory: web
+        run: node scripts/render-colour-browser.mjs blink gecko webkit --gpu

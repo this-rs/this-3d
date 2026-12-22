@@ -27,6 +27,17 @@ Un bloc present active l'effet (`{}` = valeurs par defaut). Ordre d'execution :
 (OutputPass), puis une passe d'affinage : `outline` (contour Sobel sur la
 luminance), `grading`, `vignette`, `grain`. Bornes : voir le validateur.
 
+Avec une passe, l'image est dessinee dans une cible lineaire a quatre
+echantillons par pixel ; sans passe, directement sur le canvas. Le fond vide
+(#101827) et les bords lisses sont les memes dans les deux cas. Le brouillard,
+non : sans passe il est melange aux couleurs d'affichage, avec une passe a la
+lumiere (c'est le comportement de Three). `exposure` et `toneMapping` ne
+touchent le fond qu'avec une passe.
+
+Chaque champ de `environment` et de `post` a sa scene temoin, sa formule quand
+il y en a une, son repli et un defaut controle : voir
+[render-contract.md](render-contract.md#what-a-scene-adds).
+
 ## Lumieres
 - `spot` : `position`, `direction`, `angle` (demi-cone, degres, 1-90),
   `penumbra` 0-1, `distance`, `decay`, `color`, `intensity`.

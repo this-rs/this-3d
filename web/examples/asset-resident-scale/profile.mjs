@@ -3,7 +3,7 @@ import {buildSceneV2WithAssets,createAssembledSceneResidency} from '../../src/sc
 import {admitFixture,sampleFixture} from '../asset-first-visible/fixture.mjs';
 
 const width=720,height=400;
-const one={geometryBufferBytes:1_313_472,materials:25,textures:8,sourceTexels:65_552};
+const one={geometryBufferBytes:1_313_472,materials:25,textures:8,sourceTexels:128*128+2*2};
 // Fixed reviewable capacity, never expanded from a measured candidate.
 const ceiling=Object.freeze(Object.fromEntries(Object.entries(one).map(([key,value])=>[key,2*value])));
 const status=document.querySelector('[role=status]');

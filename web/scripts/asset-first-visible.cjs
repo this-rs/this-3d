@@ -64,7 +64,7 @@ async function pair(browser,origin){
     assert.equal(workload.instances,16);
     assert.equal(workload.approvedIds.length,6);
     assert.equal(workload.triangles,51208);
-    assert.equal(workload.pngDecodes,8);
+    assert.equal(workload.pngDecodes,2);
     for(const key of ['instances','decodedBytes','texturePixels'])assert.ok(workload[key]<=ceiling[key]);
     assert.equal(postBootstrap.length,2*workload.pngDecodes);
     assert.ok(postBootstrap.every(url=>url.startsWith('blob:'+origin+'/')));
@@ -89,8 +89,8 @@ async function pair(browser,origin){
       const bitmaps=p.afterVisible.bitmaps?.slice(i*workload.pngDecodes)??null;
       if(bitmaps){
         assert.equal(bitmaps.length,workload.pngDecodes);
-        assert.equal(bitmaps.filter(b=>b.width===128&&b.height===128).length,4);
-        assert.equal(bitmaps.filter(b=>b.width===2&&b.height===2).length,4);
+        assert.equal(bitmaps.filter(b=>b.width===128&&b.height===128).length,1);
+        assert.equal(bitmaps.filter(b=>b.width===2&&b.height===2).length,1);
         assert.ok(bitmaps.every(b=>!b.closed&&Number.isFinite(b.decodeMs)&&b.decodeMs>=0));
         assert.ok(p.afterDispose.bitmaps.every(b=>b.closed));
       }

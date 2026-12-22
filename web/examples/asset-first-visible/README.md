@@ -19,8 +19,9 @@ The manual canvas is transient and cleared after both passes; it is not a persis
 The 16 placements use six approved synthetic GLBs: four static model
 families, four copies of the 3,185-vertex eight-bone cloth and four copies
 of the small two-bone banner. There are 51,208 submitted triangles,
-24 draws and eight PNG decodes per pass. The fixture generates local
-bytes pinned by SHA-256. No remote asset, texture or model is fetched.
+24 draws and two PNG decodes per pass: the picture of an asset is decoded
+once for all its placements. The fixture generates local bytes pinned by
+SHA-256. No remote asset, texture or model is fetched.
 
 Before loading the view, the host enforces fixture ceilings of 16
 instances, 1,400,000 declared decoded accessor bytes and 70,000

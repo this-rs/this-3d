@@ -243,19 +243,51 @@ vec3 visibility(vec3 origin, vec3 dir) {
   return amount;
 }
 
-vec3 directLight(int i, vec3 point, vec3 n, vec3 eye, float bias) {
-  float metal = uBase[i].a;
-  vec3 base = uBase[i].rgb*(1.0-metal);
-  float smoothness = 1.0-uEmission[i].a;
-  float gloss = smoothness*smoothness;
-  float ior = uAbsorption[i].w;
-  float f = (ior-1.0)/(ior+1.0);
-  vec3 f0 = mix(vec3(f*f),uBase[i].rgb,metal);
+// A rough interface over a body that scatters what it lets through: the law
+// of docs/render-contract.md, as in crates/optics/src/interface.rs, whose
+// tests hold the two fits against the integrals they stand for.
+const float PI = 3.141592653589793;
+// Of light that falls along the view on facets that reflect it all: what one
+// bounce does not send back out, and what Schlick's grazing term weighs.
+vec2 albedo(float roughness, float cosine) {
+  float r = clamp(roughness,0.045,0.96875), c = clamp(cosine,0.03125,1.0);
+  float a = r*r, t = c/(c+a), g = 1.0-c;
+  vec4 as = vec4(1.0,a,a*a,a*a*a), rs = vec4(1.0,r,r*r,r*r*r), ts = vec4(1.0,t,t*t,t*t*t);
+  float lost = dot(as*mat4(
+     0.141, -0.522,   0.574,  -0.153,
+    -1.115,  3.264,   3.426,  -3.044,
+     4.956, -8.05,  -17.423,  15.235,
+    -7.35,   7.491,  41.38,  -32.954),ts)
+    + dot(as,vec4(3.371,-1.938,-30.488,23.325))*ts.w*t;
+  float grazing = dot(rs*mat4(
+     1.362,  -4.646,   5.617, -2.303,
+    -1.817,  10.848, -14.757,  5.81,
+     2.692, -12.748,   2.923,  4.956,
+    -1.253,   6.866,   6.942, -2.208),ts);
+  float g2 = g*g;
+  return vec2(clamp(lost,0.0,0.9),max(grazing*g2*g2*g,0.0));
+}
+vec3 schlick(vec3 f0, float cosine) {
+  float g = 1.0-clamp(cosine,0.0,1.0), g2 = g*g;
+  return f0+(1.0-f0)*g2*g2*g;
+}
+// Seen from inside a clear body, its interface has no lamp to show.
+vec3 directLight(int i, vec3 point, vec3 n, vec3 eye, float bias, bool inside) {
+  float metal = uBase[i].a, ior = uAbsorption[i].w, f = (ior-1.0)/(ior+1.0);
+  vec3 body = uBase[i].rgb*(1.0-metal)*(1.0-uProperties[i].x)/PI, clear = vec3(f*f), tinted = mix(clear,uBase[i].rgb,metal);
+  float seen = clamp(dot(n,eye),0.0,1.0), alpha = max(uEmission[i].a,0.045);
+  alpha *= alpha;
+  float a2 = alpha*alpha;
+  vec2 fit = albedo(uEmission[i].a,seen);
+  float kept = 1.0-fit.x;
+  vec3 once = clear*(kept-fit.y)+fit.y, mean = clear+(1.0-clear)/21.0;
+  vec3 around = body*(1.0-once-once*mean/(1.0-fit.x*mean)*fit.x);
+  vec3 again = inside ? vec3(0.0) : 1.0+tinted*(fit.x/kept);
   vec3 sum = vec3(0.0);
   for (int k=0;k<uLights;k++) {
     vec3 power = uPower[k].rgb;
     if (uLight[k].a == 0.0) {
-      sum += power*base;
+      sum += power*around;
       continue;
     }
     vec3 l = uLight[k].xyz;
@@ -272,10 +304,13 @@ vec3 directLight(int i, vec3 point, vec3 n, vec3 eye, float bias) {
     if (cosine<=0.0) continue;
     if (uPower[k].a>0.0 && uProperties[i].z>0.0) power *= visibility(point+n*bias,l);
     vec3 h = l+eye;
-    float spec = pow(max(0.0,dot(n,h)/max(EPS,length(h))),4.0+124.0*gloss)*gloss;
-    sum += (base+f0*spec*8.0)*cosine*power;
+    h /= max(EPS,length(h));
+    float nh = clamp(dot(n,h),0.0,1.0), vh = dot(eye,h), spread = nh*nh*(a2-1.0)+1.0;
+    float open = 0.5/max(1.e-6,cosine*sqrt(a2+(1.0-a2)*seen*seen)+seen*sqrt(a2+(1.0-a2)*cosine*cosine));
+    vec3 facets = schlick(tinted,vh)*again*(open*a2/(PI*spread*spread));
+    sum += (facets+body*(1.0-schlick(clear,vh)))*cosine*power;
   }
-  return sum/3.141592653589793;
+  return sum;
 }
 
 float fresnel(vec3 dir, vec3 n, float fromIor, float toIor, out vec3 through) {
@@ -356,7 +391,8 @@ vec3 radiance(vec2 pixel) {
     }
     float transmit = uProperties[i].x;
     vec3 local = uEmission[i].rgb;
-    if (transmit<1.0) local += directLight(i,point,n,-ray.dir,bias)*(1.0-transmit);
+    bool inside = transmit>0.0 && !entering;
+    if (transmit<1.0 || !inside) local += directLight(i,point,n,-ray.dir,bias,inside);
     accumulated += ray.energy*local;
     if (ray.level==6) continue;
     vec3 mirror = vec3(0.0);

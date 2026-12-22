@@ -44,7 +44,8 @@ The immediate-control pose moves from 1.1 to −0.7 at tick 60; the blended
 placement renders the same first frame at the boundary, then takes poses
 1.1 → 0.125 → −0.45 at ticks 60, 75 and 90. Rewinding to tick 75 reproduces
 its pose and sampled pixels. Invalid requests leave the pair unchanged.
-The placements have separate skeletons and bitmaps, the scene transforms
-remain unchanged, and the two bitmaps close without external traffic.
+The placements have separate skeletons and materials and show one bitmap,
+the scene transforms remain unchanged, and the bitmap closes without
+external traffic.
 These checks do not imply animation blending in physics or all-browser
 parity.

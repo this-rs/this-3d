@@ -1,5 +1,9 @@
 # Local measurements: first-visible approved GLBs
 
+Measured before placements shared the picture they have in common: eight PNG
+decodes and sixteen renderer textures a pass then, two decodes and ten
+textures now. The times below have not been taken again.
+
 Chrome 158.0.8127.109, Three 0.187.0, macOS ARM64. Six fresh-page pairs per
 backend; each pair runs cold first and then an immediate reload. Values are
 elapsed ms, not comparisons across hardware. These are observations, not

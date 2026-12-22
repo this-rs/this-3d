@@ -56,6 +56,9 @@ Chrome 158 and Three 0.187.0 passed the default run on both ANGLE Metal
 1 geometry / 1 texture before loading, 13 / 25 with 12 drawn rigs, and
 1 / 1 again after disposing. The retained baseline texture belongs to the
 renderer, not one of the removed rigs. All 96 checker bitmaps closed.
+Since then the rigs of a batch share the checker they all embed: 13 / 14
+with 12 rigs drawn (one bone texture each, one checker), and one bitmap a
+batch, decoded and closed. The runner asserts the counts of today.
 An additional successful bitmap was closed when the next asset failed;
 both of that batch's URLs were revoked. Chrome logged 98 page-local blob
 requests including the failed batch and zero external requests. The Metal

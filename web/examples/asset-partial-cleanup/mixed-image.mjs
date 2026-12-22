@@ -8,9 +8,11 @@ function unpack(bytes){
   return {doc:JSON.parse(new TextDecoder().decode(bytes.subarray(20,20+n))),
     bin:bytes.subarray(28+n)};
 }
+// Another picture than the first: the same bytes twice would be decoded once.
+const secondPicture='iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFUlEQVR42mPQiLojt6qCAYg1ou4AACKWBT1qebqOAAAAAElFTkSuQmCC';
 function fixture(broken){
   const {doc,bin}=unpack(makeBanner());
-  const other=unpack(makeBanner({brokenImage:broken}));
+  const other=unpack(makeBanner(broken?{brokenImage:true}:{imageBytes:Uint8Array.from(atob(secondPicture),c=>c.charCodeAt(0))}));
   const imageView=other.doc.bufferViews[other.doc.images[0].bufferView];
   const image=other.bin.subarray(imageView.byteOffset,imageView.byteOffset+imageView.byteLength);
   const padded=(image.length+3)&~3;
@@ -29,7 +31,7 @@ function fixture(broken){
   return bytes;
 }
 const approvals={
-  valid:'03d7a981a059cb371cf80cc1582e9d1df6472fb665a2c37775f366d091233a0d',
+  valid:'9bc0f492bdc0225f03788aa82fa8f0b50ec2c3aed1d5d894b9831681f07389e0',
   broken:'df296174fce5daf2b60d0748b396c9fd59ee9715dfd544d4f3f5416d7f9a4988',
 };
 async function run({broken,throughScene}){
