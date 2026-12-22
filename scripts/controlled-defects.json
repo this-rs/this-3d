@@ -276,7 +276,7 @@
    "issue": 169,
    "why": "a restored world does not know which reserved bodies were born",
    "file": "web/src/world.js",
-   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size+MAX_BODIES,'snapshot births')",
+   "find": "saved.spawned===undefined?[]:saved.spawned,reserved.size+MAX_BODIES,'snapshot births')",
    "replace": "[],reserved.size+MAX_BODIES,'snapshot births')",
    "tests": [
     "test/entities.test.mjs"
@@ -645,7 +645,7 @@
    "issue": 174,
    "why": "A fixed-shape message larger than its bound is accepted.",
    "file": "web/src/session.js",
-   "find": "  if(bytes.length>limit(message.k,maxReceiptBytes))return {ok:false,reason:'oversize'};\n",
+   "find": "  if(bytes.length>limit(message.k,bound))return {ok:false,reason:'oversize'};\n",
    "replace": "",
    "tests": [
     "test/session.test.mjs"
@@ -701,8 +701,8 @@
    "issue": 174,
    "why": "A client older than the retained history is welcomed although it can never catch up.",
    "file": "web/src/session.js",
-   "find": "            if(message.from<first()-1)return refuse(peer,'evicted');\n",
-   "replace": "",
+   "find": "              if(!key||key.tick<first()-1)return refuse(peer,'evicted');\n",
+   "replace": "              if(!key||key.tick<first()-1){peer.state='live';return 'welcome';}\n",
    "tests": [
     "test/session.test.mjs"
    ],
@@ -743,7 +743,7 @@
    "issue": 174,
    "why": "A connection may command an actor it was not bound to.",
    "file": "web/src/session.js",
-   "find": "            if(message.command.actor!==peer.actor){stats.foreignActor++;return 'foreign';}\n",
+   "find": "            if(commands.some(({actor})=>actor!==peer.actor)){stats.foreignActor++;return 'foreign';}\n",
    "replace": "",
    "tests": [
     "test/session.test.mjs"
@@ -771,8 +771,8 @@
    "issue": 174,
    "why": "A receipt over the size bound is silently skipped instead of closing the peers.",
    "file": "web/src/session.js",
-   "find": "if(bytes)transmit(peer,'rcpt',bytes);else refuse(peer,'oversize','closed');",
-   "replace": "if(bytes)transmit(peer,'rcpt',bytes);",
+   "find": "if(bytes)transmit(peer,'rcpt',bytes(peer.codec));else refuse(peer,'oversize','closed');",
+   "replace": "if(bytes)transmit(peer,'rcpt',bytes(peer.codec));",
    "tests": [
     "test/session.test.mjs"
    ],
@@ -785,7 +785,7 @@
    "issue": 174,
    "why": "The client never asks again for a receipt that did not arrive.",
    "file": "web/src/session.js",
-   "find": "          due=now-asked.get(tick)>=retry;",
+   "find": "          due=asked.get(tick).due<=now;",
    "replace": "          due=false;",
    "tests": [
     "test/session.test.mjs"
@@ -841,8 +841,8 @@
    "issue": 174,
    "why": "A receipt that disagrees with the prediction does not rebuild it.",
    "file": "web/src/prediction.js",
-   "find": "    }else await rebuild();",
-   "replace": "    }",
+   "find": "      if(astray&&status==='live')await rebuild();\n",
+   "replace": "",
    "tests": [
     "test/session.test.mjs"
    ],
@@ -7976,6 +7976,494 @@
     "a torque on the axle",
     "a locked wheel stops",
     "a rolling wheel holds a side force"
+   ]
+  },
+  {
+   "id": "visible-spin-forgotten",
+   "issue": 313,
+   "why": "A world built from a visible state does not take over how its bodies turn.",
+   "file": "web/src/world.js",
+   "find": "body.setLinvel(pt(velocity),true);body.setAngvel(pt(spin),true);",
+   "replace": "body.setLinvel(pt(velocity),true);",
+   "tests": [
+    "test/world-visible.test.mjs"
+   ],
+   "fails": [
+    "a world told in plain numbers holds the same things in the same places, and says the same of itself"
+   ]
+  },
+  {
+   "id": "visible-without-joints",
+   "issue": 313,
+   "why": "A world built from a visible state leaves its joints out.",
+   "file": "web/src/world.js",
+   "find": "      for(const j of joints)if(world.props.has(j.a)&&world.props.has(j.b))join(j,[authoredPose(j.a),authoredPose(j.b)]);\n",
+   "replace": "",
+   "tests": [
+    "test/world-visible.test.mjs"
+   ],
+   "fails": [
+    "a world told in plain numbers holds the same things in the same places, and says the same of itself"
+   ]
+  },
+  {
+   "id": "visible-fall-forgotten",
+   "issue": 313,
+   "why": "The vertical speed of an actor in the air is not told: a rebuilt world drops it.",
+   "file": "web/src/world.js",
+   "find": "fall:velocities.get(id)||0}",
+   "replace": "fall:0}",
+   "tests": [
+    "test/world-visible.test.mjs"
+   ],
+   "fails": [
+    "every world built from one state runs the same to the bit, births, joints and jumps included; the one that told it only nearly"
+   ]
+  },
+  {
+   "id": "visible-body-nowhere-accepted",
+   "issue": 313,
+   "why": "A body that the document does not hold as told is accepted.",
+   "file": "web/src/world.js",
+   "find": "        if(!body||(moves?!placed(velocity)||!placed(spin):velocity!==undefined||spin!==undefined))throw",
+   "replace": "        if(!body)throw",
+   "tests": [
+    "test/world-visible.test.mjs"
+   ],
+   "fails": [
+    "a state that is not one of this document is refused, whatever is wrong with it"
+   ]
+  },
+  {
+   "id": "prediction-adopts-any-state",
+   "issue": 313,
+   "why": "The state a client came in by is not compared with the one the authority went on from.",
+   "file": "web/src/prediction.js",
+   "find": "      if(!key||await key.digest(state)!==key.key){status='desynchronized';return;}",
+   "replace": "      if(!key){status='desynchronized';return;}",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a state of another run, of another document, altered, or of another tick is not a way in"
+   ]
+  },
+  {
+   "id": "prediction-state-not-announced",
+   "issue": 313,
+   "why": "A client goes on from a state the authority never said it went on from.",
+   "file": "web/src/prediction.js",
+   "find": "      if(!key||await key.digest(state)!==key.key){status='desynchronized';return;}",
+   "replace": "      if(key&&await key.digest(state)!==key.key){status='desynchronized';return;}",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a state of another run, of another document, altered, or of another tick is not a way in"
+   ]
+  },
+  {
+   "id": "prediction-does-not-rebuild",
+   "issue": 313,
+   "why": "A client that follows the receipts does not rebuild its world where the authority did.",
+   "file": "web/src/prediction.js",
+   "find": "        confirmed=await createWorld(source,{visible:state});\n        stale.dispose();\n      }\n",
+   "replace": "        confirmed=stale;\n      }\n",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "those who follow the receipts go through a published state without a stop; one whose world does not read the same is told apart"
+   ]
+  },
+  {
+   "id": "prediction-made-again-each-time",
+   "issue": 313,
+   "why": "Every receipt that was waiting makes a new prediction of its own.",
+   "file": "web/src/prediction.js",
+   "find": "        await confirm(next);\n",
+   "replace": "        await confirm(next);if(astray&&status==='live')await rebuild();\n",
+   "tests": [
+    "test/prediction.test.mjs"
+   ],
+   "fails": [
+    "receipts that waited for one make one new prediction between them, not one each"
+   ]
+  },
+  {
+   "id": "net-state-of-another-run",
+   "issue": 313,
+   "why": "A state of another run is adopted by a client that follows one.",
+   "file": "web/src/session.js",
+   "find": "        if(run!==undefined&&message.run!==run){stats.foreignRun++;return 'run';}\n        if(message.state.tick<=client.confirmedTick)return 'stale';",
+   "replace": "        if(message.state.tick<=client.confirmedTick)return 'stale';",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a state of another run, of another document, altered, or of another tick is not a way in"
+   ]
+  },
+  {
+   "id": "net-state-of-another-document",
+   "issue": 313,
+   "why": "A state said to be of another document is adopted.",
+   "file": "web/src/session.js",
+   "find": "        if(message.document!==document)return end('document');\n",
+   "replace": "",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a state of another run, of another document, altered, or of another tick is not a way in"
+   ]
+  },
+  {
+   "id": "net-state-older-than-the-receipts",
+   "issue": 313,
+   "why": "A client is let in by a state whose receipts are no longer all there.",
+   "file": "web/src/session.js",
+   "find": "              if(!key||key.tick<first()-1)return refuse(peer,'evicted');",
+   "replace": "              if(!key)return refuse(peer,'evicted');",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a lost state is sent again; without one, or with one older than the receipts, the way in stays shut"
+   ]
+  },
+  {
+   "id": "net-lost-state-not-asked-again",
+   "issue": 313,
+   "why": "A welcome that leads nowhere is taken for one: the lost state is never sent again.",
+   "file": "web/src/session.js",
+   "find": "        if(message.first>client.confirmedTick+1)return 'early';\n",
+   "replace": "",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a lost state is sent again; without one, or with one older than the receipts, the way in stays shut"
+   ]
+  },
+  {
+   "id": "net-two-states-in-one-tick",
+   "issue": 313,
+   "why": "Asked twice at one tick, the authority goes on from a second state nobody has.",
+   "file": "web/src/session.js",
+   "find": "      if(key?.tick===world.tick)return {tick:key.tick,digest:key.digest};\n",
+   "replace": "",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "a lost state is sent again; without one, or with one older than the receipts, the way in stays shut"
+   ]
+  },
+  {
+   "id": "net-state-not-announced",
+   "issue": 313,
+   "why": "The receipt after a published state does not say so.",
+   "file": "web/src/session.js",
+   "find": "follows=key?.tick===receipt.tick-1;",
+   "replace": "follows=false;",
+   "tests": [
+    "test/session-join.test.mjs"
+   ],
+   "fails": [
+    "those who follow the receipts go through a published state without a stop; one whose world does not read the same is told apart"
+   ]
+  },
+  {
+   "id": "net-area-a-cell-short",
+   "issue": 313,
+   "why": "A viewer is not told of the last row of cells around it.",
+   "file": "web/src/session.js",
+   "find": "      for(let di=-reach;di<=reach;di++)",
+   "replace": "      for(let di=-reach;di<reach;di++)",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far"
+   ]
+  },
+  {
+   "id": "net-area-tells-everything",
+   "issue": 313,
+   "why": "A viewer is told of everything there is.",
+   "file": "web/src/session.js",
+   "find": "      const {rows,cells}=ticks.get(tick), found=new Set(),",
+   "replace": "      const {rows,cells}=ticks.get(tick), found=new Set(rows.keys()),",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far",
+    "what is told in all grows with the walkers, not with their square: 2, 16, 64 and 128 of them against everything to everyone"
+   ]
+  },
+  {
+   "id": "net-area-blinks",
+   "issue": 313,
+   "why": "What a viewer already sees is dropped as soon as it leaves the cells, and comes back whole.",
+   "file": "web/src/session.js",
+   "find": "        if(entry&&entry.x>=x0&&entry.x<x1&&entry.z>=z0&&entry.z<z1)found.add(id);\n",
+   "replace": "",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far"
+   ]
+  },
+  {
+   "id": "net-view-against-the-last-sent",
+   "issue": 313,
+   "why": "A view is told against the last one sent, received or not.",
+   "file": "web/src/session.js",
+   "find": "    const from=peer.seen!==undefined&&around.has(peer.seen)?peer.shown.get(peer.seen):undefined;",
+   "replace": "    peer.seen=peer.latest;const from=held;",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far"
+   ]
+  },
+  {
+   "id": "net-view-forgets-who-left",
+   "issue": 313,
+   "why": "A viewer is not told of what is no longer around it.",
+   "file": "web/src/session.js",
+   "find": "rows,...(gone.length?{gone}:{})});}",
+   "replace": "rows});}",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far",
+    "what is born near appears with its life, what is retired is gone, and another life under the same name is somebody else"
+   ]
+  },
+  {
+   "id": "net-view-another-life-as-a-move",
+   "issue": 313,
+   "why": "A body born under the name of another is told as that one having moved.",
+   "file": "web/src/session.js",
+   "find": "      if(!before||before[1]!==row[1])rows.push(row);",
+   "replace": "      if(!before)rows.push(row);",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "what is born near appears with its life, what is retired is gone, and another life under the same name is somebody else"
+   ]
+  },
+  {
+   "id": "net-view-seen-backwards",
+   "issue": 313,
+   "why": "A viewer may take the authority back to a view it had left behind.",
+   "file": "web/src/session.js",
+   "find": "||message.tick<(peer.seen??0))return 'ignored';",
+   "replace": ")return 'ignored';",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "a viewer that lies about what it saw gets no more than it was sent; views that hold together with nothing are not believed"
+   ]
+  },
+  {
+   "id": "net-view-rounded-to-the-centimetre",
+   "issue": 313,
+   "why": "Places are told to the centimetre.",
+   "file": "web/src/session.js",
+   "find": "whole(x*MILLIMETRE),",
+   "replace": "whole(x*100)*10,",
+   "tests": [
+    "test/session-areas.test.mjs"
+   ],
+   "fails": [
+    "over links that lose one message in eight, every view is where things are at its tick: all that is near, nothing that is far"
+   ]
+  },
+  {
+   "id": "net-round-trip-of-the-wrong-request",
+   "issue": 313,
+   "why": "An answer is timed from when it was last expected, not from the request it answers.",
+   "file": "web/src/session.js",
+   "find": "      if(message.at!==undefined){\n        pace.sample(now-message.at);",
+   "replace": "      if(message.at!==undefined){\n        pace.sample(now-(asked.get(tick)?.at??now));",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "requests that follow the link cost a half to a tenth of those at a fixed delay where that delay was not made for it, and leave the client hardly further behind"
+   ]
+  },
+  {
+   "id": "net-late-receipts-not-waited-for",
+   "issue": 313,
+   "why": "Receipts that are only late are asked for as if they were lost, on every link.",
+   "file": "web/src/session.js",
+   "find": "lateness=asked.has(tick)?Math.min(window,Math.max(lateness,now-asked.get(tick).noted+1)):Math.max(1,lateness*.995);",
+   "replace": "lateness=2;",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "requests that follow the link cost a half to a tenth of those at a fixed delay where that delay was not made for it, and leave the client hardly further behind"
+   ]
+  },
+  {
+   "id": "net-loss-not-reckoned-with",
+   "issue": 313,
+   "why": "On a link that loses much, one failed request in five still waits a whole round trip.",
+   "file": "web/src/session.js",
+   "find": "    while(count<4&&held*failing**count>.1)count++;\n",
+   "replace": "",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "requests that follow the link cost a half to a tenth of those at a fixed delay where that delay was not made for it, and leave the client hardly further behind"
+   ]
+  },
+  {
+   "id": "net-early-receipts-dropped",
+   "issue": 313,
+   "why": "Receipts further ahead than the window are dropped and asked for again.",
+   "file": "web/src/session.js",
+   "find": "        else if(news){seen.add(tick);kept.set(tick,message);}\n",
+   "replace": "",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "receipts that come too early are kept, not asked for again; as many as was said and no more"
+   ]
+  },
+  {
+   "id": "net-commands-told-once",
+   "issue": 313,
+   "why": "A command is not told again with the next ones.",
+   "file": "web/src/session.js",
+   "find": "        if(repeats){recent.push(made);if(recent.length>repeats)recent.shift();}\n",
+   "replace": "",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "a lost command told again with the next two is applied at its own tick; it is counted once"
+   ]
+  },
+  {
+   "id": "net-command-told-again-counts-twice",
+   "issue": 313,
+   "why": "Commands told again are counted like new ones.",
+   "file": "web/src/session.js",
+   "find": "input.submit(command,{again:true});",
+   "replace": "input.submit(command);",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "a lost command told again with the next two is applied at its own tick; it is counted once"
+   ]
+  },
+  {
+   "id": "compact-numbers-rounded",
+   "issue": 313,
+   "why": "A number near a short decimal is written as that decimal.",
+   "file": "web/src/compact.js",
+   "find": "if(Math.abs(whole)<1<<20&&whole/ten===n)",
+   "replace": "if(Math.abs(whole)<1<<20&&Math.abs(whole/ten-n)<1e-6)",
+   "tests": [
+    "test/compact.test.mjs"
+   ],
+   "fails": [
+    "any JSON value comes back the same to the bit, keys in the same order"
+   ]
+  },
+  {
+   "id": "compact-minus-zero-lost",
+   "issue": 313,
+   "why": "Minus zero comes back as zero.",
+   "file": "web/src/compact.js",
+   "find": "&&Math.abs(n)<2**51&&!Object.is(n,-0)){",
+   "replace": "&&Math.abs(n)<2**51){",
+   "tests": [
+    "test/compact.test.mjs"
+   ],
+   "fails": [
+    "any JSON value comes back the same to the bit, keys in the same order"
+   ]
+  },
+  {
+   "id": "compact-bytes-left-over",
+   "issue": 313,
+   "why": "Bytes after the value are ignored.",
+   "file": "web/src/compact.js",
+   "find": "  return at===bytes.length?value:wrong();",
+   "replace": "  return value;",
+   "tests": [
+    "test/compact.test.mjs"
+   ],
+   "fails": [
+    "bytes that are not one compact value are refused: cut short, left over, unknown, too long to be true"
+   ]
+  },
+  {
+   "id": "native-view-turn-forgotten",
+   "issue": 313,
+   "why": "The native client does not add up how things turn.",
+   "file": "crates/session/src/view.rs",
+   "find": "turn.map_or(0, |turn| turn[k])",
+   "replace": "turn.map_or(0, |_| 0)",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-session"
+   ],
+   "fails": [
+    "views_are_added_up_against_the_one_they_are_told_against"
+   ]
+  },
+  {
+   "id": "native-digest-writes-numbers-its-own-way",
+   "issue": 313,
+   "why": "The native digest writes large numbers otherwise than JavaScript does: the documents no longer agree.",
+   "file": "crates/session/src/value.rs",
+   "find": "if count <= point && point <= 21 {",
+   "replace": "if count <= point && point <= 20 {",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-session"
+   ],
+   "fails": [
+    "numbers_are_written_as_javascript_writes_them"
+   ]
+  },
+  {
+   "id": "prediction-forgets-the-others",
+   "issue": 313,
+   "why": "What the other actors did last is not remembered: they are predicted to stand.",
+   "file": "web/src/prediction.js",
+   "find": "if(id!==actor)last.set(id,move);",
+   "replace": "if(id!==actor)last.delete(id);",
+   "tests": [
+    "test/session-links.test.mjs"
+   ],
+   "fails": [
+    "what the others did last is what they do next: fewer predictions made again, and the others nearer to where they are"
    ]
   },
   {

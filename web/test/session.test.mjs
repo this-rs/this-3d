@@ -35,23 +35,23 @@ test('every message is readable versioned JSON within its bound; hostile bytes a
   throws(()=>encodeMessage({k:'rcpt',run:'run-1',receipt,snapshot:{}}),TypeError,'no room for anything but the receipt');
   throws(()=>encodeMessage({k:'checkpoint',run:'run-1'}),TypeError);
   const bad=(value,reason,options)=>deepEqual(decodeMessage(value instanceof Uint8Array?value:raw(value),options),{ok:false,reason},JSON.stringify(value).slice(0,80));
-  bad({v:2,k:'hello',document:digest,from:0},'version');
-  bad({v:2,k:'kind-of-tomorrow'},'version');
-  bad({v:1,k:'constructor'},'malformed');
-  bad({v:1,k:'hello',document:digest,from:-1},'malformed');
-  bad({v:1,k:'hello',document:digest,from:0,extra:1},'malformed');
-  bad({v:1,k:'cmd',run:'run-1',command:{...command,tick:1.5}},'malformed');
-  bad({v:1,k:'cmd',run:'run 1',command},'malformed');
-  bad({v:1,k:'cmd',run:12,command},'malformed');
-  bad({v:1,k:'need',run:'run-1',from:9,to:5},'malformed');
-  bad({v:1,k:'refuse',reason:'because'},'malformed');
-  bad({v:1,k:'rcpt',run:'run-1',receipt:{tick:0,commands:[]}},'malformed');
+  bad({v:1,k:'hello',document:digest,from:0},'version');
+  bad({v:3,k:'kind-of-tomorrow'},'version');
+  bad({v:2,k:'constructor'},'malformed');
+  bad({v:2,k:'hello',document:digest,from:-1},'malformed');
+  bad({v:2,k:'hello',document:digest,from:0,extra:1},'malformed');
+  bad({v:2,k:'cmd',run:'run-1',command:{...command,tick:1.5}},'malformed');
+  bad({v:2,k:'cmd',run:'run 1',command},'malformed');
+  bad({v:2,k:'cmd',run:12,command},'malformed');
+  bad({v:2,k:'need',run:'run-1',from:9,to:5},'malformed');
+  bad({v:2,k:'refuse',reason:'because'},'malformed');
+  bad({v:2,k:'rcpt',run:'run-1',receipt:{tick:0,commands:[]}},'malformed');
   bad('{"v":1,"k":"hello"','malformed');
   bad('[1,2,3]','malformed');
   bad(new Uint8Array([0xff,0xfe,0x7b]),'malformed');
-  bad({v:1,k:'need',run:'run-1',from:1,to:2,pad:'x'.repeat(200)},'oversize');
+  bad({v:2,k:'need',run:'run-1',from:1,to:2,pad:'x'.repeat(200)},'oversize');
   bad(new Uint8Array(70000),'oversize');
-  bad({v:1,k:'rcpt',run:'run-1',receipt:{...receipt,events:Array(40).fill({id:'alpha',position:[1,2,3]})}},'oversize',{maxReceiptBytes:256});
+  bad({v:2,k:'rcpt',run:'run-1',receipt:{...receipt,events:Array(40).fill({id:'alpha',position:[1,2,3]})}},'oversize',{maxReceiptBytes:256});
   deepEqual(decodeMessage('{"v":1}'),{ok:false,reason:'malformed'},'not bytes');
 });
 
@@ -96,7 +96,8 @@ test('a trace is the only source of faults: every lost receipt is asked for once
   // Three commands of each client named ticks already stepped when it was welcomed; five were lost.
   deepEqual({stale:stats.input.stale,early:stats.input.early,duplicate:stats.input.duplicate},{stale:6,early:0,duplicate:0});
   equal(stats.input.accepted,alpha.commands.sent+beta.commands.sent-6-5,'a lost command is simply missing: '+JSON.stringify(stats.input));
-  ok(alpha.client.stats().rollbacks>clean.peers[0].client.stats().rollbacks,'the lost commands were mispredicted and corrected');
+  const mistaken=run=>run.peers[0].predicted.slice(20,60).filter((position,k)=>distance(position,run.truth[20+k].alpha)>1e-6).length;
+  deepEqual([mistaken(clean),mistaken(faulty)>=5],[0,true],'the lost commands were mispredicted, and corrected');
   for(const peer of faulty.peers){
     ok(distance(peer.predicted[60],faulty.truth[60][peer.actor])<1e-9,'the lost commands no longer show in the prediction');
     equal(peer.client.confirmedTick,faulty.host.tick);
@@ -176,7 +177,7 @@ test('another run of the authority is another generation: its receipts are not f
   alpha.session.input([1,0]);
   await alpha.flush(31);
   deepEqual(alpha.verdicts.slice(-1),['run']);
-  deepEqual(fresh.stats().input,{accepted:0,stale:0,early:0,duplicate:0,unknown:0,queued:0});
+  deepEqual(fresh.stats().input,{accepted:0,stale:0,early:0,duplicate:0,unknown:0,repaired:0,queued:0});
   equal(alpha.session.status,'refused');equal(alpha.session.reason,'run');
   // 3. A client that greets with the old run is refused, even though its tick exists here.
   beta.session.tick(60);
@@ -195,8 +196,8 @@ test('another run of the authority is another generation: its receipts are not f
   other.session.tick(0);await other.flush(0);
   equal(other.session.reason,'document');
   const replies=[], guest=fresh.connect('v2',{send:bytes=>replies.push(decodeMessage(bytes).message)});
-  equal(guest.receive(new TextEncoder().encode(JSON.stringify({v:2,k:'hello',document,from:0}))),'version');
-  deepEqual(replies,[{v:1,k:'refuse',reason:'version'}]);
+  equal(guest.receive(new TextEncoder().encode(JSON.stringify({v:1,k:'hello',document,from:0}))),'version');
+  deepEqual(replies,[{v:2,k:'refuse',reason:'version'}]);
 });
 
 test('the authority is bounded against floods, oversize, failing transports and receipts over the bound; it never reads a checkpoint',async t=>{

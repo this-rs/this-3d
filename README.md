@@ -201,6 +201,13 @@ trusted. Other limits:
   `world` number when ticks restart.
 - No Bevy adapter yet, and this is not a physics checkpoint or an MMO.
 
+## Sessions (Rust)
+
+`crates/session` (`this-3d-session`) is the native side of a
+[session](docs/world-session.md) whose authority runs `@this-rs/3d/session`: both
+forms of its messages, the digest of a world document, and a client that is told
+what lies around its actor. `session-peer` follows an authority over TCP.
+
 ## Node or browser bundler
 
 ```sh

@@ -20,8 +20,8 @@ import {GRAPH_FORMAT, admitPoseGraph, advanceGraph, decodeGraphState, encodeGrap
 import {bindPose, poseClipFromAnimation} from '@this-rs/3d/pose-three';
 import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
 import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
-import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordInjections, replayInjections,
-  NET_VERSION, type HostVerdict, type InjectionTrace, type NetMessage} from '@this-rs/3d/session';
+import {createSessionHost, createViewClient, decodeMessage, documentDigest, encodeMessage, recordInjections, replayInjections, stateDigest,
+  NET_VERSION, type Codec, type HostVerdict, type InjectionTrace, type NetMessage, type ViewedEntity} from '@this-rs/3d/session';
 import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
 import {createCellPublisher, type CellView} from '@this-rs/3d/cell-publication';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
@@ -31,7 +31,7 @@ import {createAudioOutput} from '@this-rs/3d/audio-output';
 import {sampleSpatialAudio} from '@this-rs/3d/spatial-audio';
 import {createInputActionSampler} from '@this-rs/3d/input-actions';
 import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
-  type WorldSnapshot} from '@this-rs/3d/world';
+  type VisibleState, type WorldSnapshot} from '@this-rs/3d/world';
 import type {AssetRevisionPreview} from '@this-rs/3d/asset-revisions';
 
 assert.throws(() => import.meta.resolve('three'), {code: 'ERR_MODULE_NOT_FOUND'});
@@ -338,7 +338,7 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.equal(say({k: 'cmd', run: 'install-0', command: {actor: 'scout', tick: 1, move: [1, 0]}}), 'run');
   assert.equal(connection.state, 'new');
   assert.equal(session.step().commands.length, 1);
-  assert.equal(connection.receive(new TextEncoder().encode('{"v":2,"k":"hello"}')), 'version');
+  assert.equal(connection.receive(new TextEncoder().encode('{"v":1,"k":"hello"}')), 'version');
   const trace: InjectionTrace = JSON.parse(JSON.stringify(net.trace()));
   assert.equal(trace.channels['scout:down']?.length, 3);
   const again = replayInjections(trace).link('scout:down'), probe = encodeMessage({k: 'refuse', reason: 'run'});
@@ -347,6 +347,23 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   const decoded = decodeMessage(probe);
   assert.ok(decoded.ok && decoded.message.v === NET_VERSION && decoded.message.k === 'refuse');
   world.dispose();
+}
+{
+  // The authority publishes what anyone can read of its world and goes on from it; a viewer is told what lies around its actor.
+  const {level, world} = await open(published.text), codec: Codec = 'compact';
+  const document = await documentDigest(level.document), inbox: Uint8Array[] = [];
+  const host = createSessionHost(world, {actors: ['scout'], run: 'install-2', document, areas: {cell: 8, reach: 1}, entities: ['scout'],
+    rebuild: (visible: VisibleState) => createWorld(level.document, {visible, assetCatalog: level.assetCatalog})});
+  host.step();
+  const told: VisibleState = world.visible(), published_ = await host.keyframe();
+  assert.deepEqual([published_.digest, host.keyTick, told.actors[0]?.id], [await stateDigest(told), 1, 'scout']);
+  const viewer = createViewClient({document, codec, send: bytes => { link.receive(bytes); }}), link = host.connect('eye', {view: true, send: bytes => { inbox.push(bytes); }});
+  link.look([told.actors[0]!.position[0], told.actors[0]!.position[2]]);
+  viewer.tick(0); host.step();
+  for (const bytes of inbox) viewer.receive(bytes, 0);
+  const seen: ViewedEntity | undefined = viewer.entity('scout');
+  assert.ok(seen && viewer.viewTick === 2 && Math.abs(seen.position[0] - host.world.pose('scout').position[0]) < .001);
+  host.world.dispose();
 }
 {
   // Entities: the schema of the published document, a block birth and a block retirement.

@@ -9,18 +9,33 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - run: cargo test --locked -p this-3d-native-world
       - run: cargo clippy --locked -p this-3d-native-world --all-targets -- -D warnings
       - run: cargo build --locked -p this-3d-native-world
+      - run: |
+          cargo fmt -p this-3d-session -- --check
+          cargo test --locked -p this-3d-session
+          cargo clippy --locked -p this-3d-session --all-targets -- -D warnings
+          cargo build --locked -p this-3d-session
       - run: npm ci --ignore-scripts
         working-directory: web
       - run: THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node --test web/test/native-conformance.test.mjs
       - run: THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world" node --test web/test/native-rigid-battery.test.mjs
       - run: node --test web/test/native-first-difference.test.mjs
+      - name: A native client and two browser pages on one authority
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
+          export THIS_3D_SESSION_PEER="${{ github.workspace }}/target/debug/session-peer"
+          node --test web/test/native-session.test.mjs
+          node web/scripts/session-peers.mjs
       - run: |
           if command -v google-chrome >/dev/null; then
             export CHROME_PATH="$(command -v google-chrome)"
