@@ -555,11 +555,12 @@ export class PhysicsWorld{
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
     const {position, rotation=[0,0,0,1], velocity:authoredVelocity, fixed=false, kinematic=false, shape,
-      density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents}=spec;
+      density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents, canSleep}=spec;
     const velocity=authoredVelocity===undefined?[0,0,0]:authoredVelocity;
     const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
     validateLinearVelocity(velocity);
     if(contactEvents!==undefined&&contactEvents!==true)throw new TypeError('body `contactEvents` must be true when present');
+    if(canSleep!==undefined&&(canSleep!==false||fixed||kinematic))throw new TypeError('body `canSleep` is false on a dynamic body, or absent');
     if(!tupleIn(position,3,-reach,reach)||!isRotation(rotation)||
        typeof fixed!=='boolean'||typeof kinematic!=='boolean'||(fixed&&kinematic)||
        !tupleIn([density],1,.01,25000)||!tupleIn([friction],1,0,1)||!tupleIn([restitution],1,0,1)){
@@ -589,7 +590,7 @@ export class PhysicsWorld{
     });
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation(unitRotation(rotation));
-    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true);
+    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep!==false);
     const body=this.world.createRigidBody(desc);
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);
