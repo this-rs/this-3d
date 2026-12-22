@@ -98,8 +98,10 @@ test('what cannot be admitted leaves checkpoint and journal identical, whatever 
   };
   // Names: of the document, held already, twice in one batch, not a name.
   for (const id of ['floor', 'label', 'crate', 'watcher', 'taken', 'fine', '', 'Parcel', 'a/b', 'a b', 'x'.repeat(65), 7, undefined]) refused(like(world, id));
-  // Models: unknown, fixed, a cell, half an assembly, a part, itself an admitted identity.
-  for (const model of ['nobody', 'floor', 'cell', 'left', 'label', 'taken', 'watcher', null]) refused({...like(world, 'other'), like: model});
+  // Models: unknown, fixed, half an assembly, a part, itself an admitted identity.
+  for (const model of ['nobody', 'floor', 'left', 'label', 'taken', 'watcher', null]) refused({...like(world, 'other'), like: model});
+  // A surface comes with a body that is one.
+  for (const model of ['crate', 'cell']) refused({...like(world, 'other'), like: model, surface: {kind: 'heights', heights: [0, 0, 0, 0], cells: [1, 1], size: [2, 2]}}, /is not a surface/);
   for (const more of [{atTick: 0}, {atTick: 2}, {position: [0, 1e9, 0]}, {position: [0, NaN, 0]}, {rotation: [0, 0, 0, 2]}]) refused(like(world, 'other', more));
   refused(like(world, 'other', {mass: 3}), /Invalid host spawn/);
   // Thirty-two births a tick, and never more bodies than a document may hold.

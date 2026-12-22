@@ -198,21 +198,22 @@ test('unsupported transit options are rejected and fast dynamic spheres stay sam
   }finally{world.dispose();}
 });
 
-test('a sensor removed at commit does not report a transit or break the next restore',async()=>{
+test('a body that crosses a sensor and leaves the world in one tick reports no transit, nor breaks the next restore',async()=>{
   const doc=transitFixture();
   doc.scene.nodes=doc.scene.nodes.slice(0,2);
+  // The sensor stands under the world, where nothing that moves may stay; it does not fall, and does.
   doc.scene.nodes[0].position=[0,-5,0];
-  doc.scene.nodes[1].position=[-1,-3.9,0];
+  doc.scene.nodes[1].position=[-2,-3.9,0];
   doc.simulation.bodies=doc.simulation.bodies.slice(0,2);
   doc.simulation.bodies[0].shape.radius=1.1;
-  doc.simulation.paths=[{id:'hit',keys:[{tick:0,position:[-1,-3.9,0]},{tick:1,position:[1,-3.9,0]}]}];
+  doc.simulation.paths=[{id:'hit',keys:[{tick:0,position:[-2,-3.9,0]},{tick:1,position:[2,-4.1,0]}]}];
   const world=await createWorld(doc);
   let replay;
   try{
     const first=world.step();
     equal(first.sensorEvents,undefined);
-    equal(first.despawned[0].id,'zone');
-    equal(first.despawned[0].reason,'below-world');
+    deepEqual(first.despawned.map(({id,reason})=>[id,reason]),[['hit','below-world']]);
+    deepEqual(world.pose('zone').position,[0,-5,0]);
     replay=await createWorld(doc,{snapshot:world.checkpoint()});
     deepEqual(replay.step(),world.step());
   }finally{world.dispose();replay?.dispose();}

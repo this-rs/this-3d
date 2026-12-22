@@ -15,7 +15,7 @@ import {indexMesh} from './mesh-index.js';
 import {boundsOf,sweepPairs} from './pair-sweep.js';
 import {FLAT_GROUND} from './physics.js';
 import {isRotation,validateCollisionGroups,validateRigidShape} from './rigid-admission.js';
-import {trianglesOf} from './surfaces.js';
+import {boxOfSurface,indexHeights,trianglesOf} from './surfaces.js';
 import {BODY_MODES,finite,int,list,object,vec} from './world-document.js';
 
 const QUERY_LIMIT=10_000, MAX_TOUCHING_MARGIN=.1, MAX_MESH_TRIANGLES=1024, MAX_TURN=2*Math.PI;
@@ -97,17 +97,26 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     const at=where();
     index().near(from.map((v,k)=>v-at[k]-CARRIED),to.map((v,k)=>v-at[k]+CARRIED),(a,b,c)=>visit(plus(at,a),plus(at,b),plus(at,c)));
   }});
-  // The triangles of a surface are turned once, sorted when first asked for, and stay as they are wherever it stands.
+  // The triangles of a surface are turned once, sorted when first asked for, and stay as they are wherever it stands. A
+  // grid of heights that is not turned needs neither.
   const lay=solid=>{
     if(!solid.mesh){
-      const {vertices,triangles}=trianglesOf(surfaces.get(solid.shape.surface)), at=new Float64Array(vertices.length), low=[Infinity,Infinity,Infinity], high=low.map(v=>-v);
-      for(let i=0;i<vertices.length;i+=3){
-        const corner=turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]);
-        for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+      const surface=surfaces.get(solid.shape.surface), straight=NO_TURN.every((v,k)=>solid.rotation[k]===v);
+      let index, sort;
+      if(straight)solid.reaches=boxOfSurface(surface);
+      if(straight&&surface.kind==='heights')index=indexHeights(surface);
+      else{
+        const {vertices,triangles}=trianglesOf(surface), at=straight?vertices:new Float64Array(vertices.length), low=[Infinity,Infinity,Infinity], high=low.map(v=>-v);
+        if(!straight){
+          for(let i=0;i<vertices.length;i+=3){
+            const corner=turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]);
+            for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+          }
+          solid.reaches=[low,high];
+        }
+        sort=()=>indexMesh(at,triangles);
       }
-      let index;
-      solid.reaches=[low,high];
-      solid.mesh=standing(()=>index??=indexMesh(at,triangles),()=>solid.position);
+      solid.mesh=standing(()=>index??=sort(),()=>solid.position);
     }
     solid.box.forEach((corner,i)=>{for(let k=0;k<3;k++)corner[k]=solid.reaches[i][k]+solid.position[k];});
   };
@@ -232,7 +241,7 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
   // A limb has no collider: the ray is a point on its way. One that starts inside is told where it leaves, as any ray is.
   const rayAtLimb=(solid,origin,unit,maxDistance)=>{
     const point=at=>placedShape({kind:'sphere',radius:0},at), to=placedOf(solid), way=times(unit,maxDistance);
-    const met=castAlong(point(origin),to,way), hit=(share,normal)=>({timeOfImpact:share*maxDistance,normal:pt(normal)});
+    const met=castAlong(point(origin),to,way), hit=(share,normal)=>({distance:share*maxDistance,normal});
     if(!met?.initial)return met&&hit(met.share,met.normal);
     const back=castAlong(point(plus(origin,way)),to,times(way,-1));
     return back&&!back.initial?hit(1-back.share,back.normal):null;
@@ -245,16 +254,16 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
        !finite(maxDistance,1e-6,QUERY_LIMIT))throw new TypeError('Invalid world ray bounds');
     const length=Math.hypot(...direction);
     if(length<1e-9)throw new TypeError('Degenerate world ray direction');
-    const unit=direction.map(value=>value/length), ray=new R.Ray(pt(origin),pt(unit));
+    const unit=direction.map(value=>value/length);
     const met=[];
     let least=Infinity;
     for(const {solid} of candidates(filters,[origin.map(v=>v-RAY_PAD),origin.map(v=>v+RAY_PAD)],times(unit,maxDistance))){
-      const hit=solid.kind==='limb'?rayAtLimb(solid,origin,unit,maxDistance):solid.collider.castRayAndGetNormal(ray,maxDistance,false);
-      if(!hit||!finite(hit.timeOfImpact,0,maxDistance))continue;
-      const normal=xyz(hit.normal), norm=Math.hypot(...normal);
+      const hit=solid.kind==='limb'?rayAtLimb(solid,origin,unit,maxDistance):world.rayAt(solid.collider,origin,unit,maxDistance);
+      if(!hit||!finite(hit.distance,0,maxDistance))continue;
+      const {distance,normal}=hit, norm=Math.hypot(...normal);
       if(!Number.isFinite(norm)||norm===0)continue;
-      least=Math.min(least,hit.timeOfImpact);
-      met.push({solid,distance:hit.timeOfImpact,normal:normal.map(value=>value/norm)});
+      least=Math.min(least,distance);
+      met.push({solid,distance,normal:normal.map(value=>value/norm)});
     }
     if(!met.length)return undefined;
     // Of those met together, the first in the order of the world: by ID, then by part.

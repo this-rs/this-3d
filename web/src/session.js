@@ -148,11 +148,12 @@ function createAreas({cell=8,reach=1,keep=.25,kept=MAX_KEPT}={}){
   return {
     /** Read the world once, after a step. */
     observe(source,ids){
-      const rows=new Map(), cells=new Map();
+      // Told from the document, wherever the frame of the authority is: a viewer sees nobody jump when it moves.
+      const rows=new Map(), cells=new Map(), [ox,oy,oz]=source.origin??[0,0,0];
       for(const id of ids()){
         const pose=source.pose(id);
         if(!pose)continue;
-        const {position:[x,y,z],rotation}=pose, turned=rotation.map(v=>whole(v*TURN)), [a,b,c]=turned;
+        const {position,rotation}=pose, [x,y,z]=[position[0]+ox,position[1]+oy,position[2]+oz], turned=rotation.map(v=>whole(v*TURN)), [a,b,c]=turned;
         const row=[id,source.rigidBodyReference(id)?.generation??0,whole(x*MILLIMETRE),whole(y*MILLIMETRE),whole(z*MILLIMETRE),...(a||b||c?turned:[])];
         const before=latest.get(id)?.row;
         const entry={row:before&&same(before,row)?before:row,x,z};

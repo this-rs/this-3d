@@ -280,10 +280,12 @@ test('streamed bodies: source rules, generations, rebirth and forged checkpoints
   // Source admission.
   const body=d=>d.simulation.bodies[0], node=d=>d.scene.nodes[0];
   for(const mutate of [d=>body(d).mode='dynamic',d=>body(d).mode='kinematic',d=>body(d).shape={kind:'sphere',radius:1},d=>node(d).primitive.width=3.9,
-    d=>node(d).scale=2,d=>body(d).friction=.5,d=>body(d).sensor=true,d=>body(d).shape.halfExtents[1]=.3]){
+    d=>node(d).scale=2,d=>body(d).density=2,d=>body(d).sensor=true,d=>body(d).shape.halfExtents[1]=.3]){
     const altered=worldSource();mutate(altered);
-    await rejects(createWorld(altered),/Streamed body requires a fixed box/);
+    await rejects(createWorld(altered),/Streamed body requires a fixed solid/);
   }
+  const slippery=worldSource();body(slippery).friction=.05;
+  (await createWorld(slippery)).dispose();
   const jointed=worldSource();
   jointed.scene.nodes.push({id:'bob',position:[0,3,0],primitive:{kind:'sphere',radius:.2}});
   jointed.simulation.bodies.push({id:'bob',mode:'dynamic',shape:{kind:'sphere',radius:.2}});
