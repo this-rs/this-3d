@@ -1000,7 +1000,8 @@
    "replace": "Array.isArray(v)?new Color().setRGB(v[0],v[1],v[2],'srgb'):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
    "command": [
     "node",
-    "scripts/render-colour-browser.mjs"
+    "scripts/render-colour-browser.mjs",
+    "--only=matte"
    ],
    "fails": [
     "colour"
@@ -1015,7 +1016,8 @@
    "replace": ":new PerspectiveCamera((c.fov??45)+2,1,c.near??.1,c.far??100);",
    "command": [
     "node",
-    "scripts/render-colour-browser.mjs"
+    "scripts/render-colour-browser.mjs",
+    "--only=matte"
    ],
    "fails": [
     "silhouette"
@@ -1030,7 +1032,8 @@
    "replace": "finally{renderer?.dispose();}",
    "command": [
     "node",
-    "scripts/render-colour-browser.mjs"
+    "scripts/render-colour-browser.mjs",
+    "--only=context"
    ],
    "fails": [
     "what stays after dispose does not grow"
@@ -1045,7 +1048,8 @@
    "replace": "item.object.visible=true;",
    "command": [
     "node",
-    "scripts/render-colour-browser.mjs"
+    "scripts/render-colour-browser.mjs",
+    "--only=effects:particles"
    ],
    "fails": [
     "disabled is the scene without it"
@@ -1060,7 +1064,8 @@
    "replace": "",
    "command": [
     "node",
-    "scripts/render-colour-browser.mjs"
+    "scripts/render-colour-browser.mjs",
+    "--only=effects:trails"
    ],
    "fails": [
     "a scene mounted after a scene with a trail is drawn the same"
@@ -8391,6 +8396,505 @@
    ],
    "fails": [
     "AssertionError"
+   ]
+  },
+  {
+   "id": "law-lost-light-not-given-back",
+   "issue": 318,
+   "why": "What the facets of a rough metal send to one another never comes out: a white metal is grey.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "                V::ONE + tinted * (lost / kept)\n",
+   "replace": "                V::ONE\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "interface"
+   ],
+   "fails": [
+    "a_white_metal_sends_back_all_the_light_it_is_given"
+   ]
+  },
+  {
+   "id": "law-body-under-no-interface",
+   "issue": 318,
+   "why": "The body gets all the light, as if the interface over it reflected none.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "            + self.body * (V::ONE - schlick(self.clear, vh))\n",
+   "replace": "            + self.body\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "law-roughness-taken-for-alpha",
+   "issue": 318,
+   "why": "The roughness of a material is used as it is, not squared.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "            alpha: m.roughness.clamp(SMOOTHEST, 1.).powi(2),",
+   "replace": "            alpha: m.roughness.clamp(SMOOTHEST, 1.),",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "law-index-forgotten",
+   "issue": 318,
+   "why": "Every clear interface has the index of glass.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "V::splat(((m.ior - 1.) / (m.ior + 1.)).powi(2))",
+   "replace": "V::splat(0.04)",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "tracer-lamp-lost-in-glass",
+   "issue": 318,
+   "why": "A lamp does not show in clear glass.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "        if m.transmit < 1. || !inside {\n",
+   "replace": "        if m.transmit < 1. {\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "lit_reference"
+   ],
+   "fails": [
+    "the_stored_image_of_the_lit_reference_is_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-spot-with-a-hard-edge",
+   "issue": 318,
+   "why": "The tracer cuts a spot at its cone, without a penumbra.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "                        x * x * (3. - 2. * x)\n",
+   "replace": "                        1. + 0. * x\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "tracer-shadow-not-looked-for",
+   "issue": 318,
+   "why": "The tracer lights what is in the shade.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            let shadow = if shadow && object.receives {\n",
+   "replace": "            let shadow = if false && shadow && object.receives {\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "material-roughness-squared-twice",
+   "issue": 318,
+   "why": "The scene hands Three the square of the roughness.",
+   "file": "web/src/scene-material.js",
+   "find": "roughness:m.roughness??.65,",
+   "replace": "roughness:(m.roughness??.65)**2,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:satin"
+   ],
+   "fails": [
+    "satin, the slab against the law"
+   ]
+  },
+  {
+   "id": "material-metal-half-as-metallic",
+   "issue": 318,
+   "why": "A metal is built half clear.",
+   "file": "web/src/scene-material.js",
+   "find": "metalness:m.metallic??0,",
+   "replace": "metalness:(m.metallic??0)/2,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:tin"
+   ],
+   "fails": [
+    "tin, the slab against the law"
+   ]
+  },
+  {
+   "id": "material-index-dropped",
+   "issue": 318,
+   "why": "The index of refraction of a material is not handed over.",
+   "file": "web/src/scene-material.js",
+   "find": "ior:m.ior??1.5,",
+   "replace": "ior:1.5,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:dense"
+   ],
+   "fails": [
+    "dense, the slab against the law"
+   ]
+  },
+  {
+   "id": "lamp-falls-off-too-slowly",
+   "issue": 318,
+   "why": "A lamp falls off as the distance and not as its square.",
+   "file": "web/src/scene-v2.js",
+   "find": "l.distance??0,l.decay??2);",
+   "replace": "l.distance??0,l.decay??1);",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:point"
+   ],
+   "fails": [
+    "point, the wall against the law"
+   ]
+  },
+  {
+   "id": "spot-without-its-penumbra",
+   "issue": 318,
+   "why": "A spot is drawn with a hard edge.",
+   "file": "web/src/scene-environment.js",
+   "find": "(l.angle ?? 45) * DEG, l.penumbra ?? 0,",
+   "replace": "(l.angle ?? 45) * DEG, 0,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:spot"
+   ],
+   "fails": [
+    "spot, the wall against the law"
+   ]
+  },
+  {
+   "id": "shadow-not-received",
+   "issue": 318,
+   "why": "No node receives a shadow.",
+   "file": "web/src/scene-v2.js",
+   "find": "visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;",
+   "replace": "visual.castShadow=spec.castsShadow??false;visual.receiveShadow=false;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matter:shadow"
+   ],
+   "fails": [
+    "shadow, the wall against the law"
+   ]
+  },
+  {
+   "id": "instances-not-turned",
+   "issue": 318,
+   "why": "The rotation of an instance is ignored.",
+   "file": "web/src/scene-instances.js",
+   "find": "euler.set(...(row.rotation??[0,0,0]).map(a=>a*DEG),'XYZ');",
+   "replace": "euler.set(0,0,0,'XYZ');",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matte"
+   ],
+   "fails": [
+    "kinds silhouette"
+   ]
+  },
+  {
+   "id": "picked-instance-not-told",
+   "issue": 318,
+   "why": "Picking says which node, and not which instance.",
+   "file": "web/src/three.js",
+   "find": "...(hit.instanceId===undefined?{}:{instanceId:hit.instanceId})};",
+   "replace": "};",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=matte"
+   ],
+   "fails": [
+    "picking finds another surface than the one drawn"
+   ]
+  },
+  {
+   "id": "post-background-encoded-twice",
+   "issue": 318,
+   "why": "With any pass after the picture, the empty background is washed out.",
+   "file": "web/src/scene-post.js",
+   "find": "    renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:fog-as-light"
+   ],
+   "fails": [
+    "fog-as-light against its formula"
+   ]
+  },
+  {
+   "id": "tone-exposure-dropped",
+   "issue": 318,
+   "why": "The exposure of a scene is not handed to the renderer.",
+   "file": "web/src/scene-v2.js",
+   "find": "renderer.toneMappingExposure=tone.exposure;",
+   "replace": "renderer.toneMappingExposure=1;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:exposure"
+   ],
+   "fails": [
+    "exposure against its formula"
+   ]
+  },
+  {
+   "id": "tone-neutral-taken-for-linear",
+   "issue": 318,
+   "why": "Neutral tone mapping is drawn as none at all.",
+   "file": "web/src/scene-environment.js",
+   "find": "neutral: NeutralToneMapping,",
+   "replace": "neutral: LinearToneMapping,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:neutral"
+   ],
+   "fails": [
+    "neutral against its formula"
+   ]
+  },
+  {
+   "id": "fog-starts-at-the-eye",
+   "issue": 318,
+   "why": "A fog does not start where the document says.",
+   "file": "web/src/scene-environment.js",
+   "find": "new Fog(color, fog.near ?? 1, fog.far ?? 100)",
+   "replace": "new Fog(color, 0, fog.far ?? 100)",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:fog"
+   ],
+   "fails": [
+    "fog against its formula"
+   ]
+  },
+  {
+   "id": "sky-gradient-straight",
+   "issue": 318,
+   "why": "The sky goes from horizon to zenith in a straight line.",
+   "file": "web/src/scene-environment.js",
+   "find": "c.copy(horizon).lerp(zenith, Math.pow(lat, .6));",
+   "replace": "c.copy(horizon).lerp(zenith, lat);",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:sky-gradient"
+   ],
+   "fails": [
+    "sky-gradient against its formula"
+   ]
+  },
+  {
+   "id": "sky-gives-no-light",
+   "issue": 318,
+   "why": "The light of the sky is baked and never used.",
+   "file": "web/src/scene-environment.js",
+   "find": "  scene.environment = target.texture;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:sky-light"
+   ],
+   "fails": [
+    "sky-light against its formula"
+   ]
+  },
+  {
+   "id": "post-grading-keeps-its-colours",
+   "issue": 318,
+   "why": "The saturation asked of the grading is ignored.",
+   "file": "web/src/scene-post.js",
+   "find": "u.saturation.value = g.saturation ?? 1;",
+   "replace": "u.saturation.value = 1;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:grading"
+   ],
+   "fails": [
+    "grading against its formula"
+   ]
+  },
+  {
+   "id": "post-vignette-of-one-strength",
+   "issue": 318,
+   "why": "Every vignette has the same strength.",
+   "file": "web/src/scene-post.js",
+   "find": "(post.vignette.strength ?? .4)",
+   "replace": ".4",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:vignette"
+   ],
+   "fails": [
+    "vignette against its formula"
+   ]
+  },
+  {
+   "id": "post-grain-frozen",
+   "issue": 318,
+   "why": "The grain is the same at every moment.",
+   "file": "web/src/scene-post.js",
+   "find": "passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;",
+   "replace": "passes.finish.uniforms.time.value = 0;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:grain"
+   ],
+   "fails": [
+    "and another at another"
+   ]
+  },
+  {
+   "id": "post-outline-black",
+   "issue": 318,
+   "why": "An outline is black whatever its colour.",
+   "file": "web/src/scene-post.js",
+   "find": "u.outlineColor.value.copy(hex(post.outline.color));",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:outline"
+   ],
+   "fails": [
+    "the outline is on the edges"
+   ]
+  },
+  {
+   "id": "post-bloom-without-strength",
+   "issue": 318,
+   "why": "Bloom is computed and adds nothing.",
+   "file": "web/src/scene-post.js",
+   "find": "b.strength ?? .6, b.radius",
+   "replace": "0, b.radius",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:bloom"
+   ],
+   "fails": [
+    "bloom adds light"
+   ]
+  },
+  {
+   "id": "post-occlusion-at-its-default",
+   "issue": 318,
+   "why": "The radius asked of the occlusion is ignored.",
+   "file": "web/src/scene-post.js",
+   "find": "radius: b.radius ?? .25,",
+   "replace": "radius: .02,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:ssao"
+   ],
+   "fails": [
+    "occlusion darkens where things meet"
+   ]
+  },
+  {
+   "id": "post-focus-everywhere",
+   "issue": 318,
+   "why": "Depth of field has no aperture: all is in focus.",
+   "file": "web/src/scene-post.js",
+   "find": "aperture: b.aperture ?? .0002,",
+   "replace": "aperture: 0,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:dof"
+   ],
+   "fails": [
+    "depth of field"
+   ]
+  },
+  {
+   "id": "post-trail-forgotten",
+   "issue": 318,
+   "why": "What has moved leaves no trace, with a motion blur asked for.",
+   "file": "web/src/scene-post.js",
+   "find": "new AfterimagePass(Math.min(.98, (post.motionBlur.strength ?? .5) * .9))",
+   "replace": "new AfterimagePass(0)",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:motionBlur"
+   ],
+   "fails": [
+    "the ball leaves a ghost"
    ]
   }
  ]

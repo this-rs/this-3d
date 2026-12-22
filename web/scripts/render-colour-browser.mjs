@@ -7,7 +7,7 @@
 // what is left alive after dispose, and each effect kind with its fallback.
 // No speed is measured or claimed.
 //
-//   node scripts/render-colour-browser.mjs [blink] [gecko] [webkit] [--gpu]
+//   node scripts/render-colour-browser.mjs [blink] [gecko] [webkit] [--gpu] [--only=matter:spot,glass]
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
@@ -104,6 +104,10 @@ function against(oracle, shot) {
 }
 const tidy = value => JSON.parse(JSON.stringify(value, (key, item) => typeof item === 'number' && !Number.isInteger(item) ? Number(item.toPrecision(3)) : item));
 
+// The parts: motion, matte, matter, glass, context, effects, finishes; `matter:spot` is one scene of a part.
+const only = process.argv.find(name => name.startsWith('--only='))?.slice(7).split(',');
+const wants = (part, name) => !only || only.some(asked => asked === part || (name === undefined ? asked.startsWith(part + ':') : asked === part + ':' + name));
+
 async function witness(engine, gpu) {
   const linux = process.platform === 'linux', display = engine !== 'blink' && linux ? await openDisplay() : null;
   const server = createServer(async (req, res) => {
@@ -128,7 +132,7 @@ async function witness(engine, gpu) {
     let gpuName;
 
     // 1. The first surfaces of the contract's five frames, as the camera moves and between two clip planes.
-    for (const {name, scene, ids, depth} of motion.frames) {
+    if (wants('motion')) for (const {name, scene, ids, depth} of motion.frames) {
       const drawn = await call('surfaces', scene, width, height), report = judge({ids: ids.join('').split('').map(Number), depth: depth.flat()}, null, drawn);
       rows.push({frame: name, ...report});
       assert.ok(report.silhouette <= SILHOUETTE && report.offEdge === 0, `${name} silhouette: ${JSON.stringify(report)}`);
@@ -136,7 +140,7 @@ async function witness(engine, gpu) {
     }
 
     // 2. Silhouette, depth and colour of the matte frames and of every primitive, each on its own threshold; and picking finds what is drawn.
-    for (const {name, scene} of [...scenes.frames, scenes.kinds]) {
+    if (wants('matte')) for (const {name, scene} of [...scenes.frames, scenes.kinds]) {
       const shot = await call('mount', scene, width, height), drawn = await call('surfaces', scene, width, height, {picks: true});
       assert.equal(shot.lost, false);
       gpuName = shot.renderer;
@@ -144,7 +148,7 @@ async function witness(engine, gpu) {
       // Drawn by WebGL and found by a ray at the centre of the same pixel: the same node, the same instance.
       const inside = interior(drawn.ids, width, height), missed = drawn.picks.flatMap((id, k) => id === drawn.ids[k] ? [] : [k]);
       rows.push({frame: name, ...report, picked: width * height - missed.length});
-      shots.push({pixels: shot.pixels, drawn});
+      shots.push({pixels: shot.pixels, drawn, silhouette: report.silhouette});
       assert.ok(report.silhouette <= SILHOUETTE && report.offEdge === 0, `${name} silhouette: ${JSON.stringify(report)}`);
       assert.equal(report.depth, 0, `${name} depth: ${JSON.stringify(report.worstDepth)}`);
       assert.ok(report.worstFacing <= DEPTH.flat, `${name}: a face seen head-on is within ${DEPTH.flat} m`);
@@ -154,16 +158,18 @@ async function witness(engine, gpu) {
       if (name === 'kinds') assert.ok([2, 3, 4, 5, 6, 7, 12, 13, 14, 15].every(id => drawn.picks.filter(found => found === id).length > 3), 'every instance is drawn and picked');
     }
     if (gpu) assert.doesNotMatch(gpuName, /swiftshader|llvmpipe|software|basic render/i, 'a graphics processor was asked for');
-    // The measures are not vacuous, and they are separate.
-    const asLinear = judge(traced['lit-2'], shots[1].pixels, shots[1].drawn, value => 255 * Math.min(1, Math.max(0, value)));
-    assert.ok(asLinear.colour > asLinear.judged * .9 && asLinear.depth === 0 && asLinear.silhouette === rows[6].silhouette,
-      'bytes read without the sRGB transfer fail on colour alone: ' + JSON.stringify(asLinear));
-    const otherFrame = judge(traced['lit-0'], shots[1].pixels, shots[1].drawn);
-    assert.ok(otherFrame.offEdge > 20, 'the other frame fails on silhouette: ' + JSON.stringify(otherFrame));
+    if (wants('matte')) {
+      // The measures are not vacuous, and they are separate.
+      const asLinear = judge(traced['lit-2'], shots[1].pixels, shots[1].drawn, value => 255 * Math.min(1, Math.max(0, value)));
+      assert.ok(asLinear.colour > asLinear.judged * .9 && asLinear.depth === 0 && asLinear.silhouette === shots[1].silhouette,
+        'bytes read without the sRGB transfer fail on colour alone: ' + JSON.stringify(asLinear));
+      const otherFrame = judge(traced['lit-0'], shots[1].pixels, shots[1].drawn);
+      assert.ok(otherFrame.offEdge > 20, 'the other frame fails on silhouette: ' + JSON.stringify(otherFrame));
+    }
 
     // 3. A lamp, a spot, a shadow, then one kind of matter after another, against the law; and what separates the two renderers.
     const laws = [];
-    for (const {name, scene} of matters.frames) {
+    for (const {name, scene} of matters.frames.filter(frame => wants('matter', frame.name))) {
       const shot = await call('mount', scene, width, height), {edge, ...law} = against(litOracle(scene, width, height, {}, {pixels: true}), shot.pixels);
       const {slab, ball} = against(litOracle(scene, width, height, {}, {mirror: true}), shot.pixels), row = {frame: name, ...law, ...(edge.pixels ? {edge} : {}), apart: {slab, ball}};
       laws.push(row);
@@ -178,14 +184,16 @@ async function witness(engine, gpu) {
       if (APART[name]) for (const [k, [what, value]] of Object.entries(Object.entries({'slab, most': slab.worst, 'slab, mean': slab.mean, 'ball, most': ball.worst, 'ball, mean': ball.mean})))
         assert.ok(value <= APART[name][k], `${name} drawn by the two renderers, ${what}: ${value}, declared ${APART[name][k]}`);
     }
-    // One matter is not another: iron against the law of tin.
-    const [iron, tin] = ['iron', 'tin'].map(name => matters.frames.find(frame => frame.name === name).scene);
-    const mistaken = against(litOracle(tin, width, height, {}, {pixels: true}), (await call('mount', iron, width, height)).pixels);
-    assert.ok(mistaken.slab.mean > 10, 'iron is not tin: ' + JSON.stringify(mistaken.slab));
+    if (wants('matter', 'iron')) {
+      // One matter is not another: iron against the law of tin.
+      const [iron, tin] = ['iron', 'tin'].map(name => matters.frames.find(frame => frame.name === name).scene);
+      const mistaken = against(litOracle(tin, width, height, {}, {pixels: true}), (await call('mount', iron, width, height)).pixels);
+      assert.ok(mistaken.slab.mean > 10, 'iron is not tin: ' + JSON.stringify(mistaken.slab));
+    }
 
     // 4. Clear glass, for which there is no short law: the two renderers against each other.
     const glass = {wall: {pixels: 0, worst: 0, mean: 0}, pane: {pixels: 0, worst: 0, mean: 0}, ball: {pixels: 0, worst: 0, mean: 0}, sparks: 0};
-    {
+    if (wants('glass')) {
       const frame = traced.glass, inside = interior(frame.ids, width, height), {pixels} = await call('mount', scenes.glass.scene, width, height);
       for (let index = 0; index < width * height; index++) {
         const row = glass[['wall', 'pane', 'ball'][frame.ids[index] - 1]];
@@ -202,31 +210,34 @@ async function witness(engine, gpu) {
       assert.ok(glass.sparks > 0 && glass.sparks <= GLASS.sparks, 'the lamp shows in the glass: ' + glass.sparks);
     }
 
-    // 5. A lost context, for real, then restored: the same bytes again.
-    const again = await call('mount', scenes.frames[1].scene, width, height), before = await call('capture');
-    assert.deepEqual(again.pixels, shots[1].pixels, 'the same scene mounted after all the others is the same frame');
-    const loss = await call('loseAndRestore');
-    assert.deepEqual(loss, {during: true, after: false});
-    const after = await call('capture');
-    assert.deepEqual(after.pixels, before.pixels, 'the frame after the restored context is the frame before the loss');
-    assert.deepEqual(before.pixels, shots[1].pixels, 'and rendering twice gives the same frame');
-
-    // 6. Nothing is left alive after dispose, mount after mount.
-    await call('dispose');
-    const emptied = await call('live');
-    assert.ok(Object.values(baseline).every(count => count === 0), 'nothing exists before the first mount');
-    const cycles = [];
-    for (let cycle = 0; cycle < 12; cycle++) {
-      await call('mount', scenes.frames[cycle % 2].scene, width, height);
-      const busy = await call('live');
-      await call('dispose');
-      cycles.push({busy, idle: await call('live')});
+    if (wants('context')) {
+      // 5. A lost context, for real, then restored: the same bytes again.
+      const again = await call('mount', scenes.frames[1].scene, width, height), before = await call('capture');
+      if (shots[1]) assert.deepEqual(again.pixels, shots[1].pixels, 'the same scene mounted after all the others is the same frame');
+      const loss = await call('loseAndRestore');
+      assert.deepEqual(loss, {during: true, after: false});
+      const after = await call('capture');
+      assert.deepEqual(after.pixels, before.pixels, 'the frame after the restored context is the frame before the loss');
+      assert.deepEqual(before.pixels, again.pixels, 'and rendering twice gives the same frame');
     }
-    assert.ok(cycles[0].busy.buffers > 0 && cycles[0].busy.programs > 0 && cycles[0].busy.vertexArrays > 0, 'the count sees the scene: ' + JSON.stringify(cycles[0].busy));
-    for (const {idle} of cycles) assert.deepEqual(idle, cycles[0].idle, 'what stays after dispose does not grow');
-    // And it is nothing: not a scene's objects, not the renderer's own.
-    assert.deepEqual(cycles[0].idle, {buffers: 0, textures: 0, programs: 0, shaders: 0, framebuffers: 0, renderbuffers: 0, vertexArrays: 0});
-    assert.deepEqual(emptied, cycles[0].idle, 'the same after a lost context');
+
+    // 6. Nothing is left alive after dispose, mount after mount: not a scene's objects, not the renderer's own.
+    const nothingAlive = {buffers: 0, textures: 0, programs: 0, shaders: 0, framebuffers: 0, renderbuffers: 0, vertexArrays: 0}, cycles = [];
+    await call('dispose');
+    assert.deepEqual(baseline, nothingAlive, 'nothing exists before the first mount');
+    if (wants('context')) {
+      const emptied = await call('live');
+      for (let cycle = 0; cycle < 12; cycle++) {
+        await call('mount', scenes.frames[cycle % 2].scene, width, height);
+        const busy = await call('live');
+        await call('dispose');
+        cycles.push({busy, idle: await call('live')});
+      }
+      assert.ok(cycles[0].busy.buffers > 0 && cycles[0].busy.programs > 0 && cycles[0].busy.vertexArrays > 0, 'the count sees the scene: ' + JSON.stringify(cycles[0].busy));
+      for (const {idle} of cycles) assert.deepEqual(idle, cycles[0].idle, 'what stays after dispose does not grow');
+      assert.deepEqual(cycles[0].idle, nothingAlive);
+      assert.deepEqual(emptied, nothingAlive, 'the same after a lost context');
+    }
 
     // 7. Each effect kind draws on its own fixture, and its fallback is the scene without it.
     const {base, cases, seconds} = scenes.effects, effects = [];
@@ -240,23 +251,26 @@ async function witness(engine, gpu) {
       await call('dispose');
       return shot.pixels;
     };
-    const plain = await view(base);
-    assert.deepEqual(await view(base), plain, 'the base scene is the same frame twice');
     const changed = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 3) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 8) n++; return n; };
-    // What one scene leaves on the context must not show in the next: a trail ends on blended, depth-less draws.
-    await view({...base, effects: [cases.find(item => item.kind === 'trails').effect]});
-    assert.deepEqual(await view(base), plain, 'a scene mounted after a scene with a trail is drawn the same');
-    for (const {kind, effect} of cases) {
-      const on = changed(await view({...base, effects: [effect]}), plain);
-      const off = await view({...base, effects: [{...effect, enabled: false}]});
-      effects.push({kind, pixels: on});
-      assert.ok(on >= 20, `${kind} draws: ${on} pixels changed`);
-      assert.deepEqual(off, plain, kind + ' disabled is the scene without it, byte for byte');
-      assert.deepEqual(await call('live'), cycles[0].idle, kind + ' leaves nothing alive');
+    if (wants('effects')) {
+      const plain = await view(base);
+      assert.deepEqual(await view(base), plain, 'the base scene is the same frame twice');
+      // What one scene leaves on the context must not show in the next: a trail ends on blended, depth-less draws.
+      if (wants('effects', 'trails')) await view({...base, effects: [cases.find(item => item.kind === 'trails').effect]});
+      assert.deepEqual(await view(base), plain, 'a scene mounted after a scene with a trail is drawn the same');
+      for (const {kind, effect} of cases.filter(item => wants('effects', item.kind))) {
+        const on = changed(await view({...base, effects: [effect]}), plain);
+        const off = await view({...base, effects: [{...effect, enabled: false}]});
+        effects.push({kind, pixels: on});
+        assert.ok(on >= 20, `${kind} draws: ${on} pixels changed`);
+        assert.deepEqual(off, plain, kind + ' disabled is the scene without it, byte for byte');
+        assert.deepEqual(await call('live'), nothingAlive, kind + ' leaves nothing alive');
+      }
     }
+
     // 8. What a scene adds around its surfaces, each on its own scene: against its formula, or what must hold of the whole picture.
     const finished = [], mean = list => list.reduce((a, b) => a + b, 0) / list.length;
-    for (const {name, scene, drawn, empty} of finishes()) {
+    for (const {name, scene, drawn, empty} of finishes().filter(finish => wants('finishes', finish.name))) {
       // Without a formula one looks closer: what is next to an edge is more than a pixel.
       const [w, h] = drawn ? [width, height] : [4 * width, 4 * height], {environment, post, ...bare} = scene, row = {finish: name};
       const without = (await call('mount', bare, w, h)).pixels, {pixels} = await call('mount', scene, w, h), oracle = litOracle(bare, w, h), good = settled(oracle, w, h);
@@ -312,10 +326,11 @@ async function witness(engine, gpu) {
         assert.ok(still <= 2 && blue[0] > 40 && row.ghost > .3, 'the ball leaves a ghost: ' + JSON.stringify({row, blue}));
       }
       await call('dispose');
-      assert.deepEqual(await call('live'), cycles[0].idle, name + ' leaves nothing alive');
+      assert.deepEqual(await call('live'), nothingAlive, name + ' leaves nothing alive');
       finished.push(row);
     }
-    console.log(JSON.stringify(tidy({browser: browser.version, renderer: gpuName, platform: `${process.platform} ${process.arch}`, frames: rows, laws, glass, lostAndRestored: true,
+    if (only) console.log(JSON.stringify(tidy({only, frames: rows, laws, effects, finished})));
+    else console.log(JSON.stringify(tidy({browser: browser.version, renderer: gpuName, platform: `${process.platform} ${process.arch}`, frames: rows, laws, glass, lostAndRestored: true,
       mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects, finished})));
     console.log(`Render colour browser check: OK (${browser.version})`);
   } finally {
