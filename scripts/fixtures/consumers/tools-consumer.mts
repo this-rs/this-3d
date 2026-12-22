@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import {createWorld, validateWorldDocument, type TickReceipt, type WorldDocument} from '@this-rs/3d/world';
 import {createWorldEditor, type WorldEditCommand, type WorldEditFinding} from '@this-rs/3d/world-editor';
 import {createWorldInspector, firstDivergence, type Capture, type UnavailableCapture} from '@this-rs/3d/world-inspect';
-import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
+import {createModuleHost, createModuleRegistry, MODULE_API, type BoundModule, type LogicDefinition, type ModuleDefinition} from '@this-rs/3d/modules';
+import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionInstance, type CompositionManifest} from '@this-rs/3d/compositions';
+import {describeInstances, spawnInstances, type InstanceState} from '@this-rs/3d/entities';
 
 const cube = (size: number) => ({kind: 'box' as const, width: size, height: size, depth: size});
 const source: WorldDocument = {format: 'this.world/1', scene: {version: '2',
@@ -116,5 +118,65 @@ assert.deepEqual(bare.checkpoint(), hosted.checkpoint());
 hosted.dispose();
 bare.dispose();
 
+// 5. Two instances of one assembly, the logic of one reused on another prefab, and an instance born whole at a tick.
+const scoutPrefab: CompositionManifest = {format: COMPOSITION_FORMAT, id: 'scout', revision: 1,
+  parameters: {x: {type: 'number', default: 0, min: -20, max: 20}},
+  nodes: [{id: 'body', primitive: {kind: 'sphere', radius: .3}}],
+  sockets: [{id: 'head', parent: 'body', position: [0, .45, 0]}],
+  actors: [{node: 'body', speed: 2}],
+  modules: [{ref: 'goto', version: 1, config: {x: {param: 'x'}}, ports: {self: 'body'}}]};
+const mulePrefab: CompositionManifest = {format: COMPOSITION_FORMAT, id: 'mule', revision: 1,
+  nodes: [{id: 'hull', primitive: {kind: 'box', width: .8, height: .4, depth: .8}},
+    {id: 'load', position: [0, 3, 0], primitive: {kind: 'box', width: .4, height: .4, depth: .4}}],
+  bodies: [{node: 'load', mode: 'dynamic', collider: 'exact', activation: 'host'}],
+  actors: [{node: 'hull', radius: .5, speed: 3}],
+  modules: [{ref: 'goto', version: 1, config: {x: 3}, ports: {self: 'hull'}}]};
+const goTo: LogicDefinition<{steps: number}> = {api: MODULE_API, ref: 'goto', version: 1, ports: {self: 'actor'},
+  requires: ['pose', 'intent:self'], config: {x: {type: 'number', min: -20, max: 20, default: 0}},
+  budget: {commands: 1, stateBytes: 64}, initial: {steps: 0},
+  tick({state, view, ports, config}) {
+    const me = view.pose!(ports['self']!)!.position, dx = Number(config['x']) - me[0];
+    return Math.abs(dx) < .2 ? {state} : {state: {steps: (state?.steps ?? 0) + 1}, intents: [{actor: ports['self']!, move: [Math.sign(dx), 0]}]};
+  }};
+const prefabs = createCompositionLibrary([scoutPrefab, mulePrefab]);
+const flat: WorldDocument = {format: 'this.world/1', scene: {version: '2', nodes: [
+  {id: 'floor', position: [0, -.25, 0], primitive: {kind: 'box', width: 40, height: .5, depth: 40}}]},
+  simulation: {bodies: [{id: 'floor', mode: 'fixed', shape: {kind: 'box', halfExtents: [20, .25, 20]}}]}};
+const troupe = prefabs.instantiate(flat, [
+  {name: 'ada', composition: {id: 'scout', revision: 1}, placement: [-3, 0, 0], parameters: {x: 2}},
+  {name: 'bo', composition: {id: 'scout', revision: 1}, placement: [3, 0, 4], parameters: {x: -2}},
+  {name: 'pack', composition: {id: 'mule', revision: 1}, placement: [0, 0, -4]}]);
+const cast: CompositionInstance[] = troupe.instances;
+assert.deepEqual(cast.map(row => [row.name, row.actors, Object.keys(row.sockets)]),
+  [['ada', ['ada.body'], ['head']], ['bo', ['bo.body'], ['head']], ['pack', ['pack.hull'], []]]);
+const logics = createModuleRegistry([goTo]);
+const everyone = Object.fromEntries(cast.map(row => [row.name, {goto: ['pose', 'intent:self']}]));
+assert.throws(() => logics.bind(troupe.document, cast, {grants: {...everyone, bo: {goto: ['pose']}}}), /bo\.goto: requires a capability it was not granted/);
+const wired: BoundModule[] = logics.bind(troupe.document, cast, {grants: everyone}).modules;
+assert.deepEqual(wired.map(row => [row.module.id, row.ports['self'], row.config['x']]),
+  [['ada.goto', 'ada.body', 2], ['bo.goto', 'bo.body', -2], ['pack.goto', 'pack.hull', 3]]);
+const stageWorld = await createWorld(troupe.document);
+const troupeHost = createModuleHost(stageWorld, {grants: logics.bind(troupe.document, cast, {grants: everyone}).grants});
+for (const row of wired) troupeHost.register(row.module, row.initial);
+const waiting: InstanceState = describeInstances(troupe.document, cast, stageWorld).find(row => row.name === 'pack')!;
+assert.equal(waiting.state, 'partial');
+// A birth batch whose last command is refused changes nothing; accepted, the load is born with the rest of the tick.
+const births = spawnInstances(troupe.document, cast, ['pack'], stageWorld.tick);
+const untouched = stageWorld.checkpoint();
+assert.throws(() => troupeHost.step([], {spawns: [...births, {body: 'floor', atTick: stageWorld.tick}]}));
+assert.deepEqual(stageWorld.checkpoint(), untouched);
+troupeHost.step([], {spawns: births});
+for (let tick = 0; tick < 200; tick++) troupeHost.step();
+assert.equal(describeInstances(troupe.document, cast, stageWorld).find(row => row.name === 'pack')!.state, 'whole');
+assert.ok(Math.abs(stageWorld.pose('ada.body')!.position[0] - 2) < .25 && Math.abs(stageWorld.pose('bo.body')!.position[0] + 2) < .25);
+assert.ok(Math.abs(stageWorld.pose('pack.hull')!.position[0] - 3) < .25, 'the same logic drove another prefab');
+const walked = (id: string) => (troupeHost.state(id)!.state as {steps: number}).steps;
+assert.ok(walked('ada.goto') > 100 && walked('pack.goto') < walked('ada.goto'), 'each instance kept its own state');
+const quiet = await createWorld(troupe.document);
+for (const row of stageWorld.journal()) assert.deepEqual(quiet.step(row.commands, {spawns: row.spawns}), row);
+assert.deepEqual(quiet.checkpoint(), stageWorld.checkpoint());
+stageWorld.dispose();
+quiet.dispose();
+
 console.log('Tools consumer: edited outside the engine -> world -> inspected -> replayed; divergence found at tick ' + parted?.tick +
-  '; module run replayed with no module.');
+  '; module run replayed with no module; two instances of one prefab and a shared logic from the installed package.');
