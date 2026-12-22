@@ -10,12 +10,14 @@ mod rays;
 mod sensors;
 mod sweeps;
 mod volumes;
+mod wrenches;
 use joints::JointSpec;
 use overlaps::{OverlapSample, OverlapSpec};
 use rays::{RaySample, RaySpec};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
 use sweeps::{SweepSample, SweepSpec};
 use volumes::{VolumeOverlapSample, VolumeSpec, VolumeSweepSample};
+use wrenches::WrenchSpec;
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
 /// Native-only envelope. The shared web/native conformance format remains strict.
@@ -57,6 +59,8 @@ struct Fixture {
     sweep_boxes: Vec<VolumeSpec>,
     #[serde(default, rename = "sweepCapsules")]
     sweep_capsules: Vec<VolumeSpec>,
+    #[serde(default)]
+    wrenches: Vec<WrenchSpec>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +128,8 @@ struct Body {
     collision_groups: Option<[u16; 2]>,
     #[serde(default, deserialize_with = "present_value")]
     sensor: Option<bool>,
+    #[serde(default, rename = "canSleep", deserialize_with = "present_value")]
+    can_sleep: Option<bool>,
 }
 fn collision_groups<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -180,11 +186,37 @@ fn normalized_quaternion(q: [f64; 4]) -> Option<Rotation> {
     Some(Rotation::from_xyzw(x, y, z, w))
 }
 
+/// Above this the web world builds a fixed box as a closed mesh with its
+/// internal edges repaired, not as a cuboid. Same rule as `LARGE_HALF_EXTENT`
+/// in `web/src/physics.js`.
+const LARGE_HALF_EXTENT: f64 = 3.;
+
+impl Body {
+    /// A fixed body that is one large box: the only place where one is read.
+    fn large_ground(&self) -> Option<[f64; 3]> {
+        match self.shape {
+            Shape::Box { half_extents }
+                if self.mode == Mode::Fixed
+                    && self.sensor.is_none()
+                    && within(half_extents, 0.001, 100.)
+                    && !within(half_extents, 0., LARGE_HALF_EXTENT) =>
+            {
+                Some(half_extents)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Shape {
     fn valid_primitive(&self, mode: &Mode) -> bool {
         match *self {
             Self::Box { half_extents } => {
-                let max = if *mode == Mode::Dynamic { 100. } else { 3. };
+                let max = if *mode == Mode::Dynamic {
+                    100.
+                } else {
+                    LARGE_HALF_EXTENT
+                };
                 within(half_extents, 0.001, max)
             }
             Self::Sphere { radius } => within([radius], 0.001, 100.),
@@ -416,6 +448,13 @@ impl Document {
                     return Err(invalid("Native sensor budget exceeded (16)"));
                 }
             }
+            if b.can_sleep
+                .is_some_and(|flag| flag || b.mode != Mode::Dynamic)
+            {
+                return Err(invalid(
+                    "Native canSleep is false on a dynamic body, or absent",
+                ));
+            }
             let shape_valid = match &b.shape {
                 Shape::Compound { parts } => {
                     if !(1..=16).contains(&parts.len()) {
@@ -440,7 +479,7 @@ impl Document {
                 }
                 shape => {
                     collider_count += 1;
-                    shape.valid_primitive(&b.mode)
+                    shape.valid_primitive(&b.mode) || b.large_ground().is_some()
                 }
             };
             if collider_count > 1024 {
@@ -564,14 +603,16 @@ struct Removal {
     position: [f32; 3],
 }
 
-fn floor() -> Result<ColliderBuilder, Error> {
+/// A box as twelve triangles whose shared edges do not catch what slides over
+/// them, corner for corner and face for face as the web world builds it.
+fn mesh_box([x, y, z]: [f64; 3]) -> Result<ColliderBuilder, Error> {
     let vertices = (0..8)
         .map(|i| {
-            Vector::new(
-                if i & 1 == 0 { -12. } else { 12. },
-                if i & 2 == 0 { -0.25 } else { 0.25 },
-                if i & 4 == 0 { -12. } else { 12. },
-            )
+            vec3([
+                if i & 1 == 0 { -x } else { x },
+                if i & 2 == 0 { -y } else { y },
+                if i & 4 == 0 { -z } else { z },
+            ])
         })
         .collect();
     let triangles = vec![
@@ -589,8 +630,12 @@ fn floor() -> Result<ColliderBuilder, Error> {
         [4, 7, 6],
     ];
     ColliderBuilder::trimesh_with_flags(vertices, triangles, TriMeshFlags::FIX_INTERNAL_EDGES)
-        .map(|c| c.translation(Vector::new(0., -0.25, 0.)).friction(0.95))
-        .map_err(|e| invalid(format!("Could not construct native floor: {e}")))
+        .map_err(|e| invalid(format!("Could not construct native ground: {e}")))
+}
+fn floor() -> Result<ColliderBuilder, Error> {
+    Ok(mesh_box([12., 0.25, 12.])?
+        .translation(Vector::new(0., -0.25, 0.))
+        .friction(0.95))
 }
 
 /// Parse and simulate an explicitly bounded fixture. No configuration is silently delegated to a web backend.
@@ -630,6 +675,21 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     .into_iter()
     .map(|(specs, kind)| volumes::schedule(specs, fixture.ticks, &authored, kind, true))
     .collect::<Result<Vec<_>, _>>()?;
+    // Queries are qualified against the shapes the bodies name, and a large
+    // fixed box is not one: it is a surface without an inside.
+    let queries = fixture.rays.len()
+        + fixture.overlap_spheres.len()
+        + fixture.sweep_spheres.len()
+        + fixture.overlap_boxes.len()
+        + fixture.overlap_capsules.len()
+        + fixture.sweep_boxes.len()
+        + fixture.sweep_capsules.len();
+    if queries > 0 && sim.bodies.iter().any(|b| b.large_ground().is_some()) {
+        return Err(invalid(
+            "Native queries are not qualified against a fixed box over 3 m",
+        ));
+    }
+    let mut wrench_schedule = wrenches::schedule(&fixture.wrenches, fixture.ticks, &authored)?;
     let mut volume_overlap_samples: [Vec<VolumeOverlapSample>; 2] = [Vec::new(), Vec::new()];
     let mut volume_sweep_samples: [Vec<VolumeSweepSample>; 2] = [Vec::new(), Vec::new()];
     let mut physics = PhysicsWorld::new();
@@ -652,7 +712,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             Mode::Fixed => RigidBodyBuilder::fixed(),
             Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
             Mode::Dynamic => RigidBodyBuilder::dynamic()
-                .can_sleep(!driven.contains(b.id.as_str()))
+                .can_sleep(b.can_sleep.is_none() && !driven.contains(b.id.as_str()))
                 .linvel(vec3(b.velocity))
                 .ccd_enabled(true),
         };
@@ -689,9 +749,11 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 handle
             }
             shape => {
-                physics
-                    .insert(body, material(shape.primitive_collider()?))
-                    .0
+                let collider = match b.large_ground() {
+                    Some(half_extents) => mesh_box(half_extents)?,
+                    None => shape.primitive_collider()?,
+                };
+                physics.insert(body, material(collider)).0
             }
         };
         if matches!(b.mode, Mode::Dynamic) {
@@ -740,7 +802,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             }
         }
         fast::sweep_all(&mut physics, &mut fresh);
+        // A force lasts the step it was asked for, as in the web world.
+        let pushed = wrenches::push(&mut physics, &handles, wrench_schedule.remove(&(tick - 1)));
         physics.step();
+        wrenches::release(&mut physics, pushed);
         for (id, h) in &handles {
             let body = &physics.bodies[*h];
             if !body.translation().is_finite() || !body.rotation().is_finite() {

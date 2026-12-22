@@ -39,7 +39,7 @@ fn unsupported_world_capabilities_are_rejected() {
         "unknown variant",
     );
     rejected(
-        |d| d["world"]["simulation"]["bodies"][2]["shape"]["halfExtents"] = json!([4, 1, 1]),
+        |d| d["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"] = json!([4, 1, 1]),
         "unsupported native body",
     );
 }

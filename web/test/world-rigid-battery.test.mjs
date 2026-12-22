@@ -1,66 +1,22 @@
 // Rigid mechanics as the World runs them, against closed forms: a slope, a
-// stack, a body faster than a wall is thick, forces a host applies. What the
-// engine does not match is measured and named, not called dissipation.
+// stack, a body faster than a wall is thick, forces a host applies. Where the
+// remainders come from is worked out in rigid-remainders.test.mjs.
 // Loaded hinges and braking have their own witness: world-hinge-motor.test.mjs.
 import test from 'node:test';
 import {deepEqual, equal, ok} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 import {PhysicsWorld} from '@this-rs/3d/physics';
+import {DT, G, THICK, WALL, dot, free, incline, shot, slope, stack, stepped} from '../support/rigid-scenes.mjs';
 
-const G = 9.81, DT = 1 / 60;
-// The backend integrates each tick in four sub-steps, velocity first. Under a
-// constant acceleration a, after n ticks, it has moved a·h²·N(N+1)/2 with
-// h = dt/4 and N = 4n: the continuous a·t²/2 plus a·t·dt/8.
-const SUBSTEPS = 4;
-const stepped = (a, ticks, dt = DT) => a * (dt / SUBSTEPS) ** 2 * (SUBSTEPS * ticks) * (SUBSTEPS * ticks + 1) / 2;
-const box = (width, height, depth) => ({kind: 'box', width, height, depth});
 const near = (actual, expected, tolerance, what = '') =>
   ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} ≠ ${expected} (±${tolerance})`);
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-
-// --- Scenes. Everything stands well above the world's own ground plane at y = 0. ---
-const THETA = 20 * Math.PI / 180, ALONG = [Math.cos(THETA), -Math.sin(THETA), 0], UP = [Math.sin(THETA), Math.cos(THETA), 0];
-const HALF = .15, DENSITY = 500, LIFT = 4;
-/** A block resting on a 20° ramp; both carry the friction `mu`, so the pair has `mu`. */
-function slope(mu) {
-  const place = (alongMetres, upMetres) => [ALONG[0] * alongMetres + UP[0] * upMetres, LIFT + ALONG[1] * alongMetres + UP[1] * upMetres, 0];
-  return {format: 'this.world/1', scene: {version: '2', nodes: [
-    {id: 'ramp', position: place(0, -.1), rotation: [0, 0, -20], primitive: box(10, .2, 2)},
-    {id: 'block', position: place(-3, HALF), rotation: [0, 0, -20], primitive: box(2 * HALF, 2 * HALF, 2 * HALF)}]},
-  simulation: {bodies: [
-    {id: 'ramp', mode: 'fixed', shape: {kind: 'box', halfExtents: [5, .1, 1]}, friction: mu},
-    {id: 'block', mode: 'dynamic', shape: {kind: 'box', halfExtents: [HALF, HALF, HALF]}, density: DENSITY, friction: mu}]}};
-}
+const {angle: THETA, along: ALONG, up: UP, lift: LIFT} = incline(20), HALF = .15, DENSITY = 500, TOWER = 6, CUBE = .25;
 /** Where the block is along the ramp, and how far above its surface the block's base is. */
 function onSlope(world, origin) {
   const p = world.pose('block').position, moved = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
   return {slid: dot(moved, ALONG), gap: p[0] * UP[0] + (p[1] - LIFT) * UP[1] - HALF, aside: moved[2]};
 }
-const TOWER = 6, CUBE = .25;
-function stack() {
-  const nodes = [{id: 'slab', position: [0, 1.5, 0], primitive: box(6, 1, 6)}];
-  const bodies = [{id: 'slab', mode: 'fixed', shape: {kind: 'box', halfExtents: [3, .5, 3]}}];
-  for (let i = 0; i < TOWER; i++) {
-    nodes.push({id: 'cube' + i, position: [0, 2 + CUBE + 2 * CUBE * i, 0], primitive: box(2 * CUBE, 2 * CUBE, 2 * CUBE)});
-    bodies.push({id: 'cube' + i, mode: 'dynamic', shape: {kind: 'box', halfExtents: [CUBE, CUBE, CUBE]}, density: 400});
-  }
-  return {format: 'this.world/1', scene: {version: '2', nodes}, simulation: {bodies}};
-}
-const WALL = 3, THICK = .01;
-/** A ball shot at a wall two centimetres thick, in zero gravity. `through` puts the wall in a group the ball ignores. */
-function shot(speed, restitution, radius, through = false) {
-  return {format: 'this.world/1', scene: {version: '2', nodes: [
-    {id: 'wall', position: [WALL, 5, 0], primitive: box(2 * THICK, 2, 2)},
-    {id: 'ball', position: [2, 5, 0], primitive: {kind: 'sphere', radius}}]},
-  simulation: {gravity: [0, 0, 0], bodies: [
-    {id: 'wall', mode: 'fixed', shape: {kind: 'box', halfExtents: [THICK, 1, 1]}, restitution, ...(through ? {collisionGroups: [2, 2]} : {})},
-    {id: 'ball', mode: 'dynamic', shape: {kind: 'sphere', radius}, density: 2000, velocity: [speed, 0, 0], restitution,
-      ...(through ? {collisionGroups: [1, 1]} : {})}]}};
-}
-const free = gravity => ({format: 'this.world/1', scene: {version: '2', nodes: [{id: 'probe', position: [0, 50, 0], primitive: {kind: 'sphere', radius: .2}}]},
-  simulation: {gravity: [0, gravity, 0], bodies: [{id: 'probe', mode: 'dynamic', shape: {kind: 'sphere', radius: .2}, density: 1000}]}});
-
-test('on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is not accounted for is reported',async t=>{
+test('on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is missing is the integrator\'s',async t=>{
   const report = [];
   // tan 20° = 0.364: friction 0.6 holds the block.
   const held = await createWorld(slope(.6));
@@ -93,10 +49,11 @@ test('on a slope: a block held by friction stays, a block that slides follows g(
     ok(deepest > -2e-4, `μ=${mu}: sinks ${-deepest} m`);
     // Energy per kilogram: height lost, motion gained, work of Coulomb friction over the distance slid.
     const lost = G * state.slid * Math.sin(THETA), gained = speed * speed / 2, friction = mu * G * Math.cos(THETA) * state.slid;
-    const unexplained = (lost - gained - friction) / lost;
-    ok(Math.abs(unexplained) < .02, `μ=${mu}: ${unexplained} of the potential energy is unaccounted for`);
+    const missing = (lost - gained - friction) / lost, owed = (1 - mu / Math.tan(THETA)) / 240;
+    // A body that has moved a·h²·N(N+1)/2 at the speed a·h·N lacks one part in N of the energy, less what friction took.
+    near(missing, owed, mu ? 3e-4 : 3e-5, `μ=${mu}: share of the potential energy that is missing`);
     report.push({mu, slidMetres: state.slid, lawMetres: exact, steppedLawMetres: law, remainderMetres: state.slid - law, speed, lawSpeed: a, penetrationMetres: -deepest,
-      unexplainedEnergyFraction: unexplained, msPerTick: Number(cost.toFixed(3))});
+      missingEnergyFraction: missing, msPerTick: Number(cost.toFixed(3))});
   }
   // The measures see a wrong sign: uphill, or friction that pushes, is far outside them.
   const [, slipping] = report, wrongSign = -slipping.lawMetres, aiding = G * (Math.sin(THETA) + .2 * Math.cos(THETA)) / 2;
@@ -214,7 +171,7 @@ test('reading diagnostics changes nothing: the same journal and checkpoint with 
   }
 });
 
-test('under refinement: free fall and a frictionless slope converge at first order; with friction and in a stack the remainder is reported, not explained',async t=>{
+test('under refinement: free fall and a frictionless slope converge at first order; the depth of a stack does not depend on the step',async t=>{
   const ramp = [0, 0, Math.sin(-THETA / 2), Math.cos(-THETA / 2)], rows = [];
   for (const dt of [1 / 60, 1 / 120, 1 / 240]) {
     const steps = Math.round(1 / dt), row = {dt};
@@ -250,7 +207,7 @@ test('under refinement: free fall and a frictionless slope converge at first ord
     rows.forEach(row => near(row[key], a * row.dt / 8, a * row.dt / 8 * (key === 'fall' ? 2e-3 : 2e-2), `${key} at dt ${row.dt}`));
     for (let i = 1; i < rows.length; i++) ok(rows[i - 1][key] / rows[i][key] > 1.95 && rows[i - 1][key] / rows[i][key] < 2.05, `${key} halves: ${rows.map(row => row[key])}`);
   }
-  // With friction the remainder is not that term, and in a stack the depth does not vanish with the step: reported as measured.
+  // With friction a sub-step's worth of speed comes on top, and a stack is as deep at any step: rigid-remainders.test.mjs says why.
   for (const row of rows) ok(Math.abs(row.frictionSlope) < .02 && row.stackPenetration > 0 && row.stackPenetration < 4e-3, JSON.stringify(row));
   t.diagnostic(JSON.stringify(rows));
 });

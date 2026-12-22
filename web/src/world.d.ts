@@ -35,6 +35,11 @@ export type WorldDocument = {
     actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
     bodies?: (({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       activation?: never; resizeBox?: never; velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
+      /**
+       * Dynamic bodies only. A body slower than 0.1 m/s for half a second is put to sleep until something touches it,
+       * even on a slope it should slide down; `false` keeps it awake, at the price of a body that never costs nothing.
+       */
+      canSleep?: false;
       collisionGroups?: CollisionGroups} & (
         {sensor?: never; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |

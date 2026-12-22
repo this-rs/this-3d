@@ -51,7 +51,8 @@ function normalize(source,assetCatalog){
     entityIds.add(a.id);
   }
   for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox'],'body');
+    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox','canSleep'],'body');
+    if(b.canSleep!==undefined&&(b.canSleep!==false||b.mode!=='dynamic'))throw new TypeError('canSleep is false on a dynamic body, or absent');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
     if(b.activation!==undefined){
