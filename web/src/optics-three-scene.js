@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, Color, CylinderGeometry, DoubleSide, Euler, FrontSide, Matrix4,
+  BoxGeometry, CapsuleGeometry, Color, CylinderGeometry, DoubleSide, Euler, FrontSide, Matrix4,
   Mesh, MeshPhysicalMaterial, PlaneGeometry, Quaternion, SphereGeometry, Vector3,
 } from 'three';
 import {validateSceneV2} from './scene-schema.js';
@@ -130,6 +130,9 @@ function primitive(g,authored){
       p.thetaStart===0 && p.thetaLength===2*Math.PI){
     result={kind:'cylinder',radius:p.radiusTop,height:p.height};
     make=()=>new CylinderGeometry(p.radiusTop,p.radiusBottom,p.height,p.radialSegments,p.heightSegments);
+  }else if(g.type==='CapsuleGeometry'){
+    result={kind:'capsule',radius:p.radius,halfHeight:p.height/2};
+    make=()=>new CapsuleGeometry(p.radius,p.height,p.capSegments,p.radialSegments,p.heightSegments);
   }else if(g.type==='PlaneGeometry'){
     const quad=authored==='quad';
     result=quad ? {kind:'quad',width:p.width,height:p.height} : {kind:'plane',width:p.width,depth:p.height};
@@ -226,13 +229,13 @@ export function captureOpticsScene({scene,camera,objects,target},source){
   const assign=captureMaterials(doc);
   for(const node of doc.nodes){
     const o=objects.get(node.id);
-    require(!node.parent && node.primitive && ['sphere','box','cylinder','plane','quad'].includes(node.primitive.kind) &&
+    require(!node.parent && node.primitive && ['sphere','box','cylinder','capsule','plane','quad'].includes(node.primitive.kind) &&
       o?.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && o.parent===scene && o.name===node.id &&
       !o.children.length && o.onBeforeRender===Mesh.prototype.onBeforeRender,'expected root primitive '+node.id);
     transform(o);
     const p=primitive(o.geometry,node.primitive.kind);
     if(p.kind!==node.primitive.kind)node.primitive=p;
-    else for(const [k,v] of Object.entries(p))set(node.primitive,k,v,k==='radius' ? .5 : 1);
+    else for(const [k,v] of Object.entries(p))set(node.primitive,k,v,k==='radius' || k==='halfHeight' ? .5 : 1);
     vector(node,'position',o.position);
     const scale=Array.isArray(node.scale)?new Vector3(...node.scale):new Vector3().setScalar(node.scale??1);
     if(!o.scale.equals(scale))node.scale=o.scale.toArray();

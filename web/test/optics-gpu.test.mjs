@@ -15,11 +15,12 @@ test('GPU optics accepts a detached snapshot of the demo and analytic transforme
   equal(demo.nodes[0].position[0],0);
   equal(demo.materials[0].ior,1.52);
   deepEqual(validateGpuOpticsScene(snap),snap);
-  for (const kind of ['sphere','box','cylinder']) {
+  for (const kind of ['sphere','box','cylinder','capsule']) {
     const scene = {...source,nodes:[
       {...lens,primitive:{kind},rotation:[25,90,0],scale:[1,2,1.1]},
       {...lens,id:'hidden',visible:false},
       {id:'floor',primitive:{kind:'plane'}},
+      {id:'mark',primitive:{kind:'arrow',length:2}},
     ]};
     deepEqual(validateGpuOpticsScene(scene),scene);
   }
@@ -30,7 +31,7 @@ test('unsupported GPU inputs fail explicitly rather than losing scene content',(
   const reject = (change,error)=>throws(()=>validateGpuOpticsScene({...source,...change}),error);
   reject({nodes:[lens,{...lens,id:'water'}]},/one visible/);
   reject({nodes:[{...lens,primitive:{kind:'plane'}}]},/closed/);
-  reject({nodes:[{...lens,primitive:{kind:'arrow'}}]},/root/);
+  reject({nodes:[{...lens,primitive:{kind:'arrow'}}]},/convex/);
   reject({nodes:[lens,{...lens,id:'child',parent:lens.id}]},/root/);
   reject({nodes:[{id:'tri',mesh:{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}}]},/root/);
   reject({materials:[{id:'glass',opacity:0.5}]},/alpha/);
