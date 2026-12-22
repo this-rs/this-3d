@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8"><title>Cost of a pose</title><link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"@this-rs/3d/pose-graph":"/presentation/pose-graph.js"}}</script>
+<p id="result"></p>
+<script type="module">
+import {measureNames, measurePoseGraph} from '/support/pose-graph-bench.mjs';
+// One size at a time, so that no script runs for long.
+window.poseCost = (kind, options) => (kind === 'names' ? measureNames : measurePoseGraph)(options);
+document.getElementById('result').textContent = 'ready';
+</script>

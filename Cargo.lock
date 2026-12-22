@@ -641,6 +641,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-json"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "this-3d-kinematics"
 version = "0.1.0"
 dependencies = [
@@ -676,12 +684,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-pose"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "this-3d-json",
+]
+
+[[package]]
 name = "this-3d-session"
 version = "0.1.0"
 dependencies = [
- "serde",
  "serde_json",
  "sha2",
+ "this-3d-json",
 ]
 
 [[package]]

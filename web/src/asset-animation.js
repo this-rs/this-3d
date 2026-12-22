@@ -1,6 +1,7 @@
 import {NumberKeyframeTrack, Quaternion, QuaternionKeyframeTrack, VectorKeyframeTrack} from 'three';
 import {MOTION_STEP} from './motion.js';
 import {isAssetId} from './asset-catalog.js';
+import {createGraphAnimator} from '../presentation/pose-three.js';
 
 const MAX_CLIPS = 64;
 const MAX_TRACKS = 256;
@@ -80,8 +81,13 @@ function bindTrack(track, visual, root, account) {
   return {node, field, size, lastTime: times[times.length - 1], interpolant};
 }
 
-/** Animation operates on a dedicated visual subtree, not on simulated poses. */
-export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerSecond = DEFAULT_TICK_RATE} = {}) {
+/**
+ * Animation operates on a dedicated visual subtree, not on simulated poses.
+ * With `graph`, the approved clips are played by a pose graph: its states,
+ * transitions and fades, and its state kept by the host, instead of `play`
+ * and `crossfade`.
+ */
+export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerSecond = DEFAULT_TICK_RATE, graph} = {}) {
   if (visualRoot?.isObject3D !== true || !Array.isArray(clips) || clips.length > MAX_CLIPS ||
       !Array.isArray(approvedNames) || !approvedNames.length || approvedNames.length > MAX_CLIPS ||
       !approvedNames.every(validName) || new Set(approvedNames).size !== approvedNames.length ||
@@ -114,6 +120,12 @@ export function createAssetAnimator(visualRoot, clips, {approvedNames, ticksPerS
       return row;
     });
     bank.set(name, {duration: clip.duration, tracks});
+  }
+  if (graph !== undefined) {
+    const {clips: options = {}, ...document} = graph ?? {};
+    for (const name of Object.keys(options)) if (!bank.has(name)) throw new RangeError('Unapproved animation clip: ' + name);
+    return createGraphAnimator(visualRoot, approvedNames.map(name => byName.get(name)),
+      {...document, ticksPerSecond, clips: Object.fromEntries(approvedNames.map(name => [name, options[name] ?? {}]))});
   }
 
   let playing, fade, lastSampledTick;

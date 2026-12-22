@@ -161,7 +161,7 @@ test('root motion submitted as an actor command meets a wall; the visual blend n
 test('malformed poses, layers and budgets are refused',()=>{
   const base=pose(0,0);
   for(const bad of [null,[],{a:{rotation:[0,0,0,2]}},{a:{rotation:[0,0,0]}},{a:{rotation:[0,0,NaN,1]}},{a:{position:[0,0]}},
-    {a:{scale:[1,1,1]}},{a:[0,0,0,1]}])throws(()=>blendPoses(bad),RangeError);
+    {a:{shear:[1,1,1]}},{a:{scale:[1,1]}},{a:{scale:[1,1,Infinity]}},{a:[0,0,0,1]}])throws(()=>blendPoses(bad),RangeError);
   for(const layers of [[{pose:base,weight:1.5}],[{pose:base,weight:-.1}],[{pose:base,mask:{arm:2}}],[{pose:base,mask:['arm']}],
     [{pose:{ghost:{rotation:[0,0,0,1]}}}],[{pose:base,additive:true}],Array.from({length:17},()=>({pose:base})),'layers'])
     throws(()=>blendPoses(base,layers),RangeError);

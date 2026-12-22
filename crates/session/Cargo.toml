@@ -6,6 +6,6 @@ description = "Native client of a this-3d session: its messages in JSON or compa
 publish = false
 
 [dependencies]
-serde = "1.0"
+this-3d-json = { path = "../json" }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sha2 = "0.11"

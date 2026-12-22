@@ -1,8 +1,20 @@
-// Cost of one graph pose and one graph advance for a rig of a given size.
-// Shared by the pose-graph test and docs/pose-graph.md. Not part of the published API.
+// Cost of one graph pose and one graph advance for a rig of a given size, and
+// of what a pose is written into. Shared by the pose-graph test, by
+// scripts/pose-cost.mjs and by the page it opens in a browser. Not part of
+// the published API.
 import {GRAPH_FORMAT, admitPoseGraph, advanceGraph, encodeGraphState, initialGraphState, poseOf} from '@this-rs/3d/pose-graph';
 
 const about=(axis,angle)=>{const s=Math.sin(angle/2);return [axis[0]*s,axis[1]*s,axis[2]*s,Math.cos(angle/2)];};
+/**
+ * Median microseconds of one `work(k)` over `rounds` rounds. A browser tells the time in steps of up to a tenth of a
+ * millisecond, so that a round lasts as many calls as it takes to pass `least` milliseconds.
+ */
+function median(work,{rounds,least}){
+  let calls=1, k=0;
+  const round=()=>{const start=performance.now();for(let i=0;i<calls;i++)work(k++);return performance.now()-start;};
+  while(round()<least&&calls<1<<16)calls*=2;
+  return Array.from({length:rounds},()=>1000*round()/calls).sort((a,b)=>a-b)[rounds>>1];
+}
 
 /** A chain of `bones` bones, three looping clips posing every one of them, and a walk/run blend reached by a fade. */
 export function benchGraph(bones){
@@ -20,25 +32,30 @@ export function benchGraph(bones){
 }
 
 /**
- * Median time of one `poseOf` in a steady blend of two clips, of one `poseOf`
- * while that blend fades in from another state, and of one `advanceGraph`.
+ * Time of one `poseOf` in a steady blend of two clips, of one `poseOf` while
+ * that blend fades in from another state, and of one `advanceGraph`.
  */
-export function measurePoseGraph({bones,samples=200}){
-  const graph=benchGraph(bones), parameters={speed:3};
-  let state=initialGraphState(graph);
-  const fading=[], steady=[], advance=[];
-  const median=list=>list.sort((a,b)=>a-b)[list.length>>1];
-  const timed=(list,work)=>{const start=performance.now();const out=work();list.push((performance.now()-start)*1000);return out;};
+export function measurePoseGraph({bones,rounds=41,least=2}){
+  const graph=benchGraph(bones), parameters={speed:3}, options={rounds,least}, states=[initialGraphState(graph)];
+  while(states.length<480)states.push(advanceGraph(graph,states.at(-1),parameters));
   // Odd ticks fall between keys, so every bone is interpolated in every clip.
-  for(let i=0;i<samples;i++){
-    state=timed(advance,()=>advanceGraph(graph,state,parameters));
-    timed(fading,()=>poseOf(graph,state,parameters));
-  }
-  while(state.fade)state=advanceGraph(graph,state,parameters);
-  for(let i=0;i<samples;i++){
-    state=advanceGraph(graph,state,parameters);
-    timed(steady,()=>poseOf(graph,state,parameters));
-  }
-  return {bones,steadyMicroseconds:median(steady),fadingMicroseconds:median(fading),advanceMicroseconds:median(advance),
-    stateCharacters:encodeGraphState(graph,advanceGraph(graph,initialGraphState(graph),parameters)).length};
+  const fading=states.slice(1,400).filter(({tick})=>tick%2), steady=states.slice(-60).filter(({tick})=>tick%2), at=(list,k)=>list[k%list.length];
+  return {bones,steadyMicroseconds:median(k=>poseOf(graph,at(steady,k),parameters),options),fadingMicroseconds:median(k=>poseOf(graph,at(fading,k),parameters),options),
+    advanceMicroseconds:median(k=>advanceGraph(graph,at(states,k),parameters),options),stateCharacters:encodeGraphState(graph,states[1]).length};
+}
+
+/**
+ * Nanoseconds a bone costs to write into an object that names every bone:
+ * an empty one that gets them one by one, and a copy of one that has them.
+ * Then into a row of numbers. A pose is one object of that many names.
+ */
+export function measureNames({bones,rounds=41,least=2}){
+  const names=Array.from({length:bones},(_,i)=>'bone'+i), blank=Object.fromEntries(names.map(name=>[name,null])), row=new Float64Array(bones), options={rounds,least};
+  let kept=0;
+  const each=work=>1000*median(work,options)/bones, out={bones,
+    addedNanoseconds:each(k=>{const pose={};for(const name of names)pose[name]=k;kept+=pose.bone0;}),
+    copiedNanoseconds:each(k=>{const pose={...blank};for(const name of names)pose[name]=k;kept+=pose.bone0;}),
+    rowNanoseconds:each(k=>{for(let i=0;i<bones;i++)row[i]=k+i;kept+=row[0];})};
+  if(!Number.isFinite(kept))throw new Error('nothing was kept');
+  return out;
 }
