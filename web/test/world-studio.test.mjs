@@ -66,7 +66,8 @@ test('a refusal changes nothing and names its author; undo and redo give back th
     equal(changed.parted.id, 'ball');
     deepEqual([studio.canUndo, studio.canRedo], [true, false]);
     const back = await studio.undo();
-    deepEqual([back.parted.id, studio.tick, studio.canUndo, studio.canRedo, studio.trace, studio.pose('ball')], ['ball', 90, false, true, before, pose]);
+    deepEqual([back.parted.id, studio.tick, studio.canUndo, studio.canRedo, studio.pose('ball')], ['ball', 90, false, true, pose]);
+    ok(JSON.stringify(studio.trace) === JSON.stringify(before), 'the run is the first one again');
     await studio.redo();
     deepEqual(studio.trace.length, COMPARED);
     same(studio, (await apart(studio.document, 90)).states);

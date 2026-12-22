@@ -102,6 +102,10 @@ test('every part of a document has its command, and undo gives back the very sam
     editor.undo(editor.revision);
     equal(JSON.stringify(editor.snapshot()),text,kind+' is undone to the letter');
   }
+  // A node draws one thing: given a mesh, it lets go of its primitive.
+  editor.commit(editor.revision,[{kind:'setNode',id:'plate',fields:{mesh:{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}}}]);
+  const {mesh,primitive}=nodeIn(editor.snapshot(),'plate');
+  deepEqual([mesh.indices,primitive],[[0,1,2],undefined]);
 });
 
 test('a node changes parent and stays where it is, by Three\'s own scene graph',()=>{

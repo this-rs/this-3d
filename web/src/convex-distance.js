@@ -1,11 +1,11 @@
 // The distance between two convex shapes, in double precision. The backend's
 // own is an iteration in single precision that stops early on curved shapes:
-// two capsules can come out millimetres off (measured in docs/world-tools.md).
+// two capsules can come out millimetres off (measured in docs/world-contacts.md).
 //
 // A sphere, a capsule and every flat-faced shape are a few points and a
 // radius: between two of those the iteration (Gilbert, Johnson and Keerthi)
 // ends on the exact pair of features. A cylinder is curved all the way and is
-// approached to a hundred-millionth of the distance.
+// approached, to a fraction of a micrometre.
 const plus=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], minus=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], times=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2], cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 /** The three axes of a frame turned by the quaternion [x, y, z, w]. */

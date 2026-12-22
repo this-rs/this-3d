@@ -127,13 +127,27 @@ async function witness(engine) {
     assert.deepEqual(await browser.evaluate(() => [worldStudio.studio.document.scene.nodes.some(({id}) => id === 'cube-1'), worldStudio.studio.canUndo, worldStudio.studio.canRedo, document.getElementById('undo').disabled, document.getElementById('redo').disabled]), [true, true, false, false, true]);
     if (cost.gpu.status === 'ok') await until('The GPU is no longer timed', () => worldStudio.gpu.report().passes.scene?.samples > 0);
 
-    // 8. The keyboard goes along the tabs, and the page holds in the width of a phone.
+    // 8. What was made can be taken away and brought back: the document as text, opened again; one the world refuses is not.
+    await press('copy'); await until('Nothing was copied', said => said.includes(document.getElementById('said').textContent), [t.copied, t.byHand]);
+    const text = JSON.stringify(await browser.evaluate(() => worldStudio.studio.document));
+    const paste = value => browser.evaluate(value => { document.getElementById('commands').value = value; document.getElementById('send').click(); }, value);
+    await paste(text.replace('"mode":"dynamic"', '"mode":"liquid"'));
+    await until('No refusal of the document', () => document.getElementById('said').dataset.kind === 'refused');
+    assert.ok((await told()).said.includes(t.seen('ball')), (await told()).said);
+    await paste(text); await until('The document was not opened', () => worldStudio.studio.revision === 0 && document.getElementById('said').dataset.kind === 'ready');
+    assert.equal(JSON.stringify(await browser.evaluate(() => worldStudio.studio.document)).length, text.length);
+    // From the view: the space bar plays, the arrows go tick by tick.
+    const key = key => browser.evaluate(key => { const view = document.getElementById('view'); view.focus(); view.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true})); }, key);
+    await go(30); await key('ArrowRight'); await until('Not one on', () => worldStudio.studio.tick === 31); await key('ArrowLeft'); await until('Not one back', () => worldStudio.studio.tick === 30);
+    await key(' '); await until('The space bar does not play', () => worldStudio.studio.tick > 31); await key(' '); assert.equal(await browser.evaluate(() => worldStudio.playing), false);
+
+    // 9. The keyboard goes along the tabs, and the page holds in the width of a phone.
     const keyed = await browser.evaluate(() => { document.getElementById('tab-cost').focus(); document.getElementById('tab-cost').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true})); return [document.activeElement.id, document.getElementById('panel-edit').hidden, document.getElementById('panel-cost').hidden]; });
     assert.deepEqual(keyed, ['tab-edit', false, true]);
     await browser.evaluate(source => { const frame = document.createElement('iframe'); Object.assign(frame, {id: 'phone', src: source}); frame.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:780px'; document.body.append(frame); }, page);
     await until('No phone', () => !!document.getElementById('phone').contentWindow.worldStudio);
-    const phone = await browser.evaluate(() => { const {contentDocument: inner} = document.getElementById('phone'), edge = inner.documentElement.clientWidth; return {edge, wide: inner.documentElement.scrollWidth, out: [...inner.querySelectorAll('button, input, select, textarea, canvas, p, h1, h2')].filter(item => item.offsetParent && (item.getBoundingClientRect().right > edge + 1 || item.getBoundingClientRect().left < -1)).map(item => item.id || item.textContent), low: [...inner.querySelectorAll('button')].filter(item => item.offsetParent && item.getBoundingClientRect().height < 44).length}; });
-    assert.deepEqual([phone.wide <= phone.edge, phone.out, phone.low], [true, [], 0], JSON.stringify(phone));
+    const phone = await browser.evaluate(() => { const {contentDocument: inner} = document.getElementById('phone'), edge = inner.documentElement.clientWidth; return {edge, view: inner.getElementById('view').clientWidth, wide: inner.documentElement.scrollWidth, out: [...inner.querySelectorAll('button, input, select, textarea, canvas, p, h1, h2')].filter(item => item.offsetParent && (item.getBoundingClientRect().right > edge + 1 || item.getBoundingClientRect().left < -1)).map(item => item.id || item.textContent), low: [...inner.querySelectorAll('button')].filter(item => item.offsetParent && item.getBoundingClientRect().height < 44).length}; });
+    assert.deepEqual([phone.wide <= phone.edge, phone.view > .95 * phone.edge, phone.out, phone.low], [true, true, [], 0], JSON.stringify(phone));
     assert.deepEqual(await browser.evaluate(() => window.wrong), []);
     console.log(`World studio browser check: OK (${browser.version}) ${JSON.stringify({parted: {tick: parted.tick, id: parted.id}, force, weight: Math.round(weight * 1000) / 1000, red: [pressed.count, falling.count], gpu: cost.gpu.status, last: LAST_TICK})}`);
   } finally {

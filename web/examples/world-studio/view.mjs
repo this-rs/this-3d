@@ -21,7 +21,7 @@ $('studio').innerHTML = `<header><h1>${t.title}</h1><p>${t.subtitle}</p></header
 <div class="stage"><canvas id="view" tabindex="0" aria-label="${t.view}"></canvas><div class="clock"><span id="tick">0</span><small id="seconds"></small></div></div>
 <aside><div role="tablist">${TABS.map(name => `<button role="tab" id="tab-${name}" aria-controls="panel-${name}" aria-selected="${name === 'edit'}">${t[name]}</button>`).join('')}</div>
 <section role="tabpanel" id="panel-edit"><form id="form"><label>${t.selected}<select id="who"></select></label><div id="fields"></div></form>
-<div class="row wide"><button id="undo">${t.undo}</button><button id="redo">${t.redo}</button><button id="add">${t.add}</button></div>
+<div class="row wide"><button id="undo">${t.undo}</button><button id="redo">${t.redo}</button><button id="add">${t.add}</button><button id="copy">${t.copy}</button></div>
 <h2>${t.batch}</h2><p class="note">${t.batchNote}</p><textarea id="commands" spellcheck="false" aria-label="${t.batch}"></textarea>
 <div class="row wide"><button id="send" class="main">${t.send}</button><button id="example">${t.example}</button></div><ol class="batch" id="echo"></ol></section>
 <section role="tabpanel" id="panel-contacts" hidden><h2 id="contacts-title"></h2><div class="scroll"><table id="contacts"></table></div><p class="note">${t.contactsNote}</p></section>
@@ -30,8 +30,10 @@ $('studio').innerHTML = `<header><h1>${t.title}</h1><p>${t.subtitle}</p></header
 <div class="time"><button id="restart" aria-label="${t.restart}">|◀</button><button id="back" aria-label="${t.back}">◀</button><button id="play" class="main">${t.play}</button><button id="next" aria-label="${t.next}">▶|</button><input id="at" type="range" min="0" max="${LAST_TICK}" value="0" aria-label="${t.at}"></div>
 <p id="said" role="status" data-kind="ready"></p>`;
 
-const studio = await createStudio(yard, {commands: pace}), canvas = $('view'), gl = canvas.getContext('webgl2', {antialias: true});
-let gpu, view, chosen = 'ball', playing = false, parted = null, previous = null, tab = 'edit', arrows, frame;
+// Whoever holds the page may say what it opens on: `worldStudioOpen = {document, tick, chosen, tab}`.
+const wanted = globalThis.worldStudioOpen ?? {}, canvas = $('view'), gl = canvas.getContext('webgl2', {antialias: true});
+let studio = await createStudio(wanted.document ?? yard, {commands: pace}).catch(() => createStudio(yard, {commands: pace}));
+let gpu, view, chosen = wanted.chosen ?? 'ball', playing = false, parted = null, previous = null, tab = 'edit', arrows, frame;
 
 // --- The viewport.
 const UP = new Vector3(0, 1, 0), m = new Matrix4(), q = new Quaternion(), from = new Vector3(), way = new Vector3(), size = new Vector3(), box = new Box3();
@@ -45,7 +47,13 @@ function mount() {
   for (const extra of [...arrows, frame]) { extra.renderOrder = 9; extra.frustumCulled = false; extra.raycast = () => {}; view.scene.add(extra); }
   resize();
 }
-function resize() { const {clientWidth: w, clientHeight: h} = canvas; if (w && h) view.resize(w, h, Math.min(2, devicePixelRatio)); }
+function resize() {
+  const {clientWidth: w, clientHeight: h} = canvas, {fov} = studio.document.scene.camera ?? {};
+  if (!w || !h) return;
+  // On a phone held upright the view opens up instead of cutting the sides off.
+  if (fov) view.camera.fov = 360 / Math.PI * Math.atan(Math.tan(fov * Math.PI / 360) * Math.max(1, 1.05 * h / w));
+  view.resize(w, h, Math.min(2, devicePixelRatio));
+}
 function draw() {
   for (const node of studio.document.scene.nodes) {
     const pose = node.parent === undefined && studio.pose(node.id), object = view.objects.get(node.id);
@@ -117,6 +125,7 @@ function echo(batch, findings = []) {
   const guilty = new Set(findings.map(({command}) => command)), others = new Set(findings.flatMap(finding => finding.with ?? []));
   put('echo', batch.map((command, i) => `<li class="${guilty.has(i) ? 'guilty' : others.has(i) ? 'with' : ''}">${escape(JSON.stringify(command))}</li>`).join(''));
 }
+const keepChoice = () => { if (!studio.document.scene.nodes.some(({id}) => id === chosen)) chosen = studio.document.scene.nodes[0].id; };
 async function commit(batch, typed = false) {
   if (!batch.length) return say(t.nothing);
   playing = false;
@@ -126,8 +135,7 @@ async function commit(batch, typed = false) {
     previous = before; parted = done.parted;
     const renamed = batch.find(({kind, id, of = 'node'}) => kind === 'rename' && of === 'node' && id === chosen);
     if (renamed) chosen = renamed.to;
-    if (!studio.document.scene.nodes.some(({id}) => id === chosen)) chosen = studio.document.scene.nodes[0].id;
-    mount();
+    keepChoice(); mount();
     if (!typed) $('commands').value = JSON.stringify(batch, null, 1);
   }
   outcome(done); refresh();
@@ -178,8 +186,8 @@ function loop(now) {
 // --- What the person does.
 $('form').onsubmit = event => { event.preventDefault(); commit(asked()); };
 $('who').onchange = event => { chosen = event.target.value; refresh(); };
-$('undo').onclick = async () => { const before = studio.trace, done = await studio.undo(); previous = before; parted = done.parted; if (!studio.document.scene.nodes.some(({id}) => id === chosen)) chosen = studio.document.scene.nodes[0].id; mount(); outcome(done, t.undone); refresh(); };
-$('redo').onclick = async () => { const before = studio.trace, done = await studio.redo(); previous = before; parted = done.parted; if (!studio.document.scene.nodes.some(({id}) => id === chosen)) chosen = studio.document.scene.nodes[0].id; mount(); outcome(done, t.redone); refresh(); };
+$('undo').onclick = async () => { const before = studio.trace, done = await studio.undo(); previous = before; parted = done.parted; keepChoice(); mount(); outcome(done, t.undone); refresh(); };
+$('redo').onclick = async () => { const before = studio.trace, done = await studio.redo(); previous = before; parted = done.parted; keepChoice(); mount(); outcome(done, t.redone); refresh(); };
 let serial = 0;
 $('add').onclick = async () => {
   let id; do id = 'cube-' + ++serial; while (studio.document.scene.nodes.some(node => node.id === id));
@@ -191,8 +199,28 @@ $('example').onclick = () => { $('commands').value = JSON.stringify(EXAMPLE, nul
 $('send').onclick = () => {
   let batch;
   try { batch = JSON.parse($('commands').value); } catch (error) { return say(`<b>${t.refused}</b> ${escape(error.message)}`, 'refused'); }
+  if (batch?.format) return open(batch);
   commit(Array.isArray(batch) ? batch : [batch], true);
 };
+// A whole document instead of a batch: the studio starts again on it.
+async function open(document) {
+  let next;
+  try { next = await createStudio(document, {commands: pace}); }
+  catch (error) { return say(`<b>${t.refused}</b> ${escape(error.message)}${error.place ? ` (${t.seen(escape(error.place.id ?? error.place.path))})` : ''}`, 'refused'); }
+  playing = false; studio.dispose(); studio = next; previous = parted = null;
+  keepChoice(); mount(); echo([]); say(t.opened(escape(document.scene.title ?? '')))
+  refresh();
+}
+$('copy').onclick = async () => {
+  const text = JSON.stringify(studio.document, null, 1);
+  try { await navigator.clipboard.writeText(text); say(t.copied); }
+  // Not allowed here: it is put where it can be copied by hand.
+  catch { $('commands').value = text; $('commands').select(); say(t.byHand); }
+};
+canvas.addEventListener('keydown', event => {
+  const key = {' ': 'play', ArrowLeft: 'back', ArrowRight: 'next', Home: 'restart'}[event.key];
+  if (key) { event.preventDefault(); $(key).click(); }
+});
 $('play').onclick = async () => { if (!playing && studio.tick >= LAST_TICK) await studio.seek(0); playing = !playing; was = performance.now(); late = 0; clock(); PANELS[tab](); };
 $('restart').onclick = () => visit(0); $('back').onclick = () => visit(studio.tick - 1); $('next').onclick = () => visit(studio.tick + 1);
 $('at').oninput = event => visit(Number(event.target.value));
@@ -212,10 +240,11 @@ canvas.addEventListener('pointerup', event => {
 });
 const seen = new ResizeObserver(() => { resize(); draw(); if (tab === 'compare') compare(); });
 
-mount(); seen.observe(canvas);
-await studio.seek(75); say(t.ready); refresh();
+keepChoice(); mount(); seen.observe(canvas);
+await studio.seek(wanted.tick ?? 75); say(t.ready); refresh();
+if (TABS.includes(wanted.tab)) $('tab-' + wanted.tab).click();
 const weigh = async () => { heap = await readHeap(); if (tab === 'cost') cost(); };
 weigh(); setInterval(weigh, 3000);
 requestAnimationFrame(loop);
 // For whoever drives the page: the same studio the page shows.
-globalThis.worldStudio = {studio, draw, get chosen() { return chosen; }, get playing() { return playing; }, get gpu() { return gpu; }, memory};
+globalThis.worldStudio = {get studio() { return studio; }, draw, get tab() { return tab; }, get chosen() { return chosen; }, get playing() { return playing; }, get gpu() { return gpu; }, memory};

@@ -99,6 +99,10 @@ jobs:
         run: |
           if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/pose-cost.mjs blink --budget; else node scripts/pose-cost.mjs --budget; fi
         working-directory: web
+      - name: Cost of the tools of a world, in Node and in a browser, against a budget fixed in advance
+        run: |
+          if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/world-tools-browser.mjs blink --budget; else node scripts/world-tools-browser.mjs --budget; fi
+        working-directory: web
       - name: Controlled defects must be detected by their witnesses
         run: |
           if command -v google-chrome >/dev/null; then

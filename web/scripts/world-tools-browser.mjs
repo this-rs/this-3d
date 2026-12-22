@@ -6,7 +6,8 @@
 //
 // A trace taken in the browser is put against Node's, and against that of the
 // native runner named by THIS_3D_NATIVE_RUNNER, by `firstDivergence` itself.
-// `--budget` compares Node's figures with the thresholds written below.
+// `--budget` compares Node's figures with the thresholds written below; `--gpu`
+// refuses a software rasteriser.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
@@ -25,7 +26,7 @@ import {openDisplay, openEngine} from './support/engines.mjs';
 // Median milliseconds in Node for 256 bodies that never sleep, fixed on 2026-12-22 for the profile "GitHub-hosted
 // ubuntu-latest, Node 24" before it ever ran this: about four times what a two-core virtual machine (Node 22) had taken.
 const BUDGET = {keptMillis: 6, contactsMillis: 12, solverMillis: 20, entitiesMillis: 14, refuseMillis: 100};
-const root = fileURLToPath(new URL('..', import.meta.url)), fixture = '/test/fixtures/world-tools.html', options = process.argv.slice(2).filter(name => name.startsWith('--'));
+const root = fileURLToPath(new URL('..', import.meta.url)), fixture = '/test/fixtures/world-tools.html', options = process.argv.slice(2).filter(name => name.startsWith('--')), hardware = options.includes('--gpu');
 const allowed = path => path === fixture || ['/support/world-tools-bench.mjs', '/support/world-tools-fixture.mjs', '/test/support/portable-world-trace.mjs'].includes(path) ||
   /^\/(?:(?:src|authoring)\/[\w.-]+\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/[\w./-]+\.m?js)$/.test(path) && !path.includes('..');
 
@@ -80,7 +81,7 @@ async function witness(engine) {
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
   let browser;
   try {
-    browser = await openEngine(engine, {env: display?.env, headless: engine === 'blink'});
+    browser = await openEngine(engine, {env: display?.env, headless: engine === 'blink' && !hardware, gpu: hardware});
     await browser.goto(`http://127.0.0.1:${server.address().port}${fixture}`);
     const state = () => browser.evaluate(() => document.getElementById('result').textContent);
     for (let k = 0; await state() !== 'ready'; k++) { if (k > 150) throw new Error('The fixture did not start: ' + await state() + ', refused ' + requests.filter(path => !allowed(path))); await new Promise(done => setTimeout(done, 100)); }
@@ -112,7 +113,7 @@ async function witness(engine) {
       const {light, heavy} = gpu.passes;
       assert.ok(light.samples > 0 && heavy.samples > 0 && heavy.median > 3 * light.median, JSON.stringify(gpu));
     } else assert.equal(gpu.status, 'unsupported');
-    if (options.includes('--gpu')) assert.equal(gpu.status, 'ok', 'a timer was expected here');
+    if (hardware) assert.ok(gpu.renderer && !/swiftshader|llvmpipe|software/i.test(gpu.renderer), 'a graphics processor was expected here: ' + gpu.renderer);
 
     const rows = [];
     for (const bodies of [16, 64, 256]) rows.push({...await call('inspection', {bodies, rounds: 5, least: 30}), ...await call('editing', {bodies, rounds: 5, least: 30})});

@@ -42,6 +42,8 @@ test('at rest, the contacts carry the weight of what stands on them: on a body, 
       near(Math.hypot(impulse[0],impulse[2]),0,1e-5,'nothing sideways');
       // The four corners; on a mesh, also where an edge between two triangles crosses the face.
       ok(points.length===4||(points.length<=8&&!('impulse' in points[0])),points.length+' points');
+      // Neighbouring triangles, and two equal faces, share corners: each is told once.
+      ok(points.every(({position:p},i)=>points.every(({position:q},j)=>j<=i||Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])>1e-4)),'a corner told twice');
       for(const {normal} of points)deepEqual(normal.map(v=>Math.round(v*1e3)/1e3+0),[0,Math.sign(impulse[1]),0]);
     }
     // The points are the corners of the smaller face, on the surface they are on.

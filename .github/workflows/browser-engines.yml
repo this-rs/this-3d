@@ -32,3 +32,9 @@ jobs:
       - name: Level packs loaded and drawn in two more engines
         working-directory: web
         run: node scripts/level-pack-browser.mjs gecko webkit
+      - name: The tools of a world, modules in their cells and the studio in two more engines
+        working-directory: web
+        run: |
+          node scripts/world-tools-browser.mjs gecko webkit
+          node scripts/module-sandbox-browser.mjs gecko webkit
+          node scripts/world-studio-browser.mjs gecko webkit

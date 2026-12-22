@@ -67,6 +67,7 @@ test('memory, reads, messages and grants are bounded, and a fault ends the cell,
     ['more than '+MAX_READS+' reads in a tick']:'for(;;)await view.pose("walker");',
     'a message out of bounds':'return {state:"x".repeat(200000)};',
     'a read it was not granted: step':'__send({kind:"read",run:__run_of(),call:1,name:"step",args:[]});await new Promise(()=>{});',
+    'a read it was not granted: raycast':'__send({kind:"read",run:__run_of(),call:1,name:"raycast",args:[{}]});await new Promise(()=>{});',
     'a read it was not granted: observe':'__send({kind:"read",run:__run_of(),call:1,name:"observe",args:["walker"]});await new Promise(()=>{});',
     'a message that is not JSON':'__out.push("{");__send(1);await new Promise(()=>{});',
     'state exceeds 256 bytes':'return {state:"x".repeat(300)};',
@@ -118,7 +119,7 @@ test('nothing of the process is within reach: no require, no clock, no code from
   // Node does not promise that a context holds. Outside of it, in the same process, there is still nothing to take.
   const escaped=spawn(process.execPath,[...CELL_FLAGS,'-e',`
     const tried=work=>{try{return String(work());}catch(error){return error.code??error.name;}}, at=name=>process.getBuiltinModule('node:'+name);
-    process.send([tried(()=>at('fs').readFileSync(process.execPath)),tried(()=>at('fs').writeFileSync('/tmp/x','x')),tried(()=>at('child_process').execSync('id')),tried(()=>new (at('worker_threads').Worker)('1',{eval:true})),
+    process.send([tried(()=>at('fs').readFileSync(process.execPath).length),tried(()=>at('fs').writeFileSync('/tmp/x','x')),tried(()=>at('child_process').execSync('id')),tried(()=>new (at('worker_threads').Worker)('1',{eval:true})),
       tried(()=>Function('return 1')()),Object.keys(process.env).length]);`],{env:{},stdio:['ignore','ignore','ignore','ipc']});
   const [found]=await once(escaped,'message');
   escaped.kill();
