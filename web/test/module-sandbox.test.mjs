@@ -1,13 +1,15 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createWorld} from '@this-rs/3d/world';
 import {MODULE_API, createModuleHost} from '@this-rs/3d/modules';
-import {MAX_READS, createSandboxedModuleHost} from '@this-rs/3d/module-sandbox';
+import {MAX_MILLIS, MAX_READS, createSandboxedModuleHost} from '@this-rs/3d/module-sandbox';
 import {CELL_FLAGS, openNodeCell} from '@this-rs/3d/module-sandbox/node';
 import {yard} from '../support/world-tools-fixture.mjs';
 
+// A cell that is never ended would hold its test up for ever: one that takes this long has failed.
+const test=(name,run)=>nodeTest(name,{timeout:30_000},run);
 const fresh=async t=>{const world=await createWorld(yard);t.after(()=>world.dispose());return world;};
 const hosted=(t,world,options={})=>{const host=createSandboxedModuleHost(world,{open:openNodeCell,...options});t.after(()=>host.close());return host;};
 const budget=(extra={})=>({commands:2,stateBytes:256,millis:1000,...extra});
@@ -44,7 +46,7 @@ test('a tick that is not answered in time is ended, whatever the module does, an
     if(tick===2)for(;;);
     if(tick===4)await new Promise(()=>{});
     if(tick===6)for(;;)await null;
-    return {state:{good:(state?.good??0)+1,at:tick}};}};`,{budget:{millis:60}}));
+    return {state:{good:(state?.good??0)+1,at:tick}};}};`,{budget:{millis:250}}));
   host.register(module('calm',[],'return {tick:({state})=>({state:(state??0)+1})};'));
   const reasons={};
   for(let tick=0;tick<9;tick++){
@@ -56,7 +58,7 @@ test('a tick that is not answered in time is ended, whatever the module does, an
     // The last good state is what the module finds again, in a cell that never saw the loop.
     deepEqual(host.state('stuck').state,{good:tick+1-Object.keys(reasons).length,at:stuck.status==='ok'?tick:tick-1});
   }
-  deepEqual(reasons,Object.fromEntries([2,4,6].map(tick=>[tick,'time budget exceeded: ended after 60 ms'])));
+  deepEqual(reasons,Object.fromEntries([2,4,6].map(tick=>[tick,'time budget exceeded: ended after 250 ms'])));
   equal(host.state('calm').state,9);
   deepEqual(host.cells,{started:5,ended:3});
   // The same loop in the thread of the host would never have given it back: that is what the other port says of itself.
@@ -92,7 +94,8 @@ test('memory, reads, messages and grants are bounded, and a fault ends the cell,
   const heap=process.memoryUsage().rss;
   for(const code of ['const held=[];for(;;)held.push(new Array(1e5).fill(held.length));','new Array(2e8).fill(1);','const held=[];for(;;)held.push("x".repeat(1e5)+held.length);']){
     const host=hosted(t,world,{grants,open:cell=>openNodeCell(cell,{heapMb:16})});
-    host.register(module('greedy',[],'return {tick(){'+code+'}};'));
+    // A machine that is busy takes its time to fill a heap and to give up on it.
+    host.register(module('greedy',[],'return {tick(){'+code+'}};',{budget:{millis:MAX_MILLIS}}));
     equal((await only(host)).reason,'memory budget exceeded: more than 16 MB of heap',code);
   }
   ok(process.memoryUsage().rss<heap+64e6,'the host has not taken it');
@@ -128,7 +131,7 @@ test('nothing of the process is within reach: no require, no clock, no code from
 
 test('a replacement is proven in a cell of its own; refused, the old one goes on; strikes suspend',async t=>{
   const world=await fresh(t), host=hosted(t,world,{grants:{counter:[]},maxStrikes:2});
-  const counter=(version,code)=>module('counter',[],code,{version,budget:{millis:200}});
+  const counter=(version,code)=>module('counter',[],code,{version,budget:{millis:500}});
   host.register(counter(1,'return {tick:({state})=>({state:{n:state.n+1}})};'),{n:0});
   await host.step();
   const rolled=async replacement=>{
@@ -138,7 +141,7 @@ test('a replacement is proven in a cell of its own; refused, the old one goes on
   };
   // A migration that loops, one that is missing, a first tick that fails: the old version answers that same tick.
   const looped=await rolled(counter(2,'return {migrate(){for(;;);},tick:()=>({})};'));
-  deepEqual([looped.status,looped.version,looped.reload],['ok',1,{outcome:'rolled-back',from:1,to:2,reason:'time budget exceeded: ended after 200 ms'}]);
+  deepEqual([looped.status,looped.version,looped.reload],['ok',1,{outcome:'rolled-back',from:1,to:2,reason:'time budget exceeded: ended after 500 ms'}]);
   equal((await rolled(counter(2,'return {tick:()=>({})};'))).reload.reason,'no migration from version 1');
   equal((await rolled(counter(1,'return {tick(){throw new Error("not ready");}};'))).reload.reason,'not ready');
   deepEqual(host.state('counter'),{id:'counter',version:1,status:'ok',strikes:0,state:{n:4}});

@@ -17,14 +17,14 @@ const vector=(v,n,limit)=>Array.isArray(v)&&v.length===n&&v.every(x=>typeof x===
 export const capability=value=>typeof value==='string'&&(READS.includes(value)||/^(observe|intent|wrench):/.test(value)&&token(value.slice(value.indexOf(':')+1)));
 
 /** What every definition says of itself besides its code: identity, capabilities and budget. */
-export function readManifest({api,id,version,requires,budget}){
+export function readManifest({api,id,version,requires,budget},longest=1000){
   if(api!==MODULE_API)throw new TypeError('module: unsupported api '+String(api));
   if(!token(id)||!int(version,1,0x7fffffff))throw new TypeError('module: invalid identity, version or functions');
   if(!Array.isArray(requires)||requires.length>64||requires.some(c=>!capability(c))||
      new Set(requires).size!==requires.length)throw new TypeError('module: invalid capability list');
   only(budget,['commands','stateBytes','millis'],'budget');
   const {commands,stateBytes,millis}=budget;
-  if(!int(commands,0,LIMITS.commands)||!int(stateBytes,2,LIMITS.stateBytes)||(millis!==undefined&&!(typeof millis==='number'&&millis>0&&millis<=1000)))
+  if(!int(commands,0,LIMITS.commands)||!int(stateBytes,2,LIMITS.stateBytes)||(millis!==undefined&&!(typeof millis==='number'&&millis>0&&millis<=longest)))
     throw new TypeError('module: invalid budget');
 }
 /** The grants of a host, checked. */

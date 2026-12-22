@@ -292,14 +292,14 @@ test('the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none a
   deepEqual(at(.002),{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:[],truncated:false});
   deepEqual(at(.001),{margin:.001,pairs:[],grounded:[],skipped:[],truncated:false});
   // A view of the world that offers no `touching`: one query per body, which knows three shapes and says which it left out.
-  const view={tick:world.tick,pose:world.pose,overlapSphere:world.overlapSphere,overlapBox:world.overlapBox,overlapCapsule:world.overlapCapsule};
-  deepEqual(createWorldInspector(view,still).capture({contacts:true}).contacts,{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
+  const asking=({tick,pose,overlapSphere,overlapBox,overlapCapsule})=>({tick,pose,overlapSphere,overlapBox,overlapCapsule});
+  deepEqual(createWorldInspector(asking(world),still).capture({contacts:true}).contacts,{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
   // A box turned 45° about Z reaches (0.3 + 0.1)/√2 below its centre: 0.283 m, so 0.217 m above the ground here.
   deepEqual(at(.1).grounded,['low','rod']);
   const lowered=structuredClone(still);
   lowered.scene.nodes[3].position[1]=.4/Math.SQRT2+.0015;
   const other=await fresh(t,lowered);
-  deepEqual(createWorldInspector(other,lowered).capture({contacts:true}).contacts.grounded,['low','rod','tilted']);
+  for(const view of [other,asking(other)])deepEqual(createWorldInspector(view,lowered).capture({contacts:true}).contacts.grounded,['low','rod','tilted']);
   deepEqual(createWorldInspector(other,lowered,{margin:.001}).capture({contacts:true}).contacts.grounded,[]);
   throws(()=>createWorldInspector(world,still,{margin:.5}),/margin/);throws(()=>createWorldInspector(world,still,{margin:-1}),/margin/);
 });
