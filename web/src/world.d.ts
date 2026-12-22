@@ -208,12 +208,24 @@ export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number;like?:string}[]};
+export const VISIBLE_FORMAT: 'this.visible/1';
+/**
+ * A world as anyone can read it, in plain numbers and by ID: where everything is and how it moves, what was born and
+ * what is gone. Two worlds built from it are the same to the bit; the one that told it is not quite the same, for what
+ * its solver remembers of the last contacts is not told.
+ */
+export type VisibleState = {format: 'this.visible/1'; tick: number;
+  /** `position` as `pose` gives it; `fall`, the vertical speed the actor carries, in m/s. */
+  actors: {id: string; position: Vec3Array; fall: number}[];
+  /** Every body that can move or was published by the host; `velocity` and `spin` for the dynamic ones. */
+  bodies: {id: string; position: Vec3Array; rotation: [number, number, number, number]; velocity?: Vec3Array; spin?: Vec3Array}[];
+  born?: {id: string; tick: number; like?: string}[]; gone?: Despawn[]; boxes?: {id: string; halfExtents: Vec3Array}[]};
 /**
  * The document admission of `createWorld`, alone: no physics is created and nothing is initialized.
  * Throws what `createWorld` would throw for this document. The source is not modified.
  */
 export function validateWorldDocument(source: WorldDocument, options?: SceneAssetOptions): void;
-export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
+export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; /** Start from a visible state of this document, instead of a snapshot. Refused if it does not hold exactly what the document says a world holds. */ visible?: VisibleState; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number}): Promise<{
   readonly tick: number;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
@@ -255,6 +267,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
   checkpoint(): WorldSnapshot;
+  /** The state of this tick as anyone can read it; detached. */
+  visible(): VisibleState;
   journal(): TickReceipt[];
   dispose(): void;
 }>;

@@ -99,16 +99,21 @@ fn number(n: f64, out: &mut String) {
         out.push('0');
         return;
     }
-    let shortest = format!("{:e}", n.abs());
-    let (digits, exponent) = shortest.split_once('e').expect("scientific notation");
-    let digits: String = digits.chars().filter(|c| *c != '.').collect();
-    let point = exponent.parse::<i32>().expect("an exponent") + 1;
+    // Between two that are as short and as near, the even one: Rust's own formatting takes the greater.
+    let shortest = serde_json::to_string(&n.abs()).expect("a finite number");
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let all = format!("{before}{after}");
+    let leading = all.len() - all.trim_start_matches('0').len();
+    let digits = all.trim_matches('0');
+    let point =
+        exponent.parse::<i32>().expect("an exponent") + before.len() as i32 - leading as i32;
     let count = digits.len() as i32;
     if n < 0.0 {
         out.push('-');
     }
     if count <= point && point <= 21 {
-        out.push_str(&digits);
+        out.push_str(digits);
         out.extend(std::iter::repeat_n('0', (point - count) as usize));
     } else if 0 < point && point <= 21 {
         let _ = write!(
@@ -120,7 +125,7 @@ fn number(n: f64, out: &mut String) {
     } else if -6 < point && point <= 0 {
         out.push_str("0.");
         out.extend(std::iter::repeat_n('0', -point as usize));
-        out.push_str(&digits);
+        out.push_str(digits);
     } else {
         let sign = if point > 0 { '+' } else { '-' };
         let rest = if count > 1 {
@@ -214,6 +219,7 @@ mod tests {
             (5e-324, "5e-324"),
             (1.7976931348623157e308, "1.7976931348623157e+308"),
             (0.30000001192092896, "0.30000001192092896"),
+            (2_237_460_506_148_636.3, "2237460506148636.2"),
         ] {
             assert_eq!(Value::Number(n).json(false), text);
         }
