@@ -89,6 +89,17 @@ impl GpuScene {
         &self.scene.unrendered
     }
 
+    /// Lines the host puts before [`fragment_shader`] for this scene: the
+    /// kernels of capsules and arrows are compiled only where they are needed.
+    pub fn defines(&self) -> &'static str {
+        let round = |o: &crate::scene::Object| matches!(o.shape, Shape::Capsule(_) | Shape::Arrow);
+        if self.scene.objects.iter().any(round) {
+            "#define CAPSULE_ARROW\n"
+        } else {
+            ""
+        }
+    }
+
     /// The caller can only supply the last successfully presented frame on this canvas.
     pub fn regions(&self, previous: Option<&Self>) -> Vec<[i32; 4]> {
         if let Some(old) = previous
@@ -260,6 +271,15 @@ mod tests {
         let arrow = packed(r#"{"kind":"arrow","length":4,"radius":0.5}"#);
         assert_eq!(arrow[0][3], 5.);
         assert_eq!(arrow[1][..3], [1.3, 2., 1.3]);
+        let defines = |primitive: &str| {
+            GpuScene::parse(&doc("", primitive), 64, 48, 1)
+                .unwrap()
+                .defines()
+        };
+        assert!(fragment_shader().contains("#ifdef CAPSULE_ARROW"));
+        assert_eq!(defines(r#"{"kind":"arrow"}"#), "#define CAPSULE_ARROW\n");
+        assert_eq!(defines(r#"{"kind":"capsule"}"#), "#define CAPSULE_ARROW\n");
+        assert_eq!(defines(r#"{"kind":"cylinder"}"#), "");
         let glass = r#","transmission":1"#;
         assert!(GpuScene::parse(&doc(glass, r#"{"kind":"capsule"}"#), 64, 48, 1).is_ok());
         let arrow = doc(glass, r#"{"kind":"arrow"}"#);

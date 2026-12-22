@@ -1,4 +1,6 @@
 // Single GLSL source for Three.js and Rust WebGL 2. Keep the template literal raw.
+// A host defines CAPSULE_ARROW when its scene holds one of them: a software
+// rasteriser pays for every branch, taken or not.
 export const fragmentShader = String.raw`
 precision highp float;
 precision highp int;
@@ -37,11 +39,13 @@ bool insideGlass(vec3 p) {
   int shape = int(uCenter[uGlass].w);
   if (shape == SPHERE) return dot(v,v) < 1.0;
   if (shape == BOX) return peak(abs(v)) < 1.0;
+#ifdef CAPSULE_ARROW
   if (shape == CAPSULE) {
     float cap = uProperties[uGlass].w;
     v.y = max(0.0,(abs(v.y)-(1.0-cap))/cap);
     return dot(v,v) < 1.0;
   }
+#endif
   return dot(v.xz,v.xz) < 1.0 && abs(v.y)<1.0;
 }
 
@@ -58,6 +62,7 @@ bool roots(vec3 o, vec3 d, out vec2 ts) {
   ts = vec2(mid-dt,mid+dt);
   return true;
 }
+#ifdef CAPSULE_ARROW
 // Where a line enters and leaves a convex solid: outward normal in xyz, ray
 // parameter in w.
 struct Chord { vec4 enter, leave; };
@@ -147,6 +152,7 @@ bool arrow(vec3 o, vec3 d, bool both, float low, float high, out float t, out ve
   }
   return t<high;
 }
+#endif
 bool intersectObject(int i, vec3 origin, vec3 dir, float low, float high, out float t, out vec3 outward) {
   vec3 o = localVector(i,origin-uCenter[i].xyz);
   vec3 d = localVector(i,dir);
@@ -178,6 +184,7 @@ bool intersectObject(int i, vec3 origin, vec3 dir, float low, float high, out fl
     vec3 axes = entering ? nearT : farT;
     int k = t==axes.x ? 0 : (t==axes.y ? 1 : 2);
     n[k] = (entering ? -1.0 : 1.0)*sign(d[k]);
+#ifdef CAPSULE_ARROW
   } else if (shape == CAPSULE) {
     Chord c;
     if (!capsule(o,d,uProperties[i].w,c)) return false;
@@ -187,6 +194,7 @@ bool intersectObject(int i, vec3 origin, vec3 dir, float low, float high, out fl
     n = end.xyz;
   } else if (shape == ARROW) {
     if (!arrow(o,d,uSize[i].w>0.0,low,high,t,n)) return false;
+#endif
   } else {
     t = high;
     if (d.y != 0.0) {

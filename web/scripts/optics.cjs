@@ -176,10 +176,14 @@ async function check(browser, viewport) {
   }
   closeToRust(gpu);
   if(viewport.width>600) {
-    for(const shape of ['cylinder','slab','sphere']){
+    for(const shape of ['cylinder','slab','capsule']){
       const current=await change(()=>control('shape').selectOption(shape));
       closeToRust(current);
     }
+    // The capsule is not in the program compiled for the other shapes: both hosts change it, and change it back.
+    await paired(page,'gpu',()=>change(()=>control('cpu-reference').uncheck()));
+    await change(()=>control('shape').selectOption('sphere'));
+    closeToRust(await change(()=>control('cpu-reference').check()));
     await control('guide').selectOption('delta');
     await control('guide').selectOption('color');
   }

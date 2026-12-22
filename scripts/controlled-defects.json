@@ -6309,6 +6309,58 @@
    "fails": [
     "unsupported GPU inputs fail explicitly rather than losing scene content"
    ]
+  },
+  {
+   "id": "shader-kernels-not-compiled",
+   "issue": 304,
+   "why": "The WebGL shader is compiled without the kernels a scene needs.",
+   "file": "web/src/optics-gpu.js",
+   "find": "const round = checked.nodes.some(n=>",
+   "replace": "const round = false && checked.nodes.some(n=>",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "shader-kernels-kept",
+   "issue": 304,
+   "why": "The WebGL shader is not compiled again when a scene gains a capsule.",
+   "file": "web/src/optics-gpu.js",
+   "find": "      material.needsUpdate = true;\n    }",
+   "replace": "    }",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "gpu-scene-asks-for-nothing",
+   "issue": 304,
+   "why": "The Rust side of the WebGL path never asks for the kernels of capsules and arrows.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "        if self.scene.objects.iter().any(round) {",
+   "replace": "        if self.scene.objects.iter().all(|o| round(o) && false) && !self.scene.objects.is_empty() {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
+   ]
   }
  ]
 }

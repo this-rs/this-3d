@@ -64,8 +64,8 @@ drawn as boxes. Its one glass volume must be convex, so a transmissive arrow is
 refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
 It leaves spot and hemisphere
 lights and `opacity` out and says so in `GpuScene::unrendered()`.
-`captureOpticsScene` reads spheres, boxes, cylinders, planes and quads back from
-a live Three scene; it refuses capsules, arrows, textures, parents and instanced
+`captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
+back from a live Three scene; it refuses arrows, textures, parents and instanced
 meshes.
 
 ## Triangle meshes
