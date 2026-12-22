@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createWorld, validateWorldDocument, type TickReceipt, type WorldContacts, type WorldDocument, type WorldProfile} from '@this-rs/3d/world';
+import {createWorld, validateWorldDocument, type TickReceipt, type WorldContacts, type WorldDocument, type WorldLimb, type WorldProfile, type WorldQueryShape, type WorldSurface, type WorldSweep} from '@this-rs/3d/world';
 import {createWorldEditor, type WorldEditCommand, type WorldEditFinding} from '@this-rs/3d/world-editor';
 import {createWorldInspector, firstDivergence, type Capture, type UnavailableCapture} from '@this-rs/3d/world-inspect';
 import {createModuleHost, createModuleRegistry, MODULE_API, type BoundModule, type LogicDefinition, type ModuleDefinition} from '@this-rs/3d/modules';
@@ -235,5 +235,27 @@ assert.deepEqual(quiet.checkpoint(), stageWorld.checkpoint());
 stageWorld.dispose();
 quiet.dispose();
 
+// A surface declared by the editor and shared by two bodies, an actor with a head, and questions about them with any
+// volume: standing, on its way, turning, every hit, one layer.
+const dune: WorldSurface = {id: 'dune', kind: 'heights', cells: [2, 2], size: [4, 4], heights: [0, 0, 0, .5, .5, .5, 1, 1, 1]};
+const head: WorldLimb = {id: 'head', shape: {kind: 'sphere', radius: .15}, position: [0, .7, 0]};
+const land = createWorldEditor({format: 'this.world/1', scene: {version: '2', nodes: [
+  {id: 'east', position: [6, 1, 0], primitive: cube(1)}, {id: 'west', position: [-6, 1, 0], primitive: cube(1)}, {id: 'guard', position: [0, 0, 5], primitive: {kind: 'sphere', radius: .35}}]},
+  simulation: {actors: [{id: 'guard', halfHeight: .4, limbs: [head]}], bodies: []}});
+land.commit(0, [{kind: 'setSurface', surface: dune},
+  {kind: 'setBody', id: 'east', body: {mode: 'fixed', shape: {kind: 'surface', surface: 'dune'}}},
+  {kind: 'setBody', id: 'west', body: {mode: 'fixed', shape: {kind: 'surface', surface: 'dune'}, collisionGroups: [2, 2]}}]);
+const country = await createWorld(land.snapshot());
+const octahedron: WorldQueryShape = {kind: 'convexHull', points: [[.2, 0, 0], [-.2, 0, 0], [0, .2, 0], [0, -.2, 0], [0, 0, .2], [0, 0, -.2]]};
+assert.deepEqual(country.overlap({shape: octahedron, center: [6, 1.5, 0]}).hits.map(hit => hit.id), ['east']);
+const fall: WorldSweep = {shape: octahedron, center: [-6, 4, 0], direction: [0, -1, 0], maxDistance: 5};
+assert.equal(country.sweep(fall)?.id, 'west');
+assert.equal(country.sweep({...fall, collisionGroups: [1, 1]}), undefined);
+const bar = country.sweep({shape: {kind: 'capsule', radius: .05, halfHeight: 1}, center: [6, 2, 0], rotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2], turn: [0, 0, 1.5]});
+assert.ok(bar && bar.distance === 0 && bar.share > 0 && bar.share < 1 && bar.point, 'a bar turns until its end is on the slope');
+const down = country.sweepAll({shape: {kind: 'sphere', radius: .05}, center: [0, 3, 5], direction: [0, -1, 0], maxDistance: 4, targets: ['actors', 'limbs', 'terrain'], maxHits: 2});
+assert.deepEqual([down.hits.map(hit => hit.kind === 'limb' ? hit.limb : hit.id), down.truncated], [['head', 'guard'], true]);
+country.dispose();
+
 console.log('Tools consumer: edited with no engine installed -> world -> inspected, contacts and time told -> replayed; divergence found at tick ' + parted?.tick +
-  '; the same module trusted and in a cell; module run replayed with no module; two instances of one prefab and a shared logic from the installed package.');
+  '; the same module trusted and in a cell; module run replayed with no module; two instances of one prefab and a shared logic; surfaces, limbs and any volume asked about, from the installed package.');
