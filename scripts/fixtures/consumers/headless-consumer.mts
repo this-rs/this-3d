@@ -19,7 +19,9 @@ import {validateSceneV2, type SceneV2} from '@this-rs/3d/scene-schema';
 import {samplePrescribedFluid} from '@this-rs/3d/prescribed-fluid';
 import {createShallowWater1D} from '@this-rs/3d/shallow-water';
 import {createCouplingPort, type CouplingReceipt} from '@this-rs/3d/coupling-port';
-import {nodeCellDrag, shallowWaterSide, springLatticeSide} from '@this-rs/3d/coupling-sides';
+import {capillaryUptake, couponFootprint, nodeCellDrag, porousCouponSide, shallowWaterSide, springLatticeSide,
+  thinFilmSide} from '@this-rs/3d/coupling-sides';
+import {createPorousCoupon, POROUS_FORMAT, type PorousReceipt} from '@this-rs/3d/porous-coupon';
 import {createSpringLattice, ropeLattice, type LatticeCheckpoint} from '@this-rs/3d/spring-lattice';
 import {createCinematicPlayer, checkCinematic, sampleCinematic, validateCinematic,
   type Cinematic, type CinematicSample} from '@this-rs/3d/cinematic';
@@ -259,3 +261,20 @@ assert.throws(() => createCouplingPort({dt: 1/240,
   quantity: {name: 'force', unit: 'N'}, sides: [ropeSide, reach], law: nodeCellDrag({coefficient: 1})}), RangeError);
 const savedRope: LatticeCheckpoint = createSpringLattice(tether).checkpoint();
 assert.equal(savedRope.format, 'this.spring-lattice/1');
+
+// A wet tilted tray and a porous coupon on it, through the same port: the coupon drinks what the film gives.
+const trayGrid = {nx: 12, ny: 6, dx: .6 / 12, dy: .3 / 6};
+const patch = couponFootprint(trayGrid, {x: [.25, .35], y: [.1, .2]});
+const filmSide = thinFilmSide({nx: 12, ny: 6, length: .6, width: .3, slope: .17, viscosity: 1e-4, thickness: 1e-3,
+  outlet: {from: .1, to: .2}}, {period: .1});
+const couponSpec = {format: POROUS_FORMAT, areas: patch.areas, thickness: 2e-3, porosity: .5, permeability: 1e-12,
+  viscosity: .12, closure: {kind: 'front' as const, suction: 3000}};
+const tray = createCouplingPort({dt: .1, quantity: {name: 'liquid volume', unit: 'm³'},
+  sides: [filmSide, porousCouponSide(couponSpec, {period: .1, cells: patch.cells})], law: capillaryUptake()});
+for (let window = 0; window < 20; window++) tray.advance(window);
+assert.ok(tray.report().transferred > 1e-6, 'the coupon drank from the film');
+assert.deepEqual(tray.manifest.law.reads, ['m', 'm³']);
+const soaked: PorousReceipt = createPorousCoupon(couponSpec).advance(1, createPorousCoupon(couponSpec).demand(1));
+assert.ok(soaked.absorbed > 0 && soaked.residual === 0);
+// @ts-expect-error a closure is one of the three kinds.
+assert.throws(() => createPorousCoupon({...couponSpec, closure: {kind: 'richards'}}), RangeError);

@@ -4,7 +4,7 @@ export const PORT_FORMAT: 'this.coupling-port/1';
 export const PORT_UNITS: readonly ['kg·m/s', 'kg', 'm³', 'J', 'mol'];
 export const MAX_PORT_STRIDE: 64;
 export const MAX_PORT_WINDOW: 256;
-export const MAX_PORT_CHANNELS: 4096;
+export const MAX_PORT_CHANNELS: 65536;
 export const MAX_PORT_TICK: number;
 
 export type PortUnit = (typeof PORT_UNITS)[number];
@@ -42,7 +42,8 @@ export interface CouplingSide<State = unknown, View = unknown, Limits = unknown,
 
 export interface CouplingLaw<ViewA = unknown, ViewB = unknown> {
   readonly id: string;
-  readonly reads: string;
+  /** The observable the law reads of both sides, or of the first side then of the second. */
+  readonly reads: string | readonly [string, string];
   /** Add to `intoA` and `intoB` what each side receives over `dt`. The two sums must cancel. */
   exchange(a: ViewA, b: ViewB, dt: number, intoA: Float64Array, intoB: Float64Array): void;
 }
@@ -53,7 +54,7 @@ export interface CouplingManifest {
   /** Fine ticks per `advance`: the least common multiple of the two strides. */
   readonly window: number;
   readonly quantity: {readonly name: string; readonly unit: PortUnit};
-  readonly law: {readonly id: string; readonly reads: string};
+  readonly law: {readonly id: string; readonly reads: string | readonly [string, string]};
   readonly sides: readonly {
     readonly id: string;
     readonly unit: PortUnit;

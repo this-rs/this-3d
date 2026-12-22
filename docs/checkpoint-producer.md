@@ -44,7 +44,7 @@ and data conversion or use the portable journal described below.
 | Shallow water (1D/2D) | `this-3d.shallow-water/1`, `this-3d.shallow-water-2d/5` | Same option; independent numeric codec |
 | Hydrostatic plates (1D, 2D, pair) | `this-3d.hydrostatic-plate/1`, `this-3d.hydrostatic-plate-2d/1`, `this-3d.hydrostatic-plate-pair-2d/1` | Same option; separate format-specific numeric codec |
 | Spatial water exchange 2D | `this-3d.spatial-water-exchange-2d/1` | Verify both rigid and fluid leaf codecs and require a common producer |
-| [Spring lattice](spring-lattice.md) and [coupling port](coupling-port.md) | `this.spring-lattice/1`, `this.coupling-port/1` | Same option on `createSpringLattice`, `restore` and `createCouplingPort`; numeric codec; the port hands the mode to each side's `decode` |
+| [Spring lattice](spring-lattice.md), [porous coupon](porous-coupon.md) and [coupling port](coupling-port.md) | `this.spring-lattice/1`, `this.porous-coupon/1`, `this.coupling-port/1` | Same option on `createSpringLattice`, `restore` and `createCouplingPort`; numeric codec; the port hands the mode to each side's `decode` |
 | [Coupled world](coupled-world.md) | `this.coupled.snapshot/1` | Same option; field source and kernel digest remain mandatory |
 | Desktop lab saved state | `this.3d.lab.checkpoint/3` | `migrateSimulation(scene, saved, {mode})`; JSON byte array, route/history and scene identity |
 

@@ -11,7 +11,7 @@ const uniqueIds = xs => Array.isArray(xs) && xs.every(isIssue) && new Set(xs).si
 
 export function verifyQualification(m) {
  if (m?.schema!==1 || !/^[0-9a-f]{40}$/.test(m.baseline??'') ||
-    m.snapshot!=='2026-12-21' || !uniqueIds(m.prerequisitesOutsideSnapshot) ||
+    m.snapshot!=='2026-12-22' || !uniqueIds(m.prerequisitesOutsideSnapshot) ||
     !Array.isArray(m.issues)) bad('invalid baseline or snapshot');
  const ids=m.issues.map(x=>x?.issue);
  if (!uniqueIds(ids) || ids.length!==knownSnapshot.length ||

@@ -22,25 +22,37 @@ export type ThinFilmOptions = {
 export type ThinFilmLedger = {
   /** m³ on the plane now. */
   volume: number;
-  /** m³ that came in and went out since the film was created. */
+  /** m³ that came in and went out through the edges since the film was created. */
   entered: number; left: number;
-  /** volume − (initial + entered − left): round-off only. */
+  /** Net m³ received from other participants through `exchange`; negative when the film gave. */
+  exchanged: number;
+  /** volume − (initial + entered − left + exchanged): round-off only. */
   residual: number;
 };
 export type ThinFilmReceipt = ThinFilmLedger & {
   tick: number; time: number; substeps: number;
   /** m³ through the uphill edge and through the opening during this step. */
   inflow: number; outflow: number;
+  /** Net m³ received through `exchange` during this step. */
+  exchange: number;
+};
+export type ThinFilmExchange = {
+  /** Cell index `x + nx * y`; at most one entry per cell. */
+  cell: number;
+  /** m³ the cell receives before the film moves; negative to take. A cell cannot give more than it holds. */
+  volume: number;
 };
 export type ThinFilmCheckpoint = {
   format: typeof THIN_FILM_FORMAT; config: string; tick: number; time: number;
   entered: number; left: number; initial: number; thickness: Float64Array;
+  /** Absent in checkpoints written before films could exchange: read as 0. */
+  exchanged?: number;
 };
 export type ThinFilm2D = {
   readonly nx: number; readonly ny: number; readonly dx: number; readonly dy: number;
   readonly tick: number; readonly time: number;
   /** One atomic step of 1e-9 to 3600 s. Throws, leaving the film untouched, if it would need more than 20 000 substeps. */
-  advance(seconds: number): ThinFilmReceipt;
+  advance(seconds: number, options?: {exchange?: readonly ThinFilmExchange[]}): ThinFilmReceipt;
   ledger(): ThinFilmLedger;
   thickness(): Float64Array;
   /**

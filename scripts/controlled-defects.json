@@ -2920,8 +2920,8 @@
    "issue": 177,
    "why": "After a refused window the lattice side steps on from the state that was never published.",
    "file": "web/src/coupling-sides.js",
-   "find": "      if(state!==latest){working.restore(state);latest=state;}\n",
-   "replace": "",
+   "find": "      if(state!==latest){working.restore(state);latest=state;}\n      working.step({forces});",
+   "replace": "      working.step({forces});",
    "tests": [
     "test/coupling-port.test.mjs"
    ],
@@ -3137,6 +3137,678 @@
    ],
    "fails": [
     "a checkpoint resumes bit for bit, in place and afresh; a foreign or damaged one changes nothing"
+   ]
+  },
+  {
+   "id": "film-mobility-in-h-squared",
+   "issue": 185,
+   "why": "The film flows as the square of its thickness.",
+   "file": "web/src/thin-film.js",
+   "find": "cube=x=>x*x*x;",
+   "replace": "cube=x=>x*x;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a fed film settles at the Nusselt thickness and gives back exactly what it receives"
+   ]
+  },
+  {
+   "id": "film-factor-three-missing",
+   "issue": 185,
+   "why": "The factor 3 of the lubrication flux is missing.",
+   "file": "web/src/thin-film.js",
+   "find": "const mobility=gravity/(3*viscosity)",
+   "replace": "const mobility=gravity/viscosity",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a fed film settles at the Nusselt thickness and gives back exactly what it receives"
+   ]
+  },
+  {
+   "id": "film-mobility-from-receiving-cell",
+   "issue": 185,
+   "why": "A face takes its mobility from the cell the liquid enters.",
+   "file": "web/src/thin-film.js",
+   "find": "fx[faces+i]=mobility*dy*drive*cube(drive>=0?a:b);",
+   "replace": "fx[faces+i]=mobility*dy*drive*cube(drive>=0?b:a);",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a level pool is exactly at rest, and a closed rectangle keeps every drop"
+   ]
+  },
+  {
+   "id": "film-pressure-term-reversed",
+   "issue": 185,
+   "why": "The slope of the surface pushes liquid uphill of itself.",
+   "file": "web/src/thin-film.js",
+   "find": "drive=sine-cosine*(b-a)/dx;",
+   "replace": "drive=sine+cosine*(b-a)/dx;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a level pool is exactly at rest, and a closed rectangle keeps every drop"
+   ]
+  },
+  {
+   "id": "film-cross-pressure-dropped",
+   "issue": 185,
+   "why": "The surface does not level across the plane.",
+   "file": "web/src/thin-film.js",
+   "find": "drive=-cosine*(b-a)/dy;",
+   "replace": "drive=0*(b-a)/dy;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "an opening of known section: discharge balance, pooling beside it, and openings the grid cannot hold"
+   ]
+  },
+  {
+   "id": "film-sine-cosine-exchanged",
+   "issue": 185,
+   "why": "Sine and cosine of the slope are exchanged.",
+   "file": "web/src/thin-film.js",
+   "find": "sine=Math.sin(slope),cosine=Math.cos(slope)",
+   "replace": "sine=Math.cos(slope),cosine=Math.sin(slope)",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a fed film settles at the Nusselt thickness and gives back exactly what it receives"
+   ]
+  },
+  {
+   "id": "film-whole-edge-open",
+   "issue": 185,
+   "why": "The whole downhill edge is open, whatever the opening.",
+   "file": "web/src/thin-film.js",
+   "find": "fx[faces+nx]=j>=first&&j<=last?mobility*dy*sine*cube(H[row+nx-1]):0;",
+   "replace": "fx[faces+nx]=mobility*dy*sine*cube(H[row+nx-1]);",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "an opening of known section: discharge balance, pooling beside it, and openings the grid cannot hold"
+   ]
+  },
+  {
+   "id": "film-outflow-not-counted",
+   "issue": 185,
+   "why": "What leaves through the opening is not in the ledger.",
+   "file": "web/src/thin-film.js",
+   "find": "outVolume+=i===nx-1?fx[faces+1]*dt:0;",
+   "replace": "outVolume+=0;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a fed film settles at the Nusselt thickness and gives back exactly what it receives"
+   ]
+  },
+  {
+   "id": "film-inflow-not-counted",
+   "issue": 185,
+   "why": "What enters at the uphill edge is not in the ledger.",
+   "file": "web/src/thin-film.js",
+   "find": "inVolume+=i===0?fx[faces]*dt:0;",
+   "replace": "inVolume+=0;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a fed film settles at the Nusselt thickness and gives back exactly what it receives"
+   ]
+  },
+  {
+   "id": "film-stability-bound-loose",
+   "issue": 185,
+   "why": "The explicit bound is ten times too loose.",
+   "file": "web/src/thin-film.js",
+   "find": "if(rate>0)dt=Math.min(dt,.4/rate);",
+   "replace": "if(rate>0)dt=Math.min(dt,4/rate);",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a draining film on a vertical wall converges to the Jeffreys profile and volume"
+   ]
+  },
+  {
+   "id": "film-refused-step-published",
+   "issue": 185,
+   "why": "A step that is refused has already written the film.",
+   "file": "web/src/thin-film.js",
+   "find": "let H=h.slice(),elapsed=0",
+   "replace": "let H=h,elapsed=0",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a refused step changes nothing, and a checkpoint replays the same receipts"
+   ]
+  },
+  {
+   "id": "film-foreign-checkpoint-accepted",
+   "issue": 185,
+   "why": "A checkpoint of another film is restored.",
+   "file": "web/src/thin-film.js",
+   "find": "snapshot.format===THIN_FILM_FORMAT&&snapshot.config===config,'checkpoint');",
+   "replace": "snapshot.format===THIN_FILM_FORMAT,'checkpoint');",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a refused step changes nothing, and a checkpoint replays the same receipts"
+   ]
+  },
+  {
+   "id": "film-surface-rescaled",
+   "issue": 185,
+   "why": "The exported surface is not the simulated thickness.",
+   "file": "web/src/thin-film.js",
+   "find": "positions[3*c+1]=h[c];",
+   "replace": "positions[3*c+1]=2*h[c];",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "the exported surface is the simulated field of the same tick, and reading it changes nothing"
+   ]
+  },
+  {
+   "id": "film-sub-cell-opening-accepted",
+   "issue": 185,
+   "why": "An opening narrower than a cell is accepted.",
+   "file": "web/src/thin-film.js",
+   "find": "    need(b-a>=1-1e-9,'outlet narrower than one cell');\n",
+   "replace": "",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "an opening of known section: discharge balance, pooling beside it, and openings the grid cannot hold"
+   ]
+  },
+  {
+   "id": "film-opening-rounded-to-the-grid",
+   "issue": 185,
+   "why": "An opening whose edges fall inside cells is rounded to the grid.",
+   "file": "web/src/thin-film.js",
+   "find": "    need(Math.abs(a-Math.round(a))<=1e-9&&Math.abs(b-Math.round(b))<=1e-9,'outlet edges off the cell boundaries');\n",
+   "replace": "",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "an opening of known section: discharge balance, pooling beside it, and openings the grid cannot hold"
+   ]
+  },
+  {
+   "id": "film-exchange-not-counted",
+   "issue": 185,
+   "why": "What the film gives another participant is not in its ledger.",
+   "file": "web/src/thin-film.js",
+   "find": "entered+=inVolume;left+=outVolume;exchanged+=received;",
+   "replace": "entered+=inVolume;left+=outVolume;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a film gives and takes volume cell by cell, counted in its ledger; a cell cannot give what it lacks"
+   ]
+  },
+  {
+   "id": "film-exchange-clipped",
+   "issue": 185,
+   "why": "A cell asked for more than it holds gives what it has, silently.",
+   "file": "web/src/thin-film.js",
+   "find": "need(value>=-4*Number.EPSILON*H[row.cell]-1e-290&&value<=10,",
+   "replace": "need(value<=10,",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a film gives and takes volume cell by cell, counted in its ledger; a cell cannot give what it lacks"
+   ]
+  },
+  {
+   "id": "film-exchange-twice-a-cell",
+   "issue": 185,
+   "why": "A cell may be named twice in one exchange.",
+   "file": "web/src/thin-film.js",
+   "find": "row.cell<n&&!seen.has(row.cell)&&bounded(row.volume,-1e3,1e3)",
+   "replace": "row.cell<n&&bounded(row.volume,-1e3,1e3)",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a film gives and takes volume cell by cell, counted in its ledger; a cell cannot give what it lacks"
+   ]
+  },
+  {
+   "id": "film-exchange-resume-forgotten",
+   "issue": 185,
+   "why": "A restored film has exchanged nothing.",
+   "file": "web/src/thin-film.js",
+   "find": "    exchanged=snapshot.exchanged??0;",
+   "replace": "    exchanged=0;",
+   "tests": [
+    "test/thin-film.test.mjs"
+   ],
+   "fails": [
+    "a film gives and takes volume cell by cell, counted in its ledger; a cell cannot give what it lacks"
+   ]
+  },
+  {
+   "id": "coupon-washburn-factor-two",
+   "issue": 185,
+   "why": "The front advances as sqrt(kappa t) instead of sqrt(2 kappa t).",
+   "file": "web/src/porous-coupon.js",
+   "find": "Math.sqrt(depth*depth+2*rate*dt)",
+   "replace": "Math.sqrt(depth*depth+rate*dt)",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "sharp front: the Washburn law exactly, at any step, from the capillary-tube reference with no fitted coefficient"
+   ]
+  },
+  {
+   "id": "coupon-front-passes-the-back",
+   "issue": 185,
+   "why": "The wet front goes on beyond the back of the coupon.",
+   "file": "web/src/porous-coupon.js",
+   "find": "next[column]=rate===0?depth:Math.min(Math.sqrt(depth*depth+2*rate*dt),thickness);",
+   "replace": "next[column]=rate===0?depth:Math.sqrt(depth*depth+2*rate*dt);",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "finite saturation: every closure ends holding exactly its pore volume and asks for nothing more"
+   ]
+  },
+  {
+   "id": "coupon-viscosity-ignored",
+   "issue": 185,
+   "why": "The viscosity of the liquid does not slow the front.",
+   "file": "web/src/porous-coupon.js",
+   "find": "return {areas:[...areas],thickness,porosity,permeability,viscosity,kind:'front',layers:0,rate:permeability*closure.suction/(viscosity*porosity)",
+   "replace": "return {areas:[...areas],thickness,porosity,permeability,viscosity,kind:'front',layers:0,rate:permeability*closure.suction/(.001*porosity)",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "sharp front: the Washburn law exactly, at any step, from the capillary-tube reference with no fitted coefficient"
+   ]
+  },
+  {
+   "id": "coupon-gives-back",
+   "issue": 185,
+   "why": "A coupon may be asked to give liquid back.",
+   "file": "web/src/porous-coupon.js",
+   "find": "if(!finite(given,0,1e6))fail('a coupon gives nothing back",
+   "replace": "if(!finite(given,-1e6,1e6))fail('a coupon gives nothing back",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "controls: an impermeable coupon and one without suction take nothing; nothing is given back; a refused step changes nothing"
+   ]
+  },
+  {
+   "id": "coupon-takes-more-than-demand",
+   "issue": 185,
+   "why": "A column takes more than a wet face would give it.",
+   "file": "web/src/porous-coupon.js",
+   "find": "        if(given>demand[column]*(1+1e-12))fail('column '+column+' was handed more than it can take');\n",
+   "replace": "",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "controls: an impermeable coupon and one without suction take nothing; nothing is given back; a refused step changes nothing"
+   ]
+  },
+  {
+   "id": "coupon-face-a-layer-away",
+   "issue": 185,
+   "why": "The wet face is taken a whole layer from the first centre.",
+   "file": "web/src/porous-coupon.js",
+   "find": "flux[0]=wet?.5*(rate+diffusivity(values[offset]))*(1-values[offset])/(.5*dz):0;",
+   "replace": "flux[0]=wet?.5*(rate+diffusivity(values[offset]))*(1-values[offset])/dz:0;",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "linear closure: the error-function solution, converging in space and time"
+   ]
+  },
+  {
+   "id": "coupon-back-leaks",
+   "issue": 185,
+   "why": "The sealed back lets liquid through.",
+   "file": "web/src/porous-coupon.js",
+   "find": "      flux[layers]=0;",
+   "replace": "      flux[layers]=flux[layers-1];",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "finite saturation: every closure ends holding exactly its pore volume and asks for nothing more"
+   ]
+  },
+  {
+   "id": "coupon-brooks-corey-exponent",
+   "issue": 185,
+   "why": "The Brooks-Corey diffusivity loses its relative permeability.",
+   "file": "web/src/porous-coupon.js",
+   "find": "power:2+1/closure.lambda,",
+   "replace": "power:1/closure.lambda,",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "Brooks-Corey closure: a front of finite depth that advances as the square root of time, against the similarity solution"
+   ]
+  },
+  {
+   "id": "coupon-starved-loses-half",
+   "issue": 185,
+   "why": "A column handed less than its demand keeps half of it.",
+   "file": "web/src/porous-coupon.js",
+   "find": "result[column*layers+j]+=taken;depth-=taken;",
+   "replace": "result[column*layers+j]+=.5*taken;depth-=taken;",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "supply-limited: a column handed less than it asks keeps every drop, lags the wet-face column, and catches up"
+   ]
+  },
+  {
+   "id": "coupon-starved-front-forgets-porosity",
+   "issue": 185,
+   "why": "A starved front advances as if the coupon were all pores.",
+   "file": "web/src/porous-coupon.js",
+   "find": "result[column]=Math.min(field[column]+given/(areas[column]*porosity),thickness);",
+   "replace": "result[column]=Math.min(field[column]+given/areas[column],thickness);",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "supply-limited: a column handed less than it asks keeps every drop, lags the wet-face column, and catches up"
+   ]
+  },
+  {
+   "id": "coupon-resume-forgets-what-it-received",
+   "issue": 185,
+   "why": "A restored coupon has received nothing.",
+   "file": "web/src/porous-coupon.js",
+   "find": "field=Float64Array.from(saved.field);received=Float64Array.from(saved.received);",
+   "replace": "field=Float64Array.from(saved.field);received=new Float64Array(columns);",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit; another coupon, another build or a damaged state is refused whole"
+   ]
+  },
+  {
+   "id": "coupon-foreign-checkpoint-accepted",
+   "issue": 185,
+   "why": "A checkpoint of another coupon is restored.",
+   "file": "web/src/porous-coupon.js",
+   "find": "    if(saved.coupon!==key)fail('this checkpoint belongs to another coupon');\n",
+   "replace": "",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint resumes bit for bit; another coupon, another build or a damaged state is refused whole"
+   ]
+  },
+  {
+   "id": "coupon-stability-bound-loose",
+   "issue": 185,
+   "why": "The explicit bound of the layers is ten times too loose.",
+   "file": "web/src/porous-coupon.js",
+   "find": "const dt=Math.min(seconds-elapsed,.3*dz*dz/rate);",
+   "replace": "const dt=Math.min(seconds-elapsed,3*dz*dz/rate);",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "linear closure: the error-function solution, converging in space and time"
+   ]
+  },
+  {
+   "id": "coupon-demand-disturbs-the-state",
+   "issue": 185,
+   "why": "Reading the demand moves the coupon.",
+   "file": "web/src/porous-coupon.js",
+   "find": "    const next=field.slice(), demand=new Float64Array(columns), budget={substeps:0};",
+   "replace": "    const next=field, demand=new Float64Array(columns), budget={substeps:0};",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "admission is bounded"
+   ]
+  },
+  {
+   "id": "coupon-refused-step-published",
+   "issue": 185,
+   "why": "A refused step has already written the coupon.",
+   "file": "web/src/porous-coupon.js",
+   "find": "const {next,demand,substeps}=ask(dt), result=field.slice(), budget={substeps};",
+   "replace": "const {next,demand,substeps}=ask(dt), result=field, budget={substeps};",
+   "tests": [
+    "test/porous-coupon.test.mjs"
+   ],
+   "fails": [
+    "controls: an impermeable coupon and one without suction take nothing; nothing is given back; a refused step changes nothing"
+   ]
+  },
+  {
+   "id": "uptake-convention-inverted",
+   "issue": 185,
+   "why": "The coupon gives and the film takes.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        intoCoupon[column]+=taken;\n        intoFilm[cell]-=taken;",
+   "replace": "        intoCoupon[column]-=taken;\n        intoFilm[cell]+=taken;",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "uptake-film-not-debited",
+   "issue": 185,
+   "why": "The coupon drinks liquid the film does not lose.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        intoCoupon[column]+=taken;\n        intoFilm[cell]-=taken;",
+   "replace": "        intoCoupon[column]+=taken;",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "uptake-ignores-what-the-film-holds",
+   "issue": 185,
+   "why": "A column takes its demand whether or not the film has it.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        const taken=Math.min(wanted,held);",
+   "replace": "        const taken=wanted;",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "uptake-cut",
+   "issue": 185,
+   "why": "The coupon takes nothing.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        const taken=Math.min(wanted,held);",
+   "replace": "        const taken=0*Math.min(wanted,held);",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "uptake-wets-through-a-film-that-is-not-there",
+   "issue": 185,
+   "why": "Numbers the scheme spreads ahead of the front are taken for a film.",
+   "file": "web/src/coupling-sides.js",
+   "find": "        if(!(film.thickness[cell]>=wetting))continue;\n",
+   "replace": "",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "negative controls: opening closed, coupon sealed or undriven, no gravity, a convention inverted"
+   ]
+  },
+  {
+   "id": "film-side-forgets-the-opening",
+   "issue": 185,
+   "why": "The film side does not say what left through its opening.",
+   "file": "web/src/coupling-sides.js",
+   "find": "    supplied:state=>state.entered-state.left,",
+   "replace": "    supplied:state=>state.entered,",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "film-side-volume-without-area",
+   "issue": 185,
+   "why": "The film side counts thickness for volume.",
+   "file": "web/src/coupling-sides.js",
+   "find": "  const volume=state=>{let sum=0;for(let i=0;i<n;i++)sum+=state.thickness[i];return sum*cellArea;};",
+   "replace": "  const volume=state=>{let sum=0;for(let i=0;i<n;i++)sum+=state.thickness[i];return sum;};",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "film-side-steps-from-stale-state",
+   "issue": 185,
+   "why": "After a refused window the film side steps on from a state that was never published.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      if(state!==latest){solver=createThinFilm2D({...film,snapshot:state});latest=state;}\n",
+   "replace": "",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "replay and budgets: a checkpoint taken while the coupon drinks resumes bit for bit; a step too costly is refused whole"
+   ]
+  },
+  {
+   "id": "coupon-side-steps-from-stale-state",
+   "issue": 185,
+   "why": "After a refused window the coupon side steps on from a state that was never published.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      if(state!==latest){working.restore(state);latest=state;}\n      working.advance(period,received);",
+   "replace": "      working.advance(period,received);",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "replay and budgets: a checkpoint taken while the coupon drinks resumes bit for bit; a step too costly is refused whole"
+   ]
+  },
+  {
+   "id": "coupon-side-demand-for-another-period",
+   "issue": 185,
+   "why": "The coupon side shows the demand of twice its period.",
+   "file": "web/src/coupling-sides.js",
+   "find": "demand:read(state).demand(period)};views.set(state,view);}",
+   "replace": "demand:read(state).demand(2*period)};views.set(state,view);}",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
+   ]
+  },
+  {
+   "id": "footprint-counts-whole-cells",
+   "issue": 185,
+   "why": "A cell the coupon partly covers counts as covered.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      cells.push(i+nx*j);areas.push(along*across);",
+   "replace": "      cells.push(i+nx*j);areas.push(dx*dy);",
+   "tests": [
+    "test/tray-study.test.mjs"
+   ],
+   "fails": [
+    "cut cells and openings: a coupon off the grid absorbs its true area; an opening the grid cannot hold is refused"
+   ]
+  },
+  {
+   "id": "footprint-keeps-rounding-slivers-along",
+   "issue": 185,
+   "why": "An edge on a cell boundary covers a sliver of the next cell along the plane.",
+   "file": "web/src/coupling-sides.js",
+   "find": "      if(!(along>1e-9*dx))continue;",
+   "replace": "      if(!(along>0))continue;",
+   "tests": [
+    "test/tray-study.test.mjs"
+   ],
+   "fails": [
+    "cut cells and openings: a coupon off the grid absorbs its true area; an opening the grid cannot hold is refused"
+   ]
+  },
+  {
+   "id": "footprint-keeps-rounding-slivers-across",
+   "issue": 185,
+   "why": "An edge on a cell boundary covers a sliver of the next cell across the plane.",
+   "file": "web/src/coupling-sides.js",
+   "find": "    if(!(across>1e-9*dy))continue;",
+   "replace": "    if(!(across>0))continue;",
+   "tests": [
+    "test/tray-study.test.mjs"
+   ],
+   "fails": [
+    "cut cells and openings: a coupon off the grid absorbs its true area; an opening the grid cannot hold is refused"
+   ]
+  },
+  {
+   "id": "port-reads-one-observable-for-both",
+   "issue": 185,
+   "why": "A law that reads a different observable of each side is checked against the first only.",
+   "file": "web/src/coupling-port.js",
+   "find": "readSide(side,dt,quantity.unit,reads[index],index)",
+   "replace": "readSide(side,dt,quantity.unit,reads[0],index)",
+   "tests": [
+    "test/tray-recipe.test.mjs"
+   ],
+   "fails": [
+    "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
    ]
   }
  ]
