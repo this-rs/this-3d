@@ -61,7 +61,7 @@ test('a lost command told again with the next two is applied at its own tick; it
     return {missing: mean(rows.map(row => ({missing: 1 - (row.applied + row.repaired) / row.sent})), 'missing'), up: mean(rows, 'up'), repaired: mean(rows, 'repaired')};
   };
   const [once, thrice] = [await played(0), await played(2)];
-  ok(once.missing > .11 && once.repaired === 0 && thrice.missing < .03, JSON.stringify([once, thrice]));
+  ok(once.missing > .11 && once.repaired === 0 && thrice.missing < .03 && thrice.repaired > 400, JSON.stringify([once, thrice]));
   t.diagnostic(JSON.stringify({once, thrice}));
 });
 

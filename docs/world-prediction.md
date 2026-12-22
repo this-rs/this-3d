@@ -5,8 +5,8 @@ transport the engine does not own:
 
 - `createInputHost(world, {actors, maxLead})` queues commands addressed to a
   tick and applies them when the authoritative world reaches it.
-- `createPredictedClient({createWorld, source, actor, window})` predicts local
-  input ahead of the authority and reconciles when receipts arrive.
+- `createPredictedClient({createWorld, source, actor, window, others})` predicts
+  local input ahead of the authority and reconciles when receipts arrive.
 
 ```js
 // client
@@ -24,10 +24,12 @@ resend(host.receipt(tick));                    // from the journal
 
 ## What crosses the boundary
 
-Only commands and tick receipts: plain JSON that a host can inspect, sign or
-filter. Their versioned wire form, resends, runs and resuming are in
-[sessions](world-session.md). No physics checkpoint is ever sent. A client holds
-the same world document and reproduces the authority by replaying receipts.
+Commands and tick receipts: plain JSON that a host can inspect, sign or
+filter. Their versioned wire form, resends, runs, resuming and coming in late are
+in [sessions](world-session.md). No physics checkpoint is ever sent. A client
+holds the same world document and reproduces the authority by replaying receipts,
+from the beginning of the run or from a visible state the authority went on
+from: `client.adopt(state)`, then the receipts that follow.
 
 ## Rules
 
@@ -45,35 +47,53 @@ the same world document and reproduces the authority by replaying receipts.
   to agree bit for bit; this is where a disagreement surfaces.
 - **Reconciliation.** If the receipt equals what was predicted for that tick,
   nothing else happens. Otherwise the predicted world is rebuilt from the
-  confirmed state and local input still pending is replayed over it.
+  confirmed state and local input still pending is replayed over it: once for
+  all the receipts that were waiting for one.
 - **Bounded lead.** Prediction stops `window` ticks ahead of confirmation:
   `input` returns `undefined` and predicts nothing until receipts arrive.
 - **Reconnection** is a replay of the missed receipts from the host journal.
   The journal keeps the world's `journalLimit` receipts (1,024 by default);
-  beyond that a client cannot catch up and must be started again with a host
-  that still holds the whole run.
+  beyond that a client needs a [published state](world-session.md#coming-in-late).
+
+## Others
+
+A client knows its own input and not that of the others. With `others: 'still'`
+(the default) they are predicted to stand; with `others: 'repeat'`, to go on
+with the last move a receipt gave them. Either way the authority has the last
+word. Two walkers, 3 to 4 ticks each way, 1% loss, 300 ticks:
+
+| The other player | Predicted | Predictions made again, of 660 receipts | Ticks simulated again | Shown, on average, away from where it is |
+| --- | --- | --- | --- | --- |
+| holds a direction for 37 ticks or more | still | 591 | 3,527 | 0.19 m |
+| | repeating | 77 | 207 | 0.03 m |
+| turns a stick all the time | still | 591 | 3,527 | 0.23 m |
+| | repeating | 594 | 3,547 | 0.06 m |
+
+A move that changes at every tick is never quite the last one: as many
+predictions are made again, each much nearer.
 
 ## Measured
 
-`cd web && node --test test/prediction.test.mjs` (5 tests, about 25 s). A
+`cd web && node --test test/prediction.test.mjs test/session-links.test.mjs`
+(9 tests, about 20 s). A
 seeded link model adds 2 to 5 ticks of delay each way, 12% loss and 10%
 duplication, which also reorders. One host, two clients, one real Rapier
-world each, a shared crate both can push, 360 ticks:
+world each, a shared crate both can push, 360 ticks, others still:
 
 | Quantity | alpha | beta |
 | --- | --- | --- |
-| Largest error of the predicted own position | 0.26 m | 0.20 m |
-| Same inputs with no reconciliation (control) | 0.37 m | 0.54 m |
+| Largest error of the predicted own position | 0.20 m | 0.20 m |
+| Same inputs with no reconciliation (control) | 0.49 m | 0.54 m |
 | Largest lead over confirmation | 17 ticks | 18 ticks |
-| Rollbacks / matched receipts | 311 / 45 | 311 / 47 |
-| Ticks re-simulated | 3,081 | 3,018 |
+| Rollbacks / matched receipts | 173 / 21 | 191 / 30 |
+| Ticks re-simulated | 1,519 | 1,695 |
 
 106 commands and 107 receipts were lost, 65 messages duplicated, 7 commands
 arrived stale and 61 duplicated at the host. After traffic stops, each
 client's confirmed checkpoint equals the host's and its predicted poses equal
 the authoritative ones exactly; the uncorrected control stays more than 0.2 m
 away. The host journal replayed with no network reproduces the same
-checkpoint. Largest command: 46 bytes of JSON; largest receipt: 391 bytes.
+checkpoint. Largest command: 46 bytes of JSON; largest receipt: 393 bytes.
 
 On a clean link own prediction is exact after the first command, and a
 client alone in a world confirms 120 receipts with no rollback.
@@ -85,18 +105,16 @@ duplicate commands accepted) each make the test fail.
 
 ## Limits
 
-- **Cost.** A rollback restores a whole world from a checkpoint: 26 ms median
-  for a restore plus 8 ticks on a 2-core Xeon 2.3 GHz, with an 86 kB
-  checkpoint. That is longer than one 60 Hz tick, and with another player
-  moving almost every receipt causes one. This slice proves convergence and
-  bounds, not real-time cost.
-- Another player's input is not predicted: their motion is seen late and
-  corrected by rollback.
+- **Cost.** A rollback restores a whole world from a checkpoint and simulates
+  the lead again. It is measured on a named machine in
+  [sessions](world-session.md#cost): it fits in a 60 Hz tick up to 64 walkers
+  and as many crates with a lead of 8 ticks, and does not at 128.
+- Another player's input is guessed, not known: `repeat` is right until it
+  changes, and seen late when it does.
 - Actor intents only. Host wrenches, births and removals are replayed from
   receipts but cannot be predicted by a client.
-- No interest management, snapshots or deltas for late joiners, smoothing of
-  corrections, clock synchronisation, or compact binary codec. The pose
+- No smoothing of corrections and no clock synchronisation. The pose
   snapshot/delta producer in [replication-authority](replication-authority.md)
   is a separate, render-only path.
-- Same build on both sides in every test. No native Rust client, no browser
-  run. A loopback socket is exercised in [sessions](world-session.md).
+- Same build on both sides in every test: Node and Chrome were run against each
+  other, other browsers and a native World were not.
