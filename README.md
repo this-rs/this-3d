@@ -311,6 +311,23 @@ See [the contract, the degenerate cases and the measurements](docs/inverse-kinem
 `node web/examples/inverse-kinematics.mjs` and
 `cargo run -p this-3d-kinematics --example foot_on_slope`.
 
+## Animation graph
+
+`@this-rs/3d/pose-graph` and the `this-3d-pose` crate play the same document on
+integer ticks: states that blend clips along one or two axes, gaits matched in
+phase, transitions on parameters, events and time, fades that may interrupt one
+another. All they remember is one small JSON value that goes in a save, and from
+one side to the other. `@this-rs/3d/pose-three` turns the animations of a loaded
+asset into such clips; `retargetMotion` carries one to a rig with other bones and
+other proportions, and keeps a planted foot planted.
+
+```js
+state = advanceGraph(graph, state, {speed}, events);
+bound.apply(poseOf(graph, state, {speed}).pose);
+```
+
+See [the contract, the measurements and the limits](docs/pose-graph.md).
+
 ## Provenance
 
 The Rust math, WASM ABI v1, JS fallback, pose history, capsule logic and Three.js batching originate

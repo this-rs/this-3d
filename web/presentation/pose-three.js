@@ -151,7 +151,7 @@ export function bindPose(root,bones){
     apply(pose,morphs={}){apply(pose,morphs);},
     read(){
       const pose={};
-      for(const [name,node] of bound)pose[name]={rotation:node.quaternion.toArray(),position:node.position.toArray(),scale:node.scale.toArray()};
+      for(const [name,node] of bound)pose[name]={rotation:node.quaternion.toArray(),position:node.position.toArray(),...(node.scale&&{scale:node.scale.toArray()})};
       return pose;
     },
   };

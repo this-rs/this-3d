@@ -46,8 +46,8 @@ export function rigFromObject(root: PoseTargetLike, bones: readonly string[]): R
 export function bindPose(root: PoseTargetLike, bones: readonly string[]): {
   /** Write local values, then morph weights: `target` to every mesh that has it, `mesh.target` to one. */
   apply(pose: Pose, morphs?: Readonly<Record<string, number>>): void;
-  /** The current local pose of every bound bone. */
-  read(): {[bone: string]: {rotation: [number, number, number, number]; position: [number, number, number]; scale: [number, number, number]}};
+  /** The current local pose of every bound bone. A Three object always has a scale. */
+  read(): {[bone: string]: {rotation: [number, number, number, number]; position: [number, number, number]; scale?: [number, number, number]}};
 };
 
 /** The states of a graph over the animations of an asset: a graph document without its rig and its clips. */
