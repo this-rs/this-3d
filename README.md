@@ -385,6 +385,14 @@ headless validation scene. The [actor memory adapter](docs/embodiment.md)
 is optional. Navigation, game rules, inference and account management remain
 with the host.
 
+A document may give its fixed bodies [surfaces](docs/world-surfaces.md) that it
+declares once, and its actors limbs. The world answers
+[queries](docs/world-query-families.md) with [any convex shape or closed
+mesh](docs/world-volume-queries.md), standing, on its way or turning, in some
+tens of microseconds among a thousand solids. A [native
+runner](docs/native-world-conformance.md) reads the same documents and goes the
+same way.
+
 [The world tools](docs/world-tools.md) edit such a document by commands, watch
 the world it makes, say [what its contacts did](docs/world-contacts.md) and
 where a step spends its time. The

@@ -8,6 +8,7 @@
 //! soft-CCD prediction instead. The web world also recomputes the bounds of a
 //! body whose velocity the host writes; this reader takes no such write.
 //! `again` says that a step of no duration has just left every bound unswept.
+use super::hold::Hold;
 use rapier3d::prelude::*;
 
 const STEP: f64 = 1.0 / 60.0;
@@ -69,12 +70,15 @@ pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle, again: bool) {
 
 /// Before a step: the bodies added since the last one, which are not yet
 /// among the awake ones, then every awake body.
-pub fn sweep_all(world: &mut PhysicsWorld, fresh: &mut Vec<RigidBodyHandle>, again: bool) {
-    for handle in fresh.drain(..) {
-        sweep(world, handle, again);
-    }
+pub fn sweep_all(
+    world: &mut PhysicsWorld,
+    hold: &mut Hold,
+    fresh: &mut Vec<RigidBodyHandle>,
+    again: bool,
+) {
     let awake: Vec<_> = world.islands.active_bodies().collect();
-    for handle in awake {
+    for handle in fresh.drain(..).chain(awake) {
         sweep(world, handle, again);
+        hold.watch(world, handle);
     }
 }

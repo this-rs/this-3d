@@ -1,141 +1,109 @@
-# Collider queries: families of targets, seams, turned hulls, native parity
+# What a query reads: bodies, actors, their limbs, the ground
 
-The seven collider queries of the world (`raycast`, `overlapSphere`,
-`overlapBox`, `overlapCapsule`, `sweepSphere`, `sweepBox`, `sweepCapsule`) read
-authored bodies. With `targets` they also read actors and the ground, and say
-which is which. This page also measures two cases of
-[the volume queries](world-volume-queries.md) that had no witness, a support on
-a seam and a turned convex hull, and compares the native runner with the Web
-world.
+Every query of the world (`raycast`, [the overlaps and the
+sweeps](world-volume-queries.md)) reads authored bodies. With `targets` it also
+reads actors, the limbs an actor was given, and the ground, and says which is
+which.
 
 ```js
-const hit = world.sweepCapsule({center, radius: .3, halfHeight: .5, direction: [1, 0, 0], maxDistance: 2,
-  targets: ['bodies', 'actors', 'terrain'], excludeActorIds: ['me']});
-if (hit?.kind === 'actor') greet(hit.id);       // 'body' | 'actor' | 'terrain'
+const hit = world.raycast({origin, direction, maxDistance: 40, targets: ['bodies', 'limbs', 'terrain'],
+  limbPoses: {guard: {head: {position: headNow}, 'left-arm': {position: armNow, rotation: armTurn}}}});
+if (hit?.kind === 'limb') wound(hit.id, hit.limb);    // 'body' | 'actor' | 'limb' | 'terrain'
 ```
 
 ## Contract
 
-- **`targets`** lists one to three distinct families among `bodies`, `actors`
-  and `terrain`. Each hit then carries `kind`: `body`, `actor` or `terrain`.
-  Without `targets` a query reads authored bodies only and its result has the
-  shape it always had, with no `kind`.
-- **One order.** Bodies are read first by ID, then actors by ID, then the
-  ground, whatever the order of `targets` and whatever the order in which the
-  document lists them. An overlap lists its hits in that order and `maxHits`
-  cuts that one list. A ray or a sweep returns the nearest; at equal distance
-  the first in that order.
-- **What each family is.** A body is an authored simulation body, with its
-  `mode` and its `parts` as before; sensors are never read. An actor is its
-  capsule, upright, of half height 0.2 m and the actor's radius, at its
-  committed pose; its hit is `{kind: 'actor', id}`. The ground is the collider
-  the world was created with (the implicit slab, 24 m across, or
-  `simulation.terrain`); its hit is `{kind: 'terrain', id: 'ground'}`. It is a
-  surface: a volume entirely under it does not touch it.
+- **`targets`** lists distinct families among `bodies`, `actors`, `limbs` and
+  `terrain`. Each hit then carries `kind`: `body`, `actor`, `limb` or
+  `terrain`. Without `targets` a query reads authored bodies only and its
+  result has the shape it always had, with no `kind`.
+- **One order.** Bodies by ID, actors by ID, the limbs of each actor as its
+  document lists them, then the ground, whatever the order of `targets` and
+  whatever the order in which the document lists them. An overlap lists its
+  hits in that order and `maxHits` cuts that one list. A ray or a sweep returns
+  the nearest; of what is met together, the first in that order.
+- **A body** is an authored simulation body, with its `mode` and its parts;
+  one whose shape is a [surface](world-surfaces.md) is a body like any other.
+  Sensors are never read.
+- **An actor** is its capsule, upright, at its committed pose: the `radius`
+  (0.35 m) and the `halfHeight` (0.2 m) of its document. Its hit is
+  `{kind: 'actor', id}`.
+- **A limb** is a shape an actor has for queries and for nothing else: it holds
+  nothing, pushes nothing and is stopped by nothing. The document lists up to
+  16 an actor, each with an `id`, a convex `shape`, and a `position` and a
+  `rotation` in the frame of the capsule, whose origin is its middle and whose
+  axes are the world's. Its hit is `{kind: 'limb', id, limb}`.
+- **`limbPoses`** says where limbs are at the moment of the query, by actor and
+  by limb: an animation is the host's, and the world does not run it. What it
+  leaves out stays where the document put it. It needs `limbs` among the
+  targets.
+- **The ground** is what the world was created with (the implicit slab, 24 m
+  across, or `simulation.terrain`); its hit is `{kind: 'terrain', id:
+  'ground'}`. It is a sheet: a volume wholly under it does not touch it.
 - **Filters.** `mode` and `excludeBodyIds` narrow the bodies and nothing else.
-  `excludeActorIds` narrows the actors and needs `targets`. An unknown ID, a
-  repeated one, an actor given as a body or a body given as an actor is
-  refused.
-- **A tie band for swept boxes and capsules.** A cast between two polytopes is
-  iterative: two targets equally near come out a few 1e-8 m apart, either way
-  round. Within 1 µm they are a tie and the first in the order answers. The
-  native runner applies the same band.
-- **No mutation.** As before: a query writes nothing and creates nothing.
+  `excludeActorIds` narrows the actors and their limbs, and needs `targets`.
+  `collisionGroups` narrows them all ([layers](world-volume-queries.md)). An
+  unknown ID, a repeated one, an actor given as a body or a body given as an
+  actor is refused.
+- **No mutation.** A query writes nothing and creates nothing.
+
+```js
+actors: [{id: 'guard', radius: .3, halfHeight: .3, limbs: [
+  {id: 'head', shape: {kind: 'sphere', radius: .14}, position: [0, .72, 0]},
+  {id: 'left-arm', shape: {kind: 'capsule', radius: .05, halfHeight: .25}, position: [-.45, .45, 0], rotation},
+]}]
+```
 
 ## Measured
 
-`cd web && node --test test/world-query-families.test.mjs` (7 tests): two fixed
-blocks side by side, a crate, two actors and the ground.
+`cd web && node --test test/world-query-families.test.mjs test/world-limbs.test.mjs`
 
-- **Told apart, at the distances their shapes give.** A ray, a sphere and a box
-  reach the ground at 3 m, 2.75 m and 2.9 m to 50 µm, with an upward normal. A
-  ray reaches the top and the side of an actor's capsule to 10 µm; a sphere
-  dropped on it and a capsule pushed against it land inside the 2 mm band of
-  curved pairs. One millimetre above the capsule or beside it is clear, one
-  millimetre into it is not. Starting inside an actor or the ground returns
-  no travel, no normal and the family.
-- **Asked for, or not read.** For each of the seven subsets of families and
-  each overlap, the hits are exactly the families named, in the one order; the
-  order of `targets` changes nothing. With `targets: ['bodies']` each of the
-  seven queries returns what it returns without `targets`, plus `kind`.
-  Without `targets` no actor and no ground is ever found.
+- **Told apart, at the distances their shapes give.** A sphere, a box and a
+  capsule reach the ground, an actor's capsule, another beside it and a body
+  within 1 µm of the closed form; a ray within 10 µm.
+- **Asked for, or not read.** For each subset of families and each overlap, the
+  hits are exactly the families named, in the one order; the order of
+  `targets` changes nothing. With `targets: ['bodies']` each query returns what
+  it returns without `targets`, plus `kind`.
 - **Stable.** The same world written in the opposite order gives the same
-  answers to all seven queries. `mode`, `excludeBodyIds` and `excludeActorIds`
-  each remove what they name and nothing else. `maxHits` of 1, 3, 4 and 5 cut
-  the same list at 1, 3, 4 and 5.
-- **Support on a seam.** At five places along the seam between the two
-  blocks: a ray finds the top at exactly 2 m with an exactly vertical normal;
-  a box set down astride finds it within 0.3 µm, the two blocks agreeing to
-  less than the tie band, and names the first by ID; a sphere and a capsule,
-  which touch the seam at one point on the edge of both blocks, are within
-  15 µm and 2 µm, with normals vertical to 0.002, and may name either block.
-  A plank dropped astride the seam comes to rest level, 40 µm low and 0.4 mm
-  off the seam after three seconds.
-- **A turned convex hull.** A cube given as a hull of eight corners, turned
-  45°: a ray, a sphere, a box and a capsule meet its faces at the distance of
-  the support point to 0.1 mm, and its vertical edge where the support point
-  falls beyond the face; the same cube authored as a box agrees to 0.1 mm. On
-  an edge the normal of a sphere sweep is 0.6° off the radial direction. A
-  ray inside the bounding box but outside the cube goes on to the ground.
-- **Inert, and the same after a restore.** Fifty rounds of the seven queries
-  leave checkpoint, journal and tick as they were; a restored world gives the
-  same answers; a queried world and an unqueried one step to the same
-  checkpoint.
-- **Refused.** Seven malformed `targets`, actor exclusions without targets,
-  unknown, repeated or misplaced IDs and NaN, for each of the seven queries.
+  answers. `mode`, `excludeBodyIds` and `excludeActorIds` each remove what they
+  name and nothing else.
+- **On a seam.** At five places along the seam between two blocks a sphere, a
+  box and a capsule are set down at the height of the flat top to 1 µm, with a
+  normal vertical to 10⁻⁶, and name the first block by ID, also when single
+  precision puts its top 12 nm under the other's.
+- **A turned convex hull** is met at its faces and its edges within 1 µm of the
+  closed form, and where the same cube authored as a box is.
+- **Limbs.** The head, the trunk and two arms of a figure are hit by name, at
+  the distances of a sphere, a box and a lying capsule to 10⁻⁹ m; between the
+  head and an arm there is nothing. A raised arm is found where trigonometry
+  puts it, and no more where it was. Of 400 rays aimed at limbs of five shapes,
+  each that hits ends on the surface of the limb within 5·10⁻⁸ m, and where the backend finds a body
+  of the same shape, to the backend's precision (20 µm; 2 mm on a capsule or a
+  cylinder). A limb in the way does not stop a walk.
+- **An actor as tall as its document says**, 1.1 m, 1.3 m or 1.9 m: it stands
+  20 mm above its support, a query finds its top and its foot there, and a
+  beam at 1.45 m stops the tall one only.
+- **Inert, and the same after a restore.** Fifty rounds of queries leave
+  checkpoint, journal and tick as they were; a restored world answers the same.
 
-### Native runner against the Web world
-
-`crates/native-world` now answers box and capsule overlaps and sweeps
-(`overlapBoxes`, `overlapCapsules`, `sweepBoxes`, `sweepCapsules` in a
-fixture), next to the rays and sphere queries it had.
-`web/examples/native-conformance/volume-queries.json` holds 56 queries whose
-answers are written by hand in the test from the dimensions of the shapes.
-
-```sh
-cargo test -p this-3d-native-world
-cargo build -p this-3d-native-world
-THIS_3D_NATIVE_RUNNER="$PWD/target/debug/this-3d-native-world" node --test web/test/native-conformance.test.mjs
-```
-
-| | Web world | Native runner |
-|---|---|---|
-| Overlaps, 28 queries (1 mm either side of a face, a turned face, a compound's parts, a blade, a seam, filters, the hit limit) | all as written | all as written |
-| Sweeps on flat contacts, largest error | 152 µm (a capsule after 30 m of travel) | 64 µm (the same) |
-| Sweeps on curved contacts, largest error | 170 µm | 170 µm |
-| Declared bands | 0.2 mm flat, 2 mm curved | the same |
-
-The two disagree by at most 88 µm on a sweep distance, and on no body, part,
-mode or flag, except on a capsule lying across a seam, where each may name
-either block. A Web world restored from a checkpoint gives the same answers,
-at tick 0 and at the last tick. The comparison is shown to have teeth on both
-sides: volumes 1 % larger, a `mode` filter left out and exclusions left out
-are each reported as a difference, in the Web world and in the native runner.
+The [native runner](native-world-conformance.md#actors-families-and-surfaces)
+reads the same families and answers the same.
 
 ### Controlled defects
 
-`node scripts/check-controlled-defects.mjs --issue 166`: 13 defects in the
-world's queries, each caught by a named test: a box and a capsule queried
-1 % larger, the mode filter, the exclusions and the sensor rule left out, a
-normal left in the turned frame of the volume, the tie band removed, actors
-or the ground read without being asked for, actors read in authored order, an
-excluded actor read, a family mislabelled, and a field added to the result of
-a query without targets.
+`node scripts/check-controlled-defects.mjs --issue 166` (13 defects) and
+`--issue 328`: filters, exclusions and sensors left out, families read without
+being asked for or mislabelled, an order of writing instead of names, a limb
+left where it was born or at the origin, each caught by a named test.
 
 ## Limits
 
-- **Families exist in the Web world only.** The native runner has no actors
-  and no terrain; its parity covers authored bodies.
-- **Terrain is the ground the world was created with.** Terrain tiles added
-  below the world layer are not a target, and the ground has one ID.
-- **An actor is one upright capsule.** No per-limb shape, and no `mode`.
-- **A curved volume on a seam may name either block**, and a sphere sweep has
-  no tie band: two targets within a fraction of a millimetre are ordered by
-  the cast.
+- **The ground has one ID.** Terrain that needs a name is a
+  [surface](world-surfaces.md). Terrain tiles added below the world layer are
+  not a target.
+- **Limbs are where the host says.** The world neither animates them nor keeps
+  their last poses: they are not in a checkpoint, a receipt or a journal.
+- **An actor still collides as its capsule**, whatever limbs it has.
 - **A query reads an actor where the world says it is**: 20 mm above its
-  support, to 0.1 mm ([actor locomotion](actor-locomotion.md)). Writing the
-  seam test here is what showed that it used to drift by 15 mm (issue #327).
-- **No convex-hull or mesh query volume**, no rotation during a sweep, no
-  all-hits sweep.
-- **Not timed.** No throughput claim; every query still visits every collider
-  of the families it reads.
+  support, to 0.1 mm ([actor locomotion](actor-locomotion.md)).

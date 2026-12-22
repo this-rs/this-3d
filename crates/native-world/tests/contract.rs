@@ -373,10 +373,6 @@ fn compound_requires_a_bounded_non_nested_primitive_list_and_valid_local_pose() 
         );
     }
     rejected(
-        |d| d["world"]["simulation"]["bodies"][1]["shape"] = json!({"kind":"compound","parts":[{"shape":{"kind":"capsule","radius":0.2,"halfHeight":0.4}}]}),
-        "Native kinematic compound capsule parts are unsupported",
-    );
-    rejected(
         |d| {
             d["world"]["simulation"]["bodies"][1]["shape"] = json!({"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[1,3.001,1]}}]})
         },

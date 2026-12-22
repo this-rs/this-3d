@@ -235,7 +235,11 @@ impl<'a> Tick<'a> {
             collider
                 .shape()
                 .project_point(collider.position(), Vector::from_array(at), false);
-        let side = if found.is_inside { -1. } else { 1. };
+        let side = if found.is_inside && !thing.mesh {
+            -1.
+        } else {
+            1.
+        };
         let point = wide(found.point);
         (times(minus(at.map(f64::from), point), side), side, point)
     }

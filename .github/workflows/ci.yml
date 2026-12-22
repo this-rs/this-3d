@@ -92,6 +92,9 @@ jobs:
       - name: Cost of a walkable surface, its routes and their checks, against a budget fixed in advance
         run: node scripts/navigation-cost.mjs --budget
         working-directory: web
+      - name: Cost of a query among a thousand solids, against a budget fixed in advance
+        run: node scripts/query-cost.mjs --budget
+        working-directory: web
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget
         working-directory: web

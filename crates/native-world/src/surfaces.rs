@@ -156,16 +156,21 @@ pub fn laid(faces: &[Face], position: V, rotation: [f64; 4]) -> Vec<Face> {
         .map(|face| face.map(|corner| plus(position, turned(rotation, corner))))
         .collect()
 }
-fn collider(vertices: &[f64], triangles: &[usize]) -> Result<ColliderBuilder, Error> {
-    ColliderBuilder::trimesh_with_flags(
+/// A sheet whose inner edges catch nothing, in the contacts (the first flag) nor
+/// in Rapier's own sweep of fast bodies (the second).
+fn collider(vertices: Vec<Vector>, triangles: Vec<[u32; 3]>) -> Result<ColliderBuilder, Error> {
+    let flags = TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::ORIENTED;
+    ColliderBuilder::trimesh_with_flags(vertices, triangles, flags)
+        .map_err(|e| invalid(format!("Could not construct native surface: {e}")))
+}
+fn listed_collider(vertices: &[f64], triangles: &[usize]) -> Result<ColliderBuilder, Error> {
+    collider(
         corners(vertices).into_iter().map(vec3).collect(),
         triangles
             .chunks_exact(3)
             .map(|t| [t[0], t[1], t[2]].map(|i| i as u32))
             .collect(),
-        TriMeshFlags::FIX_INTERNAL_EDGES,
     )
-    .map_err(|e| invalid(format!("Could not construct native surface: {e}")))
 }
 impl Surface {
     pub fn collider(&self) -> Result<ColliderBuilder, Error> {
@@ -174,7 +179,7 @@ impl Surface {
                 vertices,
                 triangles,
                 ..
-            } => collider(vertices, triangles),
+            } => listed_collider(vertices, triangles),
             Self::Heights {
                 heights,
                 cells: [nx, nz],
@@ -199,7 +204,7 @@ impl Mesh {
             return Err(invalid("Invalid native terrain mesh"));
         }
         Ok((
-            collider(&self.vertices, &self.triangles)?,
+            listed_collider(&self.vertices, &self.triangles)?,
             sheet(&corners(&self.vertices), &self.triangles),
         ))
     }
@@ -249,20 +254,17 @@ pub fn holds(faces: &[Face], p: V) -> bool {
     (sum / (4. * std::f64::consts::PI)).round() != 0.
 }
 
-const BOX_FACES: [[usize; 3]; 12] = [
-    [0, 4, 6],
-    [0, 6, 2],
-    [1, 3, 7],
-    [1, 7, 5],
-    [0, 1, 5],
-    [0, 5, 4],
-    [2, 6, 7],
-    [2, 7, 3],
-    [0, 2, 3],
-    [0, 3, 1],
-    [4, 5, 7],
-    [4, 7, 6],
+/// The corners of each face of a box, counter-clockwise from outside.
+const BOX_FACES: [[usize; 4]; 6] = [
+    [0, 4, 6, 2],
+    [1, 3, 7, 5],
+    [0, 1, 5, 4],
+    [2, 6, 7, 3],
+    [0, 2, 3, 1],
+    [4, 5, 7, 6],
 ];
+/// How far from the edges of a face its inner rectangle stays, at most.
+const RIM: f64 = 0.1;
 fn box_corners([x, y, z]: V) -> [V; 8] {
     std::array::from_fn(|i| {
         [
@@ -272,18 +274,43 @@ fn box_corners([x, y, z]: V) -> [V; 8] {
         ]
     })
 }
-/// A box as twelve triangles whose shared edges do not catch what slides over
-/// them, corner for corner and face for face as the web world builds it.
+/// A box as triangles whose shared edges do not catch what slides over them,
+/// corner for corner and face for face as the web world builds it
+/// (`staticBox` in `web/src/physics.js`): a rectangle inside each face, all of
+/// whose neighbours are in the plane of the face.
 pub fn mesh_box(half: V) -> Result<ColliderBuilder, Error> {
-    ColliderBuilder::trimesh_with_flags(
-        box_corners(half).map(vec3).to_vec(),
-        BOX_FACES.map(|face| face.map(|i| i as u32)).to_vec(),
-        TriMeshFlags::FIX_INTERNAL_EDGES,
-    )
-    .map_err(|e| invalid(format!("Could not construct native ground: {e}")))
+    let inner = half.map(|v| v - RIM.min(v / 4.));
+    let corners = box_corners(half);
+    let mut vertices = corners.to_vec();
+    let mut triangles = Vec::with_capacity(60);
+    for (at, face) in BOX_FACES.iter().enumerate() {
+        let (across, from) = (at / 2, vertices.len() as u32);
+        vertices.extend(face.map(|i| -> V {
+            std::array::from_fn(|k| {
+                let v = corners[i][k];
+                if k == across {
+                    v
+                } else {
+                    v.signum() * inner[k]
+                }
+            })
+        }));
+        triangles.extend([[from, from + 1, from + 2], [from, from + 2, from + 3]]);
+        for k in 0..4 {
+            let next = (k + 1) % 4;
+            let [this, that] = [k, next].map(|k| from + k as u32);
+            triangles.push([face[k] as u32, face[next] as u32, that]);
+            triangles.push([face[k] as u32, that, this]);
+        }
+    }
+    collider(vertices.into_iter().map(vec3).collect(), triangles)
 }
 /// The flat ground as what it is for a query: a surface.
 pub fn slab() -> Vec<Face> {
     let corners = box_corners(FLAT_GROUND).map(|[x, y, z]| [x, y - FLAT_GROUND[1], z]);
-    BOX_FACES.map(|face| face.map(|i| corners[i])).to_vec()
+    BOX_FACES
+        .iter()
+        .flat_map(|&[a, b, c, d]| [[a, b, c], [a, c, d]])
+        .map(|face| face.map(|i| corners[i]))
+        .collect()
 }

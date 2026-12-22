@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {CALLS,nativeTrace,worldTrace} from './support/native-world-trace.mjs';
-import {randomWorld} from './support/native-random-world.mjs';
+import {randomMachine,randomWorld} from './support/native-random-world.mjs';
 
 const RUNNER=process.env.THIS_3D_NATIVE_RUNNER, skip=!RUNNER&&'needs THIS_3D_NATIVE_RUNNER';
 const scene=()=>JSON.parse(readFileSync(new URL('../examples/native-conformance/actors.json',import.meta.url)));
@@ -139,6 +139,24 @@ test('actors among steps, ramps, roofs, lifts and loose bodies go the same way i
   const most={};
   for(let seed=1;seed<=16;seed++){const fixture=randomWorld(seed,{ticks:240});agree(nativeTrace(RUNNER,fixture),await worldTrace(createWorld,fixture),most);}
   t.diagnostic('16 worlds of 240 ticks: '+JSON.stringify(most));
+});
+
+test('two actors born one inside the other walk apart, and not further in, the same way in both',{skip},async()=>{
+  // Two side by side, two that walk into each other, and one half on the shoulders of another: it comes down as it leaves.
+  const pair=[['left',0],['right',.1],['near',6],['far',6.1],['under',12],['over',12.2,.6]], walk=(actor,x)=>({actor,tick:0,ticks:20,move:[x,0]});
+  const fixture={format:'this-3d.native-conformance/1',ticks:20,intents:[walk('left',-1),walk('right',1),walk('near',1),walk('far',-1),walk('under',-1),walk('over',1)],
+    world:{format:'this.world/1',scene:{version:'2',nodes:pair.map(([id,x,y=0])=>({id,position:[x,y,0],primitive:{kind:'sphere',radius:.35}}))},simulation:{actors:pair.map(([id])=>({id,speed:3}))}}};
+  const native=nativeTrace(RUNNER,fixture), web=await worldTrace(createWorld,fixture);
+  agree(native,web,{});
+  for(const {frames} of [native,web])
+    near(frames.at(-1).events.toSorted((a,b)=>a.position[0]-b.position[0]).map(({position})=>position[0]),[-1,1.1,6,6.1,11,13.2],1e-5,'where they are, a metre on or held');
+});
+
+test('what a moving floor and moving bodies of several parts push goes the same way in both, to the last bit',{skip},async()=>{
+  for(let seed=1;seed<=16;seed++){
+    const fixture=randomMachine(seed), web=await worldTrace(createWorld,fixture);
+    nativeTrace(RUNNER,fixture).frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'world '+seed+', tick '+(i+1)));
+  }
 });
 
 test('queries of every kind, on every family, answer the same in both',{skip},async t=>{

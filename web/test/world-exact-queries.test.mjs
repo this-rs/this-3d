@@ -60,6 +60,7 @@ test('a sweep ends on the touch: there the two are together, a tenth of a millim
   }
   ok(hits>120&&clear>40,hits+' hits, '+clear+' clear');
   ok(worst<1e-6,'a sweep ends '+worst+' m from what it meets');
+  t.diagnostic('sweeps of every shape against every shape: '+hits+' hits, the farthest '+worst+' m from what it met');
 });
 
 test('round against round is a closed form: spheres and capsules meet at the root of a square, not two millimetres beside it',async t=>{
@@ -80,16 +81,19 @@ test('round against round is a closed form: spheres and capsules meet at the roo
     a.normal.forEach((v,k)=>near(v,(a.center[k]-[0,5,0][k])/(.35+radius),1e-6));
   }
   ok(worst<1e-7,worst+' m off');
+  t.diagnostic('spheres and capsules: at most '+worst+' m from the closed form, grazes included');
 });
 
 test('on the seam of two blocks a round volume touches both at one place, and the first of the order answers, whichever way they were written',async t=>{
   const blocks=[['alpha',{position:[-1,1,0],shape:half(1,1,2)}],['omega',{position:[1,1,0],shape:half(1,1,2)}]];
-  for(const order of [blocks,[...blocks].reverse()]){
+  // The same top told by other numbers: single precision puts it 12 nm lower, which decides nothing.
+  const lower=[['alpha',{position:[-1,.7,0],shape:half(1,1.3,2)}],blocks[1]];
+  for(const order of [blocks,[...blocks].reverse(),lower]){
     const world=await made(t,documentOf(Object.fromEntries(order)));
     for(const z of [-1.5,-.3,0,.7,1.9])for(const shape of [sphere(.3),{kind:'capsule',radius:.2,halfHeight:.4},{kind:'cylinder',radius:.25,halfHeight:.1}]){
       const hit=world.sweep({shape,center:[0,4,z],direction:[0,-1,0],maxDistance:5}), low=shape.kind==='sphere'?.3:shape.kind==='capsule'?.6:.1;
       deepEqual([hit.id,hit.initialOverlap],['alpha',false]);
-      near(hit.distance,2-low,1e-9,shape.kind);
+      near(hit.distance,2-low,2e-8,shape.kind);
       near(hit.normal[1],1,1e-9);
       const both=world.sweepAll({shape,center:[0,4,z],direction:[0,-1,0],maxDistance:5});
       deepEqual(both.hits.map(({id})=>id),['alpha','omega']);

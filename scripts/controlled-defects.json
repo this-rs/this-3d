@@ -1942,196 +1942,6 @@
    ]
   },
   {
-   "id": "query-box-scale-mutated",
-   "issue": 166,
-   "why": "A box volume is queried 1 % larger than asked.",
-   "file": "web/src/world.js",
-   "find": "shape:kind==='box'?new world.R.Cuboid(...query.halfExtents):",
-   "replace": "shape:kind==='box'?new world.R.Cuboid(...query.halfExtents.map(value=>value*1.01)):",
-   "tests": [
-    "test/native-conformance.test.mjs",
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
-    "support on a seam: a volume set down astride two blocks meets a flat top, not an edge"
-   ]
-  },
-  {
-   "id": "query-capsule-scale-mutated",
-   "issue": 166,
-   "why": "A capsule volume is queried with a radius 1 % larger than asked.",
-   "file": "web/src/world.js",
-   "find": "new world.R.Capsule(query.halfHeight,query.radius)",
-   "replace": "new world.R.Capsule(query.halfHeight,query.radius*1.01)",
-   "tests": [
-    "test/native-conformance.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
-   ]
-  },
-  {
-   "id": "query-mode-filter-omitted",
-   "issue": 166,
-   "why": "The mode filter of a query is ignored.",
-   "file": "web/src/world.js",
-   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "replace": "        if(sensor||excluded.has(id))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "tests": [
-    "test/native-conformance.test.mjs",
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
-    "filters and order are stable: authored order, mode, exclusions and the hit limit"
-   ]
-  },
-  {
-   "id": "query-exclusion-omitted",
-   "issue": 166,
-   "why": "The bodies a query excludes are read all the same.",
-   "file": "web/src/world.js",
-   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "replace": "        if(sensor||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "tests": [
-    "test/native-conformance.test.mjs",
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
-    "filters and order are stable: authored order, mode, exclusions and the hit limit"
-   ]
-  },
-  {
-   "id": "query-sensor-read",
-   "issue": 166,
-   "why": "A sensor is read by collider queries.",
-   "file": "web/src/world.js",
-   "find": "        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "replace": "        if(excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;\n        const body=world.props.get(id)?.body;\n        if(!body)continue;\n        if(visit(",
-   "tests": [
-    "test/native-conformance.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
-   ]
-  },
-  {
-   "id": "query-volume-normal-left-local",
-   "issue": 166,
-   "why": "A swept volume reports its normal in its own turned frame.",
-   "file": "web/src/world.js",
-   "find": "const toward=rotated(volume.rotation,xyz(solid?hit.normal1:hit.normal2)), norm=Math.hypot(...toward);",
-   "replace": "const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);",
-   "tests": [
-    "test/native-conformance.test.mjs"
-   ],
-   "fails": [
-    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
-   ]
-  },
-  {
-   "id": "query-volume-tie-band-removed",
-   "issue": 166,
-   "why": "Two blocks equally near a swept box are told apart by rounding noise.",
-   "file": "web/src/world.js",
-   "find": "(nearest&&distance>=nearest.distance-VOLUME_TIE)",
-   "replace": "(nearest&&distance>=nearest.distance)",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "support on a seam: a volume set down astride two blocks meets a flat top, not an edge"
-   ]
-  },
-  {
-   "id": "query-actors-always-read",
-   "issue": 166,
-   "why": "Actors are read by any query that names families, asked for or not.",
-   "file": "web/src/world.js",
-   "find": "      if(families?.actors)for(const id of actorIds){",
-   "replace": "      if(families)for(const id of actorIds){",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "each family answers only when it is asked for; without targets the result is the earlier one"
-   ]
-  },
-  {
-   "id": "query-ground-always-read",
-   "issue": 166,
-   "why": "The ground is read by any query that names families, asked for or not.",
-   "file": "web/src/world.js",
-   "find": "      if(families?.terrain)visit(",
-   "replace": "      if(families)visit(",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "each family answers only when it is asked for; without targets the result is the earlier one"
-   ]
-  },
-  {
-   "id": "query-actor-order-authored",
-   "issue": 166,
-   "why": "Actors are read in the order they were authored, not by ID.",
-   "file": "web/src/world.js",
-   "find": "const actorIds=actors.map(actor=>actor.id).sort();",
-   "replace": "const actorIds=actors.map(actor=>actor.id);",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "filters and order are stable: authored order, mode, exclusions and the hit limit"
-   ]
-  },
-  {
-   "id": "query-actor-exclusion-ignored",
-   "issue": 166,
-   "why": "An excluded actor is read all the same.",
-   "file": "web/src/world.js",
-   "find": "        if(families.actorsOut.has(id))continue;\n",
-   "replace": "",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "filters and order are stable: authored order, mode, exclusions and the hit limit"
-   ]
-  },
-  {
-   "id": "query-family-mislabelled",
-   "issue": 166,
-   "why": "An actor or the ground is reported as a body.",
-   "file": "web/src/world.js",
-   "find": ":target.kind==='body'?{kind:'body',id:target.id,...body}:{kind:target.kind,id:target.id};",
-   "replace": ":target.kind==='body'?{kind:'body',id:target.id,...body}:{kind:'body',id:target.id};",
-   "tests": [
-    "test/world-query-families.test.mjs"
-   ],
-   "fails": [
-    "bodies, actors and the ground are told apart, at the distances their shapes give"
-   ]
-  },
-  {
-   "id": "query-earlier-result-changed",
-   "issue": 166,
-   "why": "A query without targets gains a field its callers never had.",
-   "file": "web/src/world.js",
-   "find": "const named=(families,target,body)=>!families?{id:target.id,...body}",
-   "replace": "const named=(families,target,body)=>!families?{kind:'body',id:target.id,...body}",
-   "tests": [
-    "test/world-query-families.test.mjs",
-    "test/world-overlap-sphere.test.mjs"
-   ],
-   "fails": [
-    "each family answers only when it is asked for; without targets the result is the earlier one",
-    "sphere overlap uses actual compound parts, including parent/part rotation and empty regions"
-   ]
-  },
-  {
    "id": "publication-view-before-world",
    "issue": 173,
    "why": "The view is changed before the world has accepted the step.",
@@ -10410,20 +10220,6 @@
    ]
   },
   {
-   "id": "touching-actor-in-the-air",
-   "issue": 325,
-   "why": "The margin of an actor counts from its capsule, which never comes nearer to its ground than two centimetres.",
-   "file": "web/src/world.js",
-   "find": "reach:margin+(kind==='actor'?STANDING_GAP:0)",
-   "replace": "reach:margin",
-   "tests": [
-    "test/world-touching.test.mjs"
-   ],
-   "fails": [
-    "the ground, actors, meshes, hulls and parts all count; sensors do not"
-   ]
-  },
-  {
    "id": "distance-stops-early",
    "issue": 325,
    "why": "The distance between two shapes is told before it is reached.",
@@ -10988,6 +10784,845 @@
    ],
    "fails": [
     "AssertionError"
+   ]
+  },
+  {
+   "id": "query-box-scale-mutated",
+   "issue": 166,
+   "why": "A box volume is queried 1 % larger than asked.",
+   "file": "web/src/world-queries.js",
+   "find": "return run({kind,...Object.fromEntries(sizes[kind].map(size=>[size,query[size]]))},query,label);",
+   "replace": "return run({kind,...Object.fromEntries(sizes[kind].map(size=>[size,kind==='box'?query[size].map(v=>v*1.01):query[size]]))},query,label);",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "support on a seam: a volume set down astride two blocks meets a flat top, not an edge"
+   ]
+  },
+  {
+   "id": "query-capsule-scale-mutated",
+   "issue": 166,
+   "why": "A capsule volume is queried with a radius 1 % larger than asked.",
+   "file": "web/src/world-queries.js",
+   "find": "return run({kind,...Object.fromEntries(sizes[kind].map(size=>[size,query[size]]))},query,label);",
+   "replace": "return run({kind,...Object.fromEntries(sizes[kind].map(size=>[size,kind==='capsule'&&size==='radius'?query[size]*1.01:query[size]]))},query,label);",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-mode-filter-omitted",
+   "issue": 166,
+   "why": "The mode filter of a query is ignored.",
+   "file": "web/src/world-queries.js",
+   "find": "&&!out.has(id)&&(mode===undefined||mode===own)",
+   "replace": "&&!out.has(id)",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-exclusion-omitted",
+   "issue": 166,
+   "why": "The bodies a query excludes are read all the same.",
+   "file": "web/src/world-queries.js",
+   "find": "&&!out.has(id)&&(mode===undefined||mode===own)",
+   "replace": "&&(mode===undefined||mode===own)",
+   "tests": [
+    "test/native-conformance.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint",
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-sensor-read",
+   "issue": 166,
+   "why": "A sensor is read by collider queries.",
+   "file": "web/src/world-queries.js",
+   "find": "if(body&&authored(id).sensor!==true)seen('body',id,body);",
+   "replace": "if(body)seen('body',id,body);",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-volume-normal-left-local",
+   "issue": 166,
+   "why": "A swept volume reports its normal in its own turned frame.",
+   "file": "web/src/world-queries.js",
+   "find": "initialOverlap:initial,normal:initial?null:normal.map(v=>-v||0)",
+   "replace": "initialOverlap:initial,normal:initial?null:turned(volume.rotation.map((v,k)=>k<3?-v:v),normal).map(v=>-v||0)",
+   "tests": [
+    "test/native-conformance.test.mjs"
+   ],
+   "fails": [
+    "World box and capsule volumes: overlaps and sweeps at the distances written by hand, before and after a checkpoint"
+   ]
+  },
+  {
+   "id": "query-actors-always-read",
+   "issue": 166,
+   "why": "Actors are read by any query that names families, asked for or not.",
+   "file": "web/src/world-queries.js",
+   "find": "kind==='actor'?families?.actors===true&&!actorsOut.has(id)",
+   "replace": "kind==='actor'?!!families&&!actorsOut.has(id)",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one"
+   ]
+  },
+  {
+   "id": "query-ground-always-read",
+   "issue": 166,
+   "why": "The ground is read by any query that names families, asked for or not.",
+   "file": "web/src/world-queries.js",
+   "find": ":families?.terrain===true);",
+   "replace": ":!!families);",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one"
+   ]
+  },
+  {
+   "id": "query-actor-order-authored",
+   "issue": 166,
+   "why": "Actors are read in the order they were authored, not by ID.",
+   "file": "web/src/world.js",
+   "find": "createWorldQueries({world,terrain,actorIds:ordered,",
+   "replace": "createWorldQueries({world,terrain,actorIds:actors.map(actor=>actor.id),",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-actor-exclusion-ignored",
+   "issue": 166,
+   "why": "An excluded actor is read all the same.",
+   "file": "web/src/world-queries.js",
+   "find": "kind==='actor'?families?.actors===true&&!actorsOut.has(id)",
+   "replace": "kind==='actor'?families?.actors===true",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "filters and order are stable: authored order, mode, exclusions and the hit limit"
+   ]
+  },
+  {
+   "id": "query-family-mislabelled",
+   "issue": 166,
+   "why": "An actor or the ground is reported as a body.",
+   "file": "web/src/world-queries.js",
+   "find": ":kind==='limb'?{kind,id,limb}:{kind,id};",
+   "replace": ":kind==='limb'?{kind,id,limb}:{kind:'body',id};",
+   "tests": [
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "bodies, actors and the ground are told apart, at the distances their shapes give"
+   ]
+  },
+  {
+   "id": "query-earlier-result-changed",
+   "issue": 166,
+   "why": "A query without targets gains a field its callers never had.",
+   "file": "web/src/world-queries.js",
+   "find": "=>!families?{id,...body}:",
+   "replace": "=>!families?{kind,id,...body}:",
+   "tests": [
+    "test/world-query-families.test.mjs",
+    "test/world-overlap-sphere.test.mjs"
+   ],
+   "fails": [
+    "each family answers only when it is asked for; without targets the result is the earlier one",
+    "sphere overlap uses actual compound parts, including parent/part rotation and empty regions"
+   ]
+  },
+  {
+   "id": "touching-actor-in-the-air",
+   "issue": 325,
+   "why": "The margin of an actor counts from its capsule, which never comes nearer to its ground than two centimetres.",
+   "file": "web/src/world-queries.js",
+   "find": "reach:margin+(kind==='actor'?STANDING_GAP:0)",
+   "replace": "reach:margin",
+   "tests": [
+    "test/world-touching.test.mjs"
+   ],
+   "fails": [
+    "the ground, actors, meshes, hulls and parts all count; sensors do not"
+   ]
+  },
+  {
+   "id": "query-volume-tie-band-removed",
+   "issue": 166,
+   "why": "Two blocks equally near a swept box are told apart by rounding noise.",
+   "file": "web/src/world-queries.js",
+   "find": "const TIE=1e-6;",
+   "replace": "const TIE=1e-300;",
+   "tests": [
+    "test/world-query-families.test.mjs",
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "the first of the order answers, whichever way they were written"
+   ]
+  },
+  {
+   "id": "tree-not-followed",
+   "issue": 328,
+   "why": "The boxes move and the tree of a query stays where it was cut.",
+   "file": "web/src/box-tree.js",
+   "find": "refit(){if(count&&total()>2*surface)build();},",
+   "replace": "refit(){},",
+   "tests": [
+    "test/box-tree.test.mjs",
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a tree finds every box that meets another",
+    "a query looks at a few of many"
+   ]
+  },
+  {
+   "id": "tree-looks-at-everything",
+   "issue": 328,
+   "why": "A query goes down every branch of the tree, near or far.",
+   "file": "web/src/box-tree.js",
+   "find": "if(a[0]>h[0]||b[0]<l[0]||a[1]>h[1]||b[1]<l[1]||a[2]>h[2]||b[2]<l[2])continue;",
+   "replace": "if(a[0]>h[0]&&b[0]<l[0])continue;",
+   "tests": [
+    "test/box-tree.test.mjs"
+   ],
+   "fails": [
+    "a tree of a thousand boxes looks at some tens"
+   ]
+  },
+  {
+   "id": "way-entered-on-one-axis",
+   "issue": 328,
+   "why": "A box on its way is told to meet another as soon as one axis allows it.",
+   "file": "web/src/box-tree.js",
+   "find": "    if(first>enter)enter=first;\n",
+   "replace": "    if(k===0&&first>enter)enter=first;\n",
+   "tests": [
+    "test/box-tree.test.mjs"
+   ],
+   "fails": [
+    "a tree finds every box met on the way"
+   ]
+  },
+  {
+   "id": "cast-goes-too-far",
+   "issue": 328,
+   "why": "A sweep goes on by twice what the gap allows.",
+   "file": "web/src/convex-cast.js",
+   "find": "    share+=met.distance/closing;\n",
+   "replace": "    share+=2*met.distance/closing;\n",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a sweep ends on the touch",
+    "round against round is a closed form"
+   ]
+  },
+  {
+   "id": "cast-touch-of-a-millimetre",
+   "issue": 328,
+   "why": "Two solids a millimetre apart are taken to touch.",
+   "file": "web/src/convex-cast.js",
+   "find": "export const TOUCH=1e-9;",
+   "replace": "export const TOUCH=1e-3;",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a sweep ends on the touch",
+    "round against round is a closed form"
+   ]
+  },
+  {
+   "id": "cast-turn-about-the-origin",
+   "issue": 328,
+   "why": "A turning volume turns about the origin of the world.",
+   "file": "web/src/convex-cast.js",
+   "find": "turnOf(times(turn,share)),pivot):moving",
+   "replace": "turnOf(times(turn,share)),[0,0,0]):moving",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a volume may turn on its way, or turn alone"
+   ]
+  },
+  {
+   "id": "cast-turn-goes-straight",
+   "issue": 328,
+   "why": "The step of a turning volume leaves out what the turn adds to it.",
+   "file": "web/src/convex-cast.js",
+   "find": "reaches(plus(normal,times(lever,h)))-here+bend*h*h;",
+   "replace": "0*here;",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a volume may turn on its way, or turn alone"
+   ]
+  },
+  {
+   "id": "query-layer-one-way",
+   "issue": 328,
+   "why": "A query on a layer reads a body that does not meet that layer.",
+   "file": "web/src/world-queries.js",
+   "find": "!layers||(layers[0]&groups[1])!==0&&(groups[0]&layers[1])!==0;",
+   "replace": "!layers||(groups[0]&layers[1])!==0;",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a query on a layer reads what a body there would meet"
+   ]
+  },
+  {
+   "id": "query-layer-of-its-own",
+   "issue": 328,
+   "why": "A query without a layer is given one, and misses what meets nothing.",
+   "file": "web/src/world-queries.js",
+   "find": "const layers=validateCollisionGroups(collisionGroups)===undefined?null:collisionGroups;",
+   "replace": "const layers=validateCollisionGroups(collisionGroups)===undefined?EVERY:collisionGroups;",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "a query on a layer reads what a body there would meet"
+   ]
+  },
+  {
+   "id": "query-all-in-any-order",
+   "issue": 328,
+   "why": "The hits of a sweep of all are told as the tree found them.",
+   "file": "web/src/world-queries.js",
+   "find": "    rows.sort((a,b)=>at(a)-at(b)||inOrder(a.solid,b.solid));\n",
+   "replace": "    rows.sort((a,b)=>inOrder(a.solid,b.solid));\n",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "every target on the way is told once, nearest first"
+   ]
+  },
+  {
+   "id": "query-mesh-is-its-skin",
+   "issue": 328,
+   "why": "What lies wholly inside a closed mesh is not in it.",
+   "file": "web/src/world-queries.js",
+   "find": "holds:faces&&(p=>windings(faces,p)!==0)}",
+   "replace": "holds:null}",
+   "tests": [
+    "test/world-exact-queries.test.mjs",
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "any convex shape is a volume"
+   ]
+  },
+  {
+   "id": "query-hollow-filled",
+   "issue": 328,
+   "why": "The hollow of a closed mesh counts as its inside.",
+   "file": "web/src/world-queries.js",
+   "find": "  return Math.round(sum/(4*Math.PI));",
+   "replace": "  return Math.max(1,Math.round(Math.abs(sum)/(4*Math.PI)))*Number(Math.abs(sum)>1e-6||faces.length>12);",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "any convex shape is a volume"
+   ]
+  },
+  {
+   "id": "query-open-mesh-taken",
+   "issue": 328,
+   "why": "A mesh with a hole is taken for a volume.",
+   "file": "web/src/world-queries.js",
+   "find": "if(!sides.has(side.split(' ').reverse().join(' ')))throw bad('it is not closed');",
+   "replace": "if(side==='')throw bad('it is not closed');",
+   "tests": [
+    "test/world-exact-queries.test.mjs"
+   ],
+   "fails": [
+    "any convex shape is a volume"
+   ]
+  },
+  {
+   "id": "query-moving-read-once",
+   "issue": 328,
+   "why": "A body that moves is asked for where it was at the first query.",
+   "file": "web/src/world-queries.js",
+   "find": "if(was.moves)was.parts.forEach(place);",
+   "replace": "",
+   "tests": [
+    "test/world-exact-queries.test.mjs",
+    "test/world-query-families.test.mjs"
+   ],
+   "fails": [
+    "a query looks at a few of many"
+   ]
+  },
+  {
+   "id": "surface-cut-the-other-way",
+   "issue": 328,
+   "why": "The cells of a grid of heights are cut along their other diagonal.",
+   "file": "web/src/surfaces.js",
+   "find": "triangles.set([near,near+1,along,near+1,along+1,along],t);",
+   "replace": "triangles.set([near,near+1,along+1,near,along+1,along],t);",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a grid of heights is cut into the very triangles"
+   ]
+  },
+  {
+   "id": "surface-as-deep-as-wide",
+   "issue": 328,
+   "why": "A grid of heights is stretched to a square.",
+   "file": "web/src/physics.js",
+   "find": "{x:shape.size[0],y:1,z:shape.size[1]}",
+   "replace": "{x:shape.size[0],y:1,z:shape.size[0]}",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a grid of heights is cut into the very triangles"
+   ]
+  },
+  {
+   "id": "surface-sliver-taken",
+   "issue": 328,
+   "why": "A triangle without an area is admitted: it holds nothing off.",
+   "file": "web/src/surfaces.js",
+   "find": "if(flat(vertices,triangles,t))bad(id,'triangle '+t/3+' has no area');",
+   "replace": "",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a surface that is not one is refused"
+   ]
+  },
+  {
+   "id": "surface-unknown-taken",
+   "issue": 328,
+   "why": "A body may name a surface that nobody declared.",
+   "file": "web/src/world-document.js",
+   "find": "      if(!surfaces.has(b.shape.surface))throw new TypeError('Unknown surface '+String(b.shape.surface));\n",
+   "replace": "",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a surface that is not one is refused"
+   ]
+  },
+  {
+   "id": "surface-unturned",
+   "issue": 328,
+   "why": "A body turns, and the queries read its surface unturned.",
+   "file": "web/src/world-queries.js",
+   "find": "const corner=plus(solid.position,turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]));",
+   "replace": "const corner=plus(solid.position,[vertices[i],vertices[i+1],vertices[i+2]]);",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a surface is declared once and shared"
+   ]
+  },
+  {
+   "id": "actor-of-one-height",
+   "issue": 328,
+   "why": "Every actor has the same height, whatever its document says.",
+   "file": "web/src/physics.js",
+   "find": "attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){\n",
+   "replace": "attachPetAtFeet(id,x,y,z,radius){\n    const halfHeight=.2;\n",
+   "tests": [
+    "test/world-limbs.test.mjs"
+   ],
+   "fails": [
+    "an actor is as tall as its document says"
+   ]
+  },
+  {
+   "id": "limb-where-it-was-born",
+   "issue": 328,
+   "why": "The pose that a query tells of a limb is ignored.",
+   "file": "web/src/world-queries.js",
+   "find": "const {position=[0,0,0],rotation=NO_TURN}=own[limb.id]??limb;",
+   "replace": "const {position=[0,0,0],rotation=NO_TURN}=limb;",
+   "tests": [
+    "test/world-limbs.test.mjs"
+   ],
+   "fails": [
+    "a limb is hit by name"
+   ]
+  },
+  {
+   "id": "limb-left-at-the-origin",
+   "issue": 328,
+   "why": "A limb does not follow its actor.",
+   "file": "web/src/world-queries.js",
+   "find": "place=plus(at,position), turn=rotation.map(v=>v/norm);",
+   "replace": "place=[...position], turn=rotation.map(v=>v/norm);",
+   "tests": [
+    "test/world-limbs.test.mjs"
+   ],
+   "fails": [
+    "a limb is hit by name"
+   ]
+  },
+  {
+   "id": "limb-named-twice",
+   "issue": 328,
+   "why": "Two limbs of an actor may have one name.",
+   "file": "web/src/world-document.js",
+   "find": "limbs.has(limb.id)||",
+   "replace": "",
+   "tests": [
+    "test/world-limbs.test.mjs"
+   ],
+   "fails": [
+    "limbs are judged with the document"
+   ]
+  },
+  {
+   "id": "native-walks-before-it-looks",
+   "issue": 328,
+   "why": "The first walk of a native actor finds nothing around it: no step of no duration before.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    physics.integration_parameters.dt = 0.;\n    physics.step();\n",
+   "replace": "    physics.integration_parameters.dt = 0.;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 2 - the native runner answers the same scene as written by hand"
+   ]
+  },
+  {
+   "id": "native-actors-in-any-order",
+   "issue": 328,
+   "why": "Native actors are moved in the order they were written, not by name.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    walkers.sort_by_key(|(id, _)| *id);\n",
+   "replace": "",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 2 - the native runner answers the same scene as written by hand"
+   ]
+  },
+  {
+   "id": "native-actor-keeps-its-fall",
+   "issue": 328,
+   "why": "A native actor that stands goes on falling faster.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "*fall = if grounded || moved.ceiling_hit {",
+   "replace": "*fall = if moved.ceiling_hit {",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 2 - the native runner answers the same scene as written by hand",
+    "not ok 3 - actors among steps"
+   ]
+  },
+  {
+   "id": "native-limb-where-it-was-born",
+   "issue": 328,
+   "why": "The native runner ignores the pose that a query tells of a limb.",
+   "file": "crates/native-world/src/queries.rs",
+   "find": "                    Some(pose) => (pose.position, pose.rotation),\n",
+   "replace": "                    Some(_) => (limb.position, limb.rotation),\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 2 - the native runner answers the same scene as written by hand",
+    "not ok 6 - queries of every kind"
+   ]
+  },
+  {
+   "id": "native-heights-cut-the-other-way",
+   "issue": 328,
+   "why": "The native runner asks its queries of a grid cut along the other diagonal.",
+   "file": "crates/native-world/src/surfaces.rs",
+   "find": "[at(i, j), at(i, j + 1), at(i + 1, j)],",
+   "replace": "[at(i, j), at(i, j + 1), at(i + 1, j + 1)],",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 6 - queries of every kind"
+   ]
+  },
+  {
+   "id": "native-layer-one-way",
+   "issue": 328,
+   "why": "A native query on a layer reads a body that does not meet that layer.",
+   "file": "crates/native-world/src/queries.rs",
+   "find": "membership & groups[1] != 0 && groups[0] & filter != 0",
+   "replace": "membership & groups[1] != 0",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 6 - queries of every kind"
+   ]
+  },
+  {
+   "id": "native-rotation-normalized-late",
+   "issue": 328,
+   "why": "The native runner makes a rotation of length one in single precision: a millimetre in four seconds.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    let [x, y, z, w] = unit(q)?.map(|value| value as f32);\n    Some(Rotation::from_xyzw(x, y, z, w))\n",
+   "replace": "    unit(q)?;\n    let [x, y, z, w] = q.map(|value| value as f32);\n    Some(Rotation::from_xyzw(x, y, z, w).normalize())\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 3 - actors among steps"
+   ]
+  },
+  {
+   "id": "surface-inner-edges-left",
+   "issue": 328,
+   "why": "What slides over a sheet catches on the edges between its triangles.",
+   "file": "web/src/physics.js",
+   "find": "R.TriMeshFlags.FIX_INTERNAL_EDGES|R.TriMeshFlags.ORIENTED);",
+   "replace": "R.TriMeshFlags.ORIENTED);",
+   "tests": [
+    "test/world-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a block crosses the inner edges"
+   ]
+  },
+  {
+   "id": "sheet-edges-stop-fast-bodies",
+   "issue": 328,
+   "why": "The backend's own sweep leaves a fast body at each inner edge of a sheet for the rest of the step.",
+   "file": "web/src/physics.js",
+   "find": "R.TriMeshFlags.FIX_INTERNAL_EDGES|R.TriMeshFlags.ORIENTED);",
+   "replace": "R.TriMeshFlags.FIX_INTERNAL_EDGES);",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "every fast body keeps its whole way over the inner edges: terrain",
+    "every fast body keeps its whole way over the inner edges: mesh"
+   ]
+  },
+  {
+   "id": "cylinder-left-to-the-backend",
+   "issue": 328,
+   "why": "The sheets near a cylinder stay in the sweep of the backend, which stops it at their inner edges.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "      if(cylinder.asked.has(other))return null;\n",
+   "replace": "",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "every fast body keeps its whole way over the inner edges: terrain",
+    "every fast body keeps its whole way over the inner edges: mesh",
+    "every fast body keeps its whole way over the inner edges: box"
+   ]
+  },
+  {
+   "id": "cylinder-not-held",
+   "issue": 328,
+   "why": "A cylinder is taken out of the sweep of the backend, and nothing holds it instead.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "          if(share!==null&&!(share>=held.get(body)?.share))",
+   "replace": "          if(share===Infinity)",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a cylinder driven at a thin wall within a step stays on its side"
+   ]
+  },
+  {
+   "id": "cylinder-held-by-its-core-alone",
+   "issue": 328,
+   "why": "A cylinder that comes at a sheet is only stopped when its centre is about to cross it.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "const most=before<0&&closing>=core?0:before<=sunk&&closing>=cut?sunk:reach-core;",
+   "replace": "const most=reach-core;",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a cylinder driven at a thin wall within a step stays on its side"
+   ]
+  },
+  {
+   "id": "cylinder-stopped-along-a-sheet",
+   "issue": 328,
+   "why": "A cylinder that goes along a sheet is stopped as one that comes at it.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "const most=before<0&&closing>=core?0:before<=sunk&&closing>=cut?sunk:reach-core;",
+   "replace": "const most=before<0?0:before<=sunk?sunk:reach-core;",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "over hills a fast body loses nothing either"
+   ]
+  },
+  {
+   "id": "sheet-stops-from-behind",
+   "issue": 328,
+   "why": "A cylinder that comes from under a sheet is held below it.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "    if(!hit||hit.featureId!==0)return null;\n",
+   "replace": "    if(!hit)return null;\n",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a sheet lets a cylinder through from behind"
+   ]
+  },
+  {
+   "id": "deck-carries-nothing",
+   "issue": 328,
+   "why": "The way of a cylinder on a moving floor is taken from where it was before the floor moved.",
+   "file": "web/src/cylinder-hold.js",
+   "find": "const start=deck?carried(turned(minus(from,before.at),before.turn.map((v,k)=>k<3?-v:v)),placeOf(deck)):from,",
+   "replace": "const start=from,",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a floor that moves carries a cylinder or runs under it"
+   ]
+  },
+  {
+   "id": "held-body-lost-to-queries",
+   "issue": 328,
+   "why": "The queries of the backend look for a cylinder left at a wall where it would have gone.",
+   "file": "web/src/physics.js",
+   "find": "    if(this.#cylinders.hold()){this.queriesStale=true;this.refreshQueries();}\n",
+   "replace": "    this.#cylinders.hold();\n",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a cylinder left at a wall is there for every reader"
+   ]
+  },
+  {
+   "id": "wide-face-of-two-triangles",
+   "issue": 328,
+   "why": "A face of a wide box is two triangles with no flat neighbours: a cylinder that just touches it is thrown.",
+   "file": "web/src/physics.js",
+   "find": "    triangles.push(from,from+1,from+2, from,from+2,from+3);\n",
+   "replace": "    triangles.push(face[0],face[1],face[2], face[0],face[2],face[3]);return;\n",
+   "tests": [
+    "test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "a drum that just touches a wide floor goes on at its speed"
+   ]
+  },
+  {
+   "id": "native-cylinder-left-to-the-backend",
+   "issue": 328,
+   "why": "The native runner leaves a cylinder to the sweep that stops it at the inner edges.",
+   "file": "crates/native-world/src/hold.rs",
+   "find": "            if sheets[rolling].contains(&sheet) {\n                return None;\n            }\n",
+   "replace": "",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every fast body keeps its whole way over the inner edges: terrain",
+    "not ok 3 - every fast body keeps its whole way over the inner edges: mesh"
+   ]
+  },
+  {
+   "id": "native-wide-box-of-another-cut",
+   "issue": 328,
+   "why": "The native runner cuts the faces of a wide box elsewhere than the World.",
+   "file": "crates/native-world/src/surfaces.rs",
+   "find": "const RIM: f64 = 0.1;",
+   "replace": "const RIM: f64 = 0.2;",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/sheet-motion.test.mjs"
+   ],
+   "fails": [
+    "not ok 7 - a cylinder driven at a thin wall within a step stays on its side"
+   ]
+  },
+  {
+   "id": "native-actors-stay-one-in-another",
+   "issue": 328,
+   "why": "Two native actors born one inside the other hold each other there.",
+   "file": "crates/native-world/src/actors.rs",
+   "find": "                && apart < room * room\n",
+   "replace": "                && apart < 0.\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 4 - two actors born one inside the other walk apart"
    ]
   }
  ]

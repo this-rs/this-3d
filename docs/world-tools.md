@@ -39,7 +39,7 @@ firstDivergence(traceA, traceB, {ignore: ['cost'], tolerance: 1e-9});   // {tick
   `createWorld` itself applies. References are judged on the result, so the
   order inside a batch does not matter: a material can be retired before the
   nodes that used it are moved to its replacement, in the same batch.
-- **Every part of a document has its command**: 26 kinds, listed by
+- **Every part of a document has its command**: 28 kinds, listed by
   `COMMAND_KINDS`.
 
 | What | Commands |
@@ -47,14 +47,15 @@ firstDivergence(traceA, traceB, {ignore: ['cost'], tolerance: 1e-9});   // {tick
 | Nodes | `setTransform`, `setNodeMaterial`, `setNode` (any other field), `addNode`, `removeNode` (a part and what hangs from it), `reparent`, `rename` |
 | Entities | `addEntity`, `removeEntity`, `setBody`, `setActor`, `setPath` (`null` removes the component) |
 | Joints, lights | `addJoint`, `setJoint`, `removeJoint`, `addLight`, `setLight`, `removeLight` |
-| Resources | `setMaterial`, `removeMaterial`, `setTexture`, `removeTexture`, `setEffect`, `removeEffect` |
+| Resources | `setMaterial`, `removeMaterial`, `setTexture`, `removeTexture`, `setEffect`, `removeEffect`, `setSurface`, `removeSurface` |
 | World, scene | `setWorld` (seed, gravity, terrain), `setScene` (title, caption, camera, environment, post, effect limits) |
 
 - **`reparent` keeps the node where it is** in the world, or keeps its numbers
   (`keep: 'local'`). When a stretched and turned parent would skew it, no
   position, rotation and scale can say so and the command is refused.
 - **`rename` is followed everywhere**: parents, components, joints, effects,
-  the nodes of a material, the materials of a texture. The renamed document
+  the nodes of a material, the materials of a texture, the bodies of a
+  [surface](world-surfaces.md). The renamed document
   runs the same world, name for name.
 - **Joints and lights have no name.** `at` is the place of one in the document
   the batch was written for, whatever the batch does before.
@@ -103,8 +104,10 @@ unavailable, so it also works on a restricted view.
 - **Solver contacts** (`solver`): `world.contacts()`, for a world created with
   `{contacts: true}`. Points, normals and impulses: [their own
   page](world-contacts.md).
-- **Probes** are the world's own queries by name (`raycast`, three overlaps,
-  three sweeps), at most 64 a capture; a probe that finds nothing is `null`.
+- **Probes** are the world's own queries by name (`raycast`, `overlap`,
+  `sweep` and `sweepAll` of [any volume](world-volume-queries.md), and those of
+  a sphere, a box and a capsule), at most 64 a capture; a probe that finds
+  nothing is `null`.
 - **Resources**: counts from the document and the world, and the weight of a
   checkpoint (binary physics state plus the JSON of the rest).
 - **`step(commands, options)`** is `world.step` with its wall time noted. The
@@ -242,8 +245,10 @@ Median milliseconds on an Intel Xeon at 2.10 GHz, two cores, Node 22.
 | Batch of 64 commands, accepted | 0.5 | 1.0 | 4.4 |
 | The same, refused with its author found | 2.1 | 6.1 | 25.7 |
 
-Touching pairs used to be one overlap query per body: 16 ms at 256 bodies,
-2.2 to 2.5 ms now on the same machine. `world-tools-browser.mjs --budget` holds
+Touching pairs used to be one overlap query per body, 16 ms at 256 bodies when
+a query looked at every solid; 2.2 to 2.5 ms now on the same machine. A query
+looks at a few since ([their cost](world-volume-queries.md#cost)), and a view
+without the one pass pays about as much. `world-tools-browser.mjs --budget` holds
 Node to written thresholds on the CI runner; the browsers' own figures are in
 its report, with the processor they were taken on.
 

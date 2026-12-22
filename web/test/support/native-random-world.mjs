@@ -97,3 +97,20 @@ export function randomWorld(seed,{ticks=240,actors:people=1+seed%4,things=14,que
   }
   return fixture;
 }
+
+/** Loose solids of every kind among two bodies of several parts and a floor of nine metres, which paths move. */
+export function randomMachine(seed,{ticks=120}={}){
+  const r=randomOf(seed), u=(a,b)=>a+(b-a)*r(), pick=list=>list[Math.floor(r()*list.length)];
+  const rotation=()=>{const q=[u(-1,1),u(-1,1),u(-1,1),u(-1,1)], n=Math.hypot(...q);return q.map(v=>v/n);};
+  const nodes=[], bodies=[], paths=[];
+  const put=(id,position,quaternion,body)=>{nodes.push({id,position,quaternion,primitive:{kind:'sphere',radius:.1}});bodies.push({id,...body});};
+  const moved=(id,[x,y,z],quaternion,shape)=>{
+    put(id,[x,y,z],quaternion,{mode:'kinematic',friction:u(0,1),shape});
+    paths.push({id,keys:[{tick:0,position:[x,y,z]},{tick:ticks/2,position:[x+u(-4,4),y+u(-.3,.8),z+u(-4,4)]},{tick:ticks,position:[x,y,z]}]});
+  };
+  const part=()=>pick([()=>({kind:'capsule',radius:u(.1,.3),halfHeight:u(.1,.6)}),()=>box(u(.1,.4),u(.1,.3),u(.1,.4)),()=>({kind:'cylinder',radius:u(.1,.3),halfHeight:u(.1,.3)}),()=>({kind:'sphere',radius:u(.1,.3)})])();
+  moved('floor',[u(-1,1),.4,u(-1,1)],[0,0,0,1],box(4.5,.15,4.5));
+  for(const id of ['arm','rake'])moved(id,[u(-3,3),u(1,1.6),u(-3,3)],rotation(),{kind:'compound',parts:[part(),{kind:'capsule',radius:u(.1,.3),halfHeight:u(.1,.6)},part()].map(shape=>({shape,position:[u(-.8,.8),u(-.2,.4),u(-.8,.8)],rotation:rotation()}))});
+  for(let i=0;i<8;i++)put('loose'+i,[u(-4,4),u(1,3),u(-4,4)],rotation(),{mode:'dynamic',friction:u(0,1),restitution:u(0,.4),shape:part()});
+  return {format:'this-3d.native-conformance/1',ticks,world:{format:'this.world/1',seed,scene:{version:'2',nodes},simulation:{bodies,paths}}};
+}

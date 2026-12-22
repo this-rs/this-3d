@@ -83,20 +83,24 @@ test('it holds bodies and actors up, on the side its triangles face, and says so
   near(row.impulse[1],-world.rigidBodyKinematics('crate').mass*9.81/60,1e-4,'the deck carries the crate');
 });
 
-test('a ball crosses the inner edges of a flat sheet without a bump, and the run is the same after a restore, a replay or a state told in text',async t=>{
-  const flat=grid('flat',[16,16],[16,16],()=>0), rows={deck:{...on('flat',[0,2,0],yaw(.3)),friction:0},puck:{position:[-6,2.151,-.3],shape:half(.3,.15,.3),friction:0,velocity:[6,0,.5]},floor:on('flat',[0,1,0])};
-  const document=documentOf([flat],rows), world=await made(t,document);
-  let bump=0;
-  for(let i=0;i<100;i++){world.step();if(i>10)bump=Math.max(bump,Math.abs(world.pose('puck').position[1]-2.15));}
-  ok(world.pose('puck').position[0]>3,'it went '+world.pose('puck').position[0]);
-  ok(bump<1.5e-3,'it moved up or down by '+bump);
-  const restored=await made(t,document,{snapshot:world.checkpoint()}), told=await made(t,document,{visible:JSON.parse(JSON.stringify(world.visible()))}), again=await made(t,document);
-  for(const {commands} of world.journal())again.step(commands);
-  deepEqual(again.checkpoint(),world.checkpoint());
-  const down={center:[0,5,0],radius:.2,direction:[0,-1,0],maxDistance:9};
-  for(const other of [restored,told,again]){equal(other.sweepSphere(down).id,'deck');deepEqual(other.sweepSphere(down),world.sweepSphere(down));}
-  for(let i=0;i<30;i++){world.step();restored.step();}
-  deepEqual(restored.visible(),world.visible());
+test('a block crosses the inner edges of a flat surface without a bump, and the run is the same after a restore, a replay or a state told in text',async t=>{
+  const flat=grid('flat',[16,16],[16,16],()=>0);
+  for(const deck of [flat,sheet('tiles',flat)]){
+    const rows={deck:{...on(deck.id,[0,2,0],yaw(.3)),friction:0},puck:{position:[-6,2.151,-.3],shape:half(.3,.15,.3),friction:0,velocity:[6,0,.5]},floor:on(deck.id,[0,1,0])};
+    const document=documentOf([deck],rows), world=await made(t,document);
+    let bump=0;
+    for(let i=0;i<100;i++){world.step();if(i>10)bump=Math.max(bump,Math.abs(world.pose('puck').position[1]-2.15));}
+    // Six metres a second for a hundred steps, less nothing: the edges of ten cells crossed, and their diagonals.
+    near(world.pose('puck').position[0],-6+6*100/60,1e-3,deck.kind);
+    ok(bump<1.5e-3,'it moved up or down by '+bump);
+    const restored=await made(t,document,{snapshot:world.checkpoint()}), told=await made(t,document,{visible:JSON.parse(JSON.stringify(world.visible()))}), again=await made(t,document);
+    for(const {commands} of world.journal())again.step(commands);
+    deepEqual(again.checkpoint(),world.checkpoint());
+    const down={center:[0,5,0],radius:.2,direction:[0,-1,0],maxDistance:9};
+    for(const other of [restored,told,again]){equal(other.sweepSphere(down).id,'deck');deepEqual(other.sweepSphere(down),world.sweepSphere(down));}
+    for(let i=0;i<30;i++){world.step();restored.step();}
+    deepEqual(restored.visible(),world.visible());
+  }
 });
 
 test('a surface that is not one is refused where it is declared, and a body may not ask of it what it cannot do',async t=>{

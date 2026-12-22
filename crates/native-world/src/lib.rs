@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod actors;
 mod convex;
 mod fast;
+mod hold;
 mod joints;
 mod queries;
 mod sensors;
@@ -13,6 +14,7 @@ mod surfaces;
 mod wrenches;
 use actors::Walker;
 use convex::{Form, V};
+use hold::Hold;
 use joints::JointSpec;
 use queries::{Answers, Call, Known, QuerySpec, Solids};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
@@ -312,8 +314,8 @@ fn hull(points: &[V]) -> Option<Vec<V>> {
     .then_some(points)
 }
 
-/// Above this the web world builds a fixed box as a closed mesh with its
-/// internal edges repaired, not as a cuboid. Same rule as `LARGE_HALF_EXTENT`
+/// Above this the web world builds a box that is not dynamic as a closed mesh
+/// with its internal edges repaired, not as a cuboid. Same rule as `LARGE_HALF_EXTENT`
 /// in `web/src/physics.js`.
 const LARGE_HALF_EXTENT: f64 = 3.;
 
@@ -322,7 +324,7 @@ impl Body {
     fn large_ground(&self) -> Option<[f64; 3]> {
         match self.shape {
             Shape::Box { half_extents }
-                if self.mode == Mode::Fixed
+                if self.mode != Mode::Dynamic
                     && self.sensor.is_none()
                     && within(half_extents, 0.001, 100.)
                     && !within(half_extents, 0., LARGE_HALF_EXTENT) =>
@@ -663,12 +665,6 @@ impl Document {
                     }
                     collider_count += parts.len();
                     for (i, part) in parts.iter().enumerate() {
-                        if b.mode == Mode::Kinematic && matches!(part.shape, Shape::Capsule { .. })
-                        {
-                            return Err(invalid(
-                                "Native kinematic compound capsule parts are unsupported",
-                            ));
-                        }
                         if matches!(part.shape, Shape::ConvexHull { .. })
                             || !part.shape.valid_primitive(&b.mode)
                             || part.local_pose().is_none()
@@ -871,6 +867,8 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     let mut falls = vec![0.; walkers.len()];
     let mut handles = BTreeMap::new();
     let mut fresh = Vec::new();
+    let mut hold = Hold::default();
+    hold.note(&mut physics, ground);
     // A weak or slow motor can fall below Rapier's sleep thresholds. It does
     // not wake a sleeping island just by having a nonzero target. Set persistent
     // activation policy on both dynamic endpoints, not a per-tick wake-up.
@@ -933,6 +931,9 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 physics.insert(body, material(collider)).0
             }
         };
+        for part in physics.bodies[handle].colliders().to_vec() {
+            hold.note(&mut physics, part);
+        }
         if matches!(b.mode, Mode::Dynamic) {
             fast::sweep(&mut physics, handle, false);
             fresh.push(handle);
@@ -971,6 +972,8 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
+    // The world was just created with a step of no duration.
+    let mut settled = true;
     for tick in 1..=fixture.ticks {
         for p in &sim.paths {
             if let Some(h) = handles.get(p.id.as_str()) {
@@ -989,10 +992,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 &mut falls[index],
             ));
         }
-        fast::sweep_all(&mut physics, &mut fresh, tick == 1);
+        fast::sweep_all(&mut physics, &mut hold, &mut fresh, settled);
         // A force lasts the step it was asked for, as in the web world.
         let pushed = wrenches::push(&mut physics, &handles, wrench_schedule.remove(&(tick - 1)));
-        physics.step();
+        settled = hold.step(&mut physics);
         wrenches::release(&mut physics, pushed);
         for (event, walker) in events.iter_mut().zip(&walkers) {
             event.position = whole(physics.bodies[walker.body].translation().to_array());
