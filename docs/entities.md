@@ -248,13 +248,19 @@ CI runs it on each change against thresholds written before its first run, and
 fails beyond them. Restoring means `createWorld(document, {snapshot})`:
 admission of the document, then of the state.
 
-Medians in milliseconds, two-core virtual machine (Xeon at 2.1 GHz, Node 22):
+Profile **GitHub-hosted ubuntu26, Intel Xeon Platinum 8370C at 2.80 GHz, 4
+cores, 15.6 GB, Node 24.24**, milliseconds, median and 95th percentile of 40
+runs after 5 left out ([job](https://github.com/this-rs/this-3d/actions/runs/51037809793/job/157578005712)):
 
 | Bodies | Checkpoint | Capture | Restore | First tick after |
 | --- | --- | --- | --- | --- |
-| 2 | 10.7 kB | 0.07 | 0.4 | 0.1 |
-| 101 | 387 kB | 0.6 | 7 | 0.5 |
-| 256 | 1.03 MB | 0.9 | 3.8 | 0.25 |
+| 2 | 10.7 kB | 0.06 (0.11) | 0.40 (0.70) | 0.09 (0.15) |
+| 101 | 387 kB | 0.32 (0.67) | 1.5 (6.7) | 0.16 (0.38) |
+| 256 | 1.03 MB | 0.76 (1.05) | 3.2 (5.4) | 0.21 (0.34) |
+
+So a full world at rest is restored within a fifth of a tick at 60 Hz. The
+runner is not always the same: on a Xeon 6975P-C the median restores were 0.32,
+1.2 and 2.1 ms.
 
 ## Limits
 

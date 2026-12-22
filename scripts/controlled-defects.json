@@ -262,8 +262,8 @@
    "issue": 169,
    "why": "the same identity may be born twice in one batch",
    "file": "web/src/world.js",
-   "find": "births.has(body))||adding.has(body)||atTick!==current||",
-   "replace": "births.has(body))||atTick!==current||",
+   "find": "        if(!free||adding.has(body)||atTick!==current||",
+   "replace": "        if(!free||atTick!==current||",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -276,8 +276,8 @@
    "issue": 169,
    "why": "a restored world does not know which reserved bodies were born",
    "file": "web/src/world.js",
-   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')",
-   "replace": "[],reserved.size,'snapshot births')",
+   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size+MAX_BODIES,'snapshot births')",
+   "replace": "[],reserved.size+MAX_BODIES,'snapshot births')",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -346,8 +346,8 @@
    "issue": 169,
    "why": "an entity the world does not hold is silently dropped",
    "file": "web/src/entities.js",
-   "find": "        if(!pose){absent.push(node.id);continue;}",
-   "replace": "        if(!pose){continue;}",
+   "find": "          if(!pose){absent.push(id);continue;}",
+   "replace": "          if(!pose){continue;}",
    "tests": [
     "test/entities.test.mjs"
    ],
