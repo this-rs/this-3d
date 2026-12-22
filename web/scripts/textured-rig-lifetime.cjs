@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/textured-rig-lifetime\/[\w.-]+|examples\/asset-witness\/banner\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
+const files=/^\/(?:examples\/textured-rig-lifetime\/[\w.-]+|examples\/asset-witness\/banner\.mjs|(?:src|presentation)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const number=(name,fallback)=>process.env[name]===undefined?fallback:Number(process.env[name]);
 const config={rigs:number('RIGS',12),cycles:number('CYCLES',8)};
 const backend=process.env.GL_BACKEND??'software';
