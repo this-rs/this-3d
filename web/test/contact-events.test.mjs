@@ -136,6 +136,22 @@ test('pending events refuse a checkpoint, and the bound is reported, never silen
   throws(() => physics.addRigidBody('bad', {position: [0, 1, 0], shape: sphere, contactEvents: false}), /`contactEvents` must be true/);
 });
 
+test('a drum that reports is asked nothing while it rests: births, departures and its sleep go on, and what lands on it is told', async t => {
+  const physics = await PhysicsWorld.create(); t.after(() => physics.dispose());
+  physics.addRigidBody('drum', {position: [0, 0.2, 0], shape: {kind: 'cylinder', radius: 0.4, halfHeight: 0.2}, contactEvents: true});
+  deepEqual(run(physics, 30).map(({kind, a, b}) => [kind, a.kind, b.id]), [['begin', 'floor', 'drum']]);
+  physics.addRigidBody('ball', {position: [0, 3, 0], shape: sphere});
+  physics.refreshQueries();
+  physics.removeProp('ball');
+  deepEqual(run(physics, 900), []);
+  equal(physics.props.get('drum').body.isSleeping(), true);
+  physics.addRigidBody('ball', {position: [0, 1, 0], shape: sphere});
+  physics.refreshQueries();
+  equal(physics.props.get('drum').body.isSleeping(), true);
+  const [landed] = run(physics, 60);
+  deepEqual([landed.kind, landed.a.id, landed.b.id], ['begin', 'drum', 'ball']);
+});
+
 test('a reporting sensor tells entries and exits of dynamic bodies and of actors', async t => {
   const physics = await PhysicsWorld.create(); t.after(() => physics.dispose());
   physics.addRigidBody('zone', {position: [0, 1, 0], fixed: true, sensor: true, contactEvents: true, shape: {kind: 'box', halfExtents: [0.5, 0.5, 0.5]}});
