@@ -118,7 +118,8 @@ inflow edge; one opening on the downhill edge, in whole cells; one rigid coupon
 lying on the plane, drinking through its top face, with one of three authored
 closures. Within that: volumes are conserved to round-off, the references above
 are met, and the remaining errors are first order in the grid and in the step.
-**This does not qualify "any surface"**: see the limits.
+**This does not qualify "any surface"**: see the limits, and
+[fluid-qualified-domain.md](fluid-qualified-domain.md) for the whole lot.
 
 ## Limits
 
