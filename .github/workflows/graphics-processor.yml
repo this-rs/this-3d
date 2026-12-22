@@ -1,5 +1,5 @@
 name: Graphics processor
-# Started by hand: hosted Macs with a graphics processor are few, and a job that waits for one in vain ends as cancelled.
+# Started by hand: hosted Macs with a graphics processor are few, and a job that waits in vain for one ends as cancelled.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -7,7 +7,7 @@ jobs:
   graphics-processor:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

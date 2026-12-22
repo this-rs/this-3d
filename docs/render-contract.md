@@ -251,13 +251,32 @@ same script, and CI runs both ends of the range:
 
 Silhouettes, depth, picking and what is left alive do not depend on it.
 
-**No graphics processor yet.** Everything above is drawn by software
-rasterisers: llvmpipe and SwiftShader. The witness has a `--gpu` option that
-refuses them, a workflow for a Mac started by hand
-(`.github/workflows/graphics-processor.yml`), and a page that runs all of it in
-whatever browser opens it and shows the report
-(`web/examples/render-contract/index.html`). Until one of them has reported
-from a named machine, nothing is claimed for one, and no speed anywhere.
+**A graphics processor.** With `--gpu` the witness refuses a software
+rasteriser. On 2026-12-22 all of it passed, with the same thresholds, on the
+processor of an Apple M1 through Metal, in three engines: Chrome 159.0.8154.59,
+Safari 27.2 and Firefox 162.0 on macOS 26.7.3. The machine is one of GitHub's
+hosted Macs (`macos-26`, VirtualMac2,1): a virtual machine that hands its
+drawing to the chip of its host.
+
+| Largest distance to the law, sRGB bytes | Apple M1, the three engines | Software |
+| --- | --- | --- |
+| wall; slab | 0.5; 1.1 | 0.5; 1.1 |
+| ball: lamps and no metal; metal 0.3, 0.6, 1; half metal | 2.7; 16, 7.4, 1.7; 3.7 | 2.7; 16, 7.4, 2.3; 3.7 |
+| finishes against their formulas | 1.2 | 1.4 |
+| silhouettes: pixels per frame, all on an edge | 3 at most | 4 at most |
+| picking, of 1,536 | 1,536, 1,534 in Safari | 1,534 |
+
+The hosted Macs with an Intel processor do not pass: on macOS 15.8 their
+paravirtual device gives Chrome and Safari a WebGL context that cannot say its
+own precision, and in Firefox the wall under the spot is 1.8 bytes off the law
+where 1 is allowed. That device is not a graphics card one meets, and nothing
+was changed for it.
+
+These Macs are few and a job may wait in vain for one, so this one is started by
+hand (`.github/workflows/graphics-processor.yml`). The page
+`web/examples/render-contract/index.html` runs the same witness in whatever
+browser opens it, and shows the report. No speed is measured or claimed, on any
+machine.
 
 ### Context loss and what stays alive
 
