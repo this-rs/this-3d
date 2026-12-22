@@ -81,8 +81,16 @@ test('an answer is checked against the incarnation, the body, the tick and the c
   refused({...cast.begin('mara').ticket,id:999},go,'unknown-ticket');
   // A ticket is what the cast issued: more capabilities, another character, incarnation or body is a forgery.
   const issued=cast.begin('mara').ticket;
-  for(const edit of [{capabilities:['move','speak']},{character:'noor'},{incarnation:2},{body:{kind:'actor',id:'beta',generation:0}},{observedAt:issued.observedAt+1}])
+  for(const edit of [{capabilities:['move','speak']},{capabilities:[]},{character:'noor'},{incarnation:2},{body:{kind:'actor',id:'beta',generation:0}},
+    {body:{kind:'actor',id:'alpha',generation:0,secret:1}},{observedAt:issued.observedAt+1},{admin:true}])
     refused({...issued,...edit},go,'forged-ticket');
+  // The same ticket with its keys in another order, as another language's JSON would write it, is the same ticket.
+  const sorted=value=>Array.isArray(value)?value.map(sorted):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,sorted(value[key])])):value;
+  const reordered=sorted(cast.begin('noor').ticket);
+  deepEqual(Object.keys(reordered).slice(0,3),['body','branch','capabilities']);
+  equal(cast.submit(reordered,{}).status,'queued');
+  deepEqual(cast.step().decisions.map(row=>[row.character,row.kind,row.status]),[['noor','wait','committed']]);
+  before.checkpoint=world.checkpoint();before.journal=world.journal();
   // What the incarnation may do.
   refused(issued,{say:{to:'noor',text:'hello'}},'not-permitted',{kind:'say'});
   refused(issued,go,'already-used');
@@ -108,7 +116,7 @@ test('an answer is checked against the incarnation, the body, the tick and the c
   const still=saved(world,cast);
   for(let tick=0;tick<31;tick++)cast.step();
   before.checkpoint=world.checkpoint();before.journal=world.journal();
-  refused(aged,go,'expired',{observedAt:5,validatedAt:36});
+  refused(aged,go,'expired',{observedAt:6,validatedAt:37});
   // Whatever the answer is, even to do nothing or to speak.
   refused(agedToo,{},'expired');
   refused(agedToo,{say:{to:'mara',text:'too late'}},'already-used');

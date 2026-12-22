@@ -39,7 +39,9 @@ cast.rebind('mara', {actor: 'relief'});      // incarnation 2: old tickets and t
 - **Ticket.** `{format: 'this.ticket/1', id, world, branch, character,
   incarnation, body, observedAt, capabilities}`. It survives
   `JSON.parse(JSON.stringify(…))`. The cast validates what comes back against
-  what it issued, field for field.
+  what it issued, field for field, whatever the order of its keys (another
+  language's JSON writes them sorted); a missing, changed or extra field is a
+  forgery.
 - **Intents.** `{move, ticks?, target?}` (a bounded walk, through
   [`@this-rs/3d/decisions`](world-decision-witness.md) and its drift checks),
   `{say: {to, text}}`, `{push: {force?, torque?, ticks?}}`, or `{}` to do
@@ -80,13 +82,15 @@ cast.rebind('mara', {actor: 'relief'});      // incarnation 2: old tickets and t
   JSON; the world advances 40 ticks while the answer is on its way; the walk
   is committed at tick 40 from an observation of tick 0 and ends 30 ticks
   later, one metre on. A cold world replays the journal with no cast.
-- **Thirty-six refusals**, each leaving checkpoint and journal identical: a
-  malformed ticket, a ticket of another branch or world, an unknown one, five
-  forgeries (more capabilities, another character, incarnation, body or
-  tick), a capability not granted (speech, push), fourteen malformed intents,
+- **Thirty-eight refusals**, each leaving checkpoint and journal identical: a
+  malformed ticket, a ticket of another branch or world, an unknown one, eight
+  forgeries (more or fewer capabilities, another character, incarnation, body
+  or tick, an extra field in the ticket or in its body), a capability not
+  granted (speech, push), fourteen malformed intents,
   a target that was not observed, a superseded ticket (for a walk, a wait and
   a speech), a ticket used twice, a decision over its wall-clock budget, and
-  two answers 31 ticks old against a limit of 30 (a walk and a wait).
+  two answers 31 ticks old against a limit of 30 (a walk and a wait). The
+  same ticket with its keys sorted is accepted.
 - **Another body, the same identity.** A 60-tick walk is in progress and a
   ticket is waiting when the host rebinds: incarnation 2, the waiting ticket
   is `stale-incarnation`, the walk is stopped with that reason at the next
@@ -108,7 +112,7 @@ cast.rebind('mara', {actor: 'relief'});      // incarnation 2: old tickets and t
   actors in one step; a step the world refuses leaves both untouched; the
   journal replays cold.
 
-Twenty-six controlled defects are in `scripts/controlled-defects.json`
+Thirty controlled defects are in `scripts/controlled-defects.json`
 (`--issue 190`).
 
 ## Limits

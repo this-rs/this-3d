@@ -203,4 +203,6 @@ Thirty-seven controlled defects for this slice are in
   catalog swapped afterwards is the concern of
   [asset revisions](asset-revisions.md).
 - Module references are data; this module does not load, grant or run
-  anything. Identity across runs and bodies is not here.
+  anything. Identity across runs and bodies is in
+  [incarnation.md](incarnation.md); the whole recipe is in
+  [npc-recipe.md](npc-recipe.md).

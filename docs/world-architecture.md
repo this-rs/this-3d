@@ -110,5 +110,15 @@ designed controller or evidence that a creature learned anything.
    to the original evidence. Compare against memory-disabled and sight-masked
    conditions. No shared omniscient context or fixture leaks.
 
+Steps 1 to 3 now exist as public modules: [incarnation](incarnation.md) binds
+a host-side identity to a body and takes slow decisions on tickets, and
+[narrative](narrative.md) keeps attested events apart from a controller's
+notes, anchored and idempotent. [The NPC recipe](npc-recipe.md) runs the
+first half of step 4 — two characters, one obstacle, a restart, another body,
+with memory-disabled and new-branch controls — on a real Obrain base and
+through a real harness turn. The correction (reopening the route and
+revising the note against the original evidence), a sight-masked condition
+and a run with a model are not done.
+
 The restart fixture covers stored perceptions and readback. Live this-harness
 turns, belief revision and the full transfer experiment remain host work.
