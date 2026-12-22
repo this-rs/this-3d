@@ -16,6 +16,7 @@ temporaire neuf et le supprime à la fin (sauf `--keep`).
 | Exemple | `web/support/story-fixture.mjs` | le décor, l'histoire et les règles de Mara et de Noor |
 | Exemple | `web/examples/npc-story/recipe.mjs` | la recette : acte 1, acte 2, contrôles négatifs |
 | Exemple | `web/examples/npc-story/run.mjs` | la recette sur une vraie base Obrain, un processus par acte |
+| Exemple | `web/examples/npc-story/trial.mjs` | l'essai séparé avec un modèle, et son rapport |
 | Exemple | `examples/npc-story/harness/` | un tour de personnage dans la vraie boucle `this-harness` |
 
 ## Reproduire
@@ -97,13 +98,13 @@ ne le traversent.
 
 | | Par règle | Par le harnais (scripté) |
 | --- | --- | --- |
-| Tours de Mara sur les deux actes | 75 | 75 |
+| Tours de Mara sur les deux actes | 75, dont un laissé sans réponse à la sauvegarde | 75, soit 74 runs du harnais |
 | Contexte d'un tour, maximum | 3 886 octets (budget 8 192) | idem |
 | Enregistrements dans la base après l'acte 2 | 299, en 2 segments | 299 |
 | Republication après redémarrage | 0 publié, 2 gardés | idem |
-| Temps de décision vu par l'hôte, maximum | 4 ms | 37 ms (lancement du processus compris) |
-| Temps dans le harnais, par tour | — | 4 ms médian, 10 ms max |
-| Durée d'un acte | 1,3 s et 1,4 s | 2,2 s et 2,7 s |
+| Temps de décision vu par l'hôte, maximum | 3 ms | 38 ms (lancement du processus compris) |
+| Temps dans le harnais, par tour | — | 5 ms médian, 15 ms max |
+| Durée d'un acte | 1,1 s et 1,4 s | 2,2 s et 2,4 s |
 
 Rien ici ne mesure la **qualité** d'une décision : une règle n'en a pas.
 
@@ -132,17 +133,22 @@ scripté par `ProviderTransport` (client OpenAI-compatible de
 
 ```sh
 cargo build --locked --features llm --manifest-path examples/npc-story/harness/Cargo.toml
-# puis, dans web/examples/npc-story/run.mjs, lancer le binaire avec :
-#   --transport provider --preset ollama|lmstudio|llamacpp|vllm|openai|openrouter|deepseek|compatible \
-#   --model <nom> [--key-env NOM_DE_VARIABLE] [--base-url URL]
+node web/examples/npc-story/trial.mjs --harness "$PWD/examples/npc-story/harness/target/debug/npc-harness-fixture" \
+  --preset ollama --model <nom> [--key-env NOM_DE_VARIABLE] [--base-url URL] [--turns 12]
+# préréglages : ollama, lmstudio, llamacpp, vllm, openai, openrouter, deepseek, compatible
 ```
 
 La clé n'est jamais passée en argument : `--key-env` nomme la variable
-d'environnement que le client lit lui-même.
+d'environnement que le client lit lui-même. `trial.mjs` n'a pas besoin
+d'Obrain (magasin en mémoire) : l'essai porte sur le tour, pas sur la base.
+
+Sans `--preset`, le même script tourne avec le transport scripté : c'est une
+répétition à blanc de la procédure. Elle a été exécutée — 24 tours de Mara,
+24 réponses acceptées, les quatre critères tenus — et ne dit rien d'un modèle.
 
 Budget annoncé par tour de personnage : 6 tours de modèle, 60 s, 10 s par
-outil, 2 appels d'outils utiles, contexte de 8 192 octets. Critères, fixés
-avant l'essai :
+outil, 4 appels d'outils au plus, contexte de 8 192 octets ; 12 tours de Mara
+par acte et 600 ticks par acte au plus. Critères, fixés avant l'essai :
 
 1. toute réponse acceptée par l'hôte est valide (c'est l'hôte qui valide, pas
    le modèle) ; le taux de réponses refusées est **rapporté**, pas borné ;

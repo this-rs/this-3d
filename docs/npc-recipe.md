@@ -90,13 +90,13 @@ pinned at `9362a7d3`.
 
 | | By rule | Through the harness (scripted transport) |
 | --- | --- | --- |
-| Turns of Mara over both acts | 75 | 75 |
+| Turns of Mara over both acts | 75, one left unanswered at the save | 75, that is 74 runs of the harness |
 | Largest turn context | 3,886 bytes (budget 8,192) | same |
 | Records in the base after act two | 299, in 2 segments | 299 |
 | Republished after the restart | 0 published, 2 kept | same |
-| Decision time seen by the host, max | 4 ms | 37 ms (process start included) |
-| Time inside the harness, per turn | — | 4 ms median, 10 ms max |
-| One act | 1.3 s and 1.4 s | 2.2 s and 2.7 s |
+| Decision time seen by the host, max | 3 ms | 38 ms (process start included) |
+| Time inside the harness, per turn | — | 5 ms median, 15 ms max |
+| One act | 1.1 s and 1.4 s | 2.2 s and 2.4 s |
 
 Nothing here measures how good a decision is: a rule has no quality.
 

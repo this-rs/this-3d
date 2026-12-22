@@ -1,5 +1,10 @@
 # Per-actor memory with Obrain
 
+> This module stores raw observations per world, session and actor. A character
+> whose identity outlives its body, with attested events kept apart from its
+> own notes, is [`@this-rs/3d/narrative`](narrative.md) over
+> [`@this-rs/3d/incarnation`](incarnation.md); see [the NPC recipe](npc-recipe.md).
+
 `@this-rs/3d/embodiment` connects a trusted host to one actor's observations.
 The host provisions the database, authorizes the world, session and actor,
 then binds them before the first turn. This also works with a coupled World
