@@ -161,5 +161,14 @@ export function tileIndex([nx,nz],{skirt=false}={}){
   if(skirt){const top=[...rim(nx,nz)];for(let k=0;k<border;k++){const next=(k+1)%border, a=top[k], b=top[next], c=count+k, d=count+next;out.set([a,c,b,b,c,d],at);at+=6;}}
   return out;
 }
-/** Bytes that the world keeps of a tile, beside the heights it was given: the engine's own copy, and a mark for each cell. */
-export const colliderBytes=({cells,apron=0})=>{const [a,b]=cells.map(n=>n+2*apron);return 4*(a+1)*(b+1)+a*b;};
+/**
+ * Bytes of main memory that a tile takes once it is ground, all together: the
+ * heights as the world keeps them, with and without their apron, the engine's
+ * own copy with a mark for each cell, and what stands around them whatever
+ * their number, a body, a collider and their records. Measured to a few in a
+ * hundred (docs/cell-tiles.md).
+ */
+export const groundBytes=({cells,apron=0})=>{
+  const count=more=>(cells[0]+1+2*more)*(cells[1]+1+2*more);
+  return 4*count(0)+(apron?4*count(apron):0)+4*count(apron)+(cells[0]+2*apron)*(cells[1]+2*apron)+5800;
+};

@@ -135,9 +135,14 @@ pub fn decode(bytes: &[u8]) -> Result<Tile, String> {
 }
 
 impl Tile {
-    /// Bytes of its heights, as the web's loader counts them.
+    /// Bytes that it takes as ground, as `groundBytes` of the web counts them: a
+    /// budget is the same in both, whatever either really keeps.
     pub fn ground_bytes(&self) -> u64 {
-        4 * self.heights.len() as u64
+        let [nx, nz] = self.cells;
+        let around = 2 * self.apron;
+        let whole = 4 * (nx + 1 + around) * (nz + 1 + around);
+        let kept = 4 * (nx + 1) * (nz + 1) + if self.apron > 0 { whole } else { 0 };
+        (kept + whole + (nx + around) * (nz + around) + 5800) as u64
     }
     /// Bytes of its vertices: one for each height, and the border again for a skirt.
     pub fn view_bytes(&self) -> u64 {
@@ -194,7 +199,7 @@ mod tests {
         let tile = decode(&file).unwrap();
         assert_eq!((tile.cells, tile.size, tile.apron), ([2, 1], [6., 2.], 0));
         assert_eq!(tile.heights, [4., 5., 4.5, 5.5, 5., 4.5]);
-        assert_eq!((tile.ground_bytes(), tile.view_bytes()), (24, 20 * 12));
+        assert_eq!((tile.ground_bytes(), tile.view_bytes()), (5850, 20 * 12));
         for n in 0..file.len() {
             assert!(decode(&file[..n]).is_err(), "cut at {n}");
             let mut changed = file.clone();

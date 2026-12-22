@@ -2,7 +2,7 @@
 // sets out with it, and the ground laid before them as they go. Not part of
 // the published API.
 import {createCellStreams} from './cell-publication.js';
-import {decodeTile,tileMesh} from './cell-tiles.js';
+import {decodeTile,groundBytes,tileMesh} from './cell-tiles.js';
 import {SIZE,changedAt,documentOf,groundOf,heightAt,nameOf,tileFile} from './country-fixture.mjs';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
@@ -39,7 +39,7 @@ export async function journey(world,{ticks,library=createLibrary(),ground={loadR
     ground:{...ground,prepare:(cell,context)=>later(cell,context,latency,()=>{
       if(corrupt(cell))throw new Error('corrupt file');
       const tile=decodeTile(library(cell,0,context.revision));held.ground++;
-      return {spawn:groundOf(cell,tile,context.revision),bytes:{ram:tile.heights.byteLength},dispose(){held.ground--;}};
+      return {spawn:groundOf(cell,tile,context.revision),bytes:{ram:groundBytes(tile)},dispose(){held.ground--;}};
     })},
     ...(view?{view:{...view,prepare:(cell,context)=>later(cell,context,viewLatency,()=>{
       const {level=0,revision}=context, mesh=tileMesh(decodeTile(library(cell,level,revision)));held.view++;

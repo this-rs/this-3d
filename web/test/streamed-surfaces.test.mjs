@@ -171,3 +171,24 @@ test('who stands where in the queries does not change with what comes and goes',
   }
   notEqual(a.overlapSphere({center:[SIZE/2,0,SIZE/2],radius:1}).hits.length,1);
 });
+
+test('whatever comes and goes far away, whoever walks here walks as if nothing did',async t=>{
+  // Eighty tiles, a kilometre off. After a birth or a removal the backend once in eight ticks had no tree of what is
+  // there, and an actor no ground for one tick: it sank by three millimetres, and a jump asked for then was refused.
+  const document=documentOf({tile,floor:{...tile,activation:undefined,position:[0,0,0],shape:{kind:'surface',surface:'hills'}}},{simulation:{surfaces:[flat,{id:'hills',...grid((x,z)=>.3*Math.sin(x)+.2*Math.cos(z*1.3))}]},actors:[{id:'walker',speed:2,jumpSpeed:3,position:[0,.8,0]}]});
+  delete document.simulation.bodies[1].activation;
+  const calm=await made(t,document), busy=await made(t,document), far=(n,world)=>({body:'far-'+n,like:'tile',atTick:world.tick,position:[1000+n%10*SIZE,0,Math.floor(n/10)*SIZE]});
+  let seed=7, next=80, refused=0;
+  const random=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;}, there=Array.from({length:80},(_,n)=>n);
+  for(let n=0;n<80;n+=32){for(const world of [calm,busy])world.step([],{spawns:there.slice(n,n+32).map(k=>far(k,world))});}
+  for(let n=0;n<600;n++){
+    const angle=n/25, command=world=>[{actor:'walker',observedAt:world.tick,move:[Math.cos(angle)*.9,Math.sin(angle)*.9],...(n%45===30?{jump:true}:{})}];
+    // One, two or three at a time, now and then, and some come back.
+    const gone=random()<.4?Array.from({length:1+Math.floor(random()*3)},()=>there.splice(Math.floor(random()*there.length),1)[0]):[], more=random()<.4&&there.length<100?Array.from({length:1+Math.floor(random()*3)},()=>next++):[];
+    there.push(...more);
+    const here=calm.step(command(calm)), told=busy.step(command(busy),{despawns:gone.map(k=>({body:'far-'+k,atTick:busy.tick})),spawns:more.map(k=>far(k,busy))});
+    deepEqual(told.events,here.events,'tick '+here.tick);
+    refused+=here.events[0].jump==='unsupported';
+  }
+  equal(refused,0);
+});

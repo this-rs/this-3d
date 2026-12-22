@@ -860,6 +860,11 @@ export class PhysicsWorld{
   }
   // Fill the broad phase without advancing time, so that the first movement
   // collides. Call before setting any kinematic target for the coming step.
+  #findsAnything(){
+    let found=false;
+    this.world.collidersWithAabbIntersectingAabb({x:0,y:0,z:0},{x:1e9,y:1e9,z:1e9},()=>{found=true;return false;});
+    return found;
+  }
   refreshQueries(){
     if(!this.queriesStale)return;
     const dt=this.world.timestep;
@@ -867,12 +872,16 @@ export class PhysicsWorld{
     this.world.timestep=0;
     try{
       this.#advance(this.tickCount);
-      // Measured on the pinned backend: the first step of no duration taken
-      // after a timed one leaves scene queries finding nothing (rays, sweeps
-      // and the character controller all miss) until the next step. A second
-      // one restores them and changes no body. Before any timed step one is
-      // enough, and is kept so that first ticks are unchanged.
+      // The first settles what a timed step left under way, the second what the
+      // first did. Before any timed step one is enough, and is kept so that
+      // first ticks are unchanged.
       if(this.tickCount>0)this.#advance(this.tickCount);
+      // Now and then the backend takes its tree of colliders apart to put it in
+      // better order, and gives it back in the second half of a step: a step of
+      // no duration has none. Until the next one nothing would be found
+      // anywhere, not even the ground under an actor. Seen on every eighth step
+      // after a few removals; the one after it has nothing to put in order.
+      if(!this.#findsAnything())this.#advance(this.tickCount);
     }
     finally{this.world.timestep=dt;}
     this.#fields.moved();

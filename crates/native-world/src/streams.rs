@@ -175,7 +175,8 @@ impl<R> Stream<R> {
 /// A piece of ground, under the name of its cell and of its revision.
 struct Ground {
     body: String,
-    surface: Surface,
+    /// Until it is laid: the world has its own then.
+    surface: Option<Surface>,
 }
 pub struct Streams<'a> {
     spec: &'a Spec,
@@ -325,7 +326,7 @@ impl<'a> Streams<'a> {
             ground.answer(by, |request, tile| {
                 let made = Ground {
                     body: name(request),
-                    surface: tile.surface(),
+                    surface: Some(tile.surface()),
                 };
                 (made, [tile.ground_bytes(), 0])
             });
@@ -378,7 +379,7 @@ impl<'a> Streams<'a> {
                 at_tick: now,
                 position: Some(host::from(place, frame)),
                 rotation: None,
-                surface: Some(new.surface.clone()),
+                surface: new.surface.take(),
             });
         }
         order.retired.extend(gone);

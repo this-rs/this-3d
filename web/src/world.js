@@ -105,6 +105,8 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       surfaces.set(carriedBy(id),surface);carried+=sizeOf(surface);
       authoredBodies.set(id,{...authoredBodies.get(id),shape:{kind:'surface',surface:carriedBy(id)}});
     };
+    // A birth as it is told, with the surface it brought in plain numbers. The world keeps that surface once, as it reads it.
+    const toldBirth=id=>{const own=surfaces.get(carriedBy(id));return {...structuredClone(births.get(id)),...(own?{surface:plainSurface(own)}:{})};};
     const uncarry=id=>{
       const surface=surfaces.get(carriedBy(id));
       if(!surface)return;
@@ -191,9 +193,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
            (row.at!==undefined&&(documentBodies.get(row.like??row.id).mode!=='fixed'||!vec(row.at,3,-2*ORIGIN_LIMIT,2*ORIGIN_LIMIT)))||
            (row.surface!==undefined&&(documentBodies.get(row.like??row.id).shape.kind!=='surface'||!world.props.has(row.id))))
           throw new TypeError('Invalid snapshot birth');
-        births.set(row.id,structuredClone(row));
+        const {surface,...birth}=row;
+        births.set(row.id,structuredClone(birth));
         if(row.like!==undefined&&!admitted.has(row.id))enroll(row.id,row.like);
-        if(row.surface!==undefined)carry(row.id,readSurface({id:row.id,...row.surface}));
+        if(surface!==undefined)carry(row.id,readSurface({id:row.id,...surface}));
       }
       for(const row of saved.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
@@ -696,7 +699,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(admitted.has(id))continue;
         tombstones.set(id,structuredClone(event));
         // Of a life that is over, its tick is remembered.
-        if(births.has(id)){const {at,surface,...birth}=births.get(id);births.set(id,birth);}
+        if(births.has(id)){const {at,...birth}=births.get(id);births.set(id,birth);}
       }
       // A birth is admitted into the new committed state, not the solver's
       // previous interval. Populate Rapier's queries before exposing it.
@@ -711,9 +714,9 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           if(world.props.has(j.a)&&world.props.has(j.b))join(j,joining.get(index));
         }
         world.refreshQueries();
-        for(const {body:id,like,surface} of spawns){
+        for(const {body:id,like} of spawns){
           const {at}=adding.get(id);
-          births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{}),...(surface?{surface:structuredClone(surface)}:{})});tombstones.delete(id);
+          births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{})});tombstones.delete(id);
         }
         if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}
       }
@@ -756,7 +759,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       if(despawns.length)receipt.despawns=despawns;
       if(spawns.length){
         receipt.spawns=spawns;
-        receipt.spawned=spawns.map(({body:id})=>{const {at,surface,...birth}=births.get(id);return {...birth,position:pose(id).position};});
+        receipt.spawned=spawns.map(({body:id})=>{const {at,...birth}=births.get(id);return {...birth,position:pose(id).position};});
       }
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
@@ -779,7 +782,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const boxes=bodies.filter(b=>b.resizeBox).map(b=>b.id).sort().map(id=>({id,halfExtents:xyz(resizableCollider(id).halfExtents())}));
       const byId=rowsOf=>[...rowsOf.values()].map(row=>structuredClone(row)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       return {format:VISIBLE_FORMAT,tick:tickNow(),...(world.origin.some(Boolean)?{origin:[...world.origin]}:{}),actors:ordered.map(id=>({id,position:told(xyz(getBody(id).translation())),fall:velocities.get(id)||0})),bodies:rows,
-        ...(births.size?{born:byId(births)}:{}),...(tombstones.size?{gone:byId(tombstones)}:{}),...(boxes.length?{boxes}:{})};
+        ...(births.size?{born:[...births.keys()].sort().map(toldBirth)}:{}),...(tombstones.size?{gone:byId(tombstones)}:{}),...(boxes.length?{boxes}:{})};
     };
     const handle={
       get tick(){return tickNow()},
@@ -799,7 +802,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       },
       checkpoint(){
         live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event)),
-          ...(births.size?{spawned:[...births.values()].map(row=>({...row}))}:{}),...(world.contactsCurrent||tickNow()===0?{}:{contactsMoved:true})};
+          ...(births.size?{spawned:[...births.keys()].map(toldBirth)}:{}),...(world.contactsCurrent||tickNow()===0?{}:{contactsMoved:true})};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){

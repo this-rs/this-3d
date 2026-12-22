@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: an open country, read from files, seen and solid</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs",
+  "@this-rs/3d/world":"/src/world.js","@this-rs/3d/cell-publication":"/support/cell-publication.js","@this-rs/3d/cell-loader":"/support/cell-loader.js","@this-rs/3d/cell-three":"/presentation/cell-three.js","@this-rs/3d/world-profile":"/authoring/world-profile.js"}}</script>
+<canvas id="view" width="640" height="360"></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {Color, DirectionalLight, DoubleSide, FloatType, GLSL3, HemisphereLight, MeshLambertMaterial, NearestFilter, OrthographicCamera, PerspectiveCamera, RGBAFormat, Scene, ShaderMaterial, WebGLRenderTarget, WebGLRenderer} from 'three';
+import {createWorld} from '@this-rs/3d/world';
+import {createCellStreams} from '@this-rs/3d/cell-publication';
+import {createCellLoader} from '@this-rs/3d/cell-loader';
+import {createTileStage} from '@this-rs/3d/cell-three';
+import {createGpuTimer, readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
+import {SIZE, groundOf, nameOf} from '/support/country-fixture.mjs';
+import {groundBytes} from '/support/cell-tiles.js';
+import {watchWebGL} from '/test/fixtures/webgl-ledger.mjs';
+
+const ledger=watchWebGL(), wasm=watchWasmMemory(), WIDTH=640, HEIGHT=360, SEEN=120, PIXELS=96;
+const canvas=document.getElementById('view'), sorted=list=>[...list].sort((a,b)=>a-b), share=(list,p)=>{const all=sorted(list);return all.length?all[Math.min(all.length-1,Math.floor(p*all.length))]:0;};
+const figures=list=>({median:share(list,.5),p95:share(list,.95),p99:share(list,.99),peak:share(list,1),count:list.length});
+// A turn of the event loop that no browser makes longer than it is, as it does with nested timers.
+const turn=(()=>{const {port1,port2}=new MessageChannel(), waiting=[];port1.onmessage=()=>waiting.shift()();return ()=>new Promise(done=>{waiting.push(done);port2.postMessage(0);});})();
+
+/** The journey that Node made, by the same pushes, over ground and a view that come from files while it goes on. */
+async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,priority=true}){
+  const {document:source,ticks,pushes}=journey, renderer=new WebGLRenderer({canvas,antialias:false}), gl=renderer.getContext();
+  renderer.setSize(WIDTH,HEIGHT,false);renderer.setPixelRatio(1);
+  const scene=new Scene(), sky=new Color(1,0,1), sun=new DirectionalLight(0xffffff,2.4);
+  scene.background=sky;sun.position.set(-3,4,2);scene.add(sun,new HemisphereLight(0xddeeff,0x445533,1.2));
+  const shades=[0x6b8f3a,0x7f9a4a,0x94a45e,0xa9ae74].map(color=>new MeshLambertMaterial({color})), stage=createTileStage({parent:scene,material:(cell,{level})=>shades[level]});
+  // Where each pixel is, told by the vertices themselves.
+  const probe=new ShaderMaterial({glslVersion:GLSL3,side:DoubleSide,vertexShader:'out highp vec3 place;void main(){vec4 at=modelMatrix*vec4(position,1.);place=at.xyz;gl_Position=projectionMatrix*viewMatrix*at;}',
+    fragmentShader:'in highp vec3 place;out highp vec4 told;void main(){told=vec4(place,1.);}'});
+  const above=new OrthographicCamera(-SEEN/2,SEEN/2,SEEN/2,-SEEN/2,1,200), target=new WebGLRenderTarget(PIXELS,PIXELS,{type:FloatType,format:RGBAFormat,minFilter:NearestFilter,magFilter:NearestFilter}), told=new Float32Array(4*PIXELS*PIXELS);
+  above.up.set(0,0,-1);
+  const eye=new PerspectiveCamera(60,WIDTH/HEIGHT,.2,2000), pixels=new Uint8Array(4*WIDTH*HEIGHT), timer=createGpuTimer(gl,{keep:4096,pending:256});
+  const loader=createCellLoader({urlOf:(cell,{level})=>new URL('/cells/'+nameOf(cell,level),location.href),workers});
+  const world=await createWorld(source,{journalLimit:0});
+  const streams=createCellStreams({cellSize:SIZE,recentre:{beyond:journey.beyond},
+    ground:{...ground,async prepare(cell,{signal}){
+      const {tile}=await loader.load(cell,{signal,heights:true,...(priority?{priority:'high'}:{})});
+      return {spawn:groundOf(cell,tile),bytes:{ram:groundBytes(tile)},dispose(){}};
+    }},
+    view:{...stage,...view,async prepare(cell,{signal,level}){
+      const answer=await loader.load(cell,{signal,level,mesh:true,...(priority?{priority:'low'}:{})});
+      if(!skirts){const count=(answer.tile.cells[0]+1)*(answer.tile.cells[1]+1);answer.mesh.positions=answer.mesh.positions.slice(0,3*count);answer.mesh.normals=answer.mesh.normals.slice(0,4*count);}
+      return stage.visual(cell,answer,{level});
+    }}});
+  const track=[], quiet=[], publishing=[], drawing=[], cracks=[], seen={checks:0,rays:0,worst:0,late:0,coarse:0}, bytes={checks:0,most:0}, memory=[];
+  let waited=0, frames=0, holds=0, complete=0, due=false;
+  const near=at=>streams.missing().some(([i,j])=>Math.max(Math.abs(i-Math.round(at[0]/SIZE)),Math.abs(j-Math.round(at[2]/SIZE)))<=1);
+  // From behind the ball, or from above it and to any side. Whatever is streamed is where it is told to be in the
+  // frame of the world: nothing else has to move with it.
+  const look=(high=2.4,turned=0)=>{
+    const at=world.pose('rover').position, [c,s]=[Math.cos(turned),Math.sin(turned)];
+    eye.position.set(at[0]-14*c,at[1]+high,at[2]-14*s);eye.lookAt(at[0]+40*c,at[1]+high*.6-3,at[2]+40*s);
+    scene.updateMatrixWorld();
+  };
+  try{
+    for(let tick=0;tick<ticks;tick++){
+      const origin=world.origin, at=world.pose('rover').position.map((v,k)=>v+origin[k]), foot=world.pose('walker').position.map((v,k)=>v+origin[k]);
+      streams.focus([at,foot].map(([x,,z])=>[x,z]));
+      let {view:seenNow}=streams.pump();
+      await turn();
+      // Whoever moves does not go where there is no ground yet; at the start, everything near is waited for.
+      if(near(at)||near(foot)||!tick){
+        const since=performance.now();
+        for(let n=0;(tick?near(at)||near(foot):streams.missing().length>streams.stats().ground.ready);n++){if(n>20000)throw new Error('the ground never comes');await turn();streams.pump();if(tick)break;}
+        if(tick&&(near(at)||near(foot))){holds++;while(near(at)&&!streams.stats().ground.ready){await turn();streams.pump();if(performance.now()-since>20000)throw new Error('the ground never comes');}}
+        waited+=performance.now()-since;
+      }
+      const before=performance.now(), {ground:laid,view:shown}=streams.step(world,[pushes[tick].command].map(command=>({...command,observedAt:tick})),{wrenches:pushes[tick].wrenches.map(row=>({...row,atTick:tick}))}), spent=performance.now()-before;
+      (laid.added.length||shown.added.length?publishing:quiet).push(spent);
+      const failed=[...laid.failed,...shown.failed,...streams.takeFaults()];
+      if(failed.length)throw new Error('tick '+tick+': '+JSON.stringify(failed));
+      track.push([world.pose('rover').position,world.pose('walker').position,world.origin]);
+      if(tick%draw)continue;
+      look();
+      const start=performance.now();
+      timer.time('country',()=>renderer.render(scene,eye));
+      drawing.push(performance.now()-start);frames++;timer.poll();
+      // What the streams say that the view takes is what WebGL was given: every tile was drawn once when it came.
+      const {gpu}=streams.stats().view.bytes, live=ledger.live().bufferBytes-run.base;
+      bytes.checks++;bytes.most=Math.max(bytes.most,gpu.resident);
+      if(gpu.resident+stage.shared()!==live)throw new Error('tick '+tick+': '+gpu.resident+' and '+stage.shared()+' bytes told, '+live+' given');
+      seenNow=streams.pump().view;
+      const whole=!seenNow.loading&&!seenNow.ready&&!seenNow.blocked;
+      complete+=whole;
+      if(tick%check===0){due=true;memory.push({tick,wasm:wasm.bytes(),heap:(await readHeap())?.bytes??null});}
+      if(!due)continue;
+      // A page that runs faster than time does waits now and then for what it has asked for, so that there is all of it to look at.
+      if(!whole){await streams.settled();continue;}
+      due=false;
+      // From above: every pixel is a place of the finest level, and a ray of the world finds ground exactly there.
+      const here=world.pose('rover').position;
+      above.position.set(here[0],100,here[2]);above.lookAt(here[0],0,here[2]);
+      scene.overrideMaterial=probe;scene.background=null;renderer.setRenderTarget(target);renderer.setClearColor(0,0);renderer.clear();renderer.render(scene,above);
+      renderer.readRenderTargetPixels(target,0,0,PIXELS,PIXELS,told);
+      renderer.setRenderTarget(null);scene.overrideMaterial=null;scene.background=sky;
+      seen.checks++;
+      const shownNow=new Map(streams.published().view.map(({cell,level})=>[String(cell),level])), levelAt=(x,z)=>shownNow.get(String(streams.cellOf([x+world.origin[0],z+world.origin[2]])));
+      for(let n=0;n<PIXELS*PIXELS;n+=7){
+        const [x,y,z,there]=told.subarray(4*n,4*n+4);
+        if(!there){
+          // Nothing is drawn where the streams say that nothing is, yet.
+          const across=n%PIXELS, up=Math.floor(n/PIXELS), at=[here[0]+((across+.5)/PIXELS-.5)*SEEN,here[2]-((up+.5)/PIXELS-.5)*SEEN];
+          if(levelAt(...at)!==undefined)throw new Error('tick '+tick+': what is on stage at '+at+' is not seen');
+          seen.late++;continue;
+        }
+        // The finest is what is solid. One that is not that fine yet is told so by the streams.
+        if(levelAt(x,z)!==0){seen.coarse++;continue;}
+        const hit=world.raycast({origin:[x,60,z],direction:[0,-1,0],maxDistance:140,targets:['terrain','bodies'],excludeBodyIds:['rover']});
+        if(!hit)throw new Error('tick '+tick+': ground is seen at '+[x,z]+' and there is none');
+        seen.rays++;seen.worst=Math.max(seen.worst,Math.abs(60-hit.distance-y));
+      }
+      // All around, low and high: below the line of the hills, no pixel is sky.
+      let holes=0, ground=0;
+      for(const high of [2.4,14])for(let side=0;side<8;side++){
+        look(high,side*Math.PI/4);
+        renderer.render(scene,eye);gl.readPixels(0,0,WIDTH,HEIGHT,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        for(let x=0;x<WIDTH;x++){
+          let top=HEIGHT;
+          const sky=y=>{const k=4*(y*WIDTH+x);return pixels[k]===255&&pixels[k+1]===0&&pixels[k+2]===255;};
+          while(top>0&&sky(top-1))top--;
+          for(let y=0;y<top;y++)if(sky(y))holes++;else ground++;
+        }
+      }
+      cracks.push({tick,holes,ground});
+    }
+    // The queries of the last frames are read once they are there.
+    gl.finish();for(let n=0;n<200&&timer.report().pending;n++){await new Promise(done=>setTimeout(done,5));timer.poll();}
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(track))))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const stats=streams.stats(), loaded=loader.stats(), info=gl.getExtension('WEBGL_debug_renderer_info'), before=ledger.live();
+    streams.close();loader.close();
+    // The programs, the pictures and the target of the probe are the page's own.
+    const after=ledger.live();
+    return {digest,ticks:track.length,frames,complete,holds,waited,seen,cracks,bytes,memory,stats,loaded,before,left:after.bufferBytes-run.base,shared:stage.shared(),scene:scene.children.length,
+      cost:{quiet:figures(quiet),publishing:figures(publishing),drawing:figures(drawing)},gpu:timer.report(),wasm:wasm.bytes(),renderer:info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),error:gl.getError()};
+  }finally{timer.dispose();target.dispose();probe.dispose();renderer.dispose();world.dispose();}
+}
+// Three keeps a few buffers of its own for a background; what is there before the first tile is not the view's.
+run.base=0;
+// Big tiles, all at once: how long the page is held, and the longest at a time, while they are read and decoded. The
+// least of a few rounds: what else the machine does only adds to it.
+async function held({workers,tiles,rounds=5}){
+  const loader=createCellLoader({urlOf:(cell,{level})=>new URL('/cells/'+nameOf(cell,level),location.href),workers,maxCached:0});
+  let beating=true, longest=0, total=0, last=performance.now();
+  const heart=(async()=>{while(beating){await turn();const now=performance.now(), gap=now-last;last=now;longest=Math.max(longest,gap);if(gap>2)total+=gap;}})(), out=[];
+  const load=cell=>loader.load(cell,{level:9,heights:true,mesh:true});
+  try{
+    // The worker is there, and what it runs is compiled.
+    for(const cell of tiles)await load(cell);
+    for(let n=0;n<rounds;n++){longest=total=0;const since=performance.now();await Promise.all(tiles.map(load));out.push({longest,total,took:performance.now()-since});}
+    const {ms,loaded}=loader.stats();
+    return {longest:Math.min(...out.map(row=>row.longest)),total:Math.min(...out.map(row=>row.total)),took:Math.min(...out.map(row=>row.took)),each:(ms.decode+ms.mesh)/loaded};
+  }finally{beating=false;await heart;loader.close();}
+}
+const guarded=work=>async options=>{try{return await work(options);}catch(error){return {failure:String(error?.stack??error)};}};
+window.country={start:guarded(run),held:guarded(held)};
+document.getElementById('result').textContent='ready';
+</script>

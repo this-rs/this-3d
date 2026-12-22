@@ -70,7 +70,7 @@ test('two residencies, two languages, one plan: the same cells come and go on wa
   for(let seed=1;seed<=6;seed++){
     const random=seeded(seed), pick=(...list)=>list[Math.floor(random()*list.length)];
     const profile=()=>{const levels=pick([0,2],[1,3],[1,2,4],[0,1,2,3]), load=levels.at(-1);return {levels,keepRadius:load+pick(0,1,2),maxResident:(2*load+1)**2+pick(0,3,40),maxLoading:pick(2,5,12),maxReplacing:pick(1,3),maxPublishing:pick(2,6,20),...(random()<.6?{maxBytes:{gpu:pick(1.2e5,2.5e5,5e5)}}:{})};};
-    const radius=pick(1,2), run=await made(t,{ticks:700,ground:{loadRadius:radius,keepRadius:radius+pick(0,1),maxResident:2*(2*radius+1)**2+pick(0,9),maxLoading:pick(4,9),maxPublishing:pick(3,16),...(random()<.5?{maxBytes:{ram:pick(1.2e5,2.4e5)}}:{})},view:profile(),
+    const radius=pick(1,2), run=await made(t,{ticks:700,ground:{loadRadius:radius,keepRadius:radius+pick(0,1),maxResident:2*(2*radius+1)**2+pick(0,9),maxLoading:pick(4,9),maxPublishing:pick(3,16),...(random()<.5?{maxBytes:{ram:pick(4e5,8e5)}}:{})},view:profile(),
       latency:pick(0,3,15),viewLatency:pick(0,9,40),beyond:pick(60,150),changes:Array.from({length:6},()=>({atTick:Math.floor(random()*700),cell:[Math.floor(random()*8)-1,Math.floor(random()*4)-2]}))});
     const native=nativeTrace(RUNNER,run.fixture,{cells:run.cells});
     native.frames.forEach((frame,i)=>deepEqual(frame.streamed,run.frames[i].streamed,'walk '+seed+', tick '+(i+1)));

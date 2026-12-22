@@ -713,13 +713,13 @@ impl<R> Residency<R> {
         }
     }
     /// What is there of a cell, and what comes in its place.
-    pub fn versions(&self, cell: Cell) -> (Option<&R>, Option<&R>) {
-        let Some(row) = self.cells.get(&cell) else {
+    pub fn versions(&mut self, cell: Cell) -> (Option<&R>, Option<&mut R>) {
+        let Some(row) = self.cells.get_mut(&cell) else {
             return (None, None);
         };
         (
             row.resident.as_ref().map(|held| &held.resource),
-            row.ready.as_ref().map(|held| &held.resource),
+            row.ready.as_mut().map(|held| &mut held.resource),
         )
     }
     /// The world has taken it: it is so.

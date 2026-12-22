@@ -94,6 +94,10 @@
       "types": "./web/support/cell-loader.d.ts",
       "node": "./web/support/cell-loader-node.js"
     },
+    "./cell-three": {
+      "types": "./web/presentation/cell-three.d.ts",
+      "import": "./web/presentation/cell-three.js"
+    },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"

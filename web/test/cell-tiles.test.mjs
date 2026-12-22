@@ -1,7 +1,7 @@
 // The file of a tile, and what a view draws of it.
 import test from 'node:test';
 import {deepEqual, equal, notEqual, ok, throws} from 'node:assert/strict';
-import {colliderBytes,decodeTile,encodeTile,skirtOf,tileIndex,tileMesh} from '@this-rs/3d/cell-tiles';
+import {decodeTile,encodeTile,skirtOf,tileIndex,tileMesh} from '@this-rs/3d/cell-tiles';
 import {createWorld} from '@this-rs/3d/world';
 import {seeded} from '../support/random.mjs';
 import {CELLS,SIZE,STEPS,documentOf,groundOf,heightAt,tileFile} from '../support/country-fixture.mjs';
@@ -64,7 +64,6 @@ test('what is seen of the finest level is what the world collides with',async t=
   // Every normal is that of the country, within the size of a cell.
   for(let n=0;n<(CELLS+1)**2;n+=7){const [x,,z]=corner(n), d=.05, gx=(heightAt(x+d,z)-heightAt(x-d,z))/(2*d), gz=(heightAt(x,z+d)-heightAt(x,z-d))/(2*d), long=Math.hypot(gx,1,gz);
     const dot=(-gx*normals[4*n]+normals[4*n+1]-gz*normals[4*n+2])/long/32767;ok(dot>.998,'normal '+n+': '+dot);}
-  equal(colliderBytes(tile),4*35*35+34*34);
 });
 
 test('a skirt closes what two levels leave open between them, and is no longer than that',()=>{

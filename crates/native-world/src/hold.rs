@@ -302,9 +302,21 @@ impl Hold {
     }
 }
 /// So many steps of no duration: Rapier's queries find everything where it is.
+/// One more when they would find nothing at all: now and then Rapier takes its
+/// tree of colliders apart to put it in better order, and gives it back in the
+/// second half of a step, which a step of no duration does not have.
 pub fn settle(world: &mut PhysicsWorld, steps: usize) {
     let dt = std::mem::replace(&mut world.integration_parameters.dt, 0.);
     for _ in 0..steps {
+        world.step();
+    }
+    let everywhere = Aabb::new(Vector::splat(-1e9), Vector::splat(1e9));
+    let found = world
+        .query_pipeline()
+        .intersect_aabb_conservative(everywhere)
+        .next()
+        .is_some();
+    if !found {
         world.step();
     }
     world.integration_parameters.dt = dt;

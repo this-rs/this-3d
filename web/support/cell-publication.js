@@ -114,9 +114,12 @@ const roomFor=({spawns=[],despawns=[]},most)=>{
 const relaid=row=>row.replaces?.spawn?.body!==row.resource.spawn?.body;
 const ask=(world,commands,stepOptions,{now,origin},added,removed)=>{
   const atTick=world.tick, laid=added.filter(relaid), born=({position,...spawn})=>({...spawn,atTick,...(position?{position:position.map((v,k)=>v-origin[k])}:{})});
-  return world.step(commands,{...stepOptions,...(elsewhere(now,origin)?{origin}:{}),
+  const receipt=world.step(commands,{...stepOptions,...(elsewhere(now,origin)?{origin}:{}),
     spawns:[...stepOptions.spawns??[],...laid.flatMap(({resource:{spawn}})=>spawn?[born(spawn)]:[])],
     despawns:[...stepOptions.despawns??[],...[...removed.map(row=>row.resource),...laid.map(row=>row.replaces)].flatMap(old=>old?.spawn?[{body:old.spawn.body,atTick}]:[])]});
+  // The world has its own copy of the ground it was given: from now on its name is enough, and nothing here keeps the rest.
+  for(const {resource} of added)if(resource.spawn){resource.spawn={body:resource.spawn.body};if(resource.made.spawn)resource.made.spawn=null;}
+  return receipt;
 };
 
 /**
@@ -139,7 +142,7 @@ export function createCellPublisher(options){
         if(body!==null&&typeof body!=='string')fail('bodyOf must return a body ID or null');
         const spawn=body===null?readSpawn(made.spawn,cell,placeOf):{body}, item=stage.hold(cell,made.visual,context,()=>made.dispose());
         item.body=spawn?.body??null;
-        return {item,spawn,bytes:made.bytes,dispose:()=>item.release()};
+        return {item,spawn,made,bytes:made.bytes,dispose:()=>item.release()};
       }catch(error){made.dispose();throw error;}
     }});
   let point;
@@ -193,7 +196,7 @@ export function createCellStreams({cellSize,ground,view,recentre,placeOf=([i,j])
   const {show,swap,hide,stage:admit,move,prepare:draw,...viewOptions}=view??{}, stage=view&&createStage(view,placeOf);
   const earth=createCellResidency({...groundOptions,cellSize,maxPublishing,async prepare(cell,context){
     const made=readMade(await lay(cell,context),'spawn');
-    try{return {spawn:readSpawn(made.spawn,cell,placeOf),bytes:made.bytes,dispose:()=>made.dispose()};}catch(error){made.dispose();throw error;}
+    try{return {spawn:readSpawn(made.spawn,cell,placeOf),made,bytes:made.bytes,dispose:()=>made.dispose()};}catch(error){made.dispose();throw error;}
   }});
   const sight=view&&createCellResidency({maxPublishing:8,...viewOptions,cellSize,async prepare(cell,context){
     const made=readMade(await draw(cell,context),'visual'), item=stage.hold(cell,made.visual,context,()=>made.dispose());
