@@ -80,6 +80,7 @@ async function goThrough(engine) {
     browser = await openEngine(engine, {env: reader.env, args: ['--force-renderer-accessibility'], prefs: {'accessibility.force_disabled': -1}, width: 1200, height: 860});
     const quiet = reader.said().length;
     await browser.goto(`http://127.0.0.1:${server.address().port}${fixture}`);
+    for (let k = 0; (await browser.evaluate(() => document.getElementById('result')?.textContent)) !== 'ready'; k++) { if (k > 100) throw new Error(engine + ': the page did not start'); await wait(100); }
     const xdotool = (...args) => execFileSync('xdotool', args, {env: display.env, encoding: 'utf8'}).trim();
     let window;
     for (let k = 0; !window; k++) {
