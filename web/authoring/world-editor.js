@@ -103,8 +103,8 @@ const component=field=>({fields:['id',field],run(draft,command){
   }
   if(rest.length)simulation[list]=rest;else delete simulation[list];
 }});
-// A resource of the scene, by its own `id`: replaced in place, or added.
-const setResource=(field,list=field+'s')=>({fields:[field],run({scene},command){
+// A resource, by its own `id`: replaced in place, or added.
+const setResource=(field,holder='scene',list=field+'s')=>({fields:[field],run({[holder]:scene},command){
   const value=command[field];
   if(!plain(value))return [field,'expected '+(field==='effect'?'an ':'a ')+field];
   const bad=named(value.id,field+'.id');
@@ -112,7 +112,7 @@ const setResource=(field,list=field+'s')=>({fields:[field],run({scene},command){
   const entries=scene[list]??=[], index=entries.findIndex(entry=>entry.id===value.id);
   if(index===-1)entries.push(structuredClone(value));else entries[index]=structuredClone(value);
 }});
-const removeResource=(field,list=field+'s')=>({fields:['id'],run({scene},command){
+const removeResource=(field,holder='scene',list=field+'s')=>({fields:['id'],run({[holder]:scene},command){
   if(!(scene[list]??[]).some(entry=>entry.id===command.id))return ['id','unknown '+field];
   scene[list]=scene[list].filter(entry=>entry.id!==command.id);
   if(!scene[list].length)delete scene[list];
@@ -160,6 +160,9 @@ const NAMES={
     for(const material of scene.materials??[])for(const slot of SCENE_TABLE.textureSlots)if(material[slot]===from)material[slot]=to;
   }},
   effect:{list:({scene})=>scene.effects??[],follow(){}},
+  surface:{list:({simulation})=>simulation.surfaces??[],follow({simulation},from,to){
+    for(const {shape} of simulation.bodies??[])if(shape?.kind==='surface'&&shape.surface===from)shape.surface=to;
+  }},
 };
 const COMMANDS={
   setTransform:{fields:['id',...TRANSFORM],run(draft,command){
@@ -256,6 +259,7 @@ const COMMANDS={
   setMaterial:setResource('material'),removeMaterial:removeResource('material'),
   setTexture:setResource('texture'),removeTexture:removeResource('texture'),
   setEffect:setResource('effect'),removeEffect:removeResource('effect'),
+  setSurface:setResource('surface','simulation'),removeSurface:removeResource('surface','simulation'),
   setWorld:{fields:WORLD_FIELDS,run(draft,command){
     if(!WORLD_FIELDS.some(field=>field in command))return ['','expected at least one of '+WORLD_FIELDS.join(', ')];
     write(draft,['seed'],command);
@@ -309,6 +313,7 @@ function changesBetween(before,after){
   compare('node',before.scene.nodes,after.scene.nodes);
   for(const [kind,list] of Object.entries(COMPONENTS))compare(kind,before.simulation?.[list],after.simulation?.[list]);
   compareNameless('joint','simulation.joints',before.simulation?.joints,after.simulation?.joints);
+  compare('surface',before.simulation?.surfaces,after.simulation?.surfaces);
   compare('material',before.scene.materials,after.scene.materials);
   compare('texture',before.scene.textures,after.scene.textures);
   compare('effect',before.scene.effects,after.scene.effects);

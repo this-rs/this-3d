@@ -27,12 +27,24 @@ export type WorldJointState = {
 };
 /** Torque applied during the tick and its work, torque × relative angle travelled, in J. */
 export type MotorReceipt = {joint: number; torque: number; work: number};
+/**
+ * A sheet that fixed bodies share, in its own frame. It holds bodies off on the side from which its triangles run
+ * counter-clockwise, and lets them through from the other. `heights` go z by z, then x by x: (cells x + 1) × (cells z + 1)
+ * of them, over a grid centred on x and z.
+ */
+export type WorldSurface = {id: string; kind: 'mesh'; vertices: number[]; triangles: number[]} |
+  {id: string; kind: 'heights'; heights: number[]; cells: [number, number]; size: [number, number]};
+/** A shape that queries see and the physics does not, in the frame of the capsule of its actor. */
+export type WorldLimb = {id: string; shape: Exclude<RigidShape, {kind: 'compound'}> | FixedConvexShape; position?: Vec3Array; rotation?: QuaternionArray};
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
   simulation?: {
     gravity?: Vec3Array;
     terrain?: {vertices: number[]; triangles: number[]};
-    actors?: {id: string; radius?: number; speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number}[];
+    /** At most 64, each named by the `surface` shapes of fixed bodies. */
+    surfaces?: WorldSurface[];
+    actors?: {id: string; radius?: number; /** Half the straight part of its upright capsule, 0.02..2 m (default 0.2). */ halfHeight?: number;
+      speed?: number; sight?: number; spawnJitter?: number; jumpSpeed?: number; /** At most 16. */ limbs?: WorldLimb[]}[];
     bodies?: (({id: string; mode: 'fixed'|'dynamic'|'kinematic'; shape: RigidShape;
       activation?: never; resizeBox?: never; velocity?: Vec3Array; density?: number; friction?: number; restitution?: number;
       /**
@@ -58,6 +70,10 @@ export type WorldDocument = {
        collisionGroups?:CollisionGroups} |
       /** Web-only fixed convex solid with an unscaled, non-instanced scene root. */
       {id:string; mode:'fixed'; shape:FixedConvexShape;
+        activation?:never; sensor?:never; transit?:never; resizeBox?:never; velocity?:never;
+        density?:number; friction?:number; restitution?:number; collisionGroups?:CollisionGroups} |
+      /** A surface of the document where its unscaled scene root stands. */
+      {id:string; mode:'fixed'; shape:{kind:'surface';surface:string};
         activation?:never; sensor?:never; transit?:never; resizeBox?:never; velocity?:never;
         density?:number; friction?:number; restitution?:number; collisionGroups?:CollisionGroups})[];
     paths?: {id: string; keys: {tick: number; position: Vec3Array}[]}[];
@@ -86,23 +102,27 @@ export type RigidBodyKinematics = {
   /** World effective inverse angular inertia, row-major, in 1/(kg·m²). */
   worldInverseInertia: [Vec3Array, Vec3Array, Vec3Array];
 };
-export type WorldTargetFamily = 'bodies' | 'actors' | 'terrain';
+export type WorldTargetFamily = 'bodies' | 'actors' | 'limbs' | 'terrain';
 /**
  * Names the families of colliders a query reads. Hits then carry their `kind`. Whatever the order
- * given here, bodies are read first by ID, then actors by ID, then the ground.
+ * given here, bodies are read first by ID, then actors by ID, then their limbs as declared, then the ground.
  */
 export type WorldQueryFamilies = {
-  /** One to three distinct families. `mode` and `excludeBodyIds` narrow the bodies only. */
+  /** One to four distinct families. `mode` and `excludeBodyIds` narrow the bodies only. */
   targets: readonly WorldTargetFamily[];
   /** Distinct actor IDs to omit, for instance the actor asking. */
   excludeActorIds?: readonly string[];
+  /** Where limbs are now, by actor and limb, in the frame of the capsule. One that is not named is where the document put it. */
+  limbPoses?: {readonly [actor: string]: {readonly [limb: string]: {position?: Vec3Array; rotation?: QuaternionArray}}};
 };
-/** An actor's capsule, or the ground the world was created with (`id` is `ground`). */
-export type WorldOtherTarget = {kind: 'actor'; id: string} | {kind: 'terrain'; id: 'ground'};
+/** An actor's capsule, one of its limbs, or the ground the world was created with (`id` is `ground`). */
+export type WorldOtherTarget = {kind: 'actor'; id: string} | {kind: 'limb'; id: string; limb: string} | {kind: 'terrain'; id: 'ground'};
 /** Trusted-host finite ray in world space; direction need not be normalized. */
 export type WorldRay = {
   origin: Vec3Array; direction: Vec3Array; maxDistance: number;
   mode?: WorldBodyMode; excludeBodyIds?: readonly string[];
+  /** Read only what a collider on these layers would meet, both ways. */
+  collisionGroups?: CollisionGroups;
 };
 /** Nearest rigid body surface at the committed tick. Distances are in metres. */
 export type WorldRayHit = {
@@ -123,6 +143,8 @@ export type WorldSphereOverlap = {
   mode?: WorldBodyMode;
   /** Distinct IDs of authored bodies to omit. */
   excludeBodyIds?: readonly string[];
+  /** Read only what a collider on these layers would meet, both ways. */
+  collisionGroups?: CollisionGroups;
   /** Body hit limit, 1–256 (default 32). */
   maxHits?: number;
 };
@@ -179,6 +201,15 @@ export type WorldFamilySweepHit = ({kind: 'body'; id: string; mode: WorldBodyMod
   {initialOverlap: true; normal: null} |
   {initialOverlap: false; normal: Vec3Array}
 );
+/** Any convex shape, a compound of them, or a closed surface of 4 to 1024 triangles facing outwards, taken as the volume it encloses. */
+export type WorldQueryShape = RigidShape | FixedConvexShape | {kind: 'mesh'; vertices: number[]; triangles: number[]};
+export type WorldOverlap = Omit<WorldSphereOverlap, 'radius'> & WorldVolumeRotation & {shape: WorldQueryShape};
+/** Going, turning, or both. `turn` is a rotation vector in radians, a full turn at most, done at a steady pace about `center`. */
+export type WorldSweep = Omit<WorldOverlap, 'maxHits'> & (
+  WorldVolumeTravel & {turn?: Vec3Array} | {turn: Vec3Array; direction?: never; maxDistance?: never});
+/** What a general sweep tells besides: how much of the way was done, how the volume is turned there, and a point of what it met. */
+export type WorldSweepTouch = {share: number; rotation: QuaternionArray; point: Vec3Array | null};
+export type WorldSweepAll<Hit> = {tick: number; /** Each target once, nearest first; those met together in the order of the world. */ hits: Hit[]; truncated: boolean};
 export type PointSpringSpec = {
   body: string;
   /** Material point in authored body-local metres, relative to the pose origin, not COM. */
@@ -334,6 +365,15 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   /** Translate a local-Y capsule; first hit with a world-space normal, or undefined. */
   sweepCapsule(query: WorldCapsuleSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepCapsule(query: WorldCapsuleSweep): WorldSphereSweepHit | undefined;
+  /** Any volume against committed authored bodies; same result contract as overlapSphere. */
+  overlap(query: WorldOverlap & WorldQueryFamilies): WorldFamilyOverlapResult;
+  overlap(query: WorldOverlap): WorldSphereOverlapResult;
+  /** The first touch of any volume that goes, turns, or does both. */
+  sweep(query: WorldSweep & WorldQueryFamilies): WorldFamilySweepHit & WorldSweepTouch | undefined;
+  sweep(query: WorldSweep): WorldSphereSweepHit & WorldSweepTouch | undefined;
+  /** The first touch with each target on the way, as if the others were not there. */
+  sweepAll(query: WorldSweep & WorldQueryFamilies & {maxHits?: number}): WorldSweepAll<WorldFamilySweepHit & WorldSweepTouch>;
+  sweepAll(query: WorldSweep & {maxHits?: number}): WorldSweepAll<WorldSphereSweepHit & WorldSweepTouch>;
   /** Every pair of solids that touch, in one pass. `margin` is 0..0.1 m (default 0.002); for a pair an actor is in, it counts from the 2 cm its capsule floats above its ground. */
   touching(query?: {margin?: number}): WorldTouching;
   /** What the solver did with each contact during the last step. Refused by a world created without `contacts: true`. `maxContacts` is 1..4096 (default 1024). */

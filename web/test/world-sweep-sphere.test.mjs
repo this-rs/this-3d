@@ -120,17 +120,16 @@ test('large bounded distance and direction report finite metre-valued travel',as
   nearVector(result.normal,[-1,0,0],.002);
 });
 
-test('true initial overlap outranks a numerical zero-distance cast without an initial intersection',async t=>{
+test('a true initial overlap outranks a gap of half a micrometre, which is told as such',async t=>{
   const source=scene([n('alpha',[0,5,0]),n('omega',[-.7,5.25,0])],{
     bodies:[b('alpha','fixed',{kind:'capsule',radius:.25,halfHeight:.25}),b('omega','fixed',ball(.3))],
   });
   const world=await fresh(t,source);
-  // A positive gap along the capsule's straight side is beneath the
-  // conservative cast tolerance but not the exact intersection predicate.
+  // A gap along the capsule's straight side that the backend's own cast tells as none.
   const query=sweep([-.5000005,5.25,0],[1,0,0],2,.25);
   const boundary=world.sweepSphere({...query,excludeBodyIds:['omega']});
   equal(boundary.id,'alpha');
-  equal(boundary.distance,0);
+  near(boundary.distance,5e-7,1e-12);
   equal(boundary.initialOverlap,false);
   deepEqual(world.overlapSphere({center:query.center,radius:query.radius}).hits.map(hit=>hit.id),['omega']);
   deepEqual(world.sweepSphere(query),{id:'omega',mode:'fixed',part:0,tick:0,distance:0,center:query.center,

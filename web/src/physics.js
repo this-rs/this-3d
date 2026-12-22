@@ -4,6 +4,7 @@ import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFi
   validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
+import {reachOf,trianglesOf} from './surfaces.js';
 
 // The admission of plain data lives apart from the backend; it is named here
 // for the hosts that import it from this module.
@@ -71,6 +72,9 @@ function gather(patches,normal,distances,points){
 const near=(a,b,limit)=>Math.abs(a[0]-b[0])<limit&&Math.abs(a[1]-b[1])<limit&&Math.abs(a[2]-b[2])<limit;
 
 function primitiveCollider(R,shape){
+  // A sheet holds things off on the side from which its triangles run counter-clockwise.
+  if(shape.kind==='mesh')return R.ColliderDesc.trimesh(shape.vertices,shape.triangles,R.TriMeshFlags.FIX_INTERNAL_EDGES);
+  if(shape.kind==='heights')return R.ColliderDesc.heightfield(shape.cells[1],shape.cells[0],shape.heights,{x:shape.size[0],y:1,z:shape.size[1]},R.HeightFieldFlags.FIX_INTERNAL_EDGES);
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
   if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(shape.halfHeight,shape.radius);
@@ -503,11 +507,11 @@ export class PhysicsWorld{
     const spawnHeight=clamp(Number.isFinite(elevation)?elevation:0,this.minElevation,ceiling);
     return this.attachPetAtFeet(id,x,this.groundHeight(x,z)+spawnHeight,z,radius);
   }
-  attachPetAtFeet(id,x,y,z,radius){
+  attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){
     if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
-    const height=.22+radius;
+    const height=(.02+halfHeight)+radius;
     const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
-    const collider=this.world.createCollider(this.R.ColliderDesc.capsule(.2,radius).setFriction(.9),body);
+    const collider=this.world.createCollider(this.R.ColliderDesc.capsule(halfHeight,radius).setFriction(.9),body);
     this.pets.set(id,{body,collider,height,radius});this.#refs.set(collider.handle,{ref:{kind:'actor',id}});this.queriesStale=true;return body;
   }
   resizePet(id,radius,halfHeight=.2){
@@ -607,9 +611,10 @@ export class PhysicsWorld{
     const groups=validateCollisionGroups(collisionGroups);
     if(sensor!==undefined&&(sensor!==true||!fixed||shape?.kind==='compound'))
       throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
-    const R=this.R, {parts,radius,kind=shape.kind}=validateRigidShape(shape,{
-      fixedConvex:fixed&&!kinematic&&sensor===undefined&&authoredVelocity===undefined,
-    });
+    const still=fixed&&!kinematic&&sensor===undefined&&authoredVelocity===undefined, R=this.R;
+    // A surface comes read already (surfaces.js): typed arrays, its triangles within their vertices.
+    const surface=still&&(shape?.kind==='mesh'||shape?.kind==='heights')&&(shape.vertices??shape.heights) instanceof Float32Array;
+    const {parts,radius,kind=shape.kind}=surface?{parts:[{shape}],radius:reachOf(trianglesOf(shape))}:validateRigidShape(shape,{fixedConvex:still});
     const colliders=parts.map(part=>{
       const collider=(part.shape.kind==='box'&&!sensor&&(fixed||kinematic)
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))

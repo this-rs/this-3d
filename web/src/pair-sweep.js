@@ -22,12 +22,13 @@ export function boundsOf(shape,[x,y,z],rotation){
 /**
  * `solids`: `{rank, moves, reach, shape, position, rotation, …}`. A pair needs
  * two ranks and one solid that moves; it is told when its distance is no more
- * than the greater of the two reaches. `mesh`, if any, is `{rank, index}`.
+ * than the greater of the two reaches. `meshes` lists `{rank, near}`, sheets
+ * that do not move: `near(low, high, visit)` tells their triangles.
  * `depth(a, b)` says how deep a cylinder or a hull and another solid are in one
  * another when they meet; `b` is null against the mesh.
  */
-export function sweepPairs(solids,mesh,depth){
-  const found=new Map(), ranks=1+Math.max(mesh?.rank??0,...solids.map(solid=>solid.rank));
+export function sweepPairs(solids,meshes,depth){
+  const found=new Map(), ranks=1+Math.max(0,...meshes.map(mesh=>mesh.rank),...solids.map(solid=>solid.rank));
   const keep=(first,second,distance)=>{
     const key=first*ranks+second, known=found.get(key);
     if(known===undefined||distance<known)found.set(key,distance);
@@ -54,14 +55,14 @@ export function sweepPairs(solids,mesh,depth){
     still.push(solid);
     open=still;
   }
-  if(mesh)for(const solid of solids){
+  for(const mesh of meshes)for(const solid of solids){
     if(!solid.moves)continue;
     let nearest=Infinity;
-    mesh.index.near(solid.low,solid.high,(a,b,c)=>{
+    mesh.near(solid.low,solid.high,(a,b,c)=>{
       const met=shapeDistance(placed(solid),placedTriangle(a,b,c));
       nearest=Math.min(nearest,met?met.distance:-depth(solid,null));
     });
-    if(nearest<=solid.reach)keep(solid.rank,mesh.rank,nearest);
+    if(nearest<=solid.reach)keep(Math.min(solid.rank,mesh.rank),Math.max(solid.rank,mesh.rank),nearest);
   }
   return [...found].sort((a,b)=>a[0]-b[0]).map(([key,distance])=>[Math.floor(key/ranks),key%ranks,distance]);
 }

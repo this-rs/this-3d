@@ -1,19 +1,16 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,FLAT_GROUND,PhysicsWorld} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT,PhysicsWorld} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {isSceneId} from './scene-schema.js';
 import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
   validateWorldDocument,vec,zero} from './world-document.js';
 import {registerCommittedBoxWorld} from './committed-box-state.js';
-import {STANDING_GAP} from './actor-motion.js';
-import {indexMesh} from './mesh-index.js';
-import {sweepPairs} from './pair-sweep.js';
+import {createWorldQueries} from './world-queries.js';
 
 export {WORLD_FORMAT,validateWorldDocument};
 export const VISIBLE_FORMAT='this.visible/1';
-const QUERY_LIMIT=10_000;
-const MAX_CONTACTS=4096, MAX_TOUCHING_MARGIN=.1;
+const MAX_CONTACTS=4096;
 const MAX_BOX_RESIZES=16;
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
@@ -49,7 +46,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
   const document=structuredClone(source), cfg=normalizeWorldDocument(document,assetCatalog);
-  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
+  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
@@ -74,7 +71,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     const hostRemovable=id=>(dynamicBodies.has(id)||streamed.has(id))&&!jointEndpoints.has(id);
     const add=(id,birth={})=>{
       const spec=authoredBodies.get(id), node=sceneNodes.get(id);
-      world.addRigidBody(id,{...spec,position:birth.position??node.position??[0,0,0],rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
+      world.addRigidBody(id,{...spec,shape:spec.shape.kind==='surface'?surfaces.get(spec.shape.surface):spec.shape,position:birth.position??node.position??[0,0,0],rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
     };
     const join=(j,poses)=>{
       if(j.kind==='prismatic')world.addPrismaticJoint(j.a,j.b,j.anchorA,j.anchorB,j.axis,j.limits,poses);
@@ -113,9 +110,9 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         rows.set(row.id,row);
       }
       world.tickCount=visible.tick;
-      for(const {id,radius=.35} of actors){
+      for(const {id,radius=.35,halfHeight} of actors){
         const [x,y,z]=actorRows.get(id).position;
-        world.attachPetAtFeet(id,x,y,z,radius).setTranslation(pt([x,y,z]),true);
+        world.attachPetAtFeet(id,x,y,z,radius,halfHeight).setTranslation(pt([x,y,z]),true);
       }
       for(const {id,mode} of bodies)if(rows.has(id)||(mode==='fixed'&&!reserved.has(id)))add(id);
       const copies=list(visible.born??[],reserved.size+MAX_BODIES,'visible births').filter(row=>row?.like!==undefined&&rows.has(row.id));
@@ -178,7 +175,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     }else{
       for(const a of actors){
         const [x,y,z]=sceneNodes.get(a.id).position??[0,0,0], jitter=a.spawnJitter??0;
-        world.attachPetAtFeet(a.id,x+(random()-.5)*2*jitter,y,z+(random()-.5)*2*jitter,a.radius??.35);
+        world.attachPetAtFeet(a.id,x+(random()-.5)*2*jitter,y,z+(random()-.5)*2*jitter,a.radius??.35,a.halfHeight);
         velocities.set(a.id,0);
       }
       for(const {id} of bodies)if(!reserved.has(id))add(id);
@@ -318,7 +315,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     // reading it changes nothing and it needs no saved state.
     const conj=([x,y,z,w])=>[-x,-y,-z,w];
     const qmul=([ax,ay,az,aw],[bx,by,bz,bw])=>[aw*bx+ax*bw+ay*bz-az*by,aw*by-ax*bz+ay*bw+az*bx,aw*bz+ax*by-ay*bx+az*bw,aw*bw-ax*bx-ay*by-az*bz];
-    const qrot=([x,y,z,w],v)=>rotated({x,y,z,w},v);
+    const qrot=([x,y,z,w],[vx,vy,vz])=>{
+      const tx=2*(y*vz-z*vy), ty=2*(z*vx-x*vz), tz=2*(x*vy-y*vx);
+      return [vx+w*tx+y*tz-z*ty,vy+w*ty+z*tx-x*tz,vz+w*tz+x*ty-y*tx];
+    };
     const hinges=joints.map((j,index)=>{
       if(j.kind!=='revolute')return undefined;
       const norm=Math.hypot(...j.axisA), axis=j.axisA.map(v=>v/norm);
@@ -383,381 +383,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         ...(hinge.motor?{motor:{targetVelocity:hinge.motor.velocity,torque:state.torque}}:{})};
     };
     const motors=hinges.filter(hinge=>hinge?.motor);
-    // Conservative bounding spheres of committed colliders, rebuilt lazily
-    // once per tick: bodies only move, appear, resize or leave inside step().
-    // A query skips the narrow phase for a collider it provably cannot reach.
-    const QUERY_PAD=.05;
-    let boundsTick=-1;
-    const bounds=new Map(), hulls=new Map();
-    // How far a hull reaches from the origin of its body, which its points are told from.
-    const hullReach=id=>{
-      const {shape}=authoredBodies.get(id);
-      if(!hulls.has(shape))hulls.set(shape,Math.max(...shape.points.map(p=>Math.hypot(...p))));
-      return hulls.get(shape);
-    };
-    const boundOf=(id,part,collider,solid)=>{
-      if(boundsTick!==tickNow()){bounds.clear();boundsTick=tickNow();}
-      const key=id+'\u0000'+part;
-      let bound=bounds.get(key);
-      if(!bound){
-        const types=world.R.ShapeType, type=collider.shapeType();
-        const radius=solid?Math.hypot(...xyz(solid.shape.halfExtents))
-          :type===types.Ball?collider.radius()
-          :type===types.Cuboid?Math.hypot(...xyz(collider.halfExtents()))
-          :type===types.Capsule?collider.halfHeight()+collider.radius()
-          :type===types.Cylinder?Math.hypot(collider.halfHeight(),collider.radius())
-          :type===types.ConvexPolyhedron?hullReach(id)
-          :Infinity; // meshes: never pruned
-        bound={centre:xyz(collider.translation()),radius:Number.isFinite(radius)?radius:Infinity};
-        bounds.set(key,bound);
-      }
-      return bound;
-    };
-    // Distance from a collider centre to the segment origin + t·unit, 0<=t<=length.
-    const beyond=({centre,radius},origin,unit,length,reach)=>{
-      if(radius===Infinity)return false;
-      const dx=centre[0]-origin[0], dy=centre[1]-origin[1], dz=centre[2]-origin[2];
-      const along=Math.max(0,Math.min(length,dx*unit[0]+dy*unit[1]+dz*unit[2]));
-      return Math.hypot(dx-along*unit[0],dy-along*unit[1],dz-along*unit[2])>radius+reach+QUERY_PAD;
-    };
-    const still=[0,0,0];
-    const queryExclusions=(mode,excludeBodyIds)=>{
-      if(mode!==undefined&&!BODY_MODES.includes(mode))throw new TypeError('Invalid world collider query mode');
-      const excluded=new Set();
-      for(const id of list(excludeBodyIds,256,'world collider query exclusions')){
-        if(!authoredBodies.has(id)||excluded.has(id))throw new TypeError('Invalid or duplicate collider query exclusion');
-        excluded.add(id);
-      }
-      return excluded;
-    };
-    // Which families of colliders a query reads. Omitted: authored bodies only,
-    // in the result format that predates families.
-    const TARGET_FAMILIES=['bodies','actors','terrain'];
-    const actorIds=actors.map(actor=>actor.id).sort();
-    const queryFamilies=(targets,excludeActorIds)=>{
-      if(targets===undefined){
-        if(excludeActorIds!==undefined)throw new TypeError('Collider query actor exclusions need explicit targets');
-        return null;
-      }
-      const chosen=list(targets,3,'world collider query targets');
-      if(!chosen.length||chosen.some(family=>!TARGET_FAMILIES.includes(family))||new Set(chosen).size!==chosen.length)
-        throw new TypeError('Invalid or duplicate collider query target family');
-      const actorsOut=new Set();
-      for(const id of list(excludeActorIds??[],128,'world collider query actor exclusions')){
-        if(!byActor.has(id)||actorsOut.has(id))throw new TypeError('Invalid or duplicate collider query actor exclusion');
-        actorsOut.add(id);
-      }
-      return {bodies:chosen.includes('bodies'),actors:chosen.includes('actors'),terrain:chosen.includes('terrain'),actorsOut};
-    };
-    // Every collider a query may read, in one order for a given world: authored
-    // bodies by ID, then actors by ID, then the ground. `mode` and
-    // `excludeBodyIds` narrow the bodies only. `visit` returns true to stop.
-    const eachTarget=(families,mode,excluded,visit)=>{
-      if(!families||families.bodies)for(const id of bodyIds){
-        const {mode:bodyMode,shape,sensor}=authoredBodies.get(id);
-        if(sensor||excluded.has(id)||(mode!==undefined&&mode!==bodyMode))continue;
-        const body=world.props.get(id)?.body;
-        if(!body)continue;
-        if(visit({kind:'body',id,key:id,mode:bodyMode,shape,count:body.numColliders(),collider:i=>body.collider(i)}))return;
-      }
-      if(families?.actors)for(const id of actorIds){
-        if(families.actorsOut.has(id))continue;
-        const pet=world.pets.get(id);
-        if(pet&&visit({kind:'actor',id,key:id,count:1,collider:()=>pet.collider}))return;
-      }
-      // A key no authored ID can take, for the bound cache.
-      if(families?.terrain)visit({kind:'terrain',id:'ground',key:'\u0001ground',count:1,collider:()=>world.floorCollider});
-    };
-    // Who was hit. Without families the result keeps its earlier shape.
-    const named=(families,target,body)=>!families?{id:target.id,...body}
-      :target.kind==='body'?{kind:'body',id:target.id,...body}:{kind:target.kind,id:target.id};
-    const solidOf=(target,part,collider)=>target.kind==='body'?solidBoxForVolume(target.mode,target.shape,part,collider):undefined;
-    const raycast=query=>{
-      live();
-      object(query,['origin','direction','maxDistance','mode','excludeBodyIds','targets','excludeActorIds'],'world ray');
-      const {origin,direction,maxDistance,mode,excludeBodyIds=[]}=query;
-      const families=queryFamilies(query.targets,query.excludeActorIds);
-      if(!vec(origin,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||
-         !finite(maxDistance,1e-6,QUERY_LIMIT))throw new TypeError('Invalid world ray bounds');
-      const length=Math.hypot(...direction);
-      if(length<1e-9)throw new TypeError('Degenerate world ray direction');
-      const excluded=queryExclusions(mode,excludeBodyIds);
-      const unit=direction.map(value=>value/length);
-      const ray=new world.R.Ray(pt(origin),pt(unit));
-      let nearest;
-      // Use current collider transforms without mutating or relying on the
-      // broad phase. Lexical ID and authored part order break exact TOI ties.
-      eachTarget(families,mode,excluded,target=>{
-        for(let i=0;i<target.count;i++){
-          const collider=target.collider(i);
-          if(beyond(boundOf(target.key,i,collider),origin,unit,maxDistance,0))continue;
-          const hit=collider.castRayAndGetNormal(ray,maxDistance,false);
-          if(!hit||!finite(hit.timeOfImpact,0,maxDistance)||
-             (nearest&&hit.timeOfImpact>=nearest.distance))continue;
-          const normal=xyz(hit.normal), norm=Math.hypot(...normal);
-          if(!Number.isFinite(norm)||norm===0)continue;
-          const facing=normal.reduce((dot,value,i)=>dot+value*unit[i],0)>0?-1:1;
-          const distance=hit.timeOfImpact;
-          nearest={...named(families,target),tick:tickNow(),distance,position:origin.map((value,i)=>value+unit[i]*distance),
-            normal:normal.map(value=>facing*value/norm||0)};
-        }
-      });
-      return nearest;
-    };
-    const sphereIdentity={x:0,y:0,z:0,w:1}, stationary={x:0,y:0,z:0};
-    const solidBoxForVolume=(bodyMode,shape,index,collider)=>{
-      const primitive=shape.kind==='compound'?shape.parts[index]?.shape:shape;
-      if(bodyMode==='dynamic'||primitive?.kind!=='box'||collider.shapeType()!==world.R.ShapeType.TriMesh)return;
-      // Large static/kinematic boxes use a surface mesh for controller stability.
-      // Keep the authored solid volume at the committed collider transform.
-      const {x,y,z}=collider.translation();
-      const {x:qx,y:qy,z:qz,w}=collider.rotation();
-      return {shape:new world.R.Cuboid(...primitive.halfExtents),position:{x,y,z},rotation:{x:qx,y:qy,z:qz,w}};
-    };
-    const intersectsSphere=(sphere,position,collider,solid)=>solid
-      ?sphere.intersectsShape(position,sphereIdentity,solid.shape,solid.position,solid.rotation)
-      :collider.intersectsShape(sphere,position,sphereIdentity);
-    const overlapSphere=query=>{
-      live();
-      object(query,['center','radius','mode','excludeBodyIds','maxHits','targets','excludeActorIds'],'world sphere overlap');
-      const {center,radius,mode,excludeBodyIds=[],maxHits=32}=query;
-      const families=queryFamilies(query.targets,query.excludeActorIds);
-      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||!int(maxHits,1,256))
-        throw new TypeError('Invalid world sphere overlap bounds');
-      const excluded=queryExclusions(mode,excludeBodyIds);
-      const sphere=new world.R.Ball(radius), position=pt(center);
-      const hits=[];
-      let truncated=false;
-      // Read committed colliders directly: no broad-phase refresh or mutation.
-      eachTarget(families,mode,excluded,target=>{
-        const parts=[];
-        for(let i=0;i<target.count;i++){
-          const collider=target.collider(i), solid=solidOf(target,i,collider);
-          if(beyond(boundOf(target.key,i,collider,solid),center,still,0,radius))continue;
-          if(!intersectsSphere(sphere,position,collider,solid))continue;
-          if(hits.length===maxHits)return truncated=true;
-          parts.push(i);
-        }
-        if(parts.length)hits.push(named(families,target,{mode:target.mode,parts}));
-      });
-      return {tick:tickNow(),hits,truncated};
-    };
-    // Refine only a clearly identified hemispherical impact; leave the
-    // side, seam, and near-zero/initial-overlap policies to Rapier.
-    const capsuleCapHit=(center,unit,radius,shape,collider,distance,maxDistance)=>{
-      const epsilon=1e-5;
-      if(distance<=epsilon||shape.kind!=='capsule'||collider.shapeType()!==world.R.ShapeType.Capsule)return;
-      const {x,y,z,w}=collider.rotation();
-      const raw=[2*(x*y-z*w),1-2*(x*x+z*z),2*(y*z+x*w)];
-      const norm=Math.hypot(...raw),axis=raw.map(v=>v/norm);
-      const translation=xyz(collider.translation());
-      const dot=(a,b)=>a.reduce((r,v,i)=>r+v*b[i],0);
-      const local=center.map((v,i)=>v-translation[i]);
-      const station=dot(local,axis)+distance*dot(unit,axis);
-      const h=collider.halfHeight(),targetRadius=collider.radius();
-      if(h!==Math.fround(shape.halfHeight)||targetRadius!==Math.fround(shape.radius))return;
-      if(Math.abs(station)<=h+epsilon)return;
-      const sign=Math.sign(station);
-      const offset=local.map((v,i)=>v-sign*h*axis[i]);
-      const middle=-dot(offset,unit);
-      const closest=offset.map((v,i)=>v+middle*unit[i]);
-      const r=Math.fround(radius)+targetRadius;
-      const discr=r*r-dot(closest,closest);
-      if(discr<=epsilon*epsilon)return;
-      const exact=middle-Math.sqrt(discr);
-      if(exact<=epsilon||exact>maxDistance)return;
-      const radial=offset.map((v,i)=>v+exact*unit[i]);
-      if(sign*dot(radial,axis)<=epsilon)return;
-      return [exact,radial.map(v=>v/r||0)];
-    };
-    const sweepSphere=query=>{
-      live();
-      object(query,['center','radius','direction','maxDistance','mode','excludeBodyIds','targets','excludeActorIds'],'world sphere sweep');
-      const {center,radius,direction,maxDistance,mode,excludeBodyIds=[]}=query;
-      const families=queryFamilies(query.targets,query.excludeActorIds);
-      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(radius,.001,QUERY_LIMIT)||
-         !vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(maxDistance,1e-6,QUERY_LIMIT))
-        throw new TypeError('Invalid world sphere sweep bounds');
-      const length=Math.hypot(...direction);
-      if(length<1e-9)throw new TypeError('Degenerate world sphere sweep direction');
-      const excluded=queryExclusions(mode,excludeBodyIds);
-      const unit=direction.map(value=>value/length);
-      // With unit velocity, Rapier's time of impact measures metres of travel.
-      // Reject any backend result outside the requested distance bound.
-      const velocity=pt(unit), sphere=new world.R.Ball(radius), origin=pt(center);
-      let nearest, nearestCap, runnerUp=Infinity, starting;
-      eachTarget(families,mode,excluded,target=>{
-        for(let part=0;part<target.count;part++){
-          const collider=target.collider(part);
-          const solid=solidOf(target,part,collider);
-          if(beyond(boundOf(target.key,part,collider,solid),center,unit,maxDistance,radius))continue;
-          // Starting overlap reports no unique contact normal and blocks even
-          // when travelling out; callers can use overlapSphere for all parts.
-          if(intersectsSphere(sphere,origin,collider,solid)){
-            starting={...named(families,target,{mode:target.mode,part}),tick:tickNow(),distance:0,center:[...center],initialOverlap:true,normal:null};
-            return true;
-          }
-          // A numerical zero-distance cast cannot improve the tie order, but
-          // a later true starting intersection must still be found.
-          if(nearest?.distance===0)continue;
-          const hit=solid
-            ?sphere.castShape(origin,sphereIdentity,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
-            :collider.castShape(stationary,sphere,origin,sphereIdentity,velocity,0,maxDistance,true);
-          if(!hit)continue;
-          const distance=hit.time_of_impact;
-          if(!finite(distance,0,maxDistance))continue;
-          // The moving sphere has identity rotation. Its outward local normal
-          // points toward the collider, so negate to face against the sweep.
-          const toward=xyz(solid?hit.normal1:hit.normal2), norm=Math.hypot(...toward);
-          if(!Number.isFinite(norm)||norm===0)continue;
-          const normal=toward.map(value=>-value/norm||0);
-          if(nearest){
-            if(distance>=nearest.distance){runnerUp=Math.min(runnerUp,distance);continue;}
-            runnerUp=Math.min(runnerUp,nearest.distance);
-          }
-          nearestCap=target.kind==='body'?capsuleCapHit(center,unit,radius,target.shape,collider,distance,maxDistance):undefined;
-          nearest={...named(families,target,{mode:target.mode,part}),tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
-            initialOverlap:false,normal};
-        }
-      });
-      if(starting)return starting;
-      if(nearestCap&&nearest.distance<runnerUp&&nearestCap[0]<runnerUp){
-        const [distance,normal]=nearestCap;
-        return {...nearest,distance,normal,center:center.map((value,i)=>value+unit[i]*distance)};
-      }
-      return nearest;
-    };
-    // Oriented box and capsule volumes reuse the sphere-query traversal,
-    // filters and solid-box policy. Capsules follow the authored local-Y axis.
-    const volumeIdentity=[0,0,0,1], VOLUME_TIE=1e-6;
-    const queryVolume=(kind,query,label)=>{
-      const {center,rotation=volumeIdentity}=query;
-      if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(rotation,4,-2,2)||Math.abs(Math.hypot(...rotation)-1)>1e-6||
-         (kind==='box'?!vec(query.halfExtents,3,.001,QUERY_LIMIT)
-           :!finite(query.radius,.001,QUERY_LIMIT)||!finite(query.halfHeight,.001,QUERY_LIMIT)))
-        throw new TypeError('Invalid world '+label+' bounds');
-      const norm=Math.hypot(...rotation), [x,y,z,w]=rotation.map(value=>value/norm);
-      return {position:pt(center),rotation:{x,y,z,w},
-        reach:kind==='box'?Math.hypot(...query.halfExtents):query.halfHeight+query.radius,
-        shape:kind==='box'?new world.R.Cuboid(...query.halfExtents):new world.R.Capsule(query.halfHeight,query.radius)};
-    };
-    const rotated=({x,y,z,w},[vx,vy,vz])=>{
-      const tx=2*(y*vz-z*vy), ty=2*(z*vx-x*vz), tz=2*(x*vy-y*vx);
-      return [vx+w*tx+y*tz-z*ty,vy+w*ty+z*tx-x*tz,vz+w*tz+x*ty-y*tx];
-    };
-    const intersectsVolume=(volume,position,collider,solid)=>solid
-      ?volume.shape.intersectsShape(position,volume.rotation,solid.shape,solid.position,solid.rotation)
-      :collider.intersectsShape(volume.shape,position,volume.rotation);
-    const volumeKeys={box:['halfExtents'],capsule:['radius','halfHeight']};
-    const overlapVolume=kind=>query=>{
-      live();
-      const label=kind+' overlap';
-      object(query,['center','rotation',...volumeKeys[kind],'mode','excludeBodyIds','maxHits','targets','excludeActorIds'],'world '+label);
-      const {mode,excludeBodyIds=[],maxHits=32}=query;
-      const volume=queryVolume(kind,query,label);
-      if(!int(maxHits,1,256))throw new TypeError('Invalid world '+label+' bounds');
-      const families=queryFamilies(query.targets,query.excludeActorIds);
-      const excluded=queryExclusions(mode,excludeBodyIds);
-      const hits=[];
-      let truncated=false;
-      // Read committed colliders directly: no broad-phase refresh or mutation.
-      eachTarget(families,mode,excluded,target=>{
-        const parts=[];
-        for(let i=0;i<target.count;i++){
-          const collider=target.collider(i), solid=solidOf(target,i,collider);
-          if(beyond(boundOf(target.key,i,collider,solid),query.center,still,0,volume.reach))continue;
-          if(!intersectsVolume(volume,volume.position,collider,solid))continue;
-          if(hits.length===maxHits)return truncated=true;
-          parts.push(i);
-        }
-        if(parts.length)hits.push(named(families,target,{mode:target.mode,parts}));
-      });
-      return {tick:tickNow(),hits,truncated};
-    };
-    const sweepVolume=kind=>query=>{
-      live();
-      const label=kind+' sweep';
-      object(query,['center','rotation',...volumeKeys[kind],'direction','maxDistance','mode','excludeBodyIds','targets','excludeActorIds'],'world '+label);
-      const {center,direction,maxDistance,mode,excludeBodyIds=[]}=query;
-      const volume=queryVolume(kind,query,label);
-      const families=queryFamilies(query.targets,query.excludeActorIds);
-      if(!vec(direction,3,-QUERY_LIMIT,QUERY_LIMIT)||!finite(maxDistance,1e-6,QUERY_LIMIT))
-        throw new TypeError('Invalid world '+label+' bounds');
-      const length=Math.hypot(...direction);
-      if(length<1e-9)throw new TypeError('Degenerate world '+label+' direction');
-      const excluded=queryExclusions(mode,excludeBodyIds);
-      const unit=direction.map(value=>value/length), velocity=pt(unit);
-      let nearest, starting;
-      eachTarget(families,mode,excluded,target=>{
-        for(let part=0;part<target.count;part++){
-          const collider=target.collider(part);
-          const solid=solidOf(target,part,collider);
-          if(beyond(boundOf(target.key,part,collider,solid),center,unit,maxDistance,volume.reach))continue;
-          // Same starting-overlap policy as sweepSphere: block at zero
-          // distance without inventing a contact normal.
-          if(intersectsVolume(volume,volume.position,collider,solid)){
-            starting={...named(families,target,{mode:target.mode,part}),tick:tickNow(),distance:0,center:[...center],initialOverlap:true,normal:null};
-            return true;
-          }
-          if(nearest?.distance===0)continue;
-          const hit=solid
-            ?volume.shape.castShape(volume.position,volume.rotation,velocity,solid.shape,solid.position,solid.rotation,stationary,0,maxDistance,true)
-            :collider.castShape(stationary,volume.shape,volume.position,volume.rotation,velocity,0,maxDistance,true);
-          if(!hit)continue;
-          const distance=hit.time_of_impact;
-          // A cast between two polytopes is iterative: two targets equally near come out a few
-          // 1e-8 m apart, either way round. Within VOLUME_TIE they are a tie, and the first in the
-          // query order answers.
-          if(!finite(distance,0,maxDistance)||(nearest&&distance>=nearest.distance-VOLUME_TIE))continue;
-          // Rapier reports the normal in the moving volume's local frame:
-          // bring it to world space, then face it against the sweep.
-          const toward=rotated(volume.rotation,xyz(solid?hit.normal1:hit.normal2)), norm=Math.hypot(...toward);
-          if(!Number.isFinite(norm)||norm===0)continue;
-          nearest={...named(families,target,{mode:target.mode,part}),tick:tickNow(),distance,center:center.map((value,i)=>value+unit[i]*distance),
-            initialOverlap:false,normal:toward.map(value=>-value/norm||0)};
-        }
-      });
-      return starting??nearest;
-    };
-    const overlapBox=overlapVolume('box'), overlapCapsule=overlapVolume('capsule');
-    const sweepBox=sweepVolume('box'), sweepCapsule=sweepVolume('capsule');
-    // Every pair of solids nearer than `margin` at the committed poses, at
-    // least one of them able to move: one sweep over the bounds of them all.
-    // An actor's capsule stands STANDING_GAP off its support and never rests
-    // against anything: for a pair it is in, the margin counts from there.
-    const everySolid={bodies:true,actors:true,terrain:true,actorsOut:new Set()}, nobody=new Set();
-    let ground;
-    const touching=(query={})=>{
-      live();
-      object(query,['margin'],'world touching pairs');
-      const {margin=.002}=query;
-      if(!finite(margin,0,MAX_TOUCHING_MARGIN))throw new RangeError('Touching pairs need a margin of 0 to '+MAX_TOUCHING_MARGIN+' m');
-      const solids=[], named=[];
-      let mesh=null;
-      eachTarget(everySolid,undefined,nobody,target=>{
-        const {kind,id,mode,shape}=target, rank=named.push({kind,id})-1;
-        for(let part=0;part<target.count;part++){
-          const collider=target.collider(part);
-          let solid;
-          if(kind==='terrain'){
-            ground??=terrain?{index:indexMesh(terrain.vertices,terrain.triangles)}:{shape:FLAT_GROUND};
-            if(ground.index){mesh={rank,index:ground.index};return;}
-            solid=ground.shape;
-          }else if(kind==='actor')solid={kind:'capsule',radius:collider.radius(),halfHeight:collider.halfHeight()};
-          else solid=authoredBodies.get(id).resizeBox?{kind:'box',halfExtents:xyz(collider.halfExtents())}:shape.kind==='compound'?shape.parts[part].shape:shape;
-          const {x,y,z,w}=collider.rotation();
-          solids.push({rank,moves:kind==='actor'||(kind==='body'&&mode!=='fixed'),reach:margin+(kind==='actor'?STANDING_GAP:0),shape:solid,position:xyz(collider.translation()),rotation:[x,y,z,w],collider});
-        }
-      });
-      // What a cylinder or a hull is in, the backend measures; against a sheet of triangles there is no way out to tell.
-      const depth=(a,b)=>{
-        if(!b)return 0;
-        const shapeOf=({shape,collider})=>shape.kind==='box'?new world.R.Cuboid(...shape.halfExtents):collider.shape;
-        const hit=shapeOf(a).contactShape(a.collider.translation(),a.collider.rotation(),shapeOf(b),b.collider.translation(),b.collider.rotation(),0);
-        return Math.max(0,-(hit?.distance??0));
-      };
-      return {tick:tickNow(),margin,pairs:sweepPairs(solids,mesh,depth).map(([a,b,distance])=>({a:named[a],b:named[b],distance}))};
-    };
+    const queries=createWorldQueries({world,terrain,actorIds:ordered,bodyIds:()=>bodyIds,authored:id=>authoredBodies.get(id),limbsOf:id=>byActor.get(id).limbs??[],surfaces,tickNow,live});
     // What the solver did with the contacts of the last step, for a world
     // created with `contacts`. Reading it changes nothing.
     const FAMILY={body:0,actor:1,terrain:2};
@@ -1077,7 +703,8 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       get tick(){return tickNow()},pose,boxGeometry,visible:tellVisible,
       // Identities the document does not name, by ID, while the world holds them.
       admitted(){live();return [...admitted.keys()].sort().map(id=>({id,like:admitted.get(id),generation:rigidBodyGeneration(id)}));},
-      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,touching,contacts:contactsOf,step,
+      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast:queries.raycast,overlapSphere:queries.overlapSphere,sweepSphere:queries.sweepSphere,overlapBox:queries.overlapBox,overlapCapsule:queries.overlapCapsule,
+      sweepBox:queries.sweepBox,sweepCapsule:queries.sweepCapsule,overlap:queries.overlap,sweep:queries.sweep,sweepAll:queries.sweepAll,touching:queries.touching,contacts:contactsOf,step,
       // The breakdown of the last step, in milliseconds; null before any, or without a clock.
       profile(){live();return lastProfile&&structuredClone(lastProfile);},
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
