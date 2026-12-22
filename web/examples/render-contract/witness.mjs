@@ -14,17 +14,24 @@ import {interior, linearToSrgb, litOracle, settled, srgbToLinear} from './lit.mj
 // `round` is a cylinder, a capsule, an arrow or a small sphere, which Three
 // draws with fewer faces.
 const DEPTH = {flat: 1e-4, ball: .02, round: .02};
-const COLOUR = {flat: 3.5, ball: 3.5, round: 3.5};
 const SILHOUETTE = 6;      // pixels per frame that may differ, all of them on an edge of the reference
-const CREASE = 6;          // and that may be a blend of two faces of the same box
 const OTHER_SURFACE = .1;  // a depth this far off is another surface, not an inaccuracy
-// WebGL against the law, by surface: a wall, a slab that is turned, a ball.
-const LAW = {wall: 1, slab: 2, ball: 4}, LAW_ON_METAL = {iron: 20, tin: 12, half: 6};
-// What is declared to separate the two renderers, on the slab and on the ball: the largest and the mean distance. The
-// tracer's metals mirror the scene, and it does not widen a highlight by the pixel it is seen through.
-const APART = {satin: [2, 1, 20, 3], gloss: [2, 1, 45, 4], dense: [2, 1, 50, 6], iron: [170, 6, 180, 40], tin: [55, 3, 50, 25], slag: [2, 1, 4, 1.5], half: [35, 2, 55, 12]};
-const FINISH = 3;          // a finish against its formula, at each pixel, in sRGB bytes
-const GLASS = {wall: [1, .6], pane: [5, 4.5], ball: [10, 6], sparks: 6};
+const SPARKS = 6;          // pixels in which a lamp smaller than one shows in glass
+// Colour. Since its version 186 Three takes from what a surface diffuses what it mirrors, and gives a rough metal the light its
+// facets send to one another as the law here does. The package also accepts Three from 183.2 on, which did neither: there, the
+// same surfaces are a little brighter and rough metals much, and what follows is declared, not wanted.
+//   colour   a matte surface against the tracer; crease: how many pixels may be a blend of two faces of the same box
+//   law      WebGL against the law: a wall, a slab that is turned, a ball; `on` for the matters that need more
+//   apart    what separates the two renderers, on the slab and on the ball: the largest and the mean distance. The tracer's
+//            metals mirror the scene, and it does not widen a highlight by the pixel it is seen through
+//   finish   a finish against its formula, at each pixel
+//   glass    the largest and the mean distance between the two renderers
+const SINCE_186 = {colour: 3.5, crease: 6, law: {wall: 1, slab: 2, ball: 4}, on: {iron: {ball: 20}, tin: {ball: 12}, half: {ball: 6}},
+  apart: {satin: [2, 1, 20, 3], gloss: [2, 1, 45, 4], dense: [2, 1, 50, 6], iron: [170, 6, 180, 40], tin: [55, 3, 50, 25], slag: [2, 1, 4, 1.5], half: [35, 2, 55, 12]},
+  finish: 3, glass: {wall: [1, .6], pane: [5, 4.5], ball: [10, 6]}};
+const BEFORE_186 = {colour: 4.5, crease: 12, law: {wall: 4, slab: 5, ball: 7}, on: {dense: {slab: 12, ball: 14}, iron: {ball: 20}, tin: {slab: 12, ball: 27}, slag: {slab: 30, ball: 32}},
+  apart: {satin: [5, 4, 20, 5], gloss: [5, 4, 45, 6], dense: [12, 11, 50, 15], iron: [170, 6, 180, 40], tin: [55, 10, 65, 25], slag: [30, 29, 32, 28], half: [35, 3, 55, 12]},
+  finish: 5, glass: {wall: [3, 2.8], pane: [6.5, 6], ball: [12, 8]}};
 // A rasteriser may place a vertex a sixteenth of a pixel away from where it is
 // (four sub-pixel bits is all the API promises). On a surface seen at a slant
 // that moves the sampled point along the depth slope, so depth is allowed
@@ -46,6 +53,7 @@ const tidy = value => JSON.parse(JSON.stringify(value, (key, item) => typeof ite
  */
 export async function renderWitness(call, {scenes, tracer, matters, motion}, {only, gpu = false, progress = () => {}} = {}) {
   const {width, height, depthUnit, colourUnit} = tracer, traced = Object.fromEntries(tracer.frames.map(frame => [frame.name, frame]));
+  const three = await call('three'), limits = three < 186 ? BEFORE_186 : SINCE_186;
   const wants = (part, name) => !only || only.some(asked => asked === part || (name === undefined ? asked.startsWith(part + ':') : asked === part + ':' + name));
   /** Largest depth step to a neighbour of the same surface, in metres per pixel. */
   function slope(frame, index) {
@@ -81,9 +89,9 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
       if (!shot) continue;
       const worst = Math.max(...channels.map(k => Math.abs(shot[3 * index + k] - told(index, k))));
       // Two faces of a box meet within a surface: the pixel on their edge is a blend of both, as at any other edge.
-      if (worst > COLOUR[kind] && [1, -1, width, -width].some(step => frame.ids[index + step] === id && between(index, index + step, COLOUR[kind]))) { report.creases++; continue; }
+      if (worst > limits.colour && [1, -1, width, -width].some(step => frame.ids[index + step] === id && between(index, index + step, limits.colour))) { report.creases++; continue; }
       report.worstColour[kind] = Math.max(report.worstColour[kind], worst);
-      if (worst > COLOUR[kind]) report.colour++;
+      if (worst > limits.colour) report.colour++;
     }
     return report;
   }
@@ -128,7 +136,7 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     ok(report.silhouette <= SILHOUETTE && report.offEdge === 0, `${name} silhouette: ${JSON.stringify(report)}`);
     equal(report.depth, 0, `${name} depth: ${JSON.stringify(report.worstDepth)}`);
     ok(report.worstFacing <= DEPTH.flat, `${name}: a face seen head-on is within ${DEPTH.flat} m`);
-    ok(report.colour === 0 && report.creases <= CREASE, `${name} colour: ${JSON.stringify(report)}`);
+    ok(report.colour === 0 && report.creases <= limits.crease, `${name} colour: ${JSON.stringify(report)}`);
     ok(report.judged > 400, name + ': every node has interior pixels that are judged');
     ok(missed.length <= SILHOUETTE && missed.every(k => !inside[k]), `${name}: picking finds another surface than the one drawn, at ${JSON.stringify(missed.slice(0, 8))}`);
     if (name === 'kinds') ok([2, 3, 4, 5, 6, 7, 12, 13, 14, 15].every(id => drawn.picks.filter(found => found === id).length > 3), 'every instance is drawn and picked');
@@ -149,7 +157,7 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     const shot = await call('mount', scene, width, height), {edge, ...law} = against(litOracle(scene, width, height, {}, {pixels: true}), shot.pixels);
     const {slab, ball} = against(litOracle(scene, width, height, {}, {mirror: true}), shot.pixels), row = {frame: name, ...law, ...(edge.pixels ? {edge} : {}), apart: {slab, ball}};
     laws.push(row);
-    for (const [surface, most] of Object.entries({...LAW, ball: LAW_ON_METAL[name] ?? LAW.ball})) ok(law[surface].worst <= most && law[surface].pixels > 90, `${name}, the ${surface} against the law: ${JSON.stringify(law[surface])}, at most ${most}`);
+    for (const [surface, most] of Object.entries({...limits.law, ...limits.on[name]})) ok(law[surface].worst <= most && law[surface].pixels > 90, `${name}, the ${surface} against the law: ${JSON.stringify(law[surface])}, at most ${most}`);
     if (name === 'shadow') {
       // Hard in the tracer, blurred in WebGL: only the pixels next to its edge may differ.
       ok(edge.pixels > 60 && edge.off < edge.pixels / 2, 'the edge of the shadow: ' + JSON.stringify(edge));
@@ -157,8 +165,8 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
       const bare = against(litOracle(scene, width, height, {}, {pixels: true}), (await call('mount', without, width, height)).pixels);
       ok(bare.wall.worst > 60, 'without a shadow the wall is another picture: ' + JSON.stringify(bare.wall));
     }
-    if (APART[name]) for (const [k, [what, value]] of Object.entries(Object.entries({'slab, most': slab.worst, 'slab, mean': slab.mean, 'ball, most': ball.worst, 'ball, mean': ball.mean})))
-      ok(value <= APART[name][k], `${name} drawn by the two renderers, ${what}: ${value}, declared ${APART[name][k]}`);
+    if (limits.apart[name]) for (const [k, [what, value]] of Object.entries(Object.entries({'slab, most': slab.worst, 'slab, mean': slab.mean, 'ball, most': ball.worst, 'ball, mean': ball.mean})))
+      ok(value <= limits.apart[name][k], `${name} drawn by the two renderers, ${what}: ${value}, declared ${limits.apart[name][k]}`);
   }
   if (wants('matter', 'iron')) {
     // One matter is not another: iron against the law of tin.
@@ -181,9 +189,9 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     }
     for (const name of ['wall', 'pane', 'ball']) {
       const row = glass[name]; row.mean /= row.pixels;
-      ok(row.pixels > 90 && row.worst <= GLASS[name][0] && row.mean <= GLASS[name][1], `glass, the ${name}: ${JSON.stringify(row)}, declared ${GLASS[name]}`);
+      ok(row.pixels > 90 && row.worst <= limits.glass[name][0] && row.mean <= limits.glass[name][1], `glass, the ${name}: ${JSON.stringify(row)}, declared ${limits.glass[name]}`);
     }
-    ok(glass.sparks > 0 && glass.sparks <= GLASS.sparks, 'the lamp shows in the glass: ' + glass.sparks);
+    ok(glass.sparks > 0 && glass.sparks <= SPARKS, 'the lamp shows in the glass: ' + glass.sparks);
   }
 
   if (wants('context')) {
@@ -263,7 +271,7 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
         worst = Math.max(worst, ...[0, 1, 2].map(k => Math.abs(pixels[3 * index + k] - colour[k])));
       }
       Object.assign(row, {worst, judged, ...(empty ? {skies} : {})});
-      ok(judged > 600 && worst <= FINISH && (!empty || skies > 200), `${name} against its formula: ${JSON.stringify(row)}`);
+      ok(judged > 600 && worst <= limits.finish && (!empty || skies > 200), `${name} against its formula: ${JSON.stringify(row)}`);
       ok(row.changed > 150, `${name} changes the picture: ${row.changed} pixels`);
     } else if (name === 'nothing') {
       // Edges are blended in light and not on the display, so they may be brighter; without samples they would be as different as the two sides.
@@ -310,6 +318,6 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     equal(await call('live'), nothingAlive, name + ' leaves nothing alive');
     finished.push(row);
   }
-  if (only) return tidy({only, frames: rows, laws, effects, finished});
-  return tidy({renderer: gpuName, frames: rows, laws, glass, lostAndRestored: true, mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects, finished});
+  if (only) return tidy({three, only, frames: rows, laws, effects, finished});
+  return tidy({three, renderer: gpuName, frames: rows, laws, glass, lostAndRestored: true, mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects, finished});
 }

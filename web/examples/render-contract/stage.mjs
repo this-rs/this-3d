@@ -1,7 +1,7 @@
 // The page's side of the render contract: scenes mounted by the engine on a
 // canvas and read back, surfaces drawn with their numbers, picking, a context
 // lost for real, and every WebGL object counted. It judges nothing.
-import {FloatType, NearestFilter, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
 import {buildSceneV2, mountSceneV2} from '../../src/scene-v2.js';
 import {pickSceneObject} from '../../src/three.js';
 
@@ -47,6 +47,8 @@ export function createStage(view, second) {
     return {renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), version: gl.getParameter(gl.VERSION)};
   };
   return {
+    /** The version of Three that draws. */
+    three: () => Number.parseInt(REVISION, 10),
     /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. */
     mount(scene, width, height, options = {}) {
       mounted?.dispose();

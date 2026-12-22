@@ -125,11 +125,24 @@ thresholds, device hot-plug policy, and any native device API.
 
 ### With a real device
 
-`web/examples/devices/` is a page that asks for eight steps, one at a time —
-two directions, a strike, two directions, a strike, then two controls together
-— on a touch screen, a gamepad (which ends with the left stick pushed all the
-way) or a keyboard. It takes the browser's own events and nothing made by a
-script, and compares the actions, their order and the focus that follows them
-with the same steps injected as a trace (`trial.mjs`). A report can be copied
-at the end. `node scripts/devices-browser.cjs` tries the page with Chrome's own
-touches, two fingers included, its keys, and a made-up gamepad.
+`web/examples/devices/` is a page to play with, in any order: four directions
+and a strike, two of them at once, and for a gamepad the left stick pushed all
+the way. It writes down what the device did as the browser tells it, before
+the engine has a say: where a finger came down, which buttons of the pad were
+pressed, which key. That record is read again by a reading of its own
+(`trial.mjs`) and injected as a trace, and the actions, their order and the
+path of the focus must be the ones the device gave. The person says whether
+the square followed them, and the report can be copied. An event made by a
+script counts for nothing.
+
+- `node --test test/device-trial.test.mjs`: the trace worked out by hand, the
+  reading of a record, and seven ways for a device to be misunderstood, each
+  told. **A person on an iPhone** (WebKit 605.1.15, five touch points) pressed
+  39 times, the shortest for 25 ms: 78 events of the screen, one action for
+  each, and injected as a trace they take the focus along the same 34 places
+  (`test/fixtures/device-trial-iphone.json`). That was one finger at a time,
+  on a first version of the page that kept no record of where it was.
+- `node scripts/devices-browser.cjs` plays the page with Chrome's own touches
+  (two fingers, a finger that slides off its zone, a touch between the zones),
+  its keys, and a gamepad made up in the page.
+- No gamepad of plastic has been tried.

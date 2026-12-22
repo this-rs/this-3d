@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Real devices</title>
-<meta name="claude:search" content="A trial for real input devices: eight steps played with a finger on five zones, with a gamepad or with a keyboard, checked against the same steps recorded as a trace. A small board follows the focus, and a report can be copied at the end. A test page for a game engine, plain and light or dark.">
+<meta name="claude:search" content="A trial for real input devices: play freely with a finger on five zones, with a gamepad or with a keyboard, and the page checks that the engine understood what the device did, as it does from a recorded trace. A small board follows the focus, and a report can be copied at the end. A test page for a game engine, plain and light or dark.">
 <script type="importmap">{"imports":{"@this-rs/3d/input-actions":"../../presentation/input-actions.js","@this-rs/3d/ui-anchors":"../../presentation/ui-anchors.js"}}</script>
 <style>
   :root { color-scheme: light dark; --ground: light-dark(#ffffff, #10191e); --ink: light-dark(#121212, #eef3f5); --quiet: light-dark(#4d5a61, #9db0ba); --line: light-dark(#c3ced4, #34454f); --mark: light-dark(#e3120b, #ff6a5f); --on-mark: light-dark(#ffffff, #10191e); --good: light-dark(#1b6e4a, #6fd3a2); --pad: light-dark(#e3ecf0, #1b2a32); }
@@ -11,9 +11,9 @@
   body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.5 ui-sans-serif, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
   main { max-width: 30rem; margin: auto; padding: max(1rem, env(safe-area-inset-top)) 1rem max(1.5rem, env(safe-area-inset-bottom)); display: grid; gap: 1rem; }
   h1 { font-size: 1.35rem; line-height: 1.2; margin: 0; } h2 { font-size: 1rem; margin: 0; } p { margin: 0; }
-  #lead, #note, #progress { color: var(--quiet); }
+  #lead, #note { color: var(--quiet); }
   #kinds { display: flex; gap: .5rem; flex-wrap: wrap; }
-  button.kind, #copy { font: inherit; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: .5rem; background: none; color: inherit; }
+  button.kind, #copy, #yes, #no { font: inherit; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: .5rem; background: none; color: inherit; }
   button.kind[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
   :focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
   #prompt { font-size: 1.25rem; line-height: 1.35; min-height: 2.7em; font-weight: 600; }
@@ -24,15 +24,17 @@
   #pads { display: grid; grid-template-areas: ". up ." "left activate right" ". down ."; gap: .5rem; width: 100%; max-width: 22rem; margin: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #pads[hidden] { display: none; }
   .zone { aspect-ratio: 1; border: 1px solid var(--line); border-radius: .75rem; background: var(--pad); color: inherit; font: 1.75rem/1 ui-sans-serif, system-ui; touch-action: none; padding: 0; }
-  .zone[data-wanted] { border-color: var(--mark); box-shadow: inset 0 0 0 2px var(--mark); } .zone[data-down] { background: var(--mark); color: var(--on-mark); }
+  .zone[data-tried] { border-color: var(--good); box-shadow: inset 0 0 0 2px var(--good); } .zone[data-down] { background: var(--mark); color: var(--on-mark); }
+  #asked { display: grid; gap: .5rem; } #asked[hidden] { display: none; } #asked div { display: flex; gap: .5rem; } #question { font-weight: 600; }
   #result { display: grid; gap: .5rem; } #result[hidden] { display: none; }
   #report { white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.45 ui-monospace, monospace; border: 1px solid var(--line); border-radius: .5rem; padding: .75rem; margin: 0; max-height: 14rem; overflow: auto; user-select: all; -webkit-user-select: all; }
 </style>
 <main>
   <header><h1 id="title"></h1><p id="lead"></p></header>
   <div id="kinds"><button class="kind" id="kind-touch"></button><button class="kind" id="kind-gamepad"></button><button class="kind" id="kind-keyboard"></button></div>
-  <div id="stand"><div id="board" aria-hidden="true"></div><div><p id="progress"></p><p id="note" role="status"></p></div></div>
+  <div id="stand"><div id="board" aria-hidden="true"></div><p id="note" role="status"></p></div>
   <p id="prompt" role="status"></p>
+  <section id="asked" hidden><p id="question"></p><div><button id="yes"></button><button id="no"></button></div></section>
   <div id="pads"><button class="zone" id="zone-up" style="grid-area:up">↑</button><button class="zone" id="zone-left" style="grid-area:left">←</button><button class="zone" id="zone-activate" style="grid-area:activate">●</button><button class="zone" id="zone-right" style="grid-area:right">→</button><button class="zone" id="zone-down" style="grid-area:down">↓</button></div>
   <section id="result" hidden><h2 id="report-title"></h2><pre id="report"></pre><button id="copy"></button></section>
 </main>
