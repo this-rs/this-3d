@@ -1,4 +1,4 @@
-import test from 'node:test';
+import nodeTest from 'node:test';
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -8,6 +8,8 @@ import {MAX_MILLIS, MAX_READS, createSandboxedModuleHost} from '@this-rs/3d/modu
 import {CELL_FLAGS, openNodeCell} from '@this-rs/3d/module-sandbox/node';
 import {yard} from '../support/world-tools-fixture.mjs';
 
+// A cell that is never ended would hold its test up for ever: one that takes this long has failed.
+const test=(name,run)=>nodeTest(name,{timeout:30_000},run);
 const fresh=async t=>{const world=await createWorld(yard);t.after(()=>world.dispose());return world;};
 const hosted=(t,world,options={})=>{const host=createSandboxedModuleHost(world,{open:openNodeCell,...options});t.after(()=>host.close());return host;};
 const budget=(extra={})=>({commands:2,stateBytes:256,millis:1000,...extra});

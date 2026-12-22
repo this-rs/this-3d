@@ -55,19 +55,25 @@ test('the time is found where the work is: actors, solver, sensors, births',asyn
     settle:[document([...floats,...late],{bodies:[...floats.map(({id})=>({id,mode:'fixed',shape:half(.1,.1,.1)})),...late.map(({id})=>({id,mode:'dynamic',shape:half(.2,.2,.2),activation:'host'}))]}),
       world=>world.tick===0?[[],{spawns:late.map(({id})=>({body:id,atTick:0}))}]:[]]};
   for(const [part,[source,commands]] of Object.entries(scenes)){
-    const world=await made(t,source,{profile:()=>performance.now()}), inspector=createWorldInspector(world,source), steps=part==='settle'?1:40;
-    for(let i=0;i<steps;i++)inspector.step(...commands(world));
-    const {parts,totalMillis}=inspector.report().engine;
-    equal(parts.steps,steps);
-    ok(Math.abs(PARTS.reduce((sum,name)=>sum+parts[name],0)-parts.total)<1e-6);
-    // Told by the world, it is inside what the inspector saw from outside.
-    ok(parts.total<=totalMillis+.05*steps,parts.total+' of '+totalMillis);
-    const others=PARTS.filter(name=>name!==part);
-    ok(others.every(name=>parts[name]<parts[part]),part+' is not the largest: '+JSON.stringify(parts));
+    // The least of five runs: a busy machine only ever adds time, and to any part.
+    const least=Object.fromEntries(PARTS.map(name=>[name,Infinity])), steps=part==='settle'?1:40;
+    let calmest=null;
+    for(let run=0;run<5;run++){
+      const world=await made(t,source,{profile:()=>performance.now()}), inspector=createWorldInspector(world,source);
+      for(let i=0;i<steps;i++)inspector.step(...commands(world));
+      const {parts,totalMillis}=inspector.report().engine;
+      equal(parts.steps,steps);
+      ok(Math.abs(PARTS.reduce((sum,name)=>sum+parts[name],0)-parts.total)<1e-6);
+      // Told by the world, it is inside what the inspector saw from outside.
+      ok(parts.total<=totalMillis+.05*steps,parts.total+' of '+totalMillis);
+      for(const name of PARTS)least[name]=Math.min(least[name],parts[name]);
+      if(!calmest||parts.total<calmest.total)calmest=parts;
+    }
+    ok(PARTS.every(name=>name===part||least[name]<least[part]),part+' is not the largest: '+JSON.stringify(least));
     if(part==='solve'){
       // The backend's own account of the same step, by its own clock.
-      const {backend}=parts;
-      ok(backend.step<=parts.solve*1.05&&backend.step>parts.solve*.5,JSON.stringify(parts));
+      const {backend}=calmest;
+      ok(backend.step<=calmest.solve*1.05&&backend.step>calmest.solve*.5,JSON.stringify(calmest));
       ok(backend.solver>0&&backend.narrow>0&&backend.solver+backend.narrow+backend.broad<=backend.step*1.05,JSON.stringify(backend));
     }
   }

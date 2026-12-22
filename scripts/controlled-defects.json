@@ -1787,8 +1787,8 @@
    "issue": 179,
    "why": "A capture over its time budget is returned all the same.",
    "file": "web/authoring/world-inspect.js",
-   "find": "        if(maxMillis!==undefined&&!(millis<=maxMillis))return unavailable(tick,'over budget: '+millis+' ms for a budget of '+maxMillis);\n",
-   "replace": "",
+   "find": "const maxBytes=budget.bytes??DEFAULT_CAPTURE_BYTES, maxMillis=budget.millis;",
+   "replace": "const maxBytes=budget.bytes??DEFAULT_CAPTURE_BYTES, maxMillis=undefined;",
    "tests": [
     "test/world-tools.test.mjs"
    ],
@@ -1842,7 +1842,7 @@
   {
    "id": "inspect-ground-ignores-rotation",
    "issue": 179,
-   "why": "The lowest point of a box is taken as if it were never turned.",
+   "why": "On a view that is asked body by body, the lowest point of a box is taken as if it were never turned.",
    "file": "web/authoring/world-inspect.js",
    "find": "  return pose.position[1]-Math.abs(2*(x*y+w*z))*hx-Math.abs(up)*hy-Math.abs(2*(y*z-w*x))*hz;",
    "replace": "  return pose.position[1]-hy;",
@@ -1856,7 +1856,7 @@
   {
    "id": "inspect-pairs-duplicated",
    "issue": 179,
-   "why": "A pair of moving bodies is listed once from each side.",
+   "why": "On a view that is asked body by body, a pair of moving bodies is listed once from each side.",
    "file": "web/authoring/world-inspect.js",
    "find": "        pairs.set(pair[0]+'\\n'+pair[1],pair);",
    "replace": "        pairs.set(body.id+'\\n'+hit.id,pair);",
@@ -1864,7 +1864,7 @@
     "test/world-tools.test.mjs"
    ],
    "fails": [
-    "a capture reads entities, touching pairs, probes and resources at the committed tick"
+    "the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none at 1 mm"
    ]
   },
   {
