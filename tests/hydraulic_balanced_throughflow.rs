@@ -32,4 +32,3 @@ fn balanced_through_flow_moves_water_without_moving_the_middle_surface() {
     }
     assert!(previous < 0.00025);
 }
-

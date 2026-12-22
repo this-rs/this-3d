@@ -102,6 +102,9 @@ fn same_start_separates_hypothesis_from_step_size() {
         dry.start[1] = 0.05;
         assert!(quasi(dry, 1).is_none());
         assert!(transient(dry, 512).is_none());
-        println!("considered {n} config {f:?} base={a:.12} alternate={b3:.12} delta={delta:.12} refine={:.3e}",(a-q2).abs().max((b2-b3).abs()));
+        println!(
+            "considered {n} config {f:?} base={a:.12} alternate={b3:.12} delta={delta:.12} refine={:.3e}",
+            (a - q2).abs().max((b2 - b3).abs())
+        );
     }
 }
