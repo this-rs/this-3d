@@ -4761,7 +4761,7 @@
    "issue": 190,
    "why": "Un ticket dont un champ a été modifié est accepté tel qu’il revient.",
    "file": "web/src/incarnation.js",
-   "find": "      if(JSON.stringify(ticket)!==JSON.stringify(row.ticket))return {...loose,reason:'forged-ticket'};",
+   "find": "      if(!sameTicket(ticket,row.ticket))return {...loose,reason:'forged-ticket'};",
    "replace": "",
    "tests": [
     "test/incarnation.test.mjs"
@@ -5671,6 +5671,200 @@
    ],
    "fails": [
     "a turn is the same for a rule, a player or a model: a context of plain data in, an answer out"
+   ]
+  },
+  {
+   "id": "cast-ticket-key-order",
+   "issue": 190,
+   "why": "Un ticket dont les clés reviennent dans un autre ordre est pris pour un faux.",
+   "file": "web/src/incarnation.js",
+   "find": "      if(!sameTicket(ticket,row.ticket))return {...loose,reason:'forged-ticket'};",
+   "replace": "      if(JSON.stringify(ticket)!==JSON.stringify(row.ticket))return {...loose,reason:'forged-ticket'};",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-ticket-extra-field",
+   "issue": 190,
+   "why": "Un ticket qui porte un champ de plus est accepté.",
+   "file": "web/src/incarnation.js",
+   "find": "const sameTicket=(given,issued)=>Object.keys(given).length===TICKET_FIELDS.length+2&&TICKET_FIELDS.every(",
+   "replace": "const sameTicket=(given,issued)=>TICKET_FIELDS.every(",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-ticket-body-extra-field",
+   "issue": 190,
+   "why": "Le corps d’un ticket peut porter un champ de plus.",
+   "file": "web/src/incarnation.js",
+   "find": "  plain(given.body)&&Object.keys(given.body).length===3&&['kind','id','generation'].every(",
+   "replace": "  plain(given.body)&&['kind','id','generation'].every(",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "cast-ticket-capabilities-prefix",
+   "issue": 190,
+   "why": "Un ticket aux capacités tronquées est pris pour l’original.",
+   "file": "web/src/incarnation.js",
+   "find": "given.capabilities.length===issued.capabilities.length&&given.capabilities.every(",
+   "replace": "given.capabilities.every(",
+   "tests": [
+    "test/incarnation.test.mjs"
+   ],
+   "fails": [
+    "an answer is checked against the incarnation, the body, the tick and the capabilities; a refusal changes nothing"
+   ]
+  },
+  {
+   "id": "memory-order-without-incarnation",
+   "issue": 190,
+   "why": "La clé d’ordre ignore l’incarnation : deux souvenirs du même tick se confondent après un changement de corps.",
+   "file": "web/src/narrative.js",
+   "find": "const orderOf=record=>pad(record.tick,10)+'/'+pad(record.incarnation,8)+'/'+KIND_ORDER.indexOf(record.kind)+'/'+pad(record.ordinal,5);",
+   "replace": "const orderOf=record=>pad(record.tick,10)+'/'+KIND_ORDER.indexOf(record.kind)+'/'+pad(record.ordinal,5);",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it",
+    "two characters, one obstacle, a restart and another body: only the one who met it finds the sourced fact again"
+   ]
+  },
+  {
+   "id": "memory-order-not-padded",
+   "issue": 190,
+   "why": "La clé d’ordre n’est pas à largeur fixe : le tick 10 passe avant le tick 9.",
+   "file": "web/src/narrative.js",
+   "find": "const pad=(value,width)=>String(value).padStart(width,'0');",
+   "replace": "const pad=(value,width)=>String(value);",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "the Obrain store issues fixed queries filtered on the space, and makes a write durable before reporting it",
+    "a small context budget drops the oldest memories and says how many; a character with no space is told memory is absent",
+    "two characters, one obstacle, a restart and another body: only the one who met it finds the sourced fact again"
+   ]
+  },
+  {
+   "id": "layers-earlier-record-copied",
+   "issue": 190,
+   "why": "Un souvenir déjà tenu par un segment fermé est recopié dans le segment ouvert.",
+   "file": "web/src/narrative.js",
+   "find": "        if(JSON.stringify(held)!==JSON.stringify(record))throw new Error('Conflicting memory record '+record.id);\n        return 'kept';\n      }\n      if(current===undefined)",
+   "replace": "        if(JSON.stringify(held)!==JSON.stringify(record))throw new Error('Conflicting memory record '+record.id);\n        break;\n      }\n      if(current===undefined)",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-conflict-shadowed",
+   "issue": 190,
+   "why": "Un autre fait sous une ancre tenue par un segment fermé est écrit dans le segment ouvert.",
+   "file": "web/src/narrative.js",
+   "find": "        if(JSON.stringify(held)!==JSON.stringify(record))throw new Error('Conflicting memory record '+record.id);\n        return 'kept';\n      }\n      if(current===undefined)",
+   "replace": "        if(JSON.stringify(held)!==JSON.stringify(record))break;\n        return 'kept';\n      }\n      if(current===undefined)",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-earlier-not-read",
+   "issue": 190,
+   "why": "Le rappel ne lit que le segment ouvert.",
+   "file": "web/src/narrative.js",
+   "find": "      for(const store of layers)for(const row of await store.recent(space,through,limit,cls))if(!seen.has(row.id))seen.set(row.id,row);",
+   "replace": "      for(const store of layers.slice(-1))for(const row of await store.recent(space,through,limit,cls))if(!seen.has(row.id))seen.set(row.id,row);",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-not-merged-in-order",
+   "issue": 190,
+   "why": "Les segments sont rendus bout à bout au lieu d’être fusionnés par ordre.",
+   "file": "web/src/narrative.js",
+   "find": "      return [...seen.values()].sort(newestFirst).slice(0,limit);",
+   "replace": "      return [...seen.values()].slice(0,limit);",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-unbounded",
+   "issue": 190,
+   "why": "La fusion des segments rend plus de souvenirs que la limite.",
+   "file": "web/src/narrative.js",
+   "find": "      return [...seen.values()].sort(newestFirst).slice(0,limit);",
+   "replace": "      return [...seen.values()].sort(newestFirst);",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-source-only-current",
+   "issue": 190,
+   "why": "Une source n’est cherchée que dans le segment ouvert.",
+   "file": "web/src/narrative.js",
+   "find": "      for(let index=layers.length-1;index>=0;index--){",
+   "replace": "      for(let index=layers.length-1;index>=layers.length-1;index--){",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "layers-write-without-segment",
+   "issue": 190,
+   "why": "Sans segment ouvert, une écriture est dite gardée.",
+   "file": "web/src/narrative.js",
+   "find": "      if(current===undefined)throw new Error('This memory is read-only: no segment is open for writing');",
+   "replace": "      if(current===undefined)return 'kept';",
+   "tests": [
+    "test/narrative.test.mjs",
+    "test/npc-recipe.test.mjs"
+   ],
+   "fails": [
+    "segments: earlier stores are read and never written; one fact per anchor across all of them"
    ]
   },
   {

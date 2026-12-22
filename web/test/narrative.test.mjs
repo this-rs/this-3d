@@ -1,32 +1,15 @@
 import test from 'node:test';
 import {deepEqual, equal, notDeepEqual, ok, rejects, throws} from 'node:assert/strict';
 import {createCast} from '@this-rs/3d/incarnation';
-import {MEMORY_CLASSES, MEMORY_FORMAT, STORY_FORMAT, TURN_FORMAT, createMemoryHost, createMemoryStore, createNarrativeHost,
+import {MEMORY_CLASSES, MEMORY_FORMAT, STORY_FORMAT, TURN_FORMAT, createLayeredMemoryStore, createMemoryHost, createMemoryStore, createNarrativeHost,
   createObrainMemoryStore, createStory} from '@this-rs/3d/narrative';
 import {createWorld} from '@this-rs/3d/world';
 import {SHUT, ferry, landing, play, replay, rules} from '../support/story-fixture.mjs';
+import {database} from '../support/obrain-double.mjs';
 
 const scope={world:'landing',campaign:'dusk-run',branch:'main'};
 const space=character=>MEMORY_FORMAT+'/landing/dusk-run/main/'+character;
 const wire=value=>JSON.parse(JSON.stringify(value));
-// A narrow double of the Obrain binding, for a run with no native addon. The NPC recipe uses a real database.
-function database(nodes=[]){
-  const queries=[];
-  return {nodes,queries,checkpoints:0,
-    async execute(query,parameters){
-      queries.push(query);
-      ok(query.startsWith('MATCH (m:CharacterMemory) WHERE '),'a fixed query: '+query);
-      for(const value of Object.values(parameters))ok(typeof value!=='string'||!query.includes(value),'values travel as parameters');
-      const limit=Number(/LIMIT (\d+)$/.exec(query)[1]);
-      const rows=parameters.rid!==undefined?nodes.filter(node=>node._uuid===parameters.rid)
-        :nodes.filter(node=>node._agent===parameters.rspace&&node._class===parameters.rclass&&node._tick<=parameters.through).sort((a,b)=>b._order-a._order);
-      return {toArray:()=>rows.slice(0,limit).map(node=>({rid:node._uuid,rspace:node._agent,rclass:node._class,rkind:node._kind,rbody:node._incarnation,
-        rtick:node._tick,rslot:node._ordinal,rpos:node._order,rdata:node._data}))};
-    },
-    createNode(labels,properties){deepEqual(labels,['CharacterMemory']);nodes.push({...properties});},
-    checkpoint(){this.checkpoints++;},
-  };
-}
 async function stage(t,{store=createMemoryStore(),branch='main',characters=['mara','noor'],memory=true,snapshot,checkpoint,options={}}={}){
   const world=await createWorld(landing,snapshot?{snapshot}:{});
   t.after(()=>world.dispose());
@@ -42,7 +25,7 @@ async function stage(t,{store=createMemoryStore(),branch='main',characters=['mar
 
 test('a story is game data: a versioned profile and the canonical facts a character knows, chapter by chapter',()=>{
   const story=createStory(ferry);
-  deepEqual([story.id,story.revision,story.chapters(),story.characters()],['ferry',3,['dusk','night'],['mara','noor']]);
+  deepEqual([story.id,story.revision,story.chapters(),story.characters()],['ferry',3,['dusk','night'],['mara','noor','zed']]);
   deepEqual(story.brief('mara',{through:'dusk'}),{story:{id:'ferry',revision:3},chapter:'dusk',character:'mara',
     profile:{version:2,name:'Mara',role:'gate keeper',voice:'terse',goals:['reach the east road']},
     canon:[{id:'gate-road',chapter:'dusk',text:'The road east goes through the gate.'}]});
@@ -51,7 +34,7 @@ test('a story is game data: a versioned profile and the canonical facts a charac
   deepEqual(story.brief('noor',{through:'dusk'}).canon.map(fact=>fact.id),['ferry-last']);
   const brief=story.brief('mara');brief.profile.name='Edited';brief.canon.length=0;
   equal(story.brief('mara').profile.name,'Mara','a brief is a copy');
-  throws(()=>story.brief('zed'),/the story has no character zed/);
+  throws(()=>story.brief('ghost'),/the story has no character ghost/);
   throws(()=>story.brief('mara',{through:'dawn'}),/the story has no chapter dawn/);
   const edit=change=>{const copy=structuredClone(ferry);change(copy);return ()=>createStory(copy);};
   throws(edit(s=>{s.format='this.story/2';}),/unsupported story format/);
@@ -145,8 +128,8 @@ test('the Obrain store issues fixed queries filtered on the space, and makes a w
   host.open('noor').queue('attested','percept',{incarnation:1,tick:3},{observation:{tick:3}});
   await host.publish();
   deepEqual(db.nodes.map(node=>[node._agent,node._uuid,node._class,node._kind,node._incarnation,node._tick,node._ordinal,node._order]),[
-    [space('mara'),space('mara')+'/1/3/percept/0','attested','percept',1,3,0,3100000],
-    [space('noor'),space('noor')+'/1/3/percept/0','attested','percept',1,3,0,3100000]]);
+    [space('mara'),space('mara')+'/1/3/percept/0','attested','percept',1,3,0,'0000000003/00000001/1/00000'],
+    [space('noor'),space('noor')+'/1/3/percept/0','attested','percept',1,3,0,'0000000003/00000001/1/00000']]);
   equal(db.checkpoints,2,'one checkpoint per write');
   await host.open('mara').recall({through:9});
   deepEqual([...new Set(db.queries.map(query=>query.replace(/LIMIT \d+$/,'LIMIT n')))].sort(),[
@@ -159,6 +142,39 @@ test('the Obrain store issues fixed queries filtered on the space, and makes a w
   // A row that is not of this space, or was altered in the base, is refused when read.
   db.nodes[0]._data='{"observation":{"tick":4}}';db.nodes[0]._tick=4;
   await rejects(host.open('mara').recall({through:9}),/invalid memory record/);
+});
+
+test('segments: earlier stores are read and never written; one fact per anchor across all of them',async()=>{
+  // Two closed segments and an open one. A closed segment refuses any write, as a base reopened read-only does.
+  const closed=()=>{const inner=createMemoryStore();return {inner,get:id=>inner.get(id),recent:(...query)=>inner.recent(...query),put:async()=>{throw new Error('read-only base');}};};
+  const [first,second]=[closed(),closed()],open=createMemoryStore();
+  const fill=async(store,ticks)=>{
+    const host=createMemoryHost({...scope,store,characters:['mara']});
+    for(const tick of ticks)host.open('mara').queue('attested','percept',{incarnation:1,tick},{observation:{tick}});
+    await host.publish();
+  };
+  await fill(first.inner,[1,2,3]);await fill(second.inner,[4,5]);
+  const layered=createLayeredMemoryStore({earlier:[first,second],current:open});
+  const mara=createMemoryHost({...scope,store:layered,characters:['mara']}).open('mara');
+  // Read as one, newest first, bounded as one.
+  deepEqual((await mara.recall({through:9,limit:4})).attested.map(row=>row.tick),[5,4,3,2]);
+  deepEqual((await mara.recall({through:4,limit:8})).attested.map(row=>row.tick),[4,3,2,1]);
+  deepEqual((await mara.source(space('mara')+'/1/2/percept/0')).data,{observation:{tick:2}});
+  // A new record goes to the open segment only; one that an earlier segment holds is kept there, not copied.
+  for(const tick of [6,2,5])mara.queue('attested','percept',{incarnation:1,tick},{observation:{tick}});
+  deepEqual(await mara.publish(),{status:'bound',published:1,kept:2,pending:0});
+  deepEqual([first.inner.size,second.inner.size,open.size],[3,2,1]);
+  deepEqual((await mara.recall({through:9,limit:8})).attested.map(row=>row.tick),[6,5,4,3,2,1]);
+  // Another fact under an anchor that a closed segment holds is refused: the open segment does not shadow it.
+  const other=createMemoryHost({...scope,store:layered,characters:['mara']}).open('mara');
+  other.queue('attested','percept',{incarnation:1,tick:2},{observation:{tick:99}});
+  deepEqual([(await other.publish()).error,open.size],['Conflicting memory record '+space('mara')+'/1/2/percept/0',1]);
+  // With no open segment, memory is read, and a write is lost aloud.
+  const reader=createMemoryHost({...scope,store:createLayeredMemoryStore({earlier:[first,second,open]}),characters:['mara']}).open('mara');
+  deepEqual((await reader.recall({through:9,limit:2})).attested.map(row=>row.tick),[6,5]);
+  reader.queue('attested','percept',{incarnation:1,tick:7},{observation:{tick:7}});
+  deepEqual(await reader.publish(),{status:'lost',published:0,kept:0,pending:1,error:'This memory is read-only: no segment is open for writing'});
+  for(const bad of [{},{earlier:[{}]},{earlier:[first],current:{get(){},recent(){}}},{current:'store'}])throws(()=>createLayeredMemoryStore(bad),TypeError);
 });
 
 test('with no memory it is said; a lost store keeps its outbox; a restart publishes it again and duplicates nothing',async()=>{

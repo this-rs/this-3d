@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "b53d5cfe453ecd2aec1698ca907778ab22aa1129",
+  "baseline": "b62a5a78304188869f162809142bdea6f0498740",
   "snapshot": "2026-12-22",
   "prerequisitesOutsideSnapshot": [
     166,
@@ -116,9 +116,13 @@
         331,
         333,
         334,
-        335
+        335,
+        337,
+        339,
+        341,
+        342
       ],
-      "current": "Quatorze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180, #185) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé, le chargement d’un pack et la surface d’un film ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Quatorze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180, #185) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé, le chargement d’un pack et la surface d’un film ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif, aucun essai avec un modèle vivant.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -157,11 +161,14 @@
         164,
         183,
         213,
-        292
+        292,
+        339,
+        341,
+        342
       ],
-      "current": "Bibliothèque de compositions versionnées à l’authoring, exemples et ports de décisions/mémoire ; un exemple scripté ne prouve pas une incarnation durable.",
-      "nextProof": "Deux instances exactes d’un prefab, sources isolées ; redémarrer moteur/base puis changer un corps en gardant l’identité autorisée.",
-      "negative": "Autre acteur, autre branche, rejeu, absence de droit et ticket périmé : rien n’est transmis ni dupliqué. Connexion IA côté hôte."
+      "current": "Les quatre primitives sont livrées côté web et prouvées sur main : compositions à l’exécution (porte, objet, véhicule, personnage ; assets épinglés par révision, sockets, instances nées entières au tick), logiques partagées à ports typés, incarnation (identité ↔ branche ↔ corps, tickets de données), récit versionné et mémoire par espace à quatre classes. La recette à deux PNJ passe en CI sur une doublure, sur une vraie base Obrain en segments (un processus par acte) et par un vrai tour this-harness à transport scripté ; 114 défauts contrôlés.",
+      "nextProof": "Essai séparé avec un modèle vivant, dans le budget et selon les critères annoncés (examples/npc-story/README.md), et son rapport ; une base unique rouverte en écriture quand la liaison Node d’Obrain le permettra.",
+      "negative": "Autre acteur, autre branche, corps périmé, espace non provisionné, écriture dupliquée, source inventée, ticket falsifié ou trop vieux : refusés avec leur motif ; rien n’est transmis ni dupliqué, et les enregistrements de la branche d’origine ne changent pas."
     },
     {
       "issue": 209,

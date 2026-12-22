@@ -34,7 +34,9 @@ export type MemoryRecord = {
   kind: 'percept' | 'decision' | 'body' | 'said' | 'heard' | 'note';
   incarnation: number; tick: number; ordinal: number;
   /** JSON, at most 16,384 characters. */
-  data: string; id: string; order: number;
+  data: string; id: string;
+  /** Fixed-width text that sorts a space by tick, incarnation, kind and ordinal. */
+  order: string;
 };
 /** Three methods. `put` keeps an identical record (`kept`) and must refuse another one under the same ID. */
 export type MemoryStore = {
@@ -44,6 +46,11 @@ export type MemoryStore = {
   recent(space: string, through: number, limit: number, cls: MemoryClass): Promise<MemoryRecord[]>;
 };
 export function createMemoryStore(): MemoryStore & {readonly size: number};
+/**
+ * Several stores read as one; only `current` is written. For a base a later session can reopen for reading
+ * but not for writing: each session writes its own segment over the closed ones. With no `current`, a write fails.
+ */
+export function createLayeredMemoryStore(layers: {earlier?: readonly Pick<MemoryStore, 'get' | 'recent'>[]; current?: MemoryStore}): MemoryStore;
 /** The same store on an `@obrain-db/js` database the host opened. Fixed queries, filtered on the space. */
 export function createObrainMemoryStore(db: {execute(query: string, parameters: object): Promise<{toArray(): any[]}> | {toArray(): any[]};
   createNode(labels: string[], properties: object): unknown; checkpoint(): unknown}): MemoryStore;

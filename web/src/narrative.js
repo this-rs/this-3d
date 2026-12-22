@@ -15,7 +15,7 @@ export const TURN_FORMAT='this.turn/1';
 export const MEMORY_CLASSES=Object.freeze(['attested','dialogue','memory','hypothesis']);
 const KINDS={attested:['percept','decision','body'],dialogue:['said','heard'],memory:['note'],hypothesis:['note']};
 const KIND_ORDER=['body','percept','decision','said','heard','note'];
-const LIMITS={chapters:32,facts:64,characters:64,text:400,note:500,data:16384,outbox:256,recall:32,notes:4,ordinal:99999,tick:9e9,contextBytes:65536};
+const LIMITS={chapters:32,facts:64,characters:64,text:400,note:500,data:16384,outbox:256,recall:32,notes:4,ordinal:99999,tick:9e9,incarnation:99999999,contextBytes:65536};
 const ENCODER=new TextEncoder();
 const scope=value=>typeof value==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(value);
 const name=value=>typeof value==='string'&&value.length<=64&&/^[a-z0-9]+(?:[-.][a-z0-9]+)*$/.test(value);
@@ -81,11 +81,14 @@ export function createStory(source){
 // --- Memory records and stores ----------------------------------------------
 const spaceOf=({world,campaign,branch,character})=>MEMORY_FORMAT+'/'+world+'/'+campaign+'/'+branch+'/'+character;
 const idOf=record=>record.space+'/'+record.incarnation+'/'+record.tick+'/'+record.kind+'/'+record.ordinal;
-// One number that orders the records of a space: by tick, then kind, then ordinal.
-const orderOf=record=>record.tick*1e6+KIND_ORDER.indexOf(record.kind)*1e5+record.ordinal;
+// One key that orders the records of a space: by tick, then incarnation, kind and ordinal. Fixed width, so
+// that it sorts as text the way it sorts as numbers; two records of a space never share it.
+const pad=(value,width)=>String(value).padStart(width,'0');
+const orderOf=record=>pad(record.tick,10)+'/'+pad(record.incarnation,8)+'/'+KIND_ORDER.indexOf(record.kind)+'/'+pad(record.ordinal,5);
+const newestFirst=(a,b)=>a.order<b.order?1:a.order>b.order?-1:0;
 function checkRecord(record,space){
   need(plain(record)&&record.space===space&&MEMORY_CLASSES.includes(record.class)&&KINDS[record.class].includes(record.kind)&&
-    int(record.incarnation,1,Number.MAX_SAFE_INTEGER)&&int(record.tick,0,LIMITS.tick)&&int(record.ordinal,0,LIMITS.ordinal)&&
+    int(record.incarnation,1,LIMITS.incarnation)&&int(record.tick,0,LIMITS.tick)&&int(record.ordinal,0,LIMITS.ordinal)&&
     typeof record.data==='string'&&record.data.length<=LIMITS.data&&record.id===idOf(record)&&record.order===orderOf(record),'invalid memory record');
   return record;
 }
@@ -102,13 +105,51 @@ export function createMemoryStore(){
     },
     async recent(space,through,limit,cls){
       return [...rows.values()].map(line=>JSON.parse(line)).filter(row=>row.space===space&&row.class===cls&&row.tick<=through)
-        .sort((a,b)=>b.order-a.order).slice(0,limit);
+        .sort(newestFirst).slice(0,limit);
     },
     async get(id){
       const line=rows.get(id);
       return line===undefined?undefined:JSON.parse(line);
     },
     get size(){return rows.size;},
+  };
+}
+
+/**
+ * Several stores read as one, only the last of which is written. For a base
+ * that a later session can reopen for reading but not for writing: each
+ * session writes its own segment over the closed ones. A record found in an
+ * earlier segment is kept there, never copied; a different fact under its
+ * anchor is refused, whichever segment holds it.
+ */
+export function createLayeredMemoryStore({earlier=[],current}={}){
+  const shaped=store=>typeof store?.get==='function'&&typeof store.recent==='function';
+  need(Array.isArray(earlier)&&earlier.length<=64&&earlier.every(shaped)&&(current===undefined||(shaped(current)&&typeof current.put==='function'))&&
+    (earlier.length>0||current!==undefined),'expected earlier stores to read and at most one current store to write');
+  const layers=current===undefined?earlier:[...earlier,current];
+  return {
+    async put(record){
+      for(const store of earlier){
+        const held=await store.get(record.id);
+        if(held===undefined)continue;
+        if(JSON.stringify(held)!==JSON.stringify(record))throw new Error('Conflicting memory record '+record.id);
+        return 'kept';
+      }
+      if(current===undefined)throw new Error('This memory is read-only: no segment is open for writing');
+      return current.put(record);
+    },
+    async get(id){
+      for(let index=layers.length-1;index>=0;index--){
+        const held=await layers[index].get(id);
+        if(held!==undefined)return held;
+      }
+      return undefined;
+    },
+    async recent(space,through,limit,cls){
+      const seen=new Map();
+      for(const store of layers)for(const row of await store.recent(space,through,limit,cls))if(!seen.has(row.id))seen.set(row.id,row);
+      return [...seen.values()].sort(newestFirst).slice(0,limit);
+    },
   };
 }
 
@@ -176,7 +217,7 @@ function createCharacterMemory(scopeOf,store,limit,saved){
   }
   const queue=(cls,kind,{incarnation,tick,ordinal=0},data)=>{
     need(MEMORY_CLASSES.includes(cls)&&KINDS[cls].includes(kind),'a '+String(cls)+' record cannot be a '+String(kind));
-    need(int(incarnation,1,Number.MAX_SAFE_INTEGER)&&int(tick,0,LIMITS.tick)&&int(ordinal,0,LIMITS.ordinal),'a record needs its incarnation, tick and ordinal');
+    need(int(incarnation,1,LIMITS.incarnation)&&int(tick,0,LIMITS.tick)&&int(ordinal,0,LIMITS.ordinal),'a record needs its incarnation, tick and ordinal');
     let line;
     try{line=JSON.stringify(data);}catch{line=undefined;}
     need(typeof line==='string'&&line.length<=LIMITS.data,'record data must be JSON within '+LIMITS.data+' characters');
@@ -240,15 +281,15 @@ function createCharacterMemory(scopeOf,store,limit,saved){
           return {...out,status,error:failure};
         }
         need(Array.isArray(rows)&&rows.length<=limit,'invalid memory result');
-        let last=Infinity;
+        let last;
         for(const row of rows){
           checkRecord(row,space);
-          need(row.class===cls&&row.tick<=through&&row.order<last,'memory out of scope or order');
+          need(row.class===cls&&row.tick<=through&&(last===undefined||row.order<last),'memory out of scope or order');
           last=row.order;
         }
         // What is still in the outbox is remembered too, and marked as not yet durable.
         const waiting=outbox.filter(row=>row.class===cls&&row.tick<=through&&!rows.some(held=>held.id===row.id));
-        out[cls]=[...rows.map(row=>[row,true]),...waiting.map(row=>[row,false])].sort((a,b)=>b[0].order-a[0].order).slice(0,limit)
+        out[cls]=[...rows.map(row=>[row,true]),...waiting.map(row=>[row,false])].sort((a,b)=>newestFirst(a[0],b[0])).slice(0,limit)
           .map(([row,durable])=>({id:row.id,kind:row.kind,incarnation:row.incarnation,tick:row.tick,data:JSON.parse(row.data),...(durable?{}:{durable:false})}));
       }
       return out;

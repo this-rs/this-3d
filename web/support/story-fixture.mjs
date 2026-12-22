@@ -18,7 +18,8 @@ export const ferry={format:STORY_FORMAT,id:'ferry',revision:3,chapters:[
   {id:'night',title:'Night',facts:[{id:'lamp-oil',text:'The lamp oil is kept in the shed.'}]}],
   characters:[
     {id:'mara',profile:{version:2,name:'Mara',role:'gate keeper',voice:'terse',goals:['reach the east road']},knows:['gate-road','lamp-oil']},
-    {id:'noor',profile:{version:1,name:'Noor',role:'ferry hand',goals:['fetch oil from the shed']},knows:['ferry-last','lamp-oil']}]};
+    {id:'noor',profile:{version:1,name:'Noor',role:'ferry hand',goals:['fetch oil from the shed']},knows:['ferry-last','lamp-oil']},
+    {id:'zed',profile:{version:1,name:'Zed',role:'passer-by'}}]};
 export const SHUT='The east gate is shut.';
 
 const seen=(context,id)=>context.observation.visible.find(pose=>pose.id===id);
@@ -65,17 +66,22 @@ export const rules={
 /**
  * Play `ticks` ticks: a character takes a turn whenever it has nothing in
  * progress, the world steps once per tick, and the outboxes are published
- * every `every` ticks. `answer(character, context)` may be asynchronous: a
- * rule, a player or a model behind a harness.
+ * every `every` ticks. `answer(character, context, decide)` may be
+ * asynchronous: a rule, a player or a model behind a harness.
  */
-export async function play(host,world,characters,ticks,{answer=(character,context)=>rules[character](context),every=30,log=[]}={}){
+export const byRule=(character,context,decide)=>{
+  const reply=rules[character](context);
+  return {reply,decision:decide(reply)};
+};
+export async function play(host,world,characters,ticks,{answer=byRule,every=30,log=[]}={}){
   const busy=new Map(characters.map(character=>[character,0]));
   for(let tick=0;tick<ticks;tick++){
     for(const character of characters){
       if(busy.get(character)>0)continue;
       const context=await host.turn(character);
-      const reply=await answer(character,context);
-      const decision=host.decide(context.ticket,reply);
+      // The answerer hands its reply to `decide` itself, so that it gets the receipt back.
+      // (It may pass the ticket as it came back to it; by default the one of the context.)
+      const {reply,decision}=await answer(character,context,(reply,ticket=context.ticket)=>host.decide(ticket,reply));
       log.push({tick:world.tick,character,context,reply,decision});
       // A walk keeps the character busy until it ends; anything else is done in a tick.
       busy.set(character,decision.status==='queued'&&decision.kind==='move'?Infinity:decision.status==='queued'&&decision.kind==='wait'?20:1);

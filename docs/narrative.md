@@ -6,7 +6,7 @@ in the world: what the **story** says it is and knows, and what it
 engine runs without this module, without a store, and without Obrain.
 
 ```js
-import {createStory, createMemoryHost, createObrainMemoryStore, createNarrativeHost} from '@this-rs/3d/narrative';
+import {createStory, createMemoryHost, createObrainMemoryStore, createLayeredMemoryStore, createNarrativeHost} from '@this-rs/3d/narrative';
 import {createCast} from '@this-rs/3d/incarnation';
 
 const story = createStory({format: 'this.story/1', id: 'ferry', revision: 3,
@@ -55,7 +55,9 @@ and no free one.
   record, `{id, missing: true}` if not.
 - **Anchor.** A record's ID is `<space>/<incarnation>/<tick>/<kind>/<ordinal>`.
   Writing the same event again stores nothing (`kept`); another fact under
-  the same anchor is refused, in the outbox and by the store.
+  the same anchor is refused, in the outbox and by the store. Records are
+  ordered by a fixed-width key of tick, incarnation, kind and ordinal, unique
+  in a space, so that two incarnations recording in the same tick never tie.
 - **Outbox.** Records are queued in the tick that produced them, in a bounded
   outbox (256 by default; a full one throws, it never drops). `flush`
   publishes it later. Recall returns store and outbox together, an unpublished
@@ -72,6 +74,12 @@ and no free one.
   database the host opened, through two fixed queries filtered on the space
   (`CharacterMemory` nodes), with a checkpoint before each write is reported.
   No schema is discovered and no query comes from a controller.
+- **Segments.** `createLayeredMemoryStore({earlier, current})` reads several
+  stores as one and writes only the last. It is for a base a later session
+  can reopen for reading but not for writing: each session writes its own
+  segment over the closed ones. A record an earlier segment holds is kept
+  there, never copied; another fact under its anchor is refused, whichever
+  segment holds it. With no `current`, a write fails and memory is `lost`.
 
 ## Restart: two saves, not one transaction
 
@@ -94,7 +102,7 @@ the host clock, and records queued, published and kept.
 
 ## Verified
 
-`cd web && node --test test/narrative.test.mjs` (7 tests), on the landing of
+`cd web && node --test test/narrative.test.mjs` (8 tests), on the landing of
 `web/support/story-fixture.mjs`: a gate shuts the way east; Mara walks into
 it, Noor goes to the shed.
 
@@ -108,6 +116,11 @@ it, Noor goes to the shed.
 - **Obrain adapter.** Exactly two query shapes, both filtered and
   parameterised; one checkpoint per write, again on a retry; a row altered in
   the base is refused when read.
+- **Segments.** Two closed segments that refuse any write and an open one:
+  read as one, newest first, bounded as one; of three records queued, the one
+  that is new goes to the open segment and the two that closed segments hold
+  are `kept` there; a conflicting fact under an anchor of a closed segment is
+  refused; with nothing open, a write is `lost` aloud.
 - **Loss and resumption.** With no store: `absent` everywhere. A store that
   fails after two writes: `lost`, three records pending, all five still
   recalled, the unpublished ones marked. The outbox refuses a seventh pending
@@ -131,7 +144,7 @@ it, Noor goes to the shed.
   the percept of the turn is the last to go; a character with no space gets
   `absent`.
 
-Thirty-eight controlled defects are in `scripts/controlled-defects.json`
+Forty-seven controlled defects are in `scripts/controlled-defects.json`
 (`--issue 190`).
 
 ## Limits
@@ -140,6 +153,10 @@ Thirty-eight controlled defects are in `scripts/controlled-defects.json`
   space, order and anchor when read. A store that returns a well-formed lie
   is believed.
 - One writer per database handle. No cross-process lock.
+- The Obrain Node binding the recipe was run with (`obrain-db/obrain` at
+  `fc29796c`) reopens a base that holds properties for reading, not for
+  writing. A campaign that spans processes therefore writes one segment per
+  session; a single base reopened for writing is not shown.
 - Recall is by recency within a class. No search, no embedding, no summary:
   a fact scrolls out of a small context unless a note keeps it. In the
   fixture a rule that read the attested event directly forgot the gate after
@@ -149,6 +166,6 @@ Thirty-eight controlled defects are in `scripts/controlled-defects.json`
 - A divergent future is detected, not garbage-collected: records later than
   a restored tick stay in the store.
 - Notes are text. Nothing checks that a note says what its source says.
-- No model was called to write this page: see the NPC recipe for the scripted
+- No model was called: see [the NPC recipe](npc-recipe.md) for the scripted
   run, the harness turn and the conditions of the separate model trial.
 - Web/Node only.

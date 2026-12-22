@@ -20,6 +20,11 @@ const vector=(value,size,limit)=>Array.isArray(value)&&value.length===size&&valu
 function need(ok,message){
   if(!ok)throw new TypeError('incarnation: '+message);
 }
+// A ticket that crossed a process boundary may come back with its keys in another order; nothing else may differ.
+const TICKET_FIELDS=['format','id','world','branch','character','incarnation','observedAt'];
+const sameTicket=(given,issued)=>Object.keys(given).length===TICKET_FIELDS.length+2&&TICKET_FIELDS.every(key=>given[key]===issued[key])&&
+  plain(given.body)&&Object.keys(given.body).length===3&&['kind','id','generation'].every(key=>given.body[key]===issued.body[key])&&
+  Array.isArray(given.capabilities)&&given.capabilities.length===issued.capabilities.length&&given.capabilities.every((item,index)=>item===issued.capabilities[index]);
 
 export function createCast(world,{worldId,branch,maxAgeTicks=300,maxPlanTicks=60,maxMillis,now=()=>performance.now(),step,checkpoint}={}){
   need(Number.isInteger(world?.tick)&&typeof world.actor==='function'&&typeof world.step==='function'&&typeof world.pose==='function'&&
@@ -176,7 +181,7 @@ export function createCast(world,{worldId,branch,maxAgeTicks=300,maxPlanTicks=60
       const row=tickets.get(ticket.id);
       if(!row)return {...loose,reason:'unknown-ticket'};
       // The cast goes by what it issued, never by what comes back.
-      if(JSON.stringify(ticket)!==JSON.stringify(row.ticket))return {...loose,reason:'forged-ticket'};
+      if(!sameTicket(ticket,row.ticket))return {...loose,reason:'forged-ticket'};
       const refuse=(reason,kind)=>{spend(row);return event(row,'rejected',reason,kind);};
       if(row.state==='used')return event(row,'rejected','already-used');
       const record=roster.get(row.ticket.character);
