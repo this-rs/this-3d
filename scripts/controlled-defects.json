@@ -8896,6 +8896,22 @@
    "fails": [
     "the ball leaves a ghost"
    ]
+  },
+  {
+   "id": "post-edges-jagged",
+   "issue": 318,
+   "why": "A pass after the picture draws it with one sample a pixel: every edge is jagged.",
+   "file": "web/src/scene-post.js",
+   "find": "samples: 4}));",
+   "replace": "samples: 0}));",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:nothing"
+   ],
+   "fails": [
+    "leaves the edges smooth"
+   ]
   }
  ]
 }

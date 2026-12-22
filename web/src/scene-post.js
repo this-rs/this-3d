@@ -1,7 +1,7 @@
 // Three realisation of scene v2 `post`, on the EffectComposer of three/addons.
 // Order: scene, ssao, dof, bloom, motion blur, tone mapping (OutputPass), then
 // one display-space finishing pass for grading, vignette, grain and outline.
-import {Vector2} from 'three';
+import {HalfFloatType, Vector2, WebGLRenderTarget} from 'three';
 import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -56,7 +56,8 @@ const hex = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#
 
 // Builds the composer for a mounted scene. The caller owns disposal.
 export function createPost(renderer, scene, camera, post, width = 1, height = 1) {
-  const composer = new EffectComposer(renderer);
+  // Four samples a pixel, as the canvas has: without them a scene loses its smooth edges as soon as a pass follows.
+  const composer = new EffectComposer(renderer, new WebGLRenderTarget(width, height, {type: HalfFloatType, samples: 4}));
   composer.setSize(width, height);
   composer.addPass(new RenderPass(scene, camera));
   const plan = postPlan(post), passes = {};

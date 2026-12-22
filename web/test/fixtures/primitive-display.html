@@ -60,8 +60,7 @@ function measured(draw, primitive, quaternion) {
   return {half: [front?.x ?? top?.x ?? 0, front?.y ?? side?.y ?? 0, side?.x ?? top?.y ?? 0],
     views: {front: front?.drawn ?? 0, side: side?.drawn ?? 0, top: top?.drawn ?? 0}};
 }
-// The red bytes of a white matte shape under one directional light: the
-// cosine between its normal and the light, sRGB encoded.
+// The red bytes of a white matte shape under one directional light.
 window.opticsShading = ({primitive, quaternion, position, up, direction}) => {
   optics.render(view(primitive, quaternion, position, up, {
     materials: [{id: 'm', baseColor: '#fff', roughness: 1}],

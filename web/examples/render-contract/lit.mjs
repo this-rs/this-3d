@@ -243,5 +243,10 @@ export function interior(ids, width, height) {
     return true;
   });
 }
+/** Pixels of an oracle away from every silhouette and every edge of a shadow. */
+export const settled = ({ids, lit}, width, height) => {
+  const inside = interior(ids, width, height), even = interior(lit.map(value => value ? 1 : 2), width, height);
+  return ids.map((id, index) => id > 0 && inside[index] && even[index]);
+};
 export const srgbToLinear = byte => { const v = byte / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
 export const linearToSrgb = value => { const v = Math.min(1, Math.max(0, value)); return 255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055); };

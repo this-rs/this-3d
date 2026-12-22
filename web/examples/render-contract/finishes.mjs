@@ -52,6 +52,8 @@ export function finishes() {
       return hard.map(value => 255 * clamp(grey + (value - grey) * .4));
     }},
     {name: 'vignette', scene: scene({post: {vignette: {strength: .8}}}), drawn: ({linear, at}) => encode(linear).map(value => value * dim(at)), empty: ({at}) => NIGHT.map(value => value * dim(at))},
+    // A pass that does nothing: the same picture, edges included.
+    {name: 'nothing', scene: scene({post: {vignette: {strength: 0}}})},
     // No formula for one pixel: what holds of the whole picture is checked by the witness.
     {name: 'agx', scene: scene({environment: {toneMapping: 'agx', exposure: 2.5}})},
     {name: 'grain', scene: scene({post: {grain: {strength: .2}}})},

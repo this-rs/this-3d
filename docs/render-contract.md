@@ -6,8 +6,8 @@ making. This page covers that first layer for a **perspective camera, a
 moving mesh, occlusion and clip planes**: node IDs and depth, judged
 separately. The orthographic counterpart is in [scene-camera.md](scene-camera.md).
 
-Colour comes after, on a lit version of the same scene and in a real
-browser: see [Colour, in WebGL](#colour-in-webgl).
+Colour comes after, on lit versions of the same scene and of a second one, and
+in real browsers: see [Matter and light](#matter-and-light).
 
 ## The contract
 
@@ -88,40 +88,56 @@ Injected by hand, 21 defects, each making a test fail:
   shape, ID order, clip planes, last hit instead of nearest. The closed-form
   anchors, the package picking or the Rust tracer object in every case.
 
-## Colour, in WebGL
+## Matter and light
 
-Two frames of the scene above (the axis frame, and one where the mesh has
-turned, the ball has moved and the camera has left the axis) under an
-ambient and a directional light, matte materials, no shadow and no effect
-(`web/examples/render-contract/lit.mjs`).
+Both renderers follow one law, so that a document looks the same in both.
 
 | Meaning | Rule |
 | --- | --- |
 | Colour values | linear RGB; a colour given as numbers is linear, a `#hex` colour is sRGB |
-| Matte surface | `baseColor × (ambient + Σ directional × max(0, n · −direction)) / π`, per channel, light colour times intensity |
+| Surface | a rough interface over a body that scatters what the interface lets through |
+| Interface | GGX facets with `α = roughness²` (roughness at least 0.045), Smith's height-correlated shadowing, Schlick's Fresnel from `f0` to 1; `f0 = ((ior−1)/(ior+1))²`, mixed with `baseColor` by `metallic` |
+| Between facets | what one bounce loses comes out in the end: the lobe is multiplied by `1 + f0·(1/E − 1)`, `E` being what white facets send back once. A white metal gives back all the light it gets |
+| Body | `(1−metallic)·(1−transmission)·baseColor/π`, times what the Fresnel term of the clear interface leaves |
+| Lamps | `directional`: `color × intensity`. `point`: divided by `max(0.01, d^decay)`, and by `(1−(d/distance)⁴)²` when it has a reach. `spot`: a smooth step from the edge of its cone to `1−penumbra` of its angle. `ambient`: even light, which the body gets less what the interface reflects of it |
+| Shadow | of the directional lamp that casts one, from nodes that cast on nodes that receive |
 | Normal | the face of a box; the sphere itself; for an inline mesh without `normals`, the area-weighted vertex normals interpolated across the triangle |
 | Output | sRGB transfer on linear values, no tone mapping unless the document asks for one |
 
-Three things are compared, pairwise, and each measure has its own threshold:
+It is the law of Three's physical material (r187), written down apart from it.
+The tracer had another one before: Lambert's for the body and a highlight of its
+own, so that the same metal was not the same in both, and even a matte wall
+differed by 3 bytes. It has it twice, on the processor
+(`crates/optics/src/interface.rs`) and in its shader
+(`web/src/optics-shader.js`), where two fits stand for the integrals `E` needs,
+to 0.004 and 0.005 of them.
 
-- **Closed form against the tracer** (`web/test/render-colour.test.mjs`).
-  The oracle shades with neither renderer: it takes from Three's ray caster
-  only which triangle a pixel centre sees, and intersects the ball as an
-  exact sphere. The tracer's stored image
-  (`crates/optics/tests/fixtures/lit-reference-tracer.json`) agrees within
-  the rounding of the file: colour 5 × 10⁻⁵, depth 5.2 µm, one pixel on an
-  edge. In Rust, the wall is also checked against the formula worked out by
-  hand, at 2 × 10⁻⁵ (`cargo test -p this-3d-optics --test lit_reference`).
-- **Real WebGL against the tracer** (`node scripts/render-colour-browser.mjs`).
-  The scene is mounted by `mountSceneV2`, drawn by the browser and read back.
+Like glTF's, the law gives too much light at a slant: a glossy white body lit
+from all around sends back up to a quarter more than it gets when seen at 84°,
+and 1 % at most within 53°.
 
-| Measure, WebGL against the tracer | Threshold | Measured (Chrome 158, llvmpipe) |
+### Who is compared with whom
+
+- **An oracle** (`web/examples/render-contract/law.mjs`, `lit.mjs`) works out
+  each pixel with neither renderer: it takes from Three's ray caster only which
+  triangle of a box or mesh a ray meets, meets spheres as spheres, and sums the
+  integrals of the law instead of fitting them. `web/test/render-colour.test.mjs`
+  holds it to what can be worked out by hand: a white furnace, the peak of a
+  highlight, no interface at all, lamps that fall off.
+- **The tracer against the oracle** (`cargo test -p this-3d-optics --test
+  matter_reference --test lit_reference`): ten scenes, a few hundred pixels of
+  each, 1 % and a thousandth allowed; the worst takes 0.7 of it (metal of
+  roughness 1), the others 0.3 at most. On the two matte frames of the reference
+  scene, colour within 7·10⁻⁴ and depth within 5.2 µm.
+- **Real WebGL against both** (`node scripts/render-colour-browser.mjs`): scenes
+  mounted by `mountSceneV2`, drawn by the browser and read back.
+
+| First surfaces and matte colour, WebGL against the tracer | Threshold | Measured (Chrome 158, llvmpipe) |
 | --- | --- | --- |
-| Silhouette: pixels covered differently, all on an edge of the reference | 6 per frame, none inside | 1 and 0 |
-| Depth along the camera axis, flat faces and mesh | 0.1 mm, plus what an eighth of a pixel of depth slope explains | 6.6 µm |
-| Depth, ball | 20 mm | 6.3 mm |
-| Colour, flat faces and mesh, sRGB bytes per channel | 5 | 3.2 |
-| Colour, ball | 6 | 2.5 |
+| Silhouette over the five frames above, two lit ones and [one of every primitive](#every-primitive-instances-and-picking): pixels on another surface, all on an edge | 6 per frame, none inside | 1 in two frames, 0 in six |
+| Depth along the camera axis, flat faces and mesh | 0.1 mm, plus what an eighth of a pixel of depth slope explains | 7.1 µm |
+| Depth, ball; cylinder, capsule, arrow, small spheres | 20 mm | 6.3 mm; 5.0 mm |
+| Colour, sRGB bytes per channel: flat faces; mesh; ball and round solids | 3.5 | 0.5; 2.8; 2.3 |
 
 The allowance on depth is for the rasteriser, not for the contract: the API
 promises four sub-pixel bits, so a vertex may be drawn a sixteenth of a pixel
@@ -129,20 +145,96 @@ from where it is, and on a surface seen at a slant the sampled point moves
 along the depth slope. At 48 × 32 one pixel is 26 cm wide on the wall. A
 face seen head-on has no slope and must be within 0.1 mm. Chrome's
 SwiftShader in CI uses that allowance (3.7 mm on the slanted wall); llvmpipe
-does not need it.
+does not need it. A pixel on the edge between two faces of one box is a blend of
+both, and counted apart (3 in the frame of every primitive).
 
-The colour gap on flat faces is real and one-sided: WebGL is darker by up to
-three bytes. Three's standard material is not a pure Lambert surface at
-roughness 1; the tracer is, to five decimal places.
+### Lamps, gloss, metal and glass
 
-Read without the sRGB transfer, the same bytes fail on colour alone, with
-depth and silhouette unchanged; the other frame's reference fails on
-silhouette. Seven faults are also shown to be caught: in the oracle, a gamma
-curve applied to linear values, a missing π, a base colour read as sRGB and
-a reversed light; in the tracer, π replaced by 3 (injected by hand); and in
-the engine a numeric colour read as sRGB and a field of view widened by two
-degrees, both replayed by CI against the browser check together with a
-renderer built per mount and a disabled effect that is drawn.
+A wall, a slab that is turned and a ball, 48 × 32 pixels, under a point lamp, a
+spot, a lamp that casts shadows, then one material after another under all three
+kinds of light. In sRGB bytes, the largest and the mean difference:
+
+| | WebGL against the law: slab | ball | WebGL against the tracer: slab | ball |
+| --- | --- | --- | --- | --- |
+| point lamp; spot; shadow | 0.5 | 2.0; 2.7; 1.7 | 0.5 | 2.0; 2.7; 1.7 |
+| satin (roughness 0.5) | 0.5, 0.4 | 1.9, 0.5 | 0.5, 0.4 | 13, 1.5 |
+| gloss (0.25) | 0.9, 0.4 | 1.8, 0.6 | 0.9, 0.4 | 34, 1.9 |
+| dense (ior 2.2, 0.4) | 0.6, 0.4 | 1.8, 0.7 | 0.6, 0.4 | 41, 4.1 |
+| metal, 0.3 | 0.5, 0.3 | 16, 2.1 | 155, 4.1 | 162, 32 |
+| metal, 0.6 | 0.7, 0.4 | 7.4, 1.5 | 45, 1.3 | 40, 21 |
+| metal, 1 | 1.1, 0.4 | 2.3, 0.6 | 1.1, 0.4 | 2.3, 0.6 |
+| half metal, 0.45 | 0.5, 0.4 | 3.7, 0.8 | 27, 0.9 | 45, 7.7 |
+
+The wall is at 0.5 everywhere: half a byte is the rounding of a byte. The first
+two columns have a threshold of 2 on the slab and 4 on the ball (20, 12 and 6
+for the three metals below roughness 1); the last two are declared, in the same
+script, and drift fails it. Two things separate the renderers, and nothing else:
+
+- **A metal of the tracer mirrors the scene**, dimmed by `(1 − roughness)²`; in
+  WebGL a metal mirrors only an environment the scene gives it.
+- **Three makes a curved surface rougher by what its normal turns within a
+  pixel**, so that a highlight smaller than a pixel does not flicker. The oracle
+  can do the same, and is then where the second column says. The tracer does
+  not: at 48 × 32, where a pixel is an eighth of the ball's radius, its
+  highlights are narrower.
+
+Next to the edge of the shadow, which WebGL blurs over the texels of its map, 3
+pixels of 90 are off by more than 8 bytes; everywhere else the shadow is in its
+place. Point and spot lamps cast no shadow in this format.
+
+**Clear glass** has no short formula once it is a ball, so the renderers are
+compared with each other: the wall behind is at 0.3 byte, a pane 3.3 (mean 3.2),
+a ball 7.2 (mean 4.1). WebGL bends what was drawn behind by a thickness, the
+tracer follows the ray through both faces. The lamp that shows in the ball is
+one or two pixels wider in WebGL; before this, the tracer did not show it.
+
+### Every primitive, instances and picking
+
+One frame holds a plane, a quad, a cylinder, a capsule, an arrow, and two nodes
+of six boxes and four spheres drawn as instances, that hide one another. WebGL
+draws each surface with its number, the tracer's: one pixel of 1,536 differs, on
+an edge. In the same page `pickSceneObject` is asked what is under the centre of
+each pixel, and names the node and the instance that WebGL drew there: 1,534
+times, and twice the floor on the very edge of it.
+
+### What a scene adds
+
+Each effect kind has its own fixture and its own fallback: see
+[scene-effects.md](scene-effects.md#fallback-of-each-kind). So has each field of
+`environment` and `post` (`web/examples/render-contract/finishes.mjs`), against
+its formula where there is one, 3 bytes allowed at each pixel:
+
+| Finish | Held to | Worst |
+| --- | --- | --- |
+| exposure; Reinhard; ACES; neutral | their published formulas | 1.0; 1.0; 1.4; 0.9 |
+| fog, linear and dense | mixed with the display colour; with light when a pass follows | 0.8, 0.6; 0.9 |
+| sky, one colour; gradient | the background from the direction one looks in | 1.1; 1.1 |
+| light from a sky of one colour | the body's share and the interface's | 0.5 |
+| grading; vignette | their formulas, on display colours | 1.3; 1.4 |
+| a pass that does nothing | the same picture within a byte, its edges still smooth | |
+| AgX | brighter stays brighter, nothing is burnt out | |
+| grain | mean 0.07, spread 14.7 bytes for 14.7; the same at the same moment only | |
+| outline; bloom; occlusion | on the edges; adds light and takes none; −9 bytes beside the ball, 0 away from it | |
+| depth of field; motion blur | as bright as before, a far edge five times softer; nothing at rest, a ghost of what moved | |
+
+The fallback is the same for all: the tracer draws the scene without the finish,
+byte for byte, and names it in `unrendered()`. What the format does not have —
+global illumination, probes, virtual shadows, clusters, area lamps, a material
+graph — is refused by both validators, never drawn without a word.
+
+That run found two defects, fixed here. With any pass after the picture, the
+empty background was encoded for the screen twice, #101827 becoming #47566d; and
+edges lost their antialiasing. They have four samples a pixel again, blended in
+light where the canvas blends display colours: up to 33 bytes brighter.
+
+### Engines and machines
+
+`node scripts/render-colour-browser.mjs blink gecko webkit` runs all of it in
+each engine. The pictures of Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over
+the same software rasteriser are within the same thresholds, and the largest
+differences are the same to the third digit.
+
+@@GPU@@
 
 ### Context loss and what stays alive
 
@@ -174,41 +266,41 @@ renderer exists, releases the scene first, then the renderer, then deletes
 whatever is left; and it starts from a reset WebGL state. The renderer is
 still disposed with the scene, and no listener stays on the canvas.
 
-### Effects
-
-Each of the seven effect kinds has its own fixture and its own fallback: see
-[scene-effects.md](scene-effects.md#fallback-of-each-kind).
-
 No speed is measured or claimed here.
 
 ## Reproduce
 
 ```sh
-cd web && node --test test/render-contract.test.mjs test/render-colour.test.mjs   # 8 tests
-cargo test -p this-3d-optics --test perspective_motion --test lit_reference          # 6 tests
+cd web && node --test test/render-contract.test.mjs test/render-colour.test.mjs   # 11 tests
+cargo test -p this-3d-optics --test perspective_motion --test lit_reference --test matter_reference --lib   # 47 tests
 node web/examples/render-contract/generate.mjs --check       # the stored reference is current, byte for byte
-node web/examples/render-contract/lit-generate.mjs --check   # so are the lit scenes
-cd web && CHROME_PATH=… node scripts/render-colour-browser.mjs   # real browser: colour, context loss, leaks, effects
+node web/examples/render-contract/lit-generate.mjs --check   # so are the lit scenes and what the law says of them
+cd web && CHROME_PATH=… node scripts/render-colour-browser.mjs   # a real browser, all of it
+node scripts/render-colour-browser.mjs gecko webkit --only=matter:spot,finishes   # others, and parts of it
 ```
+
+30 controlled defects under #318 (`scripts/check-controlled-defects.mjs --issue
+318`), five more under #172: a term of the law left out, a material or a lamp
+handed over wrong, a finish that ignores what it is asked, instances and picking,
+the double encoding above.
 
 ## Limits
 
-- **Colour is compared for matte surfaces under an ambient and a directional
-  light.** Point and spot lights, shadows, metals, gloss, transmission,
-  textures, tone mapping, environment and post-processing are not compared
-  in colour between WebGL and the tracer.
-- **One browser, one software rasteriser.** Chrome with llvmpipe or
-  SwiftShader. No GPU, no other engine, no named hardware, and so no claim
-  about speed.
-- The first-surface reference of the first sections is still a CPU ray cast
-  of the Three scene; WebGL enters for the two lit frames only.
+- **Metals and curved highlights differ between the renderers** by what the table
+  says. `clearcoat`, `sheen`, textures and normal maps are not compared: the
+  tracer does not draw them, and says so.
+- A metal of the tracer mirrors as a perfect mirror, dimmed; it does not blur.
+  A clear interface does not mirror the scene at all, only lamps.
+- Point and spot lamps cast no shadow. One directional lamp may, from one map:
+  `cascades` above 1 is admitted and drawn as 1.
+- The fogs `exp` and `height` are drawn as `exp2`; the procedural sky is Three's
+  own and is not compared.
 - The count of live objects sees creations and deletions, not bytes: it
   proves nothing is left, not how much memory a scene takes.
-- **Pixel centres only**, at 48 × 32. No antialiasing, no sub-pixel coverage.
-- Primitives covered: box, sphere, inline closed mesh. Cylinders, capsules,
-  quads, planes, arrows, instancing, assets, parenting and non-uniform scale
-  are not in this scene.
+- **Pixel centres only**, at 48 × 32, but for the finishes without a formula
+  (192 × 128). No sub-pixel coverage.
+- Assets, parenting and non-uniform scale are not in these scenes.
 - A surface cut open by the near plane is only exercised where both sides
   draw nothing behind it (back faces of a closed mesh). Open or double-sided
   meshes under clipping are not covered.
-- No timing and no named hardware.
+- No timing.
