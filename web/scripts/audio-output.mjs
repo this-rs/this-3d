@@ -41,6 +41,17 @@ function amplitude(samples) {
   }
   return 2 * Math.hypot(re, im) / weight;
 }
+/** The level of each side once it has stopped moving: on a loaded machine a sound arrives late, and may miss a beat. */
+async function level(env) {
+  const parts = samples => [0, 1, 2].map(k => amplitude(samples.subarray(k * samples.length / 3, (k + 1) * samples.length / 3)));
+  let last = [];
+  for (let k = 0; k < 25; k++) {
+    const {left, right} = await record(env, .3), sides = [left, right], now = sides.map(side => amplitude(side));
+    if (sides.every((side, at) => [...parts(side), last[at] ?? Infinity].every(value => Math.abs(value - now[at]) < 2e-4))) return now;
+    last = now;
+  }
+  throw new Error('The level never settles: ' + last);
+}
 async function serve() {
   const server = createServer(async (req, res) => {
     const {pathname} = new URL(req.url, 'http://127.0.0.1');
@@ -81,8 +92,7 @@ async function play(engine) {
     for (const [name, args] of Object.entries(CASES)) {
       await browser.evaluate((...given) => window.hear(...given), ...args);
       await wait(350);
-      const {left, right} = await record(env, .3);
-      rows.push(judge(name, args, [amplitude(left), amplitude(right)], .004));
+      rows.push(judge(name, args, await level(env), .004));
     }
     console.log(`${browser.version}, ${rows.length} places, largest difference ${Math.max(...rows.map(({error}) => error)).toExponential(1)} of full level\n${told(rows)}`);
     return browser.version;
