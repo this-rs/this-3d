@@ -81,7 +81,7 @@ cd web && node --test test/film-optics-wasm.test.mjs                 # the WebAs
 | Each effect seen separately (50°) | no film: the bed exactly. Index 1: straight chord, no reflection. No absorption: `(1−R)/(1+R)`. Dark ceiling: transmission alone. A wrong form (straight chord with the true Fresnel term) | each within 2e-5 of its own closed form, and at least 0.01 away from the reference image |
 | Thickness is seen | 1 mm over the coupon, 2 mm beside | red channel 0.525 against 0.279 at 0°, 0.471 against 0.234 at 50°, 0.642 against 0.470 at 75° |
 | WebGL against the tracer, real browser | silhouette; camera-axis depth of every interior pixel | no pixel changes hands; depth within 0.6 µm on the three frames (Chrome 158, llvmpipe) |
-| The thickness a rasteriser shows | from the film's top to the bed under it, at the nine probes | 0.99997 to 1.00001 mm where 1 mm was simulated, 1.99998 to 2.00006 mm where 2 mm was (same browser; threshold 0.02 mm) |
+| The thickness a rasteriser shows | from the film's top to the bed under it, at the nine probes | llvmpipe: 0.99997 to 1.00001 mm where 1 mm was simulated, 1.99998 to 2.00006 mm where 2 mm was. SwiftShader places a slanted surface up to 0.035 mm off. Threshold: 0.02 mm head-on, plus a sixteenth of a pixel of slope (0.2 mm at 50°) |
 | The engine's mount draws the liquid | the picture with and without the film | changes on at least 90 % of the film's pixels, on none away from it |
 | Mechanics untouched | a tray run that reads the film every 4 s with two unlike liquids, against one that never looks | identical receipts and port checkpoint over 1200 windows |
 

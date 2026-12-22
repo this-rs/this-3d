@@ -20,8 +20,10 @@ const {width, height, depthUnit} = tracer;
 const FILM = 3, BED = 1;
 
 // Thresholds. Depth in metres: a tenth of the thinnest film, plus what an eighth of a pixel of slope explains
-// (four sub-pixel bits is all a rasteriser promises). Thickness in metres, where both surfaces are level.
-const DEPTH = 1e-4, SUBPIXEL = 1 / 8, THICKNESS = 2e-5;
+// (four sub-pixel bits is all a rasteriser promises). Thickness in metres: 0.02 mm head-on; seen at a slant it
+// is the difference of two renders, each free to place a surface a thirty-second of a pixel away from where it
+// is, so a sixteenth of a pixel of slope is allowed on top (0.2 mm at 50°, a fifth of the thinnest film).
+const DEPTH = 1e-4, SUBPIXEL = 1 / 8, THICKNESS = 2e-5, SNAP = 1 / 16;
 const SILHOUETTE = 0;      // nothing but film and bed fills these frames: no pixel may change hands off an edge
 
 function judge(frame, depth, tangent) {
@@ -96,7 +98,9 @@ async function main() {
         const at = probe.pixel[1] * width + probe.pixel[0];
         assert.equal(image.ids[at], FILM);
         const shown = (under[at] - depth[at]) * cosine - .0015;
-        assert.ok(Math.abs(shown - probe.thickness) < THICKNESS, `${frame.name}, ${probe.name}: WebGL shows ${shown} m of film where ${probe.thickness} m was simulated`);
+        // Along the normal, a pixel of slope is worth pixel × tan(incidence) × cos(incidence).
+        const allowed = THICKNESS + SNAP * (frame.scene.camera.right - frame.scene.camera.left) / width * Math.sin(radians);
+        assert.ok(Math.abs(shown - probe.thickness) < allowed, `${frame.name}, ${probe.name}: WebGL shows ${shown} m of film where ${probe.thickness} m was simulated (allowed ${allowed})`);
         thickness.push({probe: probe.name, simulated: probe.thickness, shown});
       }
       // Without the film the same comparison fails on every film pixel: the measure sees the film.
