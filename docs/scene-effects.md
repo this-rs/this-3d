@@ -32,7 +32,7 @@ Every kind has its own fixture over one small lit scene
 | `particles`, `decals`, `trails`, `billboards`, `water`, `volume`, `glow` | drawn: 58 to 1,252 of 1,536 pixels change on its fixture | the scene without it, byte for byte | not drawn, reported as `effects (1: kind)`; the image is the scene without it, exactly |
 
 A kind nobody defined is refused by both validators: there is no silent
-fallback. Checked by `node scripts/render-colour-browser.cjs` in a real
+fallback. Checked by `node scripts/render-colour-browser.mjs` in a real
 browser and `cargo test -p this-3d-optics --test lit_reference`.
 
 ## Determinism

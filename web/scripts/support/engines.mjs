@@ -1,7 +1,8 @@
 // The browser engines a witness can be run in, all driven the same way: the
 // real browsers of this machine, each through the driver its makers ship.
 // Blink through Playwright, Gecko through geckodriver, WebKit through
-// WebKitWebDriver. No page is changed for one of them.
+// WebKitWebDriver on Linux and through safaridriver, as Safari, on a Mac. No
+// page is changed for one of them.
 import {spawn} from 'node:child_process';
 import {accessSync, constants, readdirSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -17,15 +18,17 @@ function miniBrowser() {
 }
 /** What there is here, by engine; undefined where it is missing. */
 export function engines() {
-  const firefox = first(process.env.FIREFOX_PATH, inPath('firefox')), gecko = first(process.env.GECKODRIVER_PATH, process.env.GECKOWEBDRIVER && join(process.env.GECKOWEBDRIVER, 'geckodriver'), inPath('geckodriver'));
-  const mini = first(process.env.WEBKIT_PATH, miniBrowser()), webkit = first(process.env.WEBKIT_DRIVER_PATH, inPath('WebKitWebDriver')), chrome = first(process.env.CHROME_PATH, inPath('google-chrome'), inPath('chromium'));
-  return {blink: chrome && {browser: chrome}, gecko: firefox && gecko && {browser: firefox, driver: gecko}, webkit: mini && webkit && {browser: mini, driver: webkit}};
+  const mac = process.platform === 'darwin', application = name => mac ? `/Applications/${name}.app/Contents/MacOS/` : '/nowhere/';
+  const firefox = first(process.env.FIREFOX_PATH, inPath('firefox'), application('Firefox') + 'firefox'), gecko = first(process.env.GECKODRIVER_PATH, process.env.GECKOWEBDRIVER && join(process.env.GECKOWEBDRIVER, 'geckodriver'), inPath('geckodriver'));
+  const mini = first(process.env.WEBKIT_PATH, miniBrowser()), webkit = first(process.env.WEBKIT_DRIVER_PATH, inPath('WebKitWebDriver')), chrome = first(process.env.CHROME_PATH, inPath('google-chrome'), inPath('chromium'), application('Google Chrome') + 'Google Chrome');
+  const safari = mac && runnable('/usr/bin/safaridriver');
+  return {blink: chrome && {browser: chrome}, gecko: firefox && gecko && {browser: firefox, driver: gecko}, webkit: safari ? {driver: safari, safari: true} : mini && webkit && {browser: mini, driver: webkit}};
 }
 const freePort = () => new Promise((ok, fail) => { const server = createServer(); server.once('error', fail).listen(0, '127.0.0.1', () => { const {port} = server.address(); server.close(() => ok(port)); }); });
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
-async function remote(engine, {browser, driver}, {env, width, height, prefs}) {
-  const port = await freePort(), child = spawn(driver, engine === 'gecko' ? ['--port', String(port), '--log', 'error'] : ['--port=' + port],
+async function remote(engine, {browser, driver, safari}, {env, width, height, prefs}) {
+  const port = await freePort(), child = spawn(driver, engine === 'gecko' ? ['--port', String(port), '--log', 'error'] : safari ? ['-p', String(port)] : ['--port=' + port],
     {stdio: ['ignore', 'ignore', 'pipe'], env: {...env, WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}});
   let said = '';
   child.stderr.on('data', chunk => { said = (said + chunk).slice(-4000); });
@@ -40,7 +43,7 @@ async function remote(engine, {browser, driver}, {env, width, height, prefs}) {
     const own = engine === 'gecko'
       ? {browserName: 'firefox', 'moz:firefoxOptions': {binary: browser, args: [], prefs: {'webgl.force-enabled': true, 'gfx.x11-egl.force-enabled': true, 'services.settings.server': 'http://127.0.0.1:9/', 'browser.shell.checkDefaultBrowser': false,
           'browser.startup.homepage_override.mstone': 'ignore', 'datareporting.policy.dataSubmissionEnabled': false, 'network.proxy.type': 0, ...prefs}}}
-      : {'webkitgtk:browserOptions': {binary: browser, args: ['--automation']}};
+      : safari ? {browserName: 'safari'} : {'webkitgtk:browserOptions': {binary: browser, args: ['--automation']}};
     const {sessionId, capabilities} = await call('POST', '/session', {capabilities: {alwaysMatch: own}}), base = '/session/' + sessionId;
     await call('POST', base + '/timeouts', {script: 120_000, pageLoad: 60_000});
     if (width) await call('POST', base + '/window/rect', {x: 0, y: 0, width, height});
@@ -58,9 +61,11 @@ async function remote(engine, {browser, driver}, {env, width, height, prefs}) {
       async close() { try { await call('DELETE', base); } catch { /* it may be gone already */ } finally { child.kill(); } }};
   } catch (error) { child.kill(); throw error; }
 }
-async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless}) {
+async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless, gpu}) {
   const {chromium} = await import('playwright-core');
-  const instance = await chromium.launch({executablePath: browser, headless, env, ...(ignore ? {ignoreDefaultArgs: ignore} : {}), args: ['--no-proxy-server', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--window-size=${width},${height}`, ...args]});
+  // Without `gpu`, a rasteriser that is the same on every machine.
+  const drawing = process.env.CHROME_ARGS?.split(' ') ?? (gpu ? ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
+  const instance = await chromium.launch({executablePath: browser, headless, env, ...(ignore ? {ignoreDefaultArgs: ignore} : {}), args: ['--no-proxy-server', ...drawing, `--window-size=${width},${height}`, ...args]});
   const page = await instance.newPage({viewport: headless ? {width, height} : null}), errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   return {engine: 'blink', version: 'chrome ' + instance.version(), goto: url => page.goto(url),
@@ -68,12 +73,13 @@ async function blink({browser}, {env, width = 1100, height = 800, args = [], ign
     title: () => page.title(), screenshot: () => page.screenshot(), close: () => instance.close()};
 }
 /**
- * Opens the browser of an engine. `headless` is for Blink alone: the others
- * have WebGL only on a display, which Xvfb is.
+ * Opens the browser of an engine. `headless` and `gpu`, the machine's own
+ * instead of a software rasteriser, are for Blink alone: the others take what
+ * the display offers, and on Linux have WebGL only on one, which Xvfb is.
  */
 export async function openEngine(engine, {env = process.env, headless = false, ...options} = {}) {
   const found = engines()[engine];
-  if (!found) throw new Error(`No ${engine} here: ${engine === 'gecko' ? 'firefox and geckodriver (FIREFOX_PATH, GECKODRIVER_PATH)' : engine === 'webkit' ? 'WebKitGTK and its driver (apt: webkit2gtk-driver)' : 'CHROME_PATH'}`);
+  if (!found) throw new Error(`No ${engine} here: ${engine === 'gecko' ? 'firefox and geckodriver (FIREFOX_PATH, GECKODRIVER_PATH)' : engine === 'webkit' ? 'WebKitGTK and its driver (apt: webkit2gtk-driver), or Safari' : 'CHROME_PATH'}`);
   return engine === 'blink' ? blink(found, {env, headless, ...options}) : remote(engine, found, {env, ...options});
 }
 /** A display of its own, for the browsers that need one. */

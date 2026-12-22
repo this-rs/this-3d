@@ -17,13 +17,14 @@ fn near(a: [f32; 3], b: [f64; 3]) {
 #[test]
 fn a_spot_light_is_a_point_light_inside_a_cone_with_a_smooth_edge() {
     // White matte floor seen from above at `x`; the lamp hangs 2 m over the
-    // origin and points down. With intensity 4 pi the axis reads exactly 1.
+    // origin and points down. With intensity 4 pi the axis reads exactly 1:
+    // an index of 1 has no interface, and seen from above that is Lambert's law.
     let view = |x: f64, penumbra: f64| {
         centre(&json!({"version":"2",
             "camera":{"position":[x,10,0],"target":[x,0,0],"up":[0,0,-1]},
             "lights":[{"kind":"spot","position":[0,2,0],"direction":[0,-3,0],"angle":30,
                 "penumbra":penumbra,"intensity":4. * std::f64::consts::PI}],
-            "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1}],
+            "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1,"ior":1}],
             "nodes":[{"id":"floor","material":"matte","primitive":{"kind":"plane","width":50,"depth":50}}]}))
     };
     let expected = |x: f64, penumbra: f64| {
@@ -62,7 +63,7 @@ fn a_hemisphere_light_fades_from_sky_to_ground_with_the_normal() {
             &json!({"version":"2","camera":{"position":eye,"target":[0,0,0],"up":up},
             "lights":[{"kind":"hemisphere","skyColor":[1,0.5,0.25],"groundColor":[0.2,0.1,0],
                 "intensity":std::f64::consts::PI}],
-            "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1}],
+            "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1,"ior":1}],
             "nodes":[{"id":"box","material":"matte","primitive":{"kind":"box"}}]}),
         )
     };
@@ -73,7 +74,7 @@ fn a_hemisphere_light_fades_from_sky_to_ground_with_the_normal() {
     let grey = centre(
         &json!({"version":"2","camera":{"position":[0,-5,0],"target":[0,0,0],"up":[0,0,1]},
         "lights":[{"kind":"hemisphere"}],
-        "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1}],
+        "materials":[{"id":"matte","baseColor":[1,1,1],"roughness":1,"ior":1}],
         "nodes":[{"id":"box","material":"matte","primitive":{"kind":"box"}}]}),
     );
     let linear = ((f64::from(0x44) / 255. + 0.055) / 1.055).powf(2.4) / std::f64::consts::PI;

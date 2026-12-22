@@ -1,18 +1,20 @@
-// The lit reference of the render contract: two frames of the perspective
-// reference scene under an ambient and a directional light, with matte
-// materials and no effect; a closed-form oracle for its colour; and one small
-// scene per effect kind. Colour is linear RGB throughout.
+// The lit reference of the render contract. Two frames of the perspective
+// reference scene, matte, under an ambient and a directional light; frames of
+// a second scene under a point light, a spot and a light that casts shadows,
+// and with one glossy, metallic or clear material after another; one small
+// scene per effect kind; and an oracle for all of them. Colour is linear RGB
+// throughout.
 //
 // The oracle shades nothing with either renderer. It asks Three's Raycaster
-// only which triangle a pixel centre sees and where, then applies the contract
-// by hand:
-//   radiance = baseColor × (ambient + Σ directional × max(0, n · −direction)) / π
-// with n the face normal of a box, the exact normal of a sphere (intersected
-// as a sphere, not as the polyhedron Three draws), and for an inline mesh
-// without normals the area-weighted vertex normals interpolated across the
-// triangle, computed here from the document's own positions and indices.
+// only which triangle of a box or mesh a ray meets and where; it meets a
+// sphere as a sphere, not as the polyhedron Three draws. The rest is the law
+// of `law.mjs`, with n the face normal of a box, the exact normal of a sphere,
+// and for an inline mesh without normals the area-weighted vertex normals
+// interpolated across the triangle, computed here from the document's own
+// positions and indices.
 import {Raycaster, Vector2, Vector3} from 'three';
 import {buildSceneV2} from '../../src/scene-v2.js';
+import {SMOOTHEST, arriving, matter, vector} from './law.mjs';
 import {frames, nodeOrder, WIDTH, HEIGHT, DEPTH_UNIT} from './reference.mjs';
 
 export {WIDTH, HEIGHT, DEPTH_UNIT, nodeOrder};
@@ -38,6 +40,56 @@ export function litFrames() {
   });
 }
 
+const GREY = {baseColor: [.55, .55, .55], roughness: 1};
+/** One material after another, on a slab that is turned and a ball, under all the light there is without a shadow. */
+export const MATTERS = {
+  satin: {baseColor: [.7, .25, .15], roughness: .5}, gloss: {baseColor: [.15, .35, .7], roughness: .25}, dense: {baseColor: [.6, .6, .3], roughness: .4, ior: 2.2},
+  iron: {baseColor: [.9, .7, .4], metallic: 1, roughness: .3}, tin: {baseColor: [.8, .82, .85], metallic: 1, roughness: .6}, slag: {baseColor: [.95, .6, .5], metallic: 1, roughness: 1},
+  half: {baseColor: [.3, .7, .5], metallic: .5, roughness: .45}};
+/** What light does on a grey scene, then what matter does under the same light. `spread` marks a frame with an edge of light. */
+export function matterFrames() {
+  const scene = (lights, material = GREY, more = {}) => ({version: '2',
+    camera: {kind: 'perspective', fov: 42, near: .1, far: 60, position: [.4, .5, 5], target: [0, 0, 0]},
+    lights, materials: [{id: 'wall', ...GREY, ...more}, {id: 'matter', ...material}],
+    nodes: [
+      {id: 'a-wall', material: 'wall', position: [0, 0, -1.6], primitive: {kind: 'box', width: 9, height: 6, depth: .2}, castsShadow: true, receivesShadow: true},
+      {id: 'b-slab', material: 'matter', position: [-1.05, -.1, .1], rotation: [-18, 28, 8], primitive: {kind: 'box', width: 1.5, height: 1.7, depth: .3}, castsShadow: true, receivesShadow: true},
+      {id: 'c-ball', material: 'matter', position: [1.05, .1, .2], primitive: {kind: 'sphere', radius: .85}, castsShadow: true, receivesShadow: true}]});
+  const even = {kind: 'ambient', intensity: .35}, sun = {kind: 'directional', direction: [.35, -.5, -1], intensity: 1.5, color: [1, .95, .85]}, lamp = {kind: 'point', position: [.2, 1.9, 2.2], intensity: 5, color: [.8, .9, 1]};
+  return [
+    {name: 'point', scene: scene([even, {...lamp, intensity: 14, distance: 7}])},
+    {name: 'spot', scene: scene([even, {kind: 'spot', position: [-.6, 1.2, 4], direction: [.1, -.25, -1], angle: 19, penumbra: .45, intensity: 70, color: [1, .9, .7]}])},
+    {name: 'shadow', scene: scene([even, {...sun, intensity: 2.6, castsShadow: true, shadowExtent: 4}])},
+    ...Object.entries(MATTERS).map(([name, material]) => ({name, scene: scene([even, sun, lamp], material)}))];
+}
+/** A pane and a ball of clear glass before the same wall, for which there is no short formula: only the two renderers are compared. */
+export function glassFrame() {
+  const [{scene}] = matterFrames().slice(-1);
+  scene.materials[1] = {id: 'matter', baseColor: [.8, .95, 1], roughness: 0, transmission: 1, ior: 1.5, thickness: .3};
+  scene.lights = [{kind: 'ambient', intensity: 1.2}, {kind: 'directional', direction: [.35, -.5, -1], intensity: 1.5}];
+  // Something to be seen through the glass, moved by what bends.
+  scene.nodes.push({id: 'd-bar', material: 'bar', position: [0, 0, -1.45], primitive: {kind: 'box', width: .35, height: 6, depth: .1}});
+  scene.materials.push({id: 'bar', baseColor: [.8, .1, .05], roughness: 1});
+  return {name: 'glass', scene};
+}
+
+/** Every other kind of primitive before the wall of the reference scene, and two nodes of many instances that overlap one another. */
+export function kindsFrame() {
+  const [{scene}] = litFrames();
+  const colours = {'a-wall': [.8, .8, .75], 'b-posts': [.85, .4, .2], 'c-tin': [.3, .6, .4], 'd-pill': [.7, .3, .6], 'e-sign': [.8, .7, .2], 'f-arrow': [.2, .5, .9], 'g-beads': [.9, .9, .9], 'h-floor': [.45, .4, .4]};
+  scene.materials = Object.entries(colours).map(([id, baseColor]) => ({id: id.slice(2), baseColor, roughness: 1}));
+  scene.nodes = [scene.nodes[0],
+    {id: 'b-posts', position: [-2.6, .9, -1.2], rotation: [0, 12, 0], primitive: {kind: 'box', width: .45, height: 2, depth: .45},
+      instances: [0, 1, 2, 3, 4, 5].map(k => ({position: [.42 * k, .12 * k, k % 2 ? .5 : 0], rotation: [0, 25 * k, 6 * k - 12], scale: [1, .6 + .1 * k, 1]}))},
+    {id: 'c-tin', position: [.55, .75, -.4], rotation: [20, 0, 15], primitive: {kind: 'cylinder', radius: .42, height: 1.1}},
+    {id: 'd-pill', position: [1.65, .7, 0], rotation: [0, 0, -25], primitive: {kind: 'capsule', radius: .34, halfHeight: .4}},
+    {id: 'e-sign', position: [2.3, 1.9, -1.2], rotation: [0, -20, 0], primitive: {kind: 'quad', width: 1.2, height: .8}},
+    {id: 'f-arrow', position: [.6, 2.05, -.6], rotation: [0, 0, -70], primitive: {kind: 'arrow', length: 1.5, radius: .09}},
+    {id: 'g-beads', position: [-1.1, .35, 1.4], primitive: {kind: 'sphere', radius: .3}, instances: [0, 1, 2, 3].map(k => ({position: [.5 * k, .1 * k, -.25 * k], scale: 1 + .15 * k}))},
+    {id: 'h-floor', position: [0, -.1, 0], primitive: {kind: 'plane', width: 9, depth: 7}}];
+  for (const node of scene.nodes) node.material = node.id.slice(2);
+  return {name: 'kinds', scene};
+}
 /** One enabled effect of each kind over the same small lit scene, and the seconds at which it is looked at. */
 export function effectCases() {
   const base = {version: '2',
@@ -58,7 +110,6 @@ export function effectCases() {
   return {base, seconds: 1.5, cases: effects.map(effect => ({kind: effect.kind, effect}))};
 }
 
-const colour = value => value === undefined ? [1, 1, 1] : value;
 /** Sum of the cross products of the faces around each vertex, normalised: larger faces weigh more. */
 function vertexNormals({positions, indices}) {
   const at = i => new Vector3(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]);
@@ -77,12 +128,18 @@ function weights(p, a, b, c) {
   const v = (d11 * d20 - d01 * d21) / det, w = (d00 * d21 - d01 * d20) / det;
   return [1 - v - w, v, w];
 }
+const SKY = [.005182, .009134, .020289], AWAY = 1e-6; // sRGB #101827, and how far a second ray starts from its surface
 /**
  * What the contract says each pixel centre shows: node ID, camera-axis depth
  * and linear RGB. `flat` is false on the ball, whose surface the two renderers
- * do not represent alike. `mutate` breaks the oracle on purpose.
+ * do not represent alike; `lit` tells the pixels that see the light that casts
+ * shadows. With `mirror`, a metal also shows the scene around it, once for
+ * each bounce, as the tracer does and WebGL does not. With `pixels`, a surface
+ * is as much rougher as its normal turns from one pixel to the next, which is
+ * what Three adds so that a highlight smaller than a pixel does not flicker,
+ * and what the tracer does not do. `mutate` breaks the oracle on purpose.
  */
-export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}) {
+export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {mirror = false, pixels = false} = {}) {
   const built = buildSceneV2(scene);
   try {
     const {camera} = built, order = nodeOrder(scene), materials = new Map(scene.materials.map(material => [material.id, material]));
@@ -90,65 +147,86 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}) {
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld(true);
     built.scene.updateMatrixWorld(true);
-    const forward = camera.getWorldDirection(new Vector3()), caster = new Raycaster(), roots = [...built.objects.values()];
-    const spheres = new Map(scene.nodes.filter(node => node.primitive?.kind === 'sphere')
-      .map(node => [node.id, {centre: new Vector3(...(node.position ?? [0, 0, 0])), radius: node.primitive.radius ?? .5}]));
-    const meshes = new Map(scene.nodes.filter(node => node.mesh && !node.mesh.normals).map(node => [node.id, {mesh: node.mesh, normals: vertexNormals(node.mesh)}]));
-    const ids = [], depth = [], rgb = [], flat = [];
-    const normal = new Vector3(), point = new Vector3();
+    const {dot, add, unit} = vector, forward = camera.getWorldDirection(new Vector3()).toArray(), caster = new Raycaster();
+    const nodes = scene.nodes.map(node => {
+      const object = built.objects.get(node.id), ball = node.primitive?.kind === 'sphere' ? {centre: node.position ?? [0, 0, 0], radius: node.primitive.radius ?? .5} : null;
+      return {node, object, ball, material: materials.get(node.material), normals: node.mesh && !node.mesh.normals ? vertexNormals(node.mesh) : null};
+    });
+    /** The first surface along a ray, and its normal: a front face, beyond `near` along the camera axis for a primary ray. */
+    const nearest = (origin, direction, {near = 0, far = Infinity, blockers = false} = {}) => {
+      let best = null;
+      for (const each of nodes) {
+        if (blockers && !each.node.castsShadow) continue;
+        if (each.ball) {
+          const {centre, radius} = each.ball, offset = add(origin, centre, -1), b = dot(offset, direction), root = b * b - dot(offset, offset) + radius ** 2;
+          const distance = -b - Math.sqrt(Math.max(0, root));
+          if (root <= 0 || distance <= near || distance >= (best?.distance ?? far)) continue;
+          const point = add(origin, direction, distance);
+          best = {each, distance, point, normal: unit(add(point, centre, -1))};
+          continue;
+        }
+        caster.set(new Vector3(...origin), new Vector3(...direction));
+        const hit = caster.intersectObject(each.object, true).find(({distance}) => distance > near);
+        if (!hit || hit.distance >= (best?.distance ?? far)) continue;
+        const normal = new Vector3();
+        if (each.normals) {
+          const {positions} = each.node.mesh, {a, b, c} = hit.face, corner = i => new Vector3(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]);
+          const [wa, wb, wc] = weights(hit.object.worldToLocal(hit.point.clone()), corner(a), corner(b), corner(c));
+          normal.addScaledVector(each.normals[a], wa).addScaledVector(each.normals[b], wb).addScaledVector(each.normals[c], wc).normalize();
+        } else normal.copy(hit.face.normal);
+        best = {each, distance: hit.distance, point: hit.point.toArray(), normal: normal.transformDirection(hit.object.matrixWorld).toArray()};
+      }
+      return best;
+    };
+    const decode = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+    /** Radiance of a surface towards `eye`, and whether every light that casts shadows reaches it. */
+    const shade = ({each, point, normal}, direction, bounces, turn = 0) => {
+      const {roughness: smooth = .65} = each.material, material = {...each.material, roughness: turn ? Math.min(1, Math.max(smooth, SMOOTHEST) + turn) : smooth};
+      if (mutate.albedoAsSrgb) material.baseColor = material.baseColor.map(decode);
+      const eye = direction.map(value => -value), surface = matter(material, normal, eye, mutate), sum = [0, 0, 0];
+      let lit = true;
+      for (const light of scene.lights) {
+        const beam = arriving(light, point, mutate);
+        if (!beam) continue;
+        if (!beam.direction) { for (let k = 0; k < 3; k++) sum[k] += surface.around[k] * beam.power[k]; continue; }
+        const cosine = dot(normal, beam.direction);
+        if (light.castsShadow && each.node.receivesShadow && (cosine <= 0 || nearest(add(point, normal, AWAY), beam.direction, {blockers: true}))) { lit = false; if (!mutate.noShadow) continue; }
+        if (cosine <= 0) continue;
+        const towards = surface.towards(beam.direction);
+        for (let k = 0; k < 3; k++) sum[k] += towards[k] * cosine * beam.power[k];
+      }
+      const {metallic = 0, roughness = .65, baseColor} = material;
+      if (mirror && metallic > 0 && bounces > 0) {
+        const next = unit(add(direction, normal, -2 * dot(direction, normal))), seen = nearest(add(point, normal, AWAY), next), share = metallic * (1 - roughness) ** 2;
+        const shown = seen ? shade(seen, next, bounces - 1).sum : SKY;
+        for (let k = 0; k < 3; k++) sum[k] += baseColor[k] * share * shown[k];
+      }
+      return {sum, lit};
+    };
+    const rays = [];
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       caster.setFromCamera(new Vector2((x + .5) / width * 2 - 1, 1 - (y + .5) / height * 2), camera);
-      const {origin, direction} = caster.ray;
-      let seen = null;
-      for (const hit of caster.intersectObjects(roots, true)) {
-        const along = hit.distance * direction.dot(forward);
-        if (along < camera.near || along > camera.far) continue;
-        let object = hit.object;
-        while (object && !built.objects.has(object.name)) object = object.parent;
-        seen = {id: object.name, along, hit};
-        break;
-      }
-      if (!seen) { ids.push(0); depth.push(0); rgb.push([0, 0, 0]); flat.push(false); continue; }
-      const sphere = spheres.get(seen.id);
-      if (sphere) {
-        // Exact sphere: nearest root of |origin + t direction − centre| = radius.
-        const offset = origin.clone().sub(sphere.centre), b = offset.dot(direction), c = offset.lengthSq() - sphere.radius ** 2;
-        const root = b * b - c;
-        if (root < 0) { ids.push(order.indexOf(seen.id) + 1); depth.push(seen.along); rgb.push(null); flat.push(false); continue; }
-        const t = -b - Math.sqrt(root);
-        point.copy(direction).multiplyScalar(t).add(origin);
-        normal.copy(point).sub(sphere.centre).normalize();
-        seen.along = t * direction.dot(forward);
-      } else if (meshes.has(seen.id)) {
-        const {mesh, normals} = meshes.get(seen.id), {a, b, c} = seen.hit.face;
-        const corner = i => new Vector3(mesh.positions[3 * i], mesh.positions[3 * i + 1], mesh.positions[3 * i + 2]);
-        const local = seen.hit.object.worldToLocal(seen.hit.point.clone());
-        const [wa, wb, wc] = weights(local, corner(a), corner(b), corner(c));
-        normal.set(0, 0, 0).addScaledVector(normals[a], wa).addScaledVector(normals[b], wb).addScaledVector(normals[c], wc)
-          .normalize().transformDirection(seen.hit.object.matrixWorld);
-      } else normal.copy(seen.hit.face.normal).transformDirection(seen.hit.object.matrixWorld);
-      const albedo = materials.get(scene.nodes.find(node => node.id === seen.id).material).baseColor;
-      const sum = [0, 0, 0];
-      for (const light of scene.lights) {
-        const tint = colour(light.color), power = light.intensity ?? 1;
-        let cosine = 1;
-        if (light.kind === 'directional') {
-          const towards = new Vector3(...light.direction).normalize().multiplyScalar(mutate.lightReversed ? 1 : -1);
-          cosine = Math.max(0, normal.dot(towards));
-        }
-        for (let k = 0; k < 3; k++) sum[k] += tint[k] * power * cosine;
-      }
-      const decode = v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
-      rgb.push(sum.map((irradiance, k) => {
-        const base = mutate.albedoAsSrgb ? decode(albedo[k]) : albedo[k];
-        const value = base * irradiance / (mutate.noPi ? 1 : Math.PI);
-        return mutate.gamma ? value ** (1 / 2.2) : value;
-      }));
-      ids.push(order.indexOf(seen.id) + 1);
-      depth.push(seen.along);
-      flat.push(!sphere);
+      const origin = caster.ray.origin.toArray(), direction = caster.ray.direction.toArray(), along = dot(direction, forward);
+      const seen = nearest(origin, direction, {near: camera.near / along, far: camera.far / along});
+      rays.push({seen, direction, along, view: seen && pixels ? new Vector3(...seen.normal).transformDirection(camera.matrixWorldInverse).toArray() : null});
     }
-    return {ids, depth, rgb, flat};
+    // A graphics processor draws two by two pixels, counted from the bottom left, and compares within them; a flat face does not turn.
+    const turned = (x, y) => {
+      if (!rays[y * width + x].seen.each.ball && !rays[y * width + x].seen.each.normals) return 0;
+      const here = rays[y * width + x], beside = rays[y * width + (x ^ 1)], above = rays[(height - 1 - ((height - 1 - y) ^ 1)) * width + x];
+      return Math.max(0, ...[beside, above].flatMap(other => other?.seen?.each === here.seen.each ? here.view.map((value, k) => Math.abs(value - other.view[k])) : []));
+    };
+    const ids = [], depth = [], rgb = [], flat = [], lit = [];
+    for (const [index, {seen, direction, along}] of rays.entries()) {
+      if (!seen) { ids.push(0); depth.push(0); rgb.push([0, 0, 0]); flat.push(false); lit.push(false); continue; }
+      const shown = shade(seen, direction, 6, pixels ? turned(index % width, index / width | 0) : 0);
+      ids.push(order.indexOf(seen.each.node.id) + 1);
+      depth.push(seen.distance * along);
+      rgb.push(shown.sum.map(value => mutate.noPi ? value * Math.PI : mutate.gamma ? value ** (1 / 2.2) : value));
+      flat.push(!seen.each.ball);
+      lit.push(shown.lit);
+    }
+    return {ids, depth, rgb, flat, lit};
   } finally { built.dispose(); }
 }
 

@@ -1,5 +1,6 @@
 //! Primary, shadow, reflected and transmitted rays in world metres, against
 //! analytic solids and triangle meshes.
+use crate::interface::Interface;
 use crate::scene::{Candidates, Light, Object, Scene, Shape, Surface};
 use glam::DVec3 as V;
 
@@ -457,17 +458,14 @@ impl Scene {
 
     /// `n` shades; `face` is the geometric normal on the same side, from
     /// which shadow rays leave.
-    fn direct(&self, h: Hit, n: V, face: V, view: V) -> V {
+    fn direct(&self, h: Hit, n: V, face: V, view: V, inside: bool) -> V {
         let object = &self.objects[h.object];
-        let m = &object.surface;
+        let interface = Interface::new(&object.surface, n, view, inside);
         let mut sum = V::ZERO;
-        let base = m.color * (1. - m.metal);
-        let gloss = (1. - m.roughness).powi(2);
-        let f0 = V::splat(((m.ior - 1.) / (m.ior + 1.)).powi(2)).lerp(m.color, m.metal);
         for light in &self.lights {
             let (l, power, shadow) = match *light {
                 Light::Ambient(power) => {
-                    sum += power * base;
+                    sum += power * interface.ambient;
                     continue;
                 }
                 Light::Directional {
@@ -534,7 +532,7 @@ impl Scene {
                     )
                 }
                 Light::Hemisphere { sky, ground } => {
-                    sum += ground.lerp(sky, 0.5 * n.y + 0.5) * base;
+                    sum += ground.lerp(sky, 0.5 * n.y + 0.5) * interface.ambient;
                     continue;
                 }
             };
@@ -550,13 +548,9 @@ impl Scene {
             } else {
                 V::ONE
             };
-
-            let half = (l + view).normalize_or_zero();
-            let spec = n.dot(half).max(0.).powf(4. + 124. * gloss) * gloss;
-
-            sum += (base + f0 * spec * 8.) * cos * power * shadow;
+            sum += interface.reflect(l) * cos * power * shadow;
         }
-        sum / std::f64::consts::PI
+        sum
     }
 
     pub fn shade(&self, ray: Ray, hit: Hit) -> V {
@@ -592,8 +586,9 @@ impl Scene {
             })
         };
         let mut result = m.emission;
-        if m.transmit < 1. {
-            result += self.direct(h, shading, normal, -d) * (1. - m.transmit);
+        let inside = m.transmit > 0. && !entering;
+        if m.transmit < 1. || !inside {
+            result += self.direct(h, shading, normal, -d, inside);
         }
         let mut reflect = V::ZERO;
         if m.transmit > 0. {

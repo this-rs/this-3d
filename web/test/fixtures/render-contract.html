@@ -7,6 +7,7 @@
 <script type="module">
 import {FloatType, NearestFilter, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
 import {buildSceneV2, mountSceneV2} from '/src/scene-v2.js';
+import {pickSceneObject} from '/src/three.js';
 
 // Every WebGL object created and deleted, per context: what is still alive is counted, not inferred.
 // A lost context takes its objects with it: they are forgotten at the loss, by epoch.
@@ -80,26 +81,47 @@ window.renderContract = {
     await restored;
     return {during, after: gl.isContextLost()};
   },
-  /** Camera-axis depth in metres of what WebGL rasterises, from the scene the engine builds. */
-  depth(scene, width, height) {
+  /**
+   * What WebGL rasterises of the scene the engine builds: which surface, numbered as the tracer numbers them (nodes in
+   * lexical order of their IDs, each instance for one), and its depth in metres along the camera axis. With `picks`, also
+   * what `pickSceneObject` finds at the centre of each pixel, numbered the same way.
+   */
+  surfaces(scene, width, height, {picks = false} = {}) {
     const built = buildSceneV2(scene);
     const renderer = new WebGLRenderer({canvas: document.getElementById('depth'), antialias: false});
     const target = new WebGLRenderTarget(width, height, {type: FloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter});
-    const material = new ShaderMaterial({
-      vertexShader: 'varying float along; void main(){ vec4 eye = modelViewMatrix * vec4(position, 1.0); along = -eye.z; gl_Position = projectionMatrix * eye; }',
-      fragmentShader: 'varying float along; void main(){ gl_FragColor = vec4(along, 0.0, 0.0, 1.0); }'});
+    const owned = [], first = new Map();
+    let next = 1;
+    for (const node of [...scene.nodes].sort((a, b) => a.id < b.id ? -1 : 1)) { first.set(node.id, next); next += node.instances?.length ?? 1; }
+    for (const [id, object] of built.objects) if (object.isMesh) {
+      object.material = new ShaderMaterial({uniforms: {number: {value: first.get(id)}}, side: object.material.side,
+        vertexShader: `uniform float number; varying float along; flat out float surface;
+          void main(){ vec4 place = vec4(position, 1.0); surface = number;
+          #ifdef USE_INSTANCING
+            place = instanceMatrix * place; surface += float(gl_InstanceID);
+          #endif
+            vec4 eye = modelViewMatrix * place; along = -eye.z; gl_Position = projectionMatrix * eye; }`,
+        fragmentShader: 'varying float along; flat in float surface; void main(){ gl_FragColor = vec4(surface, along, 0.0, 1.0); }'});
+      owned.push(object.material);
+    }
     try {
       renderer.setPixelRatio(1); renderer.setSize(width, height, false);
       built.camera.aspect = width / height; built.camera.updateProjectionMatrix();
-      built.scene.overrideMaterial = material;
       built.scene.background = null;
       renderer.setRenderTarget(target); renderer.setClearColor(0x000000, 1); renderer.clear();
       renderer.render(built.scene, built.camera);
-      const raw = new Float32Array(width * height * 4), out = new Array(width * height);
+      const raw = new Float32Array(width * height * 4), ids = new Array(width * height), depth = new Array(width * height), found = [];
       renderer.readRenderTargetPixels(target, 0, 0, width, height, raw);
-      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) out[y * width + x] = raw[4 * ((height - 1 - y) * width + x)];
-      return out;
-    } finally { material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const from = 4 * ((height - 1 - y) * width + x);
+        ids[y * width + x] = raw[from]; depth[y * width + x] = raw[from + 1];
+        if (!picks) continue;
+        // The page is wider than the picture and does not start at its corner: a pointer is where it is on the page.
+        const hit = pickSceneObject(built.camera, built.objects, {clientX: 30 + 7 * (x + .5), clientY: 12 + 7 * (y + .5), rect: {left: 30, top: 12, width: 7 * width, height: 7 * height}});
+        found.push(hit ? first.get(hit.id) + (hit.instanceId ?? 0) : 0);
+      }
+      return {ids, depth, ...(picks ? {picks: found} : {})};
+    } finally { for (const material of owned) material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
   },
   /** WebGL objects of the view's context that were created and not deleted. */
   live() { return {...counts(view.getContext('webgl2'))}; },

@@ -1,11 +1,12 @@
 //! Colour of the lit reference scene: an ambient and a directional light on
-//! matte surfaces, no effect, on two frames of the perspective reference.
+//! matte surfaces, no effect, on two frames of the perspective reference; one
+//! frame of every primitive and of instances; one frame of clear glass.
 //!
 //! `fixtures/lit-reference-scenes.json` is written by
 //! `web/examples/render-contract/lit-generate.mjs`. The tracer's image of
 //! those scenes is stored in `fixtures/lit-reference-tracer.json`, where a
 //! real browser compares it with what WebGL draws
-//! (`web/scripts/render-colour-browser.cjs`) and a closed-form oracle with
+//! (`web/scripts/render-colour-browser.mjs`) and a closed-form oracle with
 //! what the contract says (`web/test/render-colour.test.mjs`). Rewrite it with
 //! `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test lit_reference`.
 //!
@@ -77,6 +78,7 @@ fn the_stored_image_of_the_lit_reference_is_what_the_tracer_draws() {
         .as_array()
         .unwrap()
         .iter()
+        .chain([&doc["kinds"], &doc["glass"]])
         .map(|frame| {
             let mut stored = quantised(
                 &trace(&frame["scene"], width, height),
@@ -108,11 +110,13 @@ fn the_stored_image_of_the_lit_reference_is_what_the_tracer_draws() {
 }
 
 #[test]
-fn a_flat_matte_face_reads_base_colour_times_irradiance_over_pi() {
+fn a_flat_matte_face_is_nearly_lambert_s_and_never_brighter() {
     // The wall faces +Z. Under ambient 0.6 and a 2.2 directional light of
     // colour (1, 0.95, 0.85) along (-0.4, -0.7, -0.6), every pixel of it is
-    // base colour x (0.6 + 2.2 x tint x 0.6 / |direction|) / pi, wherever the
-    // camera stands. Worked out here, not read from a renderer.
+    // about base colour x (0.6 + 2.2 x tint x 0.6 / |direction|) / pi, wherever
+    // the camera stands: Lambert's law, less the 1 to 3 % that the interface over
+    // even the roughest body keeps from it at these angles. The whole law, on
+    // every kind of matter, is in `matter_reference.rs`.
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let (width, height) = size(&doc);
     let cosine = 0.6 / (0.4f64 * 0.4 + 0.7 * 0.7 + 0.6 * 0.6).sqrt();
@@ -129,8 +133,9 @@ fn a_flat_matte_face_reads_base_colour_times_irradiance_over_pi() {
             }
             seen += 1;
             for k in 0..3 {
+                let share = f64::from(color[k]) / expected[k];
                 assert!(
-                    (f64::from(color[k]) - expected[k]).abs() < 2e-5,
+                    (0.97..0.99).contains(&share),
                     "{}: {color:?} against {expected:?}",
                     frame["name"]
                 );

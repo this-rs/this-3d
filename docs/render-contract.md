@@ -112,7 +112,7 @@ Three things are compared, pairwise, and each measure has its own threshold:
   the rounding of the file: colour 5 × 10⁻⁵, depth 5.2 µm, one pixel on an
   edge. In Rust, the wall is also checked against the formula worked out by
   hand, at 2 × 10⁻⁵ (`cargo test -p this-3d-optics --test lit_reference`).
-- **Real WebGL against the tracer** (`node scripts/render-colour-browser.cjs`).
+- **Real WebGL against the tracer** (`node scripts/render-colour-browser.mjs`).
   The scene is mounted by `mountSceneV2`, drawn by the browser and read back.
 
 | Measure, WebGL against the tracer | Threshold | Measured (Chrome 158, llvmpipe) |
@@ -188,7 +188,7 @@ cd web && node --test test/render-contract.test.mjs test/render-colour.test.mjs 
 cargo test -p this-3d-optics --test perspective_motion --test lit_reference          # 6 tests
 node web/examples/render-contract/generate.mjs --check       # the stored reference is current, byte for byte
 node web/examples/render-contract/lit-generate.mjs --check   # so are the lit scenes
-cd web && CHROME_PATH=… node scripts/render-colour-browser.cjs   # real browser: colour, context loss, leaks, effects
+cd web && CHROME_PATH=… node scripts/render-colour-browser.mjs   # real browser: colour, context loss, leaks, effects
 ```
 
 ## Limits

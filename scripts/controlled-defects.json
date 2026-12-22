@@ -1000,7 +1000,7 @@
    "replace": "Array.isArray(v)?new Color().setRGB(v[0],v[1],v[2],'srgb'):new Color(v?.startsWith('#')?v:'#'+(v??'ffffff'));",
    "command": [
     "node",
-    "scripts/render-colour-browser.cjs"
+    "scripts/render-colour-browser.mjs"
    ],
    "fails": [
     "colour"
@@ -1015,7 +1015,7 @@
    "replace": ":new PerspectiveCamera((c.fov??45)+2,1,c.near??.1,c.far??100);",
    "command": [
     "node",
-    "scripts/render-colour-browser.cjs"
+    "scripts/render-colour-browser.mjs"
    ],
    "fails": [
     "silhouette"
@@ -1030,7 +1030,7 @@
    "replace": "finally{renderer?.dispose();}",
    "command": [
     "node",
-    "scripts/render-colour-browser.cjs"
+    "scripts/render-colour-browser.mjs"
    ],
    "fails": [
     "what stays after dispose does not grow"
@@ -1045,7 +1045,7 @@
    "replace": "item.object.visible=true;",
    "command": [
     "node",
-    "scripts/render-colour-browser.cjs"
+    "scripts/render-colour-browser.mjs"
    ],
    "fails": [
     "disabled is the scene without it"
@@ -1060,7 +1060,7 @@
    "replace": "",
    "command": [
     "node",
-    "scripts/render-colour-browser.cjs"
+    "scripts/render-colour-browser.mjs"
    ],
    "fails": [
     "a scene mounted after a scene with a trail is drawn the same"
