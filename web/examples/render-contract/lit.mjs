@@ -59,7 +59,7 @@ export function matterFrames() {
   return [
     {name: 'point', scene: scene([even, {...lamp, intensity: 14, distance: 7}])},
     {name: 'spot', scene: scene([even, {kind: 'spot', position: [-.6, 1.2, 4], direction: [.1, -.25, -1], angle: 19, penumbra: .45, intensity: 70, color: [1, .9, .7]}])},
-    {name: 'shadow', scene: scene([even, {...sun, intensity: 2.6, castsShadow: true, shadowExtent: 4}])},
+    {name: 'shadow', scene: scene([even, {...sun, direction: [.95, -.35, -1], intensity: 2.6, castsShadow: true, shadowExtent: 4}])},
     ...Object.entries(MATTERS).map(([name, material]) => ({name, scene: scene([even, sun, lamp], material)}))];
 }
 /** A pane and a ball of clear glass before the same wall, for which there is no short formula: only the two renderers are compared. */
@@ -133,7 +133,8 @@ const SKY = [.005182, .009134, .020289], AWAY = 1e-6; // sRGB #101827, and how f
  * What the contract says each pixel centre shows: node ID, camera-axis depth
  * and linear RGB. `flat` is false on the ball, whose surface the two renderers
  * do not represent alike; `lit` tells the pixels that see the light that casts
- * shadows. With `mirror`, a metal also shows the scene around it, once for
+ * shadows; `seen` has the material, the normal and the direction to the eye.
+ * With `mirror`, a metal also shows the scene around it, once for
  * each bounce, as the tracer does and WebGL does not. With `pixels`, a surface
  * is as much rougher as its normal turns from one pixel to the next, which is
  * what Three adds so that a highlight smaller than a pixel does not flicker,
@@ -216,8 +217,9 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {m
       const here = rays[y * width + x], beside = rays[y * width + (x ^ 1)], above = rays[(height - 1 - ((height - 1 - y) ^ 1)) * width + x];
       return Math.max(0, ...[beside, above].flatMap(other => other?.seen?.each === here.seen.each ? here.view.map((value, k) => Math.abs(value - other.view[k])) : []));
     };
-    const ids = [], depth = [], rgb = [], flat = [], lit = [];
+    const ids = [], depth = [], rgb = [], flat = [], lit = [], sight = [];
     for (const [index, {seen, direction, along}] of rays.entries()) {
+      sight.push({direction, ...(seen ? {material: seen.each.material, normal: seen.normal, eye: direction.map(value => -value)} : {})});
       if (!seen) { ids.push(0); depth.push(0); rgb.push([0, 0, 0]); flat.push(false); lit.push(false); continue; }
       const shown = shade(seen, direction, 6, pixels ? turned(index % width, index / width | 0) : 0);
       ids.push(order.indexOf(seen.each.node.id) + 1);
@@ -226,7 +228,7 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {m
       flat.push(!seen.each.ball);
       lit.push(shown.lit);
     }
-    return {ids, depth, rgb, flat, lit};
+    return {ids, depth, rgb, flat, lit, seen: sight};
   } finally { built.dispose(); }
 }
 

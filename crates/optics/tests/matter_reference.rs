@@ -48,9 +48,7 @@ fn lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart() {
             let points: Vec<usize> = list("points")
                 .map(|p| p.as_u64().unwrap() as usize)
                 .collect();
-            let expected: Vec<f64> = list("colour")
-                .map(|c| c.as_f64().unwrap() * unit)
-                .collect();
+            let expected: Vec<f64> = list("colour").map(|c| c.as_f64().unwrap() * unit).collect();
             assert!(points.len() > 200 && expected.len() == 3 * points.len());
             let drawn = traced(&frame["scene"], size("width"), size("height"), &points);
             (frame["name"].as_str().unwrap(), expected, drawn)

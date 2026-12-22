@@ -31,10 +31,7 @@ const GRAZING: [[f64; 4]; 4] = [
 /// part that one bounce does not send back out, and the part of the rest that
 /// Schlick's grazing term weighs. Fits of the integrals, to 0.004 and 0.005.
 fn albedo(roughness: f64, cos: f64) -> (f64, f64) {
-    let (r, cos) = (
-        roughness.clamp(SMOOTHEST, 1. - EDGE),
-        cos.clamp(EDGE, 1.),
-    );
+    let (r, cos) = (roughness.clamp(SMOOTHEST, 1. - EDGE), cos.clamp(EDGE, 1.));
     let alpha = r * r;
     let t = cos / (cos + alpha);
     let powers = |x: f64| DVec4::new(1., x, x * x, x * x * x);
@@ -162,7 +159,9 @@ mod tests {
                 let (m, view) = (surface(roughness, 1., 1., 1.5), seen_at(cos));
                 let interface = Interface::new(&m, V::Y, view, false);
                 let mut sum = 0.;
-                around(400, |light, weight| sum += interface.reflect(light).x * weight);
+                around(400, |light, weight| {
+                    sum += interface.reflect(light).x * weight
+                });
                 assert!(
                     (sum - 1.).abs() < 0.012,
                     "roughness {roughness}, cosine {cos}: {sum}"
@@ -178,7 +177,9 @@ mod tests {
                 let (m, view) = (surface(roughness, 0., 1., 1.5), seen_at(cos));
                 let interface = Interface::new(&m, V::Y, view, false);
                 let mut sum = 0.;
-                around(300, |light, weight| sum += interface.reflect(light).x * weight);
+                around(300, |light, weight| {
+                    sum += interface.reflect(light).x * weight
+                });
                 // The mix of glTF weighs the body by the angle to the half vector: at 84 degrees a
                 // glossy white gives back a quarter more than it gets. Within 53 degrees, 1 % at most.
                 let most = if cos < 0.6 { 1.28 } else { 1.01 };
@@ -236,7 +237,10 @@ mod tests {
         let expected = fresnel * interface.again.x
             / (PI * a2 * 4. * cos * (a2 + (1. - a2) * cos * cos).sqrt());
         let peak = interface.reflect(mirror).x;
-        assert!((peak / expected - 1.).abs() < 1e-12, "{peak} for {expected}");
+        assert!(
+            (peak / expected - 1.).abs() < 1e-12,
+            "{peak} for {expected}"
+        );
         for tilt in [-0.2, -0.05, 0.05, 0.2] {
             let turned = glam::DQuat::from_rotation_z(tilt) * mirror;
             assert!(interface.reflect(turned).x < peak);

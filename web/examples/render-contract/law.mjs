@@ -53,7 +53,8 @@ export function matter({baseColor = [1, 1, 1], metallic = 0, roughness = .65, io
   // Even light: the interface keeps what it reflects, once and after more bounces.
   const once = clear * (whole - grazing) + grazing, mean = clear + (1 - clear) / 21, kept = once + once * mean / (1 - lost * mean) * lost;
   return {
-    around: body.map(value => mutate.noFresnel ? value : value * (1 - kept)),
+    /** Share of even light that the body sends back, over pi, and that the interface of a clear body reflects. */
+    around: body.map(value => mutate.noFresnel ? value : value * (1 - kept)), kept,
     towards(light) {
       const half = unit(add(light, eye)), nl = clamp(dot(normal, light)), nh = clamp(dot(normal, half)), vh = dot(eye, half);
       const facets = a2 / (PI * pow(nh * nh * (a2 - 1) + 1, 2));

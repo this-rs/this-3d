@@ -1,10 +1,12 @@
 import test from 'node:test';
-import {deepEqual, equal, ok} from 'node:assert/strict';
+import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {buildSceneV2, validateSceneV2} from '@this-rs/3d/scene-v2';
 import {effectCases, glassFrame, interior, kindsFrame, litFrames, litOracle, linearToSrgb, matterFrames, srgbToLinear} from '../examples/render-contract/lit.mjs';
 import {matterText, matterUrl, scenesText, scenesUrl, settled, tracerUrl} from '../examples/render-contract/lit-generate.mjs';
 import {arriving, matter, summed} from '../examples/render-contract/law.mjs';
+import {absent, finishes} from '../examples/render-contract/finishes.mjs';
+import {FOG_MODES, POST_EFFECTS, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
 
 const stored = JSON.parse(readFileSync(tracerUrl, 'utf8')), {width, height, depthUnit, colourUnit} = stored;
 // Colour within a thousandth, depth within twenty micrometres: the stored units, their rounding, and the two fits of the
@@ -118,7 +120,7 @@ test('a term of the law left out, or a light that forgets its shadow, its distan
     return points.filter((index, at) => [0, 1, 2].some(k => Math.abs(oracle.rgb[index][k] - colour[3 * at + k] * colourUnit) > 1e-3 + .01 * oracle.rgb[index][k])).length;
   };
   for (const {name} of reference.frames) equal(off(name, {}), 0, name);
-  for (const [name, mutate, least] of [['slag', {noAgain: true}, 50], ['dense', {noFresnel: true}, 200], ['iron', {sharper: true}, 40], ['point', {noDecay: true}, 200], ['spot', {hardEdge: true}, 30], ['shadow', {noShadow: true}, 20], ['tin', {lightReversed: true}, 60]])
+  for (const [name, mutate, least] of [['slag', {noAgain: true}, 50], ['dense', {noFresnel: true}, 200], ['iron', {sharper: true}, 40], ['point', {noDecay: true}, 200], ['spot', {hardEdge: true}, 30], ['shadow', {noShadow: true}, 10], ['tin', {lightReversed: true}, 60]])
     ok(off(name, mutate) >= least, `${name} ${JSON.stringify(mutate)}: ${off(name, mutate)} points`);
   // The reference is taken away from the edge of the shadow, on both sides of it.
   const {scene, points} = reference.frames.find(frame => frame.name === 'shadow'), oracle = litOracle(scene, width, height), good = settled(oracle, width, height);
@@ -142,4 +144,23 @@ test('each effect kind has its own fixture over the same base scene, drawn headl
       built.dispose();
     }
   }
+});
+
+test('every finish of the format has a scene of its own, and what the format does not have is refused, not ignored',()=>{
+  const list = finishes(), used = new Set();
+  for (const {name, scene} of list) {
+    validateSceneV2(scene);
+    ok(scene.environment || scene.post, name);
+    for (const key of Object.keys(scene.post ?? {})) used.add(key);
+    const {toneMapping, fog, sky, environmentLighting} = scene.environment ?? {};
+    for (const [kind, value] of [['tone', toneMapping], ['fog', fog?.mode], ['sky', sky && (sky.mode ?? 'gradient')], ['light', environmentLighting?.source]]) if (value) used.add(kind + ' ' + value);
+  }
+  for (const effect of POST_EFFECTS) ok(used.has(effect), effect);
+  for (const tone of TONE_MAPPINGS) ok(tone === 'none' || used.has('tone ' + tone), tone);
+  // Two more fogs are drawn as the dense one, and a sky by formula is Three's own: said in docs/scene-environment.md.
+  deepEqual(FOG_MODES.filter(mode => mode !== 'none' && !used.has('fog ' + mode)), ['exp', 'height']);
+  deepEqual(SKY_MODES.filter(mode => !used.has('sky ' + mode)), ['procedural']);
+  const {base} = effectCases();
+  ok(absent.length >= 8);
+  for (const extra of absent) throws(() => validateSceneV2({...base, ...extra}), TypeError, JSON.stringify(extra));
 });

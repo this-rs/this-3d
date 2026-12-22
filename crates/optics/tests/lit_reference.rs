@@ -198,3 +198,45 @@ fn every_effect_kind_has_its_fixture_and_falls_back_to_the_scene_without_it() {
             .is_err()
     );
 }
+
+#[test]
+fn a_finish_is_said_not_to_be_drawn_and_one_that_does_not_exist_is_refused() {
+    let doc: Value = serde_json::from_str(SCENES).unwrap();
+    let (width, height) = size(&doc);
+    let finishes = doc["finishes"].as_array().unwrap();
+    assert!(finishes.len() >= 19);
+    for finish in finishes {
+        let (name, scene) = (finish["name"].as_str().unwrap(), &finish["scene"]);
+        let report = unrendered(&scene.to_string()).unwrap();
+        let mut without = scene.clone();
+        for block in ["environment", "post"] {
+            for key in scene[block].as_object().into_iter().flat_map(|b| b.keys()) {
+                assert!(
+                    report
+                        .iter()
+                        .any(|line| line.starts_with(&format!("{block}.{key}: "))),
+                    "{name}: {block}.{key} in {report:?}"
+                );
+            }
+            without.as_object_mut().unwrap().remove(block);
+        }
+        // The picture is the scene without it, exactly.
+        assert!(unrendered(&without.to_string()).unwrap().is_empty());
+        let (image, plain) = (trace(scene, width, height), trace(&without, width, height));
+        assert_eq!(image.color, plain.color, "{name}");
+        assert_eq!(image.depth, plain.depth, "{name}");
+    }
+    let base = &doc["effects"]["base"];
+    let absent = doc["absent"].as_array().unwrap();
+    assert!(absent.len() >= 8);
+    for extra in absent {
+        let mut asked = base.clone();
+        for (key, value) in extra.as_object().unwrap() {
+            asked[key] = value.clone();
+        }
+        assert!(
+            unrendered(&asked.to_string()).is_err(),
+            "{extra} is drawn without a word"
+        );
+    }
+}

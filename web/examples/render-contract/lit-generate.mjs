@@ -4,13 +4,15 @@
 // of the glass is written by
 // `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test lit_reference`.
 import {readFileSync, writeFileSync} from 'node:fs';
+import {absent, finishes} from './finishes.mjs';
 import {effectCases, glassFrame, interior, kindsFrame, litFrames, litOracle, matterFrames, COLOUR_UNIT, DEPTH_UNIT, HEIGHT, WIDTH} from './lit.mjs';
 
 export const scenesUrl = new URL('../../../crates/optics/tests/fixtures/lit-reference-scenes.json', import.meta.url);
 export const matterUrl = new URL('../../../crates/optics/tests/fixtures/matter-reference.json', import.meta.url);
 export const tracerUrl = new URL('../../../crates/optics/tests/fixtures/lit-reference-tracer.json', import.meta.url);
 export const scenesText = () => JSON.stringify({width: WIDTH, height: HEIGHT, depthUnit: DEPTH_UNIT, colourUnit: COLOUR_UNIT,
-  frames: litFrames(), kinds: kindsFrame(), glass: glassFrame(), effects: effectCases()}) + '\n';
+  frames: litFrames(), kinds: kindsFrame(), glass: glassFrame(), effects: effectCases(),
+  finishes: finishes().map(({name, scene}) => ({name, scene})), absent}) + '\n';
 /** Pixels of an oracle away from every silhouette and every edge of a shadow. */
 export const settled = ({ids, lit}, width, height) => {
   const inside = interior(ids, width, height), even = interior(lit.map(value => value ? 1 : 2), width, height);
@@ -29,5 +31,5 @@ if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).
       if (readFileSync(url, 'utf8') !== text) { console.error(url.pathname.split('/').at(-1) + ' is stale'); process.exit(1); }
     } else writeFileSync(url, text);
   }
-  console.log(`${process.argv.includes('--check') ? 'checked' : 'wrote'} ${litFrames().length} lit frames, ${matterFrames().length} frames of light and matter, one of every primitive, one of glass and ${effectCases().cases.length} effect cases`);
+  console.log(`${process.argv.includes('--check') ? 'checked' : 'wrote'} ${litFrames().length} lit frames, ${matterFrames().length} frames of light and matter, one of every primitive, one of glass, ${effectCases().cases.length} effect cases and ${finishes().length} finishes`);
 }

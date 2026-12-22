@@ -91,9 +91,16 @@ export function createPost(renderer, scene, camera, post, width = 1, height = 1)
     composer.setPixelRatio(ratio);composer.setSize(w, h);
     if (passes.finish) passes.finish.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio));
   };
+  const clear = new Color();
   const render = (seconds = 0) => {
     // Match the explicit scene clock even when seeking back or replaying the same frame.
     if (passes.finish) passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;
+    // The empty background is cleared with the colour as it was last told, which is ready for the screen: the output
+    // pass would encode it a second time. Told again before a target that holds light, it is light too.
+    const shown = renderer.getRenderTarget();
+    renderer.setRenderTarget(composer.readBuffer);
+    renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
+    renderer.setRenderTarget(shown);
     composer.render();
   };
   return {composer, passes, plan, resize, render, dispose() {composer.dispose();}};

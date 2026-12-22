@@ -14,7 +14,8 @@ import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {interior, linearToSrgb, litOracle} from '../examples/render-contract/lit.mjs';
+import {finishes} from '../examples/render-contract/finishes.mjs';
+import {interior, linearToSrgb, litOracle, srgbToLinear} from '../examples/render-contract/lit.mjs';
 import {settled} from '../examples/render-contract/lit-generate.mjs';
 import {openDisplay, openEngine} from './support/engines.mjs';
 
@@ -38,6 +39,7 @@ const LAW = {wall: 1, slab: 2, ball: 4}, LAW_ON_METAL = {iron: 20, tin: 12, half
 // What is declared to separate the two renderers, on the slab and on the ball: the largest and the mean distance. The
 // tracer's metals mirror the scene, and it does not widen a highlight by the pixel it is seen through.
 const APART = {satin: [2, 1, 20, 3], gloss: [2, 1, 45, 4], dense: [2, 1, 50, 6], iron: [170, 6, 180, 40], tin: [55, 3, 50, 25], slag: [2, 1, 4, 1.5], half: [35, 2, 55, 12]};
+const FINISH = 3;          // a finish against its formula, at each pixel, in sRGB bytes
 const GLASS = {wall: [1, .6], pane: [5, 4.5], ball: [10, 6], sparks: 6};
 // A rasteriser may place a vertex a sixteenth of a pixel away from where it is
 // (four sub-pixel bits is all the API promises). On a surface seen at a slant
@@ -251,8 +253,69 @@ async function witness(engine, gpu) {
       assert.deepEqual(off, plain, kind + ' disabled is the scene without it, byte for byte');
       assert.deepEqual(await call('live'), cycles[0].idle, kind + ' leaves nothing alive');
     }
+    // 8. What a scene adds around its surfaces, each on its own scene: against its formula, or what must hold of the whole picture.
+    const finished = [], mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+    for (const {name, scene, drawn, empty} of finishes()) {
+      // Without a formula one looks closer: what is next to an edge is more than a pixel.
+      const [w, h] = drawn ? [width, height] : [4 * width, 4 * height], {environment, post, ...bare} = scene, row = {finish: name};
+      const without = (await call('mount', bare, w, h)).pixels, {pixels} = await call('mount', scene, w, h), oracle = litOracle(bare, w, h), good = settled(oracle, w, h);
+      const places = good.flatMap((value, k) => value ? [k] : []), signed = places.flatMap(at => [0, 1, 2].map(k => pixels[3 * at + k] - without[3 * at + k]));
+      row.changed = changed(pixels, without);
+      if (drawn) {
+        const nothing = interior(oracle.ids, w, h).map((inside, k) => inside && oracle.ids[k] === 0);
+        let worst = 0, judged = 0, skies = 0;
+        for (let index = 0; index < w * h; index++) {
+          const pixel = {linear: oracle.rgb[index], depth: oracle.depth[index], at: [(index % w + .5) / w, 1 - ((index / w | 0) + .5) / h], ...oracle.seen[index]};
+          const colour = good[index] ? drawn(pixel) : nothing[index] ? empty?.(pixel) : null;
+          if (!colour) continue;
+          if (nothing[index]) skies++; else judged++;
+          worst = Math.max(worst, ...[0, 1, 2].map(k => Math.abs(pixels[3 * index + k] - colour[k])));
+        }
+        Object.assign(row, {worst, judged, ...(empty ? {skies} : {})});
+        assert.ok(judged > 600 && worst <= FINISH && (!empty || skies > 200), `${name} against its formula: ${JSON.stringify(row)}`);
+        assert.ok(row.changed > 150, `${name} changes the picture: ${row.changed} pixels`);
+      } else if (name === 'agx') {
+        // A film's answer to light: brighter stays brighter, and nothing is burnt out.
+        const steps = places.map(k => [Math.max(...oracle.rgb[k]), Math.max(...pixels.slice(3 * k, 3 * k + 3))]).sort((a, b) => a[0] - b[0]);
+        Object.assign(row, {darkest: steps[0][1], brightest: steps.at(-1)[1]});
+        assert.ok(row.changed > 5000 && steps.at(-1)[1] < 250 && steps.at(-1)[1] > steps[0][1] + 40, 'agx: ' + JSON.stringify(row));
+      } else if (name === 'grain') {
+        // Noise of a tenth of the range either way, that leaves the mean, stays for one moment and not for another.
+        const again = (await call('capture', 0)).pixels, later = (await call('capture', .37)).pixels;
+        Object.assign(row, {mean: mean(signed), spread: Math.sqrt(mean(signed.map(value => value * value)))});
+        assert.ok(Math.abs(row.mean) < 1 && Math.abs(row.spread - .2 * 255 / Math.sqrt(12)) < 1.5, 'grain: ' + JSON.stringify(row));
+        assert.deepEqual(again, pixels, 'the grain of one moment is always the same'); assert.ok(changed(later, pixels) > 5000, 'and another at another');
+      } else if (name === 'outline') {
+        const red = k => pixels[3 * k] > 150 && pixels[3 * k + 1] < 110;
+        Object.assign(row, {inside: places.filter(red).length, onEdge: good.filter((value, k) => !value && red(k)).length, away: Math.max(...signed.filter((_, k) => !red(places[k / 3 | 0])).map(Math.abs))});
+        assert.ok(row.onEdge > 150 && row.inside < row.onEdge / 3, 'the outline is on the edges: ' + JSON.stringify(row));
+      } else if (name === 'bloom') {
+        Object.assign(row, {least: Math.min(...signed), most: Math.max(...signed)});
+        assert.ok(row.least >= -2 && row.most > 25 && row.changed > 5000, 'bloom adds light and takes none: ' + JSON.stringify(row));
+      } else if (name === 'ssao') {
+        // The floor is darker next to the ball that stands on it than far from it, and nothing is brighter. The ball touches the floor at the 81st row.
+        const floor = places.filter(k => oracle.ids[k] === 2), far = k => Math.hypot(k % w - w / 2, (k / w | 0) - 81), change = list => mean(list.map(k => pixels[3 * k + 1] - without[3 * k + 1]));
+        Object.assign(row, {most: Math.max(...signed), beside: change(floor.filter(k => far(k) < 14)), away: change(floor.filter(k => far(k) > 50))});
+        assert.ok(row.most <= 2 && row.beside < -6 && Math.abs(row.away) < 1, 'occlusion darkens where things meet: ' + JSON.stringify(row));
+      } else if (name === 'dof') {
+        // Light is moved about, not made: the picture is as bright. What is in focus is as sharp as before, what is behind is not.
+        const sharp = (image, x, y) => Math.max(...[-2, -1, 0, 1].map(k => Math.abs(image[3 * ((y + k + 1) * w + x) + 1] - image[3 * ((y + k) * w + x) + 1]))), horizon = [...Array(h).keys()].find(y => oracle.ids[y * w + 30] === 2);
+        Object.assign(row, {light: mean(pixels.map(srgbToLinear)) / mean(without.map(srgbToLinear)), behind: sharp(pixels, 30, horizon) / sharp(without, 30, horizon)});
+        assert.ok(Math.abs(row.light - 1) < .01 && row.behind < .6, 'depth of field: ' + JSON.stringify(row));
+      } else if (name === 'motionBlur') {
+        // Nothing has moved yet: the picture. Then the ball leaves a ghost where it was.
+        const still = Math.max(...signed.map(Math.abs));
+        await call('move', 'ball', 2);
+        const after = (await call('capture', .1)).pixels, centre = 3 * (w * 62 + w / 2), blue = [without, after].map(image => image[centre + 2] - image[centre]);
+        Object.assign(row, {still, ghost: blue[1] / blue[0]});
+        assert.ok(still <= 2 && blue[0] > 40 && row.ghost > .3, 'the ball leaves a ghost: ' + JSON.stringify({row, blue}));
+      }
+      await call('dispose');
+      assert.deepEqual(await call('live'), cycles[0].idle, name + ' leaves nothing alive');
+      finished.push(row);
+    }
     console.log(JSON.stringify(tidy({browser: browser.version, renderer: gpuName, platform: `${process.platform} ${process.arch}`, frames: rows, laws, glass, lostAndRestored: true,
-      mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects})));
+      mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects, finished})));
     console.log(`Render colour browser check: OK (${browser.version})`);
   } finally {
     await browser?.close(); display?.close();
