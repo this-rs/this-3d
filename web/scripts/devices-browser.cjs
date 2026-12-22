@@ -25,6 +25,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
     page.on('pageerror', error => errors.push(String(error)));
     await page.goto(`http://127.0.0.1:${server.address().port}/examples/devices/`);
     await page.waitForFunction(() => window.devices);
+    await page.evaluate(() => { window.given = []; addEventListener('trial', event => { window.given.push(event.detail); }); });
     const client = await context.newCDPSession(page), fingers = new Map();
     const touch = type => client.send('Input.dispatchTouchEvent', {type, touchPoints: [...fingers].map(([id, {x, y}]) => ({id, x, y}))});
     const place = async command => { const box = await page.locator('#zone-' + command).boundingBox(); return {x: box.x + box.width / 2, y: box.y + box.height / 2}; };
@@ -55,11 +56,10 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
     assert.equal(judge(touched).same, true);
     const elsewhere = structuredClone(touched); elsewhere.record.find(entry => entry.length === 4 && entry[3] > touched.cross.cell)[3] = 10;
     assert.equal(judge(elsewhere).same, false);
-    // The person says whether the square went where they told it, and the report is given to whoever hosts the page.
-    await page.evaluate(() => { addEventListener('trial', event => { window.given = event.detail; }); });
+    // The person says whether the square followed them. Whoever hosts the page is given the report, before and after that.
     assert.equal(await prompt(), 'Les mêmes actions que la trace.');
     await page.locator('#yes').tap(); await wait(60);
-    assert.deepEqual(await page.evaluate(() => [window.given.followed, window.given.same, window.given.kind]), [true, true, 'touch']);
+    assert.deepEqual(await page.evaluate(() => window.given.map(told => [told.followed, told.same, told.kind, told.began === window.given[0].began])), [[null, true, 'touch', true], [true, true, 'touch', true]]);
     assert.equal(JSON.parse(await page.locator('#report').textContent()).followed, true);
     // The keyboard, pressed for real too.
     await page.evaluate(() => window.devices.begin('keyboard'));

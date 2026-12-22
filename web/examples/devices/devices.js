@@ -31,7 +31,7 @@ const board = PLACES.map(({id, label}) => { const cell = document.createElement(
 let trial, seen, pads = new Map(), shown = '';
 function begin(kind) {
   trial = createTrial(kind);
-  seen = {record: [], events: 0, trusted: 0, shortest: null, started: performance.now(), down: new Map(), pad: null, followed: null};
+  seen = {record: [], events: 0, trusted: 0, shortest: null, began: new Date().toISOString(), started: performance.now(), down: new Map(), pad: null, followed: null, given: false};
   for (const each of ['touch', 'gamepad', 'keyboard']) at('kind-' + each).setAttribute('aria-pressed', String(each === kind));
   at('pads').hidden = kind !== 'touch'; at('note').textContent = kind === 'gamepad' ? say.connect : ''; at('result').hidden = at('asked').hidden = true;
   shown = '';
@@ -95,11 +95,13 @@ function layout() {
   return {cell: (width - 2 * gap) / 3, gap, radius: parseFloat(getComputedStyle(zones.up).borderTopLeftRadius) || 0};
 }
 function report(state) {
-  const told = {page: 'this-3d devices/2', kind: state.kind, ...(state.kind === 'touch' ? {cross: layout()} : {}), record: [...seen.record], history: state.history.join(' '), focus: state.focus.join(' ')};
+  const told = {page: 'this-3d devices/2', began: seen.began, kind: state.kind, ...(state.kind === 'touch' ? {cross: layout()} : {}), record: [...seen.record], history: state.history.join(' '), focus: state.focus.join(' ')};
   return {...told, same: judge(told).same, left: state.left, followed: seen.followed, ...(state.farthest === undefined ? {} : {stick: state.farthest}), trusted: `${seen.trusted}/${seen.events}`,
     shortestPressMs: seen.shortest === null ? null : Math.round(seen.shortest), frames: trial.frames, seconds: Math.round((performance.now() - seen.started) / 100) / 10,
     ...(seen.pad ? {pad: seen.pad} : {}), touchPoints: navigator.maxTouchPoints, agent: navigator.userAgent, screen: `${screen.width}×${screen.height}@${devicePixelRatio}`};
 }
+/** Whoever hosts the page may keep the report: it is given once all has been tried, and again with the person's answer. */
+const give = told => { seen.given = true; dispatchEvent(new CustomEvent('trial', {detail: told})); };
 function draw() {
   if (trial) {
     poll(); trial.frame();
@@ -111,7 +113,7 @@ function draw() {
       const told = state.done ? report(state) : undefined;
       at('prompt').textContent = told ? (told.same ? say.good : say.bad) : state.left.length && state.history.length ? say.rest(state.left.map(task => say[task]).join(', ')) : state.left.length ? say.play[state.kind] + '.' : say.letGo;
       at('prompt').dataset.state = told ? (told.same ? 'good' : 'bad') : '';
-      if (told) { at('report').textContent = JSON.stringify(told); at('asked').hidden = at('result').hidden = false; at('question').textContent = seen.followed === null ? say.ask : say.thanks; at('yes').hidden = at('no').hidden = seen.followed !== null; }
+      if (told) { at('report').textContent = JSON.stringify(told); at('asked').hidden = at('result').hidden = false; at('question').textContent = seen.followed === null ? say.ask : say.thanks; at('yes').hidden = at('no').hidden = seen.followed !== null; if (!seen.given) give(told); }
     }
   }
   requestAnimationFrame(draw);
@@ -119,8 +121,7 @@ function draw() {
 for (const kind of ['touch', 'gamepad', 'keyboard']) at('kind-' + kind).addEventListener('click', () => begin(kind));
 for (const [id, followed] of [['yes', true], ['no', false]]) at(id).addEventListener('click', () => {
   seen.followed = followed;
-  // Whoever hosts the page may keep the report; the page itself only shows it.
-  dispatchEvent(new CustomEvent('trial', {detail: report(trial.state())}));
+  give(report(trial.state()));
 });
 at('copy').addEventListener('click', async () => {
   const text = at('report').textContent;
