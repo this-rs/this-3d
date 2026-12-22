@@ -124,6 +124,8 @@ export function validateTerrainTile(spec){
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
+// The answers of a host that has nothing to say about a pair: it is solved.
+const UNASKED = {filterContactPair:()=>RAPIER.SolverFlags.COMPUTE_IMPULSE,filterIntersectionPair:()=>true};
 
 // How far the frame of a world may be put from where it began, in whole metres
 // that single precision holds exactly (docs/world-origin.md).
@@ -339,7 +341,8 @@ export class PhysicsWorld{
     this.contactsCurrent=lasts;
     const hooks=lasts?this.#cylinders.hooks:undefined;
     if(!this.#queue){this.world.step(hooks&&(this.#bare??=new this.R.EventQueue(true)),hooks);return;}
-    this.world.step(this.#queue,hooks);
+    // With a queue the backend asks its host as soon as a collider says so, a cylinder at rest included.
+    this.world.step(this.#queue,hooks??UNASKED);
     const raw=[]; let begins=false;
     this.#queue.drainCollisionEvents((first,second,started)=>{
       begins||=started;

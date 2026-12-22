@@ -11668,6 +11668,20 @@
    "fails": [
     "of the faces of one plane a ray is told the first in the order"
    ]
+  },
+  {
+   "id": "queue-without-a-host",
+   "issue": 328,
+   "why": "With a contact queue open, a cylinder at rest makes the backend ask a host that is not there, and the world falls.",
+   "file": "web/src/physics.js",
+   "find": "    this.world.step(this.#queue,hooks??UNASKED);\n",
+   "replace": "    this.world.step(this.#queue,hooks);\n",
+   "tests": [
+    "test/contact-events.test.mjs"
+   ],
+   "fails": [
+    "a drum that reports is asked nothing while it rests"
+   ]
   }
  ]
 }
