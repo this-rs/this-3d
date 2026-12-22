@@ -10,6 +10,8 @@
 import {assertGranted,gatherCommands,int,LIMITS,only,readGrants,readManifest,readOutput,READS,sealState} from './module-contract.js';
 
 export const MAX_CODE=262_144, MAX_READS=256;
+// Nothing else waits while a cell thinks: it may take longer than a module in the thread of the host.
+export const MAX_MILLIS=10_000;
 // What a module has no use for: ways out, clocks, and memory that no limit on the heap would count.
 const WITHHELD=['fetch','XMLHttpRequest','WebSocket','WebSocketStream','WebTransport','EventSource','importScripts','Worker','SharedWorker','BroadcastChannel','MessageChannel',
   'indexedDB','caches','cookieStore','crypto','trustedTypes','scheduler','navigator','location','Request','Response','Blob','File','FileReader','URL','setTimeout','setInterval','setImmediate','queueMicrotask','requestAnimationFrame','performance',
@@ -55,7 +57,7 @@ const __in=text=>{
 
 function readSandboxed(module){
   only(module,['api','id','version','requires','budget','code'],'definition');
-  readManifest(module);
+  readManifest(module,MAX_MILLIS);
   if(module.budget.millis===undefined)throw new TypeError('module: a sandboxed module needs a time budget');
   if(typeof module.code!=='string'||!module.code.length||module.code.length>MAX_CODE)throw new TypeError('module: invalid code, a text of 1 to '+MAX_CODE+' characters');
   return module;

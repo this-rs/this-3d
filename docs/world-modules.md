@@ -177,7 +177,8 @@ host.close();                                                    // ends every c
 - **A tick that is not answered in time is ended**, whatever the module is
   doing: an endless loop, a promise that never settles, promises that never
   end. The host's own thread is never held. The fault counts as any other; the
-  module starts again in a new cell from its last good state.
+  module starts again in a new cell from its last good state. A cell may be
+  given up to 10 s; a module in the host's own thread, 1 s.
 - **All modules read the committed state at the same time**, and their commands
   go to the world together, in the order of their IDs whoever answered first:
   one world step, the same journal as with trusted modules, to the bit.

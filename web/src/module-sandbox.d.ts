@@ -2,6 +2,8 @@ import type {MODULE_API, ModuleCapability, ModuleReport} from './modules.js';
 import type {Intent, TickReceipt} from './world.js';
 
 export const MAX_CODE: number;
+/** The longest time budget, in milliseconds. */
+export const MAX_MILLIS: number;
 /** Reads of the world by one module in one tick. */
 export const MAX_READS: number;
 
@@ -14,7 +16,7 @@ export const MAX_READS: number;
 export type SandboxedModule = {
   api: typeof MODULE_API; id: string; version: number;
   requires: readonly ModuleCapability[];
-  budget: {commands: number; stateBytes: number; /** Required, up to 1000: past it the cell is ended, whatever it is doing. */ millis: number};
+  budget: {commands: number; stateBytes: number; /** Required, up to MAX_MILLIS: past it the cell is ended, whatever it is doing. */ millis: number};
   code: string;
 };
 /** What a cell is asked to run, and how it answers. `most` bounds every message in characters. */
