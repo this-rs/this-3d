@@ -1,0 +1,21 @@
+[package]
+name = "npc-harness-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+this-harness = { git = "https://github.com/this-rs/this.git", rev = "9362a7d379be98c0f3e7652addbbec98980a3e79", default-features = false }
+# Only for the separate model trial (`--features llm`): the provider client and the runtime its HTTP needs.
+this-llm = { git = "https://github.com/this-rs/this.git", rev = "9362a7d379be98c0f3e7652addbbec98980a3e79", optional = true }
+this-llm-providers = { git = "https://github.com/this-rs/this.git", rev = "9362a7d379be98c0f3e7652addbbec98980a3e79", default-features = false, features = ["http"], optional = true }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util"], optional = true }
+
+[features]
+llm = ["this-harness/providers", "dep:this-llm", "dep:this-llm-providers", "dep:tokio"]
+
+[workspace]
