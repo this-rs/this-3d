@@ -1,0 +1,12 @@
+{
+ "what": "What an iPhone gave to web/examples/devices, first version of the page, played by a person on 22 December 2026: the actions of the engine and the path of the focus. The page kept a report at each change, 78 in all: each had one event of the screen and one action more than the one before.",
+ "device": "iPhone, 440 × 956 points at 3×, WebKit 605.1.15 in a web view",
+ "kind": "touch",
+ "history": "+up -up +left -left +right -right +down -down +left -left +right -right +down -down +right -right +left -left +left -left +down -down +right -right +activate -activate +up -up +up -up +up -up +up -up +activate -activate +right -right +down -down +down -down +down -down +activate -activate +activate -activate +activate -activate +left -left +left -left +activate -activate +activate -activate +activate -activate +right -right +right -right +activate -activate +activate -activate +left -left +activate -activate +activate -activate +up -up +down -down",
+ "focus": "g00 g01 g11 g10 g11 g21 g22 g21 g20 g21 !g21 g11 g01 !g01 g02 g12 g22 !g22 !g22 !g22 g21 g20 !g20 !g20 !g20 g21 g22 !g22 !g22 g21 !g21 !g21 g11 g21",
+ "trusted": "78/78",
+ "shortestPressMs": 25,
+ "frames": 895,
+ "seconds": 17.9,
+ "touchPoints": 5
+}
