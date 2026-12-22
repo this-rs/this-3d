@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "41558536914b4e8e73d3ff6656d426a39c006620",
+  "baseline": "41ad1cc13fb866b14ec26ed602f032c3ac165051",
   "snapshot": "2026-12-21",
   "prerequisitesOutsideSnapshot": [
     166,
@@ -14,6 +14,7 @@
     174,
     175,
     176,
+    177,
     179,
     180
   ],
@@ -54,10 +55,11 @@
         277,
         278,
         298,
+        300,
         322
       ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web.",
-      "nextProof": "Coupler le film mince ou un bassin à un corps du monde sur un même pas, avec bilan de volume et de quantité de mouvement.",
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web. ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise.",
+      "nextProof": "Mettre un corps du monde derrière le port de couplage (film mince, bassin ou treillis attaché à un corps), avec bilan de volume et de quantité de mouvement sur le même pas.",
       "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
     },
     {
@@ -72,7 +74,8 @@
         183,
         184,
         299,
-        310
+        310,
+        331
       ],
       "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin) ; éditeur de monde par commandes (validation, aperçu, commit) hors moteur, inspecteur en lecture seule et premier tick divergent, exercés depuis un paquet installé avec un module autorisé ; cellules publiées entières (vue et collision ensemble, à la frontière du tick), vérifiées pixel contre rayon dans un vrai navigateur.",
       "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
@@ -106,34 +109,12 @@
         322,
         324,
         326,
-        329
+        329,
+        331
       ],
-      "current": "Douze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Treize lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
-    },
-    {
-      "issue": 177,
-      "track": "physics",
-      "title": "Couplage de solveurs",
-      "status": "partial",
-      "dependsOn": [
-        175,
-        167
-      ],
-      "mergedWitnesses": [
-        56,
-        105,
-        106,
-        118,
-        122,
-        138,
-        298,
-        300
-      ],
-      "current": "Couples inertes, travail champ, fracture 1D et couple plaque–bassin sur un pas versionné avec registre de travail et reprise ; couplage coupé, signe inversé et échec tardif discriminent les tests ; pas de transaction de solveurs générique.",
-      "nextProof": "Extraire un port de couplage commun à deux couples existants, avec étagement, registre et rollback, sans changer leurs reçus.",
-      "negative": "Participant qui refuse après étagement de l’autre, ordre des participants permuté : mêmes reçus ou aucun."
     },
     {
       "issue": 178,
