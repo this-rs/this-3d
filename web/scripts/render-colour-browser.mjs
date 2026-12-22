@@ -153,6 +153,7 @@ async function witness(engine, gpu) {
       assert.ok(missed.length <= SILHOUETTE && missed.every(k => !inside[k]), `${name}: picking finds another surface than the one drawn, at ${JSON.stringify(missed.slice(0, 8))}`);
       if (name === 'kinds') assert.ok([2, 3, 4, 5, 6, 7, 12, 13, 14, 15].every(id => drawn.picks.filter(found => found === id).length > 3), 'every instance is drawn and picked');
     }
+    if (gpu) assert.doesNotMatch(gpuName, /swiftshader|llvmpipe|software|basic render/i, 'a graphics processor was asked for');
     // The measures are not vacuous, and they are separate.
     const asLinear = judge(traced['lit-2'], shots[1].pixels, shots[1].drawn, value => 255 * Math.min(1, Math.max(0, value)));
     assert.ok(asLinear.colour > asLinear.judged * .9 && asLinear.depth === 0 && asLinear.silhouette === rows[6].silhouette,
