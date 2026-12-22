@@ -70,9 +70,9 @@ async function witness(engine) {
     assert.ok(report.seen.worst < 2e-3, `seen and solid part by ${report.seen.worst} m`);
     // 3. No crack: below the line of the hills no pixel is sky, whatever levels meet there.
     assert.ok(report.cracks.length === report.seen.checks && report.cracks.every(({holes, ground}) => holes === 0 && ground > 16 * 640 * 100), JSON.stringify(report.cracks));
-    // 4. Every file was asked for once at a time and none in vain, and what the streams told of their memory was so at every frame (the page compares).
-    const {loaded, stats} = report;
-    assert.equal([...tiles.values()].reduce((sum, n) => sum + n, 0), loaded.asked - loaded.cached);
+    // 4. No file was asked for twice at a time nor in vain: what did not reach the server was given up before it left. And what the streams told of their memory was so at every frame (the page compares).
+    const {loaded, stats} = report, unsent = loaded.asked - loaded.cached - [...tiles.values()].reduce((sum, n) => sum + n, 0);
+    assert.ok(unsent >= 0 && unsent <= loaded.cancelled, `${unsent} requests never came, ${loaded.cancelled} were given up`);
     assert.deepEqual([loaded.failed, loaded.retried, report.left, report.shared], [0, 0, 0, 0]);
     assert.ok(report.bytes.checks === report.frames && stats.view.bytes.gpu.peakResident > 1e5);
     // The memory of the engine is that of the ground that is there, not of all that was: it does not grow once it has started.
