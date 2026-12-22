@@ -27,6 +27,7 @@ const RAY_PAD=.05;
 // furthest number of it, is what it may leave between two faces of one plane
 // (measured, for a ray up to sixty degrees off their normal).
 const RAY_TIE=2.5e-7;
+const CARRIED=1e-6;
 const FAMILIES=['bodies','actors','limbs','terrain'], NO_TURN=[0,0,0,1], EVERY=[0xffff,0xffff];
 const xyz=({x,y,z})=>[x,y,z], pt=([x,y,z])=>({x,y,z});
 const plus=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], minus=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], times=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
@@ -77,7 +78,7 @@ function windings(faces,p){
 export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bodyIds,authored,limbsOf=()=>[],tickNow,live}){
   const {R}=world, known=new Map();
   const none=()=>Object.assign([],{tree:createBoxTree([])});
-  let tick=-1, targets=[], solids=[], still=none(), moving=none(), ground;
+  let tick=-1, targets=[], solids=[], still=none(), moving=none(), ground, frame=world.origin;
 
   // --- The solids of the tick, in the one order: bodies by ID, actors by ID, the ground.
   const poseOf=collider=>{const {x,y,z,w}=collider.rotation();return {position:xyz(collider.translation()),rotation:[x,y,z,w]};};
@@ -90,16 +91,25 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     for(let k=0;k<3;k++){solid.box[0][k]=low[k];solid.box[1][k]=high[k];}
     solid.placed=null;
   };
-  // A surface stays where it was put: its triangles are carried there once, and sorted when first asked for.
+  // Triangles that stand somewhere: whoever asks what lies near is answered from there. The box asked for is widened by
+  // more than carrying it there may round.
+  const standing=(index,where)=>({near(from,to,visit){
+    const at=where();
+    index().near(from.map((v,k)=>v-at[k]-CARRIED),to.map((v,k)=>v-at[k]+CARRIED),(a,b,c)=>visit(plus(at,a),plus(at,b),plus(at,c)));
+  }});
+  // The triangles of a surface are turned once, sorted when first asked for, and stay as they are wherever it stands.
   const lay=solid=>{
-    const {vertices,triangles}=trianglesOf(surfaces.get(solid.shape.surface)), at=new Float64Array(vertices.length), [low,high]=solid.box;
-    low.fill(Infinity);high.fill(-Infinity);
-    for(let i=0;i<vertices.length;i+=3){
-      const corner=plus(solid.position,turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]));
-      for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+    if(!solid.mesh){
+      const {vertices,triangles}=trianglesOf(surfaces.get(solid.shape.surface)), at=new Float64Array(vertices.length), low=[Infinity,Infinity,Infinity], high=low.map(v=>-v);
+      for(let i=0;i<vertices.length;i+=3){
+        const corner=turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]);
+        for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+      }
+      let index;
+      solid.reaches=[low,high];
+      solid.mesh=standing(()=>index??=indexMesh(at,triangles),()=>solid.position);
     }
-    let index;
-    solid.mesh={near(from,to,visit){(index??=indexMesh(at,triangles)).near(from,to,visit);}};
+    solid.box.forEach((corner,i)=>{for(let k=0;k<3;k++)corner[k]=solid.reaches[i][k]+solid.position[k];});
   };
   const describe=(kind,id,body)=>{
     if(kind==='actor')return {kind,id,body,moves:true,parts:[{kind,id,part:0,groups:EVERY,collider:body.collider,shape:{kind:'capsule',radius:body.collider.radius(),halfHeight:body.collider.halfHeight()}}]};
@@ -111,10 +121,13 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     live();
     if(tick===tickNow())return;
     const present=[];
-    let changed=false;
+    // Once the frame is somewhere else, so is everything in it.
+    let changed=frame!==world.origin;
+    const everywhere=changed;
+    frame=world.origin;
     const seen=(kind,id,body)=>{
       const key=kind+id, was=known.get(key);
-      if(was?.body===body){if(was.moves)was.parts.forEach(place);present.push(was);return;}
+      if(was?.body===body){if(was.moves||everywhere)was.parts.forEach(place);present.push(was);return;}
       const target=describe(kind,id,body);
       for(const solid of target.parts){solid.box=[[0,0,0],[0,0,0]];solid.target=target;place(solid);}
       known.set(key,target);present.push(target);changed=true;
@@ -135,7 +148,13 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     tick=tickNow();
   };
   const placedOf=solid=>solid.placed??=placedShape(solid.shape,solid.position,solid.rotation);
-  const groundOf=()=>ground??={kind:'terrain',id:'ground',target:{rank:Infinity},part:0,groups:EVERY,collider:world.floorCollider,mesh:terrain?indexMesh(terrain.vertices,terrain.triangles):slab()};
+  const groundOf=()=>{
+    if(!ground){
+      const index=terrain?indexMesh(terrain.vertices,terrain.triangles):slab();
+      ground={kind:'terrain',id:'ground',target:{rank:Infinity},part:0,groups:EVERY,collider:world.floorCollider,mesh:standing(()=>index,()=>world.origin.map(v=>-v||0))};
+    }
+    return ground;
+  };
 
   // --- Which solids a query reads.
   function readFilters(query){

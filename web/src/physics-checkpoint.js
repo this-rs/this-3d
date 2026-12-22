@@ -25,7 +25,8 @@ export function capturePhysics(physics) {
   }));
   return {
     format: CHECKPOINT_FORMAT, producer: CHECKPOINT_PRODUCER, stateCodec: CHECKPOINT_STATE_CODEC, bytes: physics.world.takeSnapshot(),
-    tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints, terrainTiles
+    tick: physics.tickCount, floor: physics.floorCollider.handle, pets, props, constraints, terrainTiles,
+    ...(physics.origin.some(Boolean) ? {origin: [...physics.origin]} : {})
   };
 }
 
@@ -59,4 +60,5 @@ export function bindCheckpoint(physics, saved) {
   }
   physics.constraints = saved.constraints.map(c => ({anchor: body(c.anchor), top: body(c.top), bell: body(c.bell)}));
   physics.tickCount = saved.tick;
+  if (saved.origin !== undefined) physics.origin = Object.freeze([...saved.origin]);
 }

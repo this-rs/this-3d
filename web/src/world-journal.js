@@ -57,7 +57,7 @@ export async function replayWorldJournal(source,journal,{assetCatalog,mode,signa
     for(const entry of journal.frames){
       signal?.throwIfAborted();
       const options={};
-      for(const field of ['wrenches','despawns','spawns','boxResizes']){
+      for(const field of ['origin','wrenches','despawns','spawns','boxResizes']){
         if(entry[field]!==undefined)options[field]=entry[field];
       }
       const receipt=world.step(entry.commands,options);

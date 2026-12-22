@@ -125,6 +125,11 @@ export function validateTerrainTile(spec){
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
 
+// How far the frame of a world may be put from where it began, in whole metres
+// that single precision holds exactly (docs/world-origin.md).
+export const ORIGIN_LIMIT = 10_000_000;
+export const isOrigin = v => Array.isArray(v) && v.length === 3 && Array.from(v).every(n => Number.isInteger(n) && Math.abs(n) <= ORIGIN_LIMIT);
+
 // Rapier's shape cast drifts into large convex faces: a capsule moved by its
 // character controller, as movePet does, sinks through a cuboid floor. Static
 // boxes wider than this are closed triangle meshes instead (outward winding,
@@ -187,6 +192,9 @@ export class PhysicsWorld{
   // Whether the backend still holds the contacts of the last step: a birth or
   // a departure after the solver has run moves it on.
   contactsCurrent=false;
+  // Where the frame of this world stands in the host's own: every position it
+  // takes or tells is from there (docs/world-origin.md). Changed by `rebase`.
+  origin=Object.freeze([0,0,0]);
   static async create(options){await initRapier();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
@@ -198,15 +206,16 @@ export class PhysicsWorld{
 
   constructor({
     terrain, groundHeight=zero, radius=Infinity, gravity={x:0,y:-9.81,z:0},
-    waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity,
+    waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity, belowWorld=-4,
   }={}, checkpoint, migration) {
-    if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) ||
+    if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) || !Number.isFinite(belowWorld) ||
         ![gravity?.x, gravity?.y, gravity?.z].every(Number.isFinite) || !(minElevation<=maxElevation)) {
       throw new TypeError('Invalid world configuration');
     }
     this.groundHeight=groundHeight;
     this.waterAt=waterAt;
     this.radius=radius;
+    this.belowWorld=belowWorld;
     this.minElevation=minElevation;
     this.maxElevation=maxElevation;
     this.R = RAPIER;
@@ -255,6 +264,42 @@ export class PhysicsWorld{
       throw error;
     }
   }
+
+  /**
+   * Put the frame elsewhere, between two steps: everything the backend holds
+   * moves by the difference, and nothing else changes. What sleeps goes on
+   * sleeping, velocities and joints are as they were. `placeOf(id)` tells where
+   * a body stands in the host's own frame, for those the host knows better than
+   * single precision does. True when the frame did move. Call it before setting
+   * any kinematic target for the coming step, as refreshQueries().
+   */
+  rebase(origin,placeOf=()=>undefined){
+    if(!isOrigin(origin))throw new RangeError('The origin of a world is three whole numbers of metres within ±'+ORIGIN_LIMIT);
+    const by=origin.map((v,k)=>v-this.origin[k]);
+    if(by.every(v=>v===0))return false;
+    // The account of the last step is told where its points are now.
+    this.holdContacts();
+    for(const {points} of this.#account?.held??[])for(const contact of points)contact.position=contact.position.map((v,k)=>v-by[k]);
+    const known=new Map(), asleep=[];
+    for(const [id,{body}] of this.props){const place=placeOf(id);if(place)known.set(body.handle,place);}
+    this.world.forEachRigidBody(body=>{
+      if(body.isSleeping())asleep.push(body);
+      const place=known.get(body.handle), at=xyz(body.translation());
+      body.setTranslation(point(place?place.map((v,k)=>v-origin[k]):at.map((v,k)=>v-by[k])),false);
+    });
+    for(const tile of this.terrainTiles.values()){
+      tile.origin=tile.origin.map((v,k)=>v-by[k]);
+      tile.collider.setTranslation({x:tile.origin[0]+tile.size/2,y:tile.origin[1],z:tile.origin[2]+tile.size/2});
+    }
+    this.origin=Object.freeze([...origin]);
+    this.queriesStale=true;
+    this.refreshQueries();
+    // The backend wakes what it sees moved, and all that touches it.
+    for(const body of asleep)body.sleep();
+    return true;
+  }
+  // The host's own rules are told in its own frame.
+  #ground(x,z){const [a,b,c]=this.origin;return this.groundHeight(x+a,z+c)-b;}
 
   // Pending contact events are not part of a checkpoint: drain them first.
   checkpoint() {
@@ -458,7 +503,7 @@ export class PhysicsWorld{
   }
 
   footContact=(id,x,z,sole=0)=>{
-    const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.groundHeight(x,z);
+    const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.#ground(x,z);
     const y=base+Math.max(.5,sole+.26),length=y-base+.78;
     const hit=this.world.castRayAndGetNormal(new this.R.Ray({x,y,z},{x:0,y:-1,z:0}),
       length,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet?.collider);
@@ -522,10 +567,10 @@ export class PhysicsWorld{
   }
   addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.#cylinders.note(this.world.createCollider(staticBox(this.R,[w,h,d]),rb));this.queriesStale=true;return rb}
   addPet(id,x,z,radius=.72,elevation=0){
-    const highWater=elevation>this.maxElevation?this.waterAt(x,z):null;
-    const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-this.groundHeight(x,z)):this.maxElevation;
+    const [ox,oy,oz]=this.origin, highWater=elevation>this.maxElevation?this.waterAt(x+ox,z+oz):null;
+    const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-oy-this.#ground(x,z)):this.maxElevation;
     const spawnHeight=clamp(Number.isFinite(elevation)?elevation:0,this.minElevation,ceiling);
-    return this.attachPetAtFeet(id,x,this.groundHeight(x,z)+spawnHeight,z,radius);
+    return this.attachPetAtFeet(id,x,this.#ground(x,z)+spawnHeight,z,radius);
   }
   attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){
     if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
@@ -547,7 +592,7 @@ export class PhysicsWorld{
     pet.height=height;
     pet.radius=radius;
   }
-  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
+  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.#ground(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
   // Whether an actor stands: on ground it could climb, no more than 9 mm above
   // its standing height (docs/actor-locomotion.md).
   hasSupport(id,position,support){
@@ -579,8 +624,8 @@ export class PhysicsWorld{
   }
   resolvePetMovement(id,dx,dz,{dy,elevation,underground=false}){
     const o=this.pets.get(id);if(!o)return;
-    const p=o.body.translation(),mag=Math.hypot(p.x+dx,p.z+dz);
-    if(mag>this.radius){const m=this.radius/mag;dx=(p.x+dx)*m-p.x;dz=(p.z+dz)*m-p.z}
+    const p=o.body.translation(),[ox,,oz]=this.origin,mag=Math.hypot(p.x+ox+dx,p.z+oz+dz);
+    if(mag>this.radius){const m=this.radius/mag;dx=(p.x+ox+dx)*m-ox-p.x;dz=(p.z+oz+dz)*m-oz-p.z}
     // In soft soil only the terrain plane is permeable; rock, trunks and
     // other creatures retain their ordinary collision shapes.
     // Existing overlaps can occur on old saves or a simultaneous realm arrival.
@@ -602,7 +647,7 @@ export class PhysicsWorld{
     // The host's own height rule: to the ground it names plus an elevation, by
     // Rapier's controller. Its skin is thinner than the gap an actor stands at,
     // or every tick would start inside the skin and lose part of the walk.
-    this.controller.computeColliderMovement(o.collider,{x:dx,y:this.groundHeight(p.x+dx,p.z+dz)+o.height+elevation-p.y,z:dz},
+    this.controller.computeColliderMovement(o.collider,{x:dx,y:this.#ground(p.x+dx,p.z+dz)+o.height+elevation-p.y,z:dz},
       this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,terrainFilter);
     const c=this.controller.computedMovement();
     o.body.setNextKinematicTranslation({x:p.x+c.x,y:p.y+c.y,z:p.z+c.z});
@@ -809,11 +854,11 @@ export class PhysicsWorld{
     this.#sweepFastBodies();
     this.#advance(this.tickCount+1);this.tickCount++;
     if(this.#cylinders.hold()){this.queriesStale=true;this.refreshQueries();}
-    const removed=[];
+    const removed=[], [ox,oy,oz]=this.origin, lowest=this.belowWorld;
     for(const [id,item] of this.props){
       const p=item.body.translation();
-      const reason=p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4?'below-world':
-        Math.hypot(p.x,p.z)>this.radius+6?'outside-world':null;
+      const reason=p.y+oy<lowest&&p.y+oy<this.groundHeight(p.x+ox,p.z+oz)+lowest?'below-world':
+        Math.hypot(p.x+ox,p.z+oz)>this.radius+6?'outside-world':null;
       if(reason){
         removed.push({id,reason,position:this.removeProp(id)});
       }
