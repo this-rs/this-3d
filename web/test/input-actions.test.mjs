@@ -85,3 +85,22 @@ test('held source quota refuses atomically and becomes available on real release
   deepEqual([two.held, two.pressed, two.released], [['jump'], [], []]);
   deepEqual(sampler.sample(3, [focus(false)]).released, ['jump']);
 });
+
+test('a press that begins and ends between two samples is told as both when pulses are kept, once, and changes nothing else', () => {
+  const of = (options, ticks) => { const sampler = createInputActionSampler(keys, options); return ticks.map((events, i) => sampler.sample(i + 1, events)).map(({held, pressed, released}) => [held, pressed, released]); };
+  const tap = [key(true), key(false)], kept = {pulses: true};
+  deepEqual(of({}, [tap, []]), [[[], [], []], [[], [], []]], 'dropped unless asked for');
+  deepEqual(of(kept, [tap, []]), [[[], ['jump'], ['jump']], [[], [], []]]);
+  // Twice in one tick, or by two controls: one press.
+  deepEqual(of(kept, [[...tap, ...tap, touch(true), touch(false)]]), [[[], ['jump'], ['jump']]]);
+  // Held by one control and struck with another: it was held all along.
+  deepEqual(of(kept, [[pad(true)], tap, [pad(false)]]), [[['jump'], ['jump'], []], [['jump'], [], []], [[], [], ['jump']]]);
+  // Let go and struck again within a tick: the net of it is that it is still held, or no longer is.
+  deepEqual(of(kept, [[key(true)], [key(false), key(true)], [key(false), key(true), key(false)]]), [[['jump'], ['jump'], []], [['jump'], [], []], [[], [], ['jump']]]);
+  // Struck, then the window is left: nothing was meant.
+  deepEqual(of(kept, [[key(true), key(false), focus(false)]]), [[[], [], []]]);
+  // Ordinary play is the same with and without.
+  const play = [[key(true)], [key(true), pad(true, 0)], [key(false)], [pad(false)], [key(true, 0, 'KeyA')], [focus(false)], [focus(true)], [key(true, 2)], [key(false, 2)]];
+  deepEqual(of(kept, play), of({}, play));
+  throws(() => createInputActionSampler(keys, {pulses: 1}), TypeError);
+});

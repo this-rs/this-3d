@@ -1,5 +1,5 @@
 import type {AssetCatalog} from './asset-catalog.js';
-import type {SceneEffect} from './scene-effects-schema.js';
+import type {EffectLimits,SceneEffect} from './scene-effects-schema.js';
 
 /** Local dimensions in metres. Capsule halfHeight excludes the hemispheres. */
 export type ScenePrimitive =
@@ -129,7 +129,9 @@ export type SceneV2 = {version:'2';title?:string;caption?:string;nodes:unknown[]
   camera?:SceneCamera;lights?:SceneLight[];materials?:SceneMaterial[];textures?:SceneTexture[];
   environment?:SceneEnvironment;post?:ScenePost;
   /** Optional visual effects, at most 64. See scene-effects-schema.d.ts. */
-  effects?:SceneEffect[]};
+  effects?:SceneEffect[];
+  /** What all of them together may use. */
+  effectLimits?:EffectLimits};
 /** Effective alpha mode of a material: explicit, else derived from opacity and alphaCutoff. */
 export function alphaMode(material:Pick<SceneMaterial,'alphaMode'|'opacity'|'alphaCutoff'>):'opaque'|'blend'|'mask';
 /** Texture slots a material uses, in table order. */

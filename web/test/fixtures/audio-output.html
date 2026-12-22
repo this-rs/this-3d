@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8"><title>Cues through Web Audio</title>
+<button id="start">Start</button><p id="result"></p>
+<script type="module">
+import {sampleSpatialAudio} from '/presentation/spatial-audio.js';
+import {createAudioOutput} from '/presentation/audio-output.js';
+
+export const TONE = 1000, LEVEL = .5;
+const tone = context => { const oscillator = new OscillatorNode(context, {frequency: TONE}), level = new GainNode(context, {gain: LEVEL}); oscillator.connect(level); oscillator.start(); return level; };
+let output, context;
+document.getElementById('start').addEventListener('click', async () => {
+  context = new AudioContext({sampleRate: 48000});
+  output = createAudioOutput(context);
+  output.attach('bell', tone(context));
+  await context.resume();
+  document.getElementById('result').textContent = context.state;
+});
+window.cues = (listener, sources, options) => sampleSpatialAudio(listener, sources, options);
+window.hear = (listener, sources, options) => { const cues = sampleSpatialAudio(listener, sources, options); output.apply(cues); return cues; };
+// The same graph rendered by the browser into memory: levels of each side at the end, and the largest step between two samples.
+window.render = async (cases, glide) => {
+  const rows = [];
+  for (const [listener, sources, options] of cases) {
+    const offline = new OfflineAudioContext(2, 24000, 48000), into = createAudioOutput(offline, glide === undefined ? {} : {glide});
+    into.attach('bell', tone(offline));
+    const [cue] = sampleSpatialAudio(listener, sources, options);
+    into.apply([{id: 'bell', left: 1, right: 1}]);
+    offline.suspend(.2005).then(() => { into.apply([cue]); offline.resume(); });
+    const buffer = await offline.startRendering(), sides = [0, 1].map(channel => buffer.getChannelData(channel));
+    rows.push({cue, sides: sides.map(samples => Array.from(samples.subarray(14400))), step: Math.max(...sides.map(samples => samples.reduce((most, value, k) => k ? Math.max(most, Math.abs(value - samples[k - 1])) : 0, 0)))});
+  }
+  return rows;
+};
+document.getElementById('result').textContent = 'ready';
+</script>

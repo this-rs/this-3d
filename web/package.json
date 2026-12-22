@@ -13,9 +13,17 @@
       "types": "./presentation/spatial-audio.d.ts",
       "import": "./presentation/spatial-audio.js"
     },
+    "./audio-output": {
+      "types": "./presentation/audio-output.d.ts",
+      "import": "./presentation/audio-output.js"
+    },
     "./ui-anchors": {
       "types": "./presentation/ui-anchors.d.ts",
       "import": "./presentation/ui-anchors.js"
+    },
+    "./ui-mirror": {
+      "types": "./presentation/ui-mirror.d.ts",
+      "import": "./presentation/ui-mirror.js"
     },
     ".": {
       "types": "./src/index.d.ts",

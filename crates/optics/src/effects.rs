@@ -46,6 +46,7 @@ fn fields(kind: &str) -> Option<&'static [(&'static str, T)]> {
             ("colorOverLife", ColorList),
             ("sprite", Enum(&["disc", "star", "smoke"])),
             ("blend", BLEND),
+            ("priority", Num(-1000., 1000.)),
         ],
         "decals" => &[
             ("position", POS),
@@ -255,8 +256,23 @@ fn valid_id(id: &str) -> bool {
         })
 }
 
-/// Validates `doc.effects` (absent is fine); `nodes` are the document node IDs.
+/// Validates `doc.effects` and `doc.effectLimits` (absent is fine); `nodes` are the document node IDs.
 pub(crate) fn validate(doc: &Value, nodes: &BTreeSet<&str>) -> Result<()> {
+    if let Some(limits) = doc.get("effectLimits") {
+        let map = limits.as_object().ok_or("effectLimits: expected object")?;
+        for name in map.keys() {
+            check(
+                name == "maxParticles",
+                &format!("effectLimits.{name}"),
+                "unsupported field",
+            )?;
+        }
+        check(
+            is_valid(Int(0., MAX_PARTICLES_TOTAL), &limits["maxParticles"]),
+            "effectLimits.maxParticles",
+            "expected an integer up to 100000",
+        )?;
+    }
     let Some(list) = doc.get("effects") else {
         return Ok(());
     };
@@ -294,6 +310,21 @@ mod tests {
     }
     fn doc(cases: &Value, effects: Value) -> String {
         json!({"version": "2", "nodes": cases["nodes"], "effects": effects}).to_string()
+    }
+    fn limited(cases: &Value, case: &Value) -> String {
+        json!({"version": "2", "nodes": cases["nodes"], "effects": case["effects"], "effectLimits": case["effectLimits"]}).to_string()
+    }
+    #[test]
+    fn shared_limits_are_admitted_and_refused_alike() {
+        let c = cases();
+        for case in c["limits"].as_array().unwrap() {
+            assert_eq!(
+                Scene::parse(&limited(&c, case)).is_ok(),
+                case["valid"].as_bool().unwrap(),
+                "{}",
+                case["why"]
+            );
+        }
     }
 
     #[test]

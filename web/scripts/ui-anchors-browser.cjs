@@ -9,7 +9,7 @@ const {readFile} = require('node:fs/promises');
 const {resolve} = require('node:path');
 const root = resolve(__dirname, '..');
 const fixture = '/test/fixtures/ui-anchors.html';
-const allowed = path => path === fixture || /^\/presentation\/(?:ui-anchors|input-actions)\.js$/.test(path);
+const allowed = path => path === fixture || /^\/presentation\/(?:ui-anchors|ui-mirror|input-actions)\.js$/.test(path);
 const anchors = [
   ...[0, 1, 2].flatMap(row => [0, 1, 2].map(column => ({id: `g${row}${column}`, position: [column - 1, 1 - row, 0], label: `Cell ${row + 1}, ${column + 1}`, role: 'button'}))),
   {id: 'help', position: [2, 1, 0], label: 'How to play', role: 'link', order: 1, target: [120, 32]},
@@ -25,7 +25,7 @@ async function main() {
   camera.position.set(0, 0, 6); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
   const viewProjection = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
   const {createFocusRing, projectAnchors} = await import('../presentation/ui-anchors.js');
-  const headless = createFocusRing(), rect = {left: 40, top: 20, width: 800, height: 600};
+  const headless = createFocusRing({wrap: false}), rect = {left: 40, top: 20, width: 800, height: 600};
   headless.update(projectAnchors(anchors, {viewProjection, rect}));
 
   const server = createServer(async (req, res) => {
@@ -64,7 +64,7 @@ async function main() {
     for (const item of description.focusOrder) assert.ok(has(item.role, item.label), `${item.role} "${item.label}" is in the accessibility tree`);
     assert.ok(has('status', 'Score: 40') || tree.some(node => node.role === 'status'), 'the status is announced as one');
     assert.ok(has('button', 'Unavailable', true), 'the disabled button is exposed as disabled');
-    assert.equal(tree.filter(node => ['button', 'link', 'checkbox'].includes(node.role)).length, 12);
+    assert.equal(tree.filter(node => ['button', 'link', 'checkbox'].includes(node.role) && node.name !== 'After the board').length, 12);
 
     // 2. Every target is on screen where announced, at least 24 CSS pixels a side, and on top at its centre.
     let state = await page.evaluate(() => window.uiAnchors.state());
@@ -84,7 +84,10 @@ async function main() {
       await page.evaluate(() => window.uiAnchors.step());
       expected.push(...headless.apply({pressed: ['ui.' + {Tab: 'next', KeyQ: 'previous', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'activate'}[code]]}));
     };
-    for (const code of ['Tab', 'Tab', 'Tab', 'ArrowRight', 'ArrowDown', 'Enter', 'KeyQ', 'ArrowUp', 'ArrowLeft', 'Enter']) await press(code);
+    // The browser's own Tab comes in by the first target: one stop for the whole board.
+    await page.keyboard.press('Tab');
+    expected.push(...headless.choose('g00', {activate: false}));
+    for (const code of ['Tab', 'Tab', 'ArrowRight', 'ArrowDown', 'Enter', 'KeyQ', 'ArrowUp', 'ArrowLeft', 'Enter']) await press(code);
     state = await page.evaluate(() => window.uiAnchors.state());
     assert.deepEqual(state.log, expected, 'real key events give the headless history');
     assert.equal(state.active, headless.focused, 'DOM focus is where the ring says');
@@ -101,6 +104,29 @@ async function main() {
     assert.deepEqual(state.log.slice(-2), [{type: 'focus', from: 'g02', to: 'g21', cause: 'pointer'}, {type: 'activate', id: 'g21'}]);
     assert.equal(state.log.length, 11, 'the touch between targets added nothing');
     assert.equal(state.active, 'g21');
+
+    // 5. What does not come from a key or a pointer: the default action of an element, as assistive technology calls it.
+    await page.evaluate(() => { document.getElementById('mute').click(); });
+    expected.push(...headless.choose('mute'));
+    // The host ticks the box, the score goes up: the elements are the same, and only what they say has changed.
+    const kept = await page.evaluate(([list, matrix]) => {
+      const stage = document.getElementById('stage'), before = [...stage.querySelectorAll('[id]')], made = window.uiAnchors.state().touched.length;
+      window.uiAnchors.show(list, matrix);
+      const after = [...stage.querySelectorAll('[id]')], {mute, score} = Object.fromEntries(after.map(element => [element.id, element]));
+      return {same: before.every((element, k) => element === after[k]), touched: window.uiAnchors.state().touched.length - made, checked: mute.checked, score: score.textContent, stops: after.filter(element => element.tabIndex === 0).map(({id}) => id)};
+    }, [anchors.map(anchor => anchor.id === 'mute' ? {...anchor, checked: true} : anchor.id === 'score' ? {...anchor, label: 'Score: 41'} : anchor), Array.from(viewProjection)]);
+    assert.deepEqual(kept, {same: true, touched: 0, checked: true, score: 'Score: 41', stops: ['mute']});
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual([state.log, state.active], [expected, 'mute']);
+    // 6. On the last target, Tab goes on through the page; Shift+Tab comes back where one was.
+    await page.keyboard.press('Tab');
+    assert.equal((await page.evaluate(() => window.uiAnchors.state())).active, 'after');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal((await page.evaluate(() => window.uiAnchors.state())).active, 'mute');
+    // 7. The target in focus is taken away: focus stays in the board, on the board itself.
+    await page.evaluate(([list, matrix]) => window.uiAnchors.show(list, matrix), [anchors.map(anchor => anchor.id === 'mute' ? {...anchor, disabled: true} : anchor), Array.from(viewProjection)]);
+    state = await page.evaluate(() => window.uiAnchors.state());
+    assert.deepEqual([state.active, state.focused, state.log.at(-1)], ['stage', null, {type: 'focus', from: 'mute', to: null, cause: 'unavailable'}]);
     assert.deepEqual(errors, []);
     console.log('UI anchors browser check: OK (' + browser.version() + '; ' + description.focusOrder.length + ' targets, ' + state.log.length + ' events)');
   } finally {

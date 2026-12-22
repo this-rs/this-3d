@@ -16,7 +16,10 @@ export type ParticleEffect=Common<'particles'>&{
   /** Particles per second; ceil(rate*lifetime) must stay <= 20000 (100000 for the whole scene). */rate:number;
   lifetime:number;speed?:V2;gravity?:V3;
   /** 2..8 evenly spaced samples over life. Size is in pixels at 1 m for perspective cameras. */sizeOverLife?:number[];
-  alphaOverLife?:number[];colorOverLife?:Color[];sprite?:'disc'|'star'|'smoke';blend?:Blend};
+  alphaOverLife?:number[];colorOverLife?:Color[];sprite?:'disc'|'star'|'smoke';blend?:Blend;
+  /** Who is served first when `effectLimits.maxParticles` does not suffice for all: the highest, then by id. −1000..1000, default 0. */priority?:number};
+/** Limits of the whole scene. */
+export type EffectLimits={/** Particles alive at once, over all enabled emitters: 0..100000. */maxParticles:number};
 export type DecalEffect=Common<'decals'>&{position?:V3;normal?:V3;/** Width and height in metres. Required: a decal has no default extent. */size:V2;rotation?:number;pattern?:Pattern;color?:Color;opacity?:number;blend?:Blend};
 export type TrailEffect=Common<'trails'>&{attach:string;segments?:number;duration?:number;width?:number;color?:Color;opacity?:number;blend?:Blend};
 export type BillboardEffect=Common<'billboards'>&{position?:V3;size?:number;color?:Color;opacity?:number;blend?:Blend}&
@@ -31,4 +34,4 @@ export const MAX_EFFECTS:64;
 export const MAX_PARTICLES_PER_EFFECT:20000;
 export const MAX_PARTICLES_TOTAL:100000;
 export function particleBudget(e:{rate:number;lifetime:number}):number;
-export function validateSceneEffects(effects:unknown,nodeIds:ReadonlySet<string>):void;
+export function validateSceneEffects(effects:unknown,nodeIds:ReadonlySet<string>,limits?:unknown):void;

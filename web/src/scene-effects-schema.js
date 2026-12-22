@@ -26,7 +26,7 @@ export const EFFECT_FIELDS={
   particles:{position:POS,emitter:E('point','box','sphere','cone'),extent:V3(0,100),radius:N(0,100),angle:N(0,90),
     direction:V3(-1,1),rate:N(0.1,20000),lifetime:N(0.05,60),speed:V2(0,100),gravity:V3(-100,100),
     sizeOverLife:curve(0,100),alphaOverLife:curve(0,1),colorOverLife:colorCurve,
-    sprite:E('disc','star','smoke'),blend:BLEND},
+    sprite:E('disc','star','smoke'),blend:BLEND,priority:N(-1000,1000)},
   decals:{position:POS,normal:V3(-1,1),size:V2(0.01,100),rotation:N(-360,360),pattern:PATTERN,
     color:color,opacity:N(0,1),blend:BLEND},
   trails:{segments:I(2,256),duration:N(0.05,30),width:N(0.001,10),color:color,opacity:N(0,1),blend:BLEND},
@@ -63,8 +63,13 @@ function validateEffect(e,i,nodeIds){
   if(e.kind==='decals'&&e.normal)req(Math.hypot(...e.normal)>0,p+'.normal','expected nonzero normal');
   if(e.kind==='billboards')req((e.text===undefined)!==(e.icon===undefined),p,'expected exactly one of text or icon');
 }
-/** Validates `scene.effects`; `nodeIds` is the set of node IDs of the document. */
-export function validateSceneEffects(effects,nodeIds){
+/** Validates `scene.effects` and `scene.effectLimits`; `nodeIds` is the set of node IDs of the document. */
+export function validateSceneEffects(effects,nodeIds,limits){
+  if(limits!==undefined){
+    req(limits!==null&&typeof limits==='object'&&!Array.isArray(limits),'effectLimits','expected object');
+    for(const k of Object.keys(limits))req(k==='maxParticles','effectLimits.'+k,'unsupported field');
+    req(I(0,MAX_PARTICLES_TOTAL)(limits.maxParticles),'effectLimits.maxParticles','expected an integer up to '+MAX_PARTICLES_TOTAL);
+  }
   if(effects===undefined)return;
   req(Array.isArray(effects)&&effects.length<=MAX_EFFECTS,'effects','expected at most '+MAX_EFFECTS+' entries');
   const seen=new Set();let particles=0;

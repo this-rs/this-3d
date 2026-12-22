@@ -35,9 +35,11 @@ function compile(bindings) {
 /**
  * Sample logical actions and axes on explicit host ticks, without any DOM
  * access. `deadzone` applies to each analog control before axes are summed.
+ * With `pulses`, an action pressed and let go between two samples is told as
+ * both: a tap during a long frame, or the instant press of a screen reader.
  */
-export function createInputActionSampler(bindings, {initialTick = 0, focused = true, deadzone = 0} = {}) {
-  if (!natural(initialTick) || typeof focused !== 'boolean') throw new TypeError('invalid initial input state');
+export function createInputActionSampler(bindings, {initialTick = 0, focused = true, deadzone = 0, pulses = false} = {}) {
+  if (!natural(initialTick) || typeof focused !== 'boolean' || typeof pulses !== 'boolean') throw new TypeError('invalid initial input state');
   if (typeof deadzone !== 'number' || !(deadzone >= 0 && deadzone <= .9)) throw new RangeError('input deadzone must be within 0..0.9');
   let map = compile(bindings);
   const shaped = value => {
@@ -66,7 +68,7 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
       if (!natural(tick) || tick <= previousTick) throw new RangeError('input tick must increase');
       checkedList(events, 'events');
       let nextEpoch = epoch, nextFocused = focused, ignored = 0;
-      const nextSlots = new Map(slots), nextLevels = new Map(levels);
+      const nextSlots = new Map(slots), nextLevels = new Map(levels), struck = new Set();
       const room = slot => {
         if (!nextSlots.has(slot) && !nextLevels.has(slot) && nextSlots.size + nextLevels.size >= MAX_COUNT) throw new RangeError('held input budget exhausted');
       };
@@ -77,6 +79,7 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
           if (nextEpoch === Number.MAX_SAFE_INTEGER) throw new RangeError('focus epoch exhausted');
           nextFocused = event.focused;
           nextEpoch++;
+          struck.clear();
           nextSlots.clear();
           nextLevels.clear();
         } else if ((event?.type === 'digital' || event?.type === 'analog') && kinds.has(event.kind) && token(event.device) &&
@@ -96,6 +99,7 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
             else { room(slot); nextLevels.set(slot, {axis: target.axis, level}); }
           } else if (event.down) {
             room(slot);
+            if (pulses && !nextSlots.has(slot)) struck.add(target.action);
             nextSlots.set(slot, target.action);
           } else {
             nextSlots.delete(slot);
@@ -105,9 +109,11 @@ export function createInputActionSampler(bindings, {initialTick = 0, focused = t
         }
       }
       const after = new Set(nextSlots.values());
+      // Struck and no longer held, by any control: both edges fell between two samples.
+      const brief = [...struck].filter(action => !after.has(action) && !reported.has(action));
       const result = {
         tick, epoch: nextEpoch, focused: nextFocused, held: [...after].sort(),
-        pressed: sortedDifference(after, reported), released: sortedDifference(reported, after), ignored,
+        pressed: sortedDifference(new Set([...after, ...brief]), reported), released: sortedDifference(new Set([...reported, ...brief]), after), ignored,
       };
       // Axes appear only when a binding declares one. Every declared axis is
       // listed, in name order, as the clamped sum of its live controls.

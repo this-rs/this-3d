@@ -27,6 +27,12 @@ test('a decal without size is refused at validation, before any build',()=>{
   const built=buildSceneV2(doc([{id:'d',kind:'decals',size:[2,1]}]));
   equal(built.effects.objects.size,1);built.dispose();
 });
+test('limits of the scene are admitted and refused as by the Rust twin',()=>{
+  for(const {why,valid,effects,effectLimits} of cases.limits){
+    const scene={...doc(effects),effectLimits};
+    if(valid)validateSceneV2(scene);else throws(()=>validateSceneV2(scene),TypeError,why);
+  }
+});
 test('effects stay optional',()=>{validateSceneV2({version:'2',nodes:cases.nodes});});
 
 const spec={id:'p',kind:'particles',rate:50,lifetime:2,seed:9,emitter:'cone',angle:30,speed:[1,4],gravity:[0,-9.8,0]};
@@ -143,4 +149,29 @@ test('effects on, under quota, or off: the world receipts are the same',async t=
   ok(peaks[1]>peaks[2]&&peaks[2]<=120&&peaks[2]>100,`alive: ${peaks}`);
   deepEqual(full.journal(),off.journal());deepEqual(capped.journal(),off.journal());
   deepEqual(full.checkpoint(),off.checkpoint());deepEqual(capped.checkpoint(),off.checkpoint());
+});
+test('a scene that declares a limit is built within it: what is drawn is counted at every time, by who asked first',t=>{
+  const emitters=[{id:'smoke',kind:'particles',rate:50,lifetime:2,priority:1},{id:'sparks',kind:'particles',rate:150,lifetime:2,priority:5},
+    {id:'dust',kind:'particles',rate:25,lifetime:2},{id:'ash',kind:'particles',rate:25,lifetime:2,enabled:false},{id:'mark',kind:'decals',size:[1,1]}];
+  const build=effectLimits=>{const built=buildSceneV2({...doc(emitters),...(effectLimits?{effectLimits}:{})});t.after(()=>built.dispose());return built.effects;};
+  const camera=new PerspectiveCamera(), drawn=(effects,time)=>{effects.update(time,camera);return Object.fromEntries(['smoke','sparks','dust','ash'].map(id=>[id,effects.objects.get(id).geometry.drawRange.count]));};
+  const free=build(), limited=build({maxParticles:380}), none=build({maxParticles:0});
+  equal(free.quota,undefined);
+  // Asked: 100, 300, 50, and an emitter that is off asks for nothing.
+  deepEqual(limited.quota,[{id:'smoke',requested:100,granted:80},{id:'sparks',requested:300,granted:300},{id:'dust',requested:50,granted:0}]);
+  const total=counts=>Object.values(counts).reduce((a,b)=>a+b,0);
+  let peak=0, unbounded=0;
+  for(let time=0;time<9;time+=.137){
+    const counts=drawn(limited,time);
+    ok(total(counts)<=380&&counts.smoke<=80&&counts.dust===0&&counts.ash===0,`${time}: ${JSON.stringify(counts)}`);
+    peak=Math.max(peak,total(counts));unbounded=Math.max(unbounded,total(drawn(free,time)));
+    equal(total(drawn(none,time)),0);
+  }
+  ok(peak>=378&&unbounded>=448,`${peak} drawn within the limit, ${unbounded} without one`);
+  // The buffers are those of the share, not of what was asked.
+  equal(limited.objects.get('smoke').geometry.attributes.position.count,80);
+  equal(limited.objects.size,5,'an emitter left with nothing is still there, and empty');
+  // One who is given all it asks for is the same as without a limit.
+  const positions=effects=>{effects.update(3.3,camera);return [...effects.objects.get('sparks').geometry.attributes.position.array];};
+  deepEqual(positions(limited),positions(free));
 });
