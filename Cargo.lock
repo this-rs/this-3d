@@ -676,6 +676,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-session"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "this-3d-world"
 version = "0.1.0"
 dependencies = [

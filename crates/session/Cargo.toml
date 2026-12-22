@@ -1,0 +1,11 @@
+[package]
+name = "this-3d-session"
+version = "0.1.0"
+edition = "2024"
+description = "Native client of a this-3d session: its messages in JSON or compact form, and the views of what lies around"
+publish = false
+
+[dependencies]
+serde = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.11"

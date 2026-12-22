@@ -186,7 +186,7 @@ test('stale, early, duplicate and foreign commands are refused by the host and n
   deepEqual(host.step(),control.step());
   const applied=host.step();
   deepEqual(applied.commands,[{actor:'alpha',observedAt:6,move:[1,0]}]);
-  deepEqual(host.stats(),{accepted:1,stale:1,early:1,duplicate:1,unknown:1,queued:0});
+  deepEqual(host.stats(),{accepted:1,stale:1,early:1,duplicate:1,unknown:1,repaired:0,queued:0});
   deepEqual(host.receipt(7),applied);equal(host.receipt(8),undefined);equal(host.receipt(0),undefined);
   throws(()=>createInputHost(world,{actors:['ghost']}),/Unknown actor/);
   throws(()=>createInputHost(world,{actors:['alpha','alpha']}),TypeError);
@@ -244,4 +244,16 @@ test('a receipt this build cannot reproduce stops the client instead of being tr
   }
   await rejects(createPredictedClient({createWorld,source,actor:'ghost'}),/Unknown actor/);
   await rejects(createPredictedClient({createWorld,source,actor:'alpha',window:0}),TypeError);
+});
+
+test('receipts that waited for one make one new prediction between them, not one each',async t=>{
+  const authority=await createWorld(source), client=await createPredictedClient({createWorld,source,actor:'alpha'});
+  t.after(()=>{authority.dispose();client.dispose();});
+  for(let k=0;k<20;k++)client.input([0,0]);
+  const receipts=Array.from({length:12},()=>authority.step([authority.actor('alpha').intent([1,0],authority.tick)]));
+  for(const receipt of receipts.slice(1).reverse())await client.receive(receipt);
+  deepEqual([client.confirmedTick,client.stats().rollbacks,client.stats().held],[0,0,11]);
+  await client.receive(receipts[0]);
+  deepEqual([client.confirmedTick,client.tick,client.stats().rollbacks,client.stats().resimulated],[12,20,1,8]);
+  deepEqual(client.confirmedCheckpoint(),authority.checkpoint());
 });
