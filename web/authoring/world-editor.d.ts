@@ -1,6 +1,6 @@
 import type {SceneAssetOptions, SceneMaterial, SceneTexture, SceneV2} from '../src/scene-schema.js';
 import type {DocumentPlace} from '../src/world-document.js';
-import type {WorldDocument, WorldJoint} from '../src/world.js';
+import type {WorldDocument, WorldJoint, WorldSurface} from '../src/world.js';
 
 export const MAX_COMMANDS: number;
 export const MAX_HISTORY: number;
@@ -35,8 +35,8 @@ export type WorldEditCommand =
    * would skew it: no position, rotation and scale can tell that.
    */
   | {kind: 'reparent'; id: string; parent: string | null; keep?: 'world' | 'local'}
-  /** Every reference to it follows: parents, components, joints, effects; the nodes of a material; the materials of a texture. */
-  | {kind: 'rename'; of?: 'node' | 'material' | 'texture' | 'effect'; id: string; to: string}
+  /** Every reference to it follows: parents, components, joints, effects; the nodes of a material; the materials of a texture; the bodies of a surface. */
+  | {kind: 'rename'; of?: 'node' | 'material' | 'texture' | 'effect' | 'surface'; id: string; to: string}
   /** The body of an entity (a root node), as in `simulation.bodies` without its `id`; `null` removes it. It keeps its place in the list. */
   | {kind: 'setBody'; id: string; body: Component | null}
   /** The actor of an entity, as in `simulation.actors` without its `id`; `null` removes it. */
@@ -61,6 +61,8 @@ export type WorldEditCommand =
   | {kind: 'removeTexture'; id: string}
   | {kind: 'setEffect'; effect: Effect}
   | {kind: 'removeEffect'; id: string}
+  | {kind: 'setSurface'; surface: WorldSurface}
+  | {kind: 'removeSurface'; id: string}
   /** `null` removes a field. */
   | {kind: 'setWorld'; seed?: number | null; gravity?: Simulation['gravity'] | null; terrain?: Simulation['terrain'] | null}
   | {kind: 'setScene'; title?: string | null; caption?: string | null; camera?: SceneV2['camera'] | null; environment?: SceneV2['environment'] | null;
@@ -84,7 +86,7 @@ export type WorldEditFinding = {
  * `id` names the thing changed. For a joint or a light it is its place, `simulation.joints[2]`, in the document before
  * for one removed and after for one added; one that is replaced is both. For `world` and `scene` it is the field.
  */
-export type WorldEditChange = {kind: 'node' | 'body' | 'actor' | 'path' | 'joint' | 'material' | 'texture' | 'effect' | 'light' | 'world' | 'scene';
+export type WorldEditChange = {kind: 'node' | 'body' | 'actor' | 'path' | 'joint' | 'surface' | 'material' | 'texture' | 'effect' | 'light' | 'world' | 'scene';
   id: string; change: 'added' | 'changed' | 'removed'};
 
 export interface WorldEditor {

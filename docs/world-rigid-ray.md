@@ -27,8 +27,9 @@ the returned distance both use metres. Max distance is finite and in
 f32 geometry; do not assume exact arithmetic for grazing rays.
 
 Fixed, dynamic, and kinematic rigid bodies are included, using their
-actual collider transforms and compound parts. Despawned bodies, actors,
-the implicit floor, terrain, and render-only geometry are not candidates.
+actual collider transforms and compound parts. Actors, their limbs and the
+ground are read [when `targets` asks for them](world-query-families.md).
+Despawned bodies and render-only geometry are not candidates.
 The query searches surfaces, so a ray starting inside a primitive can
 intersect its exit surface rather than reporting a synthetic zero-distance
 hit. The returned normal is a world-space unit vector facing against the
@@ -41,8 +42,11 @@ body IDs (including removed bodies). Filtering precedes nearest-hit selection.
 Omitting both yields the original candidate set; a sensor remains excluded
 regardless of filter. Invalid or duplicate exclusions are rejected.
 
-This is a trusted host API, not an actor sensor, a Three.js picking ray,
-or a filter by contact layer. It scans the bounded set of authored colliders;
-there is no broad-phase scalability promise. Reads neither step nor
+`collisionGroups` narrows the candidates to what a body on that layer would
+meet ([layers](world-volume-queries.md#contract)).
+
+This is a trusted host API, not an actor sensor or a Three.js picking ray. It
+looks at the few solids on its way
+([cost](world-volume-queries.md#cost)). Reads neither step nor
 refresh the world; the same-build initial, replayed and restored states
 are exercised without changes to checkpoint bytes or receipts.

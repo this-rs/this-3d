@@ -80,7 +80,7 @@ function tick(physics,actor,at,reach,filter){
 function apart({actor,half},thing,at){
   const x=Math.fround(at.x),z=Math.fround(at.z);
   const from=v=>{
-    const y=Math.fround(at.y+v),{point,isInside}=thing.collider.projectPoint({x,y,z},false),side=isInside?-1:1;
+    const y=Math.fround(at.y+v),{point,isInside}=thing.collider.projectPoint({x,y,z},false),side=isInside&&!thing.mesh?-1:1;
     const away={x:(x-point.x)*side,y:(y-point.y)*side,z:(z-point.z)*side},distance=size(away);
     return {v,gap:distance*side-actor.radius,normal:distance>1e-9?times(away,1/distance):UP,level:clamp(point.y-at.y,-half,half)};
   };
@@ -158,7 +158,7 @@ function first(t,at,motion,among=t.near){
 function touch({tie},{collider,mesh},centre,radius,reach){
   const longest=mesh?stride(radius):Infinity;
   for(let i=0,gap=0;i<48;i++){
-    const at={x:centre.x,y:Math.fround(centre.y-gap),z:centre.z},{point,isInside}=collider.projectPoint(at,false),side=isInside?-1:1;
+    const at={x:centre.x,y:Math.fround(centre.y-gap),z:centre.z},{point,isInside}=collider.projectPoint(at,false),side=isInside&&!mesh?-1:1;
     const away=times(minus(at,point),side),distance=size(away),left=distance*side-radius,facing=away.y/distance,here=centre.y-at.y;
     if(facing>1e-4){
       // Near enough, or square on a solid: the last step needs no look.

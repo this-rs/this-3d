@@ -1,7 +1,7 @@
 import type {EntityRecord} from '../src/entities.js';
 import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldContacts, WorldDocument, WorldProfile} from '../src/world.js';
 
-export const PROBE_KINDS: readonly ['raycast', 'overlapSphere', 'overlapBox', 'overlapCapsule', 'sweepSphere', 'sweepBox', 'sweepCapsule'];
+export const PROBE_KINDS: readonly ['raycast', 'overlapSphere', 'overlapBox', 'overlapCapsule', 'sweepSphere', 'sweepBox', 'sweepCapsule', 'overlap', 'sweep', 'sweepAll'];
 export type ProbeKind = typeof PROBE_KINDS[number];
 export const MAX_PROBES: number;
 export const MAX_MARGIN: number;

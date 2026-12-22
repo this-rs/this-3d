@@ -65,10 +65,10 @@ test('bodies, actors and the ground are told apart, at the distances their shape
   close(slab.distance,2.9,5e-5,'box to the ground');close3(slab.normal,UP,1e-4,'ground normal under the box');
   const onHead=world.sweepSphere({center:[5,3,0],radius:.25,direction:DOWN,maxDistance:10,targets:ALL});
   deepEqual([onHead.kind,onHead.id],['actor','guard']);
-  close(onHead.distance,3-top-.25,2e-3,'sphere onto the actor: a curved pair, inside the 2 mm band');
+  close(onHead.distance,3-top-.25,1e-6,'sphere onto the actor');
   const shoulder=world.sweepCapsule({center:[8,guard[1],0],radius:.2,halfHeight:.2,direction:[-1,0,0],maxDistance:10,targets:['actors']});
   deepEqual([shoulder.kind,shoulder.id],['actor','guard']);
-  close(shoulder.distance,3-ACTOR_RADIUS-.2,2e-3,'capsule against capsule, side by side');close3(shoulder.normal,[1,0,0],5e-3,'normal between two upright capsules');
+  close(shoulder.distance,3-ACTOR_RADIUS-.2,1e-6,'capsule against capsule, side by side');close3(shoulder.normal,[1,0,0],1e-6,'normal between two upright capsules');
   const onCrate=world.sweepBox({center:[4,3,3],halfExtents:[.1,.1,.1],direction:DOWN,maxDistance:10,targets:ALL});
   deepEqual([onCrate.kind,onCrate.id,onCrate.mode,onCrate.part],['body','crate','dynamic',0]);
   close(onCrate.distance,2.4,1e-3,'box onto the crate');
@@ -166,16 +166,16 @@ test('support on a seam: a volume set down astride two blocks meets a flat top, 
     const ray=world.raycast({origin:[0,3,z],direction:DOWN,maxDistance:10,targets:ALL});
     deepEqual([ray.id,ray.distance,ray.normal],['a',2,UP],'ray on the seam at z = '+z);
     const ball=world.sweepSphere({center:[0,3,z],radius:.25,direction:DOWN,maxDistance:10,targets:ALL});
-    // A curved volume touches the seam at one point, on the edge of both blocks: an iterative cast, so either
-    // block may be the nearer by a fraction of a millimetre. The distance and the normal are the flat top's.
-    ok(['a','b'].includes(ball.id));close(ball.distance,1.75,3e-4,'sphere on the seam at z = '+z);close3(ball.normal,UP,2e-3,'sphere normal on the seam');
+    // A curved volume touches the seam at one point, on the edge of both blocks: they are met together, and the
+    // first by ID answers.
+    equal(ball.id,'a');close(ball.distance,1.75,1e-6,'sphere on the seam at z = '+z);close3(ball.normal,UP,1e-6,'sphere normal on the seam');
     worst.sphere=Math.max(worst.sphere,Math.abs(ball.distance-1.75));
     const foot=world.sweepBox({center:[0,3,z],halfExtents:[.3,.1,.05],direction:DOWN,maxDistance:10,targets:ALL});
     // A box lies flat on both tops: the two distances agree to a micrometre and the first block by ID answers.
     equal(foot.id,'a');close(foot.distance,1.9,1e-6,'box astride the seam at z = '+z);close3(foot.normal,UP,1e-5,'box normal astride the seam');
     worst.box=Math.max(worst.box,Math.abs(foot.distance-1.9));
     const leg=world.sweepCapsule({center:[0,3,z],radius:.1,halfHeight:.2,direction:DOWN,maxDistance:10,targets:ALL});
-    ok(['a','b'].includes(leg.id));close(leg.distance,1.7,5e-5,'capsule on the seam at z = '+z);close3(leg.normal,UP,2e-3,'capsule normal on the seam');
+    equal(leg.id,'a');close(leg.distance,1.7,1e-6,'capsule on the seam at z = '+z);close3(leg.normal,UP,1e-6,'capsule normal on the seam');
     worst.capsule=Math.max(worst.capsule,Math.abs(leg.distance-1.7));
   }
   console.log('largest error on the seam: sphere '+(worst.sphere*1e6).toFixed(1)+' µm, box '+(worst.box*1e6).toFixed(2)+' µm, capsule '+(worst.capsule*1e6).toFixed(1)+' µm');
@@ -221,21 +221,21 @@ test('a turned convex hull is met where its faces are, by a ray, a sphere and a 
     const onFace=Math.abs(z)-R*r>=0;
     const discX=onFace?(.5+R)/r-Math.abs(z):tip+Math.sqrt(R*R-z*z), discNormal=onFace?face:[Math.sqrt(R*R-z*z)/R,0,z/R];
     const ball=hull.sweepSphere({center:[3,2,z],radius:R,...line});
-    // On a face the normal is the face's to 0.001; on the edge it is within 0.01 (0.6°) of the radial direction.
-    close(ball.distance,3-discX,1e-4,'sphere at z = '+z);close3(ball.normal,discNormal,onFace?1e-3:1e-2,'sphere normal');
+    // The normal is the face's, or on the edge the radial direction.
+    close(ball.distance,3-discX,1e-6,'sphere at z = '+z);close3(ball.normal,discNormal,1e-6,'sphere normal');
     const pill=hull.sweepCapsule({center:[3,2,z],radius:R,halfHeight:.2,...line});
-    close(pill.distance,3-discX,1e-4,'upright capsule at z = '+z);
+    close(pill.distance,3-discX,1e-6,'upright capsule at z = '+z);
     // A square of half side R: its corner on the face, or its flat side on the edge.
     const cornerOnFace=Math.abs(z)>=R;
     const squareX=cornerOnFace?(.5+R*Math.SQRT2)/r-Math.abs(z):tip+R;
     const block=hull.sweepBox({center:[3,2,z],halfExtents:[R,R,R],...line});
-    close(block.distance,3-squareX,1e-4,'box at z = '+z);
-    if(!cornerOnFace)close3(block.normal,[1,0,0],1e-3,'box normal, flat side on the edge');
+    close(block.distance,3-squareX,1e-6,'box at z = '+z);
+    if(!cornerOnFace)close3(block.normal,[1,0,0],1e-6,'box normal, flat side on the edge');
     // The same cube authored as a box, by another path through the engine, agrees.
     close(cuboid.raycast({origin:[3,2,z],...line}).distance,ray.distance,1e-5,'hull and box, ray');
-    close(cuboid.sweepSphere({center:[3,2,z],radius:R,...line}).distance,ball.distance,1e-4,'hull and box, sphere');
-    close(cuboid.sweepBox({center:[3,2,z],halfExtents:[R,R,R],...line}).distance,block.distance,1e-4,'hull and box, box');
-    close(cuboid.sweepCapsule({center:[3,2,z],radius:R,halfHeight:.2,...line}).distance,pill.distance,1e-4,'hull and box, capsule');
+    close(cuboid.sweepSphere({center:[3,2,z],radius:R,...line}).distance,ball.distance,1e-6,'hull and box, sphere');
+    close(cuboid.sweepBox({center:[3,2,z],halfExtents:[R,R,R],...line}).distance,block.distance,1e-6,'hull and box, box');
+    close(cuboid.sweepCapsule({center:[3,2,z],radius:R,halfHeight:.2,...line}).distance,pill.distance,1e-6,'hull and box, capsule');
   }
   // Inside its bounding box but outside the turned cube: nothing is there.
   for(const world of [hull,cuboid]){

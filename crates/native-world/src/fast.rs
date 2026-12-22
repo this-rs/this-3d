@@ -7,6 +7,8 @@
 //! travels more than a quarter of its thinnest dimension in a step is given a
 //! soft-CCD prediction instead. The web world also recomputes the bounds of a
 //! body whose velocity the host writes; this reader takes no such write.
+//! `again` says that a step of no duration has just left every bound unswept.
+use super::hold::Hold;
 use rapier3d::prelude::*;
 
 const STEP: f64 = 1.0 / 60.0;
@@ -23,7 +25,7 @@ fn thin(shape: &dyn Shape) -> f32 {
     }
 }
 
-pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle) {
+pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle, again: bool) {
     let Some(body) = world.bodies.get(handle) else {
         return;
     };
@@ -42,10 +44,13 @@ pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle) {
     let v = body.linvel();
     let (x, y, z) = (f64::from(v.x), f64::from(v.y), f64::from(v.z));
     let fast = (x * x + y * y + z * z).sqrt() * STEP > f64::from(thin) / 2.0;
-    if fast == (body.soft_ccd_prediction() > 0.0) {
+    let on = body.soft_ccd_prediction() > 0.0;
+    if fast == on && !(fast && again) {
         return;
     }
-    world.bodies[handle].set_soft_ccd_prediction(if fast { SWEEP_DISTANCE } else { 0.0 });
+    if fast != on {
+        world.bodies[handle].set_soft_ccd_prediction(if fast { SWEEP_DISTANCE } else { 0.0 });
+    }
     if fast {
         // Rapier sweeps the bounds of a body along the velocity it had at the
         // end of its last step. One that has just become fast has them
@@ -65,12 +70,15 @@ pub fn sweep(world: &mut PhysicsWorld, handle: RigidBodyHandle) {
 
 /// Before a step: the bodies added since the last one, which are not yet
 /// among the awake ones, then every awake body.
-pub fn sweep_all(world: &mut PhysicsWorld, fresh: &mut Vec<RigidBodyHandle>) {
-    for handle in fresh.drain(..) {
-        sweep(world, handle);
-    }
+pub fn sweep_all(
+    world: &mut PhysicsWorld,
+    hold: &mut Hold,
+    fresh: &mut Vec<RigidBodyHandle>,
+    again: bool,
+) {
     let awake: Vec<_> = world.islands.active_bodies().collect();
-    for handle in awake {
-        sweep(world, handle);
+    for handle in fresh.drain(..).chain(awake) {
+        sweep(world, handle, again);
+        hold.watch(world, handle);
     }
 }

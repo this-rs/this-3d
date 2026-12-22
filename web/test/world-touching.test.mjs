@@ -2,7 +2,6 @@ import test from 'node:test';
 import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
 import {createWorldInspector} from '@this-rs/3d/world-inspect';
-import {field} from '../support/world-tools-fixture.mjs';
 
 const half=(x,y,z)=>({kind:'box',halfExtents:[x,y,z]}), sphere=radius=>({kind:'sphere',radius}), capsule=(radius,halfHeight)=>({kind:'capsule',radius,halfHeight});
 const primitive=shape=>shape.kind==='sphere'?shape:{kind:'sphere',radius:.1};
@@ -113,7 +112,7 @@ test('the ground, actors, meshes, hulls and parts all count; sensors do not',asy
   deepEqual(names(),['late ground','low ground']);
 });
 
-test('the inspector tells the same pairs through the one sweep as through one query per body, and much faster',async t=>{
+test('the inspector tells the same pairs through the one sweep as through one query per body',async t=>{
   const random=randomOf(11), rows={};
   for(let i=0;i<60;i++)rows['b'+String(i).padStart(2,'0')]={position:[random()*3-1.5,.3+random()*5,random()*3-1.5],shape:i%3===0?sphere(.25):i%3===1?half(.2,.25,.2):capsule(.15,.15)};
   const source=document(rows), world=await made(t,source);
@@ -133,21 +132,4 @@ test('the inspector tells the same pairs through the one sweep as through one qu
     pairs+=one.pairs.length;
   }
   ok(pairs>6000,pairs+' pairs');
-  // 256 resting boxes: the thirteen steps' worth it used to cost.
-  const wide=field(256), ground=await made(t,wide);
-  ground.step();
-  const wideView={get tick(){return ground.tick;},pose:ground.pose,overlapSphere:ground.overlapSphere,overlapBox:ground.overlapBox,overlapCapsule:ground.overlapCapsule};
-  const cost=target=>{
-    const inspector=createWorldInspector(target,wide), times=[];
-    for(let i=0;i<21;i++){
-      // Bounds are kept for a tick: a new one each time, as in a run.
-      ground.step();
-      const start=performance.now(), capture=inspector.capture({contacts:true});
-      times.push(performance.now()-start);
-      equal(capture.contacts.grounded.length,256);
-    }
-    return times.sort((a,b)=>a-b)[10];
-  };
-  const [sweep,queries]=[cost(ground),cost(wideView)];
-  ok(sweep<queries/4,sweep.toFixed(2)+' ms for '+queries.toFixed(2)+' ms');
 });

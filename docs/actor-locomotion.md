@@ -1,15 +1,16 @@
 # Actor locomotion: how an actor stands, walks, climbs, is carried and is pushed
 
-An actor is an upright capsule: half height 0.2 m, and its own radius. This page
-says where that capsule is after a tick, how closely, why it used to drift and
-to lose ticks (issues #327 and #340), and what reads its pose. The code is
-`web/src/actor-motion.js`; nothing in the public API changed.
+An actor is an upright capsule, of the `radius` (0.35 m) and the `halfHeight`
+(0.2 m) that its document gives it. This page says where that capsule is after
+a tick, how closely, why it used to drift and to lose ticks (issues #327 and
+#340), and what reads its pose. The code is `web/src/actor-motion.js`, and the
+same in Rust for the native runner, `crates/native-world/src/actors.rs`.
 
 ## Contract
 
 - **Height.** A standing actor floats **20 mm** above the height at which its
   capsule would touch its support, measured straight down: `position[1]` is
-  `support + 0.02 + 0.2 + radius` on level ground. Tolerance: **0.1 mm**. On
+  `support + 0.02 + halfHeight + radius` on level ground. Tolerance: **0.1 mm**. On
   level ground the height does not change by one bit after the first tick,
   idle or walking, across seams between bodies or tiles. An error under 0.1 mm
   is left alone, a larger one is corrected in the same tick.
@@ -162,4 +163,6 @@ itself no longer exists. The others each break one line of the contract above.
 - **`movePet` keeps Rapier's controller.** It gained the thinner skin, hence
   the exact walk on level ground. Its friction, its handling of steps and its
   dependence on what moves elsewhere are unchanged.
-- **Web world only.** The native runner has no actors.
+- **Worlds only.** The native runner walks its actors by the same rules, to the
+  bit ([parity](native-world-conformance.md#actors-families-and-surfaces)); the
+  other hosts of `PhysicsWorld` in Rust have none.

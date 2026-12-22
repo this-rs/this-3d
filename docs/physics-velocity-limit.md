@@ -138,6 +138,66 @@ its rebound differs by up to 2.5 %. A shot that passes 1 mm beside the edge
 of a plate keeps its course at 25, 100 and 400 m/s (no ghost contact
 measured). No existing test or digest changed.
 
+### Over the inner edges of a sheet
+
+A terrain, a surface of triangles and a box wider than six metres are sheets
+of triangles. The backend sweeps every fast body once more after the solver
+and leaves it, for the rest of the step, where it meets something; the edges
+between two triangles counted as something. Share of its way that a body lost
+(`node scripts/measure-sheet-motion.mjs`, six bodies, 150 steps):
+
+| flat sheet, cells of 2 m, no friction; before | 6 m/s | 12 m/s | 25 m/s | 50 m/s |
+|---|---|---|---|---|
+| box, 60 × 30 × 60 cm | 4.8 % | 9.9 % | 18.9 % | 31.7 % |
+| cylinder on a face | none | 12.0 % | 40.6 % | 46.4 % |
+| cylinder on its side | 7.8 % | 17.1 % | 31.1 % | 49.4 % |
+| a box and a cylinder in one body | 11.3 % | 39.2 % | 53.0 % | 66.0 % |
+
+Now none of them loses any, nor on a terrain or a wide box. Over hills of
+60 cm every 12 m, where a body does fly into the next slope:
+
+| hills, cells of 1 m, friction 0.3; before → now | 6 m/s | 12 m/s | 25 m/s | 50 m/s |
+|---|---|---|---|---|
+| box | 3.0 % → none | 14.7 % → none | 15.2 % → 0.3 % | 10.1 % → 1.6 % |
+| plate, 80 × 6 × 80 cm | 6.9 % → 1.9 % | 15.3 % → 3.3 % | 19.9 % → 7.6 % | 12.7 % → 6.4 % |
+| sphere, 30 cm | 2.5 % → none | 8.2 % → none | 5.0 % → < 0.1 % | 1.7 % → 0.1 % |
+| capsule on its side | 0.4 % → none | 5.2 % → none | 3.1 % → < 0.1 % | 1.3 % → < 0.1 % |
+| cylinder on a face | none | 6.9 % → none | 17.4 % → 0.3 % | 12.4 % → 1.0 % |
+| cylinder on its side | 10.2 % → none | 19.7 % → none | 14.7 % → none | 10.8 % → 0.4 % |
+| a box and a cylinder in one body | 3.3 % → none | 24.0 % → none | 20.0 % → 0.2 % | 21.2 % → 1.7 % |
+
+Three things do it.
+
+- **Sheets are told to the backend as oriented.** It then stops a body at a
+  triangle only when the body goes against its front by a share of its own
+  thickness. The backend has that rule for every shape but the cylinder.
+- **Cylinders are held here** (`web/src/cylinder-hold.js`, and
+  `crates/native-world/src/hold.rs`). A sheet near a cylinder is taken out of
+  the backend's sweep. After the step, how far the cylinder reaches past the
+  plane that its centre was heading for has a closed form, before the step and
+  after. One that came at the sheet is put back where it touched it; one that
+  already touched it may have sunk by a quarter of its thinnest half-dimension;
+  and in any case its centre has not crossed it. A sheet that moves is asked
+  where it is, with the way of the cylinder as the sheet sees it.
+- **A face of a wide box is cut in ten triangles**, a rectangle inside a rim
+  of ten centimetres. When a cylinder touches a face to within ten
+  micrometres, the direction that the backend finds between them is noise, and
+  only a triangle surrounded by flat neighbours corrects it. With two
+  triangles a face, a drum set down on the floor and thrown at 12 m/s had its
+  velocity changed by 2.7 m/s in the worst of 60 headings, and one that slid
+  was thrown again about once in fifteen hundred steps, up to half a metre
+  high. Now: never, in 53,000 steps.
+
+The guard is worth more than the sweep it replaces. Over 3,000 blows, a drum
+driven within one step at a wall 4 to 20 cm thick, fixed or moving, by a ram
+of up to twenty times its weight, its centre never passed the face of the
+wall; the backend's own sweep let it through in 6 of them. The drum may still
+reach into the wall for a step, by more than 10 cm in 38 steps and 24 cm at
+worst (94 and 32 cm before): what its own turning does is not swept.
+
+`web/test/sheet-motion.test.mjs` holds all this. The native reader goes the
+same way to the last bit, in every one of the blows.
+
 ### Not guaranteed
 
 Measured to fail, and kept as such in the test:
@@ -155,8 +215,16 @@ Measured to fail, and kept as such in the test:
 - **Rotation.** The sweep follows the linear velocity. The end of a 4 m bar
   spinning at the angular cap (85 m/s at 1.8 m) passes a 5 cm sphere without
   touching it.
-- **A force that makes a body fast within one step**: by construction the
-  body is swept from the following step only (not measured).
+- **A force that makes a body fast within one step**: its predictive contacts
+  start at the following step. Until then it has the backend's sweep, or the
+  guard above, which stop it and not what it meets.
+- **Rolling fast.** The solver keeps the contacts of a step where they were
+  at its start. A cylinder that turns by more than about a third of a radian
+  in a step (4 m/s for a radius of 20 cm) hops, by 4 to 12 cm, and by 35 cm
+  for a wheel of 35 cm at 12 m/s. A sphere does not; it sinks by up to 8 mm.
+- **A row of boxes is not a sheet.** Its seams throw up what slides over them:
+  6 cm for a box at 3 m/s, 41 cm at 12 m/s. A floor that fast bodies cross is
+  one [surface](world-surfaces.md), or one wide box.
 - An off-centre hit on a light plate turns it; what is asserted for a light
   target is a centred hit (the shot never passes the face, and the momentum
   of the pair is kept to 0.1 %).
@@ -180,6 +248,20 @@ A sleeping body costs nothing. An awake dynamic body costs 0.1 µs per step,
 the price of reading its speed, whether it is swept or not: a third more on
 a scene of a thousand awake bodies that touch nothing, 5 % when they hit the
 floor. The worst step of that scene, in which they land, costs 0.7 ms more.
+
+240 bodies kept awake on one wide floor, median step before and after what
+holds them [over the inner edges](#over-the-inner-edges-of-a-sheet) (Intel Xeon
+at 2.10 GHz, Node 22, three runs):
+
+| scene | before | now |
+|---|---|---|
+| cylinders at rest | 1.0 ms | 1.5 ms |
+| cylinders rolling at 3 m/s | 1.5 ms | 1.9 ms |
+| cylinders sliding at 25 m/s | 12.7 ms | 2.8 ms |
+| boxes sliding at 25 m/s | 1.8 ms | 1.5 ms |
+
+An awake cylinder costs 2 µs a step for being watched. The backend's own sweep
+of a fast one, which it replaces, cost fifty.
 
 Rapier's own CCD flag, with the sweep on (same scenes, flag on and off):
 

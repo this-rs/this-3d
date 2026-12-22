@@ -23,11 +23,13 @@ const workshop=Object.freeze({format:'this.world/1',seed:7,
       {id:'drawer',position:[3,.5,1.2],primitive:box(.8,.3,.5)},
       {id:'lift',position:[-3,.5,0],primitive:box(1,.2,1)},
       {id:'shard',position:[-6,1,0],mesh:{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2],material:'iron'}},
+      {id:'ramp',position:[-9,0,0],primitive:box(2,.1,2)},
       {id:'walker',position:[0,0,3],primitive:{kind:'sphere',radius:.35}}],
     effects:[{id:'glint',kind:'glow',attach:'knob',intensity:2}]},
   simulation:{gravity:[0,-9.81,0],actors:[{id:'walker',speed:2}],
     bodies:[{id:'frame',mode:'fixed',shape:half(.1,1,.1)},{id:'door',mode:'dynamic',shape:half(.5,.9,.05),canSleep:false},
-      {id:'chest',mode:'fixed',shape:half(.5,.5,.5)},{id:'drawer',mode:'dynamic',shape:half(.4,.15,.25)},{id:'lift',mode:'kinematic',shape:half(.5,.1,.5)}],
+      {id:'chest',mode:'fixed',shape:half(.5,.5,.5)},{id:'drawer',mode:'dynamic',shape:half(.4,.15,.25)},{id:'lift',mode:'kinematic',shape:half(.5,.1,.5)},{id:'ramp',mode:'fixed',shape:{kind:'surface',surface:'slope'}}],
+    surfaces:[{id:'slope',kind:'heights',cells:[1,1],size:[2,2],heights:[0,0,.5,.5]}],
     paths:[{id:'lift',keys:[{tick:0,position:[-3,.5,0]},{tick:60,position:[-3,2,0]}]}],
     joints:[{kind:'revolute',a:'frame',b:'door',anchorA:[.1,0,0],anchorB:[-.5,0,0],axisA:[0,1,0],axisB:[0,1,0]},
       {kind:'prismatic',a:'chest',b:'drawer',anchorA:[0,0,1.2],anchorB:[0,0,0],axis:[0,0,1],limits:[0,.4]}]}});
@@ -62,7 +64,7 @@ test('every part of a document has its command, and undo gives back the very sam
     ['reparent',{id:'plate',parent:'door',keep:'local'},document=>[nodeIn(document,'plate').parent,nodeIn(document,'plate').position],['door',[0,0,.1]],['node','plate','changed']],
     ['rename',{id:'plate',to:'badge'},document=>nodeIn(document,'badge').parent,'knob',['node','badge','added'],['node','plate','removed']],
     ['addEntity',{node:{id:'post',position:[5,.5,0],primitive:box(.2,1,.2)},body:{mode:'fixed',shape:half(.1,.5,.1)}},document=>document.simulation.bodies.at(-1).id,'post',['node','post','added'],['body','post','added']],
-    ['removeEntity',{id:'lift'},document=>[document.simulation.paths,document.simulation.bodies.length],[undefined,4],['node','lift','removed'],['body','lift','removed'],['path','lift','removed']],
+    ['removeEntity',{id:'lift'},document=>[document.simulation.paths,document.simulation.bodies.length],[undefined,5],['node','lift','removed'],['body','lift','removed'],['path','lift','removed']],
     ['setBody',{id:'chest',body:{mode:'fixed',shape:half(.5,.5,.5),friction:.1}},document=>document.simulation.bodies[2].friction,.1,['body','chest','changed']],
     ['setActor',{id:'walker',actor:{speed:3}},document=>document.simulation.actors[0].speed,3,['actor','walker','changed']],
     ['setPath',{id:'lift',path:{keys:[{tick:0,position:[-3,.5,0]},{tick:30,position:[-3,1,0]}]}},document=>document.simulation.paths[0].keys[1].tick,30,['path','lift','changed']],
@@ -78,6 +80,8 @@ test('every part of a document has its command, and undo gives back the very sam
     ['removeTexture',{id:'dust'},document=>document.scene.textures.length,1,['texture','dust','removed']],
     ['setEffect',{effect:{id:'glint',kind:'glow',attach:'plate'}},document=>document.scene.effects[0].attach,'plate',['effect','glint','changed']],
     ['removeEffect',{id:'glint'},document=>document.scene.effects,undefined,['effect','glint','removed']],
+    ['setSurface',{surface:{id:'slope',kind:'heights',cells:[1,1],size:[2,2],heights:[0,0,1,1]}},document=>document.simulation.surfaces[0].heights[2],1,['surface','slope','changed']],
+    ['removeSurface',{id:'spare'},document=>document.simulation.surfaces.length,1,['surface','spare','removed']],
     ['setWorld',{seed:null,gravity:[0,-1.62,0],terrain:{vertices:[-9,0,-9,9,0,-9,0,0,9],triangles:[0,2,1]}},document=>[document.seed,document.simulation.gravity[1],document.simulation.terrain.triangles],[undefined,-1.62,[0,2,1]],
       ['world','seed','removed'],['world','gravity','changed'],['world','terrain','added']],
     ['setScene',{title:'Shed',caption:'At night',camera:{kind:'orthographic',position:[0,9,1]},environment:null,post:{bloom:{strength:1}},effectLimits:null},
@@ -85,9 +89,9 @@ test('every part of a document has its command, and undo gives back the very sam
       ['scene','title','changed'],['scene','caption','added'],['scene','camera','changed'],['scene','environment','removed'],['scene','post','changed'],['scene','effectLimits','removed']]];
   // No command is left without a case.
   deepEqual(cases.map(([kind])=>kind).sort(),[...COMMAND_KINDS].sort());
-  // A material and a texture that nothing uses, for the two removals.
+  // A material, a texture and a surface that nothing uses, for the three removals.
   const source=structuredClone(workshop);
-  source.scene.materials.push({id:'tin'});source.scene.textures.push({id:'dust',kind:'procedural',procedural:{type:'checker'}});
+  source.scene.materials.push({id:'tin'});source.scene.textures.push({id:'dust',kind:'procedural',procedural:{type:'checker'}});source.simulation.surfaces.push({...source.simulation.surfaces[0],id:'spare'});
   const text=JSON.stringify(source), editor=createWorldEditor(source);
   for(const [kind,fields,read,expected,...changes] of cases){
     const command={kind,...fields}, asked=JSON.stringify(command);
@@ -155,11 +159,11 @@ test('a renamed document is the same world, name for name',async()=>{
   const names={frame:'jamb',door:'gate',knob:'ball',lift:'hoist',walker:'keeper',drawer:'tray'};
   const editor=createWorldEditor(workshop);
   editor.commit(0,[...Object.entries(names).map(([id,to])=>({kind:'rename',id,to})),
-    {kind:'rename',of:'material',id:'wood',to:'oak'},{kind:'rename',of:'material',id:'iron',to:'steel'},{kind:'rename',of:'texture',id:'grain',to:'rings'},{kind:'rename',of:'effect',id:'glint',to:'shine'}]);
+    {kind:'rename',of:'material',id:'wood',to:'oak'},{kind:'rename',of:'material',id:'iron',to:'steel'},{kind:'rename',of:'texture',id:'grain',to:'rings'},{kind:'rename',of:'effect',id:'glint',to:'shine'},{kind:'rename',of:'surface',id:'slope',to:'bank'}]);
   const renamed=editor.snapshot();
   // Every reference followed, and nothing else: the text with the names put back is the source.
   let text=JSON.stringify(renamed);
-  for(const [from,to] of [...Object.entries(names),['wood','oak'],['iron','steel'],['grain','rings'],['glint','shine']]){
+  for(const [from,to] of [...Object.entries(names),['wood','oak'],['iron','steel'],['grain','rings'],['glint','shine'],['slope','bank']]){
     ok(!text.includes('"'+from+'"'),from+' is still named');
     text=text.replaceAll('"'+to+'"','"'+from+'"');
   }
@@ -272,7 +276,7 @@ test('a document the world refuses names the commands its refusal needs, and the
   const broken=structuredClone(workshop);
   broken.simulation.bodies[4].density=1e9;
   throws(()=>validateWorldDocument({...broken,simulation:{...broken.simulation,actors:[{id:'walker',speed:99}]}}),error=>error.place.path==='simulation.actors[0]'&&error.place.id==='walker');
-  await rejects(createWorld({...broken,scene:{...broken.scene,nodes:[...broken.scene.nodes,{id:'Bad Name',primitive:box(1,1,1)}]}}),error=>error.place.path==='scene.nodes[9]');
+  await rejects(createWorld({...broken,scene:{...broken.scene,nodes:[...broken.scene.nodes,{id:'Bad Name',primitive:box(1,1,1)}]}}),error=>error.place.path==='scene.nodes[10]');
 });
 
 test('the commands named are a smallest set, by trying every part of the batch',()=>{

@@ -24,9 +24,20 @@ fn same_build_fresh_runs_produce_identical_trace() {
 
 #[test]
 fn unsupported_world_capabilities_are_rejected() {
-    for field in ["actors", "terrain"] {
+    for field in ["weather", "liquids"] {
         rejected(
             |doc| doc["world"]["simulation"][field] = json!([]),
+            "unknown field",
+        );
+    }
+    // What it would read without doing anything of it is refused as well.
+    for (field, value) in [("sight", json!(8)), ("mood", json!("calm"))] {
+        rejected(
+            |doc| {
+                let mut actor = json!({"id": "landmark"});
+                actor[field] = value.clone();
+                doc["world"]["simulation"]["actors"] = json!([actor]);
+            },
             "unknown field",
         );
     }
@@ -39,9 +50,26 @@ fn unsupported_world_capabilities_are_rejected() {
         "unknown variant",
     );
     rejected(
-        |d| d["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"] = json!([4, 1, 1]),
+        |d| d["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"] = json!([101, 1, 1]),
         "unsupported native body",
     );
+}
+
+/// Refused once: a box wider than six metres that a path moves, and a capsule
+/// among the parts of such a body.
+#[test]
+fn wide_floors_and_capsule_parts_move() {
+    for shape in [
+        json!({"kind": "box", "halfExtents": [4, 1, 1]}),
+        json!({"kind": "compound", "parts": [{"shape": {"kind": "capsule", "radius": 0.2, "halfHeight": 0.4}}]}),
+    ] {
+        let mut d: Value = serde_json::from_slice(FIXTURE).unwrap();
+        assert_eq!(d["world"]["simulation"]["bodies"][1]["mode"], "kinematic");
+        d["world"]["simulation"]["bodies"][1]["shape"] = shape;
+        let trace = run(&serde_json::to_vec(&d).unwrap()).unwrap();
+        let trace = serde_json::to_value(trace).unwrap();
+        assert_eq!(trace["frames"].as_array().unwrap().len(), 120);
+    }
 }
 
 #[test]
@@ -361,10 +389,6 @@ fn compound_requires_a_bounded_non_nested_primitive_list_and_valid_local_pose() 
             "{field}: {error}"
         );
     }
-    rejected(
-        |d| d["world"]["simulation"]["bodies"][1]["shape"] = json!({"kind":"compound","parts":[{"shape":{"kind":"capsule","radius":0.2,"halfHeight":0.4}}]}),
-        "Native kinematic compound capsule parts are unsupported",
-    );
     rejected(
         |d| {
             d["world"]["simulation"]["bodies"][1]["shape"] = json!({"kind":"compound","parts":[{"shape":{"kind":"box","halfExtents":[1,3.001,1]}}]})

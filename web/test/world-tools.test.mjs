@@ -269,7 +269,7 @@ test('a capture reads entities, touching pairs, probes and resources at the comm
   deepEqual(inspector.capture({probes:[everything.probes[1]]}).probes[0].result.hits.map(hit=>hit.id),['ball','pad']);
   // A probe that finds nothing is null, not missing.
   equal(inspector.capture({probes:[{id:'up',kind:'raycast',query:{origin:[9,9,9],direction:[0,1,0],maxDistance:1}}]}).probes[0].result,null);
-  deepEqual(PROBE_KINDS,['raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule']);
+  deepEqual(PROBE_KINDS,['raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule','overlap','sweep','sweepAll']);
 });
 
 test('the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none at 1 mm',async t=>{

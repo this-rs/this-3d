@@ -1,9 +1,14 @@
-# Native rigid-world conformance: first slice
+# Native rigid-world conformance
+
+A Rust program runs the same world documents as the Web world: rigid bodies,
+joints, actors, terrain, and every query. This page says what it reads and how
+near the two are. In short, on the scenes below they are the same to the bit,
+and [actors, families and surfaces](#actors-families-and-surfaces) are too.
 
 The reference is the public JavaScript `@this-rs/3d/world` world path using
 `@dimforge/rapier3d-compat` 0.21.0. The independent Rust adapter uses
 `rapier3d` 0.36.1 (f32, enhanced determinism). The versions are not equivalent;
-numerical tolerances below are part of this fixture's contract, not a guarantee
+numerical tolerances below are part of each fixture's contract, not a guarantee
 for arbitrary worlds. The existing `this-3d` Rust motion crate keeps its
 dependency-free `no_std` build. The adapter is a separate, unpublished,
 experimental workspace package.
@@ -130,53 +135,45 @@ separate outer lane remain untouched. After the path clamps at tick 60,
 the probes retain the expected 3 m/s until the end of the 80-tick trace.
 All poses use the existing Web/native comparison tolerances, and Web
 checkpoint continuation during a push reproduces the receipts and coast
-exactly. A capsule-part trial produced a one-frame position difference
-of about 0.65 mm, beyond the comparator's 20 µm bound; this case is not
-qualified and capsule parts are explicitly rejected for kinematic
-compounds. It does not imply a failure of all capsule contacts.
+exactly. Capsule parts were refused there for a one-frame difference of 0.65 mm;
+they no longer are ([at random](#actors-families-and-surfaces), below).
 
-The shared `this-3d.native-conformance/1` slice accepts only root scene-v2 box/sphere primitives with required dimensions,
-primitive box/sphere/capsule rigid bodies (fixed, dynamic, position-based
-kinematic) with optional root orientation, downward Y gravity, the built-in
-finite box floor, authored kinematic paths, and spherical, revolute or bounded prismatic impulse
-joints. Joint endpoints must be two distinct existing body IDs. Each local-space anchor component is bounded
-to [-100, 100] m, with at most 64 joints. Contacts stay enabled, as on
-the public web path. A joint with omitted kind is spherical. A revolute joint
-uses `{kind:'revolute', a, b, anchorA, anchorB, axisA, axisB}`: distinct live
-authored endpoints with at least one dynamic body, and each local axis finite
-in [-1, 1] with unit norm within 0.0001 (normalized). At assembly the world-space
-anchors must agree within 1 mm and the signed unit directions within 0.0001
-Euclidean distance. Author them exactly aligned rather than on the tolerance
-boundary; f32 and f64 rounding can differ close to those bounds. Opposite
-signed directions, initial misalignment, motors and angle limits are not
-supported. The hinge test is not a qualification of arbitrary off-axis
-dynamics, contact-loaded hinges, or articulated chains. An initial orientation accepts either intrinsic XYZ Euler
-degrees (each in [-360, 360]) or [x,y,z,w] quaternion (components in [-1, 1],
-unit norm within 0.0001, normalized for the backend); both together or null
-are rejected. A physical capsule uses `{kind:'capsule', radius, halfHeight}`
-in metres, with each field in [0.001, 100]. `halfHeight` is half the straight
-segment only, not the half-total body length. A standalone capsule's orientation comes from the body pose; a
-capsule part inherits its local pose as well. There is no shape-axis
-property or capsule visual primitive in this adapter. Path keys
-still only translate. Static/kinematic box half-extents
-above 3 m are explicitly unsupported. Fixed and dynamic compound bodies
-accept 1–16 attached box/sphere/capsule parts in authored order.
-Position-based kinematic compounds accept 1–16 box or sphere parts
-with optional translating paths. All parts use
-body-local translation (each component within ±100 m) and optional unit
-[x,y,z,w] quaternion (same 0.0001 tolerance as for the root). Every part
-uses the body's density, friction and restitution. The world admits at
-most 1024 authored colliders. Fixed-box half-extents above 3 m are
-unsupported for parts as for standalone boxes; legacy Web's large static
-mesh substitution is outside this native slice. Nested compounds and
-infinite planes are not supported. Other rejected capabilities include
-actors/commands, other joint kinds and motors, terrain, scene
-hierarchies, authored rotational paths, assets and rendering. There are
-no native snapshots, journals,
-queries, arbitrary event input, real-time driver or complete reusable world
-lifecycle yet. Byte, entity and tick caps bound the trace. This is not a
-registry release, a cross-backend determinism claim, a browser/GPU test, or
-evidence of full solver or world parity.
+## What a fixture may hold
+
+`{format: 'this-3d.native-conformance/1', ticks, world, intents?, wrenches?}`
+and the lists of [queries](#queries-in-a-fixture). `world` is a plain
+`this.world/1` document. A field that the runner does not read is refused, not
+ignored.
+
+- **Nodes**: scene-v2 roots with a box or a sphere for primitive, and an
+  initial orientation: intrinsic XYZ Euler degrees (each in [-360, 360]) or an
+  [x,y,z,w] quaternion (components in [-1, 1], unit norm within 0.0001,
+  normalized in double precision as the Web host does). Both together, or
+  null, are refused.
+- **Bodies**: fixed, dynamic and position-based kinematic; boxes, spheres,
+  capsules, cylinders (`halfHeight` is half the straight part, along the local
+  Y axis), compounds of 1 to 16 of them, and on a fixed body a convex hull or
+  one of the declared [surfaces](world-surfaces.md). A box wider than 6 m that
+  is not dynamic is the triangle mesh that the Web world makes of it; a
+  compound part of that size is refused. At most 1,024 colliders.
+- **The ground**: the built-in slab, or `simulation.terrain`.
+- **Actors** with their `radius`, `halfHeight`, `speed`, `jumpSpeed`,
+  `spawnJitter` (drawn from the world's `seed`) and `limbs`. `sight` is refused:
+  the runner tells no actor what it sees.
+- **Joints**: spherical, revolute, and bounded prismatic, between two distinct
+  bodies, at most 64, anchors within ±100 m. A joint without `kind` is
+  spherical. A revolute joint is `{kind:'revolute', a, b, anchorA, anchorB,
+  axisA, axisB}`: at least one dynamic body, unit axes to 0.0001, anchors that
+  agree within 1 mm and directions within 0.0001 at assembly. Motors and stops
+  need the [native envelope](#native-only-mechanisms).
+- **Paths** of kinematic bodies, which translate. **`wrenches`**: `{body,
+  atTick, force?, torque?}`. **`intents`**: `{actor, tick, ticks?, move,
+  jump?}`, the command an actor is given from that tick on for `ticks` steps.
+
+What it does not have: snapshots, journals, births and departures on command,
+streamed or resizable bodies, motorized joints under the shared envelope,
+assets, hierarchies, rendering. Byte, entity and tick caps bound the trace.
+This is not a registry release, a browser or a GPU test.
 
 From the repo root, with the locked dependencies:
 
@@ -300,98 +297,84 @@ checks every tick on Web and native (20 µm position, 0.0002 sign-invariant
 quaternion chord), and Web checkpoint/replay resumes before the impact.
 This does not qualify every contact shape or backend combination.
 
-## Committed ray probes
+## Queries in a fixture
 
-The native fixture envelope optionally accepts up to 64 `rays` entries
-`{id, tick, origin, direction, maxDistance}`; the world document is unchanged.
-Use a unique valid ID per probe and a tick from zero to the fixture's final
-tick. Tick zero queries the authored pose; later ticks query committed poses
-after despawns. Vectors are bounded to ±10,000, direction length must be at
-least `1e-9`, and distance is in `[1e-6, 10000]` metres. The direction is
-normalized before casting. All probes validate before simulation.
+Up to 64 of each list: `rays`, `overlapSpheres`, `overlapBoxes`,
+`overlapCapsules`, `sweepSpheres`, `sweepBoxes`, `sweepCapsules`, `overlaps`,
+`sweeps`, `sweepsOfAll`. An entry is what the call of the World takes
+([volume queries](world-volume-queries.md), [families](world-query-families.md),
+[rays](world-rigid-ray.md)) with a unique `id` and the committed `tick` it asks
+about, 0 for the authored poses. All are validated before the simulation. The
+trace answers each list under its own name, by tick then by ID: `{id, tick,
+hit}`, with `hit: null` for nothing, or `{id, tick, hits, truncated}`. Asking
+changes no frame.
 
-The native trace adds optional `rays` sorted by tick then lexical ID, each
-`{id, tick, hit}`, with `hit: null` for no intersection. A hit matches the
-public Web `World.raycast` shape `{id, tick, distance, position, normal}`,
-where the hit ID is the authored body ID and the normalized surface normal
-faces against the ray. Both cast actual collider surfaces, excluding the
-built-in floor and sensor bodies and without solver collision-mask filtering.
-The query is read-only. Exact ties choose lexical body ID, then original
-compound-part order. Starts inside a collider query its exit surface.
+The runner follows the World's rules on the same shapes, in double precision
+too (`crates/native-world/src/queries.rs`, `convex.rs`), and casts its rays with
+the backend. It has no tree: it looks at every solid, one after the other, so
+whatever the trees of the Web world lose shows against it.
 
-The shared `web/examples/native-conformance/rays.json` independently tests a
-rotated compound flank and through-gap miss, transformed sphere, exact tie,
-sensor filtering, range, the floor exclusion, and a kinematic body moving into
-the ray between ticks 0 and 4. In this fixture, Web and native positions and
-distances agree within 5 µm, and normals within 2e−6 Euclidean difference.
-A Web checkpoint reproduces the final committed hit. Unqueried native frames
-are unchanged. Near-tangent contacts and near-tied surfaces can disagree
-across backend builds; this is not native terrain, sweep, overlap or replay.
+`rays.json`, `sphere-overlaps.json`, `sphere-sweeps.json`, `volume-queries.json`,
+`cylinder-colliders.json`, `sphere-capsule-caps.json` and
+`sphere-capsule-contenders.json` hold queries whose answers are written by hand
+in `web/test/native-conformance.test.mjs`, from the dimensions of the shapes:
+a rotated compound's flank and its open gap, exact ties, tangents a hair apart,
+sensors, filters, a body that moves into the way, 1 mm either side of a turned
+face. Both readers are within a micrometre of each, and a volume 1 % larger, a
+filter or an exclusion left out is a difference in either.
 
-### Scheduled sphere overlaps
+## Actors, families and surfaces
 
-An optional `overlapSpheres` list schedules up to 64 read-only sphere
-queries in the native fixture, separate from rays and sensor events.
-Each entry takes a unique `id`, a committed `tick` (0 through the final
-tick), and the Web `World.overlapSphere` arguments: `center`, `radius`,
-optional `mode`, optional `excludeBodyIds`, and optional `maxHits`.
-The position components are bounded to ±10,000 m, radius to
-0.001–10,000 m, and the hit limit to 1–256 bodies (default 32).
-Exclusions are at most 256 distinct authored body IDs.
+`node --test web/test/native-families.test.mjs`, with the runner built.
 
-Each optional output sample is `{id,tick,hits,truncated}` in tick then
-lexical query order. Each hit is `{id,mode,parts}` in lexical body order;
-parts are zero-based authored collider indices. Truncation indicates
-an additional intersecting **body**, not an omitted part of a returned
-body. Native checks the actual current collider shapes and poses;
-it ignores the implicit floor, sensors, and physics collision masks.
-Native fixed/kinematic boxes within the shared size bound are solid
-cuboids. This does not expand native admission to Web large boxes
-beyond 3 m half extents.
+- **By hand.** `web/examples/native-conformance/actors.json`: an actor walks
+  onto a terrain and up its slope of one in four, one is stopped by a wall, one
+  jumps, one rides a platform and one climbs a step; a statue has a head and an
+  arm; two surfaces, one of heights and one of triangles. Every position and
+  every answer is written from the closed form in the test, and holds for both
+  readers: 2 µm on positions (3 µm after a hundred steps of a platform), 1 µm on
+  rays, 10⁻⁸ on sweeps.
+- **At random.** 16 worlds of 240 ticks: one to four actors with commands
+  drawn at random among steps, ramps, walls, roofs, pillars, hulls, lifts and
+  loose bodies, on a slab, a terrain, a grid of heights or a sheet. **All
+  478,392 numbers are the same to the bit**, and so is what each step says of
+  an actor: blocked, grounded, jumped, struck a ceiling.
+- **Queries at random.** 3,840 in 16 such worlds: every call, seven kinds of
+  volume, turning or not, every family, exclusions, layers, limb poses, hit
+  limits. The same targets, parts and flags in the same order; travels at most
+  0.1 µm apart.
+- **Moving floors, bodies of several parts.** 16 worlds, and 200 run once: a
+  floor of nine metres and two bodies of three parts, a capsule among them,
+  go through eight loose solids of every kind. The same to the bit.
+- **Fast bodies on sheets.** `web/test/sheet-motion.test.mjs`: every shape at 3
+  to 100 m/s over terrains, surfaces and wide boxes, and 3,000 blows that drive
+  a cylinder at a thin wall. The same to the bit.
+- **Refused alike.** 22 documents and 24 queries that the World refuses are
+  refused by the runner.
 
-`web/examples/native-conformance/sphere-overlaps.json` contains an
-independent geometric witness for a rotated compound's occupied parts,
-gap and outside controls, filtering/truncation, solid box containment,
-and committed kinematic motion. The exactly representable axial
-sphere–sphere tangency at separation 0.375 m is a hit on both backends;
-0.374/0.376 m are opposite controls. Near arbitrary transformed
-tangencies, floating-point results can differ across backends; there
-is no additional geometric tolerance. Native queried/unqueried frames
-match exactly and Web checkpoints remain unmodified. This is a sampled
-sphere-overlap contract, not arbitrary shape-query, sweep, or native
-checkpoint parity.
+Run once over 300 worlds and 96,000 queries, all 3,200,820 numbers of the poses
+were the same to the bit, and no answer differed in who, which part or how
+many. The largest gap between two travels was 1.4 µm: a cylinder that turns and
+comes in at a graze, where a nanometre of gap is that much way.
 
-### Scheduled sphere sweeps
+The rigid battery (`web/test/native-rigid-battery.test.mjs`), thirteen scenes
+of friction, stacks, shots, bounces and collisions held to closed forms, is the
+same to the bit as well.
 
-The optional `sweepSpheres` list schedules up to 64 current-pose
-queries, with unique `id`, committed `tick`, `center`, `radius`,
-`direction`, `maxDistance`, optional `mode` and at most 256 distinct
-`excludeBodyIds`. The finite centre/direction components are bounded
-to ±10,000, radius to 0.001–10,000 m, maximum travel to
-0.000001–10,000 m, and direction length must be at least 10⁻⁹. A result
-is `{id,tick,hit}` with `hit:null` or
-`{id,mode,part,tick,distance,center,initialOverlap,normal}`.
+What made it so: the runner takes a step of no duration when the world is
+made, as the Web world does, so that the first walk finds what stands around
+it; it reads a number to its last digit; it gives a rotation its length in
+double precision, before the solver's single one; and it tells poses whole,
+where the shortest text of a single is another double. Before, the battery was
+up to 2 µm apart.
 
-The native runner checks the actual narrow-phase shapes of authored
-colliders, not bounding volumes. It ignores sensors, the implicit
-floor and collision masks. Committed target poses stay frozen for
-this query. True starting intersection wins over numerical zero
-cast time and has no unique normal. Otherwise the earliest hit wins;
-exact ties follow lexical body IDs then authored part order. The
-reported travel cannot exceed the caller's original bound even when
-the f32 backend bound rounds upward. It does not change physics,
-predict moving targets, or add checkpoint support to this runner.
+**What is not the same.** The two builds of the backend find the axes of
+inertia of a body whose parts are turned in it by an iteration, and end on
+another last bit. In 3 of 240 worlds of cylinders thrown about, such a body
+left the path of its twin by one unit in the last place after 13 to 64 ticks,
+and was 13 mm from it at most after 120.
 
-The shared fixture `web/examples/native-conformance/sphere-sweeps.json`
-uses independent plane and expanded-sphere travel, a thin slab, a
-compound's real hole, filtered controls, the post-commit kinematic pose,
-and an analytic sphere tangency and nearby miss. A positive 0.5 µm
-gap that casts at numerical zero also checks starting-overlap priority.
-Queried vs unqueried native frames match, as do active/restored Web
-results and pre-/post-query checkpoints. On the rotated compound
-face the travel was about 2.500330 m vs geometric 2.500000 m on
-**both** backends; their returned normals differed by about 0.00113
-in unit-vector norm. This fixture uses separate documented gates
-(0.5 mm travel versus geometry and 0.0015 unit-vector error for this
-face); it is parity evidence, not universal TOI accuracy or
-cross-backend agreement at other tangencies.
+**This is what was measured**, on Linux x86-64 with Node 22 and in CI with Node
+24, for the pinned versions of the two backends: not a promise for every
+processor, and not a determinism contract. The tests allow 1 µm on poses and
+20 µm on travels.

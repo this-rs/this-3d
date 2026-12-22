@@ -5,7 +5,7 @@
 // is reported, never thrown into the run.
 import {describeEntities} from '../src/entities.js';
 
-export const PROBE_KINDS=Object.freeze(['raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule']);
+export const PROBE_KINDS=Object.freeze(['raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule','overlap','sweep','sweepAll']);
 export const MAX_PROBES=64, MAX_MARGIN=.1, DEFAULT_MARGIN=.002, DEFAULT_CAPTURE_BYTES=262144, MAX_TRACE=65536;
 
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

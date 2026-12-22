@@ -3,7 +3,7 @@ import type {Intent, BodyWrench, TickReceipt, Pose, Observation, WorldDocument} 
 export const MODULE_API: 'this.module/1';
 /**
  * A world read by name (`pose`, `raycast`, `overlapSphere`, `overlapBox`, `overlapCapsule`, `sweepSphere`,
- * `sweepBox`, `sweepCapsule`, `rigidBodyKinematics`, `rigidBodyReference`, `jointState`, `removal`),
+ * `sweepBox`, `sweepCapsule`, `overlap`, `sweep`, `sweepAll`, `rigidBodyKinematics`, `rigidBodyReference`, `jointState`, `removal`),
  * or `observe:<actor>`, `intent:<actor>`, `wrench:<body>`.
  */
 export type ModuleCapability = string;

@@ -1,14 +1,15 @@
 // A world document and what admits it: the source of a world as plain data,
 // judged without any physics. `createWorld` applies this very admission, and a
 // tool that edits documents needs nothing else of the engine.
-import {validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint} from './rigid-admission.js';
+import {isRotation,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint} from './rigid-admission.js';
 import {placed} from './document-place.js';
-import {validateSceneV2} from './scene-schema.js';
+import {isSceneId,validateSceneV2} from './scene-schema.js';
+import {MAX_SURFACES,readSurface} from './surfaces.js';
 
 export const WORLD_FORMAT='this.world/1';
 export const MAX_TICK=1_000_000;
 export const MAX_BODIES=256, MAX_COLLIDERS=1024, MAX_BIRTHS=32, MAX_WRENCH_MAGNITUDE=1_000_000;
-const MAX_SENSORS=16;
+const MAX_SENSORS=16, MAX_LIMBS=16;
 export const BODY_MODES=['fixed','dynamic','kinematic'];
 export const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 export const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
@@ -28,18 +29,32 @@ export function normalizeWorldDocument(source,assetCatalog){
   validateSceneV2(source.scene,{assetCatalog});
   const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
   const sim=source.simulation??{};
-  object(sim,['gravity','actors','bodies','joints','paths','terrain'],'simulation');
+  object(sim,['gravity','actors','bodies','joints','paths','terrain','surfaces'],'simulation');
   const gravity=sim.gravity??[0,-9.81,0];
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],MAX_BODIES,'bodies');
+  const surfaces=new Map();
+  list(sim.surfaces??[],MAX_SURFACES,'surfaces').forEach((surface,at)=>placed('simulation.surfaces['+at+']',surface?.id,()=>{
+    if(!isSceneId(surface?.id)||surfaces.has(surface.id))throw new TypeError('Surface needs an identifier of its own');
+    surfaces.set(surface.id,readSurface(surface));
+  }));
   const entityIds=new Set(), bodySpecs=new Map(), reserved=new Set(), streamed=new Set();
   let colliderCount=actors.length,sensorCount=0;
   actors.forEach((a,at)=>placed('simulation.actors['+at+']',a?.id,()=>{
-    object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
+    object(a,['id','radius','halfHeight','speed','sight','spawnJitter','jumpSpeed','limbs'],'actor');
     if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
-      !finite(a.radius??.35,.05,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1)||
+      !finite(a.radius??.35,.05,2)||!finite(a.halfHeight??.2,.02,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1)||
       (a.jumpSpeed!==undefined&&(!finite(a.jumpSpeed,1,8)||gravity[1]===0)))
       throw new TypeError('Invalid actor '+a.id);
+    // Shapes for queries, in the frame of the capsule: they hold nothing and push nothing.
+    const limbs=new Set();
+    for(const limb of list(a.limbs??[],MAX_LIMBS,'limbs of '+a.id)){
+      object(limb,['id','shape','position','rotation'],'limb');
+      if(!isSceneId(limb.id)||limbs.has(limb.id)||limb.shape?.kind==='compound'||(limb.position!==undefined&&!vec(limb.position,3,-10,10))||(limb.rotation!==undefined&&!isRotation(limb.rotation)))
+        throw new TypeError('Invalid limb '+String(limb.id)+' of '+a.id);
+      validateRigidShape(limb.shape,{fixedConvex:true});
+      limbs.add(limb.id);
+    }
     entityIds.add(a.id);
   }));
   bodies.forEach((b,at)=>placed('simulation.bodies['+at+']',b?.id,()=>{
@@ -86,12 +101,18 @@ export function normalizeWorldDocument(source,assetCatalog){
     }
     // Retain the original union of allowed keys for standalone JSON primitives.
     const convex=b.shape?.kind==='convexHull', node=sceneNodes.get(b.id);
-    if(convex){
+    if(b.shape?.kind==='surface'){
+      object(b.shape,['kind','surface'],'surface shape');
+      if(b.mode!=='fixed'||b.sensor!==undefined||b.velocity!==undefined||b.resizeBox!==undefined||b.activation!==undefined||
+         (node.scale!==undefined&&node.scale!==1)||node.instances!==undefined)
+        throw new TypeError('A surface is the shape of a fixed solid body, on an unscaled scene root');
+      if(!surfaces.has(b.shape.surface))throw new TypeError('Unknown surface '+String(b.shape.surface));
+    }else if(convex){
       if((node.scale!==undefined&&node.scale!==1)||node.instances!==undefined)
         throw new TypeError('Fixed convex hull shape needs an unscaled, non-instanced scene root');
       object(b.shape,['kind','points'],'fixed convex hull shape');
     }else if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
-    colliderCount+=validateRigidShape(b.shape,{
+    colliderCount+=b.shape.kind==='surface'?1:validateRigidShape(b.shape,{
       fixedConvex:b.mode==='fixed'&&b.sensor===undefined&&b.velocity===undefined,
     }).parts.length;
     if(colliderCount>MAX_COLLIDERS)throw new RangeError('World collision proxy budget exceeded');
@@ -122,6 +143,8 @@ export function normalizeWorldDocument(source,assetCatalog){
       prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
     if(bodySpecs.get(j.a)?.shape.kind==='convexHull'||bodySpecs.get(j.b)?.shape.kind==='convexHull')
       throw new TypeError('Fixed convex hull shape does not support joints');
+    if(bodySpecs.get(j.a)?.shape.kind==='surface'||bodySpecs.get(j.b)?.shape.kind==='surface')
+      throw new TypeError('A surface does not support joints');
     // A joint that holds a reserved body is born with it. Its other end is
     // reserved as well, or fixed and in the world from the first tick: where
     // both ends will be is then known before the tick of the birth runs.
@@ -172,7 +195,7 @@ export function normalizeWorldDocument(source,assetCatalog){
        !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
     terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
   });
-  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed,assemblies,authoredPose,colliderCount};
+  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount};
 }
 export const validateJoint=(j,poses)=>j.kind==='revolute'?validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,...poses)
   :j.kind==='prismatic'?validatePrismaticJoint(j.anchorA,j.anchorB,j.axis,j.limits,...poses)

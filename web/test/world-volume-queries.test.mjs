@@ -31,8 +31,8 @@ const boxSupport=({halfExtents,rotation},direction)=>
 const capsuleSupport=({radius,halfHeight,rotation},direction)=>
   Math.abs(inverseRotate(rotation,direction)[1])*halfHeight+radius;
 const near=(actual,expected,tolerance)=>Math.abs(actual-expected)<=tolerance;
-const sameHit=(actual,expected,tolerance=2e-4)=>actual!==undefined&&actual.id===expected.id&&actual.part===(expected.part??0)&&
-  near(actual.distance,expected.distance,tolerance)&&actual.normal.every((v,i)=>near(v,expected.normal[i],1e-3));
+const sameHit=(actual,expected,tolerance=1e-6)=>actual!==undefined&&actual.id===expected.id&&actual.part===(expected.part??0)&&
+  near(actual.distance,expected.distance,tolerance)&&actual.normal.every((v,i)=>near(v,expected.normal[i],1e-6));
 
 test('box and capsule sweeps reach analytic wall distances with world-space normals',async t=>{
   const eighth=Math.PI/4;
@@ -102,7 +102,7 @@ test('thin blades are neither skipped by a long sweep nor matched by their bound
   equal(crossing.id,'blade');
   // The blade's lower face is y=x+2-.004·√2. The box's upper-left edge
   // (x=4.4, .1 above the centre) meets it first.
-  ok(near(crossing.distance,3.3-.004*Math.SQRT2,2e-4),`blade distance ${crossing.distance}`);
+  ok(near(crossing.distance,3.3-.004*Math.SQRT2,1e-6),`blade distance ${crossing.distance}`);
   ok(crossing.normal.every((v,i)=>near(v,[Math.SQRT1_2,-Math.SQRT1_2,0][i],1e-3)));
   deepEqual(world.sweepBox({...probe,center:[4.5,3,0],direction:[0,1,0],maxDistance:8,excludeBodyIds:['blade']}),undefined);
   equal(world.sweepBox({...probe,center:[0,6,0],direction:[1,0,0],maxDistance:12,excludeBodyIds:['blade']}).id,'far','filter exposes the body behind');
@@ -126,8 +126,8 @@ test('oriented overlaps agree with an independent closed-form oracle on 60 spher
     const actual=new Set(world[capsule?'overlapCapsule':'overlapBox']({...query,maxHits:256}).hits.map(row=>row.id));
     for(const target of targets){
       const distance=gap(query,target.position,target.radius);
-      // Rapier stores f32 shapes: leave a declared 50 µm band undecided.
-      if(Math.abs(distance)<5e-5){skipped++;continue;}
+      // Poses are kept in single precision: a band of a micrometre is left undecided.
+      if(Math.abs(distance)<1e-6){skipped++;continue;}
       equal(actual.has(target.id),distance<0,`${capsule?'capsule':'box'} ${i} vs ${target.id}: signed gap ${distance}`);
       distance<0?positives++:negatives++;
       // Controlled defect: the same oracle with a 5% larger volume.
@@ -140,7 +140,7 @@ test('oriented overlaps agree with an independent closed-form oracle on 60 spher
   ok(mutantDisagreements>20,`a 5% scale mutant must be rejected: ${mutantDisagreements} disagreements`);
 });
 
-test('curved targets stay inside the declared 2 mm sweep band; flat contacts inside 0.2 mm',async t=>{
+test('a sweep ends a micrometre at most from where geometry says, on curved targets as on flat ones',async t=>{
   const source=scene([n('ball',[0,8,0]),n('block',[0,8,20])],{gravity:[0,0,0],bodies:[b('ball','fixed',ball(.2)),b('block','fixed',box(.3,.3,.3))]});
   const world=await fresh(t,source);
   let curved=0, flat=0, normal=0;
@@ -154,9 +154,10 @@ test('curved targets stay inside the declared 2 mm sweep band; flat contacts ins
     flat=Math.max(flat,Math.abs(world.sweepCapsule({center:[-3,8,20+offset/2],radius:.1,halfHeight:.2,direction:[1,0,0],maxDistance:5}).distance-2.6));
     if(Math.abs(offset)<=.1)flat=Math.max(flat,Math.abs(world.sweepBox({center:[-3,8,offset],halfExtents:[.1,.1,.1],direction:[1,0,0],maxDistance:5}).distance-2.7));
   }
-  ok(curved<2e-3,`capsule against sphere error ${curved} m`);
-  ok(normal<1e-2,`capsule against sphere normal error ${normal}`);
-  ok(flat<2e-4,`flat contact error ${flat} m`);
+  ok(curved<1e-6,`capsule against sphere error ${curved} m`);
+  ok(normal<5e-6,`capsule against sphere normal error ${normal}`);
+  ok(flat<1e-6,`flat contact error ${flat} m`);
+  t.diagnostic('largest errors: '+JSON.stringify({curved,flat,normal}));
 });
 
 test('ordering, caps and filters match the sphere overlap contract',async t=>{
@@ -201,9 +202,9 @@ test('compound parts, moving bodies, despawns and restored worlds are read witho
     deepEqual(results[0],{tick,hits:[hit('lift','kinematic',1)],truncated:false});
     deepEqual(results[1],{tick,hits:[hit('lift','kinematic',0)],truncated:false});
     equal(results[2].part,1);
-    ok(near(results[2].distance,3-.3-boxSupport(probe,[0,1,0]),2e-4)&&near(results[2].normal[1],1,1e-3));
+    ok(near(results[2].distance,3-.3-boxSupport(probe,[0,1,0]),1e-6)&&near(results[2].normal[1],1,1e-6));
     equal(results[3].part,0);
-    ok(near(results[3].distance,2-.2-.1,2e-3)&&near(results[3].normal[2],-1,1e-3),'curved pair: declared 2 mm band');
+    ok(near(results[3].distance,2-.2-.1,1e-6)&&near(results[3].normal[2],-1,1e-6),'a curved pair');
     deepEqual(results[4].hits,tick===0?[hit('drop','dynamic',0)]:[],'despawned bodies leave the query');
     deepEqual(results[5].hits,[],'actor capsule and implicit floor are outside the trusted body query');
     const restored=await fresh(t,source,{snapshot});

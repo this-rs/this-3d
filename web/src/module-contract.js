@@ -3,7 +3,7 @@
 // worker apply these same checks.
 export const MODULE_API='this.module/1';
 const STATE_ENCODER=new TextEncoder();
-export const READS=['pose','raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule',
+export const READS=['pose','raycast','overlapSphere','overlapBox','overlapCapsule','sweepSphere','sweepBox','sweepCapsule','overlap','sweep','sweepAll',
   'rigidBodyKinematics','rigidBodyReference','jointState','removal'];
 export const LIMITS={modules:32,commands:64,stateBytes:1<<20,strikes:16};
 export const token=value=>typeof value==='string'&&/^[a-z0-9]+(?:[-.][a-z0-9]+)*$/.test(value)&&value.length<=64;

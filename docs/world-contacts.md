@@ -121,7 +121,9 @@ test/convex-distance.test.mjs`
   checkpoint do differ: they carry the flags that ask the backend for its
   forces. Worlds restored from either go on alike.
 - **The sweep against one query per body**: the same pairs in a falling heap of
-  spheres, boxes and capsules; 256 bodies in 2.2 to 2.5 ms instead of 16.
+  spheres, boxes and capsules. 256 bodies in 2.2 to 2.5 ms, where the queries
+  took 16 when each looked at every solid, and take about 2 since they do not;
+  they do not tell distances, nor find cylinders, hulls or parts.
 - **Cost of the account**: a step of 256 awake bodies goes from 1.12 to
   1.39 ms; reading every row takes 5.2 ms ([profile](world-tools.md#cost)).
 
