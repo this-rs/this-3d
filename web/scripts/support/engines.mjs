@@ -57,6 +57,8 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
         return result.value;
       },
       title: () => call('GET', base + '/title'),
+      /** The mouse itself, pressed at a point of the page and let go there, or further on. */
+      press: ([x, y], [toX, toY] = [x, y]) => call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}]}]}),
       screenshot: async () => Buffer.from(await call('GET', base + '/screenshot'), 'base64'),
       async close() { try { await call('DELETE', base); } catch { /* it may be gone already */ } finally { child.kill(); } }};
   } catch (error) { child.kill(); throw error; }
@@ -70,7 +72,8 @@ async function blink({browser}, {env, width = 1100, height = 800, args = [], ign
   page.on('pageerror', error => errors.push(String(error)));
   return {engine: 'blink', version: 'chrome ' + instance.version(), goto: url => page.goto(url),
     evaluate: (work, ...args) => page.evaluate(({text, args}) => (0, eval)(`(${text})`)(...args), {text: String(work), args}),
-    title: () => page.title(), screenshot: () => page.screenshot(), close: () => instance.close()};
+    title: () => page.title(),
+    press: async ([x, y], [toX, toY] = [x, y]) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(toX, toY, {steps: 4}); await page.mouse.up(); }, screenshot: () => page.screenshot(), close: () => instance.close()};
 }
 /**
  * Opens the browser of an engine. `headless` and `gpu`, the machine's own

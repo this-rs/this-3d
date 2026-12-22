@@ -19,13 +19,16 @@ const middle=list=>{const sorted=[...list].sort((a,b)=>a-b);return sorted[sorted
  */
 export function createGpuTimer(gl,{keep=240,pending=64}={}){
   if(!Number.isInteger(keep)||keep<1||!Number.isInteger(pending)||pending<1)throw new RangeError('gpu timer: invalid limits');
-  const {ext}=elapsedTimer(gl), waiting=[], passes=new Map(), counts={discarded:0,skipped:0};
-  let running=false, lost=false, disposed=false;
+  const waiting=[], passes=new Map(), counts={discarded:0,skipped:0};
+  let {ext}=elapsedTimer(gl), running=false, lost=gl.isContextLost(), disposed=false;
   const drop=()=>{counts.discarded+=waiting.length;for(const {query} of waiting.splice(0))gl.deleteQuery(query);};
   // Reading the flag clears it: whatever came before this timer is not its business.
-  if(ext&&!gl.isContextLost())gl.getParameter(ext.GPU_DISJOINT_EXT);
+  if(ext&&!lost)gl.getParameter(ext.GPU_DISJOINT_EXT);
+  // A context that is lost takes its queries with it; one that comes back has none of them, and another extension.
+  const onLost=()=>{lost=true;counts.discarded+=waiting.splice(0).length;}, onBack=()=>{lost=false;({ext}=elapsedTimer(gl));};
+  gl.canvas?.addEventListener?.('webglcontextlost',onLost);gl.canvas?.addEventListener?.('webglcontextrestored',onBack);
   return {
-    supported:ext!==null,
+    get supported(){return ext!==null;},
     /** Runs `draw` and returns what it returns, timed when it can be. One pass at a time: queries do not nest. */
     time(name,draw){
       if(!ext||disposed||lost||gl.isContextLost())return draw();
@@ -41,9 +44,13 @@ export function createGpuTimer(gl,{keep=240,pending=64}={}){
     /** How many passes were read. */
     poll(){
       if(!ext||disposed||!waiting.length)return 0;
-      if(gl.isContextLost()){lost=true;counts.discarded+=waiting.splice(0).length;return 0;}
+      if(gl.isContextLost()){onLost();return 0;}
       const ready=[];
-      while(waiting.length&&gl.getQueryParameter(waiting[0].query,gl.QUERY_RESULT_AVAILABLE)){
+      while(waiting.length){
+        const there=gl.getQueryParameter(waiting[0].query,gl.QUERY_RESULT_AVAILABLE);
+        // Deleted by whoever cleans the context, as a scene does when it is taken down: it will never be ready.
+        if(there===null){waiting.shift();counts.discarded++;continue;}
+        if(!there)break;
         const {name,query}=waiting.shift(), nanoseconds=gl.getQueryParameter(query,gl.QUERY_RESULT);
         gl.deleteQuery(query);
         ready.push([name,nanoseconds]);
@@ -62,7 +69,12 @@ export function createGpuTimer(gl,{keep=240,pending=64}={}){
       return {status:!ext?'unsupported':lost?'context-lost':'ok',pending:waiting.length,...counts,
         passes:Object.fromEntries([...passes].map(([name,list])=>[name,{samples:list.length,last:list.at(-1),median:middle(list),most:Math.max(...list)}]))};
     },
-    dispose(){if(disposed)return;disposed=true;if(ext&&!gl.isContextLost())drop();},
+    dispose(){
+      if(disposed)return;
+      disposed=true;
+      gl.canvas?.removeEventListener?.('webglcontextlost',onLost);gl.canvas?.removeEventListener?.('webglcontextrestored',onBack);
+      if(ext&&!gl.isContextLost())drop();
+    },
   };
 }
 

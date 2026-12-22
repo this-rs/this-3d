@@ -125,9 +125,10 @@ function context({after=1,bits=64,times=[2e6]}={}){
   const gl={QUERY_RESULT_AVAILABLE:4,QUERY_RESULT:5,
     getExtension:name=>name==='EXT_disjoint_timer_query_webgl2'?ext:null,getQuery:()=>bits,isContextLost:()=>state.lost,
     getParameter:()=>{const was=state.disjoint;state.disjoint=false;return was;},
-    createQuery:()=>({number:state.made++}),deleteQuery(){state.deleted++;},
+    createQuery:()=>({number:state.made++}),deleteQuery(query){state.deleted++;query.gone=true;},
     beginQuery(target,query){equal(state.open,null);state.open=query;state.begun.push(query);},endQuery(){state.age.set(state.open,0);state.open=null;},
     getQueryParameter(query,what){
+      if(query.gone)return null;
       if(what===4){const age=state.age.get(query);state.age.set(query,age+1);return age>=after;}
       ok(state.age.get(query)>after,'read before it was ready');
       return times[query.number%times.length];
@@ -161,11 +162,25 @@ test('GPU passes are timed by name, read when ready, and thrown away when the GP
   for(let i=0;i<10;i++)full.time('all',()=>{});
   deepEqual([full.report().pending,full.report().skipped,hoard.state.made],[3,7,3]);
   full.dispose();full.dispose();equal(hoard.state.deleted,3);
+  // Someone else cleans the context, as a scene that is taken down does: the next ones are read all the same.
+  const shared=context(), beside=createGpuTimer(shared.gl);
+  beside.time('all',()=>{});beside.time('all',()=>{});
+  for(const query of shared.state.begun)shared.gl.deleteQuery(query);
+  beside.time('all',()=>{});beside.poll();beside.poll();
+  deepEqual([beside.report().pending,beside.report().discarded,beside.report().passes.all?.samples],[0,2,1]);
   // A lost context, and one that has no timer or one that counts nothing: the drawing goes on.
-  const gone=context(), losing=createGpuTimer(gone.gl);
+  const gone=context(), canvas=new EventTarget();
+  gone.gl.canvas=canvas;
+  const losing=createGpuTimer(gone.gl);
   losing.time('all',()=>{});gone.state.lost=true;
   equal(losing.poll(),0);equal(losing.report().status,'context-lost');equal(losing.time('all',()=>3),3);
-  for(const other of [context({bits:0}).gl,{getExtension:()=>null}]){
+  // The context comes back without the queries it had, and between two frames nobody may have noticed.
+  gone.state.lost=false;canvas.dispatchEvent(new Event('webglcontextrestored'));
+  losing.time('all',()=>{});
+  canvas.dispatchEvent(new Event('webglcontextlost'));canvas.dispatchEvent(new Event('webglcontextrestored'));
+  deepEqual([losing.poll(),losing.report()],[0,{status:'ok',pending:0,discarded:2,skipped:0,passes:{}}]);
+  losing.time('all',()=>{});losing.poll();equal(losing.poll(),1);equal(losing.report().passes.all.samples,1);
+  for(const other of [context({bits:0}).gl,{getExtension:()=>null,isContextLost:()=>false}]){
     const none=createGpuTimer(other);
     equal(none.time('all',()=>5),5);equal(none.poll(),0);
     deepEqual([none.supported,none.report().status],[false,'unsupported']);
