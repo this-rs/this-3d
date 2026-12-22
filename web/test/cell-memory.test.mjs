@@ -15,9 +15,9 @@ for(const cells of [16,32,64])test('what 441 tiles of ground and 841 of a view t
     // The arrays, to a hundredth: the heights as the world keeps them, the vertices as Three does, and a few lists of triangles.
     const arrays=taken.arrays-known-told.gpu;
     ok(arrays>=0&&arrays<.02*taken.arrays+40000,'arrays: '+arrays+' more than told');
-    // Everything, with the objects around them and the engine's memory: told within a tenth or so, whatever the garbage collector did last.
+    // Everything, with the objects around them and the engine's memory: told within a tenth.
     const whole=taken.arrays+taken.heap+taken.engine, share=(told.ground+told.view)/whole;
-    ok(share>.85&&share<1.17,'told '+(told.ground+told.view)+' of '+whole);
+    ok(share>.9&&share<1.1,'told '+(told.ground+told.view)+' of '+whole);
     // Ten countries later the engine has not asked for more than a few pages.
     ok(grown<=.1*taken.engine+3*65536,'the engine grew by '+grown);
   }

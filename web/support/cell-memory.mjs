@@ -12,8 +12,9 @@ import {SIZE, documentOf, groundOf, tileFile} from './country-fixture.mjs';
 
 const wasm = watchWasmMemory(), flush = () => new Promise(done => setImmediate(done)), {cells = 32} = JSON.parse(process.argv[2] ?? '{}');
 const settle = async () => { for (let i = 0; i < 5; i++) { globalThis.gc(); await new Promise(done => setTimeout(done, 20)); } };
-// Objects, and not the code that made them, which comes and goes by megabytes.
-const objects = () => getHeapSpaceStatistics().filter(({space_name: name}) => /^(new|old|large_object|new_large_object)_space$/.test(name)).reduce((sum, {space_used_size: size}) => sum + size, 0);
+// Objects, and not the code that made them nor its text, which go by megabytes when nobody expects it: large objects are
+// all of that kind here.
+const objects = () => getHeapSpaceStatistics().filter(({space_name: name}) => /^(new|old)_space$/.test(name)).reduce((sum, {space_used_size: size}) => sum + size, 0);
 const read = async () => { await settle(); return {arrays: process.memoryUsage().arrayBuffers, heap: objects()}; };
 // Forty files stand for all: what is measured is what is kept of each, not where it is.
 const files = Array.from({length: 40}, (_, k) => [0, 1, 2].map(level => tileFile([k, 0], level, {cells, steps: [1, 2, 4]})));

@@ -12,7 +12,7 @@ import {createCellStreams} from '@this-rs/3d/cell-publication';
 import {createCellLoader} from '@this-rs/3d/cell-loader';
 import {createTileStage} from '@this-rs/3d/cell-three';
 import {createGpuTimer, readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
-import {SIZE, groundOf, nameOf} from '/support/country-fixture.mjs';
+import {SIZE, groundOf, heightAt, nameOf} from '/support/country-fixture.mjs';
 import {groundBytes} from '/support/cell-tiles.js';
 import {watchWebGL} from '/test/fixtures/webgl-ledger.mjs';
 
@@ -54,7 +54,8 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
   // frame of the world: nothing else has to move with it.
   const look=(high=2.4,turned=0)=>{
     const at=world.pose('rover').position, [c,s]=[Math.cos(turned),Math.sin(turned)];
-    eye.position.set(at[0]-14*c,at[1]+high,at[2]-14*s);eye.lookAt(at[0]+40*c,at[1]+high*.6-3,at[2]+40*s);
+    // Never under the ground, where a hill rises behind the ball: it is only seen from above.
+    eye.position.set(at[0]-14*c,Math.max(at[1]+high,heightAt(at[0]-14*c+world.origin[0],at[2]-14*s+world.origin[2])+1.4),at[2]-14*s);eye.lookAt(at[0]+40*c,at[1]+high*.6-3,at[2]+40*s);
     scene.updateMatrixWorld();
   };
   try{
@@ -114,8 +115,11 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
         if(!hit)throw new Error('tick '+tick+': ground is seen at '+[x,z]+' and there is none');
         seen.rays++;seen.worst=Math.max(seen.worst,Math.abs(60-hit.distance-y));
       }
-      // All around, low and high: below the line of the hills, no pixel is sky.
+      // All around, low and high: below the line of the hills, no pixel is sky. Cells that are only kept, beyond the
+      // reach of the view, stand apart from the rest: there is nothing between them, and they are left out.
       let holes=0, ground=0;
+      const middle=streams.cellOf([at[0],at[2]]), tiles=scene.children.filter(({userData})=>userData.cell), reach=view.levels.at(-1);
+      for(const tile of tiles)tile.visible=Math.max(...tile.userData.cell.map((v,k)=>Math.abs(v-middle[k])))<=reach;
       for(const high of [2.4,14])for(let side=0;side<8;side++){
         look(high,side*Math.PI/4);
         renderer.render(scene,eye);gl.readPixels(0,0,WIDTH,HEIGHT,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
@@ -126,6 +130,7 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
           for(let y=0;y<top;y++)if(sky(y))holes++;else ground++;
         }
       }
+      for(const tile of tiles)tile.visible=true;
       cracks.push({tick,holes,ground});
     }
     // The queries of the last frames are read once they are there.

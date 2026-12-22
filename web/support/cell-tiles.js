@@ -121,15 +121,19 @@ export function skirtOf({cells,apron=0,heights},steps){
   return widest;
 }
 
+// A skirt that ended just where the other level begins would let light through between two roundings, of heights to
+// quanta and of vertices to parts of a pixel: it goes on for this share of a cell.
+const HEM=.05;
 /**
  * What a view draws of a tile, about its own centre: one vertex for each
- * height, then, with a skirt, the border again that much lower. The triangles
- * are those that the world collides with. Normals look across the border when
- * the tile has an apron, so that light does not break where two tiles meet.
+ * height, then, with a skirt, the border again that much lower and a little
+ * more. The triangles are those that the world collides with. Normals look
+ * across the border when the tile has an apron, so that light does not break
+ * where two tiles meet.
  */
-export function tileMesh({cells,size,apron=0,heights,skirt=0},{skirt:depth=skirt}={}){
-  const {columns}=checked({cells,size,apron,heights}), [nx,nz]=cells, count=(nx+1)*(nz+1), border=depth>0?2*(nx+nz):0;
-  const positions=new Float32Array(3*(count+border)), normals=new Int16Array(4*(count+border)), dx=size[0]/nx, dz=size[1]/nz;
+export function tileMesh({cells,size,apron=0,heights,skirt=0},{skirt:gap=skirt}={}){
+  const {columns}=checked({cells,size,apron,heights}), [nx,nz]=cells, count=(nx+1)*(nz+1), border=gap>0?2*(nx+nz):0;
+  const positions=new Float32Array(3*(count+border)), normals=new Int16Array(4*(count+border)), dx=size[0]/nx, dz=size[1]/nz, depth=gap+HEM*Math.max(dx,dz);
   const height=(i,j)=>heights[(i+apron)*columns+j+apron];
   let low=Infinity, high=-Infinity, n=0;
   for(let i=0;i<=nx;i++)for(let j=0;j<=nz;j++,n++){
