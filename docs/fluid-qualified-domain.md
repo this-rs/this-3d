@@ -119,5 +119,9 @@ transfer convention inverted — each with its own outcome.
   converged at the grids tested.
 - The same colour in the two renderers; rough or wavy surfaces below the grid;
   caustics.
+- A Leptos page showing this scene. "Useful Three/Leptos parity" is read here
+  as parity of the two renderers a `SceneView` draws with — the Three mount and
+  the Rust tracer, native and in WebAssembly — on the same document. Switching
+  backends in a Leptos page is tested on that page's own scene, not on this one.
 - Native (Rust) versions of the coupon, the recipe and the film scene; any
   cost on named hardware.
