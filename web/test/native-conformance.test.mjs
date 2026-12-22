@@ -1082,7 +1082,7 @@ test('native and Web agree with the rotated capsule cap oracle without mutating 
   }finally{world.dispose();}
 });
 
-test('capsule refinement preserves legacy order for disjoint tangent contenders and ties',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
+test('of two capsules a hair from a tangent the nearer answers, at the distance of the geometry',{skip:!process.env.THIS_3D_NATIVE_RUNNER},async()=>{
   const base=JSON.parse(readFileSync(new URL('../examples/native-conformance/sphere-capsule-contenders.json',import.meta.url)));
   for(const kind of ['cap','side','tie']){
     const fixture=structuredClone(base);
@@ -1101,12 +1101,13 @@ test('capsule refinement preserves legacy order for disjoint tangent contenders 
         const [leader,alone,alternate]=rows;
         equal(leader.id,'a');equal(alone.id,'a');equal(alternate.id,'b');
         const exact=3+Math.fround(a.position[2])-Math.sqrt(.625**2-.375**2-Math.fround(a.position[0])**2);
-        ok(Math.abs(alone.distance-exact)<5e-6);
+        // Closing by 1.6 mm a metre, a nanometre of gap is half a micrometre of travel.
+        ok(Math.abs(alone.distance-exact)<1e-6);
+        equal(leader.distance,alone.distance);
         if(kind==='tie') equal(alone.distance,alternate.distance);
-        else ok(leader.distance<alternate.distance && alternate.distance<alone.distance);
-        ok(leader.distance<exact-.005);
-        near(leader.center,[0,6.375,-3+leader.distance],1e-12,'legacy impact center');
-        ok(leader.normal[2]<-.02);
+        else ok(leader.distance<alternate.distance && Math.abs(alternate.distance-3)<4e-5);
+        near(leader.center,[0,6.375,-3+leader.distance],1e-12,'impact center');
+        near(leader.normal,[.8,.6,-.0016],1e-4,'away from the cap');
       }
     }finally{world.dispose();}
   }

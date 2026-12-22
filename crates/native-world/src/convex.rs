@@ -23,8 +23,26 @@ pub fn cross(a: V, b: V) -> V {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
+/// `Math.hypot`: scaled by the greatest component, the rest of each sum carried over.
+pub fn hypot(values: &[f64]) -> f64 {
+    let most = values
+        .iter()
+        .fold(0., |most: f64, value| most.max(value.abs()));
+    if most == 0. {
+        return 0.;
+    }
+    let (mut sum, mut rest) = (0., 0.);
+    for value in values {
+        let share = value.abs() / most;
+        let term = share * share - rest;
+        let next = sum + term;
+        rest = (next - sum) - term;
+        sum = next;
+    }
+    f64::sqrt(sum) * most
+}
 pub fn size(a: V) -> f64 {
-    dot(a, a).sqrt()
+    hypot(&a)
 }
 pub fn turned([x, y, z, w]: Q, v: V) -> V {
     let axis = [x, y, z];
@@ -41,7 +59,7 @@ pub fn product([ax, ay, az, aw]: Q, [bx, by, bz, bw]: Q) -> Q {
 }
 /// The three axes of a frame turned by a quaternion.
 pub fn axes_of([x, y, z, w]: Q) -> [V; 3] {
-    let n = (x * x + y * y + z * z + w * w).sqrt();
+    let n = hypot(&[x, y, z, w]);
     let (x, y, z, w) = (x / n, y / n, z / n, w / n);
     [
         [
@@ -94,9 +112,7 @@ impl Placed {
     pub fn new(form: &Form, position: V, rotation: Q) -> Self {
         let axes = axes_of(rotation);
         let place = |[a, b, c]: V| {
-            std::array::from_fn(|k| {
-                position[k] + axes[0][k] * a + axes[1][k] * b + axes[2][k] * c
-            })
+            std::array::from_fn(|k| position[k] + axes[0][k] * a + axes[1][k] * b + axes[2][k] * c)
         };
         let (radius, core) = match form {
             Form::Sphere(radius) => (*radius, Core::Point),
@@ -128,6 +144,13 @@ impl Placed {
             core: Core::Points(corners.to_vec()),
         }
     }
+    /// The first corner of a triangle or a hull; the centre of any other shape.
+    pub fn corner(&self) -> V {
+        match &self.core {
+            Core::Points(points) => points[0],
+            _ => self.centre,
+        }
+    }
     fn curved(&self) -> bool {
         matches!(self.core, Core::Cylinder(..))
     }
@@ -150,7 +173,7 @@ impl Placed {
             }
             Core::Cylinder([x, y, z], radius, half) => {
                 let (u, v, w) = (dot(d, *x), dot(d, *y), dot(d, *z));
-                let side = (u * u + w * w).sqrt();
+                let side = hypot(&[u, w]);
                 let out = if side > 0. { radius / side } else { 0. };
                 let (a, b, e) = (u * out, if v >= 0. { *half } else { -*half }, w * out);
                 std::array::from_fn(|k| c[k] + x[k] * a + y[k] * b + z[k] * e)
@@ -180,9 +203,7 @@ impl Carried<'_> {
     fn place(&self, p: V) -> V {
         match self.turn {
             None => plus(p, self.by),
-            Some((turn, pivot)) => {
-                plus(plus(turned(turn, minus(p, pivot)), pivot), self.by)
-            }
+            Some((turn, pivot)) => plus(plus(turned(turn, minus(p, pivot)), pivot), self.by),
         }
     }
     fn centre(&self) -> V {
@@ -334,7 +355,11 @@ fn distance_from(first: &Carried<'_>, second: &Placed, at_rest: bool) -> Option<
     let corner = |d: V| {
         let a = reach(d);
         let b = second.support(times(d, -1.));
-        Corner { w: minus(a, b), a, b }
+        Corner {
+            w: minus(a, b),
+            a,
+            b,
+        }
     };
     let mut near = Near {
         corners: vec![corner(towards)],

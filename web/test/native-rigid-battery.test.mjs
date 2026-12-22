@@ -2,7 +2,7 @@
 // closed forms, and against the World tick by tick. Announced before it ran:
 // at most 0.1 mm and half a thousandth of a turn quaternion apart.
 import test from 'node:test';
-import {equal, ok, throws} from 'node:assert/strict';
+import {deepEqual, equal, ok, throws} from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createWorld} from '@this-rs/3d/world';
 import {DT, G, WALL, THICK, bounce, dot, free, incline, meeting, rolling, shot, slope, stack, stepped} from '../support/rigid-scenes.mjs';
@@ -75,8 +75,12 @@ test('the native runner takes the forces and the ground the World takes, and no 
   refused(free(0), [{body: 'probe', atTick: 0, force: [2e6, 0, 0]}]);
   refused(free(0), [{body: 'probe', atTick: 0, force: [1, 0, 0]}, {body: 'probe', atTick: 0, force: [1, 0, 0]}]);
   refused(slope(.2), [{body: 'ramp', atTick: 0, force: [1, 0, 0]}]);
-  // A ramp of ten metres is a mesh, as in the World; no query is qualified against one.
-  refused(slope(.2), [], {rays: [{id: 'down', tick: 1, origin: [0, 9, 0], direction: [0, -1, 0], maxDistance: 9}]});
+  // A ramp of ten metres is a mesh, as in the World: a ray meets it at the same place.
+  const down = {origin: [0, 9, 0], direction: [0, -1, 0], maxDistance: 9}, ramp = await createWorld(slope(.2));
+  try {
+    const {rays: [{hit}]} = JSON.parse(execFileSync(RUNNER, [], {input: JSON.stringify({...JSON.parse(input(slope(.2), 3, [])), rays: [{id: 'down', tick: 0, ...down}]}), encoding: 'utf8'}));
+    deepEqual(hit, ramp.raycast(down));
+  } finally { ramp.dispose(); }
   // `canSleep: false` means the same thing on both sides.
   const drifting = meeting({speeds: [.08, .08]});
   near(speed(native(drifting, 60), 60, 'a')[0], .08, 1e-4);

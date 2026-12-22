@@ -24,9 +24,20 @@ fn same_build_fresh_runs_produce_identical_trace() {
 
 #[test]
 fn unsupported_world_capabilities_are_rejected() {
-    for field in ["actors", "terrain"] {
+    for field in ["weather", "liquids"] {
         rejected(
             |doc| doc["world"]["simulation"][field] = json!([]),
+            "unknown field",
+        );
+    }
+    // What it would read without doing anything of it is refused as well.
+    for (field, value) in [("sight", json!(8)), ("mood", json!("calm"))] {
+        rejected(
+            |doc| {
+                let mut actor = json!({"id": "landmark"});
+                actor[field] = value.clone();
+                doc["world"]["simulation"]["actors"] = json!([actor]);
+            },
             "unknown field",
         );
     }

@@ -3,20 +3,20 @@ use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod actors;
+mod convex;
 mod fast;
 mod joints;
-mod overlaps;
-mod rays;
+mod queries;
 mod sensors;
-mod sweeps;
-mod volumes;
+mod surfaces;
 mod wrenches;
+use actors::Walker;
+use convex::{Form, V};
 use joints::JointSpec;
-use overlaps::{OverlapSample, OverlapSpec};
-use rays::{RaySample, RaySpec};
+use queries::{Answers, Call, Known, QuerySpec, Solids};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
-use sweeps::{SweepSample, SweepSpec};
-use volumes::{VolumeOverlapSample, VolumeSpec, VolumeSweepSample};
+use surfaces::{FLAT_GROUND, Face, Mesh, Surface, Surfaces, mesh_box};
 use wrenches::WrenchSpec;
 
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
@@ -46,28 +46,54 @@ struct Fixture {
     ticks: u32,
     world: Document,
     #[serde(default)]
-    rays: Vec<RaySpec>,
+    intents: Vec<Intent>,
+    #[serde(default)]
+    rays: Vec<QuerySpec>,
     #[serde(default, rename = "overlapSpheres")]
-    overlap_spheres: Vec<OverlapSpec>,
+    overlap_spheres: Vec<QuerySpec>,
     #[serde(default, rename = "sweepSpheres")]
-    sweep_spheres: Vec<SweepSpec>,
+    sweep_spheres: Vec<QuerySpec>,
     #[serde(default, rename = "overlapBoxes")]
-    overlap_boxes: Vec<VolumeSpec>,
+    overlap_boxes: Vec<QuerySpec>,
     #[serde(default, rename = "overlapCapsules")]
-    overlap_capsules: Vec<VolumeSpec>,
+    overlap_capsules: Vec<QuerySpec>,
     #[serde(default, rename = "sweepBoxes")]
-    sweep_boxes: Vec<VolumeSpec>,
+    sweep_boxes: Vec<QuerySpec>,
     #[serde(default, rename = "sweepCapsules")]
-    sweep_capsules: Vec<VolumeSpec>,
+    sweep_capsules: Vec<QuerySpec>,
+    #[serde(default)]
+    overlaps: Vec<QuerySpec>,
+    #[serde(default)]
+    sweeps: Vec<QuerySpec>,
+    #[serde(default, rename = "sweepsOfAll")]
+    sweeps_of_all: Vec<QuerySpec>,
     #[serde(default)]
     wrenches: Vec<WrenchSpec>,
+}
+/// What an actor asks for, from the committed state of `tick` on, for `ticks`
+/// steps: the command a web host gives each of these ticks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    actor: String,
+    tick: u32,
+    #[serde(default = "one")]
+    ticks: u32,
+    #[serde(rename = "move")]
+    walk: [f64; 2],
+    #[serde(default)]
+    jump: bool,
+}
+fn one() -> u32 {
+    1
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     format: String,
-    #[serde(default, rename = "seed")]
-    _seed: u32, // No random subsystem is supported.
+    /// Only where the actors are born is drawn from it.
+    #[serde(default)]
+    seed: u32,
     scene: Scene,
     simulation: Simulation,
 }
@@ -100,11 +126,55 @@ enum Primitive {
 struct Simulation {
     #[serde(default = "gravity")]
     gravity: [f64; 3],
+    #[serde(default)]
+    actors: Vec<Actor>,
+    #[serde(default)]
     bodies: Vec<Body>,
+    #[serde(default, deserialize_with = "present_value")]
+    terrain: Option<Mesh>,
+    #[serde(default)]
+    surfaces: Vec<Surface>,
     #[serde(default)]
     paths: Vec<Path>,
     #[serde(default)]
     joints: Vec<JointSpec>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Actor {
+    id: String,
+    #[serde(default = "radius")]
+    radius: f64,
+    #[serde(default = "half_height")]
+    half_height: f64,
+    #[serde(default = "speed")]
+    speed: f64,
+    #[serde(default)]
+    spawn_jitter: f64,
+    #[serde(default, deserialize_with = "present_value")]
+    jump_speed: Option<f64>,
+    #[serde(default)]
+    limbs: Vec<Limb>,
+}
+fn radius() -> f64 {
+    0.35
+}
+fn half_height() -> f64 {
+    0.2
+}
+fn speed() -> f64 {
+    2.
+}
+/// A shape for queries, in the frame of the capsule: it holds nothing.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limb {
+    id: String,
+    shape: Shape,
+    #[serde(default)]
+    position: V,
+    #[serde(default, deserialize_with = "present_array")]
+    rotation: Option<[f64; 4]>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,8 +182,8 @@ struct Body {
     id: String,
     mode: Mode,
     shape: Shape,
-    #[serde(default)]
-    velocity: [f64; 3],
+    #[serde(default, deserialize_with = "present_array")]
+    velocity: Option<[f64; 3]>,
     #[serde(default = "density")]
     density: f64,
     #[serde(default = "friction")]
@@ -166,6 +236,16 @@ enum Shape {
     Compound {
         parts: Vec<ColliderPart>,
     },
+    #[serde(rename = "convexHull")]
+    ConvexHull {
+        points: Vec<V>,
+    },
+    /// One of the surfaces of the document.
+    Surface {
+        surface: String,
+    },
+    /// The closed volume of a query.
+    Mesh(Mesh),
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,13 +257,59 @@ struct ColliderPart {
     rotation: Option<[f64; 4]>,
 }
 
+/// A rotation as authored, near enough to one, and of length one.
+fn unit(q: [f64; 4]) -> Option<[f64; 4]> {
+    let norm = convex::hypot(&q);
+    (within(q, -1., 1.) && (norm - 1.).abs() <= 1e-4).then(|| q.map(|value| value / norm))
+}
 fn normalized_quaternion(q: [f64; 4]) -> Option<Rotation> {
-    let norm = q.iter().map(|value| value * value).sum::<f64>().sqrt();
-    if !within(q, -1., 1.) || (norm - 1.).abs() > 1e-4 {
+    let [x, y, z, w] = unit(q)?.map(|value| value as f32);
+    Some(Rotation::from_xyzw(x, y, z, w))
+}
+/// The points of a hull in the precision of the physics, or none for what
+/// `web/src/convex-admission.js` refuses: 4 to 32 distinct points around a volume.
+fn hull(points: &[V]) -> Option<Vec<V>> {
+    if !(4..=32).contains(&points.len()) || !points.iter().all(|p| within(*p, -100., 100.)) {
         return None;
     }
-    let [x, y, z, w] = q.map(|value| (value / norm) as f32);
-    Some(Rotation::from_xyzw(x, y, z, w))
+    let mut points: Vec<V> = points
+        .iter()
+        .map(|p| p.map(|v| f64::from(v as f32)))
+        .collect();
+    points.sort_by(|a, b| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| a.total_cmp(b))
+            .find(|order| order.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if points.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    let square = |v: V| convex::dot(v, v);
+    let offsets: Vec<V> = points[1..]
+        .iter()
+        .map(|p| convex::minus(*p, points[0]))
+        .collect();
+    let widest = |vectors: &mut dyn Iterator<Item = V>| {
+        vectors.fold(
+            [0.; 3],
+            |most, v| {
+                if square(v) > square(most) { v } else { most }
+            },
+        )
+    };
+    let edge = widest(&mut offsets.iter().copied());
+    let length = square(edge).sqrt();
+    let thickness = (length * 1e-5).max(1e-6);
+    let normal = widest(&mut offsets.iter().map(|p| convex::cross(edge, *p)));
+    let area = square(normal).sqrt();
+    (length >= 1e-3
+        && area > length * thickness
+        && offsets
+            .iter()
+            .any(|p| convex::dot(normal, *p).abs() > area * thickness))
+    .then_some(points)
 }
 
 /// Above this the web world builds a fixed box as a closed mesh with its
@@ -228,8 +354,33 @@ impl Shape {
                 radius,
                 half_height,
             } => within([radius, half_height], 0.001, 100.),
-            Self::Compound { .. } => false,
+            Self::ConvexHull { ref points } => *mode == Mode::Fixed && hull(points).is_some(),
+            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => false,
         }
+    }
+
+    /// A convex shape as a query reads it: as the document names it.
+    fn form(&self) -> Option<Form> {
+        Some(match self {
+            Self::Box { half_extents } => Form::Box(*half_extents),
+            Self::Sphere { radius } => Form::Sphere(*radius),
+            Self::Capsule {
+                radius,
+                half_height,
+            } => Form::Capsule {
+                radius: *radius,
+                half_height: *half_height,
+            },
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => Form::Cylinder {
+                radius: *radius,
+                half_height: *half_height,
+            },
+            Self::ConvexHull { points } => Form::Hull(points.clone()),
+            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => return None,
+        })
     }
 
     fn primitive_collider(&self) -> Result<ColliderBuilder, Error> {
@@ -249,7 +400,15 @@ impl Shape {
             Self::Box {
                 half_extents: [x, y, z],
             } => Ok(ColliderBuilder::cuboid(x as f32, y as f32, z as f32)),
-            Self::Compound { .. } => Err(invalid("Nested native collider compound")),
+            Self::ConvexHull { ref points } => hull(points)
+                .and_then(|points| {
+                    let points: Vec<_> = points.into_iter().map(vec3).collect();
+                    ColliderBuilder::convex_hull(&points)
+                })
+                .ok_or_else(|| invalid("Could not construct native convex hull")),
+            Self::Compound { .. } | Self::Surface { .. } | Self::Mesh(_) => {
+                Err(invalid("Nested native collider compound"))
+            }
         }
     }
 }
@@ -299,36 +458,25 @@ where
 }
 impl Node {
     fn authored_pose(&self) -> Result<rapier3d::math::Pose, Error> {
+        // Length one in double precision, as the web host does before the f32 boundary of Rapier.
         let q = match (self.rotation, self.quaternion) {
-            (None, None) => Rotation::IDENTITY,
+            (None, None) => Some(Rotation::IDENTITY),
             (Some(angles), None) if within(angles, -360., 360.) => {
                 // Scene-v2 uses intrinsic XYZ (qX*qY*qZ), with angles in degrees.
-                // Keep the conversion in f64 before the Rapier f32 boundary.
                 let [(s, a), (t, b), (u, c)] =
-                    angles.map(|degrees| (degrees.to_radians() * 0.5).sin_cos());
-                Rotation::from_xyzw(
-                    (s * b * c + a * t * u) as f32,
-                    (a * t * c - s * b * u) as f32,
-                    (a * b * u + s * t * c) as f32,
-                    (a * b * c - s * t * u) as f32,
-                )
-                .normalize()
+                    angles.map(|degrees| (degrees * std::f64::consts::PI / 360.).sin_cos());
+                normalized_quaternion([
+                    s * b * c + a * t * u,
+                    a * t * c - s * b * u,
+                    a * b * u + s * t * c,
+                    a * b * c - s * t * u,
+                ])
             }
-            (None, Some(q))
-                if within(q, -1., 1.)
-                    && (q.iter().map(|value| value * value).sum::<f64>().sqrt() - 1.).abs()
-                        <= 1e-4 =>
-            {
-                let [x, y, z, w] = q.map(|value| value as f32);
-                Rotation::from_xyzw(x, y, z, w).normalize()
-            }
-            _ => {
-                return Err(invalid(format!(
-                    "Invalid or ambiguous native rotation: {}",
-                    self.id
-                )));
-            }
+            (None, Some(q)) => normalized_quaternion(q),
+            _ => None,
         };
+        let q =
+            q.ok_or_else(|| invalid(format!("Invalid or ambiguous native rotation: {}", self.id)))?;
         Ok(rapier3d::math::Pose::from_parts(vec3(self.position), q))
     }
 }
@@ -385,6 +533,33 @@ struct ValidatedNode<'a> {
 struct PreparedWorld<'a> {
     nodes: BTreeMap<&'a str, ValidatedNode<'a>>,
     joints: Vec<GenericJoint>,
+    surfaces: Surfaces<'a>,
+    /// The ground, and what it is for a query.
+    ground: (ColliderBuilder, Vec<Face>),
+}
+impl Actor {
+    fn valid(&self, gravity: f64) -> bool {
+        let mut names = BTreeSet::new();
+        within([self.radius], 0.05, 2.)
+            && within([self.half_height], 0.02, 2.)
+            && within([self.speed], 0., 12.)
+            && within([self.spawn_jitter], 0., 1.)
+            && self
+                .jump_speed
+                .is_none_or(|speed| within([speed], 1., 8.) && gravity != 0.)
+            && self.limbs.len() <= 16
+            && self.limbs.iter().all(|limb| {
+                valid_id(&limb.id)
+                    && names.insert(limb.id.as_str())
+                    && within(limb.position, -10., 10.)
+                    && limb.rotation.is_none_or(|q| unit(q).is_some())
+                    && match &limb.shape {
+                        Shape::ConvexHull { points } => hull(points).is_some(),
+                        // The solver holds no limb: neither the bounds of a fixed box nor of a moving one apply.
+                        shape => shape.valid_primitive(&Mode::Dynamic),
+                    }
+            })
+    }
 }
 impl Document {
     fn validate(&self, mechanisms: bool) -> Result<PreparedWorld<'_>, Error> {
@@ -397,6 +572,9 @@ impl Document {
         }
         if self.scene.nodes.len() > 256 || sim.bodies.len() > 256 || sim.paths.len() > 64 {
             return Err(invalid("Native scene/body/path limit exceeded"));
+        }
+        if sim.actors.len() > 128 {
+            return Err(invalid("Native actor limit exceeded (128)"));
         }
         if sim.joints.len() > 64 {
             return Err(invalid("Native joint limit exceeded (64)"));
@@ -433,12 +611,35 @@ impl Document {
                 )));
             }
         }
+        let surfaces = surfaces::read(&sim.surfaces)?;
+        let ground = match &sim.terrain {
+            Some(mesh) => mesh.terrain()?,
+            None => (
+                mesh_box(FLAT_GROUND)?.translation(Vector::new(0., -FLAT_GROUND[1] as f32, 0.)),
+                surfaces::slab(),
+            ),
+        };
+        let mut actors = BTreeSet::new();
+        for a in &sim.actors {
+            if !nodes.contains_key(a.id.as_str())
+                || !actors.insert(a.id.as_str())
+                || !a.valid(sim.gravity[1])
+            {
+                return Err(invalid(format!("Invalid native actor: {}", a.id)));
+            }
+        }
         let mut bodies = BTreeMap::new();
-        let mut collider_count = 0;
+        let mut collider_count = sim.actors.len();
         let mut sensors = BTreeSet::new();
         for b in &sim.bodies {
             if let Some(flag) = b.sensor {
-                if !flag || b.mode != Mode::Fixed || matches!(b.shape, Shape::Compound { .. }) {
+                if !flag
+                    || b.mode != Mode::Fixed
+                    || matches!(
+                        b.shape,
+                        Shape::Compound { .. } | Shape::ConvexHull { .. } | Shape::Surface { .. }
+                    )
+                {
                     return Err(invalid(
                         "Native sensor requires sensor:true on a fixed primitive body",
                     ));
@@ -468,7 +669,10 @@ impl Document {
                                 "Native kinematic compound capsule parts are unsupported",
                             ));
                         }
-                        if !part.shape.valid_primitive(&b.mode) || part.local_pose().is_none() {
+                        if matches!(part.shape, Shape::ConvexHull { .. })
+                            || !part.shape.valid_primitive(&b.mode)
+                            || part.local_pose().is_none()
+                        {
                             return Err(invalid(format!(
                                 "Invalid or unsupported native compound part {i}: {}",
                                 b.id
@@ -477,6 +681,13 @@ impl Document {
                     }
                     true
                 }
+                Shape::Surface { surface } => {
+                    collider_count += 1;
+                    b.mode == Mode::Fixed
+                        && b.velocity.is_none()
+                        && surfaces.contains_key(surface.as_str())
+                }
+                Shape::ConvexHull { .. } if b.velocity.is_some() => false,
                 shape => {
                     collider_count += 1;
                     shape.valid_primitive(&b.mode) || b.large_ground().is_some()
@@ -486,8 +697,9 @@ impl Document {
                 return Err(invalid("Native collision proxy budget exceeded (1024)"));
             }
             if !nodes.contains_key(b.id.as_str())
+                || actors.contains(b.id.as_str())
                 || bodies.insert(b.id.as_str(), &b.mode).is_some()
-                || !speed_within_limit(b.velocity)
+                || !speed_within_limit(b.velocity.unwrap_or_default())
                 || !within([b.density], 0.01, 25000.)
                 || !within([b.friction, b.restitution], 0., 1.)
                 || !shape_valid
@@ -513,6 +725,12 @@ impl Document {
                 return Err(invalid(format!("Invalid native path: {}", p.id)));
             }
         }
+        let sheets: BTreeSet<_> = sim
+            .bodies
+            .iter()
+            .filter(|b| matches!(b.shape, Shape::ConvexHull { .. } | Shape::Surface { .. }))
+            .map(|b| b.id.as_str())
+            .collect();
         // Prepare every joint before inserting any body into Rapier.
         let joints = sim
             .joints
@@ -521,44 +739,18 @@ impl Document {
                 if sensors.contains(joint.a.as_str()) || sensors.contains(joint.b.as_str()) {
                     return Err(invalid("Native sensor may not be a joint endpoint"));
                 }
+                if sheets.contains(joint.a.as_str()) || sheets.contains(joint.b.as_str()) {
+                    return Err(invalid("A native hull or surface does not support joints"));
+                }
                 joint.prepare(mechanisms, &nodes, &bodies)
             })
             .collect::<Result<_, _>>()?;
-        Ok(PreparedWorld { nodes, joints })
-    }
-}
-
-/// The box and capsule queries still to run, and what they have returned.
-struct VolumeSchedules<'s, 'a> {
-    overlaps: &'s mut [BTreeMap<u32, Vec<&'a VolumeSpec>>],
-    overlap_samples: &'s mut [Vec<VolumeOverlapSample>; 2],
-    sweeps: &'s mut [BTreeMap<u32, Vec<&'a VolumeSpec>>],
-    sweep_samples: &'s mut [Vec<VolumeSweepSample>; 2],
-}
-
-impl VolumeSchedules<'_, '_> {
-    fn sample(
-        &mut self,
-        tick: u32,
-        physics: &PhysicsWorld,
-        handles: &BTreeMap<&str, RigidBodyHandle>,
-        authored: &BTreeMap<&str, &Body>,
-    ) -> Result<(), Error> {
-        for (schedule, samples) in self
-            .overlaps
-            .iter_mut()
-            .zip(self.overlap_samples.iter_mut())
-        {
-            for query in schedule.remove(&tick).unwrap_or_default() {
-                samples.push(query.overlap(physics, handles, authored)?);
-            }
-        }
-        for (schedule, samples) in self.sweeps.iter_mut().zip(self.sweep_samples.iter_mut()) {
-            for query in schedule.remove(&tick).unwrap_or_default() {
-                samples.push(query.sweep(physics, handles, authored)?);
-            }
-        }
-        Ok(())
+        Ok(PreparedWorld {
+            nodes,
+            joints,
+            surfaces,
+            ground,
+        })
     }
 }
 
@@ -566,20 +758,9 @@ impl VolumeSchedules<'_, '_> {
 pub struct Trace {
     format: &'static str,
     frames: Vec<Frame>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    rays: Vec<RaySample>,
-    #[serde(rename = "overlapSpheres", skip_serializing_if = "Vec::is_empty")]
-    overlap_spheres: Vec<OverlapSample>,
-    #[serde(rename = "sweepSpheres", skip_serializing_if = "Vec::is_empty")]
-    sweep_spheres: Vec<SweepSample>,
-    #[serde(rename = "overlapBoxes", skip_serializing_if = "Vec::is_empty")]
-    overlap_boxes: Vec<VolumeOverlapSample>,
-    #[serde(rename = "overlapCapsules", skip_serializing_if = "Vec::is_empty")]
-    overlap_capsules: Vec<VolumeOverlapSample>,
-    #[serde(rename = "sweepBoxes", skip_serializing_if = "Vec::is_empty")]
-    sweep_boxes: Vec<VolumeSweepSample>,
-    #[serde(rename = "sweepCapsules", skip_serializing_if = "Vec::is_empty")]
-    sweep_capsules: Vec<VolumeSweepSample>,
+    /// One list for each list of queries of the fixture.
+    #[serde(flatten)]
+    answers: Answers,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
@@ -588,54 +769,38 @@ struct Frame {
     despawned: Vec<Removal>,
     #[serde(rename = "sensorEvents", skip_serializing_if = "Vec::is_empty")]
     sensor_events: Vec<SensorEvent>,
+    /// What the step did to each actor, by ID, as a web receipt tells it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    events: Vec<ActorEvent>,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActorEvent {
+    id: String,
+    blocked: bool,
+    grounded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jump: Option<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ceiling_hit: bool,
+    position: [f64; 3],
+}
+/// Numbers of the physics, told whole: the shortest text of a single is another double.
+fn whole<const N: usize>(values: [f32; N]) -> [f64; N] {
+    values.map(f64::from)
 }
 #[derive(Debug, Serialize)]
 struct Pose {
     id: String,
-    position: [f32; 3],
-    rotation: [f32; 4],
+    position: [f64; 3],
+    rotation: [f64; 4],
 }
 #[derive(Debug, Serialize)]
 struct Removal {
     id: String,
     tick: u32,
     reason: &'static str,
-    position: [f32; 3],
-}
-
-/// A box as twelve triangles whose shared edges do not catch what slides over
-/// them, corner for corner and face for face as the web world builds it.
-fn mesh_box([x, y, z]: [f64; 3]) -> Result<ColliderBuilder, Error> {
-    let vertices = (0..8)
-        .map(|i| {
-            vec3([
-                if i & 1 == 0 { -x } else { x },
-                if i & 2 == 0 { -y } else { y },
-                if i & 4 == 0 { -z } else { z },
-            ])
-        })
-        .collect();
-    let triangles = vec![
-        [0, 4, 6],
-        [0, 6, 2],
-        [1, 3, 7],
-        [1, 7, 5],
-        [0, 1, 5],
-        [0, 5, 4],
-        [2, 6, 7],
-        [2, 7, 3],
-        [0, 2, 3],
-        [0, 3, 1],
-        [4, 5, 7],
-        [4, 7, 6],
-    ];
-    ColliderBuilder::trimesh_with_flags(vertices, triangles, TriMeshFlags::FIX_INTERNAL_EDGES)
-        .map_err(|e| invalid(format!("Could not construct native ground: {e}")))
-}
-fn floor() -> Result<ColliderBuilder, Error> {
-    Ok(mesh_box([12., 0.25, 12.])?
-        .translation(Vector::new(0., -0.25, 0.))
-        .friction(0.95))
+    position: [f64; 3],
 }
 
 /// Parse and simulate an explicitly bounded fixture. No configuration is silently delegated to a web backend.
@@ -653,49 +818,57 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     if !(1..=MAX_TICKS).contains(&fixture.ticks) {
         return Err(invalid("Unsupported native fixture format or tick count"));
     }
-    let PreparedWorld { nodes, joints } = fixture.world.validate(format == MECHANISMS)?;
+    let PreparedWorld {
+        nodes,
+        joints,
+        surfaces,
+        ground: (ground, ground_faces),
+    } = fixture.world.validate(format == MECHANISMS)?;
     let sim = &fixture.world.simulation;
     let authored: BTreeMap<_, _> = sim.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
-    let mut ray_schedule = rays::schedule(&fixture.rays, fixture.ticks, &authored)?;
-    let mut overlap_schedule =
-        overlaps::schedule(&fixture.overlap_spheres, fixture.ticks, &authored)?;
-    let mut sweep_schedule = sweeps::schedule(&fixture.sweep_spheres, fixture.ticks, &authored)?;
-    // Box and capsule volumes: two arrays of overlaps, two of sweeps.
-    let mut volume_overlaps = [
-        (&fixture.overlap_boxes, volumes::Kind::Box),
-        (&fixture.overlap_capsules, volumes::Kind::Capsule),
-    ]
-    .into_iter()
-    .map(|(specs, kind)| volumes::schedule(specs, fixture.ticks, &authored, kind, false))
-    .collect::<Result<Vec<_>, _>>()?;
-    let mut volume_sweeps = [
-        (&fixture.sweep_boxes, volumes::Kind::Box),
-        (&fixture.sweep_capsules, volumes::Kind::Capsule),
-    ]
-    .into_iter()
-    .map(|(specs, kind)| volumes::schedule(specs, fixture.ticks, &authored, kind, true))
-    .collect::<Result<Vec<_>, _>>()?;
-    // Queries are qualified against the shapes the bodies name, and a large
-    // fixed box is not one: it is a surface without an inside.
-    let queries = fixture.rays.len()
-        + fixture.overlap_spheres.len()
-        + fixture.sweep_spheres.len()
-        + fixture.overlap_boxes.len()
-        + fixture.overlap_capsules.len()
-        + fixture.sweep_boxes.len()
-        + fixture.sweep_capsules.len();
-    if queries > 0 && sim.bodies.iter().any(|b| b.large_ground().is_some()) {
-        return Err(invalid(
-            "Native queries are not qualified against a fixed box over 3 m",
-        ));
-    }
+    let actors: BTreeMap<_, _> = sim.actors.iter().map(|a| (a.id.as_str(), a)).collect();
+    let known = Known {
+        bodies: &authored,
+        actors: &actors,
+    };
+    let mut queries = queries::schedule(
+        [
+            (Call::Ray, fixture.rays.as_slice()),
+            (Call::OverlapSphere, &fixture.overlap_spheres),
+            (Call::OverlapBox, &fixture.overlap_boxes),
+            (Call::OverlapCapsule, &fixture.overlap_capsules),
+            (Call::SweepSphere, &fixture.sweep_spheres),
+            (Call::SweepBox, &fixture.sweep_boxes),
+            (Call::SweepCapsule, &fixture.sweep_capsules),
+            (Call::Overlap, &fixture.overlaps),
+            (Call::Sweep, &fixture.sweeps),
+            (Call::SweepAll, &fixture.sweeps_of_all),
+        ],
+        fixture.ticks,
+        &known,
+    )?;
     let mut wrench_schedule = wrenches::schedule(&fixture.wrenches, fixture.ticks, &authored)?;
-    let mut volume_overlap_samples: [Vec<VolumeOverlapSample>; 2] = [Vec::new(), Vec::new()];
-    let mut volume_sweep_samples: [Vec<VolumeSweepSample>; 2] = [Vec::new(), Vec::new()];
+    let intents = intended(&fixture.intents, fixture.ticks, &actors)?;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
-    physics.integration_parameters.dt = 1. / 60.;
-    physics.insert(RigidBodyBuilder::fixed(), floor()?);
+    physics.integration_parameters.dt = STEP as f32;
+    let (_, ground) = physics.insert(RigidBodyBuilder::fixed(), ground.friction(0.95));
+    // Born in the order of the document, moved in the order of their names.
+    let mut random = Random::new(fixture.world.seed);
+    let mut walkers: Vec<(&str, Walker)> = sim
+        .actors
+        .iter()
+        .map(|a| {
+            let [x, y, z] = nodes[a.id.as_str()].source.position;
+            let mut around = |at: f64| at + (random.next() - 0.5) * 2. * a.spawn_jitter;
+            let feet = [around(x), y, around(z)];
+            let walker = Walker::insert(&mut physics, feet, a.radius, a.half_height);
+            (a.id.as_str(), walker)
+        })
+        .collect();
+    walkers.sort_by_key(|(id, _)| *id);
+    let walkers: Vec<Walker> = walkers.into_iter().map(|(_, walker)| walker).collect();
+    let mut falls = vec![0.; walkers.len()];
     let mut handles = BTreeMap::new();
     let mut fresh = Vec::new();
     // A weak or slow motor can fall below Rapier's sleep thresholds. It does
@@ -713,7 +886,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
             Mode::Dynamic => RigidBodyBuilder::dynamic()
                 .can_sleep(b.can_sleep.is_none() && !driven.contains(b.id.as_str()))
-                .linvel(vec3(b.velocity))
+                .linvel(vec3(b.velocity.unwrap_or_default()))
                 .ccd_enabled(true),
         };
         body = body.pose(nodes[b.id.as_str()].pose);
@@ -748,6 +921,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 }
                 handle
             }
+            Shape::Surface { surface } => {
+                let collider = surfaces[surface.as_str()].0.collider()?;
+                physics.insert(body, material(collider)).0
+            }
             shape => {
                 let collider = match b.large_ground() {
                     Some(half_extents) => mesh_box(half_extents)?,
@@ -757,7 +934,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             }
         };
         if matches!(b.mode, Mode::Dynamic) {
-            fast::sweep(&mut physics, handle);
+            fast::sweep(&mut physics, handle, false);
             fresh.push(handle);
         }
         handles.insert(b.id.as_str(), handle);
@@ -765,34 +942,33 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     for (joint, data) in sim.joints.iter().zip(joints) {
         physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
     }
-    let mut frames = Vec::with_capacity(fixture.ticks as usize);
-    let mut rays = Vec::with_capacity(fixture.rays.len());
-    if let Some(initial) = ray_schedule.remove(&0) {
-        rays.extend(
-            initial
-                .into_iter()
-                .map(|ray| ray.sample(&physics, &handles, &authored)),
-        );
-    }
-    let mut overlap_spheres = Vec::with_capacity(fixture.overlap_spheres.len());
-    if let Some(queries) = overlap_schedule.remove(&0) {
-        for query in queries {
-            overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
-        }
-    }
-    let mut sweep_spheres = Vec::with_capacity(fixture.sweep_spheres.len());
-    if let Some(queries) = sweep_schedule.remove(&0) {
-        for query in queries {
-            sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
-        }
-    }
-    let mut volumes = VolumeSchedules {
-        overlaps: &mut volume_overlaps,
-        overlap_samples: &mut volume_overlap_samples,
-        sweeps: &mut volume_sweeps,
-        sweep_samples: &mut volume_sweep_samples,
+    // As the web world is created: a step of no duration, so that the first
+    // walk finds what stands around it.
+    physics.integration_parameters.dt = 0.;
+    physics.step();
+    physics.integration_parameters.dt = STEP as f32;
+    let faces: BTreeMap<_, _> = surfaces
+        .into_iter()
+        .map(|(id, (_, faces))| (id, faces))
+        .collect();
+    let mut answers = Answers::new();
+    let mut ask = |tick: u32, physics: &PhysicsWorld, bodies: &BTreeMap<&str, _>| {
+        let Some(asked) = queries.remove(&tick) else {
+            return;
+        };
+        let solids = Solids {
+            physics,
+            known: &known,
+            bodies,
+            walkers: &walkers,
+            surfaces: &faces,
+            ground,
+            ground_faces: &ground_faces,
+        };
+        solids.answer(asked, &mut answers);
     };
-    volumes.sample(0, &physics, &handles, &authored)?;
+    ask(0, &physics, &handles);
+    let mut frames = Vec::with_capacity(fixture.ticks as usize);
     let mut sensor_pairs = Pair::compile(&sim.bodies);
     let mut sensor_event_count = 0;
     for tick in 1..=fixture.ticks {
@@ -801,13 +977,33 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 physics.bodies[*h].set_next_kinematic_translation(p.position_at(tick));
             }
         }
-        fast::sweep_all(&mut physics, &mut fresh);
+        let mut events = Vec::with_capacity(walkers.len());
+        for (index, (id, actor)) in actors.iter().enumerate() {
+            let asked = intents.get(&(tick - 1, *id));
+            events.push(actor.step(
+                asked,
+                sim.gravity[1],
+                &mut physics,
+                &walkers,
+                index,
+                &mut falls[index],
+            ));
+        }
+        fast::sweep_all(&mut physics, &mut fresh, tick == 1);
         // A force lasts the step it was asked for, as in the web world.
         let pushed = wrenches::push(&mut physics, &handles, wrench_schedule.remove(&(tick - 1)));
         physics.step();
         wrenches::release(&mut physics, pushed);
-        for (id, h) in &handles {
-            let body = &physics.bodies[*h];
+        for (event, walker) in events.iter_mut().zip(&walkers) {
+            event.position = whole(physics.bodies[walker.body].translation().to_array());
+        }
+        let moved = handles.iter().map(|(id, handle)| (*id, *handle));
+        let walked = actors
+            .keys()
+            .zip(&walkers)
+            .map(|(id, walker)| (*id, walker.body));
+        for (id, h) in moved.chain(walked) {
+            let body = &physics.bodies[h];
             if !body.translation().is_finite() || !body.rotation().is_finite() {
                 return Err(invalid(format!(
                     "Non-finite native pose at tick {tick}: {id}"
@@ -824,7 +1020,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 id: (*id).into(),
                 tick,
                 reason: "below-world",
-                position: p.to_array(),
+                position: whole(p.to_array()),
             });
             physics.remove_body(*h);
             false
@@ -835,11 +1031,15 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             .nodes
             .iter()
             .map(|n| {
-                let body = &physics.bodies[*handles.get(n.id.as_str())?];
+                let handle = match actors.keys().position(|id| *id == n.id) {
+                    Some(index) => walkers[index].body,
+                    None => *handles.get(n.id.as_str())?,
+                };
+                let body = &physics.bodies[handle];
                 Some(Pose {
                     id: n.id.clone(),
-                    position: body.translation().to_array(),
-                    rotation: body.rotation().to_array(),
+                    position: whole(body.translation().to_array()),
+                    rotation: whole(body.rotation().to_array()),
                 })
             })
             .collect();
@@ -853,42 +1053,108 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 sensor_events.push(event);
             }
         }
-        if let Some(queries) = ray_schedule.remove(&tick) {
-            rays.extend(
-                queries
-                    .into_iter()
-                    .map(|ray| ray.sample(&physics, &handles, &authored)),
-            );
-        }
-        if let Some(queries) = overlap_schedule.remove(&tick) {
-            for query in queries {
-                overlap_spheres.push(query.sample(&physics, &handles, &authored)?);
-            }
-        }
-        if let Some(queries) = sweep_schedule.remove(&tick) {
-            for query in queries {
-                sweep_spheres.push(query.sample(&physics, &handles, &authored)?);
-            }
-        }
-        volumes.sample(tick, &physics, &handles, &authored)?;
+        ask(tick, &physics, &handles);
         frames.push(Frame {
             tick,
             poses,
             despawned,
             sensor_events,
+            events,
         });
     }
-    let [overlap_boxes, overlap_capsules] = volume_overlap_samples;
-    let [sweep_boxes, sweep_capsules] = volume_sweep_samples;
     Ok(Trace {
         format,
         frames,
-        rays,
-        overlap_spheres,
-        sweep_spheres,
-        overlap_boxes,
-        overlap_capsules,
-        sweep_boxes,
-        sweep_capsules,
+        answers,
     })
+}
+
+/// Seconds in a step.
+const STEP: f64 = 1. / 60.;
+
+impl Actor {
+    /// A step of an actor: gravity or a jump, then the walk it asks for.
+    fn step(
+        &self,
+        asked: Option<&&Intent>,
+        gravity: f64,
+        physics: &mut PhysicsWorld,
+        walkers: &[Walker],
+        index: usize,
+        fall: &mut f64,
+    ) -> ActorEvent {
+        let scale = self.speed * STEP;
+        let [x, z] = asked.map_or([0.; 2], |asked| asked.walk);
+        let mut rise = *fall + gravity * STEP;
+        let jump = asked.is_some_and(|asked| asked.jump).then(|| {
+            let Some(speed) = self.jump_speed else {
+                return "disabled";
+            };
+            if *fall > 0. || !actors::is_supported(physics, walkers, index) {
+                return "unsupported";
+            }
+            rise = speed;
+            "launched"
+        });
+        let moved = actors::advance(physics, walkers, index, [x * scale, rise * STEP, z * scale]);
+        let grounded = rise <= 0. && moved.grounded;
+        *fall = if grounded || moved.ceiling_hit {
+            0.
+        } else {
+            rise
+        };
+        ActorEvent {
+            id: self.id.clone(),
+            blocked: moved.blocked,
+            grounded,
+            jump,
+            ceiling_hit: moved.ceiling_hit,
+            position: [0.; 3],
+        }
+    }
+}
+
+/// The intents of a fixture, by the committed tick they are for and the actor.
+fn intended<'a>(
+    intents: &'a [Intent],
+    ticks: u32,
+    actors: &BTreeMap<&str, &Actor>,
+) -> Result<BTreeMap<(u32, &'a str), &'a Intent>, Error> {
+    let mut by_tick = BTreeMap::new();
+    for intent in intents {
+        let [x, z] = intent.walk;
+        let last = intent.tick.saturating_add(intent.ticks);
+        let valid = actors.contains_key(intent.actor.as_str())
+            && intent.ticks > 0
+            && last <= ticks
+            && within(intent.walk, -1., 1.)
+            && x.hypot(z) <= 1. + 1e-9;
+        if !valid
+            || (intent.tick..last).any(|tick| {
+                by_tick
+                    .insert((tick, intent.actor.as_str()), intent)
+                    .is_some()
+            })
+        {
+            return Err(invalid(format!(
+                "Invalid or conflicting native intent of {} at tick {}",
+                intent.actor, intent.tick
+            )));
+        }
+    }
+    Ok(by_tick)
+}
+
+/// Where the jitter of a birth is drawn from: the generator of `web/src/world.js`.
+struct Random(u32);
+impl Random {
+    fn new(seed: u32) -> Self {
+        Self(if seed == 0 { 0x9e37_79b9 } else { seed })
+    }
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        f64::from(self.0) / 4_294_967_296.
+    }
 }
