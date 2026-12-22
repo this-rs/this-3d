@@ -234,7 +234,49 @@ each engine. The pictures of Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over
 the same software rasteriser are within the same thresholds, and the largest
 differences are the same to the third digit.
 
-@@GPU@@
+Three itself matters more than the engine. The law above is the one of its
+physical material since r186. The package also accepts Three from 0.183.2 on,
+and until r185 the body gets all the light, whatever the interface keeps, and a
+rough metal gets back the light between its facets by another formula. The same
+scenes were drawn with 0.183.2, 0.185.1, 0.186.0 and 0.187.0; the last two are
+within the thresholds above, the first two have thresholds of their own in the
+same script, and CI runs both ends of the range:
+
+| Against the law, largest distance | 0.183.2, slab and ball | 0.187.0, slab and ball |
+| --- | --- | --- |
+| the matte wall | 3.3 | 0.5 |
+| under a lamp or a spot; satin; gloss | 4.0, 5.5 | 0.9, 2.7 |
+| dense glaze (index 2.2) | 10.5, 12.7 | 0.6, 1.8 |
+| metal, 0.6; 1 | 10.7, 24.8; 28.5, 30.4 | 0.7, 7.4; 1.1, 2.3 |
+
+Silhouettes, depth, picking and what is left alive do not depend on it.
+
+**A graphics processor.** With `--gpu` the witness refuses a software
+rasteriser. On 2026-12-22 all of it passed, with the same thresholds, on the
+processor of an Apple M1 through Metal, in three engines: Chrome 159.0.8154.59,
+Safari 27.2 and Firefox 162.0 on macOS 26.7.3. The machine is one of GitHub's
+hosted Macs (`macos-26`, VirtualMac2,1): a virtual machine that hands its
+drawing to the chip of its host.
+
+| Largest distance to the law, sRGB bytes | Apple M1, the three engines | Software |
+| --- | --- | --- |
+| wall; slab | 0.5; 1.1 | 0.5; 1.1 |
+| ball: lamps and no metal; metal 0.3, 0.6, 1; half metal | 2.7; 16, 7.4, 1.7; 3.7 | 2.7; 16, 7.4, 2.3; 3.7 |
+| finishes against their formulas | 1.2 | 1.4 |
+| silhouettes: pixels per frame, all on an edge | 3 at most | 4 at most |
+| picking, of 1,536 | 1,536, 1,534 in Safari | 1,534 |
+
+The hosted Macs with an Intel processor do not pass: on macOS 15.8 their
+paravirtual device gives Chrome and Safari a WebGL context that cannot say its
+own precision, and in Firefox the wall under the spot is 1.8 bytes off the law
+where 1 is allowed. That device is not a graphics card one meets, and nothing
+was changed for it.
+
+These Macs are few and a job may wait in vain for one, so this one is started by
+hand (`.github/workflows/graphics-processor.yml`). The page
+`web/examples/render-contract/index.html` runs the same witness in whatever
+browser opens it, and shows the report. No speed is measured or claimed, on any
+machine.
 
 ### Context loss and what stays alive
 
@@ -297,6 +339,8 @@ the double encoding above.
   own and is not compared.
 - The count of live objects sees creations and deletions, not bytes: it
   proves nothing is left, not how much memory a scene takes.
+- **Before Three r186 WebGL draws another law**, by what the second table of
+  [Engines and machines](#engines-and-machines) says.
 - **Pixel centres only**, at 48 × 32, but for the finishes without a formula
   (192 × 128). No sub-pixel coverage.
 - Assets, parenting and non-uniform scale are not in these scenes.
