@@ -3810,6 +3810,292 @@
    "fails": [
     "the integrated recipe: where every drop is, from a dry tray to a steady run-off"
    ]
+  },
+  {
+   "id": "volume-top-is-not-the-field",
+   "issue": 185,
+   "why": "The top of the volume is twice the simulated thickness.",
+   "file": "web/presentation/film-scene.js",
+   "find": "positions.push(x,thickness[cell],z,x,0,z);",
+   "replace": "positions.push(x,2*thickness[cell],z,x,0,z);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "volume-open-where-the-film-ends",
+   "issue": 185,
+   "why": "A wall is missing where the film ends: the volume is not closed.",
+   "file": "web/presentation/film-scene.js",
+   "find": "    if(!isWet(i,j-1))indices.push(a,b,b+1,a,b+1,a+1);\n",
+   "replace": "",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "volume-wall-faces-in",
+   "issue": 185,
+   "why": "A wall of the volume faces inward.",
+   "file": "web/presentation/film-scene.js",
+   "find": "    if(!isWet(i+1,j))indices.push(b,d,d+1,b,d+1,b+1);",
+   "replace": "    if(!isWet(i+1,j))indices.push(b,d+1,d,b,b+1,d+1);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "volume-bottom-faces-up",
+   "issue": 185,
+   "why": "The underside of the volume is wound like its top.",
+   "file": "web/presentation/film-scene.js",
+   "find": "a+1,b+1,c+1,b+1,d+1,c+1);",
+   "replace": "a+1,c+1,b+1,b+1,c+1,d+1);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "volume-keeps-a-dry-corner",
+   "issue": 185,
+   "why": "A quad with a dry corner is still drawn as film.",
+   "file": "web/presentation/film-scene.js",
+   "find": "thickness[j*nx+i]>=wet&&thickness[j*nx+i+1]>=wet",
+   "replace": "thickness[j*nx+i]>=0&&thickness[j*nx+i+1]>=wet",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "volume-forgets-its-tick",
+   "issue": 185,
+   "why": "The volume does not say which tick it was read at.",
+   "file": "web/presentation/film-scene.js",
+   "find": "  return quads?{tick,quads,positions,indices}:null;",
+   "replace": "  return quads?{tick:null,quads,positions,indices}:null;",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "film-node-tilted-the-other-way",
+   "issue": 185,
+   "why": "The film node is tilted uphill.",
+   "file": "web/presentation/film-scene.js",
+   "find": "rotation:[0,0,-slope*180/Math.PI]",
+   "replace": "rotation:[0,0,slope*180/Math.PI]",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the volume handed to the renderers is the simulated field of the same tick: closed, facing out, cut where the film ends"
+   ]
+  },
+  {
+   "id": "fresnel-one-polarisation",
+   "issue": 185,
+   "why": "Fresnel reflectance keeps one polarisation only.",
+   "file": "web/presentation/film-scene.js",
+   "find": "  return .5*(s*s+p*p);",
+   "replace": "  return s*s;",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "closed-form optics: Snell, Fresnel and Beer-Lambert"
+   ]
+  },
+  {
+   "id": "snell-indices-exchanged",
+   "issue": 185,
+   "why": "Snell is applied with the two indices exchanged.",
+   "file": "web/presentation/film-scene.js",
+   "find": "const squared=1-(from/to)**2*(1-cosIncidence*cosIncidence);",
+   "replace": "const squared=1-(to/from)**2*(1-cosIncidence*cosIncidence);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "closed-form optics: Snell, Fresnel and Beer-Lambert"
+   ]
+  },
+  {
+   "id": "film-chord-of-a-straight-ray",
+   "issue": 185,
+   "why": "The path in the film is that of a ray that does not bend.",
+   "file": "web/presentation/film-scene.js",
+   "find": "chord=thickness/cosRefracted;",
+   "replace": "chord=thickness/cosIncidence;",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "closed-form optics: Snell, Fresnel and Beer-Lambert"
+   ]
+  },
+  {
+   "id": "beer-lambert-made-linear",
+   "issue": 185,
+   "why": "Absorption is linear in the path instead of exponential.",
+   "file": "web/presentation/film-scene.js",
+   "find": "const crossing=attenuationColor.map(channel=>Math.pow(channel,chord/attenuationDistance));",
+   "replace": "const crossing=attenuationColor.map(channel=>Math.max(0,1-(1-channel)*chord/attenuationDistance));",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "closed-form optics: Snell, Fresnel and Beer-Lambert"
+   ]
+  },
+  {
+   "id": "film-inner-reflections-dropped",
+   "issue": 185,
+   "why": "The light that bounces inside the film is lost.",
+   "file": "web/presentation/film-scene.js",
+   "find": "const transmitted=crossing.map(a=>(1-reflectance)**2*a/(1-reflectance*reflectance*a*a));",
+   "replace": "const transmitted=crossing.map(a=>(1-reflectance)**2*a);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "closed-form optics: Snell, Fresnel and Beer-Lambert"
+   ]
+  },
+  {
+   "id": "film-reference-of-another-tick",
+   "issue": 185,
+   "why": "The optical reference is drawn from the film ten windows earlier than it says.",
+   "file": "web/examples/film-optics/film.mjs",
+   "find": "for (let window = 0; window < 450; window++) recipe.port.advance(window);",
+   "replace": "for (let window = 0; window < 440; window++) recipe.port.advance(window);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the stored tracer image is of the simulated field, and reads the closed form at every probe"
+   ]
+  },
+  {
+   "id": "film-reference-probe-off-the-film",
+   "issue": 185,
+   "why": "A probe looks beside where it says.",
+   "file": "web/examples/film-optics/film.mjs",
+   "find": "const thicknessAt = ({x, z}) => field.thickness[Math.floor(z / field.dy) * field.nx + Math.floor(x / field.dx)];",
+   "replace": "const thicknessAt = ({x, z}) => field.thickness[Math.floor(z / field.dy) * field.nx + Math.floor(x / field.dx) + 4];",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "the stored tracer image is of the simulated field, and reads the closed form at every probe"
+   ]
+  },
+  {
+   "id": "tracer-fresnel-one-polarisation",
+   "issue": 185,
+   "why": "The tracer reflects as if light had one polarisation.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "    ((rs * rs + rp * rp) * 0.5, Some(refracted))",
+   "replace": "    (rs * rs, Some(refracted))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "film_reference"
+   ],
+   "fails": [
+    "each_probe_reads_fresnel_snell_and_beer_lambert_in_closed_form"
+   ]
+  },
+  {
+   "id": "tracer-refracted-ray-goes-straight",
+   "issue": 185,
+   "why": "The tracer lets a ray through a face without bending it.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "    let refracted = (eta * i + (eta * cos_i - cos_t) * normal).normalize();",
+   "replace": "    let refracted = i + 0. * (eta * cos_i - cos_t) * normal;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "film_reference"
+   ],
+   "fails": [
+    "each_probe_reads_fresnel_snell_and_beer_lambert_in_closed_form"
+   ]
+  },
+  {
+   "id": "tracer-absorption-ignores-the-path",
+   "issue": 185,
+   "why": "The tracer does not absorb along the path inside a medium.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            result *= (-h.t * medium.absorption).exp();",
+   "replace": "            result *= (-0. * h.t * medium.absorption).exp();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "film_reference"
+   ],
+   "fails": [
+    "each_probe_reads_fresnel_snell_and_beer_lambert_in_closed_form"
+   ]
+  },
+  {
+   "id": "three-node-turned-the-other-way",
+   "issue": 185,
+   "why": "The Three mount turns a node the other way.",
+   "file": "web/src/scene-v2.js",
+   "find": "visual.rotation.set(...spec.rotation.map(x=>x*DEG),'XYZ');",
+   "replace": "visual.rotation.set(...spec.rotation.map(x=>-x*DEG),'XYZ');",
+   "command": [
+    "node",
+    "scripts/film-optics-browser.cjs"
+   ],
+   "fails": [
+    "every interior pixel shows the surface the tracer shows"
+   ]
+  },
+  {
+   "id": "three-inline-mesh-twice-as-thick",
+   "issue": 185,
+   "why": "The Three mount draws an inline mesh twice as high as it was authored.",
+   "file": "web/src/scene-v2.js",
+   "find": "geometry.setAttribute('position',new Float32BufferAttribute(m.positions,3));",
+   "replace": "geometry.setAttribute('position',new Float32BufferAttribute(m.positions.map((value,index)=>index%3===1?2*value:value),3));",
+   "command": [
+    "node",
+    "scripts/film-optics-browser.cjs"
+   ],
+   "fails": [
+    "every interior pixel shows the surface the tracer shows"
+   ]
   }
  ]
 }

@@ -22,6 +22,7 @@ import {createCouplingPort, type CouplingReceipt} from '@this-rs/3d/coupling-por
 import {capillaryUptake, couponFootprint, nodeCellDrag, porousCouponSide, shallowWaterSide, springLatticeSide,
   thinFilmSide} from '@this-rs/3d/coupling-sides';
 import {createPorousCoupon, POROUS_FORMAT, type PorousReceipt} from '@this-rs/3d/porous-coupon';
+import {filmMaterial, filmSceneNode, filmTransmission, type FilmSceneNode} from '@this-rs/3d/film-scene';
 import {createSpringLattice, ropeLattice, type LatticeCheckpoint} from '@this-rs/3d/spring-lattice';
 import {createCinematicPlayer, checkCinematic, sampleCinematic, validateCinematic,
   type Cinematic, type CinematicSample} from '@this-rs/3d/cinematic';
@@ -278,3 +279,15 @@ const soaked: PorousReceipt = createPorousCoupon(couponSpec).advance(1, createPo
 assert.ok(soaked.absorbed > 0 && soaked.residual === 0);
 // @ts-expect-error a closure is one of the three kinds.
 assert.throws(() => createPorousCoupon({...couponSpec, closure: {kind: 'richards'}}), RangeError);
+
+// The film of that tray as a renderer receives it, and the optics of a film that thick, with no renderer here.
+const wetFilm = {nx: trayGrid.nx, ny: trayGrid.ny, dx: trayGrid.dx, dy: trayGrid.dy,
+  thickness: (tray.side('film') as {thickness: number[]}).thickness};
+const drawn: FilmSceneNode | null = filmSceneNode(wetFilm, {slope: .17, material: 'liquid'});
+assert.ok(drawn && drawn.quads > 0 && drawn.node.mesh.indices.length % 3 === 0);
+validateSceneV2({version: '2', materials: [filmMaterial({id: 'liquid', attenuationColor: [.25, .55, .9], attenuationDistance: 2e-3})],
+  nodes: [drawn.node]} as SceneV2);
+const seenThrough = filmTransmission({thickness: 1e-3, cosIncidence: .8, ior: 1.333});
+assert.ok(Math.abs(seenThrough.transmitted[0]! + seenThrough.reflected[0]! - 1) < 1e-12, 'a clear film loses nothing');
+// @ts-expect-error the incidence is a cosine, not an angle in a string.
+assert.throws(() => filmTransmission({thickness: 1e-3, cosIncidence: '50deg'}), RangeError);

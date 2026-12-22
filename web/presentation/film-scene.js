@@ -1,0 +1,124 @@
+// The simulated film handed to the renderers, and the optics of a film of
+// that thickness in closed form. Presentation only: nothing here is read by
+// a solver, and building a scene changes no receipt.
+//
+// The volume is closed: the simulated thickness on top, the plane underneath,
+// walls where the film ends. A renderer that follows rays (the Rust tracer,
+// which is what a Leptos SceneView draws in its Rust mode) then crosses the
+// film along its true thickness; one that rasterises (Three) shows the same
+// top surface in the same place.
+const fail=message=>{throw new RangeError('film scene: '+message);};
+const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
+const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const only=(value,keys,label)=>{
+  if(!plain(value))fail('expected '+label);
+  for(const key of Object.keys(value))if(!keys.includes(key))fail('unknown field '+label+'.'+key);
+};
+
+// A film object (`thickness()` is a method, `tick` its clock) or plain data.
+function readField(source){
+  if(source===null||typeof source!=='object')fail('expected a film or {nx, ny, dx, dy, thickness}');
+  const {nx,ny,dx,dy}=source, thickness=typeof source.thickness==='function'?source.thickness():source.thickness;
+  if(!int(nx,2,512)||!int(ny,2,512)||!finite(dx,1e-9,1e6)||!finite(dy,1e-9,1e6))fail('a film volume needs at least 2 × 2 cells');
+  if(!(Array.isArray(thickness)||thickness instanceof Float64Array)||thickness.length!==nx*ny)fail('one thickness per cell');
+  for(let c=0;c<thickness.length;c++)if(!finite(thickness[c],0,1e3))fail('invalid thickness in cell '+c);
+  return {nx,ny,dx,dy,thickness,tick:int(source.tick,0,Number.MAX_SAFE_INTEGER)?source.tick:null};
+}
+
+/**
+ * The film as a closed triangle mesh in the plane's frame: x along the plane, y the thickness, z across; vertices
+ * at cell centres, as `surface()` gives them. A quad of four neighbouring cells is part of the volume when all
+ * four hold at least `wet` metres; elsewhere there is no film and no geometry. `null` when no quad is wet.
+ */
+export function filmVolumeMesh(source,options={}){
+  only(options,['wet'],'options');
+  const {wet=1e-6}=options;
+  if(!finite(wet,1e-12,1))fail('wet must be 1e-12 to 1 m');
+  const {nx,ny,dx,dy,thickness,tick}=readField(source);
+  const isWet=(i,j)=>i>=0&&j>=0&&i<nx-1&&j<ny-1&&thickness[j*nx+i]>=wet&&thickness[j*nx+i+1]>=wet&&thickness[(j+1)*nx+i]>=wet&&thickness[(j+1)*nx+i+1]>=wet;
+  const positions=[], indices=[], top=new Int32Array(nx*ny).fill(-1);
+  // A cell's top vertex is followed by its bottom one.
+  const vertex=cell=>{
+    if(top[cell]<0){
+      const x=(cell%nx+.5)*dx, z=(Math.floor(cell/nx)+.5)*dy;
+      top[cell]=positions.length/3;
+      positions.push(x,thickness[cell],z,x,0,z);
+    }
+    return top[cell];
+  };
+  let quads=0;
+  for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){
+    if(!isWet(i,j))continue;
+    quads++;
+    const a=vertex(j*nx+i), b=vertex(j*nx+i+1), c=vertex((j+1)*nx+i), d=vertex((j+1)*nx+i+1);
+    // Top as `surface()` winds it, counter-clockwise seen from +y; the bottom the other way.
+    indices.push(a,c,b,b,c,d, a+1,b+1,c+1,b+1,d+1,c+1);
+    // A wall on every side where the film ends, facing out.
+    if(!isWet(i,j-1))indices.push(a,b,b+1,a,b+1,a+1);
+    if(!isWet(i,j+1))indices.push(c,d+1,d,c,c+1,d+1);
+    if(!isWet(i-1,j))indices.push(a,c+1,c,a,a+1,c+1);
+    if(!isWet(i+1,j))indices.push(b,d,d+1,b,d+1,b+1);
+  }
+  return quads?{tick,quads,positions,indices}:null;
+}
+
+/**
+ * A SceneV2 material for the liquid. `thickness` is what a rasteriser that cannot follow rays uses for the whole
+ * mesh (Three takes one value); a ray tracer uses the true chord and ignores it.
+ */
+export function filmMaterial(options={}){
+  only(options,['id','ior','baseColor','attenuationColor','attenuationDistance','thickness'],'material');
+  const {id='film-liquid',ior=1.333,baseColor=[1,1,1],attenuationColor=[1,1,1],attenuationDistance=1,thickness=1e-3}=options;
+  const colour=value=>Array.isArray(value)&&value.length===3&&value.every(channel=>finite(channel,1e-6,1));
+  if(typeof id!=='string'||!id||!finite(ior,1,2.333)||!colour(baseColor)||!colour(attenuationColor)||!finite(attenuationDistance,1e-6,1e6)||!finite(thickness,1e-9,100))fail('invalid material');
+  return {id,baseColor:[...baseColor],metallic:0,roughness:0,transmission:1,ior,thickness,attenuationColor:[...attenuationColor],attenuationDistance};
+}
+
+/**
+ * A SceneV2 node for the film on a plane tilted by `slope` radians (+x downhill), its corner at `position`.
+ * Returns `{tick, quads, node}`, or `null` when the film is dry everywhere.
+ */
+export function filmSceneNode(source,options={}){
+  only(options,['id','slope','position','material','wet'],'options');
+  const {id='film',slope=0,position=[0,0,0],material,wet}=options;
+  if(typeof id!=='string'||!id||!finite(slope,-Math.PI/2,Math.PI/2)||!Array.isArray(position)||position.length!==3||!position.every(value=>finite(value,-1e6,1e6))||
+     (material!==undefined&&(typeof material!=='string'||!material)))fail('invalid node options');
+  const volume=filmVolumeMesh(source,wet===undefined?{}:{wet});
+  if(!volume)return null;
+  return {tick:volume.tick,quads:volume.quads,
+    node:{id,position:[...position],rotation:[0,0,-slope*180/Math.PI],mesh:{positions:volume.positions,indices:volume.indices},...(material?{material}:{})}};
+}
+
+/** Cosine of the refracted angle (Snell), or `null` beyond the critical angle. */
+export function refractedCosine(cosIncidence,from,to){
+  if(!finite(cosIncidence,0,1)||!finite(from,1,10)||!finite(to,1,10))fail('invalid incidence or index');
+  const squared=1-(from/to)**2*(1-cosIncidence*cosIncidence);
+  return squared>0?Math.sqrt(squared):null;
+}
+
+/** Power reflectance of a smooth interface for unpolarised light (Fresnel); 1 beyond the critical angle. */
+export function fresnelReflectance(cosIncidence,from,to){
+  const cosRefracted=refractedCosine(cosIncidence,from,to);
+  if(cosRefracted===null)return 1;
+  const s=(from*cosIncidence-to*cosRefracted)/(from*cosIncidence+to*cosRefracted), p=(to*cosIncidence-from*cosRefracted)/(to*cosIncidence+from*cosRefracted);
+  return .5*(s*s+p*p);
+}
+
+/**
+ * A flat film of the given thickness between air above and air below, lit at `cosIncidence`: what it reflects and
+ * what it lets through, per colour channel, all internal reflections summed (no interference: the film is thick
+ * against a wavelength). `attenuationColor` is what is left after `attenuationDistance` metres (Beer-Lambert).
+ */
+export function filmTransmission(options){
+  only(options,['thickness','cosIncidence','ior','attenuationColor','attenuationDistance'],'film');
+  const {thickness,cosIncidence=1,ior=1.333,attenuationColor=[1,1,1],attenuationDistance=1}=options;
+  if(!finite(thickness,0,1e3)||!finite(cosIncidence,1e-6,1)||!finite(ior,1,10)||!Array.isArray(attenuationColor)||attenuationColor.length!==3||
+     !attenuationColor.every(channel=>finite(channel,1e-12,1))||!finite(attenuationDistance,1e-9,1e9))fail('invalid film');
+  const cosRefracted=refractedCosine(cosIncidence,1,ior), reflectance=fresnelReflectance(cosIncidence,1,ior), chord=thickness/cosRefracted;
+  // What one crossing leaves, then the series: T = (1-R)² a / (1 - R² a²), and what comes back up besides R.
+  const crossing=attenuationColor.map(channel=>Math.pow(channel,chord/attenuationDistance));
+  const transmitted=crossing.map(a=>(1-reflectance)**2*a/(1-reflectance*reflectance*a*a));
+  const reflected=crossing.map(a=>reflectance+reflectance*(1-reflectance)**2*a*a/(1-reflectance*reflectance*a*a));
+  return {reflectance,cosRefracted,chord,crossing,transmitted,reflected};
+}
