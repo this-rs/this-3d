@@ -50,9 +50,26 @@ fn unsupported_world_capabilities_are_rejected() {
         "unknown variant",
     );
     rejected(
-        |d| d["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"] = json!([4, 1, 1]),
+        |d| d["world"]["simulation"]["bodies"][1]["shape"]["halfExtents"] = json!([101, 1, 1]),
         "unsupported native body",
     );
+}
+
+/// Refused once: a box wider than six metres that a path moves, and a capsule
+/// among the parts of such a body.
+#[test]
+fn wide_floors_and_capsule_parts_move() {
+    for shape in [
+        json!({"kind": "box", "halfExtents": [4, 1, 1]}),
+        json!({"kind": "compound", "parts": [{"shape": {"kind": "capsule", "radius": 0.2, "halfHeight": 0.4}}]}),
+    ] {
+        let mut d: Value = serde_json::from_slice(FIXTURE).unwrap();
+        assert_eq!(d["world"]["simulation"]["bodies"][1]["mode"], "kinematic");
+        d["world"]["simulation"]["bodies"][1]["shape"] = shape;
+        let trace = run(&serde_json::to_vec(&d).unwrap()).unwrap();
+        let trace = serde_json::to_value(trace).unwrap();
+        assert_eq!(trace["frames"].as_array().unwrap().len(), 120);
+    }
 }
 
 #[test]
