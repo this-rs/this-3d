@@ -27,9 +27,14 @@ the collider, with every dimension written out:
 
 A collider is never inferred from a render mesh, a default dimension, a scale
 or a child node. Compound, cylinder and convex shapes, fixed or kinematic
-modes, material options, authored velocity, parented nodes and joint endpoints
-are refused when the world is created. Several reserved bodies may share one
-definition; each still has its own stable ID.
+modes, material options, authored velocity and parented nodes are refused when
+the world is created. Several reserved bodies may share one definition; each
+still has its own stable ID.
+
+Joints may link reserved bodies to one another and to fixed bodies: they are
+then born and retired [as one assembly](entities.md#assemblies-bodies-and-their-joints).
+A birth may also carry `like`, and give a name of its own to a copy of a
+reserved body: see [identities the document does not name](entities.md#identities-the-document-does-not-name).
 
 ## Birth
 
@@ -108,14 +113,13 @@ median of 7, zero gravity, box colliders):
 | 32 | 1.8 ms | 57 µs |
 | 224 | 24 ms | 108 µs |
 
-The supported ceiling is the existing document budget of 256 bodies, so
-1,000 entities are **not** supported by this path. No memory figure is
+The supported ceiling is the existing budget of 256 bodies at once, so 1,000
+simultaneous entities are **not** supported by this path. No memory figure is
 claimed.
 
 ## Not covered
 
 No prefab or manifest format, no generic component schema, no visual/body/sensor
-transaction beyond a body birth, no runtime creation of an ID absent from the
-document, no reuse of an identity, no sensor, joint, compound or kinematic
-birth, no parent/local transform propagation for bodies, and no native Rust
-runner command.
+transaction beyond a body birth, no reuse of an identity the document reserves,
+no sensor, compound or kinematic birth, no parent/local transform propagation
+for bodies, and no native Rust runner command.

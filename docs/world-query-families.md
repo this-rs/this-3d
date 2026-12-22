@@ -132,11 +132,9 @@ a query without targets.
 - **A curved volume on a seam may name either block**, and a sphere sweep has
   no tie band: two targets within a fraction of a millimetre are ordered by
   the cast.
-- **An actor's own height is not constant.** Measured while writing the seam
-  test, outside the queries: an actor rises 15 mm above the height it starts
-  at, by 0.1 mm a tick while standing or walking, and by 8 mm in one tick when
-  it crosses a seam between two blocks (issue #327). A query reads the capsule
-  where the world says it is.
+- **A query reads an actor where the world says it is**: 20 mm above its
+  support, to 0.1 mm ([actor locomotion](actor-locomotion.md)). Writing the
+  seam test here is what showed that it used to drift by 15 mm (issue #327).
 - **No convex-hull or mesh query volume**, no rotation during a sweep, no
   all-hits sweep.
 - **Not timed.** No throughput claim; every query still visits every collider

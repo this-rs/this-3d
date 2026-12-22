@@ -262,8 +262,8 @@
    "issue": 169,
    "why": "the same identity may be born twice in one batch",
    "file": "web/src/world.js",
-   "find": "births.has(body))||adding.has(body)||atTick!==current||",
-   "replace": "births.has(body))||atTick!==current||",
+   "find": "        if(!free||adding.has(body)||atTick!==current||",
+   "replace": "        if(!free||atTick!==current||",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -276,8 +276,8 @@
    "issue": 169,
    "why": "a restored world does not know which reserved bodies were born",
    "file": "web/src/world.js",
-   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')",
-   "replace": "[],reserved.size,'snapshot births')",
+   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size+MAX_BODIES,'snapshot births')",
+   "replace": "[],reserved.size+MAX_BODIES,'snapshot births')",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -346,8 +346,8 @@
    "issue": 169,
    "why": "an entity the world does not hold is silently dropped",
    "file": "web/src/entities.js",
-   "find": "        if(!pose){absent.push(node.id);continue;}",
-   "replace": "        if(!pose){continue;}",
+   "find": "          if(!pose){absent.push(id);continue;}",
+   "replace": "          if(!pose){continue;}",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -5879,6 +5879,1070 @@
    ],
    "fails": [
     "diagonally wet quads share coordinates but not the vertical edge indices"
+   ]
+  },
+  {
+   "id": "actor-former-controller",
+   "issue": 340,
+   "why": "The walk and the fall are one sweep of Rapier's controller again, 35 mm from everything, without the retry along the ground.",
+   "file": "web/src/physics.js",
+   "find": "const moved=resolveActorMotion(this,o,dx,dy,dz,terrainFilter);",
+   "replace": "const moved=(()=>{\n        const c=this.controller,flags=this.R.QueryFilterFlags.EXCLUDE_SENSORS,wanted=dx*dx+dz*dz,short=m=>wanted>1e-10&&m.x*dx+m.z*dz<wanted*.7;c.setOffset(.035);\n        c.computeColliderMovement(o.collider,{x:dx,y:dy,z:dz},flags,undefined,terrainFilter);let m=c.computedMovement(),grounded=c.computedGrounded();\n        return {position:{x:p.x+m.x,y:p.y+m.y,z:p.z+m.z},dy:m.y,grounded,ceilingHit:false,blocked:short(m)};\n      })();",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "ten thousand ticks straight ahead: never blocked, exactly speed × dt every tick, and one height",
+    "the sole of an actor stays 20 mm above its support, idle, walking and across seams",
+    "an actor walks to the same bits whatever the others do, on the scene of issue 340"
+   ]
+  },
+  {
+   "id": "actor-former-retry-on-terrain-only",
+   "issue": 340,
+   "why": "The former controller again, with the retry along the ground kept for terrain, as before issue 340.",
+   "file": "web/src/physics.js",
+   "find": "const moved=resolveActorMotion(this,o,dx,dy,dz,terrainFilter);",
+   "replace": "const moved=(()=>{\n        const c=this.controller,flags=this.R.QueryFilterFlags.EXCLUDE_SENSORS,wanted=dx*dx+dz*dz,short=m=>wanted>1e-10&&m.x*dx+m.z*dz<wanted*.7;c.setOffset(.035);\n        c.computeColliderMovement(o.collider,{x:dx,y:dy,z:dz},flags,undefined,terrainFilter);let m=c.computedMovement(),grounded=c.computedGrounded();\n        if(dy<0&&grounded&&short(m)&&Array.from({length:c.numComputedCollisions()},(_,i)=>c.computedCollision(i)).every(h=>h.toi===0&&this.isTerrain(h.collider)&&h.normal1.y>=.9999)){\n          c.computeColliderMovement(o.collider,{x:dx,y:0,z:dz},flags,undefined,terrainFilter);const flat=c.computedMovement();if(!short(flat))m=flat;\n        }\n        return {position:{x:p.x+m.x,y:p.y+m.y,z:p.z+m.z},dy:m.y,grounded,ceilingHit:false,blocked:short(m)};\n      })();",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "ten thousand ticks straight ahead: never blocked, exactly speed × dt every tick, and one height",
+    "the sole of an actor stays 20 mm above its support, idle, walking and across seams",
+    "an actor walks to the same bits whatever the others do, on the scene of issue 340"
+   ]
+  },
+  {
+   "id": "actor-standing-is-falling",
+   "issue": 340,
+   "why": "A standing actor is moved like one in the air: its walk and gravity are one motion.",
+   "file": "web/src/actor-motion.js",
+   "find": "  if(here?.walkable){\n    // Up a slope",
+   "replace": "  if(false){\n    // Up a slope",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-blocked-uphill",
+   "issue": 340,
+   "why": "What a slope takes from a walk is reported as an obstacle.",
+   "file": "web/src/actor-motion.js",
+   "find": "const uphill=normal=>{const into=dot(walk,normal);return into<0&&normal.y>.5?into*into:0;};",
+   "replace": "const uphill=()=>0;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-loose-grip",
+   "issue": 340,
+   "why": "An actor on ground too steep to stand on does not slide.",
+   "file": "web/src/actor-motion.js",
+   "find": "walkable:met.normal.y>=Math.cos(t.physics.controller.minSlopeSlideAngle())",
+   "replace": "walkable:met.normal.y>=Math.cos(t.physics.controller.maxSlopeClimbAngle())",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-walks-up-walls",
+   "issue": 340,
+   "why": "A walk goes up something steeper than 60°.",
+   "file": "web/src/actor-motion.js",
+   "find": "return dy<=0&&on.y>0&&normal.y<steep?past(left,normal):on;",
+   "replace": "return on;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-climbs-nothing",
+   "issue": 340,
+   "why": "A ledge is a wall.",
+   "file": "web/src/actor-motion.js",
+   "find": "  if(!controller.autostepEnabled()||normal.y>=steep",
+   "replace": "  if(true||normal.y>=steep",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-climbs-without-room",
+   "issue": 340,
+   "why": "A ledge is climbed whether or not there is a place to stand on it.",
+   "file": "web/src/actor-motion.js",
+   "find": "  if(!stands(free)&&!(tilt>.02&&enough<free&&stands(enough)))return null;\n",
+   "replace": "",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-lintel-refuses",
+   "issue": 340,
+   "why": "A ledge under a beam is refused when the height of a full step does not fit.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(!stands(free)&&!(tilt>.02&&enough<free&&stands(enough)))return null;",
+   "replace": "if(!stands(free))return null;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-lower-step",
+   "issue": 340,
+   "why": "The step height loses 25 mm.",
+   "file": "web/src/physics.js",
+   "find": "this.controller.enableAutostep(.265,.125,true);",
+   "replace": "this.controller.enableAutostep(.24,.125,true);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-not-carried",
+   "issue": 340,
+   "why": "A moving body slides under who stands on it.",
+   "file": "web/src/actor-motion.js",
+   "find": "{x:from?.motion.x??0,y:onto?.motion.y??0,z:from?.motion.z??0}",
+   "replace": "{x:0,y:onto?.motion.y??0,z:0}",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-turntable-does-not-turn",
+   "issue": 340,
+   "why": "A turning body carries as if it only moved.",
+   "file": "web/src/actor-motion.js",
+   "find": "  if(a.x===b.x&&a.y===b.y&&a.z===b.z&&a.w===b.w)return move;",
+   "replace": "  if(a)return move;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-walls-pass-through",
+   "issue": 340,
+   "why": "A moving body does not push what is in its way.",
+   "file": "web/src/actor-motion.js",
+   "find": "const position=clearPeers(t,push(t,at,carriers),p);",
+   "replace": "const position=clearPeers(t,at,p);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-pushed-through-walls",
+   "issue": 340,
+   "why": "What a moving body pushes is not stopped by fixed ones.",
+   "file": "web/src/actor-motion.js",
+   "find": "const {at}=slide({...t,near:still},from,{x:motion.x,y:0,z:motion.z},past,0);",
+   "replace": "const at=plus(from,{x:motion.x,y:0,z:motion.z});",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-still-gate-ignored",
+   "issue": 340,
+   "why": "A kinematic body that goes nowhere stops nothing that is carried.",
+   "file": "web/src/actor-motion.js",
+   "find": "mover:body?.isKinematic()&&!peer&&moves(physics,body)?body:null});",
+   "replace": "mover:body?.isKinematic()&&!peer?body:null});",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-drags-along",
+   "issue": 340,
+   "why": "A moving body takes what it touches along with its whole motion, not only away from it.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(hit)at=transport(t,at,times(hit.normal,dot(motion,hit.normal)*(1-hit.share)));",
+   "replace": "if(hit)at=transport(t,at,motion);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-peers-overlap",
+   "issue": 340,
+   "why": "Two actors walk into the place each other goes to.",
+   "file": "web/src/actor-motion.js",
+   "find": "const position=clearPeers(t,push(t,at,carriers),p);",
+   "replace": "const position=push(t,at,carriers);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "actors: head on they stop 10 mm apart at any speed, and one on top does not pin the other"
+   ]
+  },
+  {
+   "id": "actor-passenger-pins",
+   "issue": 340,
+   "why": "An actor cannot rise under the one that stands on it.",
+   "file": "web/src/actor-motion.js",
+   "find": "slide({...t,near:fixed},at,{x:0,y:motion.y,z:0},along,1).at;",
+   "replace": "slide({...t,near:still},at,{x:0,y:motion.y,z:0},along,1).at;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "actors: head on they stop 10 mm apart at any speed, and one on top does not pin the other"
+   ]
+  },
+  {
+   "id": "actor-passenger-left-behind",
+   "issue": 340,
+   "why": "An actor on another does not go up with it.",
+   "file": "web/src/actor-motion.js",
+   "find": "return peer?{motion:{x:0,y:peer.body.nextTranslation().y-peer.body.translation().y,z:0}}:null;",
+   "replace": "return null;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "actors: head on they stop 10 mm apart at any speed, and one on top does not pin the other"
+   ]
+  },
+  {
+   "id": "actor-never-pushes",
+   "issue": 340,
+   "why": "The host's choice to let actors push dynamic bodies is ignored.",
+   "file": "web/src/actor-motion.js",
+   "find": "    if(controller.applyImpulsesToDynamicBodies())\n",
+   "replace": "    if(false)\n",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "at the level of the host: raised ground, the border of a terrain, a body born around an actor, pushing"
+   ]
+  },
+  {
+   "id": "actor-long-strides-on-meshes",
+   "issue": 340,
+   "why": "A mesh is only looked at where a motion ends by the nearest feature.",
+   "file": "web/src/actor-motion.js",
+   "find": "const longest=thing.mesh?stride(t.actor.radius)/size(motion):Infinity;",
+   "replace": "const longest=Infinity;",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "a blade that stands in a mesh stops a small, fast actor, and a wall of a mesh does not hide the next one"
+   ]
+  },
+  {
+   "id": "actor-overshoots-meshes",
+   "issue": 340,
+   "why": "A capsule that went too far into a mesh stays there.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(left<-t.tie&&closing>GRAZE&&share){back={thing,share:share=Math.max(0,share+left/closing),normal};continue;}",
+   "replace": "",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "a blade that stands in a mesh stops a small, fast actor, and a wall of a mesh does not hide the next one"
+   ]
+  },
+  {
+   "id": "actor-only-its-feet",
+   "issue": 340,
+   "why": "Only the lower end of the capsule is kept away from things.",
+   "file": "web/src/actor-motion.js",
+   "find": "  if(!half||!thing.mesh&&low.normal.y>=-GRAZE)return low;",
+   "replace": "  return low;",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "in random clutter, on a floor or a mesh, an actor keeps 10 mm from everything"
+   ]
+  },
+  {
+   "id": "actor-goes-back-into-faces",
+   "issue": 340,
+   "why": "Along a second face an actor goes back into the first.",
+   "file": "web/src/actor-motion.js",
+   "find": "free=move=>faces.every(face=>dot(move,face)>=-slack);",
+   "replace": "free=()=>true;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "between two banks too steep to stand on, an actor goes along the edge where they meet"
+   ]
+  },
+  {
+   "id": "actor-stops-in-corners",
+   "issue": 340,
+   "why": "Where two faces meet the actor stops instead of following their edge.",
+   "file": "web/src/actor-motion.js",
+   "find": "way.y<=rise*size(way)&&free(way)&&dot(way,left)>0)??ZERO;",
+   "replace": "false)??ZERO;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "between two banks too steep to stand on, an actor goes along the edge where they meet"
+   ]
+  },
+  {
+   "id": "actor-thinner-skin",
+   "issue": 340,
+   "why": "An actor keeps 3 mm from things.",
+   "file": "web/src/actor-motion.js",
+   "find": "export const ACTOR_SKIN=.01;",
+   "replace": "export const ACTOR_SKIN=.003;",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "in random clutter, on a floor or a mesh, an actor keeps 10 mm from everything"
+   ]
+  },
+  {
+   "id": "actor-shakes-in-corners",
+   "issue": 340,
+   "why": "Held in a corner an actor goes back and forth.",
+   "file": "web/src/actor-motion.js",
+   "find": "left=dot(on,motion)>0?on:ZERO;",
+   "replace": "left=on;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor comes to rest in a corner, and what it meets at one instant acts in an order of its own"
+   ]
+  },
+  {
+   "id": "actor-ties-broken-by-chance",
+   "issue": 340,
+   "why": "Of two things met at once the last one looked at is met first.",
+   "file": "web/src/actor-motion.js",
+   "find": "(best.closing-met.closing||met.normal.x-best.normal.x||met.normal.y-best.normal.y||met.normal.z-best.normal.z)>=0)continue;",
+   "replace": "false)continue;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor comes to rest in a corner, and what it meets at one instant acts in an order of its own"
+   ]
+  },
+  {
+   "id": "actor-lands-without-walking",
+   "issue": 340,
+   "why": "The tick that lands drops the walk.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(dy<=0&&normal.y>=level)return along({x:left.x,y:0,z:left.z},normal);",
+   "replace": "if(dy<=0&&normal.y>=level)return ZERO;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-single-precision-ignored",
+   "issue": 340,
+   "why": "Far from the origin distances are compared finer than they can be told apart.",
+   "file": "web/src/actor-motion.js",
+   "find": "tie:Math.max(TIE,3e-7*Math.max(Math.abs(at.x),Math.abs(at.y),Math.abs(at.z)))",
+   "replace": "tie:1e-9",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "in random clutter, on a floor or a mesh, an actor keeps 10 mm from everything",
+    "the same on height-field tiles, among convex hulls, and 800 m from the origin"
+   ]
+  },
+  {
+   "id": "actor-last-seen-decides",
+   "issue": 327,
+   "why": "Of two supports at one height the last one looked at gives the normal.",
+   "file": "web/src/actor-motion.js",
+   "find": "return {...(under.find(met=>met.thing.mover)??under[0]),gap};",
+   "replace": "return {...level.at(-1),gap};",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "the sole of an actor stays 20 mm above its support, idle, walking and across seams"
+   ]
+  },
+  {
+   "id": "actor-hops-onto-ledges",
+   "issue": 327,
+   "why": "A ledge is climbed three times as fast as the walk.",
+   "file": "web/src/actor-motion.js",
+   "find": "const scale=length/Math.hypot(tilt,facing),",
+   "replace": "const scale=3*length/Math.hypot(tilt,facing),",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-falls-back-to-the-floor",
+   "issue": 327,
+   "why": "The first tick on a ledge puts the foot back on the floor it leaves.",
+   "file": "web/src/actor-motion.js",
+   "find": "const on=support(t,over,STANDING_GAP+rise/2);",
+   "replace": "const on=support(t,over,STANDING_GAP+rise*2);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-lift-leaves",
+   "issue": 327,
+   "why": "A lift does not take who stands on it along.",
+   "file": "web/src/actor-motion.js",
+   "find": "{x:from?.motion.x??0,y:onto?.motion.y??0,z:from?.motion.z??0}",
+   "replace": "{x:from?.motion.x??0,y:0,z:from?.motion.z??0}",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a moving body carries what stands on it and pushes what is in its way, to the tenth of a millimetre"
+   ]
+  },
+  {
+   "id": "actor-in-a-seat-is-on-it",
+   "issue": 327,
+   "why": "An actor inside a solid is put on top of it whatever its height.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(met&&(thing.mesh||met.gap>=-STEP))",
+   "replace": "if(met)",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "at the level of the host: raised ground, the border of a terrain, a body born around an actor, pushing"
+   ]
+  },
+  {
+   "id": "actor-named-height-in-the-skin",
+   "issue": 327,
+   "why": "The move whose height the host names starts inside the skin of the controller again.",
+   "file": "web/src/physics.js",
+   "find": "this.controller = this.world.createCharacterController(ACTOR_SKIN);",
+   "replace": "this.controller = this.world.createCharacterController(.035);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "at the level of the host: raised ground, the border of a terrain, a body born around an actor, pushing"
+   ]
+  },
+  {
+   "id": "actor-stands-at-the-former-offset",
+   "issue": 327,
+   "why": "An actor stands where the former offset of the controller put it, 35 mm above its support.",
+   "file": "web/src/actor-motion.js",
+   "find": "const error=STANDING_GAP-below.drop;",
+   "replace": "const error=.035-below.drop;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "ten thousand ticks straight ahead: never blocked, exactly speed × dt every tick, and one height",
+    "the sole of an actor stays 20 mm above its support, idle, walking and across seams",
+    "what reads the pose of an actor: a camera that follows it, a foot planted from its hip, a pressure plate"
+   ]
+  },
+  {
+   "id": "actor-height-is-not-measured",
+   "issue": 327,
+   "why": "After a walk the height is left as it is.",
+   "file": "web/src/actor-motion.js",
+   "find": "transport(t,settle(t,over,there),",
+   "replace": "transport(t,over,",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-height-is-loose",
+   "issue": 327,
+   "why": "Height errors up to 8 mm are left alone.",
+   "file": "web/src/actor-motion.js",
+   "find": "const STILL=1e-4;",
+   "replace": "const STILL=8e-3;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-height-from-one-look",
+   "issue": 327,
+   "why": "The height is taken from the first look at a mesh, not where the foot touches.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(Math.abs(left)<tie||!mesh&&facing===1&&here+left<=reach)",
+   "replace": "if(Math.abs(left)<.05||!mesh&&facing===1&&here+left<=reach)",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "a ledge is climbed up to the same height at any speed, without a jump in height, and is reported as an obstacle meanwhile"
+   ]
+  },
+  {
+   "id": "actor-pressed-down-by-overhangs",
+   "issue": 327,
+   "why": "A walk into something that leans over it goes down along it.",
+   "file": "web/src/actor-motion.js",
+   "find": "normal.y>=steep?along(left,normal):past(left,normal),rise,ledge)",
+   "replace": "along(left,normal),rise,ledge)",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor keeps its height under something that leans over it"
+   ]
+  },
+  {
+   "id": "actor-raised-into-overhangs",
+   "issue": 327,
+   "why": "An actor is raised to its height through what leans over it.",
+   "file": "web/src/actor-motion.js",
+   "find": "error>0?transport(t,at,{x:0,y:error,z:0}):lower(t,at,-error);",
+   "replace": "error>0?{x:at.x,y:at.y+error,z:at.z}:lower(t,at,-error);",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "in random clutter, on a floor or a mesh, an actor keeps 10 mm from everything"
+   ]
+  },
+  {
+   "id": "actor-lowered-through-rocks",
+   "issue": 327,
+   "why": "An actor comes down to its height through what is too steep to stand on.",
+   "file": "web/src/actor-motion.js",
+   "find": "error>0?transport(t,at,{x:0,y:error,z:0}):lower(t,at,-error);",
+   "replace": "error>0?transport(t,at,{x:0,y:error,z:0}):{x:at.x,y:at.y+error,z:at.z};",
+   "tests": [
+    "test/actor-clearance.test.mjs"
+   ],
+   "fails": [
+    "in random clutter, on a floor or a mesh, an actor keeps 10 mm from everything"
+   ]
+  },
+  {
+   "id": "actor-leaves-the-ground-downhill",
+   "issue": 327,
+   "why": "Ground that falls away is not followed.",
+   "file": "web/src/actor-motion.js",
+   "find": "const there=over===p?here:support(t,over,STANDING_GAP+snap);",
+   "replace": "const there=over===p?here:support(t,over,STANDING_GAP);",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "assembly-born-without-joint",
+   "issue": 306,
+   "why": "The bodies of an assembly are born, their joints are not.",
+   "file": "web/src/world.js",
+   "find": "          if(world.props.has(j.a)&&world.props.has(j.b))join(j,joining.get(index));",
+   "replace": "          if(false)join(j,joining.get(index));",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick",
+    "a born assembly moves bit for bit like the same one written in the document"
+   ]
+  },
+  {
+   "id": "assembly-half-born",
+   "issue": 306,
+   "why": "A birth batch may name one body of an assembly and not the others.",
+   "file": "web/src/world.js",
+   "find": "          if(!adding.has(id))throw new TypeError('Invalid host spawn: '+body+' is jointed to '+id+', which is not born with it');",
+   "replace": "          if(!adding.has(id))continue;",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-half-retired",
+   "issue": 306,
+   "why": "A removal batch may name one body of an assembly and leave the others.",
+   "file": "web/src/world.js",
+   "find": "        if(world.props.has(id)&&!removing.has(id))throw new TypeError('Invalid host despawn: '+body+' is jointed to '+id+', which stays');",
+   "replace": "        if(world.props.has(id)&&!removing.has(id))continue;",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-joints-need-not-meet",
+   "issue": 306,
+   "why": "The joints of a born assembly are not checked with the poses the host gives.",
+   "file": "web/src/world.js",
+   "find": "      for(const [index,poses] of joining)validateJoint(joints[index],poses);",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-checked-where-authored",
+   "issue": 306,
+   "why": "The joints of a born assembly are checked with the poses of the document instead of those of the birth.",
+   "file": "web/src/world.js",
+   "find": "          joining.set(index,[adding.get(j.a)??authoredPose(j.a),adding.get(j.b)??authoredPose(j.b)]);",
+   "replace": "          joining.set(index,[authoredPose(j.a),authoredPose(j.b)]);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-ball-joint-anywhere",
+   "issue": 306,
+   "why": "A ball joint is born whatever the distance between its two ends.",
+   "file": "web/src/physics.js",
+   "find": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)throw new TypeError('Spherical joint anchors must initially meet');",
+   "replace": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1)throw new TypeError('Spherical joint anchors must initially meet');",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical",
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-on-a-moving-body",
+   "issue": 306,
+   "why": "A reserved body may be jointed to a body that moves.",
+   "file": "web/src/world.js",
+   "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
+   "replace": "    const admissible=id=>hosted(id)||!reserved.has(id);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-on-a-streamed-cell",
+   "issue": 306,
+   "why": "A reserved body may be jointed to a cell that comes and goes.",
+   "file": "web/src/world.js",
+   "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
+   "replace": "    const admissible=id=>hosted(id)||!born||bodySpecs.get(id)?.mode==='fixed';",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-too-large-to-be-born",
+   "issue": 306,
+   "why": "A document may link more bodies than one tick can give birth to.",
+   "file": "web/src/world.js",
+   "find": "    if(assembly.bodies.size>MAX_BIRTHS)throw new RangeError('Assembly exceeds the births of one tick');\n",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-chain-is-not-one",
+   "issue": 306,
+   "why": "Two joints that share a body make two assemblies.",
+   "file": "web/src/world.js",
+   "find": "      for(const id of known?.bodies??[])assembly.bodies.add(id);\n",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-restored-without-joint",
+   "issue": 306,
+   "why": "A checkpoint that lost a joint is restored.",
+   "file": "web/src/world.js",
+   "find": "      if(world.world.impulseJoints.len()!==joints.filter(j=>world.props.has(j.a)&&world.props.has(j.b)).length)",
+   "replace": "      if(world.world.impulseJoints.len()<0)",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-restored-from-two-ticks",
+   "issue": 306,
+   "why": "A checkpoint whose assembly was born at two ticks is restored.",
+   "file": "web/src/world.js",
+   "find": "        if(new Set(Array.from(ids,id=>births.get(id)?.tick)).size>1||",
+   "replace": "        if(",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-never-leaves",
+   "issue": 306,
+   "why": "A body that a joint holds can never be retired.",
+   "file": "web/src/world.js",
+   "find": "    const jointEndpoints=new Set(joints.filter(j=>!jointed(j)).flatMap(j=>[j.a,j.b]));",
+   "replace": "    const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick",
+    "births and retirements of assemblies replay cold and from every checkpoint of their life",
+    "what is left of an assembly after a loss can be retired; a joint never outlives an end"
+   ]
+  },
+  {
+   "id": "assembly-placed-body-by-body",
+   "issue": 306,
+   "why": "Turning an assembly turns the named body and leaves the others where they were.",
+   "file": "web/src/entities.js",
+   "find": "    const node=nodes.get(body),offset=turn(motion,at(node).map((v,i)=>v-from[i]));",
+   "replace": "    const node=nodes.get(body),offset=at(node).map((v,i)=>v-from[i]);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick"
+   ]
+  },
+  {
+   "id": "assembly-described-by-joint",
+   "issue": 306,
+   "why": "Two joints that share a body are described as two assemblies.",
+   "file": "web/src/entities.js",
+   "find": "    const met=rows.filter(row=>bodies.some(id=>row.bodies.has(id))),",
+   "replace": "    const met=rows.filter(row=>false&&bodies.some(id=>row.bodies.has(id))),",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "reserved bodies linked by joints are one assembly, described from the document"
+   ]
+  },
+  {
+   "id": "admission-of-a-document-name",
+   "issue": 306,
+   "why": "An admitted identity may take the name of a node of the document.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&isSceneId(body)&&!world.props.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-any-string",
+   "issue": 306,
+   "why": "An admitted identity may have a name no node could have.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&!documentIds.has(body)&&!world.props.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-a-name-in-use",
+   "issue": 306,
+   "why": "An identity the world already holds may be admitted again.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-any-model",
+   "issue": 306,
+   "why": "Any body of the document serves as a model.",
+   "file": "web/src/world.js",
+   "find": "    const isModel=id=>reserved.has(id)&&!streamed.has(id)&&!assemblies.has(id);",
+   "replace": "    const isModel=id=>authoredBodies.has(id);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds",
+    "a checkpoint names the admitted identities it holds and nothing it does not"
+   ]
+  },
+  {
+   "id": "admission-without-budget",
+   "issue": 306,
+   "why": "Identities are admitted beyond 256 bodies.",
+   "file": "web/src/world.js",
+   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||colliderCount+copies>MAX_COLLIDERS)",
+   "replace": "      if(colliderCount+copies>MAX_COLLIDERS)",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-forgets-who-leaves",
+   "issue": 306,
+   "why": "The budget does not count the bodies that leave in the same tick.",
+   "file": "web/src/world.js",
+   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||",
+   "replace": "      if(world.props.size+adding.size>MAX_BODIES||",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-unseen-by-sensors",
+   "issue": 306,
+   "why": "A sensor does not see an identity admitted after the world was created.",
+   "file": "web/src/world.js",
+   "find": "        if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}",
+   "replace": "        if(spawns.some(spawn=>spawn.like!==undefined))listBodies();",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-unseen-by-queries",
+   "issue": 306,
+   "why": "Queries and actors do not see an identity admitted after the world was created.",
+   "file": "web/src/world.js",
+   "find": "        if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}",
+   "replace": "        if(spawns.some(spawn=>spawn.like!==undefined))compilePairs();",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-never-forgotten",
+   "issue": 306,
+   "why": "The world keeps the birth of every identity it has seen.",
+   "file": "web/src/world.js",
+   "find": "sceneNodes.delete(id);dynamicBodies.delete(id);births.delete(id);}",
+   "replace": "sceneNodes.delete(id);dynamicBodies.delete(id);}",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-tombstone-kept",
+   "issue": 306,
+   "why": "The world keeps the removal of every identity it has seen.",
+   "file": "web/src/world.js",
+   "find": "      for(const event of despawned)if(!admitted.has(event.id))tombstones.set(event.id,structuredClone(event));",
+   "replace": "      for(const event of despawned)tombstones.set(event.id,structuredClone(event));",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other",
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-without-generation",
+   "issue": 306,
+   "why": "An admitted identity is born in generation zero.",
+   "file": "web/src/world.js",
+   "find": "    const rigidBodyGeneration=id=>births.get(id)?.tick??0;",
+   "replace": "    const rigidBodyGeneration=id=>births.get(id)?.like===undefined?births.get(id)?.tick??0:0;",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-model-not-saved",
+   "issue": 306,
+   "why": "A checkpoint does not say which body an admitted identity copies.",
+   "file": "web/src/world.js",
+   "find": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like})});",
+   "replace": "births.set(id,{id,tick:tickNow()});",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint names the admitted identities it holds and nothing it does not",
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-forged-identity",
+   "issue": 306,
+   "why": "A checkpoint may name an admitted identity the physics does not hold.",
+   "file": "web/src/world.js",
+   "find": "isSceneId(row.id)&&!documentIds.has(row.id)&&world.props.has(row.id);",
+   "replace": "isSceneId(row.id)&&!documentIds.has(row.id);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint names the admitted identities it holds and nothing it does not"
+   ]
+  },
+  {
+   "id": "admission-parts-not-drawn",
+   "issue": 306,
+   "why": "The parts of an admitted identity are not placed.",
+   "file": "web/src/entities.js",
+   "find": "  for(const {id,like} of world.admitted?.()??[])",
+   "replace": "  for(const {id,like} of [])",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "checkpoint-one-floor-only",
+   "issue": 306,
+   "why": "The crowd that is weighed stands on one floor instead of two.",
+   "file": "web/support/checkpoint-anatomy.mjs",
+   "find": "position: [0, floor === 'flush' ? -.1 : -2.1, 0]",
+   "replace": "position: [0, -2.1, 0]",
+   "tests": [
+    "test/checkpoint-anatomy.test.mjs"
+   ],
+   "fails": [
+    "the bytes of a checkpoint are those of what it holds: a law read from six crowds predicts six others"
+   ]
+  },
+  {
+   "id": "checkpoint-points-not-counted",
+   "issue": 306,
+   "why": "The law of the checkpoint ignores the points kept in contacts with the ground.",
+   "file": "web/support/checkpoint-anatomy.mjs",
+   "find": "        out[mesh ? 'groundPoints' : 'points'] += manifold.numContacts();",
+   "replace": "        out[mesh ? 'groundPoints' : 'points'] += mesh ? 1 : manifold.numContacts();",
+   "tests": [
+    "test/checkpoint-anatomy.test.mjs"
+   ],
+   "fails": [
+    "the bytes of a checkpoint are those of what it holds: a law read from six crowds predicts six others"
    ]
   },
   {

@@ -147,10 +147,9 @@ test('two instances of one prefab share nothing mutable; one logic drives other 
   deepEqual(mine(edited,'mara'),mine(original,'mara'));
   notDeepEqual(mine(edited,'noor'),mine(original,'noor'));
   for(let tick=0;tick<240;tick++)edited.host.step();
-  // The twins are separate data in one physical world: the walk of one can cost the other a tick
-  // (the controller reports it `blocked` on the box floor), never its goal.
-  ok(near(edited.world.pose('mara.body').position,world.pose('mara.body').position,.2),'the twin walked the same path');
-  ok(Math.abs(edited.host.state('mara.seek').state.steps-host.state('mara.seek').state.steps)<=6,edited.host.state('mara.seek').state.steps+' against '+host.state('mara.seek').state.steps);
+  // The twins are separate data in one physical world, and they do not meet: the walk of one is the same to the bit.
+  deepEqual(edited.world.pose('mara.body').position,world.pose('mara.body').position,'the twin walked the same path');
+  equal(edited.host.state('mara.seek').state.steps,host.state('mara.seek').state.steps);
   deepEqual([edited.host.state('mara.seek').state.arrived,host.state('mara.seek').state.arrived],[true,true]);
   ok(edited.world.pose('noor.body').position[2]<world.pose('noor.body').position[2]-.5||edited.host.state('noor.seek').state.steps>host.state('noor.seek').state.steps+20,'the edited instance behaves differently');
 

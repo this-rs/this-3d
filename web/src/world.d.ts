@@ -40,7 +40,10 @@ export type WorldDocument = {
         {sensor: true; mode: 'fixed'; shape: Exclude<RigidShape,{kind:'compound'}>; transit?: never} |
         {sensor: true; mode: 'fixed'; shape: {kind:'sphere';radius:number}; transit:'kinematic-sphere'}
       )) |
-      /** Physically absent until committed by the host; the collider is exactly the unscaled root primitive. */
+      /**
+       * Physically absent until committed by the host; the collider is exactly the unscaled root primitive.
+       * Joints link it to other reserved bodies, with which it is born and retired, or to a fixed body.
+       */
       {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}|{kind:'box';halfExtents:Vec3Array}|{kind:'capsule';radius:number;halfHeight:number}} |
       /** A cell of static collision: a fixed box the host may publish, retire and publish again at tick boundaries. */
       {id:string; mode:'fixed'; activation:'streamed'; shape:{kind:'box';halfExtents:Vec3Array}} |
@@ -190,15 +193,21 @@ export type Observation = {tick: number; self: Pose; visible: Pose[]};
 /** Trusted-host resize for a matching fixed, unsensored, unjointed cuboid. */
 export type HostBoxResize = {body:string; atTick:number; halfExtents:Vec3Array};
 export type WorldBoxGeometry = Pose & {tick:number; halfExtents:Vec3Array};
-/** Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose. */
-export type HostSpawn = {body:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray};
-export type Spawn = {id:string; tick:number; position:Vec3Array};
+/**
+ * Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose.
+ * With `like`, `body` is an identity the document does not name: a copy of that reserved body, which
+ * no joint holds. Bodies linked by joints are born in one batch, or not at all.
+ */
+export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray};
+export type Spawn = {id:string; tick:number; like?:string; position:Vec3Array};
+/** An identity the document does not name, while the world holds it. */
+export type AdmittedBody = {id:string; like:string; generation:number};
 export type HostDespawn = {body: string; atTick: number; generation?: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
-export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number}[]};
+export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number;like?:string}[]};
 /**
  * The document admission of `createWorld`, alone: no physics is created and nothing is initialized.
  * Throws what `createWorld` would throw for this document. The source is not modified.
@@ -210,6 +219,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   pose(id: string): Pose | undefined;
   /** Pose and actual cuboid dimensions from one committed physics revision; detached. */
   boxGeometry(id: string): WorldBoxGeometry | undefined;
+  /** Identities the document does not name, by ID. */
+  admitted(): AdmittedBody[];
   /** Strictly matches the authored scene document used to construct this world. */
   /** Resolve the live dynamic body's generation (authored = 0, hosted = birth tick). */
   rigidBodyReference(id: string): RigidBodyReference | undefined;
@@ -240,6 +251,7 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   sweepCapsule(query: WorldCapsuleSweep & WorldQueryFamilies): WorldFamilySweepHit | undefined;
   sweepCapsule(query: WorldCapsuleSweep): WorldSphereSweepHit | undefined;
   step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
+  /** Why a body of the document is gone. An admitted identity is forgotten: its removal is in the receipt only. */
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};
   checkpoint(): WorldSnapshot;

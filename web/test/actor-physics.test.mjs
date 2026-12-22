@@ -119,3 +119,29 @@ test('first-tick query preparation preserves checkpoint continuation with a movi
   }
   ok(maxTravel>.05,`the joint fixture must move (max travel ${maxTravel})`);
 });
+
+// #340: a downward cast can truncate the horizontal move even when all
+// contacts are the nearly horizontal top of a fixed support.
+test('flat fixed supports do not produce isolated blocked ticks during a short straight walk',async()=>{
+  for(const floor of [true,false])for(const speed of [2,3,4,6]){
+    const nodes=[
+      ...(floor?[{id:'ground',position:[0,-.25,0],primitive:{kind:'box',width:60,height:.5,depth:60}}]:[]),
+      {id:'a',position:[-4,0,0],primitive:{kind:'sphere',radius:.3}},
+      {id:'b',position:[-4,0,3],primitive:{kind:'sphere',radius:.3}},
+    ];
+    const w=await createWorld({...doc(nodes,{gravity:[0,-9.81,0],
+      ...(floor?{bodies:[{id:'ground',mode:'fixed',shape:{kind:'box',halfExtents:[30,.25,30]}}]}:{}),
+      actors:[{id:'a',speed:2},{id:'b',speed}]}),seed:7},{journalLimit:0});
+    try{
+      const blocked=[];
+      for(let tick=0;tick<240;tick++){
+        const receipt=w.step([w.actor('a').intent([1,0],w.tick),w.actor('b').intent([0,1],w.tick)]);
+        if(receipt.events.find(e=>e.id==='a').blocked)blocked.push(tick);
+      }
+      deepEqual(blocked,[],`floor=${floor}, peer speed=${speed}: blocked ticks`);
+      const [x,y,z]=w.pose('a').position;
+      // This is a bounded regression, not a bit-identical trajectory guarantee.
+      ok(Math.abs(x-4)<.01&&Math.abs(z)<.006&&y>.5&&y<.65,`position ${x},${y},${z}`);
+    }finally{w.dispose();}
+  }
+});

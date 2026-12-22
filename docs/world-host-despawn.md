@@ -9,9 +9,12 @@ const receipt = world.step(actorIntents, {
 });
 ```
 
-The target must be a live **authored dynamic body** without an authored
-joint endpoint. Actors, fixed/kinematic bodies, sensors, unknown or
-removed bodies and joint endpoints are outside this first contract.
+The target must be a live **dynamic body** (or a [streamed cell](world-host-spawn.md#streamed-fixed-bodies)).
+A body that a joint links to others written in the document from the first
+tick cannot be removed. Reserved bodies linked by joints are removed together,
+in one batch, with their joints: see [assemblies](entities.md#assemblies-bodies-and-their-joints).
+Actors, other fixed or kinematic bodies, sensors, unknown and removed bodies
+are outside this contract.
 At most 32 distinct removals may be requested in a tick. `atTick`
 must equal the starting committed tick. It is not a permission grant,
 a prospective queue or an actor capability. The host must authorize the
