@@ -114,15 +114,15 @@ nothing of the mesh:
 and goes through it, and walks a route on a ferry under way, on routes of both
 planners ([what a walker does](world-navigation.md#a-walker-links-included)).
 
-**Cost** (`node scripts/navigation-cost.mjs`), on a two-core virtual machine
-(Xeon 2.1 GHz, Node 22), median and 95th centile in milliseconds, maps of the
-same kind with random ends:
+**Cost** (`node scripts/navigation-cost.mjs --budget`, which CI runs), on a
+GitHub-hosted `ubuntu26` runner (AMD EPYC 9V45, 4 cores, Node 24.24), median and
+95th centile in milliseconds, maps of the same kind with random ends:
 
 | Map | Bodies | Cells | Build | Route | Check | The same on a grid |
 | --- | --- | --- | --- | --- | --- | --- |
-| 8 m | 23 | 288 | 33 | 1.1 / 8.4 | 1.0 / 3.2 | 27 / 52 (0.25 m) |
-| 16 m | 95 | 1 268 | 87 | 3.4 / 79 | 4.1 / 9.8 | 133 / 558 (0.25 m) |
-| 24 m | 214 | 2 829 | 171 | 3.4 / 161 | 21 / 58 | 24 / 331 (0.5 m) |
+| 8 m | 23 | 288 | 12 / 17 | 0.4 / 2.7 | 0.6 / 1.4 | 18 / 33 (0.25 m) |
+| 16 m | 95 | 1 268 | 43 / 79 | 1.4 / 38 | 2.2 / 4.7 | 66 / 236 (0.25 m) |
+| 24 m | 214 | 2 829 | 84 / 120 | 1.1 / 57 | 9.8 / 23 | 14 / 131 (0.5 m) |
 
 Building visits every pair of near solids and faces once; do it at a boundary,
 when something the surface stands on has changed. A search looks along

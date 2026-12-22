@@ -1194,7 +1194,7 @@
     "test/world-rigid-battery.test.mjs"
    ],
    "fails": [
-    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is not accounted for is reported"
+    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is missing is the integrator's"
    ]
   },
   {
@@ -7835,6 +7835,147 @@
    ],
    "fails": [
     "a grid told from a body that is turned"
+   ]
+  },
+  {
+   "id": "pile-on-softer-springs",
+   "issue": 321,
+   "why": "Contacts are set softer than the page says: a pile sinks half as much again.",
+   "file": "web/src/physics.js",
+   "find": "        this.world.timestep = STEP;\n",
+   "replace": "        this.world.timestep = STEP;\n        this.world.integrationParameters.contact_natural_frequency = 25;\n",
+   "tests": [
+    "test/rigid-remainders.test.mjs"
+   ],
+   "fails": [
+    "the depth of a pile is a spring"
+   ]
+  },
+  {
+   "id": "slide-friction-a-hundredth-short",
+   "issue": 321,
+   "why": "Friction is given one part in a hundred short: the slide leaves the law little by little.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(friction*.99).setRestitution(restitution);",
+   "tests": [
+    "test/rigid-remainders.test.mjs"
+   ],
+   "fails": [
+    "a block that starts to slide"
+   ]
+  },
+  {
+   "id": "sleep-forbidden-in-vain",
+   "issue": 321,
+   "why": "A body told never to sleep is put to sleep all the same.",
+   "file": "web/src/physics.js",
+   "find": ".setCcdEnabled(true).setCanSleep(canSleep!==false);",
+   "replace": ".setCcdEnabled(true);",
+   "tests": [
+    "test/rigid-remainders.test.mjs",
+    "test/rolling-bounce.test.mjs"
+   ],
+   "fails": [
+    "a body slower than 0.1 m/s",
+    "two balls that meet"
+   ]
+  },
+  {
+   "id": "bounce-a-hundredth-short",
+   "issue": 321,
+   "why": "Restitution is given one part in a hundred short.",
+   "file": "web/src/physics.js",
+   "find": ".setFriction(friction).setRestitution(restitution);",
+   "replace": ".setFriction(friction).setRestitution(restitution*.99);",
+   "tests": [
+    "test/rolling-bounce.test.mjs"
+   ],
+   "fails": [
+    "thrown at a plate at an angle",
+    "two balls that meet head on"
+   ]
+  },
+  {
+   "id": "ball-rolls-as-a-point",
+   "issue": 321,
+   "why": "A round body is given a third of its size in inertia: it rolls too fast.",
+   "file": "web/src/physics.js",
+   "find": "    const body=this.world.createRigidBody(desc);\n    try{\n",
+   "replace": "    const body=this.world.createRigidBody(desc);\n    if(!fixed&&!kinematic)body.setAngularDamping(.5);\n    try{\n",
+   "tests": [
+    "test/rolling-bounce.test.mjs",
+    "test/wheel-contact.test.mjs"
+   ],
+   "fails": [
+    "a ball rolls down a slope",
+    "on the level a ball keeps rolling",
+    "a torque on the axle"
+   ]
+  },
+  {
+   "id": "native-force-never-let-go",
+   "issue": 321,
+   "why": "The native runner keeps applying a force after the step it was asked for.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "        wrenches::release(&mut physics, pushed);\n",
+   "replace": "        let _ = pushed;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "not ok 1",
+    "not ok 2"
+   ]
+  },
+  {
+   "id": "native-sleep-forbidden-in-vain",
+   "issue": 321,
+   "why": "The native runner puts to sleep a body told never to sleep.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "                .can_sleep(b.can_sleep.is_none() && !driven.contains(b.id.as_str()))",
+   "replace": "                .can_sleep(!driven.contains(b.id.as_str()))",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "not ok 2"
+   ]
+  },
+  {
+   "id": "native-large-ground-as-a-solid",
+   "issue": 321,
+   "why": "The native runner builds a large slab as a cuboid where the World builds a mesh.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "                    Some(half_extents) => mesh_box(half_extents)?,",
+   "replace": "                    Some([x, y, z]) => ColliderBuilder::cuboid(x as f32, y as f32, z as f32),",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-rigid-battery.test.mjs"
+   ],
+   "fails": [
+    "not ok 1"
+   ]
+  },
+  {
+   "id": "grip-of-two-tyres-multiplied",
+   "issue": 321,
+   "why": "The friction of a pair is the product of its two sides, not their mean: a wheel has a fifth less grip.",
+   "file": "web/src/physics.js",
+   "find": ".setDensity(density).setFriction(friction).setRestitution(restitution);",
+   "replace": ".setDensity(density).setFriction(friction).setRestitution(restitution).setFrictionCombineRule(R.CoefficientCombineRule.Multiply);",
+   "tests": [
+    "test/wheel-contact.test.mjs"
+   ],
+   "fails": [
+    "a torque on the axle",
+    "a locked wheel stops",
+    "a rolling wheel holds a side force"
    ]
   }
  ]

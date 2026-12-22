@@ -205,6 +205,8 @@ export type CollisionGroups = [membership: number, filter: number];
 export interface RigidBodySpec {
   position: Vec3Array; shape: RigidShape; rotation?: QuaternionArray; velocity?: Vec3Array;
   fixed?: boolean; kinematic?: boolean; density?: number; friction?: number; restitution?: number;
+  /** Dynamic bodies only: `false` never puts it to sleep. See WorldDocument. */
+  canSleep?: false;
   /** [membership, filter] unsigned 16-bit masks for physical collision pairs; both directions must match. Defaults to all bits. */
   collisionGroups?: CollisionGroups;
   /** A non-solid fixed primitive. See WorldDocument for journal support. */
