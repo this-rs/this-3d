@@ -4,6 +4,7 @@ export const MAX_BONES=256, MAX_LAYERS=16, MAX_SAMPLES=32, MAX_KEYS=4096, COORDI
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const vec=(v,n,limit)=>Array.isArray(v)&&v.length===n&&v.every(x=>finite(x,-limit,limit));
 const fail=message=>{throw new RangeError('pose-blend: '+message);};
+const CHANNELS=['rotation','position','scale'];
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const keysOf=(value,allowed,label)=>{
   if(!plain(value)||Object.keys(value).some(key=>!allowed.includes(key)))fail('invalid '+label);
@@ -17,10 +18,11 @@ function readPose(pose,label){
   if(names.length>MAX_BONES)fail(label+' exceeds the bone budget');
   for(const name of names){
     const bone=pose[name];
-    keysOf(bone,['rotation','position'],label+' bone '+name);
+    keysOf(bone,['rotation','position','scale'],label+' bone '+name);
     if(bone.rotation!==undefined&&(!vec(bone.rotation,4,1.000001)||Math.abs(Math.hypot(...bone.rotation)-1)>1e-6))
       fail(label+' bone '+name+' rotation is not a unit quaternion');
     if(bone.position!==undefined&&!vec(bone.position,3,COORDINATE_LIMIT))fail(label+' bone '+name+' position is out of range');
+    if(bone.scale!==undefined&&!vec(bone.scale,3,COORDINATE_LIMIT))fail(label+' bone '+name+' scale is out of range');
   }
   return names;
 }
@@ -46,15 +48,16 @@ const addBone=(base,over,reference,weight)=>{
   if(base.rotation)out.rotation=!over.rotation?[...base.rotation]:unit(multiply(base.rotation,
     slerpRotation([0,0,0,1],multiply([-reference.rotation[0],-reference.rotation[1],-reference.rotation[2],reference.rotation[3]],over.rotation),weight)));
   if(base.position)out.position=!over.position?[...base.position]:base.position.map((v,i)=>v+(over.position[i]-reference.position[i])*weight);
+  // A size departs from another as a ratio: twice the reference doubles whatever is under it.
+  if(base.scale)out.scale=!over.scale?[...base.scale]:base.scale.map((v,i)=>v*(1+(over.scale[i]/reference.scale[i]-1)*weight));
   return out;
 };
 const mixBone=(base,over,weight)=>{
   const out={};
   if(base?.rotation||over.rotation)
     out.rotation=!base?.rotation?[...over.rotation]:!over.rotation?[...base.rotation]:slerpRotation(base.rotation,over.rotation,weight);
-  if(base?.position||over.position)
-    out.position=!base?.position?[...over.position]:!over.position?[...base.position]
-      :base.position.map((v,i)=>v+(over.position[i]-v)*weight);
+  for(const line of ['position','scale'])if(base?.[line]||over[line])
+    out[line]=!base?.[line]?[...over[line]]:!over[line]?[...base[line]]:base[line].map((v,i)=>v+(over[line][i]-v)*weight);
   return out;
 };
 
@@ -84,8 +87,9 @@ export function blendPoses(base,layers=[],options={}){
       // An additive layer is read against its own reference pose, channel for channel.
       const referenceNames=readPose(reference,'layer '+index+' reference');
       if(referenceNames.length!==boneNames.length||boneNames.some(name=>!Object.hasOwn(reference,name)
-        ||!reference[name].rotation!==!layer.pose[name].rotation||!reference[name].position!==!layer.pose[name].position))
+        ||CHANNELS.some(channel=>!reference[name][channel]!==!layer.pose[name][channel])))
         fail('layer '+index+' reference must pose the same bones and channels as its pose');
+      if(referenceNames.some(name=>reference[name].scale?.includes(0)))fail('layer '+index+' reference has a size of zero, which nothing is a ratio of');
     }
     for(const name of boneNames){
       // An unlisted bone in a mask has weight zero.
@@ -94,18 +98,20 @@ export function blendPoses(base,layers=[],options={}){
       if(!names.has(name))fail('layer '+index+' moves an unknown bone '+name);
       if(reference===undefined){out[name]=mixBone(out[name],layer.pose[name],amount);continue;}
       const over=layer.pose[name];
-      if((over.rotation&&!out[name].rotation)||(over.position&&!out[name].position))fail('layer '+index+' adds to a channel the base does not pose: '+name);
+      if(CHANNELS.some(channel=>over[channel]&&!out[name][channel]))fail('layer '+index+' adds to a channel the base does not pose: '+name);
       out[name]=addBone(out[name],over,reference[name],amount);
     }
   }
-  if(options.previous!==undefined){
-    readPose(options.previous,'previous pose');
-    for(const name of names){
-      const before=options.previous[name]?.rotation, now=out[name].rotation;
-      if(before&&now&&dot4(before,now)<0)out[name].rotation=now.map(v=>-v);
-    }
+  return options.previous===undefined?out:nearerSigns(out,options.previous);
+}
+/** Each rotation of `pose` written with the sign nearer to `previous`. Changes `pose`, which the caller owns. */
+export function nearerSigns(pose,previous){
+  readPose(previous,'previous pose');
+  for(const name of Object.keys(pose)){
+    const before=previous[name]?.rotation, now=pose[name].rotation;
+    if(before&&now&&dot4(before,now)<0)pose[name].rotation=now.map(v=>-v);
   }
-  return out;
+  return pose;
 }
 
 /**

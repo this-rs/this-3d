@@ -143,18 +143,22 @@ test('transitions: exact at both ends, the analytic blend in between, document o
   deepEqual([waited[60].state,waited[60].since],['idle',60]);
 });
 
-test('transitions that keep interrupting each other never nest deeper than the budget, and wait their turn',()=>{
+test('transitions that keep interrupting each other never nest deeper than the budget: the next one starts from the pose of its tick, held still',()=>{
   const graph=admitPoseGraph({...locomotion,states:{idle:{clip:'idle'},walk:{clip:'walk'}},
     transitions:[{from:'idle',to:'walk',ticks:100,when:[{parameter:'speed',above:.5}]},{from:'walk',to:'idle',ticks:100,when:[{parameter:'speed',below:.5}]}]});
-  const depth=level=>level.fade?1+depth(level.fade.from):0;
+  const depth=level=>level.fade?.from?1+depth(level.fade.from):level.fade?1:0;
   const input=tick=>({speed:tick%2});
   const states=run(graph,input,140);
-  deepEqual(states.slice(1,6).map(depth),[1,2,3,4,4]);
+  // No transition waits: the state changes on every tick, whatever is still fading.
+  states.slice(1).forEach((state,i)=>deepEqual([state.state,state.since],[i%2?'idle':'walk',i+1]));
+  deepEqual(states.slice(1,10).map(depth),[1,2,3,4,1,2,3,4,1]);
   equal(Math.max(...states.map(depth)),MAX_FADE_DEPTH);
-  // At the limit the transition does not start, though its condition holds…
-  deepEqual([states[4].state,states[5].state,states[6].state],['idle','idle','idle']);
-  // …until the oldest fade ends and leaves room.
-  equal(states[101].state,'walk');equal(states[101].since,101);
+  // The one that finds four fades nested shows on its first tick the pose there was, bit for bit, and says it has no state to go back to.
+  const fifth=states[5], would=advanceGraph(admitPoseGraph({...graph.document,transitions:graph.document.transitions.slice(1)}),{...states[4],graph:admitPoseGraph({...graph.document,transitions:graph.document.transitions.slice(1)}).signature},input(5));
+  equal(would.state,'idle','the same graph without that transition stays where it is');
+  const kept=admitPoseGraph({...graph.document,transitions:graph.document.transitions.slice(1)});
+  deepEqual(poseOf(graph,fifth,input(5)).pose,poseOf(kept,would,input(5)).pose);
+  deepEqual(poseOf(graph,fifth,input(5)).transition,{from:null,progress:0});
   for(const state of states){
     deepEqual(decodeGraphState(graph,encodeGraphState(graph,state)),state);
     const out=poseOf(graph,state,input(state.tick)).pose;
@@ -416,11 +420,12 @@ test('a Three clip resampled on ticks moves the bones exactly as the asset anima
     new NumberKeyframeTrack('leg.morphTargetInfluences',[0,2],[0,1]),
   ]);
   const {clip,skipped}=poseClipFromAnimation(walk,{loop:true});
-  deepEqual(skipped,['leg.scale','leg.morphTargetInfluences']);
+  // Without the object they belong to, the names of the morph targets are not known.
+  deepEqual(skipped,['leg.morphTargetInfluences']);
   equal(clip.length,120);equal(clip.keys.length,121);
   const bones={bones:[{name:'leg'},{name:'toe',parent:'leg'}]};
   const theirs=build(), mine=build();
-  const animator=createAssetAnimator(theirs.visual,[new AnimationClip('walk',2,walk.tracks.slice(0,3))],{approvedNames:['walk']});
+  const animator=createAssetAnimator(theirs.visual,[new AnimationClip('walk',2,walk.tracks.slice(0,4))],{approvedNames:['walk']});
   animator.play('walk',{atTick:0,loop:true});
   const bound=bindPose(mine.visual,['leg','toe']);
   let worst=0;
@@ -429,6 +434,7 @@ test('a Three clip resampled on ticks moves the bones exactly as the asset anima
     bound.apply(samplePoseClip(bones,clip,tick).pose);
     for(const name of ['leg','toe'])worst=Math.max(worst,
       ...mine[name].position.toArray().map((v,i)=>Math.abs(v-theirs[name].position.toArray()[i])),
+      ...mine[name].scale.toArray().map((v,i)=>Math.abs(v-theirs[name].scale.toArray()[i])),
       ...mine[name].quaternion.toArray().map((v,i)=>Math.abs(v-theirs[name].quaternion.toArray()[i])));
   }
   ok(worst<1e-12,'largest difference with the asset animator: '+worst);
@@ -451,7 +457,7 @@ test('a Three clip resampled on ticks moves the bones exactly as the asset anima
   // Refusals: a loop that does not close on a tick, nothing to carry, a scene that does not match.
   throws(()=>poseClipFromAnimation(new AnimationClip('odd',.99,walk.tracks.slice(0,1)),{loop:true}),/whole number of ticks/);
   equal(poseClipFromAnimation(new AnimationClip('odd',.99,walk.tracks.slice(0,1))).clip.length,60);
-  throws(()=>poseClipFromAnimation(new AnimationClip('scale',2,walk.tracks.slice(3,4))),/no rotation or position track/);
+  throws(()=>poseClipFromAnimation(new AnimationClip('morph',2,walk.tracks.slice(4,5))),/no track to carry/);
   throws(()=>poseClipFromAnimation(walk,{ticksPerSecond:0}),RangeError);throws(()=>poseClipFromAnimation(walk,{speed:2}),/unknown option/);
   deepEqual(Object.keys(poseClipFromAnimation(walk,{bones:['toe']}).clip.keys[0].pose),['toe']);
   throws(()=>bindPose(mine.visual,['leg','knee']),/missing bone knee/);
@@ -482,7 +488,10 @@ test('documents that do not hold together are refused with the path of the fault
     [d=>{delete d.clips.walk.keys[2].pose.arm;},/keys\[2\]\.pose: every key of a clip poses the same bones/],
     [d=>{d.clips.walk.keys[2].pose.tail={rotation:[0,0,0,1]};},/pose\.tail: not a bone of this rig/],
     [d=>{d.clips.walk.keys[2].pose.arm={};},/pose\.arm: poses nothing/],
-    [d=>{d.clips.walk.keys[2].pose.arm.scale=[1,1,1];},/pose\.arm\.scale: unknown field/],
+    [d=>{d.clips.walk.keys[2].pose.arm.shear=[1,1,1];},/pose\.arm\.shear: unknown field/],
+    [d=>{d.clips.walk.keys[2].pose.arm.scale=[1,1,1];},/keys\[2\]\.pose: every key of a clip poses the same bones and channels/],
+    [d=>{d.clips.walk.keys[2].pose.arm.scale=[1,1];},/pose\.arm\.scale: expected a bounded vector/],
+    [d=>{d.rig.bones[1].rest={scale:[1,0,1]};},/graph\.rig\.bones\[1\]\.rest\.scale/],
     [d=>{d.clips.walk.keys[2].morphs={smile:.5};},/keys\[2\]\.morphs: every key of a clip weighs the same morphs/],
     [d=>{d.clips.walk.keys[0].morphs={smile:2};},/morphs\.smile/],
     [d=>{d.clips.walk.speed=2;},/graph\.clips\.walk\.speed: unknown field/],
@@ -536,7 +545,7 @@ test('documents that do not hold together are refused with the path of the fault
 });
 
 test('cost per rig: one pose and one advance, measured for four rig sizes',()=>{
-  const rows=[4,24,64,256].map(bones=>measurePoseGraph({bones,samples:120}));
+  const rows=[4,24,64,256].map(bones=>measurePoseGraph({bones,rounds:9,least:1}));
   for(const row of rows){
     ok(Number.isFinite(row.steadyMicroseconds)&&row.steadyMicroseconds>0);
     // An order-of-magnitude ceiling only; the measured figures are in docs/pose-graph.md.

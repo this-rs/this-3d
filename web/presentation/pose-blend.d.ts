@@ -3,8 +3,8 @@ export type PoseVec3 = readonly [number, number, number];
 /** Unit quaternion `[x, y, z, w]`; `q` and `-q` are the same rotation. */
 export type PoseQuat = readonly [number, number, number, number];
 /** A pose maps bone names to local values. A missing field is left to the other operand. */
-export type Pose = {readonly [bone: string]: {rotation?: PoseQuat; position?: PoseVec3}};
-export type BlendedPose = {[bone: string]: {rotation?: [number, number, number, number]; position?: [number, number, number]}};
+export type Pose = {readonly [bone: string]: {rotation?: PoseQuat; position?: PoseVec3; scale?: PoseVec3}};
+export type BlendedPose = {[bone: string]: {rotation?: [number, number, number, number]; position?: [number, number, number]; scale?: [number, number, number]}};
 export type PoseLayer = {
   pose: Pose;
   /** 0..1, default 1. */
@@ -13,7 +13,8 @@ export type PoseLayer = {
   mask?: {readonly [bone: string]: number};
   /**
    * Makes the layer additive: each bone receives `reference⁻¹ ⊗ pose` scaled by the weight, applied in
-   * its own frame (positions add `pose − reference`). Must pose the same bones and channels as `pose`.
+   * its own frame (positions add `pose − reference`, scales their ratio). Must pose the same bones and
+   * channels as `pose`.
    */
   reference?: Pose;
 };

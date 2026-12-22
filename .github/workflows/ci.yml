@@ -49,6 +49,14 @@ jobs:
           cargo test --locked --release -p this-3d-kinematics --test budget -- --nocapture
           cargo run --quiet --locked -p this-3d-kinematics --example foot_on_slope
           node scripts/check-kinematics-parity.mjs
+      - name: Pose and animation graph Rust and JavaScript contract
+        run: |
+          cargo fmt -p this-3d-json -p this-3d-pose -- --check
+          cargo test --locked -p this-3d-json -p this-3d-pose
+          cargo clippy --locked -p this-3d-json -p this-3d-pose --all-targets -- -D warnings
+          cargo check --locked -p this-3d-pose --target wasm32-unknown-unknown
+          cargo test --locked --release -p this-3d-pose --test budget -- --nocapture
+          node scripts/check-pose-parity.mjs
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check
@@ -86,6 +94,10 @@ jobs:
         working-directory: web
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget
+        working-directory: web
+      - name: Cost of a pose, in Node and in a browser, against a budget fixed in advance
+        run: |
+          if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/pose-cost.mjs blink --budget; else node scripts/pose-cost.mjs --budget; fi
         working-directory: web
       - name: Controlled defects must be detected by their witnesses
         run: |

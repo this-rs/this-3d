@@ -16,16 +16,17 @@ const [dx, , dz] = rootMotionDelta(walkRoot, tick, tick + 1);   // a command for
 
 ## Contract
 
-- **Pose.** An object mapping bone names to `{rotation?, position?}`:
-  a unit quaternion `[x, y, z, w]` (within 1e-6) and a vector in metres, both
-  local. At most 256 bones.
+- **Pose.** An object mapping bone names to `{rotation?, position?, scale?}`:
+  a unit quaternion `[x, y, z, w]` (within 1e-6), a vector in metres and one of
+  factors, all local. At most 256 bones.
 - **Layers.** `blendPoses(base, layers, {previous})` applies up to 16 override
   layers in order. A layer replaces a bone by `weight × mask[bone]`. A bone not
   listed in a mask is returned exactly as it was; a layer may not introduce a
   bone the base does not have. Inputs are never modified.
 - **Additive layers.** A layer with a `reference` pose adds
   `reference⁻¹ ⊗ pose`, scaled by `weight × mask[bone]`, in the bone's own
-  frame; positions add `pose − reference`. The reference must pose the same
+  frame; positions add `pose − reference`; a scale departs as a ratio, so twice
+  the reference doubles what is under it. The reference must pose the same
   bones and channels as the layer, and the base must pose them too.
 - **Rotation sign.** `q` and `−q` are one rotation. Interpolation takes the
   shortest arc and renormalizes, so two keys of opposite sign neither flip nor
@@ -68,11 +69,15 @@ dropped, loop cycles not accumulated, `previous` ignored, unnormalized linear
 mix, unclamped blend space, in-place pose keeping its translation) each make
 the test fail.
 
+The native twin (`crates/pose`: `blend_poses`, `blend_space_1d`,
+`sample_root_track`, `root_motion_delta`, `without_root_motion`) gives the same
+numbers to 9·10⁻¹⁵ over 600 random cases, and refuses the same inputs for the
+same reasons (`node scripts/check-pose-parity.mjs`).
+
 ## Not covered
 
-No Rust twin yet, so no Rust/JavaScript parity check. No scale, no root
-rotation, no curve interpolation other than linear. States, transitions,
-two-axis blends, clips keyed by ticks, morph weights, retargeting between
-compatible rigs and the cost per rig are in the [animation graph](pose-graph.md),
-which also measures the additive layer. The `createAssetAnimator` crossfade is
-unchanged and does not use this module.
+No root rotation, no curve interpolation other than linear. States,
+transitions, blends on two axes, clips keyed by ticks, morph weights, clips
+carried to another rig and the cost per rig are in the [animation
+graph](pose-graph.md), whose tests also hold additive layers and scales to a
+second opinion in three dimensions.

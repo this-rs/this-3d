@@ -16,7 +16,7 @@ import {followPath, frameOf, jumpReach, planPath, steerAlong, validatePath, type
 import {buildNavmesh, findPath, nearestOnNavmesh, validateRoute, type Navmesh, type NavmeshRoute} from '@this-rs/3d/navmesh';
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
 import {GRAPH_FORMAT, admitPoseGraph, advanceGraph, decodeGraphState, encodeGraphState, initialGraphState, poseOf, replayGraph,
-  resolveRigPose, retargetClip, type GraphStateValue, type PoseClip, type PoseGraphDocument, type Rig} from '@this-rs/3d/pose-graph';
+  resolveRigPose, retargetClip, retargetMotion, samplePoseClip, type GraphStateValue, type PoseClip, type PoseGraphDocument, type Rig} from '@this-rs/3d/pose-graph';
 import {bindPose, poseClipFromAnimation} from '@this-rs/3d/pose-three';
 import {createInputHost, type InputVerdict} from '@this-rs/3d/prediction';
 import {describeNodeRoles, primitiveCollider} from '@this-rs/3d/scene-primitives';
@@ -454,6 +454,20 @@ assert.deepEqual(replayGraph(poseGraph, [{tick: 1, parameters: {speed: 1}}], 14)
 const tallRig: Rig = {bones: [{name: 'pelvis', rest: {position: [0, 1.5, 0]}}, {name: 'shin', parent: 'pelvis', rest: {position: [0, -.75, 0]}}]};
 assert.equal(retargetClip(swing, {from: legRig, to: tallRig, map: {hip: 'pelvis', knee: 'shin'}}).scale, 1.5);
 assert.throws(() => admitPoseGraph({...graphDocument, initial: 'run'}), /graph\.initial: unknown state/);
+// Two gaits in phase, a blow from any state that holds the pose it finds, and the clip carried to bones with other axes.
+const fight = admitPoseGraph({...graphDocument, clips: {...graphDocument.clips, slow: {...swing, length: 30}}, events: ['hit'], initial: 'gait',
+  states: {still: {clip: 'still'}, gait: {blend: {parameter: 'speed', samples: [{at: 0, clip: 'slow'}, {at: 4, clip: 'swing'}], sync: true}}},
+  transitions: [{from: '*', to: 'still', ticks: 4, when: [{event: 'hit'}], freeze: true}]});
+let struck: GraphStateValue = initialGraphState(fight);
+for (let tick = 1; tick <= 6; tick++) struck = advanceGraph(fight, struck, {speed: 2}, tick === 6 ? ['hit'] : []);
+assert.equal(struck.fade?.from, undefined);
+assert.deepEqual(struck.fade?.frozen?.pose, poseOf(fight, struck, {speed: 2}).pose);
+assert.equal(poseOf(fight, struck).transition?.from, null);
+const leaning: Rig = {bones: [{name: 'hip', rest: {position: [0, 1, 0], rotation: [0, 0, 1, 0]}}, {name: 'knee', parent: 'hip', rest: {position: [0, .5, 0]}}]};
+const carried = retargetMotion(swing, {from: legRig, to: leaning, map: {hip: 'hip', knee: 'knee'}});
+// A quarter turn: the knee is half a metre to the side of the hip, on both rigs.
+const side = resolveRigPose(leaning, samplePoseClip(leaning, carried.clip, 10).pose).knee?.position ?? [0, 0, 0];
+assert.ok(carried.missed.length === 0 && Math.hypot(side[0] - .5, side[1] - 1, side[2]) < 1e-12);
 // The Three bridge is typed against the members it reads, so it needs no Three here.
 const sampledTrack = {name: 'hip.position', getValueSize: () => 3, createInterpolant: () => ({evaluate: (time: number) => [time, 0, 0]})};
 assert.equal(poseClipFromAnimation({duration: .5, tracks: [sampledTrack]}).clip.keys[15]?.pose.hip?.position?.[0], .25);

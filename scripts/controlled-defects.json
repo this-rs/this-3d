@@ -1277,8 +1277,8 @@
    "issue": 171,
    "why": "A fade runs backwards: it starts on the state it should reach.",
    "file": "web/presentation/pose-graph.js",
-   "find": "ease(level.fade.ease,(tick-level.since)/level.fade.ticks));",
-   "replace": "ease(level.fade.ease,1-(tick-level.since)/level.fade.ticks));",
+   "find": "progress=fading?ease(level.fade.ease,(tick-level.since)/level.fade.ticks):1;",
+   "replace": "progress=fading?ease(level.fade.ease,1-(tick-level.since)/level.fade.ticks):1;",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1291,8 +1291,8 @@
    "issue": 171,
    "why": "Transitions are tried last first: document order no longer decides.",
    "file": "web/presentation/pose-graph.js",
-   "find": "for(const transition of compiled.outgoing.get(level.state)??[]){",
-   "replace": "for(const transition of [...compiled.outgoing.get(level.state)??[]].reverse()){",
+   "find": "for(const transition of compiled.outgoing.get(level.state)){",
+   "replace": "for(const transition of [...compiled.outgoing.get(level.state)].reverse()){",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1305,8 +1305,8 @@
    "issue": 171,
    "why": "The state a transition reaches keeps the clock of the state it leaves.",
    "file": "web/presentation/pose-graph.js",
-   "find": "level={state:transition.to,since:tick,fade:",
-   "replace": "level={state:transition.to,since:level.since,fade:",
+   "find": "level={state:transition.to,since:tick,...",
+   "replace": "level={state:transition.to,since:level.since,...",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1318,9 +1318,9 @@
    "id": "graph-clip-loop-not-wrapped",
    "issue": 171,
    "why": "A looping clip is held on its last key instead of starting again.",
-   "file": "web/presentation/pose-graph.js",
-   "find": "const local=clip.loop?elapsed%clip.length:Math.min(elapsed,clip.length), keys=clip.keys;",
-   "replace": "const local=Math.min(elapsed,clip.length), keys=clip.keys;",
+   "file": "web/presentation/pose-rig.js",
+   "find": "export const localTick=(clip,elapsed)=>clip.loop?elapsed%clip.length:Math.min(elapsed,clip.length);",
+   "replace": "export const localTick=(clip,elapsed)=>Math.min(elapsed,clip.length);",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1333,8 +1333,8 @@
    "issue": 171,
    "why": "A fade that has ended stays in the state value.",
    "file": "web/presentation/pose-graph.js",
-   "find": "const prune=(level,tick)=>!level.fade||tick>=level.since+level.fade.ticks?",
-   "replace": "const prune=(level,tick)=>!level.fade?",
+   "find": "return !fade||tick>=since+fade.ticks?{...own,fade:null}",
+   "replace": "return !fade?{...own,fade:null}",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1347,13 +1347,13 @@
    "issue": 171,
    "why": "Interrupting transitions nest without limit.",
    "file": "web/presentation/pose-graph.js",
-   "find": "    if(transition.ticks>0&&depthOf(level)>=MAX_FADE_DEPTH)break;\n",
-   "replace": "",
+   "find": "transition.freeze||depthOf(level)>=MAX_FADE_DEPTH?",
+   "replace": "transition.freeze?",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
    "fails": [
-    "transitions that keep interrupting each other never nest deeper than the budget, and wait their turn"
+    "transitions that keep interrupting each other never nest deeper than the budget: the next one starts from the pose of its tick, held still"
    ]
   },
   {
@@ -1361,8 +1361,8 @@
    "issue": 171,
    "why": "The saved state forgets the fade in progress: a restore in mid-fade pops.",
    "file": "web/presentation/pose-graph.js",
-   "find": "return JSON.stringify({graph:graph.signature,tick:state.tick,...level});",
-   "replace": "return JSON.stringify({graph:graph.signature,tick:state.tick,...level,fade:null});",
+   "find": "  return JSON.stringify(written(graph,state?.tick,readGraphState(graph,compiledOf(graph),state)));",
+   "replace": "  return JSON.stringify(written(graph,state?.tick,{...readGraphState(graph,compiledOf(graph),state),fade:null}));",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1389,8 +1389,8 @@
    "issue": 171,
    "why": "The two axes of a grid blend read each other's parameter.",
    "file": "web/presentation/pose-graph.js",
-   "find": "const [i,wx]=along(state.xs,parameters[state.parameters[0]]), [j,wy]=along(state.ys,parameters[state.parameters[1]]);",
-   "replace": "const [i,wx]=along(state.xs,parameters[state.parameters[1]]), [j,wy]=along(state.ys,parameters[state.parameters[0]]);",
+   "find": "  const [i,wx]=along(state.xs,values[state.parameters[0]]), [j,wy]=along(state.ys,values[state.parameters[1]]);\n  const line=",
+   "replace": "  const [i,wx]=along(state.xs,values[state.parameters[1]]), [j,wy]=along(state.ys,values[state.parameters[0]]);\n  const line=",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1402,9 +1402,9 @@
    "id": "graph-shortest-arc-lost",
    "issue": 171,
    "why": "Two keys of opposite sign are blended the long way round.",
-   "file": "web/presentation/pose-graph.js",
-   "find": "      const sign=cosine<0?-1:1;\n",
-   "replace": "      const sign=1;\n",
+   "file": "web/presentation/pose-rig.js",
+   "find": "    const sign=cosine<0?-1:1;\n",
+   "replace": "    const sign=1;\n",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1417,9 +1417,9 @@
    "id": "graph-morphs-not-blended",
    "issue": 171,
    "why": "Morph weights stay on the earlier key between two keys.",
-   "file": "web/presentation/pose-graph.js",
-   "find": "morphs[key]=from+((b.morphs[key]??0)-from)*weight;",
-   "replace": "morphs[key]=from;",
+   "file": "web/presentation/pose-rig.js",
+   "find": "for(let i=turns;i<a.length;i++){",
+   "replace": "for(let i=turns;i<a.length&&a.length>200;i++){",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1431,7 +1431,7 @@
    "id": "retarget-rest-frame-not-compared",
    "issue": 171,
    "why": "A clip is carried to a rig whose rest orientation differs.",
-   "file": "web/presentation/pose-graph.js",
+   "file": "web/presentation/pose-rig.js",
    "find": "    if(Math.abs(dot4(a.rest.rotation,b.rest.rotation))<1-1e-9)fail('map.'+bone,'rest orientation differs between the rigs');\n",
    "replace": "",
    "tests": [
@@ -1445,7 +1445,7 @@
    "id": "retarget-hierarchy-not-compared",
    "issue": 171,
    "why": "A clip is carried to a rig whose bones hang from other parents.",
-   "file": "web/presentation/pose-graph.js",
+   "file": "web/presentation/pose-rig.js",
    "find": "    if((a.parent===null)!==(b.parent===null)||(a.parent!==null&&pairs.get(a.parent)!==b.parent))\n      fail('map.'+bone,'its parent is not the counterpart of the source parent');\n",
    "replace": "",
    "tests": [
@@ -1459,9 +1459,9 @@
    "id": "retarget-position-not-scaled",
    "issue": 171,
    "why": "Retargeted positions are copied as they are, bone lengths and all.",
-   "file": "web/presentation/pose-graph.js",
-   "find": "...(value.position&&{position:value.position.map((v,i)=>b[i]+(v-a[i])*scale)})}];",
-   "replace": "...(value.position&&{position:[...value.position]})}];",
+   "file": "web/presentation/pose-rig.js",
+   "find": "position:value.position.map((v,i)=>b.position[i]+(v-a.position[i])*scale)",
+   "replace": "position:[...value.position]",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1474,8 +1474,8 @@
    "issue": 171,
    "why": "A Three clip is resampled one tick late.",
    "file": "web/presentation/pose-three.js",
-   "find": "const time=Math.min(tick/ticksPerSecond,duration), pose={};",
-   "replace": "const time=Math.min((tick+1)/ticksPerSecond,duration), pose={};",
+   "find": "const time=Math.min(ticks===undefined?tick/ticksPerSecond:",
+   "replace": "const time=Math.min(ticks===undefined?(tick+1)/ticksPerSecond:",
    "tests": [
     "test/pose-graph.test.mjs"
    ],
@@ -1488,7 +1488,7 @@
    "issue": 171,
    "why": "A looping clip that does not last a whole number of ticks is accepted.",
    "file": "web/presentation/pose-three.js",
-   "find": "  if(loop&&Math.abs(exact-length)>1e-9)fail('a looping clip must last a whole number of ticks');\n",
+   "find": "  if(loop&&ticks===undefined&&Math.abs(exact-length)>1e-9)\n    fail('a looping clip must last a whole number of ticks: this one lasts '+Number(exact.toFixed(6))+'; give ticks, for example '+Math.max(1,Math.round(exact)));\n",
    "replace": "",
    "tests": [
     "test/pose-graph.test.mjs"
@@ -1532,7 +1532,7 @@
    "issue": 171,
    "why": "With a previous pose, an output rotation may still come back with the other sign.",
    "file": "web/presentation/pose-blend.js",
-   "find": "      if(before&&now&&dot4(before,now)<0)out[name].rotation=now.map(v=>-v);\n",
+   "find": "    if(before&&now&&dot4(before,now)<0)pose[name].rotation=now.map(v=>-v);\n",
    "replace": "",
    "tests": [
     "test/pose-blend.test.mjs",
@@ -8442,7 +8442,7 @@
    "id": "native-digest-writes-numbers-its-own-way",
    "issue": 313,
    "why": "The native digest writes large numbers otherwise than JavaScript does: the documents no longer agree.",
-   "file": "crates/session/src/value.rs",
+   "file": "crates/json/src/lib.rs",
    "find": "if count <= point && point <= 21 {",
    "replace": "if count <= point && point <= 20 {",
    "command": [
@@ -8451,7 +8451,7 @@
     "--quiet",
     "--locked",
     "-p",
-    "this-3d-session"
+    "this-3d-json"
    ],
    "fails": [
     "numbers_are_written_as_javascript_writes_them"
@@ -9787,6 +9787,486 @@
    ],
    "fails": [
     "the result says which bytes it came from, is the same each time, and a file that is not packed is left alone"
+   ]
+  },
+  {
+   "id": "graph-gaits-out-of-phase",
+   "issue": 323,
+   "why": "Clips that are to go round together run on their own count of ticks: the feet slide.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "state.sync?phase*each.length:localTick(each,elapsed)",
+   "replace": "localTick(each,elapsed)",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "gaits of unlike length blended in phase keep the foot of the ground still; on one count of ticks it slides"
+   ]
+  },
+  {
+   "id": "graph-cycle-in-whole-ticks",
+   "issue": 323,
+   "why": "The cycle of a mixture of gaits is rounded to whole ticks, and drifts from what it shows.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "next=phase+1/cycle;",
+   "replace": "next=phase+1/Math.round(cycle);",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "gaits of unlike length blended in phase keep the foot of the ground still; on one count of ticks it slides"
+   ]
+  },
+  {
+   "id": "graph-any-state-forgotten",
+   "issue": 323,
+   "why": "A transition from any state leaves none.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "from===id||(from==='*'&&(to!==id||restart))",
+   "replace": "from===id",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "an event starts a transition from any state, into the state it is in when that is asked, on its tick alone"
+   ]
+  },
+  {
+   "id": "graph-restart-unasked",
+   "issue": 323,
+   "why": "A transition from any state starts its own state again though nobody asked for it.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "(from==='*'&&(to!==id||restart))",
+   "replace": "from==='*'",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "an event starts a transition from any state, into the state it is in when that is asked, on its tick alone"
+   ]
+  },
+  {
+   "id": "graph-event-outlives-its-tick",
+   "issue": 323,
+   "why": "In a journal an event holds until the next entry, as a parameter does.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "    let events=[];\n",
+   "replace": "    var events=events??[];\n",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "an event starts a transition from any state, into the state it is in when that is asked, on its tick alone"
+   ]
+  },
+  {
+   "id": "graph-smoothing-never-lands",
+   "issue": 323,
+   "why": "A smoothed parameter comes ever nearer to its goal and is never there.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "values[key]=Math.abs(goal-next)<=1e-9*(max-min)?goal:next;",
+   "replace": "values[key]=next;",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "a smoothed parameter covers one part in five of what is left on each tick, lands on its goal, and is part of the state"
+   ]
+  },
+  {
+   "id": "graph-smoothed-value-not-shown",
+   "issue": 323,
+   "why": "The pose is the one of the parameter as given, and jumps where the state does not.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "values={...readParameters(compiled,parameters),...level.smoothed};",
+   "replace": "values=readParameters(compiled,parameters);",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "a smoothed parameter covers one part in five of what is left on each tick, lands on its goal, and is part of the state"
+   ]
+  },
+  {
+   "id": "graph-held-source-goes-on",
+   "issue": 323,
+   "why": "A fade that was to start from a pose held still starts from a state that goes on.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "transition.freeze||depthOf(level)>=MAX_FADE_DEPTH?",
+   "replace": "depthOf(level)>=MAX_FADE_DEPTH?",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "a fade may start from the pose of its tick held still, and the state then holds that pose"
+   ]
+  },
+  {
+   "id": "graph-held-pose-unchecked",
+   "issue": 323,
+   "why": "A saved state may hold a pose of other bones than those of the graph.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "    fail(path+'.pose','expected the bones and channels of the graph');\n",
+   "replace": "    void 0;\n",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "a fade may start from the pose of its tick held still, and the state then holds that pose"
+   ]
+  },
+  {
+   "id": "space-goes-on-outside",
+   "issue": 323,
+   "why": "Beyond the outline of the samples a blend goes on, instead of keeping to the nearest place.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "  if(best<-1e-9){\n",
+   "replace": "  if(best<-1e9){\n",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "samples anywhere on two axes: a plane is a plane, edges are shared, the outside takes the nearest place of the outline"
+   ]
+  },
+  {
+   "id": "space-cut-along-the-long-side",
+   "issue": 323,
+   "why": "Four samples are cut along the long diagonal: far ones are blended past near ones.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "if(!holds&&triangles.every(",
+   "replace": "if(triangles.every(",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "samples anywhere on two axes: a plane is a plane, edges are shared, the outside takes the nearest place of the outline"
+   ]
+  },
+  {
+   "id": "space-cut-twice",
+   "issue": 323,
+   "why": "Samples on one circle are cut along both diagonals, and covered twice.",
+   "file": "web/presentation/pose-graph.js",
+   "find": "triangles.every(taken=>apart(taken,triangle)||apart(triangle,taken))",
+   "replace": "triangles.length>=0",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "samples anywhere on two axes: a plane is a plane, edges are shared, the outside takes the nearest place of the outline"
+   ]
+  },
+  {
+   "id": "additive-size-as-a-length",
+   "issue": 323,
+   "why": "An additive layer adds a difference of sizes instead of their ratio.",
+   "file": "web/presentation/pose-blend.js",
+   "find": "v*(1+(over.scale[i]/reference.scale[i]-1)*weight)",
+   "replace": "v+(over.scale[i]-reference.scale[i])*weight",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "three dimensions, by matrices: clips, fades, an added layer and sizes on rigs that turn about every axis"
+   ]
+  },
+  {
+   "id": "size-kept-from-the-children",
+   "issue": 323,
+   "why": "What hangs from a bone does not follow its size.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "turn(above.rotation,scale?times(above.scale,position):position)",
+   "replace": "turn(above.rotation,position)",
+   "tests": [
+    "test/pose-graph-motion.test.mjs"
+   ],
+   "fails": [
+    "three dimensions, by matrices: clips, fades, an added layer and sizes on rigs that turn about every axis"
+   ]
+  },
+  {
+   "id": "retarget-turn-in-the-wrong-frame",
+   "issue": 323,
+   "why": "A turn is carried as if both rigs gave their bones the same axes.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "multiply(departure,multiply(correction.get(bone),restB[bone].rotation))",
+   "replace": "multiply(departure,multiply(correction.get(bone),restA[from].rotation))",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "the same figure told with other axes, other names and more bones moves the same: every joint and every part, on every key",
+    "other proportions: every limb points where the source points, the hips travel in proportion"
+   ]
+  },
+  {
+   "id": "retarget-rest-poses-taken-for-one",
+   "issue": 323,
+   "why": "Two rests that show different figures are taken for the same one.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "    if(align&&next.length===1){",
+   "replace": "    if(align&&next.length===-1){",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "another rest pose: arms at rest along the body still point where the source points; told that the rests show one figure, they are off by just that"
+   ]
+  },
+  {
+   "id": "retarget-hips-travel-as-far",
+   "issue": 323,
+   "why": "The hips of a small figure travel as far as those of a tall one.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "by(sub(world[from].position,restA[from].position),scale)",
+   "replace": "sub(world[from].position,restA[from].position)",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "other proportions: every limb points where the source points, the hips travel in proportion"
+   ]
+  },
+  {
+   "id": "retarget-mark-turns-the-foot",
+   "issue": 323,
+   "why": "A planted foot turns with the leg that was bent to plant it.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "local[tip].rotation=unit(multiply(inverse(low),held));",
+   "replace": "",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "a planted foot stays planted on legs of other proportions, and a free one keeps its path in proportion"
+   ]
+  },
+  {
+   "id": "retarget-mark-only-on-keys",
+   "issue": 323,
+   "why": "A mark is held on the keys of the source alone, and lost between them.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "limbs.length?Array.from({length:read.length+1},(_,tick)=>tick):compiled.ticks",
+   "replace": "compiled.ticks",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "a planted foot stays planted on legs of other proportions, and a free one keeps its path in proportion"
+   ]
+  },
+  {
+   "id": "retarget-out-of-reach-not-told",
+   "issue": 323,
+   "why": "A mark that the leg cannot reach is not listed.",
+   "file": "web/presentation/pose-rig.js",
+   "find": "      if(!solved.reached)missed.push({tick,mark,by:solved.residual});\n",
+   "replace": "",
+   "tests": [
+    "test/pose-retarget.test.mjs"
+   ],
+   "fails": [
+    "a planted foot stays planted on legs of other proportions, and a free one keeps its path in proportion"
+   ]
+  },
+  {
+   "id": "three-size-not-written",
+   "issue": 323,
+   "why": "The size of a bone stays out of the scene.",
+   "file": "web/presentation/pose-three.js",
+   "find": "      if(value?.scale)node.scale.fromArray(value.scale);\n",
+   "replace": "",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "a graph fades between two animations of an asset as the asset animator does, sizes and faces included, on every tick"
+   ]
+  },
+  {
+   "id": "three-face-falls-to-nothing",
+   "issue": 323,
+   "why": "A morph that a clip leaves alone goes to 0 during it, not to what it was.",
+   "file": "web/presentation/pose-three.js",
+   "find": "morphs:{...still,...morphs}",
+   "replace": "morphs",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "a graph fades between two animations of an asset as the asset animator does, sizes and faces included, on every tick"
+   ]
+  },
+  {
+   "id": "three-one-name-two-weights",
+   "issue": 323,
+   "why": "Where two meshes weigh one name differently, the last one is taken for both.",
+   "file": "web/presentation/pose-three.js",
+   "find": "if(Object.hasOwn(morphs,name)&&morphs[name]!==weight)fail(",
+   "replace": "if(Object.hasOwn(morphs,name)&&morphs[name]>9)fail(",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "a morph target is carried under its name, and under that of its mesh where two meshes weigh one name differently"
+   ]
+  },
+  {
+   "id": "three-loop-played-at-its-old-speed",
+   "issue": 323,
+   "why": "A loop given in a number of ticks is still read at its own speed: it does not close.",
+   "file": "web/presentation/pose-three.js",
+   "find": "tick/length*duration,duration)",
+   "replace": "tick/ticksPerSecond,duration)",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "a loop that lasts no whole number of ticks says so, and plays in the number it is given"
+   ]
+  },
+  {
+   "id": "three-lost-bone-still-written",
+   "issue": 323,
+   "why": "A bone that was taken out of the asset is still moved.",
+   "file": "web/presentation/pose-three.js",
+   "find": "      if(lost)throw new Error('Animation target '+lost.name+' no longer belongs to the visual subtree');\n",
+   "replace": "",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "what the asset animator refuses the graph plays: a fade interrupted by an event, kept as text and taken up on another copy of the asset"
+   ]
+  },
+  {
+   "id": "three-stop-reaches-elsewhere",
+   "issue": 323,
+   "why": "Stopping puts back a bone that now belongs to something else.",
+   "file": "web/presentation/pose-three.js",
+   "find": "apply(pick(rest,bone=>inside(root,bound.get(bone))),",
+   "replace": "apply(rest,",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "what the asset animator refuses the graph plays: a fade interrupted by an event, kept as text and taken up on another copy of the asset"
+   ]
+  },
+  {
+   "id": "three-rig-skips-nameless-nodes",
+   "issue": 323,
+   "why": "A node without a name between two bones is left out, with where it is.",
+   "file": "web/presentation/pose-three.js",
+   "find": "node&&node!==root&&!wanted.has(node);node=node.parent)wanted.add(node);",
+   "replace": "node&&node!==root&&!wanted.has(node);node=node.parent)if(node.name)wanted.add(node);",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "the rig read from an asset puts every joint where Three does, through nodes that have no name"
+   ]
+  },
+  {
+   "id": "animator-graph-plays-the-unapproved",
+   "issue": 323,
+   "why": "A graph may ask for clips that the host did not approve.",
+   "file": "web/src/asset-animation.js",
+   "find": "    for (const name of Object.keys(options)) if (!bank.has(name)) throw new RangeError('Unapproved animation clip: ' + name);\n",
+   "replace": "",
+   "tests": [
+    "test/pose-three.test.mjs"
+   ],
+   "fails": [
+    "a loaded GLB plays through a graph, joint and face"
+   ]
+  },
+  {
+   "id": "native-gaits-stand-still",
+   "issue": 323,
+   "why": "The native graph does not move on in the cycle of matched gaits.",
+   "file": "crates/pose/src/graph.rs",
+   "find": "let next = phase + 1.0 / cycle;",
+   "replace": "let next = phase + 0.0 / cycle;",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-pose"
+   ],
+   "fails": [
+    "gaits_matched_in_phase_do_not_slide"
+   ]
+  },
+  {
+   "id": "native-signature-of-its-own",
+   "issue": 323,
+   "why": "The native graph signs a document otherwise: a state no longer goes from one side to the other.",
+   "file": "crates/pose/src/graph.rs",
+   "find": "b ^= b >> 13;",
+   "replace": "b ^= b >> 12;",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-pose"
+   ],
+   "fails": [
+    "a_document_of_the_web_package_plays_the_same"
+   ]
+  },
+  {
+   "id": "native-keys-in-the-order-given",
+   "issue": 323,
+   "why": "Keys that JavaScript takes for numbers are written where they were given: the text is another.",
+   "file": "crates/json/src/lib.rs",
+   "find": "            pairs.sort_by_key(|(key, _)| index(key).unwrap_or(u32::MAX));\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-json"
+   ],
+   "fails": [
+    "keys_come_back_in_the_order_javascript_gives_them"
+   ]
+  },
+  {
+   "id": "native-fades-nest-deeper",
+   "issue": 323,
+   "why": "The native graph nests one fade more than its twin before it holds a pose still.",
+   "file": "crates/pose/src/graph.rs",
+   "find": "rule.freeze || level.depth() >= MAX_FADE_DEPTH",
+   "replace": "rule.freeze || level.depth() > MAX_FADE_DEPTH",
+   "command": [
+    "node",
+    "../scripts/check-pose-parity.mjs"
+   ],
+   "fails": [
+    "more than 4 nested transitions"
+   ]
+  },
+  {
+   "id": "native-refusal-for-another-reason",
+   "issue": 323,
+   "why": "A native refusal does not say what its twin says.",
+   "file": "crates/pose/src/graph.rs",
+   "find": "\"a transition needs a condition\"",
+   "replace": "\"a transition wants a condition\"",
+   "command": [
+    "node",
+    "../scripts/check-pose-parity.mjs"
+   ],
+   "fails": [
+    "refused for the same reason"
    ]
   }
  ]

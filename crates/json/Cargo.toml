@@ -1,0 +1,10 @@
+[package]
+name = "this-3d-json"
+version = "0.1.0"
+edition = "2024"
+description = "Values of JSON as JavaScript holds and writes them, for the native twins of this-3d documents"
+publish = false
+
+[dependencies]
+serde = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

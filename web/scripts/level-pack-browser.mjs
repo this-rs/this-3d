@@ -24,7 +24,7 @@ import {openDisplay, openEngine} from './support/engines.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), fixture = '/test/fixtures/level-pack.html';
 const allowed = path => path === fixture || path === '/authoring/level-pack-reader.js' ||
-  /^\/(?:src\/[\w.-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/.test(path) && !path.includes('..');
+  /^\/(?:src\/[\w.-]+\.js|presentation\/[\w.-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/.test(path) && !path.includes('..');
 // One centimetre per pixel. The orthographic frustum is given around the camera, which stands half a metre up.
 const WIDTH = 600, HEIGHT = 300, PIXELS_PER_METRE = 100, LEFT = -3, EYE = .5, TOP = EYE + 2;
 const view = {kind: 'orthographic', position: [0, EYE, 10], target: [0, EYE, 0], left: LEFT, right: 3, bottom: -1, top: 2, far: 50};
@@ -113,7 +113,7 @@ async function witness(engine) {
     browser = await openEngine(engine, {env: display?.env, headless: engine === 'blink'});
     await browser.goto(`http://127.0.0.1:${server.address().port}${fixture}`);
     const state = () => browser.evaluate(() => document.getElementById('result').textContent);
-    for (let k = 0; await state() !== 'ready'; k++) { if (k > 150) throw new Error('The fixture did not start: ' + await state()); await new Promise(done => setTimeout(done, 100)); }
+    for (let k = 0; await state() !== 'ready'; k++) { if (k > 150) throw new Error('The fixture did not start: ' + await state() + ', refused ' + requests.filter(path => !allowed(path))); await new Promise(done => setTimeout(done, 100)); }
     const call = (name, ...args) => browser.evaluate((name, list) => window.levelPack[name](...list), name, args);
     const show = async (...args) => { const shown = await call('show', ...args); return {...shown, frames: shown.frames.map(frame => Buffer.from(frame, 'base64'))}; };
 

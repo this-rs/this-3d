@@ -1,0 +1,10 @@
+[package]
+name = "this-3d-pose"
+version = "0.1.0"
+edition = "2024"
+description = "Pose blending and animation graphs on integer ticks, reading the documents and states of the web package"
+publish = false
+
+[dependencies]
+this-3d-json = { path = "../json" }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
