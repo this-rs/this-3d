@@ -31,7 +31,9 @@ const GLASS = {wall: [1, .6], pane: [5, 4.5], ball: [10, 6], sparks: 6};
 // what an eighth of a pixel of slope can explain, on top of its threshold.
 const SUBPIXEL = 1 / 8;
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// A driver may give the names of an object back in another order than the page did.
+const told = value => JSON.stringify(value, (key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+const same = (a, b) => told(a) === told(b);
 function ok(condition, message) { if (!condition) throw new Error(message); }
 function equal(a, b, message) { if (!same(a, b)) { const [x, y] = [a, b].map(value => JSON.stringify(value)); throw new Error(`${message}: ${x.length > 300 ? 'they differ' : x + ' for ' + y}`); } }
 const tidy = value => JSON.parse(JSON.stringify(value, (key, item) => typeof item === 'number' && !Number.isInteger(item) ? Number(item.toPrecision(3)) : item));
@@ -189,7 +191,7 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     const again = await call('mount', scenes.frames[1].scene, width, height), before = await call('capture');
     if (shots[1]) equal(again.pixels, shots[1].pixels, 'the same scene mounted after all the others is the same frame');
     const loss = await call('loseAndRestore');
-    equal(loss, {during: true, after: false});
+    equal(loss, {during: true, after: false}, 'the context is lost, then there again');
     const after = await call('capture');
     equal(after.pixels, before.pixels, 'the frame after the restored context is the frame before the loss');
     equal(before.pixels, again.pixels, 'and rendering twice gives the same frame');
