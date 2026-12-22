@@ -12,7 +12,7 @@ const {readFileSync} = require('node:fs');
 const {resolve} = require('node:path');
 const root = resolve(__dirname, '..');
 const fixture = '/test/fixtures/render-contract.html';
-const allowed = path => path === fixture ||
+const allowed = path => path === fixture || path === '/examples/render-contract/stage.mjs' ||
   /^\/(?:src\/[\w.-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/.test(path) && !path.includes('..');
 const fixtures = name => JSON.parse(readFileSync(resolve(root, '../crates/optics/tests/fixtures/' + name), 'utf8'));
 const scenes = fixtures('film-reference-scenes.json'), tracer = fixtures('film-reference-tracer.json');
@@ -83,7 +83,7 @@ async function main() {
     for (const [index, frame] of scenes.frames.entries()) {
       const radians = frame.incidence * Math.PI / 180, cosine = Math.cos(radians), image = tracer.frames[index];
       const bare = {...frame.scene, nodes: frame.scene.nodes.filter(node => node.id !== 'c-film')};
-      const depth = await call('depth', frame.scene, width, height), under = await call('depth', bare, width, height);
+      const {depth} = await call('surfaces', frame.scene, width, height), {depth: under} = await call('surfaces', bare, width, height);
 
       // 1. Silhouette and depth of what WebGL rasterises, against the tracer.
       const other = .5 * THINNEST / cosine;
