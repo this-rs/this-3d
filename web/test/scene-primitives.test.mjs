@@ -277,7 +277,7 @@ test('the published coverage names the versions this tree actually uses',()=>{
   ok(doc.includes('Three '+three),'Three '+three);
   ok(doc.includes('Rapier collider '+rapier),'Rapier '+rapier);
   ok(doc.includes('`this-3d-optics` '+optics),'this-3d-optics '+optics);
-  // Every kind has a row, and both declared gaps of the tracer are in the table.
+  // Every kind has a row, and no renderer leaves a gap.
   for(const kind of Object.keys(PRIMITIVE_CONTRACT.kinds))ok(new RegExp('^\\| `?'+kind+'`? ','m').test(doc),kind+' row');
-  ok(/\*\*gap\*\*: equal-volume cylinder/.test(doc)&&/\*\*gap\*\*: shaft cylinder only, no head/.test(doc));
+  ok(!/\bgap\b/i.test(doc)&&cases.every(row=>!('optics' in row)));
 });

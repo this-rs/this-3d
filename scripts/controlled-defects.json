@@ -5880,6 +5880,405 @@
    "fails": [
     "diagonally wet quads share coordinates but not the vertical edge indices"
    ]
+  },
+  {
+   "id": "tracer-capsule-without-caps",
+   "issue": 304,
+   "why": "The tracer draws a capsule as its straight part, without the caps.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "(Shape::Capsule(r / (h + r)), V::new(r, h + r, r), false)",
+   "replace": "(Shape::Cylinder, V::new(r, h, r), false)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "primitive_contract"
+   ],
+   "fails": [
+    "every_primitive_is_drawn_at_the_extents_of_the_contract",
+    "a_capsule_and_an_arrow_cover_exactly_the_outline_of_the_contract"
+   ]
+  },
+  {
+   "id": "tracer-capsule-of-equal-volume",
+   "issue": 304,
+   "why": "The tracer draws a capsule as the cylinder of its volume, as before issue 304.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "(Shape::Capsule(r / (h + r)), V::new(r, h + r, r), false)",
+   "replace": "(Shape::Cylinder, V::new(r, h + 2. * r / 3., r), false)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "primitive_contract"
+   ],
+   "fails": [
+    "every_primitive_is_drawn_at_the_extents_of_the_contract",
+    "a_capsule_and_an_arrow_cover_exactly_the_outline_of_the_contract"
+   ]
+  },
+  {
+   "id": "tracer-capsule-with-flat-ends",
+   "issue": 304,
+   "why": "The tracer draws a capsule as the cylinder of its full height: right extents, wrong outline.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "(Shape::Capsule(r / (h + r)), V::new(r, h + r, r), false)",
+   "replace": "(Shape::Cylinder, V::new(r, h + r, r), false)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "primitive_contract"
+   ],
+   "fails": [
+    "a_capsule_and_an_arrow_cover_exactly_the_outline_of_the_contract"
+   ]
+  },
+  {
+   "id": "tracer-arrow-without-head",
+   "issue": 304,
+   "why": "The tracer draws an arrow as its shaft, as before issue 304.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "(Shape::Arrow, V::new(r, length * 0.5, r), false)",
+   "replace": "(Shape::Cylinder, V::new(r / HEAD, length * 0.5, r / HEAD), false)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "primitive_contract"
+   ],
+   "fails": [
+    "every_primitive_is_drawn_at_the_extents_of_the_contract",
+    "a_capsule_and_an_arrow_cover_exactly_the_outline_of_the_contract"
+   ]
+  },
+  {
+   "id": "tracer-arrow-head-too-long",
+   "issue": 304,
+   "why": "The head of a traced arrow starts 2 cm too low on a length of 2 m.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "pub(crate) const NECK: f64 = 0.34;",
+   "replace": "pub(crate) const NECK: f64 = 0.32;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "primitive_contract"
+   ],
+   "fails": [
+    "a_capsule_and_an_arrow_cover_exactly_the_outline_of_the_contract"
+   ]
+  },
+  {
+   "id": "tracer-cap-normal",
+   "issue": 304,
+   "why": "The normal of a cap forgets that the unit frame stretches it.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "        *end = (t, V::new(p.x, p.y / cap, p.z));",
+   "replace": "        *end = (t, V::new(p.x, p.y, p.z));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "capsules_and_arrows_are_crossed_where_the_contract_puts_their_surface"
+   ]
+  },
+  {
+   "id": "tracer-cone-normal",
+   "issue": 304,
+   "why": "The normal of the head of an arrow is horizontal.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "slope * slope * (1. - p.y)",
+   "replace": "0. * slope",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "capsules_and_arrows_are_crossed_where_the_contract_puts_their_surface"
+   ]
+  },
+  {
+   "id": "tracer-capsule-seam-leaks",
+   "issue": 304,
+   "why": "A ray that meets a capsule on the seam between a cap and the straight part goes through.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "        if y.abs() <= core {\n            continue;\n        }",
+   "replace": "        if y.abs() <= core - 1e-9 {\n            continue;\n        } else if y.abs() <= core + 1e-9 {\n            return None;\n        }",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "a_ray_to_the_inside_of_a_capsule_or_an_arrow_never_slips_through_a_seam"
+   ]
+  },
+  {
+   "id": "tracer-arrow-inner-disc",
+   "issue": 304,
+   "why": "The disc between the shaft and the head of an arrow is a surface.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "(Some([tail, neck]), Some([base, tip])) if neck.1.y > 0. && base.1.y < 0.",
+   "replace": "(Some([tail, neck]), Some([base, tip])) if neck.1.y > 9. && base.1.y < 0.",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "an_arrow_hides_nothing_behind_a_face_seen_from_its_back",
+    "capsules_and_arrows_are_crossed_where_the_contract_puts_their_surface"
+   ]
+  },
+  {
+   "id": "tracer-arrow-back-hides-front",
+   "issue": 304,
+   "why": "A face of an arrow seen from its back hides what is behind it.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "[Some(enter), both.then_some(leave)]",
+   "replace": "[Some(enter), Some(leave).filter(|_| both || !both)]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "an_arrow_hides_nothing_behind_a_face_seen_from_its_back"
+   ]
+  },
+  {
+   "id": "tracer-capsule-medium-without-caps",
+   "issue": 304,
+   "why": "The glass of a capsule reaches up and down without end.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let y = ((p.y.abs() - (1. - cap)) / cap).max(0.);",
+   "replace": "let y = 0. * cap;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "glass_capsules_and_arrows_absorb_along_their_own_length",
+    "the_volume_of_a_solid_is_the_one_its_inside_fills"
+   ]
+  },
+  {
+   "id": "tracer-arrow-medium-too-wide",
+   "issue": 304,
+   "why": "The glass around the shaft of an arrow is as wide as its head.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "                    HEAD.recip()\n                } else {",
+   "replace": "                    1.\n                } else {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "glass_capsules_and_arrows_absorb_along_their_own_length",
+    "the_volume_of_a_solid_is_the_one_its_inside_fills"
+   ]
+  },
+  {
+   "id": "tracer-capsule-volume",
+   "issue": 304,
+   "why": "The volume of a capsule is the one of a cylinder of its height.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "Shape::Capsule(cap) => 2. * pi * (1. - cap / 3.),",
+   "replace": "Shape::Capsule(cap) => 2. * pi * (1. - 0. * cap),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::"
+   ],
+   "fails": [
+    "the_volume_of_a_solid_is_the_one_its_inside_fills"
+   ]
+  },
+  {
+   "id": "gpu-scene-takes-a-glass-arrow",
+   "issue": 304,
+   "why": "The Rust side of the WebGL path hands its shader a glass volume that is not convex.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "            .any(|&i| scene.objects[i].shape == Shape::Arrow)",
+   "replace": "            .any(|&i| scene.objects[i].shape == Shape::Plane)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
+   ]
+  },
+  {
+   "id": "gpu-scene-forgets-the-caps",
+   "issue": 304,
+   "why": "The Rust side of the WebGL path does not say how high the caps of a capsule are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "                cap as f32,",
+   "replace": "                0. * cap as f32,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
+   ]
+  },
+  {
+   "id": "shader-capsule-with-flat-ends",
+   "issue": 304,
+   "why": "The WebGL shader draws a capsule as the cylinder of its full height.",
+   "file": "web/src/optics-gpu.js",
+   "find": "cylinder:3, capsule:4, arrow:5};",
+   "replace": "cylinder:3, capsule:3, arrow:5};",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "shader-capsule-without-caps",
+   "issue": 304,
+   "why": "The WebGL shader is given a capsule without its caps.",
+   "file": "web/src/optics-gpu.js",
+   "find": "const tall = (p.halfHeight ?? 0.5)+r;",
+   "replace": "const tall = (p.halfHeight ?? 0.5)+1e-6*r;",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader: drawn"
+   ]
+  },
+  {
+   "id": "shader-arrow-without-head",
+   "issue": 304,
+   "why": "The WebGL shader draws an arrow without its head.",
+   "file": "web/src/optics-shader.js",
+   "find": "  bool inHead = cone(o,d,head) && between(NECK,1.0,o,d,head);",
+   "replace": "  bool inHead = false && cone(o,d,head) && between(NECK,1.0,o,d,head);",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader: drawn"
+   ]
+  },
+  {
+   "id": "shader-cap-normal",
+   "issue": 304,
+   "why": "The normal of a cap in the WebGL shader forgets that the unit frame stretches it.",
+   "file": "web/src/optics-shader.js",
+   "find": "  end = vec4(p.x,p.y/cap,p.z,t);",
+   "replace": "  end = vec4(p.x,p.y,p.z,t);",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "shader-cone-normal",
+   "issue": 304,
+   "why": "The head of an arrow is lit by the WebGL shader as if it were a cylinder.",
+   "file": "web/src/optics-shader.js",
+   "find": "  vec4 near = vec4(p.x,slope*slope*(1.0-p.y),p.z,first+shift);",
+   "replace": "  vec4 near = vec4(p.x,0.0,p.z,first+shift);",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader"
+   ]
+  },
+  {
+   "id": "gpu-takes-a-glass-arrow",
+   "issue": 304,
+   "why": "The JavaScript side of the WebGL path hands its shader a glass volume that is not convex.",
+   "file": "web/src/optics-gpu.js",
+   "find": "if (n.primitive.kind === 'arrow') throw",
+   "replace": "if (n.primitive.kind === 'none') throw",
+   "tests": [
+    "test/optics-gpu.test.mjs"
+   ],
+   "fails": [
+    "unsupported GPU inputs fail explicitly rather than losing scene content"
+   ]
   }
  ]
 }

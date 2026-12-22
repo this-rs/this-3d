@@ -9,3 +9,8 @@ publish = false
 [workspace]
 members = ["crates/native-world", "crates/world", "crates/optics", "crates/cinematic", "crates/mesh-edit", "crates/kinematics"]
 resolver = "3"
+
+# The witnesses of the tracer render images: optimised a little, they build and
+# run in two thirds of the time.
+[profile.dev.package.this-3d-optics]
+opt-level = 1

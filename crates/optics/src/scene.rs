@@ -1,4 +1,5 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
+use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -136,12 +137,16 @@ pub(crate) struct Surface {
 }
 impl Surface {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Shape {
     Sphere,
     Box,
     Plane,
     Cylinder,
+    /// Height of one cap over the half height: `radius / (halfHeight + radius)`.
+    Capsule(f64),
+    /// A shaft and its head, always in the same proportions.
+    Arrow,
     /// Triangles of `Object::mesh`, in the unit frame of their bounding box.
     Mesh,
 }
@@ -183,6 +188,20 @@ impl Object {
     }
     pub fn world(&self, point: V) -> V {
         self.position + self.rotate(point * self.half)
+    }
+    /// In cubic metres: a point within several media belongs to the smallest.
+    pub fn volume(&self) -> f64 {
+        let pi = std::f64::consts::PI;
+        let factor = match self.shape {
+            Shape::Sphere => 4. * pi / 3.,
+            Shape::Cylinder => 2. * pi,
+            Shape::Capsule(cap) => 2. * pi * (1. - cap / 3.),
+            Shape::Arrow => pi * ((1. + NECK) / (HEAD * HEAD) + (1. - NECK) / 3.),
+            Shape::Box => 8.,
+            Shape::Mesh => self.mesh.as_ref().map_or(8., |m| m.volume()),
+            Shape::Plane => 0.,
+        };
+        self.half.element_product() * factor
     }
     /// Admit one node and expand its declarative instances. `world` is the
     /// parent-resolved transform of the node.
@@ -332,12 +351,8 @@ impl Object {
             .collect())
     }
 
-    /// Analytic stand-in for an authored primitive: shape, unscaled half
-    /// extents, and whether it is a quad (XY plane).
-    ///
-    /// Capsule and arrow have no analytic kernel yet. A capsule is the
-    /// equal-volume cylinder (height 2h + 4r/3); an arrow is its shaft
-    /// cylinder (radius, length), without the head.
+    /// Analytic solid of an authored primitive: shape, unscaled half extents,
+    /// and whether it is a quad (XY plane).
     fn primitive(p: &Value) -> Result<(Shape, V, bool)> {
         let kind = p["kind"].as_str().ok_or("unsupported primitive")?;
         let names = material::table()["primitives"][kind]
@@ -373,12 +388,13 @@ impl Object {
             ),
             "capsule" => {
                 let (r, h) = (radius()?, scalar(p, "halfHeight", 0.5, 0.01, 100.)?);
-                (Shape::Cylinder, V::new(r, h + 2. * r / 3., r), false)
+                (Shape::Capsule(r / (h + r)), V::new(r, h + r, r), false)
             }
             _ => {
                 let length = scalar(p, "length", 1., 0.01, 100.)?;
-                let r = scalar(p, "radius", length * 0.035, 0.01, 100.)?;
-                (Shape::Cylinder, V::new(r, length * 0.5, r), false)
+                // The contract gives the radius of the shaft; the head is wider.
+                let r = scalar(p, "radius", length * 0.035, 0.01, 100.)? * HEAD;
+                (Shape::Arrow, V::new(r, length * 0.5, r), false)
             }
         })
     }
@@ -705,18 +721,7 @@ impl Scene {
         let mut media: Vec<_> = (0..objects.len())
             .filter(|&i| objects[i].surface.transmit > 0.)
             .collect();
-        let volume = |i: usize| {
-            let o = &objects[i];
-            let factor = match o.shape {
-                Shape::Sphere => 4. * std::f64::consts::PI / 3.,
-                Shape::Cylinder => 2. * std::f64::consts::PI,
-                Shape::Box => 8.,
-                Shape::Mesh => o.mesh.as_ref().map_or(8., |m| m.volume()),
-                Shape::Plane => unreachable!(),
-            };
-            o.half.element_product() * factor
-        };
-        media.sort_by(|&a, &b| volume(a).total_cmp(&volume(b)));
+        media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
             bvh: accel::Bvh::build(&objects),

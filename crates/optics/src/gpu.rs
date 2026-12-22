@@ -61,6 +61,15 @@ impl GpuScene {
             // of the triangles would be a wrong image, not an approximation.
             return Err("WebGL optics does not trace triangle meshes; use the CPU tracer".into());
         }
+        if scene
+            .media
+            .iter()
+            .any(|&i| scene.objects[i].shape == Shape::Arrow)
+        {
+            // The shader finds the far side of the glass from outside, which
+            // takes a convex volume.
+            return Err("WebGL optics needs a convex glass volume; use the CPU tracer".into());
+        }
         if scene.objects.len() > OBJECTS || scene.lights.len() > LIGHTS || scene.media.len() > 1 {
             return Err(
                 "WebGL optics supports 24 visible objects, 8 lights and 1 glass volume".into(),
@@ -128,7 +137,13 @@ impl GpuScene {
                 Shape::Box => 1.,
                 Shape::Plane => 2.,
                 Shape::Cylinder => 3.,
+                Shape::Capsule(_) => 4.,
+                Shape::Arrow => 5.,
                 Shape::Mesh => unreachable!("refused by parse"),
+            };
+            let cap = match o.shape {
+                Shape::Capsule(cap) => cap,
+                _ => 0.,
             };
             objects[0][i] = row(o.position, kind);
             objects[1][i] = row(o.half, f64::from(m.two_sided));
@@ -140,7 +155,7 @@ impl GpuScene {
                 m.transmit as f32,
                 f32::from(o.casts),
                 f32::from(o.receives),
-                0.,
+                cap as f32,
             ];
         }
         let names = [
@@ -215,6 +230,43 @@ mod tests {
         let old = GpuScene::parse(DEMO, 600, 400, 1).unwrap();
         assert_eq!(scene.regions(Some(&old)), [[0, 0, 600, 400]]);
         assert!(GpuScene::parse(DEMO, 600, 400, 3).is_err());
+    }
+
+    #[test]
+    fn a_capsule_carries_its_caps_and_a_glass_arrow_is_refused() {
+        let doc = |material: &str, primitive: &str| {
+            format!(
+                r#"{{"version":"2","materials":[{{"id":"m"{material}}}],
+                "nodes":[{{"id":"a","material":"m","primitive":{primitive}}}]}}"#
+            )
+        };
+        let packed = |primitive: &str| {
+            let mut rows = Vec::new();
+            let scene = GpuScene::parse(&doc("", primitive), 64, 48, 1).unwrap();
+            assert!(scene.unrendered().is_empty());
+            scene.uniforms(|name, value| {
+                if matches!(name, "uCenter" | "uSize" | "uProperties")
+                    && let Uniform::Vec4(row) = value
+                {
+                    rows.push(row.to_vec());
+                }
+            });
+            rows
+        };
+        let capsule = packed(r#"{"kind":"capsule","radius":0.25,"halfHeight":0.75}"#);
+        assert_eq!(capsule[0][3], 4.);
+        assert_eq!(capsule[1][..3], [0.25, 1., 0.25]);
+        assert_eq!(capsule[2][3], 0.25);
+        let arrow = packed(r#"{"kind":"arrow","length":4,"radius":0.5}"#);
+        assert_eq!(arrow[0][3], 5.);
+        assert_eq!(arrow[1][..3], [1.3, 2., 1.3]);
+        let glass = r#","transmission":1"#;
+        assert!(GpuScene::parse(&doc(glass, r#"{"kind":"capsule"}"#), 64, 48, 1).is_ok());
+        let arrow = doc(glass, r#"{"kind":"arrow"}"#);
+        let why = GpuScene::parse(&arrow, 64, 48, 1).err().unwrap();
+        assert!(why.contains("convex glass volume"), "{why}");
+        // The CPU tracer draws it.
+        crate::render_json(&arrow, 64, 48).unwrap();
     }
 
     #[test]

@@ -6,6 +6,10 @@ use glam::DVec3 as V;
 const BIAS: f64 = 1e-8;
 const BOUNCES: usize = 6;
 const SKY: V = V::new(0.005182, 0.009134, 0.020289); // sRGB #101827
+/// Proportions of an arrow: radius of the head over that of the shaft, and
+/// height of the base of the head, in half lengths above the centre.
+pub(crate) const HEAD: f64 = 2.6;
+pub(crate) const NECK: f64 = 0.34;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Ray {
@@ -36,6 +40,18 @@ impl Object {
         match self.shape {
             Shape::Sphere => p.length_squared() < 1.,
             Shape::Cylinder => p.y.abs() < 1. && p.x * p.x + p.z * p.z < 1.,
+            Shape::Capsule(cap) => {
+                let y = ((p.y.abs() - (1. - cap)) / cap).max(0.);
+                p.x * p.x + y * y + p.z * p.z < 1.
+            }
+            Shape::Arrow => {
+                let radius = if p.y < NECK {
+                    HEAD.recip()
+                } else {
+                    (1. - p.y) / (1. - NECK)
+                };
+                p.y.abs() < 1. && p.x * p.x + p.z * p.z < radius * radius
+            }
             Shape::Box => p.abs().max_element() < 1.,
             Shape::Plane => false,
             Shape::Mesh => self.mesh.as_ref().is_some_and(|m| m.contains(p)),
@@ -167,6 +183,28 @@ impl Object {
                 }
                 best?
             }
+            Shape::Capsule(cap) => {
+                let [enter, leave] = capsule(o, d, cap)?;
+                if inside(enter.0) {
+                    enter
+                } else if inside(leave.0) {
+                    leave
+                } else {
+                    return None;
+                }
+            }
+            Shape::Arrow => {
+                // Not convex: the back of the shaft must not hide the head
+                // in front of it. Single-sided, only entries are seen.
+                let both = self.surface.transmit > 0. || self.surface.two_sided;
+                arrow(o, d)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|[enter, leave]| [Some(enter), both.then_some(leave)])
+                    .flatten()
+                    .filter(|&(t, _)| inside(t))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?
+            }
         };
         let outward = self.rotate((normal / self.half).try_normalize()?);
         let angle = ray.direction.dot(outward);
@@ -195,6 +233,114 @@ fn roots(o: V, d: V) -> Option<[f64; 2]> {
     }
     let dt = (chord / a).sqrt();
     Some([center - dt, center + dt])
+}
+
+/// Where a line enters and leaves a convex solid of the unit frame: the
+/// parameter and the outward normal at each end.
+type Chord = [(f64, V); 2];
+const ENDLESS: Chord = [(f64::NEG_INFINITY, V::ZERO), (f64::INFINITY, V::ZERO)];
+
+/// Chord of the unbounded cylinder of radius 1 about Y.
+fn tube(o: V, d: V) -> Option<Chord> {
+    let (o, d) = (o.with_y(0.), d.with_y(0.));
+    if d == V::ZERO {
+        return (o.length_squared() <= 1.).then_some(ENDLESS);
+    }
+    Some(roots(o, d)?.map(|t| (t, o + t * d)))
+}
+
+/// A capsule whose caps are `cap` high in the unit frame. Each end of the
+/// chord of the tube is either on the straight part or replaced by the end
+/// on the cap of that side: one choice per end, so no ray slips through the
+/// seam between the two surfaces.
+fn capsule(o: V, d: V, cap: f64) -> Option<Chord> {
+    let core = 1. - cap;
+    let mut ends = tube(o, d)?;
+    for (k, end) in ends.iter_mut().enumerate() {
+        let y = o.y + end.0 * d.y;
+        if y.abs() <= core {
+            continue;
+        }
+        let o = V::new(o.x, (o.y - core.copysign(y)) / cap, o.z);
+        let d = V::new(d.x, d.y / cap, d.z);
+        let t = roots(o, d)?[k];
+        let p = o + t * d;
+        *end = (t, V::new(p.x, p.y / cap, p.z));
+    }
+    Some(ends)
+}
+
+/// The chords of the shaft and of the head of an arrow. The disc they share
+/// is not a surface: a line that leaves the shaft upwards or enters it
+/// downwards has a single chord.
+fn arrow(o: V, d: V) -> [Option<Chord>; 2] {
+    let slab = |low: f64, high: f64| {
+        if d.y == 0. {
+            return (low <= o.y && o.y < high).then_some(ENDLESS);
+        }
+        let ends = [((low - o.y) / d.y, -V::Y), ((high - o.y) / d.y, V::Y)];
+        Some(if d.y > 0. { ends } else { [ends[1], ends[0]] })
+    };
+    let common = |a: Option<Chord>, b: Option<Chord>| {
+        let ([a, b], [c, d]) = (a?, b?);
+        let (enter, leave) = (if c.0 > a.0 { c } else { a }, if d.0 < b.0 { d } else { b });
+        (enter.0 < leave.0).then_some([enter, leave])
+    };
+    let wide = V::new(HEAD, 1., HEAD);
+    let shaft = common(slab(-1., NECK), tube(o * wide, d * wide));
+    let head = common(slab(NECK, 1.), cone(o, d));
+    match (shaft, head) {
+        (Some([tail, neck]), Some([base, tip])) if neck.1.y > 0. && base.1.y < 0. => {
+            [Some([tail, tip]), None]
+        }
+        (Some([neck, tail]), Some([tip, base])) if neck.1.y > 0. && base.1.y < 0. => {
+            [Some([tip, tail]), None]
+        }
+        apart => apart.into(),
+    }
+}
+
+/// Chord of the cone below its apex (0, 1, 0), of radius 1 at `NECK`.
+fn cone(o: V, d: V) -> Option<Chord> {
+    let slope = (1. - NECK).recip();
+    // From the closest point to the centre, as in `roots`.
+    let shift = -o.dot(d) / d.length_squared();
+    let o = o + shift * d;
+    let (radius, change) = (slope * (1. - o.y), -slope * d.y);
+    let a = d.x * d.x + d.z * d.z - change * change;
+    let b = o.x * d.x + o.z * d.z - radius * change;
+    let c = o.x * o.x + o.z * o.z - radius * radius;
+    if a == 0. && b == 0. {
+        return None;
+    }
+    // A line steeper than the cone always meets it: only rounding at the
+    // apex can say otherwise.
+    let square = b * b - a * c;
+    if square < 0. && a > 0. {
+        return None;
+    }
+    let q = -(b + square.max(0.).sqrt().copysign(b));
+    let end = |t: f64| {
+        (t + shift, {
+            let p = o + t * d;
+            V::new(p.x, slope * slope * (1. - p.y), p.z)
+        })
+    };
+    let (first, second) = if a == 0. {
+        (c / q, c / q)
+    } else {
+        let (u, v) = (q / a, if q == 0. { 0. } else { c / q });
+        (u.min(v), u.max(v))
+    };
+    if a > 0. {
+        return Some([end(first), end(second)]);
+    }
+    // One crossing below the apex, one on the mirrored cone above it.
+    Some(if d.y > 0. {
+        [ENDLESS[0], end(first)]
+    } else {
+        [end(second), ENDLESS[1]]
+    })
 }
 
 /// Unpolarized power reflectance and transmission direction at a smooth
@@ -609,5 +755,307 @@ mod tests {
             dielectric(V::new(angle.sin(), angle.cos(), 0.), -n, 1.5, 1.),
             (1., None)
         );
+    }
+
+    /// Uniform numbers in [0, 1), the same on every run.
+    struct Draw(u64);
+    impl Draw {
+        fn unit(&mut self) -> f64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 12) as f64 / (1u64 << 52) as f64
+        }
+        fn between(&mut self, low: f64, high: f64) -> f64 {
+            low + (high - low) * self.unit()
+        }
+        fn direction(&mut self) -> V {
+            loop {
+                let v = V::from_array(std::array::from_fn(|_| self.between(-1., 1.)));
+                if (0.01..1.).contains(&v.length_squared()) {
+                    return v.normalize();
+                }
+            }
+        }
+    }
+
+    /// One authored solid of the contract and what the contract says of it,
+    /// written without the kernels: negative inside, zero on the surface.
+    struct Solid {
+        scene: Scene,
+        place: V,
+        turn: glam::DQuat,
+        scale: V,
+        half: V,
+        level: Box<dyn Fn(V) -> f64>,
+    }
+    impl Solid {
+        fn draw(d: &mut Draw, arrow: bool, material: serde_json::Value) -> Self {
+            let place = 5. * d.direction();
+            let turn = glam::DQuat::from_axis_angle(d.direction(), d.between(-3., 3.));
+            let scale = V::from_array(std::array::from_fn(|_| d.between(0.4, 2.5)));
+            let (r, h) = (d.between(0.05, 0.6), d.between(0.05, 1.5));
+            let (primitive, half, level): (_, _, Box<dyn Fn(V) -> f64>) = if arrow {
+                let (l, neck, wide) = (h, 0.17 * h, 2.6 * r);
+                (
+                    serde_json::json!({"kind":"arrow","length":l,"radius":r}),
+                    V::new(wide, l / 2., wide),
+                    Box::new(move |p: V| {
+                        let radius = p.x.hypot(p.z);
+                        let shaft = (radius - r).max(p.y - neck).max(-l / 2. - p.y);
+                        let edge = wide * (l / 2. - p.y) / (l / 2. - neck);
+                        shaft.min((radius - edge).max(neck - p.y))
+                    }),
+                )
+            } else {
+                (
+                    serde_json::json!({"kind":"capsule","radius":r,"halfHeight":h}),
+                    V::new(r, h + r, r),
+                    Box::new(move |p: V| p.with_y((p.y.abs() - h).max(0.)).length() - r),
+                )
+            };
+            let mut material = material;
+            material["id"] = "m".into();
+            let doc = serde_json::json!({"version":"2","materials":[material],
+                "nodes":[{"id":"solid","primitive":primitive,"material":"m",
+                "position":place.to_array(),"quaternion":turn.to_array(),"scale":scale.to_array()}]});
+            let scene = Scene::parse(&doc.to_string()).unwrap();
+            Self {
+                scene,
+                place,
+                turn,
+                scale,
+                half,
+                level,
+            }
+        }
+        fn at(&self, world: V) -> f64 {
+            (self.level)((self.turn.inverse() * (world - self.place)) / self.scale)
+        }
+        /// A point of the unit frame of its bounds, in the world.
+        fn world(&self, unit: V) -> V {
+            self.place + self.turn * (unit * self.half * self.scale)
+        }
+        fn reach(&self) -> f64 {
+            (self.half * self.scale).length()
+        }
+        /// Every crossing after the origin, in order.
+        fn crossings(&self, ray: Ray) -> Vec<Hit> {
+            let mut out: Vec<Hit> = Vec::new();
+            while let Some(h) =
+                self.scene
+                    .hit(ray, out.last().map_or(0., |h| h.t + 1e-9), f64::INFINITY)
+            {
+                out.push(h);
+                assert!(out.len() <= 4);
+            }
+            out
+        }
+    }
+
+    #[test]
+    fn capsules_and_arrows_are_crossed_where_the_contract_puts_their_surface() {
+        const STEPS: usize = 1500;
+        let mut d = Draw(0x0304_0412_3456_789a);
+        for arrow in [false, true] {
+            let (mut compared, mut short, mut split) = (0, 0, 0);
+            for _ in 0..600 {
+                let solid = Solid::draw(&mut d, arrow, serde_json::json!({"doubleSided":true}));
+                let reach = solid.reach();
+                let target = solid.place + d.direction() * (reach * d.unit());
+                let origin = solid.place + d.direction() * (reach * d.between(1.1, 40.));
+                let ray = Ray {
+                    origin,
+                    direction: (target - origin).normalize(),
+                };
+                let got = solid.crossings(ray);
+                // March through the bounding sphere, then bisect each change.
+                let middle = (solid.place - origin).dot(ray.direction);
+                let step = 2. * reach / STEPS as f64;
+                let at = |t: f64| solid.at(origin + t * ray.direction);
+                let mut expected = Vec::new();
+                for i in 0..STEPS {
+                    let mut low = middle - reach + i as f64 * step;
+                    let mut high = low + step;
+                    let inside = at(low) < 0.;
+                    if (at(high) < 0.) == inside {
+                        continue;
+                    }
+                    for _ in 0..60 {
+                        let mid = 0.5 * (low + high);
+                        if (at(mid) < 0.) == inside {
+                            low = mid;
+                        } else {
+                            high = mid;
+                        }
+                    }
+                    expected.push(0.5 * (low + high));
+                }
+                // The march can step over a chord or a gap this short.
+                if got.windows(2).any(|w| w[1].t - w[0].t < 2. * step) {
+                    short += 1;
+                    continue;
+                }
+                compared += usize::from(!got.is_empty());
+                split += usize::from(got.len() == 4);
+                assert_eq!(
+                    got.len(),
+                    expected.len(),
+                    "{got:?} {expected:?}",
+                    got = got.iter().map(|h| h.t).collect::<Vec<_>>()
+                );
+                for (h, t) in got.iter().zip(&expected) {
+                    assert!((h.t - t).abs() < 1e-8 * reach, "{} instead of {t}", h.t);
+                    // The normal is the slope of the contract's own level.
+                    let e = 1e-6 * reach;
+                    let slope =
+                        V::from_array([V::X, V::Y, V::Z].map(|axis| {
+                            solid.at(h.point + e * axis) - solid.at(h.point - e * axis)
+                        }))
+                        .normalize();
+                    assert!(h.outward.dot(slope) > 1. - 1e-6, "{} {slope}", h.outward);
+                }
+            }
+            assert!(compared > 250 && short < 30, "{compared} {short}");
+            assert_eq!(
+                split > 5,
+                arrow,
+                "{split} lines cross both parts of an arrow"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_to_the_inside_of_a_capsule_or_an_arrow_never_slips_through_a_seam() {
+        let mut d = Draw(0x05ea_f00d);
+        for arrow in [false, true] {
+            for _ in 0..100 {
+                let solid = Solid::draw(&mut d, arrow, serde_json::json!({}));
+                // On the planes where two surfaces meet, up to the very edge.
+                let (seams, radius) = match solid.scene.objects[0].shape {
+                    Shape::Capsule(cap) => ([1. - cap, cap - 1., 0.], 1.),
+                    _ => ([NECK, NECK - 1e-9, -1. + 1e-9], 1. / HEAD),
+                };
+                for y in seams {
+                    for edge in [0., 0.5, 1. - 1e-6, 1. - 1e-12] {
+                        let angle = d.between(0., 7.);
+                        let ring = V::new(angle.cos(), 0., angle.sin()) * (radius * edge);
+                        let goal = solid.world(ring.with_y(y));
+                        for _ in 0..20 {
+                            let origin = solid.place + d.direction() * (3. * solid.reach());
+                            let far = origin.distance(goal);
+                            let ray = Ray {
+                                origin,
+                                direction: (goal - origin) / far,
+                            };
+                            let hit = solid.scene.hit(ray, 0., f64::INFINITY);
+                            assert!(hit.is_some_and(|h| h.t < far + 1e-9), "{y} {edge}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_arrow_hides_nothing_behind_a_face_seen_from_its_back() {
+        let scene = |material: &str| {
+            Scene::parse(&format!(
+                r#"{{"version":"2","materials":[{{"id":"m"{material}}}],
+                "nodes":[{{"id":"a","material":"m","primitive":{{"kind":"arrow","length":2,"radius":0.1}}}}]}}"#
+            ))
+            .unwrap()
+        };
+        // From inside the shaft, out through its side and up to the base of
+        // the head, 0.34 m above the centre and 0.26 m wide.
+        let out = Ray {
+            origin: V::ZERO,
+            direction: V::new(0.18, 0.34, 0.).normalize(),
+        };
+        let at = |t: f64| out.direction * t;
+        let single = scene("").hit(out, 0., 9.).expect("the base of the head");
+        assert!((at(single.t) - V::new(0.18, 0.34, 0.)).length() < 1e-12);
+        assert_eq!(single.outward, -V::Y);
+        let double = scene(r#","doubleSided":true"#).hit(out, 0., 9.).unwrap();
+        assert!((at(double.t).x - 0.1).abs() < 1e-12);
+        assert_eq!(double.outward, V::X);
+        // Up the shaft and through the head there is no inner disc.
+        let up = Ray {
+            origin: V::new(0.05, -3., 0.),
+            direction: V::Y,
+        };
+        let glass = scene(r#","transmission":1"#);
+        let enter = glass.hit(up, 0., 9.).unwrap();
+        let leave = glass.hit(up, enter.t + 1e-9, 9.).unwrap();
+        assert!((enter.t - 2.).abs() < 1e-12);
+        // The cone is 0.05 m wide at 1 - 0.66 * 0.05 / 0.26.
+        assert!((leave.t - (4. - 0.66 * 0.05 / 0.26)).abs() < 1e-12);
+        assert!(glass.hit(up, leave.t + 1e-9, 9.).is_none());
+    }
+
+    #[test]
+    fn glass_capsules_and_arrows_absorb_along_their_own_length() {
+        // Index 1 leaves no reflection and no bend: what is left of a white
+        // screen is exp(-length), whatever the shape.
+        let seen = |primitive: &str, x: f64, y: f64, along: bool| {
+            let scene = Scene::parse(&format!(
+                r##"{{"version":"2","lights":[],
+                "materials":[{{"id":"g","transmission":1,"ior":1,"baseColor":[1,1,1],"thickness":1,
+                    "attenuationColor":[0.36787944117144233,0.36787944117144233,0.36787944117144233],
+                    "attenuationDistance":1}},{{"id":"w","emissive":"#fff"}}],
+                "nodes":[{{"id":"a","material":"g","primitive":{primitive}}},
+                    {{"id":"b","material":"w","primitive":{{"kind":"sphere","radius":90}},"position":[0,0,-100]}},
+                    {{"id":"c","material":"w","primitive":{{"kind":"sphere","radius":90}},"position":[0,100,0]}}]}}"##
+            ))
+            .unwrap();
+            let ray = if along {
+                Ray {
+                    origin: V::new(x, y, 0.),
+                    direction: V::Y,
+                }
+            } else {
+                Ray {
+                    origin: V::new(x, y, 5.),
+                    direction: -V::Z,
+                }
+            };
+            let hit = scene.hit(ray, 0., f64::INFINITY).unwrap();
+            -scene.radiance(ray.direction, hit, BOUNCES, 1.).x.ln()
+        };
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} {want}");
+        let capsule = r#"{"kind":"capsule","radius":0.3,"halfHeight":0.6}"#;
+        near(seen(capsule, 0., -5., true), 1.8);
+        near(seen(capsule, 0.18, -5., true), 1.2 + 2. * 0.24);
+        near(seen(capsule, 0., 0.6, false), 0.6);
+        near(seen(capsule, 0., 0.78, false), 2. * 0.24);
+        let arrow = r#"{"kind":"arrow","length":2,"radius":0.1}"#;
+        near(seen(arrow, 0., -5., true), 2.);
+        // From beside the shaft: the air under the head absorbs nothing.
+        near(seen(arrow, 0.13, -0.5, true), 0.33);
+        near(seen(arrow, 0., 0., false), 0.2);
+        near(seen(arrow, 0., 0.67, false), 0.26);
+    }
+
+    #[test]
+    fn the_volume_of_a_solid_is_the_one_its_inside_fills() {
+        let mut d = Draw(0x7010_0000);
+        for arrow in [false, true] {
+            for _ in 0..4 {
+                let solid = Solid::draw(&mut d, arrow, serde_json::json!({}));
+                let object = &solid.scene.objects[0];
+                let (mut within, count) = (0, 40_000);
+                for _ in 0..count {
+                    let unit = V::from_array(std::array::from_fn(|_| d.between(-1., 1.)));
+                    let point = solid.world(unit);
+                    assert_eq!(object.contains(point), solid.at(point) < 0.);
+                    within += u32::from(object.contains(point));
+                }
+                let bounds = 8. * (solid.half * solid.scale).element_product();
+                let share = f64::from(within) / f64::from(count);
+                // Four standard deviations of the count.
+                let error = 4. * (share * (1. - share) / f64::from(count)).sqrt();
+                assert!((object.volume() / bounds - share).abs() < error);
+            }
+        }
     }
 }

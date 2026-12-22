@@ -344,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn capsule_and_arrow_are_cylinders_and_a_mesh_keeps_its_triangles() {
+    fn capsule_and_arrow_keep_their_extents_and_a_mesh_keeps_its_triangles() {
         let s = parse(
             json!([
                 {"id":"c","primitive":{"kind":"capsule","radius":0.3,"halfHeight":0.9}},
@@ -354,9 +354,11 @@ mod tests {
             json!({}),
         );
         let (c, a, m) = (find(&s, "c"), find(&s, "a"), find(&s, "m"));
-        assert_eq!(c.shape, Shape::Cylinder);
-        near(c.half, V::new(0.3, 0.9 + 0.2, 0.3));
-        near(a.half, V::new(0.1, 1., 0.1));
+        // One cap is a quarter of the half height, 0.3 of 1.2 m.
+        assert!(matches!(c.shape, Shape::Capsule(cap) if (cap - 0.25).abs() < 1e-12));
+        near(c.half, V::new(0.3, 1.2, 0.3));
+        assert_eq!(a.shape, Shape::Arrow);
+        near(a.half, V::new(0.26, 1., 0.26));
         // The object frame is the bounding box of the mesh; the two triangles
         // are traced inside it.
         assert_eq!(m.shape, Shape::Mesh);

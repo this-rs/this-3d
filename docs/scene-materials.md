@@ -46,8 +46,7 @@ then traced, approximated, or left out. What is left out is not silent: see
 
 | Field | Tracer |
 | --- | --- |
-| `capsule` | cylinder with the same volume (height `2*halfHeight + 4*radius/3`); reported |
-| `arrow` | its shaft: cylinder of `radius` and `length` (no head); reported |
+| `box`, `sphere`, `cylinder`, `capsule`, `plane`, `quad`, `arrow` | the exact surface, scaled and turned like the node: see [scene-primitives.md](scene-primitives.md) |
 | inline `mesh` | its triangles: see [Triangle meshes](#triangle-meshes) |
 | `instances` | one object per instance (total at most 4096 objects, 256 nodes + instances); the instances of a mesh share one hierarchy |
 | `spot`, `hemisphere` lights | traced with the defaults and falloff of the Three.js lights (cone with smooth-step penumbra; sky to ground by `0.5 * normal.y + 0.5`, diffuse only). No shadow, as in the format |
@@ -58,11 +57,16 @@ then traced, approximated, or left out. What is left out is not silent: see
 | `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness`, `normalScale`, `mappingScale`, `clearcoatRoughness`, `sheenColor`, `sheenRoughness`, `alphaMode: "mask"` | no effect and no report: settings of a shadow map, of an approximation the tracer does not need (it measures the real path in glass), or of a field already reported |
 
 The WebGL optics path still accepts at most 24 visible objects and refuses
-larger scenes with an explicit error. It has analytic kernels only: a scene
-with a mesh node is refused (`WebGL optics does not trace triangle meshes; use
-the CPU tracer`) instead of being drawn as boxes. It leaves spot and hemisphere
+larger scenes with an explicit error. It has the same analytic kernels for the
+seven primitives, and no other: a scene with a mesh node is refused (`WebGL
+optics does not trace triangle meshes; use the CPU tracer`) instead of being
+drawn as boxes. Its one glass volume must be convex, so a transmissive arrow is
+refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
+It leaves spot and hemisphere
 lights and `opacity` out and says so in `GpuScene::unrendered()`.
-`captureOpticsScene` refuses textures, parents and instanced meshes, as before.
+`captureOpticsScene` reads spheres, boxes, cylinders, planes and quads back from
+a live Three scene; it refuses capsules, arrows, textures, parents and instanced
+meshes.
 
 ## Triangle meshes
 
@@ -142,7 +146,7 @@ one is named in a report the host can read:
 Each entry is one `path: reason` string, for example
 `environment.fog: accepted by the format, not rendered by this path`,
 `materials.rust.baseColorTexture: reduced to its mean colour` or
-`nodes.pill.primitive: capsule traced as the cylinder of equal volume`. An empty
+`nodes.pill.label: accepted by the format, not rendered by this path`. An empty
 list means the traced image misses nothing the document asked for. A host can
 show the list, or keep the Three.js path for a scene whose list is not empty.
 
@@ -157,7 +161,6 @@ show the list, or keep the Three.js path for a scene whose list is not empty.
 | `materials.<id>.clearcoat`, `.sheen` | positive |
 | `materials.<id>.mapping`, `.vertexColors` | `triplanar`; present |
 | `nodes.<id>.label` | present |
-| `nodes.<id>.primitive` | `capsule` or `arrow`, with the stand-in used |
 | `nodes.<id>.mesh` | triangles without area were left out |
 
 ## Materials
