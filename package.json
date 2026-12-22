@@ -170,6 +170,10 @@
       "types": "./web/src/navigation.d.ts",
       "import": "./web/src/navigation.js"
     },
+    "./navmesh": {
+      "types": "./web/src/navmesh.d.ts",
+      "import": "./web/src/navmesh.js"
+    },
     "./prediction": {
       "types": "./web/src/prediction.d.ts",
       "import": "./web/src/prediction.js"

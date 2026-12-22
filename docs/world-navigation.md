@@ -5,7 +5,10 @@ I declare, is there a route an upright capsule of this size can walk, and
 what does it cost? It reads the **committed authored rigid bodies** through
 `world.raycast`, `world.overlapCapsule` and `world.sweepCapsule`
 ([volume queries](world-volume-queries.md)). It holds no state, advances no
-clock and decides nothing for an agent.
+clock and decides nothing for an agent. Where the ground is made of bodies
+with flat tops, the [continuous surface](world-navmesh.md) gives shorter
+routes and sees corridors a grid misses; the links and the walker below serve
+both.
 
 ```js
 import {planPath, validatePath} from '@this-rs/3d/navigation';
@@ -67,7 +70,7 @@ host must validate or replan once the world has advanced.
 Three additions stay inside the same contract: bounded, read-only, no
 decision.
 
-- **Links** — `links: [{from, to, cost, toHeight}]`, at most 32, one way. A
+- **Links** — `links: [{from, to, cost, toHeight, kind?}]`, at most 32, one way. A
   connection the grid rules do not give: a ladder, a jump, a door. The
   arrival cell must be standing room on ground at exactly `toHeight`; the
   crossing itself is the host's word and is not probed. The waypoint reached
@@ -88,6 +91,34 @@ decision.
 
 A controller is then a few lines of host code: validate the rest of the
 route every few ticks, plan again when validation fails, steer.
+
+## A walker, links included
+
+`followPath(world, route, walker, state)` is one tick of an actor on a route
+of either planner: what to intend now (`move`, and `jump` on the one tick it
+leaves the ground), and what it is doing. `state` is plain data, passed back
+on the next call. It reads the world and changes nothing: the host sends the
+intent, so the journal holds the whole run.
+
+- On foot it is `steerAlong`: `walking`, then `arrived`.
+- A link declared `kind: 'jump'` is run at full speed from where the actor
+  stands and steered in the air: `crossing`. `jumpReach` counts the flight tick
+  by tick as the engine integrates it; a landing out of reach is `cannot-jump`,
+  before the edge. Back on the ground anywhere else, or a jump the host never
+  sent, is `missed`.
+- Before a link declared `kind: 'door'` the actor stops and says `waiting`,
+  and by what it is `blockedBy`, until its body fits from where it stands to
+  the far side. Opening the door is the host's business.
+- Any other link is `host`: once performed, go on with
+  `{...state, target: state.target + 1}`.
+
+## On something that moves
+
+With `frame: 'ferry'` in the query, the grid is told from that body: cells,
+heights and waypoints are in its coordinates and stay true while it moves.
+Validation asks the world where the body is now. `steerAlong` takes the pose
+of the body as `frame`, `followPath` its identity. The body may move any way
+and turn about the vertical; it has to stay upright.
 
 ## Exact or approximate
 
@@ -152,6 +183,25 @@ onto the straight line to the goal between ticks 150 and 210.
 The same controller with validation switched off walks into the block and
 does not arrive.
 
+`cd web && node --test test/navigation-links.test.mjs` — **links performed.**
+An actor (3 m/s, jumps at 4 m/s) goes from a bank over a void of 1.4 m to
+another bank 0.1 m higher, then through a wall whose opening is shut by a
+hinged leaf of 0.96 m. On a route of the grid and on one of the surface it
+walks, jumps once, is over the void and never in it, waits at the leaf until a
+doorman has pushed it open, goes through and arrives (ticks 292 and 282). The
+commands alone replay the run on a cold world to the same checkpoint. Without
+the jump it is `missed` on the near bank; without the doorman it waits for
+ever. The reach of a jump is the engine's own to 0.1 mm.
+
+`cd web && node --test test/navigation-platform.test.mjs` — **on a ferry.** A
+deck of 7 m by 5 m crosses at 1.5 m/s in a swell of 0.3 m, at an angle to the
+world, with a cabin across most of it. An actor goes from one side of the
+cabin to the other on a route planned under way: every check along the way
+finds it valid (64 on the grid, 45 on the surface) while the ferry goes 8.6 m
+and 6.0 m, and the actor is at most 8 cm off it. The same route told from the
+world is refused 20 ticks later, and walking it does not lead there. A post
+the deck runs into is seen (`blocked`).
+
 Nine controlled defects are listed for this lot in
 `scripts/controlled-defects.json`: the agent's volume ignored, the crossing
 between cells not swept, the slope limit and the step limit ignored, a
@@ -174,11 +224,11 @@ not on every tick of a large grid.
 
 ## Not covered
 
-No navmesh, no diagonal or any-angle moves, no path smoothing, no
-dynamic-obstacle prediction (a moving body is seen where it is at the
-committed tick), no crowd avoidance and no agent decision. A link is
-planned and validated but not performed: the jump or the door is the host's.
-A route is not anchored to a moving platform: a waypoint is a world point. Actor capsules, the implicit floor, terrain
+No diagonal or any-angle moves and no path smoothing: that is the
+[surface](world-navmesh.md). No dynamic-obstacle prediction (a moving body is
+seen where it is at the committed tick), no crowd avoidance and no agent
+decision. What a jump flies over is the host's word: only its landing and its
+reach are looked at. Actor capsules, the implicit floor, terrain
 tiles and heightfields are not seen by the underlying queries, so ground must
 be an authored body. Web/Node only; no native Rust parity.
 
