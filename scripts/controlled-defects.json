@@ -3830,7 +3830,7 @@
    "issue": 185,
    "why": "A wall is missing where the film ends: the volume is not closed.",
    "file": "web/presentation/film-scene.js",
-   "find": "    if(!isWet(i,j-1))indices.push(a,b,b+1,a,b+1,a+1);\n",
+   "find": "    if(!north)indices.push(a,b,b+1,a,b+1,a+1);\n",
    "replace": "",
    "tests": [
     "test/film-scene.test.mjs"
@@ -3844,8 +3844,8 @@
    "issue": 185,
    "why": "A wall of the volume faces inward.",
    "file": "web/presentation/film-scene.js",
-   "find": "    if(!isWet(i+1,j))indices.push(b,d,d+1,b,d+1,b+1);",
-   "replace": "    if(!isWet(i+1,j))indices.push(b,d+1,d,b,b+1,d+1);",
+   "find": "    if(!east)indices.push(b,d,d+1,b,d+1,b+1);",
+   "replace": "    if(!east)indices.push(b,d+1,d,b,b+1,d+1);",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -5865,6 +5865,20 @@
    ],
    "fails": [
     "segments: earlier stores are read and never written; one fact per anchor across all of them"
+   ]
+  },
+  {
+   "id": "volume-welds-opposite-wet-quads",
+   "issue": 185,
+   "why": "A southern wet quad reuses its diagonally opposite northern quad's vertical edge.",
+   "file": "web/presentation/film-scene.js",
+   "find": "const a=vertex(j*nx+i,!north&&!west&&isWet(i-1,j-1));",
+   "replace": "const a=vertex(j*nx+i);",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "diagonally wet quads share coordinates but not the vertical edge indices"
    ]
   }
  ]

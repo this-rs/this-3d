@@ -75,9 +75,6 @@ test('the volume handed to the renderers is the simulated field of the same tick
   assert.equal(mesh.quads,5*4-4);
   assert.ok(closed(mesh));
   near(enclosed(mesh),prisms(holed).volume,1e-18);
-  // Two puddles that touch only at a corner are two closed volumes.
-  const corner={nx:3,ny:3,dx:1,dy:1,thickness:[1,1,0, 1,1,0, 0,0,0].map(h=>h*1e-3)};
-  assert.equal(filmVolumeMesh(corner).quads,1);
   // Dry, or thinner than what counts as wet: no geometry at all.
   assert.equal(filmVolumeMesh({nx:4,ny:4,dx:.1,dy:.1,thickness:Array(16).fill(0)}),null);
   assert.equal(filmVolumeMesh({nx:4,ny:4,dx:.1,dy:.1,thickness:Array(16).fill(5e-7)}),null);
@@ -98,6 +95,30 @@ test('the volume handed to the renderers is the simulated field of the same tick
   assert.throws(()=>filmSceneNode(film,{colour:'blue'}),RangeError);
   assert.throws(()=>filmMaterial({ior:.9}),RangeError);
   assert.throws(()=>filmMaterial({attenuationColor:[0,1,1]}),RangeError);
+});
+
+test('diagonally wet quads share coordinates but not the vertical edge indices',()=>{
+  const masks=[
+    [1,1,0, 1,1,1, 0,1,1], // NW and SE
+    [0,1,1, 1,1,1, 1,1,0], // NE and SW
+  ];
+  for(const mask of masks){
+    const field={nx:3,ny:3,dx:2,dy:3,thickness:mask.map((h,c)=>h*(c+1)/1000),tick:7};
+    const mesh=filmVolumeMesh(field);
+    assert.equal(mesh.tick,7);
+    assert.equal(mesh.quads,2);
+    assert.ok(closed(mesh),'each indexed edge is traversed once in each direction');
+    assert.equal(mesh.positions.length/3,16,'two separate pairs at the shared corner');
+    assert.equal(mesh.indices.length,72);
+    near(enclosed(mesh),prisms(field).volume,1e-16);
+  }
+  const adjacent={nx:3,ny:2,dx:2,dy:3,thickness:[.001,.002,.003,.004,.005,.006]};
+  const mesh=filmVolumeMesh(adjacent);
+  assert.equal(mesh.quads,2);
+  assert.equal(mesh.positions.length/3,12,'edge-connected quads still share the interface vertices');
+  assert.equal(mesh.indices.length,60,'no wall on the shared side');
+  assert.ok(closed(mesh));
+  near(enclosed(mesh),prisms(adjacent).volume,1e-16);
 });
 
 test('handing the surface to a renderer changes nothing mechanical, and neither do the optical parameters',()=>{

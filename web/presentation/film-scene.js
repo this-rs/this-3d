@@ -39,11 +39,13 @@ export function filmVolumeMesh(source,options={}){
   const isWet=(i,j)=>i>=0&&j>=0&&i<nx-1&&j<ny-1&&thickness[j*nx+i]>=wet&&thickness[j*nx+i+1]>=wet&&thickness[(j+1)*nx+i]>=wet&&thickness[(j+1)*nx+i+1]>=wet;
   const positions=[], indices=[], top=new Int32Array(nx*ny).fill(-1);
   // A cell's top vertex is followed by its bottom one.
-  const vertex=cell=>{
-    if(top[cell]<0){
+  const vertex=(cell,split=false)=>{
+    if(split||top[cell]<0){
       const x=(cell%nx+.5)*dx, z=(Math.floor(cell/nx)+.5)*dy;
-      top[cell]=positions.length/3;
+      const index=positions.length/3;
       positions.push(x,thickness[cell],z,x,0,z);
+      if(split)return index;
+      top[cell]=index;
     }
     return top[cell];
   };
@@ -51,14 +53,20 @@ export function filmVolumeMesh(source,options={}){
   for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){
     if(!isWet(i,j))continue;
     quads++;
-    const a=vertex(j*nx+i), b=vertex(j*nx+i+1), c=vertex((j+1)*nx+i), d=vertex((j+1)*nx+i+1);
+    const north=isWet(i,j-1), south=isWet(i,j+1), west=isWet(i-1,j), east=isWet(i+1,j);
+    // Opposite wet quads with both intervening neighbours dry share coordinates,
+    // not vertex indices. The northern quad was visited first; only duplicate
+    // the pair for this southern quad, leaving edge-connected fans welded.
+    const a=vertex(j*nx+i,!north&&!west&&isWet(i-1,j-1));
+    const b=vertex(j*nx+i+1,!north&&!east&&isWet(i+1,j-1));
+    const c=vertex((j+1)*nx+i), d=vertex((j+1)*nx+i+1);
     // Top as `surface()` winds it, counter-clockwise seen from +y; the bottom the other way.
     indices.push(a,c,b,b,c,d, a+1,b+1,c+1,b+1,d+1,c+1);
     // A wall on every side where the film ends, facing out.
-    if(!isWet(i,j-1))indices.push(a,b,b+1,a,b+1,a+1);
-    if(!isWet(i,j+1))indices.push(c,d+1,d,c,c+1,d+1);
-    if(!isWet(i-1,j))indices.push(a,c+1,c,a,a+1,c+1);
-    if(!isWet(i+1,j))indices.push(b,d,d+1,b,d+1,b+1);
+    if(!north)indices.push(a,b,b+1,a,b+1,a+1);
+    if(!south)indices.push(c,d+1,d,c,c+1,d+1);
+    if(!west)indices.push(a,c+1,c,a,a+1,c+1);
+    if(!east)indices.push(b,d,d+1,b,d+1,b+1);
   }
   return quads?{tick,quads,positions,indices}:null;
 }
