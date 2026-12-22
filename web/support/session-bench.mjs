@@ -43,18 +43,20 @@ export async function wire(t,host,{id,actor,predicts=actor??'alpha',document,win
 }
 
 /**
- * Two predicting clients and one authority over the links of `net`
+ * Predicting clients and one authority over the links of `net`
  * (recordInjections or replayInjections). Everything is driven by `pump(now)`.
+ * `joined` are there from the start; others come in by `join(actor)`. With
+ * `keyframes` the authority publishes its state every so many ticks.
  */
-export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions={},client:clientOptions={},journalLimit}){
-  const world=await createWorld(source,journalLimit===undefined?{}:{journalLimit});
-  t.after(()=>world.dispose());
-  const document=await documentDigest(source);
-  const host=createSessionHost(world,{actors:['alpha','beta'],run,document,window,...hostOptions});
-  const truth=[{alpha:world.pose('alpha').position,beta:world.pose('beta').position}];
-  const clock={now:0}, peers=[];
-  for(const actor of ['alpha','beta']){
-    const client=await createPredictedClient({createWorld,source,actor,window});
+export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions={},client:clientOptions={},predict={},journalLimit,joined=['alpha','beta'],keyframes=0,moves=pad}){
+  const options=journalLimit===undefined?{}:{journalLimit}, document=await documentDigest(source);
+  const host=createSessionHost(await createWorld(source,options),{actors:['alpha','beta'],run,document,window,
+    ...(keyframes?{rebuild:visible=>createWorld(source,{...options,visible})}:{}),...hostOptions});
+  t.after(()=>host.world.dispose());
+  const truth=[{alpha:host.world.pose('alpha').position,beta:host.world.pose('beta').position}];
+  const clock={now:0}, peers=[], receipts=[];
+  const join=async actor=>{
+    const client=await createPredictedClient({createWorld,source,actor,window,...predict});
     t.after(()=>client.dispose());
     // Control without correction: local input applied to a private world.
     const naive=await createWorld(source);
@@ -77,7 +79,9 @@ export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions
       else{peer.receipts.first.add(tick);if(drawn===-1)peer.receipts.lost.push(tick);}
     }});
     peers.push(peer);
-  }
+    return peer;
+  };
+  for(const actor of joined)await join(actor);
   const pump=async(now,{inputs=true,steps=true}={})=>{
     clock.now=now;
     for(const peer of peers)for(const bytes of peer.down.deliver(now))await peer.session.receive(bytes,now);
@@ -85,11 +89,11 @@ export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions
       const {session,client,actor}=peer;
       // Clients keep `lead` ticks ahead of the host so commands arrive in time.
       while(inputs&&session.status!=='connecting'&&session.status!=='refused'&&client.tick<now+lead){
-        const tick=client.tick, move=pad(actor,tick);
+        const tick=client.tick, move=moves(actor,tick);
         if(!session.input(move))break;
         peer.predicted[tick+1]=client.pose(actor).position;
-        peer.naive.step([peer.naive.actor(actor).intent(move,tick)]);
-        peer.blind[tick+1]=peer.naive.pose(actor).position;
+        // A control that was not there from the start knows nothing to compare with.
+        if(peer.naive.tick===tick){peer.naive.step([peer.naive.actor(actor).intent(move,tick)]);peer.blind[tick+1]=peer.naive.pose(actor).position;}
       }
       peer.maxLead=Math.max(peer.maxLead,client.lead);
       peer.statuses.add(session.tick(now));
@@ -100,9 +104,13 @@ export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions
     }
     if(!steps)return;
     const receipt=host.step();
-    truth[receipt.tick]={alpha:world.pose('alpha').position,beta:world.pose('beta').position};
+    receipts.push(receipt);
+    truth[receipt.tick]={alpha:host.world.pose('alpha').position,beta:host.world.pose('beta').position};
+    if(keyframes&&receipt.tick%keyframes===0)await host.keyframe();
   };
-  const run_={world,host,peers,truth,document,pump,
+  const run_={get world(){return host.world;},host,peers,truth,document,pump,join,
+    /** Every receipt since the start, kept here: a rebuilt world has a journal of its own. */
+    receipts,
     /** Inputs for `ticks`, then the host alone, then only the links: what is lost must be asked for. */
     async play({ticks,settle=60,quiet=90}){
       let now=0;
@@ -112,7 +120,7 @@ export async function bench(t,{net,lead=6,window=32,run='run-1',host:hostOptions
       return now;
     },
     /** Everything a second run must reproduce exactly. */
-    summary:()=>({host:host.stats(),checkpoint:world.checkpoint(),peers:peers.map(peer=>({actor:peer.actor,status:peer.session.status,
+    summary:()=>({host:host.stats(),checkpoint:host.world.checkpoint(),peers:peers.map(peer=>({actor:peer.actor,status:peer.session.status,
       session:peer.session.stats(),client:peer.client.stats(),predicted:peer.predicted,commands:peer.commands,
       lost:peer.receipts.lost,resent:peer.receipts.resent,messages:peer.messages,maxLead:peer.maxLead,
       confirmed:peer.client.confirmedTick,pose:peer.client.pose(peer.actor)}))}),

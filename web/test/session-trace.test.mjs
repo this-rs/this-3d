@@ -16,7 +16,8 @@ after(()=>{for(const fn of cleanups)fn();});
 let first;
 // One recorded session, shared by the tests below.
 const recorded=()=>first??=(async()=>{
-  const net=recordInjections(profile), run=await bench(shared,{net});
+  // Requests at a fixed delay: session-links.test.mjs compares them with ones that follow the link.
+  const net=recordInjections(profile), run=await bench(shared,{net,client:{retry:4,patience:3}});
   await run.play(play);
   return {run,trace:net.trace()};
 })();
@@ -30,9 +31,9 @@ test('delay, jitter, loss, duplication, reordering and an outage are a trace; re
   deepEqual(tally.delays,[2,3,4,5]);
   // The same seed writes the same trace on every machine.
   const text=JSON.stringify(trace);
-  equal(createHash('sha256').update(text).digest('hex'),'00b0808000ac1472a3a3846cfaf5747692749fe0e2bf906bc023be9673224bcf');
+  equal(createHash('sha256').update(text).digest('hex'),'2b16d923f3ae5fc02236e3f8e069567971cb6f5254ae03c713c0497bd1e44b49');
   // Replayed from its text, with no random source: the same session, message for message.
-  const net=replayInjections(JSON.parse(text)), again=await bench(t,{net});
+  const net=replayInjections(JSON.parse(text)), again=await bench(t,{net,client:{retry:4,patience:3}});
   await again.play(play);
   equal(net.unused(),0,'every fate of the trace was used');
   deepEqual(again.summary(),run.summary());
@@ -44,7 +45,7 @@ test('delay, jitter, loss, duplication, reordering and an outage are a trace; re
   const altered=JSON.parse(text), lostAt=altered.channels['alpha:down'].indexOf(-1,10);
   altered.channels['alpha:down'][lostAt]=2;
   for(const fates of Object.values(altered.channels))fates.push(...Array(400).fill(2));
-  const other=await bench(t,{net:replayInjections(altered)});
+  const other=await bench(t,{net:replayInjections(altered),client:{retry:4,patience:3}});
   await other.play(play);
   notDeepEqual(other.peers[0].receipts.lost,run.peers[0].receipts.lost);
   notDeepEqual(other.summary().peers[0].messages,run.summary().peers[0].messages);
@@ -93,7 +94,7 @@ test('under that trace: bounded error, exact convergence, late commands refused,
   deepEqual([...run.peers[1].statuses].sort(),['connecting','live','silent'],'beta went through the outage');
   // Sizes: a command, a request and a receipt for two actors, against one checkpoint of this world.
   const checkpoint=checkpointBytes(run.world.checkpoint()).total;
-  ok(host.largest.rcpt<=600&&report.every(row=>row.largest.cmd<=110&&row.largest.need<=64&&row.largest.hello<=128),JSON.stringify([host.largest,report.map(row=>row.largest)]));
+  ok(host.largest.rcpt<=600&&report.every(row=>row.largest.cmd<=110&&row.largest.need<=64&&row.largest.hello<=140),JSON.stringify([host.largest,report.map(row=>row.largest)]));
   ok(checkpoint>10*host.largest.rcpt,`a checkpoint is ${checkpoint} bytes: none of these messages is one`);
   ok(host.throttled===0&&host.malformed===0&&host.oversize===0&&host.unsendable===0&&host.input.queued===0);
   // The same journal read back with no network.

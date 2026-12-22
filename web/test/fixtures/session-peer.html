@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8"><link rel="icon" href="data:,"><title>A peer of a session</title>
+<script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<script type="module">
+import {createWorld} from '/src/world.js';
+import {createPredictedClient} from '/src/prediction.js';
+import {createSessionClient, documentDigest} from '/src/session.js';
+import {checkpointDigest} from '/support/checkpoint-size.mjs';
+
+// The whole of a client that plays: a world of its own, a socket, sixty turns a second.
+window.play = async ({source, actor, codec, until, lead}) => {
+  const client = await createPredictedClient({createWorld, source, actor, others: 'repeat'});
+  const socket = new WebSocket(location.origin.replace('http', 'ws') + '/session?actor=' + actor), inbox = [], went = [];
+  socket.binaryType = 'arraybuffer';
+  socket.onmessage = ({data}) => inbox.push(new Uint8Array(data));
+  await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('socket')); });
+  const session = createSessionClient({client, document: await documentDigest(source), codec, repeats: 2, maxReceiptBytes: 1 << 18, send: bytes => socket.send(bytes)});
+  let now = 0, first;
+  while (!(client.confirmedTick >= until) && session.status !== 'refused') {
+    for (const bytes of inbox.splice(0)) await session.receive(bytes, now);
+    if (session.status === 'live') {
+      first ??= client.confirmedTick;
+      const target = Math.min(until, session.hostTick + lead);
+      while (client.tick < target) { const angle = client.tick / 60; if (!session.input([Math.cos(angle) * .8, Math.sin(angle) * .8])) break; }
+      went.push(client.pose(actor).position);
+    }
+    session.tick(now++);
+    await new Promise(done => setTimeout(done, 1000 / 60));
+  }
+  const report = {agent: navigator.userAgent, status: session.status, reason: session.reason, first, confirmed: client.confirmedTick, checkpoint: await checkpointDigest(client.confirmedCheckpoint()),
+    session: session.stats(), client: client.stats(), roundTrip: session.roundTrip, walked: went.slice(1).reduce((sum, at, k) => sum + Math.hypot(...at.map((v, i) => v - went[k][i])), 0)};
+  socket.close(); client.dispose();
+  return report;
+};
+window.ready = true;
+</script>
