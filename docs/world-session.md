@@ -274,16 +274,17 @@ one that was there from the start.
 
 ## Cost
 
-`node web/scripts/session-cost.mjs --budget`, which CI runs on a
-GitHub-hosted runner. Median milliseconds, one crate per walker, every walker
-commanding, on a two-core Xeon at 2.1 GHz, Node 22:
+`node web/scripts/session-cost.mjs --budget`, which CI runs. One crate per
+walker, every walker commanding, on the runner named in its report:
+GitHub-hosted ubuntu26, Intel Xeon Platinum 8370C at 2.8 GHz, 4 cores, 15.6 GB,
+Node 24.24. Milliseconds, median and, for the rollback, the 95th in a hundred:
 
 | Walkers | Tick | Rollback of 8 ticks | Published state, told and rebuilt | Host step with a view for each |
 | --- | --- | --- | --- | --- |
-| 2 | 0.18 | 1.7 | 0.7 | 0.2 |
-| 16 | 0.40 | 3.0 | 1.6 | 0.8 |
-| 64 | 1.3 | 11.6 | 5.0 | 3.0 |
-| 128 | 3.1 | 26.8 | 8.5 | 6.2 |
+| 2 | 0.16 | 1.1 (2.0) | 0.5 | 0.2 |
+| 16 | 0.43 | 3.4 (5.7) | 1.3 | 0.7 |
+| 64 | 1.2 | 10.2 (14.9) | 3.3 | 2.3 |
+| 128 | 3.0 | 23.8 (27.7) | 6.0 | 4.6 |
 
 A rollback restores the confirmed world and simulates again the eight ticks of
 the lead. It is one whatever the number of receipts that were waiting. Up to
