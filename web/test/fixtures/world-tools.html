@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: the tools of a world, in a browser</title>
+<link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs",
+  "@this-rs/3d/world":"/src/world.js","@this-rs/3d/world-editor":"/authoring/world-editor.js","@this-rs/3d/world-inspect":"/authoring/world-inspect.js"}}</script>
+<canvas width="256" height="256"></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {createGpuTimer, readHeap, watchWasmMemory} from '/authoring/world-profile.js';
+// Before the first world: the memory of the physics is seen from its start.
+const memory = watchWasmMemory();
+const {createWorld} = await import('/src/world.js');
+const {createWorldEditor} = await import('/authoring/world-editor.js');
+const {createWorldInspector} = await import('/authoring/world-inspect.js');
+const {measureEditing, measureInspection} = await import('/support/world-tools-bench.mjs');
+const {makePortableTrace} = await import('/test/support/portable-world-trace.mjs');
+const {walk} = await import('/support/world-tools-fixture.mjs');
+
+// One shader that turns `rounds` times at each pixel: its work is known, so its time can be judged.
+function painter(gl) {
+  const compile = (kind, source) => { const shader = gl.createShader(kind); gl.shaderSource(shader, source); gl.compileShader(shader); if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader)); return shader; };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}'));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float;uniform int rounds;out vec4 colour;void main(){vec2 p=gl_FragCoord.xy/256.;for(int i=0;i<rounds;i++)p=vec2(sin(p.y*3.1+p.x),cos(p.x*2.7-p.y));colour=vec4(p*.5+.5,0.,1.);}'));
+  gl.linkProgram(program); gl.useProgram(program);
+  const rounds = gl.getUniformLocation(program, 'rounds');
+  return count => { gl.uniform1i(rounds, count); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+}
+const frame = () => new Promise(done => requestAnimationFrame(done));
+
+window.tools = {
+  /** What the editor makes of a document here: the candidate, the changes, the findings. */
+  edit(document, batches) {
+    const editor = createWorldEditor(document);
+    return {seen: batches.map(batch => { const {ok, findings, changes, document} = editor.preview(batch); return {ok, findings, changes, document}; }), revision: editor.commit(0, batches[0]).revision, after: editor.snapshot()};
+  },
+  /** Everything the inspector can tell, tick by tick. */
+  async trace(document, ticks) {
+    const world = await createWorld(document, {contacts: true, profile: () => performance.now()}), inspector = createWorldInspector(world, document, {budget: {bytes: 1 << 22}}), records = [];
+    try {
+      for (let i = 0; i < ticks; i++) { inspector.step(walk(world)); const capture = inspector.capture({entities: true, contacts: true, solver: true}); if (capture.status !== 'ok') throw new Error(capture.reason); records.push(capture); }
+      return {records, parts: inspector.report().engine.parts, wasmBytes: memory.bytes(), heap: await readHeap()};
+    } finally { world.dispose(); }
+  },
+  portable: document => makePortableTrace(createWorld, document),
+  /** The same picture at 16 and at 256 turns a pixel, timed by the GPU. */
+  async gpu(frames) {
+    const gl = document.querySelector('canvas').getContext('webgl2');
+    if (!gl) return {status: 'no WebGL 2'};
+    const timer = createGpuTimer(gl), paint = painter(gl), info = gl.getExtension('WEBGL_debug_renderer_info');
+    for (let i = 0; i < frames; i++) { timer.time('light', () => paint(16)); timer.time('heavy', () => paint(256)); await frame(); timer.poll(); }
+    for (let i = 0; i < 120 && timer.report().pending; i++) { await frame(); timer.poll(); }
+    const report = timer.report();
+    timer.dispose();
+    return {...report, renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null, error: gl.getError()};
+  },
+  inspection: options => measureInspection(options), editing: options => measureEditing(options),
+};
+document.getElementById('result').textContent = 'ready';
+</script>

@@ -118,7 +118,8 @@ export function createWorldInspector(world: InspectedWorld, document: WorldDocum
 /**
  * The first record at which two traces part, or null. A trace lists records with a `tick` in order:
  * receipts, captures, checkpoints. Typed arrays are compared element by element; `ignore` names
- * top-level fields to leave out, such as a capture's `cost`.
+ * top-level fields to leave out, such as a capture's `cost`; numbers no further apart than `tolerance` (default 0)
+ * are the same, for traces of engines that round differently.
  */
-export function firstDivergence(a: readonly unknown[], b: readonly unknown[], options?: {ignore?: readonly string[]}):
+export function firstDivergence(a: readonly unknown[], b: readonly unknown[], options?: {ignore?: readonly string[]; tolerance?: number}):
   {tick: number | null; index: number; path: string; a: unknown; b: unknown} | null;

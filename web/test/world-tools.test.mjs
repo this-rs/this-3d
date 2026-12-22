@@ -458,6 +458,10 @@ test('the first tick at which two runs part is found, in receipts and in capture
   deepEqual(firstDivergence([{tick:1,bytes:Uint8Array.of(1,2,3)}],[{tick:1,bytes:Uint8Array.of(1,2,4)}]),{tick:1,index:0,path:'bytes[2]',a:3,b:4});
   deepEqual(firstDivergence([{tick:1,v:NaN}],[{tick:1,v:NaN}]),null);
   deepEqual(firstDivergence([{tick:1,v:0}],[{tick:1,v:-0}]),{tick:1,index:0,path:'v',a:0,b:-0});
+  // Within a tolerance numbers are the same, and only numbers.
+  deepEqual(firstDivergence([{tick:1,v:[1,2]},{tick:2,v:[1,2]}],[{tick:1,v:[1.001,2]},{tick:2,v:[1,2.01]}],{tolerance:.005}),{tick:2,index:1,path:'v[1]',a:2,b:2.01});
+  equal(firstDivergence([{tick:1,v:'1'}],[{tick:1,v:1}],{tolerance:9}).path,'v');
+  for(const tolerance of [-1,NaN,'1'])throws(()=>firstDivergence([],[],{tolerance}),/invalid options/);
   throws(()=>firstDivergence({},[]),/a trace is a list/);throws(()=>firstDivergence([],[],{ignore:'cost'}),/invalid options/);
 });
 
@@ -507,7 +511,7 @@ test('a refused migration, a module over budget and a failed capture leave the r
 
 test('cost of a step and of each capture, measured for three scene sizes',async()=>{
   const rows=[];
-  for(const bodies of [8,64,256])rows.push(await measureInspection({bodies,samples:20}));
+  for(const bodies of [8,64,256])rows.push(await measureInspection({bodies,rounds:3,least:2}));
   for(const row of rows){
     ok(row.stepMillis>0&&row.entitiesMillis>0&&row.contactsMillis>0&&row.resourcesMillis>0);
     // An order-of-magnitude ceiling only; the measured figures are in docs/world-tools.md.

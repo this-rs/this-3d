@@ -204,11 +204,11 @@ export function createWorldInspector(world,document,options={}){
 
 const isList=value=>Array.isArray(value)||ArrayBuffer.isView(value);
 // Path and values of the first leaf at which two JSON-like values differ, or null.
-function differ(a,b,path,ignore){
-  if(Object.is(a,b))return null;
+function differ(a,b,path,ignore,tolerance){
+  if(Object.is(a,b)||(tolerance>0&&typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<=tolerance))return null;
   if(isList(a)&&isList(b)){
     for(let i=0;i<Math.max(a.length,b.length);i++){
-      const found=differ(a[i],b[i],path+'['+i+']',ignore);
+      const found=differ(a[i],b[i],path+'['+i+']',ignore,tolerance);
       if(found)return found;
     }
     return null;
@@ -216,7 +216,7 @@ function differ(a,b,path,ignore){
   if(plain(a)&&plain(b)){
     for(const key of [...new Set([...Object.keys(a),...Object.keys(b)])]){
       if(path===''&&ignore.includes(key))continue;
-      const found=differ(a[key],b[key],path===''?key:path+'.'+key,ignore);
+      const found=differ(a[key],b[key],path===''?key:path+'.'+key,ignore,tolerance);
       if(found)return found;
     }
     return null;
@@ -229,16 +229,18 @@ function differ(a,b,path,ignore){
  * with a `tick` (receipts, captures, checkpoints), in tick order. Returns
  * `{tick, index, path, a, b}`, or null when they are the same. `ignore` names
  * top-level fields left out of the comparison, such as a capture's `cost`.
+ * Numbers no further apart than `tolerance` (0 unless given) are the same: two
+ * engines that round differently part at once, and it is not what is looked for.
  */
 export function firstDivergence(a,b,options={}){
   if(!Array.isArray(a)||!Array.isArray(b)||a.length>MAX_TRACE||b.length>MAX_TRACE)throw new TypeError('inspect: a trace is a list of at most '+MAX_TRACE+' records');
-  const ignore=options.ignore??[];
-  if(!plain(options)||Object.keys(options).some(key=>key!=='ignore')||!Array.isArray(ignore)||ignore.some(key=>typeof key!=='string'))throw new TypeError('inspect: invalid options');
+  const {ignore=[],tolerance=0}=options;
+  if(!plain(options)||Object.keys(options).some(key=>key!=='ignore'&&key!=='tolerance')||!Array.isArray(ignore)||ignore.some(key=>typeof key!=='string')||!finite(tolerance,0,Number.MAX_VALUE))throw new TypeError('inspect: invalid options');
   for(let index=0;index<Math.max(a.length,b.length);index++){
     const left=a[index], right=b[index];
     if(left===undefined||right===undefined)
       return {tick:(left??right)?.tick??null,index,path:'',a:left===undefined?undefined:'record',b:right===undefined?undefined:'record'};
-    const found=differ(left,right,'',ignore);
+    const found=differ(left,right,'',ignore,tolerance);
     if(found)return {tick:left?.tick??right?.tick??null,index,...found};
   }
   return null;
