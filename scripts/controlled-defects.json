@@ -1194,7 +1194,7 @@
     "test/world-rigid-battery.test.mjs"
    ],
    "fails": [
-    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is not accounted for is reported"
+    "on a slope: a block held by friction stays, a block that slides follows g(sin θ − μ cos θ), and the energy that is missing is the integrator's"
    ]
   },
   {
