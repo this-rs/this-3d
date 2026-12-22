@@ -46,6 +46,10 @@ try {
   view.dispose();
 }
 {
+  // A scene that shares fewer particles than its emitters ask for.
+  const crowded = buildSceneV2({version: '2', nodes: [{id: 'floor', primitive: {kind: 'box'}}], effectLimits: {maxParticles: 60}, effects: [
+    {id: 'smoke', kind: 'particles', rate: 40, lifetime: 1}, {id: 'sparks', kind: 'particles', rate: 50, lifetime: 1, priority: 2}]});
+  try { assert.deepEqual(crowded.effects?.quota, [{id: 'smoke', requested: 40, granted: 10}, {id: 'sparks', requested: 50, granted: 50}]); } finally { crowded.dispose(); }
   const stage = buildSceneV2({version: '2', nodes: [{id: 'door', primitive: {kind: 'box'}}]});
   try {
     const cinematic = {format: 'this.cinematic/1' as const, duration: 1, tracks: [

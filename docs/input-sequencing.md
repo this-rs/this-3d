@@ -60,7 +60,10 @@ disconnects must be normalized by the host to releases, or to a focus reset.
 Each receipt has sorted held actions and net pressed/released edges relative
 to the previous sample. Two held controls can own the same action, and a
 same-tick handoff does not falsely release it. Repeats are idempotent. A pulse
-pressed and released entirely inside one tick is deliberately not retained.
+pressed and released entirely inside one tick is not retained, unless the
+sampler is made with `{pulses: true}`: it is then told as pressed and released
+in the same receipt, and held in none. A menu wants that; a screen reader and a
+light tap both strike a key for less than a frame.
 Malformed events or budget overflow reject the entire sample with its tick
 still available. A sampler holds at most 256 bindings, 256 events per tick and
 256 live device/control slots, digital and analog together. No browser
@@ -118,4 +121,15 @@ Ten injected defects in the sampler each make these tests fail.
 
 Not covered: response curves, per-control deadzones, radial deadzones across
 two axes, chords and sequences, hold or tap timing, analog-to-action
-thresholds, device hot-plug policy, and any browser or native device API.
+thresholds, device hot-plug policy, and any native device API.
+
+### With a real device
+
+`web/examples/devices/` is a page that asks for eight steps, one at a time —
+two directions, a strike, two directions, a strike, then two controls together
+— on a touch screen, a gamepad (which ends with the left stick pushed all the
+way) or a keyboard. It takes the browser's own events and nothing made by a
+script, and compares the actions, their order and the focus that follows them
+with the same steps injected as a trace (`trial.mjs`). A report can be copied
+at the end. `node scripts/devices-browser.cjs` tries the page with Chrome's own
+touches, two fingers included, its keys, and a made-up gamepad.

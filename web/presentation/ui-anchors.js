@@ -17,18 +17,20 @@ const byOrder=(a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0);
 function readAnchor(raw,seen){
   if(!plain(raw)||typeof raw.id!=='string'||!ID.test(raw.id)||seen.has(raw.id))throw new TypeError('Anchor needs a unique identifier');
   seen.add(raw.id);
-  const {id,position,label,role='label',order=0,disabled=false,target}=raw;
-  if(Object.keys(raw).some(key=>!['id','position','label','role','order','disabled','target'].includes(key)))throw new TypeError(id+': unknown anchor field');
+  const {id,position,label,role='label',order=0,disabled=false,checked,target}=raw;
+  if(Object.keys(raw).some(key=>!['id','position','label','role','order','disabled','checked','target'].includes(key)))throw new TypeError(id+': unknown anchor field');
   if(!Array.isArray(position)||position.length!==3||!position.every(finite))throw new TypeError(id+': position');
   // Every anchor is announced by its label: an unnamed one is refused.
   if(typeof label!=='string'||!label.trim()||label.length>120)throw new TypeError(id+': an anchor needs a label of 1 to 120 characters');
   if(!UI_ROLES.includes(role))throw new TypeError(id+': role');
   if(!Number.isInteger(order)||order<0||order>65535)throw new RangeError(id+': order');
   if(typeof disabled!=='boolean')throw new TypeError(id+': disabled');
+  // A box that does not say whether it is ticked is announced as not ticked, true or not.
+  if(checked!==undefined&&(typeof checked!=='boolean'||role!=='checkbox'))throw new TypeError(id+': only a checkbox is checked or not');
   const interactive=INTERACTIVE.has(role);
   if(target!==undefined&&(!interactive||!Array.isArray(target)||target.length!==2||!target.every(side=>finite(side)&&side>=UI_MIN_TARGET&&side<=MAX_TARGET)))
     throw new RangeError(`${id}: a target is ${UI_MIN_TARGET} to ${MAX_TARGET} CSS pixels a side, on an interactive role`);
-  return {id,position:[...position],label,role,order,disabled,interactive,size:interactive?[...(target??[UI_DEFAULT_TARGET,UI_DEFAULT_TARGET])]:undefined};
+  return {id,position:[...position],label,role,order,disabled,interactive,...(role==='checkbox'?{checked:checked??false}:{}),size:interactive?[...(target??[UI_DEFAULT_TARGET,UI_DEFAULT_TARGET])]:undefined};
 }
 
 /**
@@ -46,7 +48,7 @@ export function projectAnchors(anchors,{viewProjection,rect}={}){
     const anchor=readAnchor(raw,seen), [x,y,z]=anchor.position;
     const clip=[0,1,2,3].map(row=>m[row]*x+m[4+row]*y+m[8+row]*z+m[12+row]);
     const out={id:anchor.id,role:anchor.role,label:anchor.label,order:anchor.order,disabled:anchor.disabled,interactive:anchor.interactive,
-      state:'visible',x:null,y:null,depth:null};
+      ...(anchor.role==='checkbox'?{checked:anchor.checked}:{}),state:'visible',x:null,y:null,depth:null};
     if(!(clip[3]>EPSILON)){out.state='behind';return out;}
     const ndc=[clip[0]/clip[3],clip[1]/clip[3],clip[2]/clip[3]];
     if(Math.abs(ndc[0])>1||Math.abs(ndc[1])>1||Math.abs(ndc[2])>1){out.state='outside';return out;}
@@ -127,10 +129,22 @@ export function createFocusRing({actions={},wrap=true}={}){
       events.push({type:'activate',id:hit.id});
       return events;
     },
+    /**
+     * Focus a target by its identifier, and activate it unless told otherwise:
+     * how a screen reader or a switch goes to one, with no key and no point.
+     */
+    choose(id,{activate=true}={}){
+      if(typeof id!=='string'||typeof activate!=='boolean')throw new TypeError('Chosen target');
+      const events=[];
+      if(!focusable().some(item=>item.id===id))return events;
+      move(id,'direct',events);
+      if(activate)events.push({type:'activate',id});
+      return events;
+    },
     /** What a host mirrors into its accessible UI: focus order first, then what is only announced. */
     describe(){
       const ring=focusable();
-      const row=item=>({id:item.id,role:item.role,label:item.label,disabled:item.disabled,hidden:item.state!=='visible',focused:item.id===focused});
+      const row=item=>({id:item.id,role:item.role,label:item.label,disabled:item.disabled,hidden:item.state!=='visible',focused:item.id===focused,...(item.role==='checkbox'?{checked:item.checked===true}:{})});
       return {format:UI_ANCHOR_FORMAT,focused,
         focusOrder:ring.map((item,index)=>({...row(item),position:index+1,of:ring.length,x:item.x,y:item.y,target:{...item.target}})),
         others:items.filter(item=>!ring.includes(item)).map(row)};

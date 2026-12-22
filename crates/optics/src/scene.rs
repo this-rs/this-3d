@@ -656,7 +656,7 @@ impl Scene {
         let doc: Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
         object(
             &doc,
-            "version title caption camera lights materials textures nodes environment post effects",
+            "version title caption camera lights materials textures nodes environment post effects effectLimits",
         )?;
         environment::environment(&doc)?;
         environment::post(&doc)?;

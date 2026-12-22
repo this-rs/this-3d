@@ -173,6 +173,26 @@ test('every focusable anchor is described with a role, a name and its place; unn
   throws(()=>projectAnchors([],{viewProjection:viewProjection(front()),rect:{...rect,width:0}}),TypeError);
 });
 
+test('a box says whether it is ticked, and a target can be chosen by its name, as assistive technology does',()=>{
+  const view={viewProjection:viewProjection(front()),rect}, ring=createFocusRing();
+  const anchors=checked=>[...grid(),{id:'mute',position:[2,0,0],label:'Mute sound',role:'checkbox',...(checked===undefined?{}:{checked})},{id:'off',position:[-2,0,0],label:'Unavailable',role:'button',disabled:true}];
+  const box=()=>ring.describe().focusOrder.find(({id})=>id==='mute').checked;
+  ring.update(projectAnchors(anchors(),view));equal(box(),false,'not ticked unless it says so');
+  ring.update(projectAnchors(anchors(true),view));equal(box(),true);
+  ok(ring.describe().focusOrder.every(item=>(item.role==='checkbox')===('checked' in item)));
+  for(const wrong of [{role:'button',checked:true},{role:'checkbox',checked:'yes'},{role:'status',checked:false}])
+    throws(()=>projectAnchors([{id:'a',position:[0,0,0],label:'A',...wrong}],view),TypeError);
+  // By name: in focus, then activated; or only in focus.
+  deepEqual(ring.choose('g11'),[{type:'focus',from:null,to:'g11',cause:'direct'},{type:'activate',id:'g11'}]);
+  deepEqual(ring.choose('g11'),[{type:'activate',id:'g11'}]);
+  deepEqual(ring.choose('mute',{activate:false}),[{type:'focus',from:'g11',to:'mute',cause:'direct'}]);
+  deepEqual(ring.choose('mute',{activate:false}),[]);
+  // What cannot be reached with keys cannot be chosen either.
+  deepEqual([ring.choose('off'),ring.choose('nobody')],[[],[]]);
+  equal(ring.focused,'mute');
+  throws(()=>ring.choose(3),TypeError);throws(()=>ring.choose('g11',{activate:1}),TypeError);
+});
+
 test('anchors that follow world poses, with focus driven by the same input as the actor, leave the receipts untouched',async t=>{
   const plain=await createWorld(lab), shown=await createWorld(lab);
   t.after(()=>{plain.dispose();shown.dispose();});

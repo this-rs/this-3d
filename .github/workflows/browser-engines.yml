@@ -1,0 +1,28 @@
+name: Browser engines
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  reader-and-sound:
+    # Orca 46.1 and WebKitGTK as this release has them: docs/ui-anchors.md says what they do.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: A display, a sound server, a screen reader and its voice, a third engine
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb xdotool dbus dbus-x11 at-spi2-core gir1.2-atspi-2.0 gsettings-desktop-schemas dconf-gsettings-backend \
+            orca speech-dispatcher speech-dispatcher-espeak-ng speech-dispatcher-audio-plugins espeak-ng pulseaudio pulseaudio-utils \
+            webkit2gtk-driver gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+      - name: What a screen reader says of the anchors, in three engines
+        working-directory: web
+        run: node scripts/screen-reader.mjs blink gecko webkit
+      - name: What a directed source sounds like, out of three engines
+        working-directory: web
+        run: node scripts/audio-output.mjs blink gecko webkit

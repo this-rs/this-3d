@@ -169,7 +169,7 @@ function assemble(source,assets,high,measure=false){
   if(c.kind==='orthographic')camera.zoom=c.zoom??1;
   const target=tuple(c.target??[0,0,0]);
   camera.position.fromArray(c.position??[4,3,6]);camera.up.fromArray(c.up??[0,1,0]);camera.lookAt(target);
-  const effects=source.effects?.length?createSceneEffects(source.effects,objects,scene):undefined;
+  const effects=source.effects?.length?createSceneEffects(source.effects,objects,scene,source.effectLimits):undefined;
   const lamps=new Group();scene.add(lamps);
   for(const l of source.lights??[{kind:'ambient',intensity:1.6},{kind:'directional',direction:[-3,-5,-3],intensity:2}]){
     const color=toColor(l.color), intensity=l.intensity??1;

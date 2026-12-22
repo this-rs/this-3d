@@ -2,7 +2,7 @@ import {
   AdditiveBlending,BackSide,BoxGeometry,BufferAttribute,BufferGeometry,CanvasTexture,Color,DoubleSide,Group,
   Matrix4,Mesh,NormalBlending,PlaneGeometry,Points,Quaternion,ShaderMaterial,SRGBColorSpace,Vector3,Vector4,
 } from 'three';
-import {normalizeParticles,fillParticles,parseColor,rand,TrailHistory} from './scene-effects-sim.js';
+import {allocateParticleQuota,normalizeParticles,fillParticles,parseColor,rand,TrailHistory} from './scene-effects-sim.js';
 
 // Renders the root `effects` list of a scene v2 document. Everything is
 // procedural (no textures to fetch, no new dependency). State is a pure
@@ -29,8 +29,8 @@ float shape(int kind,vec2 q,float seed){
 }`;
 const KIND={disc:0,star:1,smoke:2,ring:3,cross:4,arrow:5,splat:6,soft:7};
 
-function particles(spec){
-  const s=normalizeParticles(spec),n=s.count;
+function particles(spec,{sim=normalizeParticles(spec)}){
+  const s=sim,n=s.count;
   const pos=new Float32Array(3*n),col=new Float32Array(4*n),size=new Float32Array(n);
   const g=new BufferGeometry();
   g.setAttribute('position',new BufferAttribute(pos,3).setUsage(35048));
@@ -215,13 +215,17 @@ const BUILD={particles,decals:decal,billboards:billboard,trails:trail,water,volu
 /**
  * Builds every effect of `effects` under `scene`/`objects` (node visuals by ID).
  * `update(time,camera,{viewportHeight})` advances to an explicit time in seconds.
+ * With `maxParticles`, the enabled emitters share that many: by priority, then
+ * by ID; one that gets less emits more slowly, one that gets nothing is empty.
  */
-export function createSceneEffects(effects,objects,scene){
+export function createSceneEffects(effects,objects,scene,{maxParticles}={}){
+  const emitters=effects.filter(e=>e.kind==='particles'&&e.enabled!==false).map(e=>({id:e.id,sim:normalizeParticles(e),priority:e.priority}));
+  const shares=maxParticles===undefined?undefined:new Map(allocateParticleQuota(emitters,{maxParticles}).map(row=>[row.id,row]));
   const root=new Group();root.name='effects';scene.add(root);
   const items=[],byId=new Map();let disposed=false;
   for(const spec of effects){
     const target=spec.attach?objects.get(spec.attach):undefined;
-    const item=BUILD[spec.kind](spec,{target});
+    const item=BUILD[spec.kind](spec,{target,sim:shares?.get(spec.id)?.sim});
     if(!item)continue;
     item.spec=spec;item.target=target;
     item.object.name=spec.id;item.object.visible=spec.enabled!==false;
@@ -231,6 +235,8 @@ export function createSceneEffects(effects,objects,scene){
   }
   const pointScale=(camera,h)=>camera.isOrthographicCamera?h/(camera.top-camera.bottom)*camera.zoom:h*.5*camera.projectionMatrix.elements[5];
   return {object:root,objects:byId,
+    // What each emitter asked for and was given; absent when the scene declares no limit.
+    ...(shares?{quota:[...shares.values()].map(({id,requested,granted})=>({id,requested,granted}))}:{}),
     update(time,camera,{viewportHeight=720}={}){
       if(disposed)return;
       for(const it of items){

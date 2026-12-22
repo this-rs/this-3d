@@ -82,7 +82,7 @@ function validateMaterial(m,textures){
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
 // explicitly. Catalog-only models are never resolved by URL.
 export function validateSceneV2(scene,{assetCatalog}={}) {
-  record(scene,keys('version title caption camera lights materials textures nodes environment post effects'),'scene');
+  record(scene,keys('version title caption camera lights materials textures nodes environment post effects effectLimits'),'scene');
   require(scene.version === '2','version','expected 2');
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
@@ -247,7 +247,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   }
   validateEnvironment(scene.environment);
   validatePost(scene.post);
-  validateSceneEffects(scene.effects,new Set(nodes.keys()));
+  validateSceneEffects(scene.effects,new Set(nodes.keys()),scene.effectLimits);
   return scene;
 }
 

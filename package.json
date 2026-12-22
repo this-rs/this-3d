@@ -38,9 +38,17 @@
       "types": "./web/presentation/spatial-audio.d.ts",
       "import": "./web/presentation/spatial-audio.js"
     },
+    "./audio-output": {
+      "types": "./web/presentation/audio-output.d.ts",
+      "import": "./web/presentation/audio-output.js"
+    },
     "./ui-anchors": {
       "types": "./web/presentation/ui-anchors.d.ts",
       "import": "./web/presentation/ui-anchors.js"
+    },
+    "./ui-mirror": {
+      "types": "./web/presentation/ui-mirror.d.ts",
+      "import": "./web/presentation/ui-mirror.js"
     },
     ".": {
       "types": "./web/src/index.d.ts",

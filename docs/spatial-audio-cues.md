@@ -44,7 +44,46 @@ over-budget cues return exactly zero on both channels. A host can also
 leave disconnected IDs out of the next snapshot; the sampler has no
 persistent slots. No sound is played by the sampler.
 
-This is the audio-cue portion only. Adapter-owned sources,
-scheduling/playback, HRTF, occlusion, Doppler and output-driver integration
-are not implied; focus and accessible UI are a separate port, `@this-rs/3d/ui-anchors`. The host
-must smooth gain or apply fades at the cutoff if it needs click-free output.
+## Playing them
+
+`@this-rs/3d/audio-output` plays the cues through Web Audio: one gain a side
+for each source, and nothing else.
+
+```js
+import {createAudioOutput} from '@this-rs/3d/audio-output';
+
+const output = createAudioOutput(audioContext);     // the host's, started on a gesture
+output.attach('bell', bellNode);                    // any AudioNode; silent until its first cue
+output.apply(sampleSpatialAudio(listener, sources, {outputAvailable: true}));  // each frame
+```
+
+A source is made one channel first, for its place decides what each side
+hears. One that has no cue is silent. A level glides to its new value in
+`glide` seconds (0.02 unless told otherwise), for a step in the middle of a
+sound is heard as a click; `glide: 0` steps. `destination` puts it before a
+mixer of the host instead of the speakers.
+
+`node scripts/audio-output.mjs` measures it from the other end. A tone is
+played by a real browser into the sound server of the system, what comes out
+of it is recorded, and its level on each side is compared with the one that
+the sampler worked out: 17 places, eight of which turn a directed source from
+the listener to its back, through the inner cone, the outer one and between
+them.
+
+| Engine | Largest difference, of full level |
+| --- | --- |
+| Chrome 158 | 1.0·10⁻⁴ |
+| Firefox 162 | 8.9·10⁻⁸ |
+| WebKitGTK 2.52.6 | 2.2·10⁻⁷ |
+
+With `--render` the same places go through Chrome's offline renderer, which
+needs no sound server and is what every pull request runs (2.4·10⁻⁷); it also
+checks that a glide leaves no click, where a step does.
+
+## Limits
+
+No HRTF, occlusion, reverberation or Doppler: left and right only, so a source
+ahead and one behind sound the same. No scheduling, no loading or decoding of
+sounds. The recording is taken where the system would hand it to a sound card:
+no loudspeaker and no ear. Focus and accessible UI are a separate port,
+[`@this-rs/3d/ui-anchors`](ui-anchors.md).

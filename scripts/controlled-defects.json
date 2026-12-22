@@ -8465,6 +8465,421 @@
    "fails": [
     "what the others did last is what they do next: fewer predictions made again, and the others nearer to where they are"
    ]
+  },
+  {
+   "id": "mirror-elements-made-again",
+   "issue": 315,
+   "why": "Every change makes the elements again: a screen reader never announces a status, and reads the target in focus from the start.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "        let entry=held.get(item.id);\n",
+   "replace": "        let entry=undefined;held.get(item.id)?.element.remove();\n",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "Error"
+   ]
+  },
+  {
+   "id": "mirror-box-state-kept-to-itself",
+   "issue": 315,
+   "why": "The mirror does not show that a box is ticked.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "          if(item.role==='checkbox')element.checked=item.checked===true;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "checked"
+   ]
+  },
+  {
+   "id": "mirror-a-stop-for-each-target",
+   "issue": 315,
+   "why": "Tab stops at every target of the board.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "element.tabIndex=item.id===stop?0:-1;",
+   "replace": "element.tabIndex=0;",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "stops"
+   ]
+  },
+  {
+   "id": "mirror-focus-not-followed",
+   "issue": 315,
+   "why": "The focus of the page does not follow that of the ring.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "if(lost)stage.focus({preventScroll:true});else settle();",
+   "replace": "if(lost)stage.focus({preventScroll:true});",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "DOM focus is where the ring says"
+   ]
+  },
+  {
+   "id": "mirror-lost-focus-lands-nowhere",
+   "issue": 315,
+   "why": "Focus that is lost falls to the top of the page.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "if(lost)stage.focus({preventScroll:true});else settle();",
+   "replace": "settle();",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "'stage'"
+   ]
+  },
+  {
+   "id": "mirror-a-finger-counts-twice",
+   "issue": 315,
+   "why": "The focus that a pointer gives before its click counts as a choice of its own.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "if(!moving&&event.timeStamp-pointed>POINTED&&id!==undefined",
+   "replace": "if(!moving&&id!==undefined",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "direct"
+   ]
+  },
+  {
+   "id": "mirror-not-a-tool-bar",
+   "issue": 315,
+   "why": "The targets are in no tool bar: a screen reader keeps the keys of the game.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "  controls.setAttribute('role','toolbar');\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "the targets are in a tool bar"
+   ]
+  },
+  {
+   "id": "anchor-box-state-not-said",
+   "issue": 315,
+   "why": "Whether a box is ticked is not in the description.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "...(item.role==='checkbox'?{checked:item.checked===true}:{})",
+   "replace": "...{}",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "a box says whether it is ticked, and a target can be chosen by its name, as assistive technology does"
+   ]
+  },
+  {
+   "id": "anchor-chosen-though-disabled",
+   "issue": 315,
+   "why": "A target that is disabled or out of view can be chosen by name.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "      if(!focusable().some(item=>item.id===id))return events;\n",
+   "replace": "",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "a box says whether it is ticked, and a target can be chosen by its name, as assistive technology does"
+   ]
+  },
+  {
+   "id": "anchor-choice-always-activates",
+   "issue": 315,
+   "why": "A target that is only looked at is activated.",
+   "file": "web/presentation/ui-anchors.js",
+   "find": "      if(activate)events.push({type:'activate',id});",
+   "replace": "      events.push({type:'activate',id});",
+   "tests": [
+    "test/ui-anchors.test.mjs"
+   ],
+   "fails": [
+    "a box says whether it is ticked, and a target can be chosen by its name, as assistive technology does"
+   ]
+  },
+  {
+   "id": "input-strike-between-samples-lost",
+   "issue": 315,
+   "why": "A key struck between two samples is lost though asked for.",
+   "file": "web/presentation/input-actions.js",
+   "find": "            if (pulses && !nextSlots.has(slot)) struck.add(target.action);\n",
+   "replace": "",
+   "tests": [
+    "test/input-actions.test.mjs"
+   ],
+   "fails": [
+    "a press that begins and ends between two samples is told as both when pulses are kept, once, and changes nothing else"
+   ]
+  },
+  {
+   "id": "input-strike-told-unasked",
+   "issue": 315,
+   "why": "A key struck between two samples is told to a host that did not ask for it.",
+   "file": "web/presentation/input-actions.js",
+   "find": "            if (pulses && !nextSlots.has(slot)) struck.add(target.action);\n",
+   "replace": "            if (!nextSlots.has(slot)) struck.add(target.action);\n",
+   "tests": [
+    "test/input-actions.test.mjs"
+   ],
+   "fails": [
+    "a press that begins and ends between two samples is told as both when pulses are kept, once, and changes nothing else"
+   ]
+  },
+  {
+   "id": "input-strike-survives-a-lost-focus",
+   "issue": 315,
+   "why": "A key struck before the window lost focus is told after.",
+   "file": "web/presentation/input-actions.js",
+   "find": "          struck.clear();\n",
+   "replace": "",
+   "tests": [
+    "test/input-actions.test.mjs"
+   ],
+   "fails": [
+    "a press that begins and ends between two samples is told as both when pulses are kept, once, and changes nothing else"
+   ]
+  },
+  {
+   "id": "trial-any-order-will-do",
+   "issue": 315,
+   "why": "The trial of a real device does not look at the order of the actions.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": "const right = () => history.length <= EXPECTED.length && history.every((edge, k) => edge === EXPECTED[k]);",
+   "replace": "const right = () => history.length <= EXPECTED.length;",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "a wrong step is a wrong history, whatever comes after it"
+   ]
+  },
+  {
+   "id": "trial-half-a-stick-will-do",
+   "issue": 315,
+   "why": "The trial takes a stick pushed half way for one pushed all the way.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": "moved ||= x > .95;",
+   "replace": "moved ||= x > .3;",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "a hand is slow, quick, or both: the same actions come out, and the stick must have gone all the way and back"
+   ]
+  },
+  {
+   "id": "trial-a-mouse-for-a-finger",
+   "issue": 315,
+   "why": "The trial takes a mouse for a finger.",
+   "file": "web/examples/devices/devices.js",
+   "find": "    if (event.pointerType !== 'touch') { at('note').textContent = say.mouse; return; }\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/devices-browser.cjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "audio-sides-crossed",
+   "issue": 315,
+   "why": "Left is played on the right.",
+   "file": "web/presentation/audio-output.js",
+   "find": "left.connect(sides,0,0);right.connect(sides,0,1);",
+   "replace": "left.connect(sides,0,1);right.connect(sides,0,0);",
+   "tests": [
+    "test/audio-output.test.mjs"
+   ],
+   "fails": [
+    "each source has its own two levels, a level is told once, and one that has no cue is silent"
+   ]
+  },
+  {
+   "id": "audio-no-glide",
+   "issue": 315,
+   "why": "Levels jump: a sound that stops is heard to click.",
+   "file": "web/presentation/audio-output.js",
+   "find": "    if(glide)param.setTargetAtTime",
+   "replace": "    if(glide<0)param.setTargetAtTime",
+   "command": [
+    "node",
+    "scripts/audio-output.mjs",
+    "--render"
+   ],
+   "fails": [
+    "a source that stops"
+   ]
+  },
+  {
+   "id": "audio-glide-too-slow",
+   "issue": 315,
+   "why": "Levels take a hundred times as long as was said.",
+   "file": "web/presentation/audio-output.js",
+   "find": "glide/Math.log(100)",
+   "replace": "glide*100/Math.log(100)",
+   "command": [
+    "node",
+    "scripts/audio-output.mjs",
+    "--render"
+   ],
+   "fails": [
+    "heard"
+   ]
+  },
+  {
+   "id": "audio-two-channels-kept",
+   "issue": 315,
+   "why": "A sound of two channels keeps them: one side of it is never heard on the other.",
+   "file": "web/presentation/audio-output.js",
+   "find": "      one.channelCount=1;one.channelCountMode='explicit';\n",
+   "replace": "      left.channelCount=right.channelCount=1;left.channelCountMode=right.channelCountMode='explicit';left.channelInterpretation=right.channelInterpretation='discrete';\n",
+   "command": [
+    "node",
+    "scripts/audio-output.mjs",
+    "--render"
+   ],
+   "fails": [
+    "one side of a sound of two channels"
+   ]
+  },
+  {
+   "id": "audio-source-without-cue-goes-on",
+   "issue": 315,
+   "why": "A source that is no longer told of goes on at its last level.",
+   "file": "web/presentation/audio-output.js",
+   "find": "      for(const [id,voice] of voices){\n",
+   "replace": "      for(const [id,voice] of voices){\n        if(!by.has(id))continue;\n",
+   "tests": [
+    "test/audio-output.test.mjs"
+   ],
+   "fails": [
+    "each source has its own two levels, a level is told once, and one that has no cue is silent"
+   ]
+  },
+  {
+   "id": "scene-limit-not-applied",
+   "issue": 315,
+   "why": "The particle limit of a scene is read and not applied.",
+   "file": "web/src/scene-v2.js",
+   "find": "createSceneEffects(source.effects,objects,scene,source.effectLimits)",
+   "replace": "createSceneEffects(source.effects,objects,scene)",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "a scene that declares a limit is built within it: what is drawn is counted at every time, by who asked first"
+   ]
+  },
+  {
+   "id": "scene-limit-without-priority",
+   "issue": 315,
+   "why": "The limit is shared without regard to who comes first.",
+   "file": "web/src/scene-effects.js",
+   "find": "sim:normalizeParticles(e),priority:e.priority}",
+   "replace": "sim:normalizeParticles(e)}",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "a scene that declares a limit is built within it: what is drawn is counted at every time, by who asked first"
+   ]
+  },
+  {
+   "id": "scene-limit-spent-on-what-is-off",
+   "issue": 315,
+   "why": "An emitter that is off takes its share of the limit.",
+   "file": "web/src/scene-effects.js",
+   "find": "e=>e.kind==='particles'&&e.enabled!==false",
+   "replace": "e=>e.kind==='particles'",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "a scene that declares a limit is built within it: what is drawn is counted at every time, by who asked first"
+   ]
+  },
+  {
+   "id": "scene-limit-half-a-particle",
+   "issue": 315,
+   "why": "A limit that is not a whole number is admitted.",
+   "file": "web/src/scene-effects-schema.js",
+   "find": "req(I(0,MAX_PARTICLES_TOTAL)(limits.maxParticles)",
+   "replace": "req(N(0,MAX_PARTICLES_TOTAL)(limits.maxParticles)",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "limits of the scene are admitted and refused as by the Rust twin"
+   ]
+  },
+  {
+   "id": "native-scene-limit-unknown-field",
+   "issue": 315,
+   "why": "The Rust validator lets an unknown limit through.",
+   "file": "crates/optics/src/effects.rs",
+   "find": "                name == \"maxParticles\",\n",
+   "replace": "                !name.is_empty(),\n",
+   "command": [
+    "cargo",
+    "test",
+    "--quiet",
+    "--locked",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "effects"
+   ],
+   "fails": [
+    "shared_limits_are_admitted_and_refused_alike"
+   ]
+  },
+  {
+   "id": "mirror-reader-click-dropped",
+   "issue": 315,
+   "why": "A click without a pointer, which is how a screen reader activates, is dropped.",
+   "file": "web/presentation/ui-mirror.js",
+   "find": "      onChoose?.(id,event);",
+   "replace": "      if(event.detail)onChoose?.(id,event);",
+   "command": [
+    "node",
+    "scripts/ui-anchors-browser.cjs"
+   ],
+   "fails": [
+    "stops"
+   ]
+  },
+  {
+   "id": "trial-unknown-layout-guessed",
+   "issue": 315,
+   "why": "The trial reads a gamepad whose layout the browser does not know.",
+   "file": "web/examples/devices/devices.js",
+   "find": "at('note').textContent = `${say.unmapped} (${pad.id})`; continue; }",
+   "replace": "at('note').textContent = `${say.unmapped} (${pad.id})`; }",
+   "command": [
+    "node",
+    "scripts/devices-browser.cjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
   }
  ]
 }

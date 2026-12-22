@@ -29,6 +29,8 @@ export function createInputActionSampler<A extends string>(
     readonly initialTick?: number; readonly focused?: boolean;
     /** Per analog control, 0..0.9: values at or inside it read zero, the rest is rescaled to reach 1. Default 0. */
     readonly deadzone?: number;
+    /** Tell an action pressed and let go between two samples as pressed and released, instead of not at all. Default false. */
+    readonly pulses?: boolean;
   },
 ): {
   readonly epoch: number;

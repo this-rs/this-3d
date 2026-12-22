@@ -13,7 +13,7 @@ Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 
 | kind | main fields | notes |
 | --- | --- | --- |
-| `particles` | `emitter` point/box/sphere/cone, `position`, `extent`, `radius`, `angle`, `direction`, `rate`, `lifetime`, `speed [min,max]`, `gravity`, `sizeOverLife`, `alphaOverLife`, `colorOverLife` (2..8 evenly spaced samples), `sprite` disc/star/smoke, `blend` | `ceil(rate*lifetime) <= 20000` per effect, 100000 per scene. One `Points` draw call, sprite drawn procedurally in the fragment shader. |
+| `particles` | `emitter` point/box/sphere/cone, `position`, `extent`, `radius`, `angle`, `direction`, `rate`, `lifetime`, `speed [min,max]`, `gravity`, `sizeOverLife`, `alphaOverLife`, `colorOverLife` (2..8 evenly spaced samples), `sprite` disc/star/smoke, `blend`, `priority` (−1000..1000) | `ceil(rate*lifetime) <= 20000` per effect, 100000 per scene. One `Points` draw call, sprite drawn procedurally in the fragment shader. |
 | `decals` | `size [w,h]` (required), `position`, `normal`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat quad laid on the surface with polygon offset. It is not a projection onto curved geometry. |
 | `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | Camera-facing ribbon following the node's world position, tapering to zero over `duration`. |
 | `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | Always faces the camera. Without a DOM, text billboards draw nothing. |
@@ -49,13 +49,27 @@ to `update`.
 
 An emitter is bounded on its own (`rate × lifetime`, at most 20,000), and
 validation refuses a document whose emitters could hold more than 100,000
-particles together. Below that refusal a host can share a smaller budget: `allocateParticleQuota(emitters, {maxParticles})` from
-`@this-rs/3d/scene-effects-sim` shares a budget between normalized emitters.
-Highest `priority` first, then by identifier, each is granted what it asks
-for until the budget runs out. A reduced emitter emits more slowly, so its
-particles still live their whole life and never more than `maxParticles` are
-alive in total, at any time. The result is plain data and as stateless as its
-source: a time alone gives the state, before or after a restore.
+particles together. A scene that wants less says so at its root:
+
+```json
+{"version": "2", "effectLimits": {"maxParticles": 380}, "effects": [
+  {"id": "sparks", "kind": "particles", "rate": 150, "lifetime": 2, "priority": 5},
+  {"id": "smoke", "kind": "particles", "rate": 50, "lifetime": 2}]}
+```
+
+`buildSceneV2` and `mountSceneV2` then share that many between the emitters
+that are enabled. Highest `priority` first (0 unless stated), then by
+identifier, each is granted what it asks for until the budget runs out. A
+reduced emitter emits more slowly, so its particles still live their whole
+life; one that is left with nothing is there and empty. `effects.quota` lists
+`{id, requested, granted}`. Never more than `maxParticles` are alive in total,
+at any time, and the buffers are of that size. A document that says nothing is
+built as it always was.
+
+A host that builds its own emitters calls the same function,
+`allocateParticleQuota(emitters, {maxParticles})` from
+`@this-rs/3d/scene-effects-sim`. The result is plain data and as stateless as
+its source: a time alone gives the state, before or after a restore.
 
 ```js
 const plan = allocateParticleQuota(
@@ -70,8 +84,12 @@ total never exceeds 380 while the unbounded scene reaches 500, a reduced
 emitter is full in steady state and its oldest particle reaches the end of
 its life; the plan read back from JSON gives the same particles at the same
 time. A world stepped beside effects that are off, on, or under quota gives
-the same receipts, journal and checkpoint. The budget is not applied by
-`buildSceneV2`: a host that wants it calls it.
+the same receipts, journal and checkpoint. A document with a limit of 380 is
+built and counted at 66 times over nine seconds: 380 at most are drawn, where
+450 are without it, and the emitter that comes first is the same to the bit.
+Ten documents with a limit are accepted or refused alike by the Rust validator
+and the JavaScript one. The limit counts particles only: trails, water and
+volumes are not in it, and it says nothing of how long a frame takes.
 
 ```js
 const built = buildSceneV2({version: '2', nodes: [...], effects: [

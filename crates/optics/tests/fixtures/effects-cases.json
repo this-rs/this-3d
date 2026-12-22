@@ -49,5 +49,17 @@
     {"why": "null value", "effects": [{"id": "a", "kind": "volume", "density": null}]},
     {"why": "not an array", "effects": {"id": "a"}},
     {"why": "too many effects", "generate": 65}
+  ],
+  "limits": [
+    {"why": "a limit shared by priority", "valid": true, "effects": [{"id": "smoke", "kind": "particles", "rate": 80, "lifetime": 1, "priority": -1}, {"id": "sparks", "kind": "particles", "rate": 50, "lifetime": 1, "priority": 2.5}], "effectLimits": {"maxParticles": 100}},
+    {"why": "no particle at all", "valid": true, "effects": [{"id": "smoke", "kind": "particles", "rate": 80, "lifetime": 1}], "effectLimits": {"maxParticles": 0}},
+    {"why": "a limit with nothing to limit", "valid": true, "effects": [], "effectLimits": {"maxParticles": 100000}},
+    {"why": "more than a scene may hold", "valid": false, "effects": [], "effectLimits": {"maxParticles": 100001}},
+    {"why": "half a particle", "valid": false, "effects": [], "effectLimits": {"maxParticles": 1.5}},
+    {"why": "a limit that is none", "valid": false, "effects": [], "effectLimits": {}},
+    {"why": "limits that are a list", "valid": false, "effects": [], "effectLimits": [100]},
+    {"why": "unknown limit", "valid": false, "effects": [], "effectLimits": {"maxParticles": 10, "maxDecals": 3}},
+    {"why": "a priority out of range", "valid": false, "effects": [{"id": "smoke", "kind": "particles", "rate": 80, "lifetime": 1, "priority": 1001}], "effectLimits": {"maxParticles": 10}},
+    {"why": "a priority on something else", "valid": false, "effects": [{"id": "d", "kind": "decals", "size": [1, 1], "priority": 1}], "effectLimits": {"maxParticles": 10}}
   ]
 }
