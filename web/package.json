@@ -57,6 +57,18 @@
       "types": "./support/cell-publication.d.ts",
       "import": "./support/cell-publication.js"
     },
+    "./cell-tiles": {
+      "types": "./support/cell-tiles.d.ts",
+      "import": "./support/cell-tiles.js"
+    },
+    "./cell-loader": {
+      "types": "./support/cell-loader.d.ts",
+      "import": "./support/cell-loader.js"
+    },
+    "./cell-loader/node": {
+      "types": "./support/cell-loader.d.ts",
+      "node": "./support/cell-loader-node.js"
+    },
     "./scene-editor": {
       "types": "./src/scene-editor.d.ts",
       "import": "./src/scene-editor.js"
