@@ -262,8 +262,8 @@
    "issue": 169,
    "why": "the same identity may be born twice in one batch",
    "file": "web/src/world.js",
-   "find": "births.has(body))||adding.has(body)||atTick!==current||",
-   "replace": "births.has(body))||atTick!==current||",
+   "find": "        if(!free||adding.has(body)||atTick!==current||",
+   "replace": "        if(!free||atTick!==current||",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -276,8 +276,8 @@
    "issue": 169,
    "why": "a restored world does not know which reserved bodies were born",
    "file": "web/src/world.js",
-   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size,'snapshot births')",
-   "replace": "[],reserved.size,'snapshot births')",
+   "find": "snapshot.spawned===undefined?[]:snapshot.spawned,reserved.size+MAX_BODIES,'snapshot births')",
+   "replace": "[],reserved.size+MAX_BODIES,'snapshot births')",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -346,8 +346,8 @@
    "issue": 169,
    "why": "an entity the world does not hold is silently dropped",
    "file": "web/src/entities.js",
-   "find": "        if(!pose){absent.push(node.id);continue;}",
-   "replace": "        if(!pose){continue;}",
+   "find": "          if(!pose){absent.push(id);continue;}",
+   "replace": "          if(!pose){continue;}",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -6502,6 +6502,447 @@
    ],
    "fails": [
     "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "assembly-born-without-joint",
+   "issue": 306,
+   "why": "The bodies of an assembly are born, their joints are not.",
+   "file": "web/src/world.js",
+   "find": "          if(world.props.has(j.a)&&world.props.has(j.b))join(j,joining.get(index));",
+   "replace": "          if(false)join(j,joining.get(index));",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick",
+    "a born assembly moves bit for bit like the same one written in the document"
+   ]
+  },
+  {
+   "id": "assembly-half-born",
+   "issue": 306,
+   "why": "A birth batch may name one body of an assembly and not the others.",
+   "file": "web/src/world.js",
+   "find": "          if(!adding.has(id))throw new TypeError('Invalid host spawn: '+body+' is jointed to '+id+', which is not born with it');",
+   "replace": "          if(!adding.has(id))continue;",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-half-retired",
+   "issue": 306,
+   "why": "A removal batch may name one body of an assembly and leave the others.",
+   "file": "web/src/world.js",
+   "find": "        if(world.props.has(id)&&!removing.has(id))throw new TypeError('Invalid host despawn: '+body+' is jointed to '+id+', which stays');",
+   "replace": "        if(world.props.has(id)&&!removing.has(id))continue;",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-joints-need-not-meet",
+   "issue": 306,
+   "why": "The joints of a born assembly are not checked with the poses the host gives.",
+   "file": "web/src/world.js",
+   "find": "      for(const [index,poses] of joining)validateJoint(joints[index],poses);",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-checked-where-authored",
+   "issue": 306,
+   "why": "The joints of a born assembly are checked with the poses of the document instead of those of the birth.",
+   "file": "web/src/world.js",
+   "find": "          joining.set(index,[adding.get(j.a)??authoredPose(j.a),adding.get(j.b)??authoredPose(j.b)]);",
+   "replace": "          joining.set(index,[authoredPose(j.a),authoredPose(j.b)]);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical"
+   ]
+  },
+  {
+   "id": "assembly-ball-joint-anywhere",
+   "issue": 306,
+   "why": "A ball joint is born whatever the distance between its two ends.",
+   "file": "web/src/physics.js",
+   "find": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)throw new TypeError('Spherical joint anchors must initially meet');",
+   "replace": "  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1)throw new TypeError('Spherical joint anchors must initially meet');",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "half an assembly, one that is not assembled and a batch refused at its end leave checkpoint and journal identical",
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-on-a-moving-body",
+   "issue": 306,
+   "why": "A reserved body may be jointed to a body that moves.",
+   "file": "web/src/world.js",
+   "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
+   "replace": "    const admissible=id=>hosted(id)||!reserved.has(id);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-on-a-streamed-cell",
+   "issue": 306,
+   "why": "A reserved body may be jointed to a cell that comes and goes.",
+   "file": "web/src/world.js",
+   "find": "    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));",
+   "replace": "    const admissible=id=>hosted(id)||!born||bodySpecs.get(id)?.mode==='fixed';",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-too-large-to-be-born",
+   "issue": 306,
+   "why": "A document may link more bodies than one tick can give birth to.",
+   "file": "web/src/world.js",
+   "find": "    if(assembly.bodies.size>MAX_BIRTHS)throw new RangeError('Assembly exceeds the births of one tick');\n",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-chain-is-not-one",
+   "issue": 306,
+   "why": "Two joints that share a body make two assemblies.",
+   "file": "web/src/world.js",
+   "find": "      for(const id of known?.bodies??[])assembly.bodies.add(id);\n",
+   "replace": "",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-restored-without-joint",
+   "issue": 306,
+   "why": "A checkpoint that lost a joint is restored.",
+   "file": "web/src/world.js",
+   "find": "      if(world.world.impulseJoints.len()!==joints.filter(j=>world.props.has(j.a)&&world.props.has(j.b)).length)",
+   "replace": "      if(world.world.impulseJoints.len()<0)",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-restored-from-two-ticks",
+   "issue": 306,
+   "why": "A checkpoint whose assembly was born at two ticks is restored.",
+   "file": "web/src/world.js",
+   "find": "        if(new Set(Array.from(ids,id=>births.get(id)?.tick)).size>1||",
+   "replace": "        if(",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "a document cannot joint a reserved body to one that moves or comes and goes; a forged checkpoint is refused"
+   ]
+  },
+  {
+   "id": "assembly-never-leaves",
+   "issue": 306,
+   "why": "A body that a joint holds can never be retired.",
+   "file": "web/src/world.js",
+   "find": "    const jointEndpoints=new Set(joints.filter(j=>!jointed(j)).flatMap(j=>[j.a,j.b]));",
+   "replace": "    const jointEndpoints=new Set(joints.flatMap(j=>[j.a,j.b]));",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick",
+    "births and retirements of assemblies replay cold and from every checkpoint of their life",
+    "what is left of an assembly after a loss can be retired; a joint never outlives an end"
+   ]
+  },
+  {
+   "id": "assembly-placed-body-by-body",
+   "issue": 306,
+   "why": "Turning an assembly turns the named body and leaves the others where they were.",
+   "file": "web/src/entities.js",
+   "find": "    const node=nodes.get(body),offset=turn(motion,at(node).map((v,i)=>v-from[i]));",
+   "replace": "    const node=nodes.get(body),offset=at(node).map((v,i)=>v-from[i]);",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "an assembly is born with its joint in one tick, swings like the pendulum it is, and leaves in one tick"
+   ]
+  },
+  {
+   "id": "assembly-described-by-joint",
+   "issue": 306,
+   "why": "Two joints that share a body are described as two assemblies.",
+   "file": "web/src/entities.js",
+   "find": "    const met=rows.filter(row=>bodies.some(id=>row.bodies.has(id))),",
+   "replace": "    const met=rows.filter(row=>false&&bodies.some(id=>row.bodies.has(id))),",
+   "tests": [
+    "test/entity-assemblies.test.mjs"
+   ],
+   "fails": [
+    "reserved bodies linked by joints are one assembly, described from the document"
+   ]
+  },
+  {
+   "id": "admission-of-a-document-name",
+   "issue": 306,
+   "why": "An admitted identity may take the name of a node of the document.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&isSceneId(body)&&!world.props.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-any-string",
+   "issue": 306,
+   "why": "An admitted identity may have a name no node could have.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&!documentIds.has(body)&&!world.props.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-a-name-in-use",
+   "issue": 306,
+   "why": "An identity the world already holds may be admitted again.",
+   "file": "web/src/world.js",
+   "find": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);",
+   "replace": "          :isModel(like)&&isSceneId(body)&&!documentIds.has(body);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-of-any-model",
+   "issue": 306,
+   "why": "Any body of the document serves as a model.",
+   "file": "web/src/world.js",
+   "find": "    const isModel=id=>reserved.has(id)&&!streamed.has(id)&&!assemblies.has(id);",
+   "replace": "    const isModel=id=>authoredBodies.has(id);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds",
+    "a checkpoint names the admitted identities it holds and nothing it does not"
+   ]
+  },
+  {
+   "id": "admission-without-budget",
+   "issue": 306,
+   "why": "Identities are admitted beyond 256 bodies.",
+   "file": "web/src/world.js",
+   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||colliderCount+copies>MAX_COLLIDERS)",
+   "replace": "      if(colliderCount+copies>MAX_COLLIDERS)",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-forgets-who-leaves",
+   "issue": 306,
+   "why": "The budget does not count the bodies that leave in the same tick.",
+   "file": "web/src/world.js",
+   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||",
+   "replace": "      if(world.props.size+adding.size>MAX_BODIES||",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "what cannot be admitted leaves checkpoint and journal identical, whatever else the batch holds"
+   ]
+  },
+  {
+   "id": "admission-unseen-by-sensors",
+   "issue": 306,
+   "why": "A sensor does not see an identity admitted after the world was created.",
+   "file": "web/src/world.js",
+   "find": "        if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}",
+   "replace": "        if(spawns.some(spawn=>spawn.like!==undefined))listBodies();",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-unseen-by-queries",
+   "issue": 306,
+   "why": "Queries and actors do not see an identity admitted after the world was created.",
+   "file": "web/src/world.js",
+   "find": "        if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}",
+   "replace": "        if(spawns.some(spawn=>spawn.like!==undefined))compilePairs();",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-never-forgotten",
+   "issue": 306,
+   "why": "The world keeps the birth of every identity it has seen.",
+   "file": "web/src/world.js",
+   "find": "sceneNodes.delete(id);dynamicBodies.delete(id);births.delete(id);}",
+   "replace": "sceneNodes.delete(id);dynamicBodies.delete(id);}",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-tombstone-kept",
+   "issue": 306,
+   "why": "The world keeps the removal of every identity it has seen.",
+   "file": "web/src/world.js",
+   "find": "      for(const event of despawned)if(!admitted.has(event.id))tombstones.set(event.id,structuredClone(event));",
+   "replace": "      for(const event of despawned)tombstones.set(event.id,structuredClone(event));",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other",
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-without-generation",
+   "issue": 306,
+   "why": "An admitted identity is born in generation zero.",
+   "file": "web/src/world.js",
+   "find": "    const rigidBodyGeneration=id=>births.get(id)?.tick??0;",
+   "replace": "    const rigidBodyGeneration=id=>births.get(id)?.like===undefined?births.get(id)?.tick??0:0;",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "admission-model-not-saved",
+   "issue": 306,
+   "why": "A checkpoint does not say which body an admitted identity copies.",
+   "file": "web/src/world.js",
+   "find": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like})});",
+   "replace": "births.set(id,{id,tick:tickNow()});",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint names the admitted identities it holds and nothing it does not",
+    "two thousand identities pass through a world whose state does not grow; the run replays cold and from its middle"
+   ]
+  },
+  {
+   "id": "admission-forged-identity",
+   "issue": 306,
+   "why": "A checkpoint may name an admitted identity the physics does not hold.",
+   "file": "web/src/world.js",
+   "find": "isSceneId(row.id)&&!documentIds.has(row.id)&&world.props.has(row.id);",
+   "replace": "isSceneId(row.id)&&!documentIds.has(row.id);",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint names the admitted identities it holds and nothing it does not"
+   ]
+  },
+  {
+   "id": "admission-parts-not-drawn",
+   "issue": 306,
+   "why": "The parts of an admitted identity are not placed.",
+   "file": "web/src/entities.js",
+   "find": "  for(const {id,like} of world.admitted?.()??[])",
+   "replace": "  for(const {id,like} of [])",
+   "tests": [
+    "test/entity-admission.test.mjs"
+   ],
+   "fails": [
+    "an identity the document does not name is admitted into a running world, with a generation, and is a body like any other"
+   ]
+  },
+  {
+   "id": "checkpoint-one-floor-only",
+   "issue": 306,
+   "why": "The crowd that is weighed stands on one floor instead of two.",
+   "file": "web/support/checkpoint-anatomy.mjs",
+   "find": "position: [0, floor === 'flush' ? -.1 : -2.1, 0]",
+   "replace": "position: [0, -2.1, 0]",
+   "tests": [
+    "test/checkpoint-anatomy.test.mjs"
+   ],
+   "fails": [
+    "the bytes of a checkpoint are those of what it holds: a law read from six crowds predicts six others"
+   ]
+  },
+  {
+   "id": "checkpoint-points-not-counted",
+   "issue": 306,
+   "why": "The law of the checkpoint ignores the points kept in contacts with the ground.",
+   "file": "web/support/checkpoint-anatomy.mjs",
+   "find": "        out[mesh ? 'groundPoints' : 'points'] += manifold.numContacts();",
+   "replace": "        out[mesh ? 'groundPoints' : 'points'] += mesh ? 1 : manifold.numContacts();",
+   "tests": [
+    "test/checkpoint-anatomy.test.mjs"
+   ],
+   "fails": [
+    "the bytes of a checkpoint are those of what it holds: a law read from six crowds predicts six others"
    ]
   }
  ]

@@ -115,6 +115,14 @@ export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
   return axes;
 }
 
+// Both ends of a ball joint are one point: what a body born on a joint must
+// already satisfy, so that the solver has nothing to snap.
+export function validateSphericalJoint(anchorA,anchorB,first,second){
+  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100))throw new TypeError('Invalid spherical joint');
+  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
+  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)throw new TypeError('Spherical joint anchors must initially meet');
+}
+
 // The pinned Web backend accepts one shared local axis and locks all relative
 // rotation. Admit coincident anchors and matched body frames rather than snap.
 export function validatePrismaticJoint(anchorA,anchorB,axis,limits,first,second){
@@ -657,7 +665,10 @@ export class PhysicsWorld{
     const point=([x,y,z])=>({x,y,z});
     return this.world.createImpulseJoint(this.R.JointData.spherical(point(anchorA),point(anchorB)),first,second,true);
   }
-  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB,limits){
+  // `poses`: those of the two ends when the caller has already admitted the
+  // joint with them. Read back from the backend they are in single precision,
+  // and a joint admitted at the edge of a tolerance could then be refused.
+  addRevoluteJoint(a,b,anchorA,anchorB,axisA,axisB,limits,poses){
     this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first||!second||a===b||(!first.isDynamic()&&!second.isDynamic()))throw new TypeError('Invalid revolute joint endpoints');
@@ -665,7 +676,7 @@ export class PhysicsWorld{
       const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
       return {position,rotation:[x,y,z,w]};
     };
-    const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,pose(first),pose(second));
+    const [u,v]=validateRevoluteJoint(anchorA,anchorB,axisA,axisB,...(poses??[pose(first),pose(second)]));
     if(limits!==undefined)validateRevoluteLimits(limits);
     const joint=this.world.createImpulseJoint(
       this.R.JointData.revoluteWithAxes(point(anchorA),point(anchorB),point(u),point(v)),first,second,true);
@@ -673,7 +684,7 @@ export class PhysicsWorld{
     if(limits!==undefined)joint.setLimits(limits[0],limits[1]);
     return joint;
   }
-  addPrismaticJoint(a,b,anchorA,anchorB,axis,limits){
+  addPrismaticJoint(a,b,anchorA,anchorB,axis,limits,poses){
     this.#rejectConvexJoint(a,b);
     const first=this.props.get(a)?.body, second=this.props.get(b)?.body;
     if(!first?.isFixed()||!second?.isDynamic())throw new TypeError('Invalid prismatic joint endpoints');
@@ -681,7 +692,7 @@ export class PhysicsWorld{
       const position=xyz(body.translation()), {x,y,z,w}=body.rotation();
       return {position,rotation:[x,y,z,w]};
     };
-    const u=validatePrismaticJoint(anchorA,anchorB,axis,limits,pose(first),pose(second));
+    const u=validatePrismaticJoint(anchorA,anchorB,axis,limits,...(poses??[pose(first),pose(second)]));
     const joint=this.R.JointData.prismatic(point(anchorA),point(anchorB),point(u));
     joint.limitsEnabled=true;
     joint.limits=[...limits];

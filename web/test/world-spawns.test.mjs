@@ -110,7 +110,8 @@ test('source rejects shape, scale, dynamics and joint admissions outside the res
   }
   const attached=structuredClone(doc);
   attached.simulation.joints=[{a:'static',b:'a',anchorA:[0,0,0],anchorB:[0,0,0]}];
-  await rejects(createWorld(attached),/Invalid joint/);
+  // A joint that is born must find its two ends together (entity-assemblies.test.mjs has the rest).
+  await rejects(createWorld(attached),/anchors must initially meet/);
 });
 
 test('checkpoint rejects inconsistent birth metadata for absent, live and tombstoned bodies',async t=>{

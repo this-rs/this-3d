@@ -91,35 +91,45 @@ export function describeEntities(document){
  * Where every node is at the world's committed tick. A root that the world
  * simulates takes its pose from the world; a child is its parent's matrix
  * times its own authored transform. An entity the world does not hold (not
- * born yet, or retired) is listed in `absent` with none of its parts.
+ * born yet, or retired) is listed in `absent` with none of its parts. An
+ * identity the document does not name comes last, with the parts of the
+ * reserved entity it copies: `parcel-3/label` is the `label` of `parcel-3`.
  */
 export function resolveNodePoses(document,world){
   need(document&&typeof document==='object'&&Array.isArray(document.scene?.nodes),'expected a world document');
   need(Number.isInteger(world?.tick)&&typeof world.pose==='function','expected a world');
   const simulated=new Set([...(document.simulation?.bodies??[]),...(document.simulation?.actors??[])].map(entry=>entry.id));
   const {ordered}=hierarchy(document.scene);
-  const placed=new Map(),nodes=[],absent=[];
-  for(const {node,root,parent} of ordered){
-    let position=[...(node.position??[0,0,0])],rotation=rotationOf(node);
-    const scale=scaleOf(node);
-    if(parent===undefined){
-      if(simulated.has(node.id)){
-        const pose=world.pose(node.id);
-        if(!pose){absent.push(node.id);continue;}
-        // The backend's quaternion is single precision: bring it back to unit length.
-        position=[...pose.position];rotation=rotationOf({quaternion:pose.rotation});
+  const nodes=[],absent=[];
+  // One pass over some entries; `named` says how a copy calls each of them.
+  const place=(entries,named)=>{
+    const placed=new Map();
+    for(const {node,root,parent} of entries){
+      const id=named(node.id);
+      let position=[...(node.position??[0,0,0])],rotation=rotationOf(node);
+      const scale=scaleOf(node);
+      if(parent===undefined){
+        if(simulated.has(node.id)){
+          const pose=world.pose(id);
+          if(!pose){absent.push(id);continue;}
+          // The backend's quaternion is single precision: bring it back to unit length.
+          position=[...pose.position];rotation=rotationOf({quaternion:pose.rotation});
+        }
+        placed.set(node.id,{matrix:compose(position,rotation,scale),rotation});
+      }else{
+        const above=placed.get(parent.id);
+        if(!above)continue; // part of an absent entity
+        const matrix=multiply(above.matrix,compose(position,rotation,scale));
+        rotation=combine(above.rotation,rotation);
+        position=[matrix[12],matrix[13],matrix[14]];
+        placed.set(node.id,{matrix,rotation});
       }
-      placed.set(node.id,{matrix:compose(position,rotation,scale),rotation});
-    }else{
-      const above=placed.get(parent.id);
-      if(!above)continue; // part of an absent entity
-      const matrix=multiply(above.matrix,compose(position,rotation,scale));
-      rotation=combine(above.rotation,rotation);
-      position=[matrix[12],matrix[13],matrix[14]];
-      placed.set(node.id,{matrix,rotation});
+      nodes.push({id,entity:named(root.id),position,rotation,matrix:placed.get(node.id).matrix});
     }
-    nodes.push({id:node.id,entity:root.id,position,rotation,matrix:placed.get(node.id).matrix});
-  }
+  };
+  place(ordered,id=>id);
+  for(const {id,like} of world.admitted?.()??[])
+    place(ordered.filter(entry=>entry.root.id===like),part=>part===like?id:id+'/'+part);
   return {tick:world.tick,nodes,absent};
 }
 
@@ -144,6 +154,70 @@ export function despawnEntities(world,ids,atTick){
     need(reference,'entity '+body+' is not a dynamic body the world holds');
     return {body,atTick,generation:reference.generation};
   });
+}
+
+// --- Assemblies -------------------------------------------------------------
+/**
+ * The reserved bodies that joints link together: they are born together and
+ * retired together, with those joints. `anchors` are the fixed bodies of the
+ * document an assembly is jointed to. In document order.
+ */
+export function describeAssemblies(document){
+  need(document&&typeof document==='object'&&Array.isArray(document.scene?.nodes),'expected a world document');
+  const hosted=new Set((document.simulation?.bodies??[]).filter(body=>body.activation==='host').map(body=>body.id));
+  const rows=[];
+  (document.simulation?.joints??[]).forEach((joint,index)=>{
+    const ends=[joint.a,joint.b],bodies=ends.filter(id=>hosted.has(id));
+    if(!bodies.length)return;
+    const met=rows.filter(row=>bodies.some(id=>row.bodies.has(id))),row=met[0]??{bodies:new Set(),joints:[],anchors:new Set()};
+    for(const other of met.slice(1)){
+      for(const id of other.bodies)row.bodies.add(id);
+      for(const id of other.anchors)row.anchors.add(id);
+      row.joints.push(...other.joints);
+      rows.splice(rows.indexOf(other),1);
+    }
+    if(!met.length)rows.push(row);
+    for(const id of ends)(hosted.has(id)?row.bodies:row.anchors).add(id);
+    row.joints.push(index);
+  });
+  return rows.map(row=>({bodies:[...row.bodies].sort(),joints:row.joints.sort((a,b)=>a-b),anchors:[...row.anchors].sort()}));
+}
+/** The assembly a reserved body belongs to, or undefined when no joint holds it. */
+export function assemblyOf(document,id){
+  return describeAssemblies(document).find(row=>row.bodies.includes(id));
+}
+
+const inverse=([x,y,z,w])=>[-x,-y,-z,w];
+const turn=(q,v)=>combine(combine(q,[...v,0]),inverse(q)).slice(0,3);
+/**
+ * The spawn commands that give birth to the whole assembly of a body in one
+ * tick. `placement` puts that body somewhere else, or turned; the others
+ * follow as if the assembly were one rigid thing, so that its joints meet.
+ */
+export function spawnAssembly(document,id,atTick,placement={}){
+  need(Number.isInteger(atTick)&&atTick>=0,'atTick must be a non-negative integer');
+  const assembly=assemblyOf(document,id);
+  need(assembly,'no joint holds '+String(id)+': spawnEntities gives birth to it alone');
+  need(placement&&typeof placement==='object'&&Object.keys(placement).every(key=>key==='position'||key==='rotation'),'invalid placement of '+id);
+  const nodes=new Map(document.scene.nodes.map(node=>[node.id,node]));
+  const at=node=>[...(node.position??[0,0,0])],from=at(nodes.get(id)),rest=rotationOf(nodes.get(id));
+  const position=placement.position??from,rotation=rotationOf({quaternion:placement.rotation??rest});
+  need([position,rotation].every(value=>Array.isArray(value)&&value.every(Number.isFinite)),'invalid placement of '+id);
+  const motion=combine(rotation,inverse(rest));
+  return [id,...assembly.bodies.filter(body=>body!==id)].map(body=>{
+    if(body===id)return {body,atTick,position:[...position],rotation:[...rotation]};
+    const node=nodes.get(body),offset=turn(motion,at(node).map((v,i)=>v-from[i]));
+    return {body,atTick,position:position.map((v,i)=>v+offset[i]),rotation:combine(motion,rotationOf(node))};
+  });
+}
+/** The despawn commands that retire, in one tick, all that the world still holds of the assembly of a body. */
+export function despawnAssembly(world,document,id,atTick){
+  const assembly=assemblyOf(document,id);
+  need(assembly,'no joint holds '+String(id)+': despawnEntities retires it alone');
+  need(typeof world?.rigidBodyReference==='function','expected a world');
+  const held=assembly.bodies.filter(body=>world.rigidBodyReference(body));
+  need(held.length>0,'the world holds nothing of the assembly of '+id);
+  return despawnEntities(world,held,atTick);
 }
 
 // --- Composition instances at run time --------------------------------------
