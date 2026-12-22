@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/asset-animation-transition\/[\w.-]+|examples\/asset-witness\/banner\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
+const files=/^\/(?:examples\/asset-animation-transition\/[\w.-]+|examples\/asset-witness\/banner\.mjs|(?:src|presentation)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const backend=process.env.GL_BACKEND??'software';
 function link(server){
   return new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));

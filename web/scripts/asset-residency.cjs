@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/asset-residency\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|examples\/asset-witness\/banner\.mjs|examples\/loaded-glb-profile\/(?:rig|models)\.mjs|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
+const files=/^\/(?:examples\/asset-residency\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|examples\/asset-witness\/banner\.mjs|examples\/loaded-glb-profile\/(?:rig|models)\.mjs|(?:src|presentation)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const backend=process.env.GL_BACKEND??'software';
 function evaluateWitness(page,phase){
   return page.evaluate(async phase=>{

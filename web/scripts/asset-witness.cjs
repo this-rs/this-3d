@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/asset-witness\/[\w.-]+|src\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/;
+const files=/^\/(?:examples\/asset-witness\/[\w.-]+|(?:src|presentation)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js|node_modules\/@dimforge\/rapier3d-compat\/dist\/rapier\.mjs)$/;
 async function main(){
   const server=createServer(async(req,res)=>{
     const {pathname}=new URL(req.url,'http://127.0.0.1');
