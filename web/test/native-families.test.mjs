@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {CALLS,nativeTrace,worldTrace} from './support/native-world-trace.mjs';
-import {randomMachine,randomWorld} from './support/native-random-world.mjs';
+import {randomCountry,randomMachine,randomWorld} from './support/native-random-world.mjs';
 
 const RUNNER=process.env.THIS_3D_NATIVE_RUNNER, skip=!RUNNER&&'needs THIS_3D_NATIVE_RUNNER';
 const scene=()=>JSON.parse(readFileSync(new URL('../examples/native-conformance/actors.json',import.meta.url)));
@@ -159,6 +159,19 @@ test('what a moving floor and moving bodies of several parts push goes the same 
   }
 });
 
+test('a country laid while the world runs, from a frame that keeps moving, goes the same way in both, to the last bit',{skip},async t=>{
+  const seen={recentrings:0,births:0,retired:0,copies:0,sensed:0}, most={};
+  for(let seed=1;seed<=16;seed++){
+    const fixture=randomCountry(seed,{queries:24}), web=await worldTrace(createWorld,fixture), native=nativeTrace(RUNNER,fixture);
+    native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'country '+seed+', tick '+(i+1)));
+    agree(native,web,most);
+    seen.recentrings+=fixture.origins.length;seen.births+=fixture.spawns.length;seen.retired+=fixture.despawns.length;
+    seen.copies=Math.max(seen.copies,...web.frames.map(({copies=[]})=>copies.length));seen.sensed+=web.frames.reduce((sum,{sensorEvents=[]})=>sum+sensorEvents.length,0);
+  }
+  ok(seen.recentrings>60&&seen.births>300&&seen.retired>100&&seen.copies>12&&seen.sensed>20,JSON.stringify(seen));
+  t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
+});
+
 test('queries of every kind, on every family, answer the same in both',{skip},async t=>{
   const most={};
   for(let seed=101;seed<=116;seed++){const fixture=randomWorld(seed,{ticks:90,queries:24});agree(nativeTrace(RUNNER,fixture),await worldTrace(createWorld,fixture),most);}
@@ -200,6 +213,8 @@ test('the native runner refuses what the World refuses',{skip},async()=>{
     'a surface twice':f=>{sim(f).surfaces.push({...sim(f).surfaces[0]});},'a triangle without an area':f=>{sim(f).surfaces.push({...flat,id:'line',vertices:[0,0,0,1,0,0,2,0,0]});},
     'heights that do not fill the grid':f=>{sim(f).surfaces[0].heights.pop();},'a grid without cells':f=>{sim(f).surfaces[0].cells=[2,0];},
     'a surface that falls':f=>{sim(f).bodies.find(b=>b.id==='tent').mode='dynamic';},'a surface nobody declared':f=>{sim(f).bodies.find(b=>b.id==='tent').shape.surface='tarp';},
+    'a world whose bottom is in the sky':f=>{sim(f).belowWorld=1;},'an apron of nine cells':f=>{sim(f).surfaces[0].apron=9;},'a grid with an apron and no heights for it':f=>{sim(f).surfaces[0].apron=1;},
+    'a streamed body that falls':f=>{Object.assign(sim(f).bodies.find(b=>b.id==='tent'),{activation:'streamed',mode:'dynamic'});},'one that a host may not name':f=>{sim(f).bodies.find(b=>b.id==='ghost').activation='cloud';},
     'a surface that feels':f=>{sim(f).bodies.find(b=>b.id==='tent').sensor=true;},'a hull that falls':f=>{Object.assign(sim(f).bodies.find(b=>b.id==='ghost'),{mode:'dynamic',shape:{kind:'convexHull',points:[[0,0,0],[1,0,0],[0,1,0],[0,0,1]]}});},
   };
   const refused=fixture=>spawnSync(RUNNER,[],{input:JSON.stringify(fixture)}).status!==0;
@@ -227,6 +242,15 @@ test('the native runner refuses what the World refuses',{skip},async()=>{
     ok(refused({...fixture,[list]:[{id:'bad',tick:0,...query}]}),why);
   }
   world.dispose();
+  // What a host asks of a world that runs.
+  const laid=()=>{const f=scene();Object.assign(sim(f).bodies.find(b=>b.id==='tent'),{activation:'streamed'});return f;}, tent=(more={})=>({body:'tent-2',like:'tent',atTick:0,position:[40,0,40],...more});
+  const orders={'an origin between two metres':{origins:[{atTick:0,origin:[.5,0,0]}]},'an origin beyond what is whole':{origins:[{atTick:0,origin:[1e7+1,0,0]}]},'a copy of nobody':{spawns:[tent({like:'nobody'})]},'a copy of one that is there':{spawns:[tent({like:'wall'})]},
+    'one already named':{spawns:[tent({body:'wall'})]},'one that is no name':{spawns:[tent({body:'Tent'})]},'one born too far':{spawns:[tent({position:[4e4,0,0]})]},'one that is no rotation':{spawns:[tent({rotation:[0,0,0,2]})]},
+    'one with a ground that is none':{spawns:[tent({surface:{kind:'heights',cells:[2,2],size:[1,1],heights:[0]}})]},'two of one name':{spawns:[tent(),tent()]},'one retired that is not there':{despawns:[{body:'tent',atTick:0}]},'one retired that stays':{despawns:[{body:'wall',atTick:0}]}};
+  const given=({origins=[],spawns=[],despawns=[]})=>({...(origins[0]?{origin:origins[0].origin}:{}),spawns,despawns}), host=await createWorld(laid().world);
+  equal(refused({...laid(),spawns:[tent()]}),false);
+  for(const [why,order] of Object.entries(orders)){throws(()=>host.step([],given(order)),Error,why);ok(refused({...laid(),...order}),why);}
+  host.step([],given({spawns:[tent()]}));host.dispose();
   // What only a fixture has: commands ahead of time.
   for(const [why,intents] of Object.entries({'nobody':[{actor:'nobody',tick:0,move:[0,0]}],'two at once':[{actor:'walker',tick:0,ticks:9,move:[1,0]},{actor:'walker',tick:8,move:[0,0]}],
     'faster than its pace':[{actor:'walker',tick:0,move:[1,1]}],'after the end':[{actor:'walker',tick:119,ticks:2,move:[1,0]}],'no time':[{actor:'walker',tick:0,ticks:0,move:[1,0]}]}))ok(refused({...scene(),intents}),why);

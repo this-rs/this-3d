@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod actors;
 mod convex;
 mod fast;
+mod fields;
 mod hold;
+mod host;
 mod joints;
 mod queries;
 mod sensors;
@@ -14,7 +16,9 @@ mod surfaces;
 mod wrenches;
 use actors::Walker;
 use convex::{Form, V};
-use hold::Hold;
+use fields::Fields;
+use hold::{Hold, settle};
+use host::{Bodies, Despawn, Life, Orders, Recentring, Spawn};
 use joints::JointSpec;
 use queries::{Answers, Call, Known, QuerySpec, Solids};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
@@ -24,7 +28,7 @@ use wrenches::WrenchSpec;
 pub const CONTRACT: &str = "this-3d.native-conformance/1";
 /// Native-only envelope. The shared web/native conformance format remains strict.
 pub const MECHANISMS: &str = "this-3d.native-mechanisms/1";
-pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
+pub const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_TICKS: u32 = 3600;
 const MAX_WORLD_TICK: u32 = 1_000_000;
 
@@ -71,6 +75,12 @@ struct Fixture {
     sweeps_of_all: Vec<QuerySpec>,
     #[serde(default)]
     wrenches: Vec<WrenchSpec>,
+    #[serde(default)]
+    origins: Vec<Recentring>,
+    #[serde(default)]
+    spawns: Vec<Spawn>,
+    #[serde(default)]
+    despawns: Vec<Despawn>,
 }
 /// What an actor asks for, from the committed state of `tick` on, for `ticks`
 /// steps: the command a web host gives each of these ticks.
@@ -128,6 +138,9 @@ enum Primitive {
 struct Simulation {
     #[serde(default = "gravity")]
     gravity: [f64; 3],
+    /// A body that may fall and is lower than this has left the world.
+    #[serde(default = "below_world", rename = "belowWorld")]
+    below_world: f64,
     #[serde(default)]
     actors: Vec<Actor>,
     #[serde(default)]
@@ -202,6 +215,15 @@ struct Body {
     sensor: Option<bool>,
     #[serde(default, rename = "canSleep", deserialize_with = "present_value")]
     can_sleep: Option<bool>,
+    #[serde(default, deserialize_with = "present_value")]
+    activation: Option<Activation>,
+}
+/// A body that is there only once a host has published it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Activation {
+    Host,
+    Streamed,
 }
 fn collision_groups<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -485,6 +507,9 @@ impl Node {
 fn gravity() -> [f64; 3] {
     [0., -9.81, 0.]
 }
+fn below_world() -> f64 {
+    -4.
+}
 fn density() -> f64 {
     1.
 }
@@ -516,16 +541,15 @@ fn vec3(v: [f64; 3]) -> Vector {
     Vector::new(v[0] as f32, v[1] as f32, v[2] as f32)
 }
 impl Path {
-    fn position_at(&self, tick: u32) -> Vector {
+    /// Told from the document.
+    fn position_at(&self, tick: u32) -> V {
         let i = self.keys.partition_point(|k| k.tick <= tick);
         let a = &self.keys[i - 1];
         let Some(b) = self.keys.get(i) else {
-            return vec3(a.position);
+            return a.position;
         };
         let fraction = f64::from(tick - a.tick) / f64::from(b.tick - a.tick);
-        vec3(std::array::from_fn(|i| {
-            a.position[i] + (b.position[i] - a.position[i]) * fraction
-        }))
+        std::array::from_fn(|i| a.position[i] + (b.position[i] - a.position[i]) * fraction)
     }
 }
 struct ValidatedNode<'a> {
@@ -583,6 +607,9 @@ impl Document {
         }
         if sim.gravity[0] != 0. || sim.gravity[2] != 0. || !within([sim.gravity[1]], -100., 0.) {
             return Err(invalid("Expected downward Y gravity"));
+        }
+        if !within([sim.below_world], -1e6, 0.) {
+            return Err(invalid("Expected belowWorld from -1000000 to 0"));
         }
         let mut nodes = BTreeMap::new();
         for n in &self.scene.nodes {
@@ -658,6 +685,28 @@ impl Document {
                     "Native canSleep is false on a dynamic body, or absent",
                 ));
             }
+            // What a host publishes: as `web/src/world-document.js` admits it.
+            let plain = b.sensor.is_none() && b.velocity.is_none() && b.can_sleep.is_none();
+            let admitted = match b.activation {
+                None => true,
+                Some(Activation::Streamed) => plain && b.mode == Mode::Fixed && b.density == 1.,
+                Some(Activation::Host) => {
+                    plain
+                        && b.mode == Mode::Dynamic
+                        && b.collision_groups.is_none()
+                        && (b.density, b.friction, b.restitution) == (1., friction(), 0.)
+                        && matches!(
+                            b.shape,
+                            Shape::Box { .. } | Shape::Sphere { .. } | Shape::Capsule { .. }
+                        )
+                }
+            };
+            if !admitted {
+                return Err(invalid(format!(
+                    "Invalid activation of native body: {}",
+                    b.id
+                )));
+            }
             let shape_valid = match &b.shape {
                 Shape::Compound { parts } => {
                     if !(1..=16).contains(&parts.len()) {
@@ -727,6 +776,12 @@ impl Document {
             .filter(|b| matches!(b.shape, Shape::ConvexHull { .. } | Shape::Surface { .. }))
             .map(|b| b.id.as_str())
             .collect();
+        let reserved: BTreeSet<_> = sim
+            .bodies
+            .iter()
+            .filter(|b| b.activation.is_some())
+            .map(|b| b.id.as_str())
+            .collect();
         // Prepare every joint before inserting any body into Rapier.
         let joints = sim
             .joints
@@ -737,6 +792,9 @@ impl Document {
                 }
                 if sheets.contains(joint.a.as_str()) || sheets.contains(joint.b.as_str()) {
                     return Err(invalid("A native hull or surface does not support joints"));
+                }
+                if reserved.contains(joint.a.as_str()) || reserved.contains(joint.b.as_str()) {
+                    return Err(invalid("A native joint does not hold a reserved body"));
                 }
                 joint.prepare(mechanisms, &nodes, &bodies)
             })
@@ -761,7 +819,13 @@ pub struct Trace {
 #[derive(Debug, Serialize)]
 struct Frame {
     tick: u32,
+    /// Where the frame is, once it was put elsewhere: every place is told from there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<V>,
     poses: Vec<Option<Pose>>,
+    /// The bodies that the document does not name, by ID.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<Pose>,
     despawned: Vec<Removal>,
     #[serde(rename = "sensorEvents", skip_serializing_if = "Vec::is_empty")]
     sensor_events: Vec<SensorEvent>,
@@ -844,11 +908,17 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         &known,
     )?;
     let mut wrench_schedule = wrenches::schedule(&fixture.wrenches, fixture.ticks, &authored)?;
+    let mut orders = host::schedule(
+        &fixture.origins,
+        &fixture.despawns,
+        &fixture.spawns,
+        fixture.ticks,
+    )?;
     let intents = intended(&fixture.intents, fixture.ticks, &actors)?;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = STEP as f32;
-    let (_, ground) = physics.insert(RigidBodyBuilder::fixed(), ground.friction(0.95));
+    let (ground_body, ground) = physics.insert(RigidBodyBuilder::fixed(), ground.friction(0.95));
     // Born in the order of the document, moved in the order of their names.
     let mut random = Random::new(fixture.world.seed);
     let mut walkers: Vec<(&str, Walker)> = sim
@@ -865,10 +935,9 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     walkers.sort_by_key(|(id, _)| *id);
     let walkers: Vec<Walker> = walkers.into_iter().map(|(_, walker)| walker).collect();
     let mut falls = vec![0.; walkers.len()];
-    let mut handles = BTreeMap::new();
     let mut fresh = Vec::new();
-    let mut hold = Hold::default();
-    hold.note(&mut physics, ground);
+    let mut watch = Watch::default();
+    watch.hold.note(&mut physics, ground);
     // A weak or slow motor can fall below Rapier's sleep thresholds. It does
     // not wake a sleeping island just by having a nonzero target. Set persistent
     // activation policy on both dynamic endpoints, not a per-tick wake-up.
@@ -878,82 +947,47 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         .filter(|j| j.has_motor())
         .flat_map(|j| [j.a.as_str(), j.b.as_str()])
         .collect();
-    for b in &sim.bodies {
-        let mut body = match b.mode {
-            Mode::Fixed => RigidBodyBuilder::fixed(),
-            Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
-            Mode::Dynamic => RigidBodyBuilder::dynamic()
-                .can_sleep(b.can_sleep.is_none() && !driven.contains(b.id.as_str()))
-                .linvel(vec3(b.velocity.unwrap_or_default()))
-                .ccd_enabled(true),
+    let mut bodies = Bodies::default();
+    for b in sim.bodies.iter().filter(|b| b.activation.is_none()) {
+        let node = &nodes[b.id.as_str()];
+        let surface = match &b.shape {
+            Shape::Surface { surface } => Some(surfaces[surface.as_str()].0),
+            _ => None,
         };
-        body = body.pose(nodes[b.id.as_str()].pose);
-        let material = |collider: ColliderBuilder| {
-            let collider = if b.sensor == Some(true) {
-                collider.sensor(true)
-            } else {
-                collider
-            };
-            let collider = collider
-                .density(b.density as f32)
-                .friction(b.friction as f32)
-                .restitution(b.restitution as f32);
-            match b.collision_groups {
-                Some([membership, filter]) => collider.collision_groups(InteractionGroups::new(
-                    Group::from_bits_retain(membership.into()),
-                    Group::from_bits_retain(filter.into()),
-                    InteractionTestMode::And,
-                )),
-                None => collider,
-            }
-        };
-        let handle = match &b.shape {
-            Shape::Compound { parts } => {
-                let handle = physics.insert_body(body);
-                for part in parts {
-                    let local = part
-                        .local_pose()
-                        .ok_or_else(|| invalid("Missing validated compound part pose"))?;
-                    let collider = material(part.shape.primitive_collider()?).position(local);
-                    physics.insert_collider(collider, Some(handle));
-                }
-                handle
-            }
-            Shape::Surface { surface } => {
-                let collider = surfaces[surface.as_str()].0.collider()?;
-                physics.insert(body, material(collider)).0
-            }
-            shape => {
-                let collider = match b.large_ground() {
-                    Some(half_extents) => mesh_box(half_extents)?,
-                    None => shape.primitive_collider()?,
-                };
-                physics.insert(body, material(collider)).0
-            }
-        };
-        for part in physics.bodies[handle].colliders().to_vec() {
-            hold.note(&mut physics, part);
-        }
-        if matches!(b.mode, Mode::Dynamic) {
-            fast::sweep(&mut physics, handle, false);
+        let awake = driven.contains(b.id.as_str());
+        let handle = insert(&mut physics, &mut watch, b, surface, node.pose, awake)?;
+        if b.mode == Mode::Dynamic {
             fresh.push(handle);
         }
-        handles.insert(b.id.as_str(), handle);
+        bodies.insert(
+            b.id.as_str(),
+            Life {
+                handle,
+                body: b,
+                home: (b.mode != Mode::Dynamic).then_some(node.source.position),
+                faces: None,
+                copy: false,
+            },
+        );
     }
     for (joint, data) in sim.joints.iter().zip(joints) {
-        physics.insert_impulse_joint(handles[joint.a.as_str()], handles[joint.b.as_str()], data);
+        let [a, b] = [&joint.a, &joint.b].map(|id| bodies.lives[id.as_str()].handle);
+        physics.insert_impulse_joint(a, b, data);
     }
     // As the web world is created: a step of no duration, so that the first
     // walk finds what stands around it.
-    physics.integration_parameters.dt = 0.;
-    physics.step();
-    physics.integration_parameters.dt = STEP as f32;
+    settle(&mut physics, 1);
     let faces: BTreeMap<_, _> = surfaces
-        .into_iter()
-        .map(|(id, (_, faces))| (id, faces))
+        .iter()
+        .map(|(id, (_, faces))| (*id, faces))
+        .collect();
+    let jointed: BTreeSet<_> = sim
+        .joints
+        .iter()
+        .flat_map(|j| [j.a.as_str(), j.b.as_str()])
         .collect();
     let mut answers = Answers::new();
-    let mut ask = |tick: u32, physics: &PhysicsWorld, bodies: &BTreeMap<&str, _>| {
+    let mut ask = |tick: u32, physics: &PhysicsWorld, bodies: &Bodies, watch: &Watch| {
         let Some(asked) = queries.remove(&tick) else {
             return;
         };
@@ -963,21 +997,72 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             bodies,
             walkers: &walkers,
             surfaces: &faces,
+            fields: &watch.fields,
             ground,
             ground_faces: &ground_faces,
         };
         solids.answer(asked, &mut answers);
     };
-    ask(0, &physics, &handles);
+    ask(0, &physics, &bodies, &watch);
     let mut frames = Vec::with_capacity(fixture.ticks as usize);
-    let mut sensor_pairs = Pair::compile(&sim.bodies);
+    let mut sensor_pairs = Pair::compile(&bodies.lives, Vec::new());
     let mut sensor_event_count = 0;
+    let mut origin = [0.; 3];
     // The world was just created with a step of no duration.
     let mut settled = true;
     for tick in 1..=fixture.ticks {
+        let Orders {
+            origin: put,
+            despawns,
+            spawns,
+        } = orders.remove(&(tick - 1)).unwrap_or_default();
+        // What is asked for in a tick is told from where the frame is from then on.
+        let frame = put.unwrap_or(origin);
+        let births = spawns
+            .into_iter()
+            .map(|spec| {
+                let place = |id: &str| {
+                    nodes
+                        .get(id)
+                        .map(|node| (node.source.position, node.pose.rotation))
+                };
+                let born = host::admit(spec, &bodies, &authored, place, &jointed, frame)?;
+                let faces = spec.surface.as_ref().map(Surface::faces).transpose()?;
+                Ok((spec, born, faces))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        for spec in &despawns {
+            let free = bodies.lives.get(spec.body.as_str()).is_some_and(|life| {
+                life.copy || life.body.activation.is_some() || life.body.mode == Mode::Dynamic
+            });
+            if !free || jointed.contains(spec.body.as_str()) {
+                return Err(invalid(format!("Invalid native despawn: {}", spec.body)));
+            }
+        }
+        if frame != origin {
+            let mut homes = BTreeMap::from([(ground_body.into_raw_parts(), [0.; 3])]);
+            for (id, life) in &bodies.lives {
+                let on_its_way = sim.paths.iter().find(|p| p.id == *id);
+                if let Some(home) = on_its_way.map(|p| p.position_at(tick - 1)).or(life.home) {
+                    homes.insert(life.handle.into_raw_parts(), home);
+                }
+            }
+            let steps = if tick > 1 { 2 } else { 1 };
+            host::rebase(
+                &mut physics,
+                &mut watch.fields,
+                origin,
+                frame,
+                &homes,
+                steps,
+            );
+            origin = frame;
+            settled = true;
+        }
         for p in &sim.paths {
-            if let Some(h) = handles.get(p.id.as_str()) {
-                physics.bodies[*h].set_next_kinematic_translation(p.position_at(tick));
+            if let Some(life) = bodies.lives.get(p.id.as_str()) {
+                let target = vec3(host::from(p.position_at(tick), origin));
+                physics.bodies[life.handle].set_next_kinematic_translation(target);
             }
         }
         let mut events = Vec::with_capacity(walkers.len());
@@ -992,20 +1077,21 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 &mut falls[index],
             ));
         }
-        fast::sweep_all(&mut physics, &mut hold, &mut fresh, settled);
+        let Watch { hold, fields } = &mut watch;
+        fast::sweep_all(&mut physics, hold, fields, &mut fresh, settled);
         // A force lasts the step it was asked for, as in the web world.
-        let pushed = wrenches::push(&mut physics, &handles, wrench_schedule.remove(&(tick - 1)));
-        settled = hold.step(&mut physics);
+        let pushed = wrenches::push(&mut physics, &bodies, wrench_schedule.remove(&(tick - 1)));
+        settled = hold.step(&mut physics, fields);
         wrenches::release(&mut physics, pushed);
-        for (event, walker) in events.iter_mut().zip(&walkers) {
-            event.position = whole(physics.bodies[walker.body].translation().to_array());
+        if settled {
+            fields.moved(&physics);
         }
-        let moved = handles.iter().map(|(id, handle)| (*id, *handle));
+        let held = bodies.lives.iter().map(|(id, life)| (*id, life.handle));
         let walked = actors
             .keys()
             .zip(&walkers)
             .map(|(id, walker)| (*id, walker.body));
-        for (id, h) in moved.chain(walked) {
+        for (id, h) in held.chain(walked) {
             let body = &physics.bodies[h];
             if !body.translation().is_finite() || !body.rotation().is_finite() {
                 return Err(invalid(format!(
@@ -1013,21 +1099,81 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 )));
             }
         }
-        let mut despawned = Vec::new();
-        handles.retain(|id, h| {
-            let p = physics.bodies[*h].translation();
-            if p.y >= -4. {
-                return true;
+        // In the order in which they were put in, then those the host retires.
+        let mut leaving = Vec::new();
+        for id in &bodies.order {
+            let life = &bodies.lives[id];
+            let y = f64::from(physics.bodies[life.handle].translation().y) + origin[1];
+            if life.body.mode != Mode::Fixed && y < sim.below_world {
+                leaving.push((*id, "below-world"));
             }
+        }
+        for spec in &despawns {
+            if let Some((id, _)) = bodies.lives.get_key_value(spec.body.as_str())
+                && !leaving.iter().any(|(gone, _)| gone == id)
+            {
+                leaving.push((*id, "host-request"));
+            }
+        }
+        let mut despawned = Vec::new();
+        let copies = |bodies: &Bodies| bodies.lives.values().filter(|life| life.copy).count();
+        let before = copies(&bodies);
+        for (id, reason) in leaving {
+            let Some(life) = bodies.remove(id) else {
+                continue;
+            };
+            let body = &physics.bodies[life.handle];
             despawned.push(Removal {
-                id: (*id).into(),
+                id: id.into(),
                 tick,
-                reason: "below-world",
-                position: whole(p.to_array()),
+                reason,
+                position: whole(body.translation().to_array()),
             });
-            physics.remove_body(*h);
-            false
-        });
+            watch.forget(life.handle, body.colliders());
+            physics.remove_body(life.handle);
+        }
+        despawned.sort_by(|a, b| a.id.cmp(&b.id));
+        let left = before != copies(&bodies);
+        let born = !births.is_empty();
+        for (spec, (body, home, position, rotation), faces) in births {
+            let pose = rapier3d::math::Pose::from_parts(vec3(position), rotation);
+            let surface = match (&spec.surface, &body.shape) {
+                (Some(own), _) => Some(own),
+                (None, Shape::Surface { surface }) => Some(surfaces[surface.as_str()].0),
+                _ => None,
+            };
+            let handle = insert(&mut physics, &mut watch, body, surface, pose, false)?;
+            if body.mode == Mode::Dynamic {
+                fresh.push(handle);
+            }
+            let life = Life {
+                handle,
+                body,
+                home: (body.mode != Mode::Dynamic).then_some(home),
+                faces,
+                copy: spec.like.is_some(),
+            };
+            bodies.insert(spec.body.as_str(), life);
+        }
+        if born {
+            settle(&mut physics, 2);
+            watch.fields.moved(&physics);
+            settled = true;
+        }
+        if born || left {
+            sensor_pairs = Pair::compile(&bodies.lives, sensor_pairs);
+        }
+        for (event, walker) in events.iter_mut().zip(&walkers) {
+            event.position = whole(physics.bodies[walker.body].translation().to_array());
+        }
+        let pose = |id: &str, handle: RigidBodyHandle| {
+            let body = &physics.bodies[handle];
+            Pose {
+                id: id.into(),
+                position: whole(body.translation().to_array()),
+                rotation: whole(body.rotation().to_array()),
+            }
+        };
         let poses = fixture
             .world
             .scene
@@ -1036,19 +1182,20 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             .map(|n| {
                 let handle = match actors.keys().position(|id| *id == n.id) {
                     Some(index) => walkers[index].body,
-                    None => *handles.get(n.id.as_str())?,
+                    None => bodies.lives.get(n.id.as_str())?.handle,
                 };
-                let body = &physics.bodies[handle];
-                Some(Pose {
-                    id: n.id.clone(),
-                    position: whole(body.translation().to_array()),
-                    rotation: whole(body.rotation().to_array()),
-                })
+                Some(pose(&n.id, handle))
             })
+            .collect();
+        let copies = bodies
+            .lives
+            .iter()
+            .filter(|(_, life)| life.copy)
+            .map(|(id, life)| pose(id, life.handle))
             .collect();
         let mut sensor_events = Vec::new();
         for pair in &mut sensor_pairs {
-            if let Some(event) = pair.sample(&physics, &handles)? {
+            if let Some(event) = pair.sample(&physics, &bodies.lives)? {
                 sensor_event_count += 1;
                 if sensor_event_count > MAX_SENSOR_EVENTS {
                     return Err(invalid("Native total sensor-event budget exceeded (65536)"));
@@ -1056,10 +1203,12 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 sensor_events.push(event);
             }
         }
-        ask(tick, &physics, &handles);
+        ask(tick, &physics, &bodies, &watch);
         frames.push(Frame {
             tick,
+            origin: (put.is_some() || origin != [0.; 3]).then_some(origin),
             poses,
+            copies,
             despawned,
             sensor_events,
             events,
@@ -1070,6 +1219,95 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         frames,
         answers,
     })
+}
+
+/// What Rapier is watched for: cylinders at sheets, and fields of heights.
+#[derive(Default)]
+struct Watch {
+    hold: Hold,
+    fields: Fields,
+}
+impl Watch {
+    fn forget(&mut self, body: RigidBodyHandle, colliders: &[ColliderHandle]) {
+        self.hold.forget(body, colliders);
+        self.fields.forget_body(body);
+        for collider in colliders {
+            self.fields.forget(*collider);
+        }
+    }
+}
+
+/// Put a body in: one of the document, or a copy, with its own surface or not.
+/// `driven`: a motor holds it, and it may not sleep.
+fn insert(
+    physics: &mut PhysicsWorld,
+    watch: &mut Watch,
+    b: &Body,
+    surface: Option<&Surface>,
+    pose: rapier3d::math::Pose,
+    driven: bool,
+) -> Result<RigidBodyHandle, Error> {
+    let body = match b.mode {
+        Mode::Fixed => RigidBodyBuilder::fixed(),
+        Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
+        Mode::Dynamic => RigidBodyBuilder::dynamic()
+            .can_sleep(b.can_sleep.is_none() && !driven)
+            .linvel(vec3(b.velocity.unwrap_or_default()))
+            .ccd_enabled(true),
+    }
+    .pose(pose);
+    let material = |collider: ColliderBuilder| {
+        let collider = if b.sensor == Some(true) {
+            collider.sensor(true)
+        } else {
+            collider
+        };
+        let collider = collider
+            .density(b.density as f32)
+            .friction(b.friction as f32)
+            .restitution(b.restitution as f32);
+        match b.collision_groups {
+            Some([membership, filter]) => collider.collision_groups(InteractionGroups::new(
+                Group::from_bits_retain(membership.into()),
+                Group::from_bits_retain(filter.into()),
+                InteractionTestMode::And,
+            )),
+            None => collider,
+        }
+    };
+    let handle = match &b.shape {
+        Shape::Compound { parts } => {
+            let handle = physics.insert_body(body);
+            for part in parts {
+                let local = part
+                    .local_pose()
+                    .ok_or_else(|| invalid("Missing validated compound part pose"))?;
+                let collider = material(part.shape.primitive_collider()?).position(local);
+                physics.insert_collider(collider, Some(handle));
+            }
+            handle
+        }
+        Shape::Surface { .. } => {
+            let surface = surface.ok_or_else(|| invalid("Missing validated surface"))?;
+            physics.insert(body, material(surface.collider()?)).0
+        }
+        shape => {
+            let collider = match b.large_ground() {
+                Some(half_extents) => mesh_box(half_extents)?,
+                None => shape.primitive_collider()?,
+            };
+            physics.insert(body, material(collider)).0
+        }
+    };
+    let apron = surface.map_or(0, Surface::apron);
+    for part in physics.bodies[handle].colliders().to_vec() {
+        watch.fields.note(physics, part, apron);
+        watch.hold.note(physics, part);
+    }
+    if b.mode == Mode::Dynamic {
+        fast::sweep(physics, handle, false);
+    }
+    Ok(handle)
 }
 
 /// Seconds in a step.

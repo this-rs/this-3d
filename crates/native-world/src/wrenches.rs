@@ -50,12 +50,12 @@ pub fn schedule<'a>(
 
 pub fn push(
     physics: &mut PhysicsWorld,
-    handles: &BTreeMap<&str, RigidBodyHandle>,
+    bodies: &Bodies,
     due: Option<Vec<&WrenchSpec>>,
 ) -> Vec<RigidBodyHandle> {
     let mut pushed = Vec::new();
     for spec in due.into_iter().flatten() {
-        let Some(handle) = handles.get(spec.body.as_str()) else {
+        let Some(Life { handle, .. }) = bodies.lives.get(spec.body.as_str()) else {
             continue; // gone below the world
         };
         let body = &mut physics.bodies[*handle];

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_SURFACES: usize = 64;
 const MAX_TRIANGLES: usize = 131_072;
 const MAX_CELLS: usize = 256;
+const MAX_APRON: usize = 8;
 const REACH: f64 = 1000.;
 const MAX_QUERY_TRIANGLES: usize = 1024;
 const QUERY_LIMIT: f64 = 10_000.;
@@ -30,27 +31,27 @@ pub struct Mesh {
     vertices: Vec<f64>,
     triangles: Vec<usize>,
 }
+/// One that a birth brings with it has no name of its own.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Surface {
     Mesh {
+        #[serde(default)]
         id: String,
         vertices: Vec<f64>,
         triangles: Vec<usize>,
     },
     Heights {
+        #[serde(default)]
         id: String,
         heights: Vec<f64>,
         cells: [usize; 2],
         size: [f64; 2],
+        /// For so many more cells on every side `heights` go on: the first of
+        /// its neighbours, for a field that is one tile of a ground.
+        #[serde(default)]
+        apron: usize,
     },
-}
-impl Surface {
-    fn id(&self) -> &str {
-        match self {
-            Self::Mesh { id, .. } | Self::Heights { id, .. } => id,
-        }
-    }
 }
 
 fn corners(vertices: &[f64]) -> Vec<V> {
@@ -84,58 +85,12 @@ pub fn read(surfaces: &[Surface]) -> Result<Surfaces<'_>, Error> {
     }
     let mut known = BTreeMap::new();
     for surface in surfaces {
-        let id = surface.id();
-        let bad = |why: &str| invalid(format!("Invalid native surface {id}: {why}"));
-        let faces = match surface {
-            Surface::Mesh {
-                vertices,
-                triangles,
-                ..
-            } => {
-                if !listed(vertices, triangles, MAX_TRIANGLES) {
-                    return Err(bad("expected triangles by the numbers of their vertices"));
-                }
-                sheet(&corners(vertices), triangles)
-            }
-            Surface::Heights {
-                heights,
-                cells: [nx, nz],
-                size: [x, z],
-                ..
-            } => {
-                let (nx, nz) = (*nx, *nz);
-                if !(1..=MAX_CELLS).contains(&nx)
-                    || !(1..=MAX_CELLS).contains(&nz)
-                    || !within([*x, *z], 0.01, 2. * REACH)
-                    || heights.len() != (nx + 1) * (nz + 1)
-                    || !within(heights.iter().copied(), -REACH, REACH)
-                {
-                    return Err(bad("expected heights over a grid of cells"));
-                }
-                // Each cell is cut from its corner of least x and greatest z.
-                let at = |i: usize, j: usize| {
-                    [
-                        (i as f64 / nx as f64 - 0.5) * x,
-                        f64::from(heights[i * (nz + 1) + j] as f32),
-                        (j as f64 / nz as f64 - 0.5) * z,
-                    ]
-                };
-                (0..nx)
-                    .flat_map(|i| (0..nz).map(move |j| (i, j)))
-                    .flat_map(|(i, j)| {
-                        [
-                            [at(i, j), at(i, j + 1), at(i + 1, j)],
-                            [at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)],
-                        ]
-                    })
-                    .collect()
-            }
-        };
-        if matches!(surface, Surface::Mesh { .. }) && faces.iter().copied().any(flat) {
-            return Err(bad("a triangle has no area"));
-        }
-        if !valid_id(id) || known.insert(id, (surface, faces)).is_some() {
-            return Err(bad("it needs an identifier of its own"));
+        let (Surface::Mesh { id, .. } | Surface::Heights { id, .. }) = surface;
+        let faces = surface.faces()?;
+        if !valid_id(id) || known.insert(id.as_str(), (surface, faces)).is_some() {
+            return Err(invalid(format!(
+                "Invalid native surface {id}: it needs an identifier of its own"
+            )));
         }
     }
     Ok(known)
@@ -174,6 +129,70 @@ fn listed_collider(vertices: &[f64], triangles: &[usize]) -> Result<ColliderBuil
     )
 }
 impl Surface {
+    /// Its triangles in its own frame; an error for one that is refused.
+    pub fn faces(&self) -> Result<Vec<Face>, Error> {
+        let (Self::Mesh { id, .. } | Self::Heights { id, .. }) = self;
+        let bad = |why: &str| invalid(format!("Invalid native surface {id}: {why}"));
+        match self {
+            Self::Mesh {
+                vertices,
+                triangles,
+                ..
+            } => {
+                if !listed(vertices, triangles, MAX_TRIANGLES) {
+                    return Err(bad("expected triangles by the numbers of their vertices"));
+                }
+                let faces = sheet(&corners(vertices), triangles);
+                if faces.iter().copied().any(flat) {
+                    return Err(bad("a triangle has no area"));
+                }
+                Ok(faces)
+            }
+            Self::Heights {
+                heights,
+                cells: [nx, nz],
+                size: [x, z],
+                apron,
+                ..
+            } => {
+                let (nx, nz, apron) = (*nx, *nz, *apron);
+                if !(1..=MAX_CELLS).contains(&nx)
+                    || !(1..=MAX_CELLS).contains(&nz)
+                    || apron > MAX_APRON
+                    || !within([*x, *z], 0.01, 2. * REACH)
+                    || heights.len() != (nx + 1 + 2 * apron) * (nz + 1 + 2 * apron)
+                    || !within(heights.iter().copied(), -REACH, REACH)
+                {
+                    return Err(bad("expected heights over a grid of cells"));
+                }
+                // Each cell is cut from its corner of least x and greatest z.
+                let row = nz + 1 + 2 * apron;
+                let at = |i: usize, j: usize| {
+                    [
+                        (i as f64 / nx as f64 - 0.5) * x,
+                        f64::from(heights[(i + apron) * row + j + apron] as f32),
+                        (j as f64 / nz as f64 - 0.5) * z,
+                    ]
+                };
+                Ok((0..nx)
+                    .flat_map(|i| (0..nz).map(move |j| (i, j)))
+                    .flat_map(|(i, j)| {
+                        [
+                            [at(i, j), at(i, j + 1), at(i + 1, j)],
+                            [at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)],
+                        ]
+                    })
+                    .collect())
+            }
+        }
+    }
+    /// For how many cells on every side its collider goes on past it.
+    pub fn apron(&self) -> usize {
+        match self {
+            Self::Mesh { .. } => 0,
+            Self::Heights { apron, .. } => *apron,
+        }
+    }
     pub fn collider(&self) -> Result<ColliderBuilder, Error> {
         match self {
             Self::Mesh {
@@ -185,16 +204,24 @@ impl Surface {
                 heights,
                 cells: [nx, nz],
                 size: [x, z],
+                apron,
                 ..
-            } => Ok(ColliderBuilder::heightfield_with_flags(
-                Array2::new(
-                    nz + 1,
-                    nx + 1,
-                    heights.iter().map(|&height| height as f32).collect(),
-                ),
-                vec3([*x, 1., *z]),
-                HeightFieldFlags::FIX_INTERNAL_EDGES,
-            )),
+            } => {
+                let [columns, rows] = [nx, nz].map(|n| n + 2 * apron);
+                Ok(ColliderBuilder::heightfield_with_flags(
+                    Array2::new(
+                        rows + 1,
+                        columns + 1,
+                        heights.iter().map(|&height| height as f32).collect(),
+                    ),
+                    vec3([
+                        x * columns as f64 / *nx as f64,
+                        1.,
+                        z * rows as f64 / *nz as f64,
+                    ]),
+                    HeightFieldFlags::FIX_INTERNAL_EDGES,
+                ))
+            }
         }
     }
 }

@@ -11,7 +11,7 @@ export const nativeTrace=(runner,fixture)=>JSON.parse(execFileSync(runner,[],{in
 
 /** What the World makes of it. */
 export async function worldTrace(createWorld,fixture){
-  const {format,ticks,intents=[]}=fixture, world=await createWorld(fixture.world,{journalLimit:0}), answers={}, frames=[];
+  const {format,ticks,intents=[],origins=[],spawns=[],despawns=[]}=fixture, world=await createWorld(fixture.world,{journalLimit:0}), answers={}, frames=[];
   const lists=Object.entries(CALLS).filter(([list])=>fixture[list]?.length);
   const ask=now=>{for(const [list,call] of lists)for(const {id,tick,...query} of fixture[list].toSorted((a,b)=>a.id<b.id?-1:1)){
     if(tick!==now)continue;
@@ -22,8 +22,10 @@ export async function worldTrace(createWorld,fixture){
     ask(0);
     for(let now=0;now<ticks;now++){
       const commands=intents.filter(({tick,ticks:for_=1})=>tick<=now&&now<tick+for_).map(({actor,move,jump})=>({actor,observedAt:now,move,...(jump===undefined?{}:{jump})}));
-      const {tick,events,despawned,sensorEvents}=world.step(commands);
-      frames.push({tick,poses:fixture.world.scene.nodes.map(({id})=>world.pose(id)??null),despawned,...(sensorEvents?.length?{sensorEvents}:{}),...(events.length?{events}:{})});
+      const asked=list=>list.filter(({atTick})=>atTick===now), [put]=asked(origins), born=asked(spawns), retired=asked(despawns);
+      const {tick,origin,events,despawned,sensorEvents}=world.step(commands,{...(put?{origin:put.origin}:{}),...(born.length?{spawns:born}:{}),...(retired.length?{despawns:retired}:{})});
+      const copies=world.admitted().map(({id})=>world.pose(id));
+      frames.push({tick,...(origin?{origin}:{}),poses:fixture.world.scene.nodes.map(({id})=>world.pose(id)??null),...(copies.length?{copies}:{}),despawned,...(sensorEvents?.length?{sensorEvents}:{}),...(events.length?{events}:{})});
       ask(tick);
     }
     return {format,frames,...answers};
