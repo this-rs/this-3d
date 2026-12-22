@@ -96,11 +96,12 @@ test('memory has a budget: what is resident never passes it; everything coarse f
     const random=seeded(5), at=[0,0];
     let tick=0, full=0;
     const books=()=>{
-      const {bytes}=residency.stats(), alive=io.alive(), list=residency.resident();
+      const {bytes,loading,ready}=residency.stats(), alive=io.alive(), list=residency.resident();
       for(const kind of ['ram','gpu']){
         ok(bytes[kind].resident<=most[kind],kind+' at '+tick+': '+bytes[kind].resident);
         equal(bytes[kind].resident,list.reduce((sum,{level})=>sum+kinds(level)[kind],0));
         ok(bytes[kind].held>=alive.reduce((sum,resource)=>sum+resource.bytes[kind],0));
+        if(!loading&&!ready)equal(bytes[kind].held,bytes[kind].resident);
       }
       if(bytes.gpu.resident>.85*most.gpu)full++;
     };
@@ -116,6 +117,27 @@ test('memory has a budget: what is resident never passes it; everything coarse f
     deepEqual(there,byHand(focus,most));equal(there.filter(row=>row.endsWith(':0')).length,fine);
     if(most.gpu<9000)ok(full>250,'the budget was used: '+full);
     t.diagnostic(most.gpu+' bytes: '+JSON.stringify(residency.stats()));
+    residency.close();io.clean();
+  }
+});
+
+test('cells that weigh more than was thought: what is published fits all the same, and nothing is asked for without end',async()=>{
+  // From ten to a hundred and ten bytes. Nobody says beforehand how many, or someone says twenty.
+  for(const told of [undefined,()=>({ram:20})]){
+    const weigh=(level,[i,j])=>({ram:10+Math.abs(i*7919+j*104729)%101}), io=loader(weigh), most={ram:900};
+    const residency=createCellResidency({cellSize:10,loadRadius:2,keepRadius:3,maxResident:49,maxLoading:25,maxReplacing:4,maxBytes:most,...(told?{bytesOf:told}:{}),prepare:io.prepare}), random=seeded(12);
+    let tick=0, short=0;
+    for(const at=[0,0];tick<600;tick++){
+      if(tick%9===0){at[0]+=Math.round(random()*4-2)*10;at[1]+=Math.round(random()*4-2)*10;residency.focus(at);}
+      residency.pump();await io.answer(()=>random()<.5);
+      const {ready}=residency.stats(), {added}=residency.commit(tick), {bytes}=residency.stats();
+      ok(bytes.ram.resident<=most.ram,'at '+tick+': '+bytes.ram.resident);if(added.length<ready)short++;
+    }
+    ok(short>(told?20:0),'some had to wait for their place: '+short);
+    tick=await settle(residency,io,tick);
+    const {started,cancelled,bytes}=residency.stats();
+    // What a cell weighed when it was here is remembered: it is not asked for again in vain.
+    ok(cancelled<.2*started&&bytes.ram.resident>.8*most.ram,JSON.stringify(residency.stats()));equal(bytes.ram.held,bytes.ram.resident);
     residency.close();io.clean();
   }
 });

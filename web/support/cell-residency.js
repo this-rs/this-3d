@@ -72,6 +72,7 @@ export function createCellResidency({cellSize,levels,loadRadius=levels?.at?.(-1)
       }catch(error){release({resource});throw error;}
       settle(row);
       for(const kind in real)seen[level][kind]=Math.max(seen[level][kind]??0,real[kind]);
+      (row.weighs??=[])[level]=real;
       row.ready={resource,revision,level,bytes:real};
       readies.add(row);tally(held,real,1,peakHeld);
     }).catch(error=>{
@@ -92,9 +93,9 @@ export function createCellResidency({cellSize,levels,loadRadius=levels?.at?.(-1)
     if(row.loading){row.loading.controller.abort();settle(row);stats.cancelled++;}
     if(row.ready){drop(row,'ready');stats.cancelled++;}
   };
-  // What a version of a cell takes: as much as this one is known to, or as the biggest seen of its level.
-  const expected=(row,level)=>row.resident?.level===level&&row.resident.revision===row.revision?row.resident.bytes
-    :readBytes(bytesOf?.([...row.cell],{revision:row.revision,...(levels?{level}:{})})??seen[level]);
+  // What a version of a cell takes: what it took when it was here, whatever was said of it; else as much as is said,
+  // or as the biggest seen of its level.
+  const expected=(row,level)=>row.weighs?.[level]??readBytes(bytesOf?.([...row.cell],{revision:row.revision,...(levels?{level}:{})})??seen[level]);
   const growth=(row,bytes)=>Object.fromEntries(limits.map(([kind])=>[kind,row.resident?Math.max(0,(bytes[kind]??0)-(row.resident.bytes[kind]??0)):bytes[kind]??0]));
   // Who has a place, and how fine: everything that is asked for at its coarsest, nearest first, while it fits; then
   // each as fine as it is near, nearest first again, with the memory that is left. It depends on nothing but where
@@ -158,7 +159,7 @@ export function createCellResidency({cellSize,levels,loadRadius=levels?.at?.(-1)
       row.revision++;
       // Work in flight is for the old revision.
       cancel(row);
-      row.failed=undefined;
+      row.failed=row.weighs=undefined;
       stale=true;
       return row.revision;
     },
@@ -178,8 +179,9 @@ export function createCellResidency({cellSize,levels,loadRadius=levels?.at?.(-1)
       if(!stale)return {...last};
       if(moved)survey();
       plan();
-      // What is on its way for a level that nobody wants any more, under a cell that shows something.
-      for(const row of [...loadings,...readies])if(!suits(row,row.loading??row.ready))cancel(row);
+      // What is on its way for a level that nobody wants any more, under a cell that shows something; and what came,
+      // found no room and has no place in the plan: another may be waiting for it to leave.
+      for(const row of [...loadings,...readies])if(!suits(row,row.loading??row.ready)||row.ready?.short&&!row.planned)cancel(row);
       // Cells that hold anything at all; new cells being prepared; resident cells whose next version is being
       // prepared or waits for its commit; and the memory that is left once all of them are published.
       const free=Object.fromEntries(limits.map(([kind,most])=>[kind,most-(resident[kind]??0)])), take=need=>{for(const [kind] of limits)free[kind]-=need[kind];};

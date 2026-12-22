@@ -67,7 +67,7 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
       // Whoever moves does not go where there is no ground yet; at the start, everything near is waited for.
       if(near(at)||near(foot)||!tick){
         const since=performance.now();
-        for(let n=0;(tick?near(at)||near(foot):streams.missing().length>streams.stats().ground.ready);n++){if(n>20000)throw new Error('the ground never comes');await turn();streams.pump();if(tick)break;}
+        while(tick?near(at)||near(foot):streams.missing().length>streams.stats().ground.ready){if(performance.now()-since>20000)throw new Error('the ground never comes');await turn();streams.pump();if(tick)break;}
         if(tick&&(near(at)||near(foot))){holds++;while(near(at)&&!streams.stats().ground.ready){await turn();streams.pump();if(performance.now()-since>20000)throw new Error('the ground never comes');}}
         waited+=performance.now()-since;
       }
@@ -161,7 +161,7 @@ async function held({workers,tiles,rounds=9}){
     return {longest:Math.min(...out.map(row=>row.longest)),total:Math.min(...out.map(row=>row.total)),took:Math.min(...out.map(row=>row.took)),each:(ms.decode+ms.mesh)/loaded};
   }finally{beating=false;await heart;loader.close();}
 }
-const guarded=work=>async options=>{try{return await work(options);}catch(error){return {failure:String(error?.stack??error)};}};
+const guarded=work=>async options=>{try{return await work(options);}catch(error){return {failure:String(error)+'\n'+(error?.stack??'')};}};
 window.country={start:guarded(run),held:guarded(held)};
 document.getElementById('result').textContent='ready';
 </script>

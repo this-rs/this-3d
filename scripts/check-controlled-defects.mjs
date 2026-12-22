@@ -34,16 +34,20 @@ export function validate(defects) {
 // Names of the top-level tests that failed, from node's TAP output.
 export const failed = output => [...output.matchAll(/^not ok \d+ - (.*)$/gm)].map(match => match[1]);
 
-function runWitness({tests, command}) {
-  if (tests) return runTests(tests);
+function runWitness({tests, command}, only) {
+  if (tests) return runTests(tests, only);
   const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
   if (done.error) throw done.error;
   // A command has no test names: `fails` is looked for in what it printed.
   return {status: done.status, failures: [(done.stdout ?? '') + (done.stderr ?? '')]};
 }
-function runTests(tests) {
+// Without a defect every test of the files is run; with one, those that are to
+// fail. A name that no test has any more fails nothing, and is told as such.
+function runTests(tests, only = []) {
+  const named = only.map(name => '--test-name-pattern=' + name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
   // The reporter is named: the default differs between Node versions when the output is not a terminal.
-  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  // And run as from a shell: called from a test, node would skip the files.
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: {...process.env, NODE_TEST_CONTEXT: undefined}});
   if (done.error) throw done.error;
   return {status: done.status, failures: failed(done.stdout ?? '')};
 }
@@ -63,7 +67,7 @@ export function check(defects, {log = () => {}} = {}) {
     let outcome;
     try {
       writeFileSync(path, original.replace(defect.find, defect.replace));
-      outcome = runWitness(defect);
+      outcome = runWitness(defect, defect.fails);
     } finally {
       writeFileSync(path, original);
     }

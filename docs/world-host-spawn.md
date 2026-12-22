@@ -58,32 +58,62 @@ reserved body: see [identities the document does not name](entities.md#identitie
 
 ## Streamed fixed bodies
 
-`activation:'streamed'` reserves a **fixed box** instead: a cell of static
-collision. Its source rules are those of a reserved box (unscaled root
-primitive equal to the collider, no other option, no joint). It differs from
-a one-shot body in three ways:
+`activation:'streamed'` reserves a **fixed** solid instead: static collision
+that a host lays and takes up while the world runs. Any shape that does not move
+will do, a box, a hull, a compound, a [surface](world-surfaces.md); on an
+unscaled scene root, with `friction`, `restitution` and `collisionGroups` if you
+wish, and in no joint. It differs from a one-shot body in this:
 
 - it is removed with an ordinary host removal (`despawns`), although it is
   fixed;
 - once removed it may be born again, any number of times. Its generation is
   the tick of its latest birth, so a removal carrying the generation of an
   earlier life is refused, and `world.removal(id)` is cleared by a rebirth;
-- it cannot be born and removed in the same tick: a replacement takes two.
+- it may be born up to 32,768 m from [the frame of the world](world-origin.md).
+
+**Copies.** With `like`, one body of the document is the model of any number of
+pieces, each under a name of its own, which is free again once it has left:
+
+```js
+world.step([], {spawns: [{body: 'ground-3-n2', like: 'tile', atTick: world.tick, position: [192, 0, -128],
+  surface: {kind: 'heights', cells: [32, 32], size: [64, 64], apron: 1, heights}}]});
+```
+
+**Its own ground.** Where the model is a surface, a birth may bring another, for
+that life only: [heights or triangles](height-fields.md), typed arrays or plain
+numbers. The receipt has them in plain numbers, so that a journal alone lays
+them again; a checkpoint has those that are there. What you do to your arrays
+afterwards is your own business.
+
+**One laid over another.** A removal and a birth in one step: the new ground is
+there before the old has gone, and nobody on it falls. Only a name cannot be
+taken up and laid in the same tick; give the new one another.
+
+**How many.** Beside the 256 bodies of a world, 1,024 pieces that stand still at
+once, of 4,096 parts and four million triangles brought by births; and no end to
+how many come and go: three thousand tiles, ninety-six at a time, leave a state
+of the same size. 32 births and 32 removals a tick.
 
 A one-shot `activation:'host'` body is unchanged: it is still born once.
-[Cell residency](cell-residency.md) is the scheduler meant to drive these.
+[Cell streams](cell-publication.md) do all of this from files.
 
-## A birth no longer blinds scene queries
+`cd web && node --test test/streamed-surfaces.test.mjs`
 
-Measured on the pinned backend: after a timed step, the first refresh of no
-duration left every scene query empty until the next step whenever something
-was moving at about 3 m/s or more. A birth triggers such a refresh, so on the
-following tick an actor anywhere in the world found no ground, was reported
-ungrounded and dropped 2.7 mm, and a jump requested on that tick was
-`unsupported`. The refresh now runs a second pass, which restores the queries
-and changes no body. `cd web && node --test test/query-refresh.test.mjs` scans
-seven motion cases over five tick counts and compares a world with a birth to
-one without, tick for tick; both tests fail without the second pass.
+## Nothing that comes or goes blinds scene queries
+
+Now and then the backend takes its tree of colliders apart to put it in better
+order, and gives it back in the second half of a step. A birth or a removal is
+followed by steps of no duration, which have no second half: about one time in
+eight, after a few removals, there was no tree at all until the next step.
+Nothing was found anywhere. For one tick an actor, however far from what came or
+went, had no ground: it dropped by 2.7 mm, was reported ungrounded, and a jump
+asked for then was `unsupported`.
+
+This was first seen as something that a second step of no duration cured, and
+most often it did. The world now looks whether the tree is there, and takes one
+more such step when it is not. A walker beside eighty tiles that come and go by
+ones and threes, a kilometre away, walks to the bit as if nothing did, for 600
+ticks (`test/streamed-surfaces.test.mjs`; also `test/query-refresh.test.mjs`).
 
 ## Receipts, replay and checkpoints
 
@@ -120,6 +150,6 @@ claimed.
 ## Not covered
 
 No prefab or manifest format, no generic component schema, no visual/body/sensor
-transaction beyond a body birth, no reuse of an identity the document reserves,
-no sensor, compound or kinematic birth, no parent/local transform propagation
-for bodies, and no native Rust runner command.
+transaction beyond a body birth, no reuse of an identity the document reserves
+for one life, no sensor or kinematic birth, no compound one that moves, no
+parent/local transform propagation for bodies.

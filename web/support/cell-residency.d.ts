@@ -63,7 +63,7 @@ export interface CellReach {
 export function createCellResidency<R extends CellResource>(options: CellReach & {
   /** World units per cell; cell [i, j] is centred on [i·cellSize, j·cellSize]. */
   cellSize: number;
-  /** What a version will take, if it is known before it is there; else as much as the biggest seen of its level. */
+  /** What a version will take, if it is known before it is there; else as much as the biggest seen of its level. What it did take counts from then on. */
   bytesOf?(cell: CellIndex, version: {revision: number; level?: number}): CellBytes | undefined;
   /** Build everything a cell needs. An aborted or superseded result is disposed, never published. */
   prepare(cell: CellIndex, context: CellContext): R | Promise<R>;

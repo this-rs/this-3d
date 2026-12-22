@@ -167,6 +167,35 @@ test('asleep means asleep: the backend is not woken by the frame, and wakes what
   physics.dispose();
 });
 
+test('what stands on something still is not thrown when the frame goes aside, up or down, and its contacts are told from where the frame is',async()=>{
+  // On a floor, one on the other, sliding slowly, and held by friction on a slope: none of them sleeps.
+  const tilt=[0,0,Math.sin(.15),Math.cos(.15)], ids=['low','high','slow','held'];
+  const run=async(origin,at)=>{
+    const physics=await PhysicsWorld.create({belowWorld:-1000}), where=()=>ids.map(id=>plus(physics.getRigidPose(id).position,physics.origin)), seen=[];
+    physics.addRigidBody('floor',{position:[0,1.5,0],shape:box(30,.5,30),fixed:true});
+    physics.addRigidBody('slope',{position:[12,3,0],rotation:tilt,shape:box(6,.2,4),fixed:true,friction:1});
+    for(const [id,x,y,more] of [['low',-4,2.5],['high',-4,3.5],['slow',-8,2.5,{friction:.05,velocity:[.02,0,0]}]])physics.addRigidBody(id,{position:[x,y,0],shape:box(.5,.5,.5),canSleep:false,...more});
+    physics.addRigidBody('held',{position:[12,3.62,0],rotation:tilt,shape:box(.4,.4,.4),friction:1,canSleep:false});
+    physics.keepContacts();
+    for(let n=0;n<at+60;n++){
+      if(n===at&&origin){
+        const told=()=>structuredClone(physics.contacts()).map(({a,b,impulse,points})=>({a,b,impulse,points})), before=told();
+        physics.rebase(origin);
+        const after=told();
+        ok(before.length>=4);
+        deepEqual(after,before.map(row=>({...row,points:row.points.map(point=>({...point,position:point.position.map((v,k)=>v-origin[k])}))})));
+      }
+      physics.step();
+      if(n>=at)seen.push(where());
+    }
+    physics.dispose();
+    return seen;
+  };
+  const still=await run(null,120);
+  for(const origin of [[1,0,0],[64,0,-32],[-128,16,96],[1024,-7,-512]])
+    (await run(origin,120)).forEach((there,n)=>there.forEach((at,i)=>near(at,still[n][i],1e-4,ids[i]+' '+(n+1)+' ticks after '+origin)));
+});
+
 test('what does not move is where it was, to the bit, when the frame comes back: so is every ray at it',async t=>{
   // Places that single precision rounds, told by the document, by a birth, by a path, and by the triangles of the ground.
   const wave=(x,z)=>.7*Math.sin(x*1.3)+.4*Math.cos(z*1.7), side=9, vertices=[], triangles=[];
@@ -263,11 +292,12 @@ test('slow things keep their pace anywhere, once the frame is near them: a centi
 
 test('a frame may go up and down as well: a body has left the world by its own height, and where the document says',async t=>{
   const deep=(x,z)=>-60+hills(x,z), document=country({},{simulation:{belowWorld:-90}}), world=await made(t,document);
-  world.step([],{origin:[640,-60,0],spawns:[tileAt(20,0,[640,-60,0],0,deep),{body:'low',like:'crate',atTick:0,position:[2,hills(642,0)+1,0]},{body:'off',like:'ball',atTick:0,position:[30,0,0]}]});
+  world.step([],{origin:[640,-60,0],spawns:[tileAt(20,0,[640,-60,0],0,deep),{body:'low',like:'crate',atTick:0,position:[2,hills(642,0)+1,0]},{body:'off',like:'ball',atTick:0,position:[30,0,0]},{body:'deep',like:'rock',atTick:0,position:[60,-60,0]}]});
   let gone;
   for(let n=0;n<400&&!gone;n++)[gone]=world.step([],n===50?{origin:[640,40,0]}:{}).despawned;
-  // Thirty metres down from the frame, ninety from the document; the tile, which is as low, does not fall and stays.
+  // Thirty metres down from the frame, ninety from the document; what stands still lower does not fall, and stays.
   deepEqual([gone.id,gone.reason],['off','below-world']);
+  near(plus(world.pose('deep').position,world.origin),[700,-120,0],1e-3);
   ok(gone.position[1]+40<-90&&gone.position[1]+40>-91);
   near([world.pose('low').position[1]+40],[-60+hills(642,0)+.4],.08);
   equal(world.raycast({origin:[2,0,0],direction:[0,-1,0],maxDistance:200}).id,'low');

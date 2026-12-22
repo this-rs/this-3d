@@ -60,7 +60,7 @@ test('what is seen of the finest level is what the world collides with',async t=
     checked++;
   }
   equal(checked,2*CELLS*CELLS);
-  equal(low,Math.min(...tile.heights.filter((_,n)=>{const i=Math.floor(n/(CELLS+3)), j=n%(CELLS+3);return i>0&&j>0&&i<CELLS+2&&j<CELLS+2;}))-(tile.skirt+.05*2));ok(high>low);
+  equal(low,Math.fround(Math.min(...tile.heights.filter((_,n)=>{const i=Math.floor(n/(CELLS+3)), j=n%(CELLS+3);return i>0&&j>0&&i<CELLS+2&&j<CELLS+2;}))-(tile.skirt+.05*2)));ok(high>low);
   // Every normal is that of the country, within the size of a cell.
   for(let n=0;n<(CELLS+1)**2;n+=7){const [x,,z]=corner(n), d=.05, gx=(heightAt(x+d,z)-heightAt(x-d,z))/(2*d), gz=(heightAt(x,z+d)-heightAt(x,z-d))/(2*d), long=Math.hypot(gx,1,gz);
     const dot=(-gx*normals[4*n]+normals[4*n+1]-gz*normals[4*n+2])/long/32767;ok(dot>.998,'normal '+n+': '+dot);}

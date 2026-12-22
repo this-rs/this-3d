@@ -84,6 +84,9 @@ test('what comes down over a border is held by the tile it comes to, and past th
   // Off the last tile: held while its centre is over it, and no longer.
   const off=await cross('sphere',{pieces:3,speed:3,from:20,ticks:240});
   ok(off.at[1]<UP-5&&off.at[0]>30);
+  // Its apron tells how the ground would go on, and holds nobody.
+  const beyond=await cross('sphere',{pieces:3,apron:2,speed:3,from:20,ticks:120});
+  ok(beyond.at[1]<UP-1&&Math.abs(beyond.at[0]-26)<.1,'past the last tile, over its apron: '+beyond.at);
   const near=await cross('box',{pieces:3,speed:0,from:23.9,ticks:120});
   ok(Math.abs(near.at[1]-UP-.3)<.01,'a box whose centre is over the edge stands on it: '+near.at);
 });
@@ -166,8 +169,8 @@ test('the terrain tiles of the physics are such fields too: added, replaced and 
     if(n===90)physics.removeTerrainTile('t0');
     if(n===120)physics.rebase([48,1,0]);
     physics.step();
+    const {x,y}=ball.translation();
+    ok(Math.abs(x+physics.origin[0]-(start+24*(n+1)/60))<.02&&Math.abs(y+physics.origin[1]-2.3)<2e-3,'after '+(n+1)+' steps '+[x,y]);
   }
-  const {x,y}=ball.translation();
-  ok(Math.abs(x+physics.origin[0]-(start+24*200/60))<.02&&Math.abs(y+physics.origin[1]-2.3)<2e-3,[x,y].join());
   physics.dispose();
 });

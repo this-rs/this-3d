@@ -10,6 +10,7 @@ import {performance} from 'node:perf_hooks';
 import {createCellLoader} from '@this-rs/3d/cell-loader/node';
 import {createCellLoader as createPageLoader} from '@this-rs/3d/cell-loader';
 import {decodeTile,encodeTile,tileMesh} from '@this-rs/3d/cell-tiles';
+import {serveCells} from '../support/cell-work.js';
 import {cellsOf,heightAt,nameOf,tileFile} from '../support/country-fixture.mjs';
 
 const folder=async(t,rows)=>{
@@ -159,6 +160,18 @@ test('the main thread does other things meanwhile',async t=>{
   const here=await busy(0), there=await busy(1);
   t.diagnostic('24 tiles of 128 by 128 cells: the main thread is busy '+here.active.toFixed(1)+' ms without a worker, '+there.active.toFixed(1)+' ms with one');
   ok(there.active<.5*here.active,JSON.stringify({here,there}));
+});
+
+test('every array of an answer is handed over, none is copied',async()=>{
+  const said=[], serve=serveCells({read:async()=>tileFile([0,0],1),post:(answer,handed)=>said.push({answer,handed})}), ask={url:'a',retries:0,backoff:0,maxCached:1e6};
+  for(const [id,what] of [{heights:true},{mesh:true},{heights:true,mesh:true}].entries()){
+    await serve({...ask,id,...what});
+    const {answer,handed}=said.at(-1), held=[answer.tile.heights,answer.mesh?.positions,answer.mesh?.normals].filter(Boolean);
+    deepEqual(new Set(handed),new Set(held.map(({buffer})=>buffer)));equal(held.length,[1,2,3][id]);
+    // The file itself is kept to be read again: it is not among them.
+    ok(structuredClone(answer,{transfer:handed}).tile.cells[0]===16&&held.every(array=>array.length===0));
+  }
+  equal(said.at(-1).answer.network,0);
 });
 
 test('a height told by a file is the height of the country, to half a quantum',async t=>{

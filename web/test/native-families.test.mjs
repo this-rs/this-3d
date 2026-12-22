@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {CALLS,nativeTrace,worldTrace} from './support/native-world-trace.mjs';
-import {randomCountry,randomMachine,randomWorld} from './support/native-random-world.mjs';
+import {farTraffic,randomCountry,randomMachine,randomWorld} from './support/native-random-world.mjs';
 
 const RUNNER=process.env.THIS_3D_NATIVE_RUNNER, skip=!RUNNER&&'needs THIS_3D_NATIVE_RUNNER';
 const scene=()=>JSON.parse(readFileSync(new URL('../examples/native-conformance/actors.json',import.meta.url)));
@@ -254,4 +254,11 @@ test('the native runner refuses what the World refuses',{skip},async()=>{
   // What only a fixture has: commands ahead of time.
   for(const [why,intents] of Object.entries({'nobody':[{actor:'nobody',tick:0,move:[0,0]}],'two at once':[{actor:'walker',tick:0,ticks:9,move:[1,0]},{actor:'walker',tick:8,move:[0,0]}],
     'faster than its pace':[{actor:'walker',tick:0,move:[1,1]}],'after the end':[{actor:'walker',tick:119,ticks:2,move:[1,0]}],'no time':[{actor:'walker',tick:0,ticks:0,move:[1,0]}]}))ok(refused({...scene(),intents}),why);
+});
+
+test('whatever comes and goes far away, whoever walks here walks the same way in both, and never without ground',{skip},async()=>{
+  const fixture=farTraffic(), web=await worldTrace(createWorld,fixture), native=nativeTrace(RUNNER,fixture);
+  native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'tick '+(i+1)));
+  const asked=native.frames.flatMap(({events=[]})=>events).filter(({jump})=>jump);
+  ok(asked.length>10&&asked.every(({jump})=>jump!=='unsupported'),JSON.stringify(asked));
 });

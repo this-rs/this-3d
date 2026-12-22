@@ -12,6 +12,7 @@ pub type Cell = [i32; 2];
 pub type Bytes = [u64; 2];
 /// The revision of a cell and its level of detail.
 type Version = (u32, usize);
+const MAX_LEVELS: usize = 8;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +62,8 @@ struct Row<R> {
     evict: bool,
     withdrawn: bool,
     failed: Option<Version>,
+    /// Of this revision, by level, once it has been here.
+    weighs: [Option<Bytes>; MAX_LEVELS],
     resident: Option<Held<R>>,
     loading: Option<Loading>,
     ready: Option<Held<R>>,
@@ -76,6 +79,7 @@ impl<R> Default for Row<R> {
             evict: false,
             withdrawn: false,
             failed: None,
+            weighs: [None; MAX_LEVELS],
             resident: None,
             loading: None,
             ready: None,
@@ -168,7 +172,7 @@ impl<R> Residency<R> {
             count(profile.max_replacing, 1),
         );
         let grows = radii.windows(2).all(|pair| pair[0] < pair[1]);
-        if radii.len() > 8
+        if radii.len() > MAX_LEVELS
             || !grows
             || radii[0] < 0
             || load > 24
@@ -235,6 +239,7 @@ impl<R> Residency<R> {
         row.revision += 1;
         row.distance = distance;
         row.failed = None;
+        row.weighs = [None; MAX_LEVELS];
         self.cancel(cell, dropped);
         self.stale = true;
     }
@@ -283,13 +288,10 @@ impl<R> Residency<R> {
             }
         }
     }
-    /// What a version of a cell takes: as much as this one is known to, or as
-    /// the biggest seen of its level.
+    /// What a version of a cell takes: what it took when it was here, or as much
+    /// as the biggest seen of its level.
     fn expected(&self, row: &Row<R>, level: usize) -> Bytes {
-        match &row.resident {
-            Some(held) if held.version == (row.revision, level) => held.bytes,
-            _ => self.seen[level],
-        }
+        row.weighs[level].unwrap_or(self.seen[level])
     }
     fn survey(&mut self, dropped: &mut Vec<u64>) {
         let mut around = BTreeSet::new();
@@ -408,7 +410,10 @@ impl<R> Residency<R> {
                 (None, Some(ready)) => ready.version,
                 _ => continue,
             };
-            if !row.suits(version) {
+            // Came, found no room, and has no place in the plan: another may be
+            // waiting for it to leave.
+            let useless = !row.planned && row.ready.as_ref().is_some_and(|ready| ready.short);
+            if !row.suits(version) || useless {
                 self.cancel(cell, dropped);
             }
         }
@@ -631,6 +636,7 @@ impl<R> Residency<R> {
         for (most, now) in self.seen[version.1].iter_mut().zip(bytes) {
             *most = now.max(*most);
         }
+        row.weighs[version.1] = Some(bytes);
         row.ready = Some(Held {
             version,
             bytes,

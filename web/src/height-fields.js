@@ -112,9 +112,9 @@ export function createHeightFields(world,R){
       let heights;
       // Taken from the backend when something first comes near: most of the ground of a world is never asked about.
       const field={collider,apron,at:xyz(collider.translation()),turn,back:[-turn[0],-turn[1],-turn[2],turn[3]],half:[x/2,z/2],scale:y,cells:[nx,nz],step,get heights(){return heights??=collider.heightfieldHeights();}};
-      // How far it goes from its centre along x and z of the world.
       // How far the apron goes, at least and at most.
       field.within=apron*Math.min(...step);field.beyond=apron*Math.max(...step);
+      // How far the field goes from its centre along x and z of the world.
       field.straight=turn[3]===1;
       field.spread=field.straight?[x/2,z/2]:Array(2).fill(size([x/2,field.heights.reduce((most,v)=>Math.max(most,Math.abs(v)),0)*y,z/2]));
       fields.set(collider.handle,field);

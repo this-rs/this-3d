@@ -99,7 +99,8 @@ test('one the document names may be laid with a surface for that life only',asyn
 });
 
 test('there is no end to such a map, only to how much of it is there at once',async t=>{
-  const document=documentOf({tile,stairs:streamed(shapes.stairs),pebble:{mode:'dynamic',activation:'host',shape:sphere(.2)}},{simulation:{surfaces:[flat],gravity:[0,0,0]}}), world=await made(t,document,{journalLimit:8});
+  const flight={kind:'compound',parts:[0,1,2,3,4].map(i=>({shape:box(1,.1,.2),position:[0,.1+.2*i,.4*i]}))};
+  const document=documentOf({tile,stairs:streamed(shapes.stairs),flight:streamed(flight),pebble:{mode:'dynamic',activation:'host',shape:sphere(.2)}},{simulation:{surfaces:[flat],gravity:[0,0,0]}}), world=await made(t,document,{journalLimit:8});
   const place=(i,j)=>[i*SIZE,0,j*SIZE], sizes=[];
   let next=0;
   // Three thousand tiles go by, ninety-six at a time.
@@ -125,7 +126,10 @@ test('there is no end to such a map, only to how much of it is there at once',as
   equal((await made(t,document,{visible:full.visible()})).admitted().length,1280);
   // Parts count too: four to a flight of stairs, four thousand and ninety-six in all.
   const parts=await made(t,document,{journalLimit:0});
-  for(let n=0;n<32;n++)parts.step([],{spawns:Array.from({length:32},(_,k)=>({body:'s-'+n+'-'+k,like:'stairs',atTick:n,position:place(n,k)}))});
+  const flights=(n,like)=>({spawns:Array.from({length:32},(_,k)=>({body:'s-'+n+'-'+k,like,atTick:n,position:place(n,k)}))});
+  for(let n=0;n<31;n++)parts.step([],flights(n,'stairs'));
+  throws(()=>parts.step([],flights(31,'flight')),/body budget/,'one more step each is too many');
+  parts.step([],flights(31,'stairs'));
   equal(parts.admitted().length,1024);
   // One leaves in the same tick: there is room for another.
   full.step([],{despawns:[{body:'tile-0-0',atTick:full.tick}],spawns:wave(32,'tile',1)});
@@ -133,17 +137,18 @@ test('there is no end to such a map, only to how much of it is there at once',as
 });
 
 test('a surface that is none is refused with its batch, and a state that lies about one is not believed',async t=>{
-  const document=documentOf({tile,crate:{mode:'dynamic',activation:'host',shape:box(.5,.5,.5)}},{simulation:{surfaces:[flat]}}), world=await made(t,document);
-  world.step([],{spawns:[{body:'ground',like:'tile',atTick:0,position:[0,0,0],surface:grid(()=>1)}]});
+  const document=documentOf({tile,gem:streamed(shapes.gem),crate:{mode:'dynamic',activation:'host',shape:box(.5,.5,.5)}},{simulation:{surfaces:[flat]}}), world=await made(t,document);
+  world.step([],{spawns:[{body:'ground',like:'tile',atTick:0,position:[0,0,0],surface:grid(()=>1)},{body:'gem-1',like:'gem',atTick:0,position:[20,0,0]}]});
   const saved=world.checkpoint(), journal=world.journal(), good=grid(()=>0);
   for(const surface of [{...good,heights:good.heights.slice(1)},{...good,heights:good.heights.map((v,k)=>k===7?NaN:v)},{...good,cells:[8.5,8]},{...good,cells:[300,8]},{...good,size:[0,8]},{...good,apron:1},{...good,apron:-1},{...good,apron:9},{...good,extra:1},
     {kind:'mesh',vertices:[0,0,0,1,0,0,2,0,0],triangles:[0,1,2]},{kind:'mesh',vertices:[0,0,0,1,0,0,0,0,1],triangles:[0,1,3]},{kind:'cloth'},null,7])
     throws(()=>world.step([],{spawns:[{body:'fine',like:'crate',atTick:1,position:[0,5,0]},{body:'bad',like:'tile',atTick:1,surface}]}),TypeError,JSON.stringify(surface)?.slice(0,80));
   throws(()=>world.step([],{spawns:[{body:'bad',like:'crate',atTick:1,surface:good}]}),/is not a surface/);
   deepEqual(world.checkpoint(),saved);deepEqual(world.journal(),journal);equal(world.pose('fine'),undefined);
-  const forged=edit=>{const copy=structuredClone(saved);edit(copy.spawned[0],copy);return createWorld(document,{snapshot:copy}).then(other=>other.dispose());};
+  const forged=edit=>{const copy=structuredClone(saved);edit(copy.spawned.find(({id})=>id==='ground'),copy);return createWorld(document,{snapshot:copy}).then(other=>other.dispose());};
   await forged(()=>{});
-  for(const edit of [row=>{row.like='crate';delete row.surface;},row=>{row.surface.heights.pop();},row=>{row.at=[1,2];},row=>{row.at=[0,0,1e9];},row=>{row.surface={kind:'cloth'};}])await rejects(forged(edit),TypeError);
+  for(const edit of [row=>{row.like='crate';delete row.surface;},row=>{row.surface.heights.pop();},row=>{row.at=[1,2];},row=>{row.at=[0,0,1e9];},row=>{row.surface={kind:'cloth'};},
+    (row,{spawned})=>{spawned.find(({id})=>id==='gem-1').surface=row.surface;}])await rejects(forged(edit),TypeError);
   // What a document may say of one: the rules of a fixed body, and no more than it can keep.
   const allowed=documentOf({tile:{...tile,restitution:.2,collisionGroups:[2,3]},gem:streamed(shapes.gem)},{simulation:{surfaces:[flat]}});
   validateWorldDocument(allowed);

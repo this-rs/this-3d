@@ -6,10 +6,10 @@ import {decodeTile,groundBytes,tileMesh} from './cell-tiles.js';
 import {SIZE,changedAt,documentOf,groundOf,heightAt,nameOf,tileFile} from './country-fixture.mjs';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-/** Files made when they are first asked for, and kept. */
+/** Files made when they are first asked for, and kept. `options` may be another for each cell. */
 export const createLibrary=options=>{
-  const held=new Map();
-  return Object.assign((cell,level,revision=0)=>{const name=nameOf(cell,level,revision);if(!held.has(name))held.set(name,tileFile(cell,level,revision?{...options,height:changedAt(cell,revision)}:options));return held.get(name);},{held});
+  const held=new Map(), of=typeof options==='function'?options:()=>options;
+  return Object.assign((cell,level,revision=0)=>{const name=nameOf(cell,level,revision);if(!held.has(name))held.set(name,tileFile(cell,level,revision?{...of(cell),height:changedAt(cell,revision)}:of(cell)));return held.get(name);},{held});
 };
 export const START=[10,0,0], SPEED=32;
 export const journeyDocument=()=>documentOf([{id:'rover',position:[START[0],heightAt(START[0],START[2])+.7,START[2]],radius:.6,mode:'dynamic',shape:{kind:'sphere',radius:.6},friction:.9}],

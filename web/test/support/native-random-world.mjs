@@ -188,3 +188,20 @@ export function randomCountry(seed,{ticks=150,queries=0}={}){
   }
   return fixture;
 }
+
+/** Someone who walks and jumps on hills, and eighty tiles a kilometre off that come and go, one, two or three at a time. */
+export function farTraffic(ticks=600){
+  const r=randomOf(7), SIZE=8, CELLS=8, hills=(x,z)=>.3*Math.sin(x)+.2*Math.cos(z*1.3), there=Array.from({length:80},(_,n)=>n), spawns=[], despawns=[], intents=[];
+  const lay=(n,atTick)=>spawns.push({body:'far-'+n,like:'tile',atTick,position:[1000+n%10*SIZE,0,Math.floor(n/10)*SIZE]});
+  there.forEach(n=>lay(n,Math.floor(n/32)));
+  for(let tick=3,next=80;tick<ticks;tick++){
+    const angle=tick/25;
+    intents.push({actor:'walker',tick,ticks:1,move:[Math.cos(angle)*.9,Math.sin(angle)*.9],...(tick%45===30?{jump:true}:{})});
+    if(r()<.4)for(let k=Math.floor(r()*3);k>=0;k--)despawns.push({body:'far-'+there.splice(Math.floor(r()*there.length),1)[0],atTick:tick});
+    if(r()<.4&&there.length<100)for(let k=Math.floor(r()*3);k>=0;k--){lay(next,tick);there.push(next++);}
+  }
+  const node=(id,position,radius=.1)=>({id,position,primitive:{kind:'sphere',radius}}), surface=id=>({kind:'surface',surface:id});
+  return {format:'this-3d.native-conformance/1',ticks,intents,spawns,despawns,world:{format:'this.world/1',scene:{version:'2',nodes:[node('tile',[0,0,0]),node('floor',[0,0,0]),node('walker',[0,.8,0],.35)]},
+    simulation:{belowWorld:-50,actors:[{id:'walker',speed:2,jumpSpeed:3}],bodies:[{id:'tile',mode:'fixed',activation:'streamed',friction:.8,shape:surface('flat')},{id:'floor',mode:'fixed',friction:.8,shape:surface('hills')}],
+      surfaces:[{id:'flat',kind:'heights',cells:[1,1],size:[SIZE,SIZE],heights:[0,0,0,0]},{id:'hills',kind:'heights',cells:[CELLS,CELLS],size:[2*SIZE,2*SIZE],heights:Array.from({length:(CELLS+1)**2},(_,n)=>hills((Math.floor(n/(CELLS+1))/CELLS-.5)*2*SIZE,(n%(CELLS+1)/CELLS-.5)*2*SIZE))}]}}};
+}

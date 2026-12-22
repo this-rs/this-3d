@@ -147,7 +147,7 @@ export function tileMesh({cells,size,apron=0,heights,skirt=0},{skirt:gap=skirt}=
     positions.set(positions.subarray(3*from,3*from+3),3*n);positions[3*n+1]-=depth;
     normals.set(normals.subarray(4*from,4*from+4),4*n);n++;
   }
-  return {positions,normals,low:low-(border?depth:0),high};
+  return {positions,normals,low:Math.fround(low-(border?depth:0)),high:Math.fround(high)};
 }
 // The vertices of the border, once round.
 function* rim(nx,nz){

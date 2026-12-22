@@ -153,7 +153,9 @@ a body like any other: queries, sensors, actors, forces and removals know it.
   the receipt of that tick; `world.removal(id)` does not answer for it. So the
   state does not grow with the number of identities seen.
 - **Limits.** 256 bodies in the world at once and 32 births a tick, as before.
-  A body held by a joint, a streamed cell or a fixed body is not a model.
+  A body held by a joint is not a model, nor is a fixed one that is not streamed.
+  Copies of a [streamed body](world-host-spawn.md#streamed-fixed-bodies) stand
+  still and are counted apart, 1,024 at once.
 - **Drawing.** `resolveNodePoses(document, world)` lists each identity with the
   parts of its model, named `parcel-17/label`. The renderer builds only what the
   document describes: the host draws copies, for instance

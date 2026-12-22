@@ -188,6 +188,9 @@ Three things do it.
   was thrown again about once in fifteen hundred steps, up to half a metre
   high. Now: never, in 53,000 steps.
 
+Fields of heights have the same guard: a drum at 46 m/s or more could pass one
+within a step.
+
 The guard is worth more than the sweep it replaces. Over 3,000 blows, a drum
 driven within one step at a wall 4 to 20 cm thick, fixed or moving, by a ram
 of up to twenty times its weight, its centre never passed the face of the
@@ -222,7 +225,8 @@ Measured to fail, and kept as such in the test:
   at its start. A cylinder that turns by more than about a third of a radian
   in a step (4 m/s for a radius of 20 cm) hops, by 4 to 12 cm, and by 35 cm
   for a wheel of 35 cm at 12 m/s. A sphere does not; it sinks by up to 8 mm.
-- **A row of boxes is not a sheet.** Its seams throw up what slides over them:
+- **A row of boxes is not a sheet.** (A row of height fields is:
+  [one ground out of many tiles](height-fields.md).) Its seams throw up what slides over them:
   6 cm for a box at 3 m/s, 41 cm at 12 m/s. A floor that fast bodies cross is
   one [surface](world-surfaces.md), or one wide box.
 - An off-centre hit on a light plate turns it; what is asserted for a light

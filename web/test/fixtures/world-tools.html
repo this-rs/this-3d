@@ -44,16 +44,24 @@ window.tools = {
     } finally { world.dispose(); }
   },
   portable: document => makePortableTrace(createWorld, document),
-  /** The same picture at 16 and at 256 turns a pixel, timed by the GPU. */
+  /** The same picture at so many turns a pixel and at sixteen times as many, timed by the GPU. */
   async gpu(frames) {
     const gl = document.querySelector('canvas').getContext('webgl2');
     if (!gl) return {status: 'no WebGL 2'};
-    const timer = createGpuTimer(gl), paint = painter(gl), info = gl.getExtension('WEBGL_debug_renderer_info');
-    for (let i = 0; i < frames; i++) { timer.time('light', () => paint(16)); timer.time('heavy', () => paint(256)); await frame(); timer.poll(); }
-    for (let i = 0; i < 120 && timer.report().pending; i++) { await frame(); timer.poll(); }
-    const report = timer.report();
-    timer.dispose();
-    return {...report, renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null, error: gl.getError()};
+    const paint = painter(gl), info = gl.getExtension('WEBGL_debug_renderer_info');
+    const timed = async (rounds, work) => {
+      const timer = createGpuTimer(gl);
+      for (let i = 0; i < rounds; i++) { work(timer); await frame(); timer.poll(); }
+      for (let i = 0; i < 120 && timer.report().pending; i++) { await frame(); timer.poll(); }
+      const report = timer.report();
+      timer.dispose();
+      return report;
+    };
+    // A processor that is given next to nothing to do tells the time of what surrounds the work: as many turns as keep this one busy for eight milliseconds.
+    let turns = 256;
+    for (; turns < 65536; turns *= 4) { const {status, passes} = await timed(4, timer => timer.time('trial', () => paint(turns))); if (status !== 'ok' || !(passes.trial.median < 8)) break; }
+    const report = await timed(frames, timer => { timer.time('light', () => paint(turns / 16)); timer.time('heavy', () => paint(turns)); });
+    return {...report, turns, renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null, error: gl.getError()};
   },
   inspection: options => measureInspection(options), editing: options => measureEditing(options),
 };
