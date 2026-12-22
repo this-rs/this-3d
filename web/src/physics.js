@@ -537,19 +537,23 @@ export class PhysicsWorld{
     let grounded=dy!==undefined&&this.controller.computedGrounded();
     // A downward move from standing contact can hit the flat floor at TOI 0
     // and lose its entire horizontal component. Retry the tangent only when
-    // every original contact is this upward floor and still check all geometry.
+    // every original contact is an almost-horizontal fixed support (including
+    // positive TOI), and the tangent still checks all geometry.
     if(dy<0&&grounded&&!riders&&!underground&&!this.controller.applyImpulsesToDynamicBodies()&&obstructed(c)){
       const count=this.controller.numComputedCollisions();
       let floorOnly=count>0;
+      const supports=new Set();
+      let terrainSupport=false;
       for(let i=0;floorOnly&&i<count;i++){
         const contact=this.controller.computedCollision(i);
-        floorOnly=contact?.toi===0&&!!contact.collider&&this.isTerrain(contact.collider)&&contact.normal1.y>=.9999;
+        floorOnly=!!contact?.collider&&contact.collider.parent()?.isFixed()===true&&contact.normal1.y>=.9999;
+        if(floorOnly){supports.add(contact.collider.handle);terrainSupport ||= this.isTerrain(contact.collider);}
       }
       if(floorOnly){
         this.controller.computeColliderMovement(o.collider,{x:dx,y:0,z:dz},flags,undefined,filter);
         const tangent=this.controller.computedMovement();
         const landed={x:p.x+tangent.x,y:p.y+tangent.y,z:p.z+tangent.z};
-        if(!obstructed(tangent)&&this.hasSupport(id,landed,this.isTerrain)){
+        if(!obstructed(tangent)&&this.hasSupport(id,landed,collider=>supports.has(collider.handle)||(terrainSupport&&this.isTerrain(collider)))){
           c=tangent;grounded=true;
         }
       }

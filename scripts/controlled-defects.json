@@ -5880,6 +5880,48 @@
    "fails": [
     "diagonally wet quads share coordinates but not the vertical edge indices"
    ]
+  },
+  {
+   "id": "actor-fixed-support-no-tangent",
+   "issue": 340,
+   "why": "No tangent retry after truncated horizontal move",
+   "file": "web/src/physics.js",
+   "find": "if(dy<0&&grounded&&!riders&&!underground&&!this.controller.applyImpulsesToDynamicBodies()&&obstructed(c)){",
+   "replace": "if(false&&dy<0&&grounded&&!riders&&!underground&&!this.controller.applyImpulsesToDynamicBodies()&&obstructed(c)){",
+   "tests": [
+    "test/actor-physics.test.mjs"
+   ],
+   "fails": [
+    "flat fixed supports do not produce isolated blocked ticks during a short straight walk"
+   ]
+  },
+  {
+   "id": "actor-fixed-support-terrain-only",
+   "issue": 340,
+   "why": "Reject fixed authored support before checking tangent",
+   "file": "web/src/physics.js",
+   "find": "floorOnly=!!contact?.collider&&contact.collider.parent()?.isFixed()===true&&contact.normal1.y>=.9999;",
+   "replace": "floorOnly=!!contact?.collider&&this.isTerrain(contact.collider)&&contact.normal1.y>=.9999;",
+   "tests": [
+    "test/actor-physics.test.mjs"
+   ],
+   "fails": [
+    "flat fixed supports do not produce isolated blocked ticks during a short straight walk"
+   ]
+  },
+  {
+   "id": "actor-fixed-support-zero-toi-only",
+   "issue": 340,
+   "why": "Ignore support contacted after a positive TOI",
+   "file": "web/src/physics.js",
+   "find": "floorOnly=!!contact?.collider&&contact.collider.parent()?.isFixed()===true&&contact.normal1.y>=.9999;",
+   "replace": "floorOnly=contact?.toi===0&&!!contact.collider&&contact.collider.parent()?.isFixed()===true&&contact.normal1.y>=.9999;",
+   "tests": [
+    "test/actor-physics.test.mjs"
+   ],
+   "fails": [
+    "flat fixed supports do not produce isolated blocked ticks during a short straight walk"
+   ]
   }
  ]
 }
