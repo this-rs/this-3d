@@ -495,7 +495,8 @@ export function createSessionClient({client,document,send,window=32,retry,patien
       }
       const ahead=tick-client.confirmedTick;
       if(ahead>window){
-        if(news&&ahead<=buffer){seen.add(tick);kept.set(tick,message);}
+        if(ahead>buffer)passed=Math.max(passed,tick); // and no more: it is let go, and will not come again by itself
+        else if(news){seen.add(tick);kept.set(tick,message);}
         return 'receipt';
       }
       if(news)seen.add(tick);
@@ -585,8 +586,8 @@ export function createViewClient({document,send,timeout=30,maxReceiptBytes=RECEI
       heard=now;status='live';
       if(views.has(message.tick)||message.tick<=tick-MAX_KEPT){stats.late++;return 'late';}
       const base=message.base===undefined?new Map():views.get(message.base);
-      // Told against a view that is no longer here: nothing can be made of it.
-      if(!base){stats.lacking++;return 'lacking';}
+      // Told against a view that is no longer here: nothing can be made of it, nor is there need if a newer one came first.
+      if(!base){const kind=message.tick<tick?'late':'lacking';stats[kind]++;return kind;}
       const order=ranks(base.keys()), made=new Map(base);
       if((message.gone??[]).some(rank=>rank>=order.length)||message.rows.some(([who])=>typeof who==='number'&&who>=order.length)){stats.malformed++;return 'malformed';}
       for(const rank of message.gone??[])made.delete(order[rank]);
