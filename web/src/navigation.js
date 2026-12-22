@@ -8,9 +8,35 @@ const plain=(value,keys,label)=>{
     throw new TypeError('Invalid '+label);
 };
 const MAX_SIDE=64, HEIGHT_TOLERANCE=1e-3, MAX_EXTRAS=32;
+const LINK_KINDS=['jump','door'];
+
+/**
+ * The coordinates of a body that carries people: its pose turns points of the
+ * world into points told from it, and back. It may turn about the vertical
+ * and move any way; it has to stay upright.
+ */
+export function frameOf(pose){
+  if(pose===undefined)return {to:p=>p,from:p=>p,turn:d=>d,unturn:d=>d};
+  const {position:[x,y,z],rotation}=pose??{};
+  if(!tuple(pose?.position,3)||!tuple(rotation,4)||![x,y,z,...rotation].every(Number.isFinite))throw new TypeError('Invalid frame pose');
+  const n=Math.hypot(...rotation),[a,b,c,w]=rotation.map(v=>v/n);
+  if(1-2*(a*a+c*c)<1-1e-6)throw new TypeError('A navigation frame must stay upright');
+  // Heading of the frame's own X and Z axes in the plane.
+  const cos=1-2*(b*b+c*c),sin=2*(a*c-w*b);
+  const turn=([u,v])=>[cos*u-sin*v,sin*u+cos*v],unturn=([u,v])=>[cos*u+sin*v,-sin*u+cos*v];
+  return {turn,unturn,
+    from:p=>{const [u,v]=turn([p[0],p[2]]);return [x+u,y+p[1],z+v];},
+    to:p=>{const [u,v]=unturn([p[0]-x,p[2]-z]);return [u,p[1]-y,v];}};
+}
+const frameIn=(world,id)=>{
+  if(id===undefined)return frameOf();
+  const pose=world.pose?.(id);
+  if(!pose)throw new TypeError('Navigation frame '+String(id)+' is not in the world');
+  return frameOf(pose);
+};
 
 function compile(world,query){
-  plain(query,['grid','agent','start','startHeight','goal','maxStep','maxDrop','maxSlope','skin','maxExpanded','excludeBodyIds','links','areas'],'path query');
+  plain(query,['grid','agent','start','startHeight','goal','maxStep','maxDrop','maxSlope','skin','maxExpanded','excludeBodyIds','links','areas','frame'],'path query');
   const {grid,agent,start,startHeight,goal,maxStep,maxDrop=maxStep,maxSlope=Math.PI/4,skin=.02,excludeBodyIds=[]}=query;
   plain(grid,['origin','cell','width','depth'],'path grid');
   plain(agent,['radius','halfHeight'],'path agent');
@@ -29,7 +55,8 @@ function compile(world,query){
   const {links=[],areas=[]}=query;
   if(!Array.isArray(links)||links.length>MAX_EXTRAS||!Array.isArray(areas)||areas.length>MAX_EXTRAS)throw new RangeError('Path query links or areas');
   for(const link of links){
-    plain(link,['from','to','cost','toHeight'],'path link');
+    plain(link,['from','to','cost','toHeight','kind'],'path link');
+    if(link.kind!==undefined&&!LINK_KINDS.includes(link.kind))throw new TypeError('Invalid path link kind');
     if(!inside(link.from)||!inside(link.to)||(link.from[0]===link.to[0]&&link.from[1]===link.to[1])||
        !finite(link.cost,1e-6,1e4)||!finite(link.toHeight,-1000,1000))throw new RangeError('Path link bounds');
   }
@@ -50,7 +77,9 @@ function compile(world,query){
   const counts={rays:0,overlaps:0,sweeps:0};
   const filter=excludeBodyIds.length?{excludeBodyIds:[...excludeBodyIds]}:{};
   const planar=([i,j])=>[origin[0]+i*cell,origin[1]+j*cell];
-  const centre=(x,height,z)=>[x,height+lift+radius+halfHeight,z];
+  // The grid is told from the frame; the world is asked in its own terms.
+  const frame=frameIn(world,query.frame);
+  const centre=(x,height,z)=>frame.from([x,height+lift+radius+halfHeight,z]);
   // First walkable surface in [from-maxDrop, from+maxStep] under a cell.
   // One query runs at one committed tick, so equal probes are answered once.
   const probed=new Map();
@@ -62,10 +91,10 @@ function compile(world,query){
   const probe=(cellIndex,from)=>{
     const [x,z]=planar(cellIndex), top=from+maxStep+skin;
     counts.rays++;
-    const hit=world.raycast({origin:[x,top,z],direction:[0,-1,0],maxDistance:maxStep+maxDrop+2*skin,...filter});
+    const hit=world.raycast({origin:frame.from([x,top,z]),direction:[0,-1,0],maxDistance:maxStep+maxDrop+2*skin,...filter});
     if(!hit)return {reason:'ground'};
     if(hit.normal[1]<minNormalY)return {reason:'slope'};
-    const height=hit.position[1];
+    const height=frame.to(hit.position)[1];
     counts.overlaps++;
     // Also rejects a ray that started inside a solid and left through its base.
     if(world.overlapCapsule({center:centre(x,height,z),radius,halfHeight,maxHits:1,...filter}).hits.length)return {reason:'blocked'};
@@ -74,7 +103,7 @@ function compile(world,query){
   const edge=(a,heightA,b,heightB)=>{
     if(heightB-heightA>maxStep+HEIGHT_TOLERANCE)return 'step';
     if(heightA-heightB>maxDrop+HEIGHT_TOLERANCE)return 'drop';
-    const [x,z]=planar(a), [bx,bz]=planar(b), dx=bx-x, dz=bz-z;
+    const [x,z]=planar(a), [bx,bz]=planar(b), [dx,dz]=frame.turn([bx-x,bz-z]);
     counts.sweeps++;
     // Travel at the higher of the two standing heights: clears a step riser
     // and a slope, and still meets walls, posts and low ceilings.
@@ -189,13 +218,19 @@ export function validatePath(world,query,path){
 /**
  * Where an agent at `position` should head to follow `path`: a unit
  * direction in the ground plane, slowed over the last stretch. `target` is
- * the waypoint being walked to; pass it back on the next call. Pure: it
- * reads no world and decides nothing but a direction.
+ * the waypoint being walked to; pass it back on the next call. A route told
+ * from a moving body is followed with the pose of that body as `frame`.
+ * Pure: it reads no world and decides nothing but a direction.
  */
-export function steerAlong(path,position,{target=1,reach=.15}={}){
+export function steerAlong(path,position,{target=1,reach=.15,frame}={}){
   if(!Array.isArray(path)||path.length<1||path.length>MAX_SIDE*MAX_SIDE)throw new TypeError('Invalid path');
   if(!tuple(position,3)||!position.every(v=>finite(v,-1000,1000))||!finite(reach,.01,5)||!int(target,0,path.length))
     throw new TypeError('Invalid steering input');
+  if(frame!==undefined){
+    // Told from what carries the walker, and turned back into the world's terms.
+    const base=frameOf(frame),steer=steerAlong(path,base.to(position),{target,reach});
+    return {...steer,move:base.turn(steer.move)};
+  }
   const last=path.length-1;
   let index=Math.min(target,last);
   const to=n=>[path[n].position[0]-position[0],path[n].position[2]-position[2]];
@@ -213,4 +248,91 @@ export function steerAlong(path,position,{target=1,reach=.15}={}){
   const done=index===last&&distance<=reach;
   const scale=done?0:index===last?Math.min(1,distance/(2*reach)):1;
   return {move:distance>1e-9?[dx/distance*scale,dz/distance*scale]:[0,0],target:finalLinkAcknowledged?target:index,done,offPath};
+}
+
+const DT=1/60, MAX_FLIGHT=3600;
+/**
+ * How far an actor that jumps goes before it is back at `rise` metres above
+ * the ground it left, at full speed: the engine's own ticks, not a parabola.
+ * `ticks` is 0 when it never gets that high; a flight of more than a minute is
+ * counted as one of a minute.
+ */
+export function jumpReach({speed,jumpSpeed,gravity=9.81,rise=0}){
+  if(![speed,jumpSpeed,gravity].every(v=>finite(v,0,1000))||!(jumpSpeed>0)||!(gravity>0)||!finite(rise,-1000,1000))throw new RangeError('Jump bounds');
+  let height=0,velocity=jumpSpeed,ticks=0,top=0;
+  // Up first, then down until the landing is no longer below.
+  while((velocity>0||height>rise)&&ticks<MAX_FLIGHT){
+    height+=velocity*DT;velocity-=gravity*DT;ticks++;
+    top=Math.max(top,height);
+  }
+  return top<rise?{ticks:0,distance:0,top}:{ticks,distance:ticks*speed*DT,top};
+}
+
+/**
+ * One tick of a walker on a route, links included: what it should intend now,
+ * and what it is doing. `state` is plain data; pass back what the last call
+ * returned, nothing at first. It reads the world and changes nothing.
+ *
+ * - On foot it is `steerAlong`.
+ * - A `jump` is run at full speed from where the walker stands, and steered in
+ *   the air to the landing. It is refused when the actor cannot get there.
+ * - Before a `door` it stops and says `waiting` until its body fits through,
+ *   from where it stands to the far side. Opening it is the host's business.
+ * - Any other link is the host's word: `host`, until it advances the state
+ *   with `{...state, target: state.target + 1}`.
+ */
+export function followPath(world,route,walker,state={}){
+  plain(walker,['actor','radius','halfHeight','speed','jumpSpeed','gravity','reach','grounded','links','excludeBodyIds','frame'],'walker');
+  const {actor,radius,halfHeight=.2,speed,jumpSpeed,gravity=9.81,reach=.08,grounded=true,links=[],excludeBodyIds=[]}=walker;
+  plain(state,['target','link','since','from'],'walker state');
+  if(!finite(radius,.05,2)||!finite(halfHeight,.01,2)||!finite(speed,.01,12)||typeof grounded!=='boolean'||!Array.isArray(links))throw new TypeError('Invalid walker');
+  const pose=world.pose(actor);
+  if(!pose)throw new TypeError('Unknown walker '+String(actor));
+  const frame=frameIn(world,walker.frame),here=frame.to(pose.position),{target=1}=state;
+  const answer=(status,move,next,more={})=>({status,move:frame.turn(move),state:{target,...next},...more});
+  const toward=(point,limit=1)=>{
+    const dx=point[0]-here[0],dz=point[2]-here[2],distance=Math.hypot(dx,dz);
+    if(distance<1e-9)return {move:[0,0],distance};
+    // Never past it: the last tick covers what is left.
+    const pace=Math.min(limit,distance/(speed*DT));
+    return {move:[dx/distance*pace,dz/distance*pace],distance};
+  };
+  // Under way over a link.
+  if(state.link!==undefined){
+    const landing=route[target]?.position,link=links[state.link];
+    if(!landing||route[target].link!==state.link||!link)throw new TypeError('The walker is on a link its route does not have');
+    const {move,distance}=toward(landing);
+    if(link.kind==='jump'){
+      if(grounded&&world.tick>state.since+1){
+        // Back on the ground: there, or somewhere else.
+        if(distance<=Math.max(reach,speed*DT)&&Math.abs(here[1]-landing[1]-state.from[1])<=.1)return followPath(world,route,walker,{target:target+1});
+        return answer('missed',[0,0],{target,link:state.link,since:state.since,from:state.from},{link:state.link});
+      }
+      return answer('crossing',move,{target,link:state.link,since:state.since,from:state.from},{link:state.link});
+    }
+    if(distance<=reach)return followPath(world,route,walker,{target:target+1});
+    return answer('crossing',move,{target,link:state.link,since:state.since,from:state.from},{link:state.link});
+  }
+  const steer=steerAlong(route,here,{target:Math.min(target,route.length),reach});
+  if(steer.link===undefined||target>=route.length){
+    const done=steer.done||target>=route.length;
+    return {...answer(done?'arrived':'walking',done?[0,0]:steer.move,{target:steer.target}),offPath:steer.offPath};
+  }
+  const link=links[steer.link],landing=route[steer.target].position,index=steer.link;
+  // Height of the actor above the ground it stands on: what its landing must give back.
+  const above=here[1]-route[steer.target-1].position[1];
+  const start={target:steer.target,link:index,since:world.tick,from:[here[0],above,here[2]]};
+  if(link?.kind==='jump'){
+    if(!grounded)return answer('walking',[0,0],{target:steer.target},{link:index});
+    const {distance}=toward(landing),flight=jumpSpeed===undefined?undefined:jumpReach({speed,jumpSpeed,gravity,rise:landing[1]-route[steer.target-1].position[1]});
+    if(!flight||flight.distance<distance)return answer('cannot-jump',[0,0],{target:steer.target},{link:index});
+    return answer('crossing',toward(landing).move,start,{link:index,jump:true});
+  }
+  if(link?.kind==='door'){
+    const from=[here[0],route[steer.target-1].position[1]+radius+halfHeight+.03,here[2]],[dx,dz]=[landing[0]-here[0],landing[2]-here[2]],distance=Math.hypot(dx,dz);
+    const hit=distance>1e-6&&world.sweepCapsule({center:frame.from(from),radius,halfHeight,direction:(([u,v])=>[u,0,v])(frame.turn([dx,dz])),maxDistance:distance,...(excludeBodyIds.length?{excludeBodyIds:[...excludeBodyIds]}:{})});
+    if(hit)return answer('waiting',[0,0],{target:steer.target},{link:index,blockedBy:hit.id});
+    return answer('crossing',toward(landing).move,start,{link:index});
+  }
+  return answer('host',[0,0],{target:steer.target},{link:index});
 }

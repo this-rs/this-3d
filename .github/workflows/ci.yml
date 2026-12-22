@@ -81,6 +81,9 @@ jobs:
       - name: Cost of capturing and restoring a world, against a budget fixed in advance
         run: node scripts/checkpoint-cost.mjs --budget
         working-directory: web
+      - name: Cost of a walkable surface, its routes and their checks, against a budget fixed in advance
+        run: node scripts/navigation-cost.mjs --budget
+        working-directory: web
       - name: Controlled defects must be detected by their witnesses
         run: |
           if command -v google-chrome >/dev/null; then
