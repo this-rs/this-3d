@@ -11,8 +11,11 @@ mod hold;
 mod host;
 mod joints;
 mod queries;
+mod residency;
 mod sensors;
+mod streams;
 mod surfaces;
+mod tiles;
 mod wrenches;
 use actors::Walker;
 use convex::{Form, V};
@@ -22,6 +25,7 @@ use host::{Bodies, Despawn, Life, Orders, Recentring, Spawn};
 use joints::JointSpec;
 use queries::{Answers, Call, Known, QuerySpec, Solids};
 use sensors::{MAX_SENSOR_EVENTS, MAX_SENSORS, Pair, SensorEvent};
+use streams::{Streamed, Streams};
 use surfaces::{FLAT_GROUND, Face, Mesh, Surface, Surfaces, mesh_box};
 use wrenches::WrenchSpec;
 
@@ -81,6 +85,7 @@ struct Fixture {
     spawns: Vec<Spawn>,
     #[serde(default)]
     despawns: Vec<Despawn>,
+    streams: Option<streams::Spec>,
 }
 /// What an actor asks for, from the committed state of `tick` on, for `ticks`
 /// steps: the command a web host gives each of these ticks.
@@ -832,6 +837,9 @@ struct Frame {
     /// What the step did to each actor, by ID, as a web receipt tells it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     events: Vec<ActorEvent>,
+    /// What the cell streams published in this tick.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    streamed: Option<Streamed>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -865,6 +873,10 @@ struct Removal {
 
 /// Parse and simulate an explicitly bounded fixture. No configuration is silently delegated to a web backend.
 pub fn run(input: &[u8]) -> Result<Trace, Error> {
+    run_with_cells(input, None)
+}
+/// The same for a fixture with `streams`, whose tiles are the files of `cells`.
+pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<Trace, Error> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(invalid("Native fixture byte limit exceeded"));
     }
@@ -915,6 +927,16 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         fixture.ticks,
     )?;
     let intents = intended(&fixture.intents, fixture.ticks, &actors)?;
+    let mut streams = fixture
+        .streams
+        .as_ref()
+        .map(|spec| {
+            let known = |id: &str| {
+                actors.contains_key(id) || authored.get(id).is_some_and(|b| b.activation.is_none())
+            };
+            Streams::open(spec, cells, &authored, known)
+        })
+        .transpose()?;
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = STEP as f32;
@@ -1011,11 +1033,31 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     // The world was just created with a step of no duration.
     let mut settled = true;
     for tick in 1..=fixture.ticks {
+        let mut order = orders.remove(&(tick - 1)).unwrap_or_default();
+        let mut laid = Vec::new();
+        if let (Some(streams), Some(spec)) = (&mut streams, &fixture.streams) {
+            let mut points = Vec::new();
+            for id in spec.followed() {
+                let handle = match actors.keys().position(|other| *other == id.as_str()) {
+                    Some(index) => walkers[index].body,
+                    None => match bodies.lives.get(id.as_str()) {
+                        Some(life) => life.handle,
+                        None => return Err(invalid(format!("Nobody is called {id} any more"))),
+                    },
+                };
+                let at = physics.bodies[handle].translation();
+                points.push([f64::from(at.x) + origin[0], f64::from(at.z) + origin[2]]);
+            }
+            laid = streams.gather(tick - 1, &points, origin, &mut order);
+        }
         let Orders {
             origin: put,
             despawns,
-            spawns,
-        } = orders.remove(&(tick - 1)).unwrap_or_default();
+            mut spawns,
+            retired,
+        } = order;
+        spawns.extend(&laid);
+        spawns.sort_by_key(|spec| &spec.body);
         // What is asked for in a tick is told from where the frame is from then on.
         let frame = put.unwrap_or(origin);
         let births = spawns
@@ -1039,10 +1081,17 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
                 return Err(invalid(format!("Invalid native despawn: {}", spec.body)));
             }
         }
+        if spawns_conflict(&births)
+            || retired
+                .iter()
+                .any(|id| !bodies.lives.contains_key(id.as_str()))
+        {
+            return Err(invalid("Native host commands conflict with a cell stream"));
+        }
         if frame != origin {
             let mut homes = BTreeMap::from([(ground_body.into_raw_parts(), [0.; 3])]);
             for (id, life) in &bodies.lives {
-                let on_its_way = sim.paths.iter().find(|p| p.id == *id);
+                let on_its_way = sim.paths.iter().find(|p| *p.id == **id);
                 if let Some(home) = on_its_way.map(|p| p.position_at(tick - 1)).or(life.home) {
                     homes.insert(life.handle.into_raw_parts(), home);
                 }
@@ -1086,7 +1135,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
         if settled {
             fields.moved(&physics);
         }
-        let held = bodies.lives.iter().map(|(id, life)| (*id, life.handle));
+        let held = bodies.lives.iter().map(|(id, life)| (&**id, life.handle));
         let walked = actors
             .keys()
             .zip(&walkers)
@@ -1105,26 +1154,27 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             let life = &bodies.lives[id];
             let y = f64::from(physics.bodies[life.handle].translation().y) + origin[1];
             if life.body.mode != Mode::Fixed && y < sim.below_world {
-                leaving.push((*id, "below-world"));
+                leaving.push((id.clone(), "below-world"));
             }
         }
-        for spec in &despawns {
-            if let Some((id, _)) = bodies.lives.get_key_value(spec.body.as_str())
+        let asked = despawns.iter().map(|spec| &spec.body).chain(&retired);
+        for id in asked {
+            if let Some((id, _)) = bodies.lives.get_key_value(id.as_str())
                 && !leaving.iter().any(|(gone, _)| gone == id)
             {
-                leaving.push((*id, "host-request"));
+                leaving.push((id.clone(), "host-request"));
             }
         }
         let mut despawned = Vec::new();
         let copies = |bodies: &Bodies| bodies.lives.values().filter(|life| life.copy).count();
         let before = copies(&bodies);
         for (id, reason) in leaving {
-            let Some(life) = bodies.remove(id) else {
+            let Some(life) = bodies.remove(&id) else {
                 continue;
             };
             let body = &physics.bodies[life.handle];
             despawned.push(Removal {
-                id: id.into(),
+                id: id.to_string(),
                 tick,
                 reason,
                 position: whole(body.translation().to_array()),
@@ -1212,6 +1262,7 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
             despawned,
             sensor_events,
             events,
+            streamed: streams.as_mut().and_then(Streams::publish),
         });
     }
     Ok(Trace {
@@ -1221,6 +1272,10 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
     })
 }
 
+/// Two births of one name.
+fn spawns_conflict<T, U>(births: &[(&Spawn, T, U)]) -> bool {
+    births.windows(2).any(|w| w[0].0.body == w[1].0.body)
+}
 /// What Rapier is watched for: cylinders at sheets, and fields of heights.
 #[derive(Default)]
 struct Watch {

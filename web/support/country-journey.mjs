@@ -3,11 +3,14 @@
 // the published API.
 import {createCellStreams} from './cell-publication.js';
 import {decodeTile,tileMesh} from './cell-tiles.js';
-import {SIZE,documentOf,groundOf,heightAt,nameOf,tileFile} from './country-fixture.mjs';
+import {SIZE,changedAt,documentOf,groundOf,heightAt,nameOf,tileFile} from './country-fixture.mjs';
 
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 /** Files made when they are first asked for, and kept. */
-export const createLibrary=options=>{const held=new Map();return (cell,level)=>{const name=nameOf(cell,level);if(!held.has(name))held.set(name,tileFile(cell,level,options));return held.get(name);};};
+export const createLibrary=options=>{
+  const held=new Map();
+  return Object.assign((cell,level,revision=0)=>{const name=nameOf(cell,level,revision);if(!held.has(name))held.set(name,tileFile(cell,level,revision?{...options,height:changedAt(cell,revision)}:options));return held.get(name);},{held});
+};
 export const START=[10,0,0], SPEED=32;
 export const journeyDocument=()=>documentOf([{id:'rover',position:[START[0],heightAt(START[0],START[2])+.7,START[2]],radius:.6,mode:'dynamic',shape:{kind:'sphere',radius:.6},friction:.9}],
   [{id:'walker',position:[0,heightAt(0,4)+.4,4],speed:6}]);
@@ -25,27 +28,29 @@ export function createDriver(world){
 /**
  * The journey, tick by tick. `ground` and `view` are the profiles of the two
  * streams, `latency` and `viewLatency` how many ticks a file takes: a request
- * is answered exactly then, whatever the machine does. `each` sees every tick.
+ * is answered exactly then, whatever the machine does. `changes` are cells whose
+ * source is another from a tick on. `each` sees every tick.
  */
-export async function journey(world,{ticks,library=createLibrary(),ground={loadRadius:2,keepRadius:3,maxResident:60,maxLoading:10},view,latency=12,viewLatency=latency,beyond=256,each=()=>{},corrupt=()=>false}){
+export async function journey(world,{ticks,library=createLibrary(),ground={loadRadius:2,keepRadius:3,maxResident:60,maxLoading:10},view,latency=12,viewLatency=latency,beyond=256,changes=[],each=()=>{},corrupt=()=>false}){
   const waiting=[], held={ground:0,view:0};
   let tick=0;
   const later=(cell,context,delay,make)=>new Promise((resolve,reject)=>waiting.push({at:tick+delay,cell,run(){try{resolve(make());}catch(error){reject(error);}}}));
   const streams=createCellStreams({cellSize:SIZE,recentre:{beyond},
     ground:{...ground,prepare:(cell,context)=>later(cell,context,latency,()=>{
       if(corrupt(cell))throw new Error('corrupt file');
-      const tile=decodeTile(library(cell,0));held.ground++;
-      return {spawn:groundOf(cell,tile),bytes:{ram:tile.heights.byteLength},dispose(){held.ground--;}};
+      const tile=decodeTile(library(cell,0,context.revision));held.ground++;
+      return {spawn:groundOf(cell,tile,context.revision),bytes:{ram:tile.heights.byteLength},dispose(){held.ground--;}};
     })},
     ...(view?{view:{...view,prepare:(cell,context)=>later(cell,context,viewLatency,()=>{
-      const mesh=tileMesh(decodeTile(library(cell,context.level)));held.view++;
-      return {visual:{...mesh,level:context.level},bytes:{gpu:mesh.positions.byteLength+mesh.normals.byteLength},dispose(){held.view--;}};
+      const {level=0,revision}=context, mesh=tileMesh(decodeTile(library(cell,level,revision)));held.view++;
+      return {visual:{...mesh,level},bytes:{gpu:mesh.positions.byteLength+mesh.normals.byteLength},dispose(){held.view--;}};
     })}}:{})});
   const driver=createDriver(world);
   try{
     for(;tick<ticks;tick++){
       const {here,foot,wrenches,commands}=driver.drive();
       streams.focus([here,foot].map(([x,,z])=>[x,z]));
+      for(const {cell} of changes.filter(({atTick})=>atTick===tick))streams.invalidate(cell);
       // Before the first step all that is near is there: nobody is born over nothing.
       for(let round=0;round<(tick?1:40);round++){
         streams.pump();await flush();
@@ -53,7 +58,7 @@ export async function journey(world,{ticks,library=createLibrary(),ground={loadR
         await flush();
       }
       const told=streams.step(world,commands,{wrenches});
-      await each({tick,here,told,streams});
+      await each({tick,here,told,streams,commands,wrenches});
     }
     return {streams,held,stats:streams.stats()};
   }finally{for(const row of waiting.splice(0))row.run();}

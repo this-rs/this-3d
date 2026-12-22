@@ -6,7 +6,10 @@ use super::fields::Fields;
 use super::hold::settle;
 use super::surfaces::Surface;
 use super::*;
+use std::rc::Rc;
 
+/// The name of a body: of the document, of a command, or made up on the way.
+pub type Id = Rc<str>;
 /// How far the frame may be put from where it began, in whole metres.
 const ORIGIN_LIMIT: f64 = 1e7;
 /// Bodies born in one tick.
@@ -54,6 +57,8 @@ pub struct Orders<'a> {
     pub origin: Option<V>,
     pub despawns: Vec<&'a Despawn>,
     pub spawns: Vec<&'a Spawn>,
+    /// Ground that its stream takes up.
+    pub retired: Vec<String>,
 }
 
 pub fn schedule<'a>(
@@ -118,16 +123,17 @@ pub struct Life<'a> {
 /// The bodies of a run: by name, and in the order in which they were put in.
 #[derive(Default)]
 pub struct Bodies<'a> {
-    pub lives: BTreeMap<&'a str, Life<'a>>,
-    pub order: Vec<&'a str>,
+    pub lives: BTreeMap<Id, Life<'a>>,
+    pub order: Vec<Id>,
 }
 impl<'a> Bodies<'a> {
-    pub fn insert(&mut self, id: &'a str, life: Life<'a>) {
-        self.lives.insert(id, life);
+    pub fn insert(&mut self, id: &str, life: Life<'a>) {
+        let id = Id::from(id);
+        self.lives.insert(id.clone(), life);
         self.order.push(id);
     }
     pub fn remove(&mut self, id: &str) -> Option<Life<'a>> {
-        self.order.retain(|other| *other != id);
+        self.order.retain(|other| **other != *id);
         self.lives.remove(id)
     }
 }
@@ -179,8 +185,8 @@ pub fn rebase(
 /// Why a birth is refused, if it is; where it would be told from the document,
 /// and where it is born.
 pub fn admit<'a>(
-    spec: &'a Spawn,
-    bodies: &Bodies<'a>,
+    spec: &Spawn,
+    bodies: &Bodies,
     document: &BTreeMap<&'a str, &'a Body>,
     authored: impl Fn(&str) -> Option<(V, Rotation)>,
     jointed: &BTreeSet<&str>,

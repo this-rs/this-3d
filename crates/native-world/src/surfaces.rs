@@ -32,7 +32,7 @@ pub struct Mesh {
     triangles: Vec<usize>,
 }
 /// One that a birth brings with it has no name of its own.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Surface {
     Mesh {
