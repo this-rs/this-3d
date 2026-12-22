@@ -4,7 +4,7 @@ const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {resolve,extname}=require('node:path');
 const root=resolve(__dirname,'..');
-const files=/^\/(?:examples\/loaded-glb-profile\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|(?:src|presentation)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
+const files=/^\/(?:examples\/loaded-glb-profile\/[\w.-]+|examples\/textured-rig-lifetime\/checker\.mjs|(?:src|presentation|authoring)\/[\w-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/;
 const parameter=(name,fallback)=>process.env[name]===undefined?fallback:Number(process.env[name]);
 const config={instances:parameter('INSTANCES',96),rigs:parameter('RIGS',0),warmFrames:parameter('WARM_FRAMES',8),frames:parameter('FRAMES',24),gpuTiming:process.env.GPU_TIMING==='1',pixelProbe:process.env.PIXEL_PROBE==='1'};
 const backend=process.env.GL_BACKEND??'software';

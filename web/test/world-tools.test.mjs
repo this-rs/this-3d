@@ -348,11 +348,16 @@ test('inspecting is read-only: the same receipts and checkpoints with every capt
 test('a capture that cannot be taken is reported, not thrown, and the next one works',async t=>{
   const world=await fresh(t), {clock,wrapped,now}=charged(world);
   // Over the byte budget, then over the time budget (four reads at 0.5 ms for a budget of 1 ms).
-  const tight=createWorldInspector(wrapped,yard,{budget:{bytes:600,millis:1},now});
-  const large=tight.capture({entities:true});
+  const small=createWorldInspector(wrapped,yard,{budget:{bytes:600},now}), tight=createWorldInspector(wrapped,yard,{budget:{bytes:600,millis:1},now});
+  const large=small.capture({entities:true});
   deepEqual([large.status,large.tick],['unavailable',0]);ok(/^over budget: \d{4} bytes for a budget of 600$/.test(large.reason),large.reason);
+  const before=clock.reads;
   deepEqual(tight.capture({probes:Array.from({length:4},(_,i)=>({id:'p'+i,kind:'raycast',query:everything.probes[0].query}))}),
-    {status:'unavailable',tick:0,reason:'over budget: 2 ms for a budget of 1'});
+    {status:'unavailable',tick:0,reason:'over budget: 1.5 ms for a budget of 1'});
+  // It stopped at the third read: the fourth was never asked of the world.
+  equal(clock.reads,before+3);
+  // The same between two entities: this one would have taken 14 ms.
+  equal(tight.capture({entities:true}).reason,'over budget: 2 ms for a budget of 1');
   equal(tight.capture({probes:[everything.probes[0]]}).status,'ok');
   // A world that does not offer a read, or whose read fails.
   const narrow={tick:world.tick,pose:id=>world.pose(id)};

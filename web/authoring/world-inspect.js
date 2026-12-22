@@ -89,8 +89,9 @@ export function createWorldInspector(world,document,options={}){
       // Bodies resting on the implicit flat ground; unknown (null) when the world has a terrain.
       grounded:flatGround?grounded.sort():null,skipped:skipped.sort(),truncated};
   }
-  function entities(){
+  function entities(check){
     return records.map(record=>{
+      check();
       const pose=read('pose',record.id), out={id:record.id,lifetime:record.lifetime,components:Object.keys(record.components),present:pose!==undefined};
       if(pose)out.pose={position:[...pose.position],rotation:[...pose.rotation]};
       if(record.components.body&&typeof world.rigidBodyKinematics==='function'){
@@ -139,14 +140,24 @@ export function createWorldInspector(world,document,options={}){
         const {probes=[]}=request;
         if(!Array.isArray(probes)||probes.length>MAX_PROBES)throw new Error('invalid request: at most '+MAX_PROBES+' probes');
         const started=now(), out={status:'ok',tick};
-        if(request.entities)out.entities=entities();
+        // Between two reads: a capture that has spent its time goes no further.
+        const check=()=>{
+          if(maxMillis===undefined)return;
+          const spent=now()-started;
+          if(!(spent<=maxMillis))throw new Error('over budget: '+spent+' ms for a budget of '+maxMillis);
+        };
+        if(request.entities)out.entities=entities(check);
+        check();
         if(request.contacts)out.contacts=touching();
+        check();
         if(request.solver)out.solver=read('contacts');
         if(probes.length)out.probes=probes.map((probe,i)=>{
+          check();
           if(!plain(probe)||typeof probe.id!=='string'||!PROBE_KINDS.includes(probe.kind))throw new Error('invalid request: probe '+i);
           const result=read(probe.kind,probe.query);
           return {id:probe.id,kind:probe.kind,result:result===undefined?null:structuredClone(result)};
         });
+        check();
         if(request.resources)out.resources=resources();
         const bytes=JSON.stringify(out).length, millis=now()-started;
         if(world.tick!==tick)throw new Error('the world moved during the capture');
@@ -157,7 +168,8 @@ export function createWorldInspector(world,document,options={}){
         out.cost={bytes,millis};
         return out;
       }catch(error){
-        return unavailable(tick,'failed: '+String(error?.message??error));
+        const reason=String(error?.message??error);
+        return unavailable(tick,reason.startsWith('over budget: ')?reason:'failed: '+reason);
       }
     },
     /**

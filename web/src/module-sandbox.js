@@ -1,8 +1,9 @@
-// Modules whose code is not trusted. Each runs in a worker of its own, which
-// holds nothing of the world: what it reads is asked of the host by message
-// and judged there, what it answers is text, bounded and checked. A tick that
-// is not answered in time is ended with the worker, whatever it is doing, and
-// the module starts again in a new one from its last good state.
+// Modules whose code is not trusted. Each runs in a cell of its own: a process
+// under Node, a worker in a frame without an origin in a page. The cell holds
+// nothing of the world: what it reads is asked of the host by message and
+// judged there, what it answers is text, bounded and checked. A tick that is
+// not answered in time is ended with the cell, whatever it is doing, and the
+// module starts again in a new one from its last good state.
 //
 // The contract is that of modules.js, with two differences for who writes a
 // module: its code is a text, and its reads are awaited.
@@ -11,17 +12,20 @@ import {assertGranted,gatherCommands,int,LIMITS,only,readGrants,readManifest,rea
 export const MAX_CODE=262_144, MAX_READS=256;
 // What a module has no use for: ways out, clocks, and memory that no limit on the heap would count.
 const WITHHELD=['fetch','XMLHttpRequest','WebSocket','WebSocketStream','WebTransport','EventSource','importScripts','Worker','SharedWorker','BroadcastChannel','MessageChannel',
-  'indexedDB','caches','cookieStore','navigator','location','Request','Response','Blob','File','FileReader','URL','setTimeout','setInterval','setImmediate','queueMicrotask','requestAnimationFrame','performance',
+  'indexedDB','caches','cookieStore','crypto','trustedTypes','scheduler','navigator','location','Request','Response','Blob','File','FileReader','URL','setTimeout','setInterval','setImmediate','queueMicrotask','requestAnimationFrame','performance',
   'WebAssembly','SharedArrayBuffer','Atomics','ArrayBuffer','DataView','Int8Array','Uint8Array','Uint8ClampedArray','Int16Array','Uint16Array','Int32Array','Uint32Array','Float16Array','Float32Array','Float64Array',
   'BigInt64Array','BigUint64Array','TextEncoder','TextDecoder','structuredClone','console'];
 
-/** The script of the worker: the module, and the little that speaks for it. Everything crosses as text. */
+/** The script of a cell: the module, and the little that speaks for it. Everything crosses as text. */
 export const cellScript=code=>`'use strict';
 const __out=[],__waiting=new Map();let __last=0,__tell=()=>{};
 const __take=()=>__out.splice(0).join('\\n');
 const __send=message=>{__out.push(JSON.stringify(message));__tell();};
 const __words=error=>{try{return String(error?.message??error).slice(0,300);}catch{return 'an error that cannot be told';}};
-for(const name of ${JSON.stringify(WITHHELD)})try{Object.defineProperty(globalThis,name,{value:undefined,writable:false,configurable:false});}catch{}
+for(const name of ${JSON.stringify(WITHHELD)}){
+  for(let at=Object.getPrototypeOf(globalThis);at;at=Object.getPrototypeOf(at))try{delete at[name];}catch{}
+  try{Object.defineProperty(globalThis,name,{value:undefined,writable:false,configurable:false});}catch{}
+}
 const __module=(()=>{'use strict';${code}
 })();
 const __run=async({run,tick,state,requires,from})=>{
@@ -73,7 +77,7 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
     return structuredClone(module);
   };
 
-  // --- One worker with one version of one module in it.
+  // --- One cell with one version of one module in it.
   function openCell(module){
     counts.started++;
     let ended=false, ready, broken, current=null;
@@ -85,7 +89,7 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
       const error=new RangeError(reason);
       broken(error);current?.fail(error);current=null;
     };
-    const boot=setTimeout(()=>end('the worker did not start within '+bootMillis+' ms'),bootMillis);
+    const boot=setTimeout(()=>end('the cell did not start within '+bootMillis+' ms'),bootMillis);
     const most=2*module.budget.stateBytes+65_536;
     const hear=text=>{
       if(ended)return;
@@ -94,6 +98,8 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
       if(typeof text!=='string'||text.length>most)return end('a message out of bounds');
       try{message=JSON.parse(text);}catch{return end('a message that is not JSON');}
       if(message?.kind==='ready'){clearTimeout(boot);return ready();}
+      if(message?.kind==='large')return end('a message out of bounds');
+      if(message?.kind==='failed')return end('the code of the module could not be run'+(message.reason?': '+String(message.reason).slice(0,200):''));
       if(!current||message?.run!==current.run)return;
       if(message.kind==='read')return answer(message);
       if(message.kind==='done')current.settle(message.output);
@@ -111,15 +117,15 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
       }catch(error){reply={error:String(error?.message??error).slice(0,300)};}
       cell.send(JSON.stringify({kind:'answer',call,...reply}));
     };
-    const cell=open({script:cellScript(module.code),text:hear,dead:reason=>end(reason||'the worker ended')});
+    const cell=open({script:cellScript(module.code),most,text:hear,dead:reason=>end(reason||'the cell ended')});
     return {
       module,
       get ended(){return ended;},
       close:()=>end('closed'),
-      /** One tick: the output, or an error with the reason. Past its time the worker is ended. */
+      /** One tick: the output, or an error with the reason. Past its time the cell is ended. */
       async run(state,from){
         await started;
-        if(ended)throw new RangeError('the worker ended');
+        if(ended)throw new RangeError('the cell ended');
         const run=++runs;
         return new Promise((resolve,reject)=>{
           const over=()=>end('time budget exceeded: ended after '+module.budget.millis+' ms');
@@ -139,7 +145,7 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
     const slot=slots.get(id), report={id,version:slot.module.version,status:slot.status}, next=staged.get(id);
     let run;
     if(next){
-      // The replacement is proven on this very tick, in a worker of its own, before it replaces anything.
+      // The replacement is proven on this very tick, in a cell of its own, before it replaces anything.
       const cell=openCell(next), from=slot.module.version;
       try{
         run={cell,output:await trial(cell,slot.state,next.version===from?undefined:from)};
@@ -163,8 +169,8 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
 
   return {
     get tick(){return world.tick;},
-    /** Workers started and ended so far. */
-    get workers(){return {...counts};},
+    /** Cells started and ended so far. */
+    get cells(){return {...counts};},
     register(module,initialState=null){
       const own=admit(module);
       if(slots.has(own.id))throw new TypeError('module: '+own.id+' is already registered');
@@ -219,7 +225,7 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
         return {receipt,modules:tried.map(({report})=>report)};
       }finally{busy=false;}
     },
-    /** Ends every worker. States can still be read. */
+    /** Ends every cell. States can still be read. */
     close(){
       closed=true;
       for(const slot of slots.values()){slot.cell?.close();slot.cell=null;}
@@ -227,33 +233,36 @@ export function createSandboxedModuleHost(world,{grants={},maxStrikes=3,open,boo
   };
 }
 
-// In a page the worker belongs to a hidden frame with an origin of its own: a
-// module has no network, no storage, and nothing of the page. The policy of
-// the frame holds for the worker it starts.
+// In a page the cell is a worker started by a hidden frame that has an origin
+// of its own: a module has no network, no storage, and nothing of the page.
+// The policy of the frame holds for the worker. The frame passes on text, and
+// none longer than the host would read.
 const FRAME=`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:"><script>
-addEventListener('message',({data,ports:[port]})=>{
-  const worker=new Worker(URL.createObjectURL(new Blob([data],{type:'text/javascript'})));
-  worker.onmessage=({data})=>port.postMessage(typeof data==='string'?data:null);
-  worker.onerror=event=>{event.preventDefault();port.postMessage('{"kind":"failed"}');};
+addEventListener('message',({data:{script,most},ports:[port]})=>{
+  const tell=message=>port.postMessage(JSON.stringify(message));
+  const worker=new Worker(URL.createObjectURL(new Blob([script],{type:'text/javascript'})));
+  worker.onmessage=({data})=>typeof data==='string'&&data.length<=most?port.postMessage(data):tell({kind:'large'});
+  worker.onerror=event=>{event.preventDefault();tell({kind:'failed',reason:String(event.message??'').slice(0,200)});};
   port.onmessage=({data})=>data===null?worker.terminate():worker.postMessage(data);
-},{once:true});</script>`;
-/** A cell for `createSandboxedModuleHost` in a web page. Workers have no memory limit there: only their time is bounded. */
-export function openBrowserCell({script,text,dead},{document:page=globalThis.document}={}){
-  const frame=page.createElement('iframe'), {port1:near,port2:far}=new MessageChannel(), early=[];
-  let open=true, loaded=false;
+},{once:true});<\/script>`;
+// What the worker says goes through its own `postMessage`, kept before the module could replace it.
+const SPOKEN='const __post=globalThis.postMessage.bind(globalThis);', SPEAK='__tell=()=>{for(const text of __out.splice(0))__post(text);};globalThis.onmessage=({data})=>__in(data);\n__send({kind:"ready"});';
+/** A cell for `createSandboxedModuleHost` in a web page. Nothing limits the memory of a worker there: only its time is bounded. */
+export function openBrowserCell({script,most,text},{document:page=globalThis.document}={}){
+  const frame=page.createElement('iframe'), {port1:near,port2:far}=new MessageChannel();
+  let open=true, sent=false;
   frame.setAttribute('sandbox','allow-scripts');frame.setAttribute('aria-hidden','true');frame.style.display='none';
   frame.srcdoc=FRAME;
-  const speak='\nconst __post=globalThis.postMessage.bind(globalThis);__tell=()=>{for(const text of __out.splice(0))__post(text);};globalThis.onmessage=({data})=>__in(data);\n__send({kind:"ready"});';
-  near.onmessage=({data})=>{if(open){if(data==='{"kind":"failed"}')dead('the code of the module could not be run');else text(data);}};
+  near.onmessage=({data})=>{if(open)text(data);};
+  // Messages wait in the port until the frame has it.
   frame.addEventListener('load',()=>{
-    if(!open||loaded)return;
-    loaded=true;
-    frame.contentWindow.postMessage(script+speak,'*',[far]);
-    for(const message of early.splice(0))near.postMessage(message);
+    if(!open||sent)return;
+    sent=true;
+    frame.contentWindow.postMessage({script:SPOKEN+script+SPEAK,most},'*',[far]);
   });
   page.body.append(frame);
   return {
-    send(message){if(open){if(loaded)near.postMessage(message);else early.push(message);}},
+    send(message){if(open)near.postMessage(message);},
     close(){if(!open)return;open=false;near.postMessage(null);frame.remove();near.close();},
   };
 }
