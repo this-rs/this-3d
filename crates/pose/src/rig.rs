@@ -613,9 +613,9 @@ pub(crate) fn mix_rows(a: &mut [f64], b: &[f64], weight: f64, turns: usize) {
     }
     let (turning, lines) = a.split_at_mut(turns);
     let (others, ends) = b.split_at(turns);
-    for (p, q) in turning.chunks_exact_mut(4).zip(others.chunks_exact(4)) {
-        let out = slerp(&[p[0], p[1], p[2], p[3]], &[q[0], q[1], q[2], q[3]], weight);
-        p.copy_from_slice(&out);
+    let others = others.as_chunks::<4>().0;
+    for (p, q) in turning.as_chunks_mut::<4>().0.iter_mut().zip(others) {
+        *p = slerp(p, q, weight);
     }
     for (from, to) in lines.iter_mut().zip(ends) {
         *from += (to - *from) * weight;
