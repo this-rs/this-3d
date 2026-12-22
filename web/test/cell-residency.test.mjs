@@ -153,8 +153,9 @@ const worldSource=()=>{
     simulation:{actors:[{id:'walker',speed:3}],bodies:cells.map(cell=>({id:bodyOf(cell),mode:'fixed',activation:'streamed',shape:{kind:'box',halfExtents:[SIZE/2,.25,SIZE/2]}}))}};
 };
 // East along the middle row, a diagonal weave, then back west.
-// It stays inside columns 1 to 6, so every cell it asks for exists.
-const route=tick=>tick<300?[1,0]:tick<380?[.6,.5]:tick<460?[.6,-.5]:tick<820?[-1,0]:[0,0];
+// It stays inside columns 1 to 6 and the middle row, so every cell it asks for
+// exists: 0.45 of 3 m/s for 80 ticks is 1.8 m, and the row ends at 2 m.
+const route=tick=>tick<300?[1,0]:tick<380?[.6,.45]:tick<460?[.6,-.45]:tick<820?[-1,0]:[0,0];
 
 test('an actor crossing streamed cells moves exactly as on a fully loaded world',async t=>{
   const source=worldSource(), streamed=await createWorld(source), whole=await createWorld(source);

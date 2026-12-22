@@ -127,8 +127,7 @@ Thirty controlled defects are in `scripts/controlled-defects.json`
   spoken to.
 - Speech is a string between two characters in sight. No hearing range other
   than sight, no broadcast, no overhearing.
-- A walk can be stopped by a spurious `blocked` tick on open ground
-  ([#340](https://github.com/this-rs/this-3d/issues/340)); the decision event
-  says `blocked`, and a controller must look at where it stands before
-  concluding there is an obstacle.
+- A walk that is stopped says `blocked`, not by what: a tick that covers less
+  than 70 % of the way, a high ledge being climbed included
+  ([actor locomotion](actor-locomotion.md)).
 - Web/Node only.

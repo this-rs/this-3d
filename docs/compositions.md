@@ -192,10 +192,9 @@ Thirty-seven controlled defects for this slice are in
 - No per-instance rotation or scale. A mounted instance takes the rotation
   of its socket.
 - A mounted instance is visual: it has no body, so it does not collide.
-- Two instances are separate data, not separate worlds. They share one
-  physics: in the fixture, the walk of one walker costs the other up to a few
-  ticks on a box floor (the controller reports it blocked for a tick), never
-  its goal. Paths are therefore compared to 0.2 m, not bit for bit.
+- Two instances are separate data, not separate worlds: they share one
+  physics, and can meet. Two walkers that do not meet walk as if they were
+  alone, to the bit ([actor locomotion](actor-locomotion.md)).
 - Inline meshes are not supported in a manifest: primitives and catalog
   assets only. No migration of a document between two revisions of a
   composition: a new revision is a new instantiation.

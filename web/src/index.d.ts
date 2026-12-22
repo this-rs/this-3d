@@ -27,6 +27,12 @@ export interface WorldOptions {
   maxElevation?: number;
 }
 export interface Command {id: ActorId; dx: number; dy: number; dz: number}
+/**
+ * Where a tick takes an actor. `position` is the centre of its capsule: a
+ * standing actor has its sole 20 mm above its support. `blocked`: something
+ * held it to less than 70 % of its walk; what a slope takes does not count.
+ * See docs/actor-locomotion.md.
+ */
 export interface Movement {id: ActorId; dy: number; grounded: boolean; ceilingHit: boolean; blocked: boolean; position: Vector}
 export interface Checkpoint {
   format: 'metagochi.physics/2';
