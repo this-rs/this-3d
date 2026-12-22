@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "4c261e831a149afed300d84ec080615dc2f21c88",
+  "baseline": "eddc4c3d6b848ebd009dc9c9eb418b610775fcc7",
   "snapshot": "2026-12-22",
   "prerequisitesOutsideSnapshot": [
     166,
@@ -57,7 +57,8 @@
         298,
         300,
         322,
-        333
+        333,
+        334
       ],
       "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web. ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise.",
       "nextProof": "Mettre un corps du monde derrière le port de couplage (film mince, bassin ou treillis attaché à un corps), avec bilan de volume et de quantité de mouvement sur le même pas.",
@@ -112,7 +113,8 @@
         326,
         329,
         331,
-        333
+        333,
+        334
       ],
       "current": "Treize lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
@@ -160,10 +162,11 @@
         278,
         279,
         298,
-        333
+        333,
+        334
       ],
-      "current": "Film mince avec ouverture de section connue ; coupon poreux à trois fermetures (Washburn, erfc, similitude de Brooks–Corey) ; recette intégrée du bac incliné (film, ouverture, coupon) à travers le port de couplage : volumes conservés à l’arrondi, contrôles négatifs distincts, convergence du premier ordre ; coupons et bacs réduits en Rust ; aucun rendu de la surface, surface libre non réauditée.",
-      "nextProof": "Rendre la surface simulée sur Three et Leptos avec références optiques (Fresnel, réfraction, atténuation selon l’épaisseur) ; réauditer la surface libre (ondes, barrage sec, ressaut) case par case.",
+      "current": "Film mince avec ouverture de section connue ; coupon poreux à trois fermetures (Washburn, erfc, similitude de Brooks–Corey) ; recette intégrée du bac incliné à travers le port de couplage, volumes conservés à l’arrondi, contrôles négatifs distincts ; surface simulée remise aux deux rendus en volume fermé : le traceur Rust lit Fresnel, Snell et Beer–Lambert en forme close, WebGL montre la même surface au même endroit ; couleur non comparée entre les deux ; surface libre non réauditée.",
+      "nextProof": "Réauditer la surface libre case par case (bassin immobile, ondes, barrage sec, ressaut, cellules sèches, seuils de stabilité) et publier le domaine qualifié du lot.",
       "negative": "Perméabilité nulle, orifice fermé, ouverture sous-maille ; l’optique ne modifie pas les reçus."
     },
     {

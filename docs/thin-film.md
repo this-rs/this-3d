@@ -113,7 +113,8 @@ Nineteen defects of this file, the exchange included, are now registered in
 - The opening is free run-off under gravity. It is not a weir, an orifice
   under head, or a pipe.
 - The surface mesh stops half a cell short of each edge and carries no
-  normals; no renderer was run on it, and no optical quantity is derived.
+  normals. Handing it to the renderers, and the optics of a film that thick,
+  are in [film-scene.md](film-scene.md), outside this solver.
 - Checkpoints are restored by the same format and configuration only; they
   are not part of the engine's checkpoint migration.
 - Web/Node only. No Rust counterpart, no timing claim.
