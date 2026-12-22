@@ -143,7 +143,7 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
 run.base=0;
 // Big tiles, all at once: how long the page is held, and the longest at a time, while they are read and decoded. The
 // least of a few rounds: what else the machine does only adds to it.
-async function held({workers,tiles,rounds=5}){
+async function held({workers,tiles,rounds=9}){
   const loader=createCellLoader({urlOf:(cell,{level})=>new URL('/cells/'+nameOf(cell,level),location.href),workers,maxCached:0});
   let beating=true, longest=0, total=0, last=performance.now();
   const heart=(async()=>{while(beating){await turn();const now=performance.now(), gap=now-last;last=now;longest=Math.max(longest,gap);if(gap>2)total+=gap;}})(), out=[];

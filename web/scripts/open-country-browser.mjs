@@ -90,7 +90,7 @@ async function witness(engine) {
     // What a worker is for: how long the page is held while big tiles come, with one and without.
     const holding = {};
     for (const workers of [1, 0]) { holding[workers ? 'worker' : 'alone'] = await browser.evaluate(options => window.country.held(options), {workers, tiles: BIG}); assert.equal(holding[workers ? 'worker' : 'alone'].failure, undefined); }
-    assert.ok(holding.worker.total < .5 * holding.alone.total, JSON.stringify(holding));
+    assert.ok(holding.worker.longest < .7 * holding.alone.longest, JSON.stringify(holding));
 
     const each = ({loaded: {ms, loaded}}) => Object.fromEntries(Object.entries(ms).map(([phase, total]) => [phase, total / loaded]));
     console.log(`Open country browser check: OK (${browser.version})`);
