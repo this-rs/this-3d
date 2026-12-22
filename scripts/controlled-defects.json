@@ -7427,6 +7427,417 @@
    ]
   },
   {
+   "id": "mesh-body-without-width",
+   "issue": 308,
+   "why": "The surface goes up to the walls: the body of the agent has no width.",
+   "file": "web/src/navmesh.js",
+   "find": "  return flat?grow(outline,radius):outline.length<3?undefined:outline;",
+   "replace": "  return flat?grow(outline,0):outline.length<3?undefined:outline;",
+   "tests": [
+    "--test-name-pattern=^on the same flat maps",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on the same flat maps"
+   ]
+  },
+  {
+   "id": "mesh-corners-drawn-from-inside",
+   "issue": 308,
+   "why": "Around a corner the clearance is drawn from inside the circle: the route cuts it.",
+   "file": "web/src/navmesh.js",
+   "find": "half=turn/parts/2,reach=r/Math.cos(half);",
+   "replace": "half=turn/parts/2,reach=r;",
+   "tests": [
+    "--test-name-pattern=^on the same flat maps",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on the same flat maps"
+   ]
+  },
+  {
+   "id": "mesh-outline-loses-an-end",
+   "issue": 308,
+   "why": "Collinear points are dropped while the outline is being built: at a quarter turn an end of a side goes with them.",
+   "file": "web/src/navmesh.js",
+   "find": "if(cross(b[0]-a[0],b[1]-a[1],p[0]-a[0],p[1]-a[1])>0)break;",
+   "replace": "if(cross(b[0]-a[0],b[1]-a[1],p[0]-a[0],p[1]-a[1])>1e-12)break;",
+   "tests": [
+    "--test-name-pattern=^on several levels",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on several levels"
+   ]
+  },
+  {
+   "id": "mesh-head-not-counted",
+   "issue": 308,
+   "why": "The agent is only as tall as its shoulders.",
+   "file": "web/src/navmesh.js",
+   "find": "high=2*(halfHeight+radius)+radius*(1/Math.cos(maxSlope)-1);",
+   "replace": "high=2*halfHeight+radius*(1/Math.cos(maxSlope)-1);",
+   "tests": [
+    "--test-name-pattern=^steps, slopes, heads",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "steps, slopes, heads"
+   ]
+  },
+  {
+   "id": "mesh-any-slope",
+   "issue": 308,
+   "why": "Ground of any slope is walked on.",
+   "file": "web/src/navmesh.js",
+   "find": "minNormalY=Math.cos(maxSlope)-1e-6;",
+   "replace": "minNormalY=1e-3;",
+   "tests": [
+    "--test-name-pattern=^steps, slopes, heads",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "steps, slopes, heads"
+   ]
+  },
+  {
+   "id": "mesh-step-goes-round",
+   "issue": 308,
+   "why": "What the agent could step on is kept away from like a wall.",
+   "file": "web/src/navmesh.js",
+   "find": "const low=maxStep+2*FLUSH,high=",
+   "replace": "const low=2*FLUSH,high=",
+   "tests": [
+    "--test-name-pattern=^steps, slopes, heads",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "steps, slopes, heads"
+   ]
+  },
+  {
+   "id": "mesh-ground-under-solids",
+   "issue": 308,
+   "why": "The ground goes on under what stands on it.",
+   "file": "web/src/navmesh.js",
+   "find": "      if(under&&under.length>2)holes.push(under);\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^on several levels",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on several levels"
+   ]
+  },
+  {
+   "id": "mesh-round-things-by-their-axis",
+   "issue": 308,
+   "why": "Something round is outlined as if it were as thin as its axis.",
+   "file": "web/src/navmesh.js",
+   "find": "    const far=k=>solid.support(x-k*a,k,z-k*b)+radius*",
+   "replace": "    const far=k=>solid.support(x-k*a,k,z-k*b)*.9+radius*",
+   "tests": [
+    "--test-name-pattern=^on several levels",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on several levels"
+   ]
+  },
+  {
+   "id": "mesh-moving-bodies-always",
+   "issue": 308,
+   "why": "Every body belongs to the surface, moving ones too.",
+   "file": "web/src/navmesh.js",
+   "find": "const wanted=frame===undefined?body.mode==='fixed'||include.includes(body.id):",
+   "replace": "const wanted=frame===undefined?true:",
+   "tests": [
+    "--test-name-pattern=^a mesh is plain data",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "a mesh is plain data"
+   ]
+  },
+  {
+   "id": "mesh-poses-of-the-document",
+   "issue": 308,
+   "why": "A moving body is put where the document says, not where it is.",
+   "file": "web/src/navmesh.js",
+   "find": "    if(world){const pose=world.pose(id);return pose&&{position:pose.position,rotation:unit(pose.rotation)};}\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^a mesh is plain data",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "a mesh is plain data"
+   ]
+  },
+  {
+   "id": "mesh-link-costs-nothing",
+   "issue": 308,
+   "why": "The cost of a link is left out.",
+   "file": "web/src/navmesh.js",
+   "find": "reach(from.jump.to,best[current]+from.jump.cost,",
+   "replace": "reach(from.jump.to,best[current],",
+   "tests": [
+    "--test-name-pattern=^a mesh is plain data",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "a mesh is plain data"
+   ]
+  },
+  {
+   "id": "mesh-any-storey",
+   "issue": 308,
+   "why": "An end is put on the nearest ground in plan, whatever its height.",
+   "file": "web/src/navmesh.js",
+   "find": "    if(off>mesh.maxStep+SEAM)return;\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^steps, slopes, heads",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "steps, slopes, heads"
+   ]
+  },
+  {
+   "id": "mesh-faint-bends-dropped",
+   "issue": 308,
+   "why": "A corner that turns by less than half a degree is left out: the way along it is lost.",
+   "file": "web/src/navmesh.js",
+   "find": "CLOSE=SEAM/20, BEND=1e-5;",
+   "replace": "CLOSE=SEAM/20, BEND=1e-2;",
+   "tests": [
+    "--test-name-pattern=^steps, slopes, heads",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "steps, slopes, heads"
+   ]
+  },
+  {
+   "id": "mesh-turns-one-way",
+   "issue": 308,
+   "why": "From a corner the search only looks for ways that turn right.",
+   "file": "web/src/navmesh.js",
+   "find": "  if(left<Math.PI+margin)add(ahead-margin,ahead+Math.max(0,left)+margin);\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^on the same flat maps",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on the same flat maps"
+   ]
+  },
+  {
+   "id": "mesh-search-without-end-in-sight",
+   "issue": 308,
+   "why": "The search is steered as if every place were twice as far from the goal as it is: the first route found is not the shortest.",
+   "file": "web/src/navmesh.js",
+   "find": "const rest=index=>links.length?0:Math.hypot(",
+   "replace": "const rest=index=>links.length?0:2*Math.hypot(",
+   "tests": [
+    "--test-name-pattern=^on the same flat maps",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on the same flat maps"
+   ]
+  },
+  {
+   "id": "route-ground-not-looked-at",
+   "issue": 308,
+   "why": "A route is valid whatever became of its ground.",
+   "file": "web/src/navmesh.js",
+   "find": "      if(!ground(cell,[before.position[0]+d[0]*t,before.position[2]+d[2]*t],[d[0]/flat,d[2]/flat]))return verdict(false,{failedAt:index,reason:'ground'});\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^a route is refused once",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "a route is refused once"
+   ]
+  },
+  {
+   "id": "route-way-not-swept",
+   "issue": 308,
+   "why": "What stands in the way of a route is not looked for.",
+   "file": "web/src/navmesh.js",
+   "find": "    if(world.sweepCapsule({center:raised(before.position),radius,halfHeight,direction:[u,d[1],v],maxDistance:Math.hypot(...d),...filter}))return verdict(false,{failedAt:index,reason:'blocked'});\n",
+   "replace": "",
+   "tests": [
+    "--test-name-pattern=^a route is refused once",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "a route is refused once"
+   ]
+  },
+  {
+   "id": "mesh-frame-without-heading",
+   "issue": 308,
+   "why": "The surface told from a body forgets which way the body points.",
+   "file": "web/src/navmesh.js",
+   "find": "rotation:times(back,pose.rotation)}:pose;",
+   "replace": "rotation:pose.rotation}:pose;",
+   "tests": [
+    "test/navigation-platform.test.mjs"
+   ],
+   "fails": [
+    "a route of the mesh told from a ferry"
+   ]
+  },
+  {
+   "id": "path-frame-ignored-by-rays",
+   "issue": 308,
+   "why": "The ground of a grid told from a body is looked for in the world.",
+   "file": "web/src/navigation.js",
+   "find": "const hit=world.raycast({origin:frame.from([x,top,z]),",
+   "replace": "const hit=world.raycast({origin:[x,top,z],",
+   "tests": [
+    "test/navigation-platform.test.mjs"
+   ],
+   "fails": [
+    "a route of the grid told from a ferry"
+   ]
+  },
+  {
+   "id": "steer-frame-not-turned-back",
+   "issue": 308,
+   "why": "A direction told from a body is given to the actor as if it were the world's.",
+   "file": "web/src/navigation.js",
+   "find": "    return {...steer,move:base.turn(steer.move)};",
+   "replace": "    return steer;",
+   "tests": [
+    "test/navigation-platform.test.mjs"
+   ],
+   "fails": [
+    "a route of the grid told from a ferry",
+    "a route of the mesh told from a ferry"
+   ]
+  },
+  {
+   "id": "walker-does-not-jump",
+   "issue": 308,
+   "why": "The walker crosses a jump without ever asking for one.",
+   "file": "web/src/navigation.js",
+   "find": "    return answer('crossing',toward(landing).move,start,{link:index,jump:true});",
+   "replace": "    return answer('crossing',toward(landing).move,start,{link:index});",
+   "tests": [
+    "test/navigation-links.test.mjs"
+   ],
+   "fails": [
+    "a walker jumps the void"
+   ]
+  },
+  {
+   "id": "walker-jumps-out-of-reach",
+   "issue": 308,
+   "why": "A jump is taken even when the landing is out of reach.",
+   "file": "web/src/navigation.js",
+   "find": "    if(!flight||flight.distance<distance)return answer(",
+   "replace": "    if(!flight)return answer(",
+   "tests": [
+    "test/navigation-links.test.mjs"
+   ],
+   "fails": [
+    "a jump the actor cannot make"
+   ]
+  },
+  {
+   "id": "walker-goes-at-a-shut-door",
+   "issue": 308,
+   "why": "A door is taken for open.",
+   "file": "web/src/navigation.js",
+   "find": "    if(hit)return answer('waiting',[0,0],{target:steer.target},{link:index,blockedBy:hit.id});\n",
+   "replace": "",
+   "tests": [
+    "test/navigation-links.test.mjs"
+   ],
+   "fails": [
+    "a walker jumps the void"
+   ]
+  },
+  {
+   "id": "jump-counted-as-a-parabola",
+   "issue": 308,
+   "why": "The flight is counted with the speed after gravity, not as the engine moves the actor.",
+   "file": "web/src/navigation.js",
+   "find": "    height+=velocity*DT;velocity-=gravity*DT;ticks++;",
+   "replace": "    velocity-=gravity*DT;height+=velocity*DT;ticks++;",
+   "tests": [
+    "test/navigation-links.test.mjs"
+   ],
+   "fails": [
+    "the reach of a jump"
+   ]
+  },
+  {
+   "id": "jump-rise-ignored",
+   "issue": 308,
+   "why": "A higher landing is reached as far away as a level one.",
+   "file": "web/src/navigation.js",
+   "find": "  while((velocity>0||height>rise)&&ticks<MAX_FLIGHT){",
+   "replace": "  while((velocity>0||height>0)&&ticks<MAX_FLIGHT){",
+   "tests": [
+    "test/navigation-links.test.mjs"
+   ],
+   "fails": [
+    "the reach of a jump"
+   ]
+  },
+  {
+   "id": "route-step-at-a-bend-untold",
+   "issue": 308,
+   "why": "A bend on the edge of a step is told on one level only.",
+   "file": "web/src/navmesh.js",
+   "find": "    if(trace.at(-1)?.cell!==cell)trace.push({position:place(cell,a),cell});\n",
+   "replace": "    if(!trace.length)trace.push({position:place(cell,a),cell});\n",
+   "tests": [
+    "--test-name-pattern=^on several levels",
+    "test/navmesh.test.mjs"
+   ],
+   "fails": [
+    "on several levels"
+   ]
+  },
+  {
+   "id": "route-checked-where-it-was-told",
+   "issue": 308,
+   "why": "A route told from a moving body is checked as if it were told from the world.",
+   "file": "web/src/navmesh.js",
+   "find": "raised=p=>frame.from([p[0],p[1]+centre,p[2]]);",
+   "replace": "raised=p=>[p[0],p[1]+centre,p[2]];",
+   "tests": [
+    "test/navigation-platform.test.mjs"
+   ],
+   "fails": [
+    "a route told from a body is refused"
+   ]
+  },
+  {
+   "id": "path-frame-ignored-by-sweeps",
+   "issue": 308,
+   "why": "The way between two cells is swept along the axes of the world, not of the body that carries the grid.",
+   "file": "web/src/navigation.js",
+   "find": "[dx,dz]=frame.turn([bx-x,bz-z]);",
+   "replace": "[dx,dz]=[bx-x,bz-z];",
+   "tests": [
+    "test/navigation-platform.test.mjs"
+   ],
+   "fails": [
+    "a grid told from a body that is turned"
+   ]
+  },
+  {
    "id": "pile-on-softer-springs",
    "issue": 321,
    "why": "Contacts are set softer than the page says: a pile sinks half as much again.",

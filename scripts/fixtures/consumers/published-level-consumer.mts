@@ -12,7 +12,8 @@ import {loadPackedLevel as loadInBrowserToo} from '@this-rs/3d/level-pack/load';
 import {importGlb, GLB_IMPORT_FORMAT, type GlbImportReport} from '@this-rs/3d/glb-import';
 import {describeEntities, despawnEntities, resolveNodePoses, spawnEntities, type EntityRecord} from '@this-rs/3d/entities';
 import {createModuleHost, MODULE_API, type ModuleDefinition} from '@this-rs/3d/modules';
-import {planPath, steerAlong, validatePath, type PathResult, type Steering} from '@this-rs/3d/navigation';
+import {followPath, frameOf, jumpReach, planPath, steerAlong, validatePath, type PathResult, type Steering, type WalkerState} from '@this-rs/3d/navigation';
+import {buildNavmesh, findPath, nearestOnNavmesh, validateRoute, type Navmesh, type NavmeshRoute} from '@this-rs/3d/navmesh';
 import {blendPoses, rootMotionDelta, type Pose} from '@this-rs/3d/pose-blend';
 import {GRAPH_FORMAT, admitPoseGraph, advanceGraph, decodeGraphState, encodeGraphState, initialGraphState, poseOf, replayGraph,
   resolveRigPose, retargetClip, type GraphStateValue, type PoseClip, type PoseGraphDocument, type Rig} from '@this-rs/3d/pose-graph';
@@ -210,6 +211,24 @@ if (route.status === 'found') {
     start: [2, 12], startHeight: 0, goal: [12, 4], maxStep: .3, links: [{from: [2, 12], to: [12, 4], cost: 1, toHeight: 0}],
     areas: [{from: [0, 0], to: [3, 3], factor: 4}]});
   assert.equal(linked.status === 'found' && linked.path.length === 2 && linked.path[1]?.link === 0 && Math.abs(linked.cost - 1) < 1e-9, true);
+
+  // The same walk on the continuous surface: never longer than on the grid, plain data, checked by the world.
+  const surface: Navmesh = buildNavmesh(level.document, {agent: {radius: .25, halfHeight: .4}, maxStep: .3, world: probe});
+  const onSurface: NavmeshRoute = findPath(JSON.parse(JSON.stringify(surface)) as Navmesh, {start: [-3, 0, 2], goal: [2, 0, -2]});
+  assert.equal(onSurface.status, 'found');
+  if (onSurface.status === 'found') {
+    assert.ok(onSurface.length <= route.cost + 1e-6 && onSurface.length >= Math.hypot(5, 4) - 1e-6);
+    assert.equal(validateRoute(probe, surface, onSurface).valid, true);
+    assert.equal(nearestOnNavmesh(surface, [-3, 0, 2])?.distance, 0);
+    // A walker takes either kind of route; what it keeps between two ticks is data.
+    const actor = level.document.simulation?.actors?.[0]?.id ?? 'none', kept: WalkerState = {};
+    const first = followPath(probe, onSurface.path, {actor, radius: .25, speed: 2}, kept);
+    assert.ok(first.status === 'walking' && first.jump === undefined && first.state.target === 1);
+    // @ts-expect-error a link is a jump, a door, or nothing the walker knows.
+    followPath(probe, onSurface.path, {actor, radius: .25, speed: 2, links: [{kind: 'ladder'}]});
+  }
+  assert.ok(jumpReach({speed: 3, jumpSpeed: 4}).distance > 2);
+  assert.deepEqual(frameOf({position: [1, 2, 3], rotation: [0, 0, 0, 1]}).to([1, 2, 3]), [0, 0, 0]);
 }
 probe.dispose();
 
