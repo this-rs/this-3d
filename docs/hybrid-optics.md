@@ -146,13 +146,13 @@ Positive `transmission` now opts in to glass. In Three.js, `thickness` approxima
 the path used to sample a rendered background. Objects outside the view may
 be missing. Its rasterized shadows and layering differ from the CPU path.
 
-Rust intersects analytic spheres, boxes, capped cylinders and finite opaque
-planes, and the triangles of inline `mesh` nodes (see
+Rust intersects the seven SceneV2 primitives as analytic surfaces (see
+[scene-primitives.md](scene-primitives.md)), planes and quads being finite and
+opaque, and the triangles of inline `mesh` nodes (see
 [scene-materials.md](scene-materials.md#triangle-meshes) for the rules, bounds
 and measured budgets; `renderer.unrendered()` lists what a scene asks for that
-the tracer does not draw). Both the Rust and JS analytic scene paths also accept the SceneV2
-quad: centered in local XY, front normal +Z, width on X and height on Y.
-The original plane remains XZ/+Y. Three.js raster accepts both. Positions and distances are metres. Local XYZ rotations are degrees,
+the tracer does not draw). A quad is centered in local XY, front normal +Z,
+width on X and height on Y; a plane is XZ/+Y. Positions and distances are metres. Local XYZ rotations are degrees,
 quaternions are XYZW, and nonuniform scales transform both rays and normals.
 Use root-level primitives, a perspective or orthographic camera
 ([scene-camera.md](scene-camera.md)) and ambient, directional or

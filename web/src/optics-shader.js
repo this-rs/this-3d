@@ -1,4 +1,6 @@
 // Single GLSL source for Three.js and Rust WebGL 2. Keep the template literal raw.
+// A host defines CAPSULE_ARROW when its scene holds one of them: a software
+// rasteriser pays for every branch, taken or not.
 export const fragmentShader = String.raw`
 precision highp float;
 precision highp int;
@@ -17,7 +19,11 @@ const float FAR = 1.e20;
 const float SURFACE_EPS = 1.e-8;
 const float EPS = 0.000002;
 const vec3 SKY = vec3(0.005182,0.009134,0.020289);
-const int SPHERE = 0, BOX = 1, PLANE = 2, CYLINDER = 3;
+const int SPHERE = 0, BOX = 1, PLANE = 2, CYLINDER = 3, CAPSULE = 4, ARROW = 5;
+// Proportions of an arrow: head over shaft radius, and height of the base of
+// the head in half lengths. A capsule gives the height of its caps in
+// uProperties.w. Same constants as crates/optics/src/trace.rs.
+const float HEAD = 2.6, NECK = 0.34;
 
 float peak(vec3 v) { return max(max(v.x,v.y),v.z); }
 vec3 rotateBy(vec4 q, vec3 v) {
@@ -33,6 +39,13 @@ bool insideGlass(vec3 p) {
   int shape = int(uCenter[uGlass].w);
   if (shape == SPHERE) return dot(v,v) < 1.0;
   if (shape == BOX) return peak(abs(v)) < 1.0;
+#ifdef CAPSULE_ARROW
+  if (shape == CAPSULE) {
+    float cap = uProperties[uGlass].w;
+    v.y = max(0.0,(abs(v.y)-(1.0-cap))/cap);
+    return dot(v,v) < 1.0;
+  }
+#endif
   return dot(v.xz,v.xz) < 1.0 && abs(v.y)<1.0;
 }
 
@@ -49,6 +62,97 @@ bool roots(vec3 o, vec3 d, out vec2 ts) {
   ts = vec2(mid-dt,mid+dt);
   return true;
 }
+#ifdef CAPSULE_ARROW
+// Where a line enters and leaves a convex solid: outward normal in xyz, ray
+// parameter in w.
+struct Chord { vec4 enter, leave; };
+
+bool tube(vec3 o, vec3 d, out Chord c) {
+  o.y = d.y = 0.0;
+  c = Chord(vec4(0.0,0.0,0.0,-FAR),vec4(0.0,0.0,0.0,FAR));
+  if (dot(d,d) == 0.0) return dot(o,o) <= 1.0;
+  vec2 ts;
+  if (!roots(o,d,ts)) return false;
+  c = Chord(vec4(o+ts.x*d,ts.x),vec4(o+ts.y*d,ts.y));
+  return true;
+}
+// An end above or below the straight part is the one of the cap there.
+bool capEnd(vec3 o, vec3 d, float cap, bool leave, inout vec4 end) {
+  float y = o.y+end.w*d.y, core = 1.0-cap;
+  if (abs(y) <= core) return true;
+  o.y = (o.y-(y>0.0 ? core : -core))/cap;
+  d.y /= cap;
+  vec2 ts;
+  if (!roots(o,d,ts)) return false;
+  float t = leave ? ts.y : ts.x;
+  vec3 p = o+t*d;
+  end = vec4(p.x,p.y/cap,p.z,t);
+  return true;
+}
+bool capsule(vec3 o, vec3 d, float cap, out Chord c) {
+  return tube(o,d,c) && capEnd(o,d,cap,false,c.enter) && capEnd(o,d,cap,true,c.leave);
+}
+// Shorten a chord to what lies between two heights.
+bool between(float base, float top, vec3 o, vec3 d, inout Chord c) {
+  if (d.y == 0.0) return base <= o.y && o.y < top;
+  vec4 a = vec4(0.0,-1.0,0.0,(base-o.y)/d.y), b = vec4(0.0,1.0,0.0,(top-o.y)/d.y);
+  vec4 first = d.y>0.0 ? a : b, last = d.y>0.0 ? b : a;
+  if (first.w >= c.enter.w) c.enter = first;
+  if (last.w <= c.leave.w) c.leave = last;
+  return c.enter.w < c.leave.w;
+}
+// Cone below its apex at y = 1, of radius 1 at NECK.
+bool cone(vec3 o, vec3 d, out Chord c) {
+  float slope = 1.0/(1.0-NECK);
+  float shift = -dot(o,d)/dot(d,d);
+  o += shift*d;
+  float radius = slope*(1.0-o.y), change = -slope*d.y;
+  float qa = dot(d.xz,d.xz)-change*change;
+  float qb = dot(o.xz,d.xz)-radius*change;
+  float qc = dot(o.xz,o.xz)-radius*radius;
+  c = Chord(vec4(0.0,0.0,0.0,-FAR),vec4(0.0,0.0,0.0,FAR));
+  float square = qb*qb-qa*qc;
+  if ((square<0.0 && qa>0.0) || (qa==0.0 && qb==0.0)) return false;
+  float q = -(qb+(qb<0.0 ? -1.0 : 1.0)*sqrt(max(0.0,square)));
+  float v = q==0.0 ? 0.0 : qc/q, u = qa==0.0 ? v : q/qa;
+  float first = min(u,v), last = max(u,v);
+  vec3 p = o+first*d, r = o+last*d;
+  vec4 near = vec4(p.x,slope*slope*(1.0-p.y),p.z,first+shift);
+  vec4 far = vec4(r.x,slope*slope*(1.0-r.y),r.z,last+shift);
+  if (qa>0.0) c = Chord(near,far);
+  else if (d.y>0.0) c.leave = near;
+  else c.enter = far;
+  return true;
+}
+// An arrow is not convex: keep the closest end in range on either part.
+// The disc between shaft and head is not a surface, and single-sided only
+// the entries are seen.
+void closest(vec4 end, float low, inout float t, inout vec3 n) {
+  if (end.w>=low && end.w<t) {
+    t = end.w;
+    n = end.xyz;
+  }
+}
+bool arrow(vec3 o, vec3 d, bool both, float low, float high, out float t, out vec3 n) {
+  Chord shaft, head;
+  vec3 wide = vec3(HEAD,1.0,HEAD);
+  bool inShaft = tube(o*wide,d*wide,shaft) && between(-1.0,NECK,o,d,shaft);
+  bool inHead = cone(o,d,head) && between(NECK,1.0,o,d,head);
+  bool up = inShaft && inHead && shaft.leave.y>0.0 && head.enter.y<0.0;
+  bool down = inShaft && inHead && shaft.enter.y>0.0 && head.leave.y<0.0;
+  t = high;
+  n = vec3(0.0);
+  if (inShaft) {
+    if (!down) closest(shaft.enter,low,t,n);
+    if (both && !up) closest(shaft.leave,low,t,n);
+  }
+  if (inHead) {
+    if (!up) closest(head.enter,low,t,n);
+    if (both && !down) closest(head.leave,low,t,n);
+  }
+  return t<high;
+}
+#endif
 bool intersectObject(int i, vec3 origin, vec3 dir, float low, float high, out float t, out vec3 outward) {
   vec3 o = localVector(i,origin-uCenter[i].xyz);
   vec3 d = localVector(i,dir);
@@ -80,6 +184,17 @@ bool intersectObject(int i, vec3 origin, vec3 dir, float low, float high, out fl
     vec3 axes = entering ? nearT : farT;
     int k = t==axes.x ? 0 : (t==axes.y ? 1 : 2);
     n[k] = (entering ? -1.0 : 1.0)*sign(d[k]);
+#ifdef CAPSULE_ARROW
+  } else if (shape == CAPSULE) {
+    Chord c;
+    if (!capsule(o,d,uProperties[i].w,c)) return false;
+    vec4 end = c.enter.w >= low ? c.enter : c.leave;
+    t = end.w;
+    if (t < low || t >= high) return false;
+    n = end.xyz;
+  } else if (shape == ARROW) {
+    if (!arrow(o,d,uSize[i].w>0.0,low,high,t,n)) return false;
+#endif
   } else {
     t = high;
     if (d.y != 0.0) {

@@ -15,6 +15,9 @@ export function experiment(original,{shape,x,ior,transmission}) {
     lens.primitive={kind:'box',width:1.9,height:2.06,depth:.62};
     lens.rotation=[0,-32,0];
     glass.thickness=.62;
+  } else if(shape==='capsule'){
+    lens.primitive={kind:'capsule',radius:.6,halfHeight:.43};
+    glass.thickness=1.2;
   } else if(shape!=='sphere')throw new Error('Forme inconnue.');
   if(!transmission){
     glass.transmission=0;

@@ -77,15 +77,6 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
         if n.get("label").is_some() {
             out.push(format!("nodes.{id}.label: {SKIPPED}"));
         }
-        match n["primitive"]["kind"].as_str() {
-            Some("capsule") => out.push(format!(
-                "nodes.{id}.primitive: capsule traced as the cylinder of equal volume"
-            )),
-            Some("arrow") => out.push(format!(
-                "nodes.{id}.primitive: arrow traced as its shaft, without the head"
-            )),
-            _ => {}
-        }
     }
     // Objects are sorted by name; the instances of a node share one mesh.
     let mut last = None;

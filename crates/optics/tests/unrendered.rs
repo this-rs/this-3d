@@ -173,8 +173,6 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
         format!("materials.coat.sheen: {skipped}"),
         format!("materials.paint.vertexColors: {skipped}"),
         format!("nodes.a.label: {skipped}"),
-        "nodes.a.primitive: capsule traced as the cylinder of equal volume".into(),
-        "nodes.b.primitive: arrow traced as its shaft, without the head".into(),
         "nodes.c.mesh: 1 triangles without area left out".into(),
     ];
     let source = full.to_string();

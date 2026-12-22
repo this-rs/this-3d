@@ -23,7 +23,7 @@ test('each lens shape survives an independent live Three snapshot with 4-sample 
   const a=await createOpticsRenderer(wasm), b=await createOpticsRenderer(wasm);
   t.after(()=>{a.dispose();b.dispose()});
   const shapes=new Set();
-  for(const shape of ['sphere','slab','cylinder']){
+  for(const shape of ['sphere','slab','cylinder','capsule']){
     const scene=experiment(original,{shape,x:.09,ior:2.11,transmission:true});
     const live=buildSceneV2(scene);
     try {
@@ -38,7 +38,7 @@ test('each lens shape survives an independent live Three snapshot with 4-sample 
       assert.ok(comparePixels(moved,right).changed>100);
     } finally { live.dispose(); }
   }
-  assert.equal(shapes.size,3);
+  assert.equal(shapes.size,4);
   assert.equal(original.materials[0].ior,1.52);
 });
 

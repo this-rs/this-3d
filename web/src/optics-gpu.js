@@ -9,7 +9,7 @@ import {orthographicFrustum} from './camera.js';
 // Seven vec4 rows per analytic object and three per light leave room for
 // camera and scheduling uniforms even on the minimum WebGL 2 implementation.
 const maxObjects = 24, maxLights = 8;
-const shapes = {sphere:0, box:1, plane:2, quad:2, cylinder:3};
+const shapes = {sphere:0, box:1, plane:2, quad:2, cylinder:3, capsule:4, arrow:5};
 const defaultLights = [
   {kind:'ambient', intensity:1.6},
   {kind:'directional', direction:[-3,-5,-3], intensity:2},
@@ -28,9 +28,11 @@ export function validateGpuOpticsScene(source) {
   let media = 0;
   for (const n of scene.nodes) {
     if (n.parent !== undefined || !Object.hasOwn(shapes,n.primitive?.kind))
-      throw new TypeError('GPU optics requires root sphere, box, plane, quad or cylinder primitives');
+      throw new TypeError('GPU optics requires root primitives');
     if (materials.get(n.material)?.transmission > 0) {
       if ((n.primitive.kind === 'plane' || n.primitive.kind === 'quad')) throw new TypeError('Glass requires a closed primitive');
+      // The shader finds the far side of the glass from outside.
+      if (n.primitive.kind === 'arrow') throw new TypeError('GPU optics requires a convex glass volume');
       if (n.visible !== false && ++media > 1)
         throw new TypeError('GPU optics supports one visible glass volume');
     }
@@ -86,9 +88,11 @@ function pack(u,scene,width,height,samples) {
   for (const [i,n] of nodes.entries()) {
     const m = materials.get(n.material) ?? {baseColor:'#b8c6df'};
     const p = n.primitive;
-    const r = p.radius ?? 0.5;
+    const length = p.length ?? 1, r = p.radius ?? (p.kind === 'arrow' ? length*0.035 : 0.5);
+    const tall = (p.halfHeight ?? 0.5)+r;
     const size = {
       sphere:[r,r,r], cylinder:[r,(p.height ?? 1)/2,r],
+      capsule:[r,tall,r], arrow:[r*2.6,length/2,r*2.6],
       box:[(p.width ?? 1)/2,(p.height ?? 1)/2,(p.depth ?? 1)/2],
       plane:[(p.width ?? 1)/2,1,(p.depth ?? 1)/2],
       quad:[(p.width ?? 1)/2,1,(p.height ?? 1)/2],
@@ -109,7 +113,8 @@ function pack(u,scene,width,height,samples) {
     u.uBase.value.set([...linear(m.baseColor), m.metallic ?? 0],i*4);
     u.uEmission.value.set([...emission, m.roughness ?? 0.65],i*4);
     u.uAbsorption.value.set([...absorb,m.ior ?? 1.5],i*4);
-    u.uProperties.value.set([m.transmission ?? 0,Number(!!n.castsShadow),Number(!!n.receivesShadow),0],i*4);
+    u.uProperties.value.set([m.transmission ?? 0,Number(!!n.castsShadow),Number(!!n.receivesShadow),
+      p.kind === 'capsule' ? r/tall : 0],i*4);
   }
   const lights = scene.lights ?? defaultLights;
   u.uLights.value = lights.length;
@@ -142,7 +147,7 @@ export function mountGpuOptics(canvas) {
   const values = uniforms();
   const material = new RawShaderMaterial({
     uniforms:values, vertexShader, fragmentShader, glslVersion:GLSL3,
-    blending:NoBlending, depthTest:false, depthWrite:false, toneMapped:false,
+    blending:NoBlending, depthTest:false, depthWrite:false, toneMapped:false, defines:{},
   });
   const surface = new Mesh(new PlaneGeometry(2,2),material);
   surface.frustumCulled = false;
@@ -169,7 +174,14 @@ export function mountGpuOptics(canvas) {
       throw new TypeError('Invalid GPU optics options');
     const {samples=1} = options;
     if (samples !== 1 && samples !== 4) throw new RangeError('Expected 1 or 4 samples');
-    pack(values,validateGpuOpticsScene(source),width,height,samples);
+    const checked = validateGpuOpticsScene(source);
+    pack(values,checked,width,height,samples);
+    // The kernels of capsules and arrows are compiled for the scenes that need them.
+    const round = checked.nodes.some(n=>n.visible !== false && (n.primitive.kind === 'capsule' || n.primitive.kind === 'arrow'));
+    if (round !== Object.hasOwn(material.defines,'CAPSULE_ARROW')) {
+      material.defines = round ? {CAPSULE_ARROW:''} : {};
+      material.needsUpdate = true;
+    }
     rendered = false;
     if (canvas.width!==width || canvas.height!==height) renderer.setSize(width,height,false);
     if (gl.drawingBufferWidth!==width || gl.drawingBufferHeight!==height)

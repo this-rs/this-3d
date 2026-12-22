@@ -25,18 +25,21 @@ struct Binding {
 struct Program {
     gl: Gl,
     handle: WebGlProgram,
+    // What the scene asked for when this was compiled.
+    defines: &'static str,
     bindings: BTreeMap<&'static str, Binding>,
 }
 
 impl Program {
-    fn new(gl: &Gl) -> Result<Self, String> {
+    fn new(gl: &Gl, defines: &'static str) -> Result<Self, String> {
         let program = Self {
             gl: gl.clone(),
             handle: gl.create_program().ok_or("Programme WebGL indisponible.")?,
+            defines,
             bindings: BTreeMap::new(),
         };
         program.attach(Gl::VERTEX_SHADER, VERTEX)?;
-        let fragment = format!("#version 300 es\n{}", fragment_shader());
+        let fragment = format!("#version 300 es\n{defines}{}", fragment_shader());
         program.attach(Gl::FRAGMENT_SHADER, &fragment)?;
         gl.link_program(&program.handle);
         if gl
@@ -157,13 +160,18 @@ impl State {
     fn render(&mut self, scene: GpuScene, size: (u32, u32)) -> Result<(), String> {
         // While lost, queue only the last valid scene. A restored program must
         // upload all uniforms and repaint the entire canvas, even when idle.
+        let defines = scene.defines();
+        if self.program.as_ref().is_some_and(|p| p.defines != defines) {
+            // Dropped before its successor becomes the current program.
+            self.program = None;
+        }
         let result = if self.gl.is_context_lost() {
             Ok(())
         } else if let Some(program) = &mut self.program {
             let prior = self.current.take();
             program.draw(&scene, prior.as_ref().filter(|_| self.size == size), size)
         } else {
-            Program::new(&self.gl).and_then(|mut program| {
+            Program::new(&self.gl, defines).and_then(|mut program| {
                 program.draw(&scene, None, size)?;
                 self.program = Some(program);
                 Ok(())
