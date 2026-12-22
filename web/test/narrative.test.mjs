@@ -291,7 +291,6 @@ test('two characters, one obstacle: each knows what it perceived, was told, or n
   equal(log.some(row=>row.reply.intent.say),false);
   // Mara walked east and was stopped at the gate; Noor went to the shed and never came near it.
   const mara=await spaces.open('mara').recall({through:world.tick,limit:32}),noor=await spaces.open('noor').recall({through:world.tick,limit:32});
-  // (A walker can also be reported blocked for one tick on open ground, see #340: her rule only believes it at the gate.)
   const noted=log.find(row=>row.character==='mara'&&row.reply.notes?.length);
   const stopped=mara.attested.filter(row=>row.id===noted.reply.notes[0].source);
   deepEqual(stopped.map(row=>[row.kind,row.data.status,row.data.reason]),[['decision','stopped','blocked']]);

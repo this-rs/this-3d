@@ -1,4 +1,4 @@
-import {ridersClearOfStep,clearsRiders} from './support-transport.js';
+import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {admitFixedConvexPoints} from './convex-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
@@ -180,9 +180,10 @@ export function validateTerrainTile(spec){
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
 
-// Rapier's character shape cast drifts into large convex faces: an idle actor
-// sinks through a cuboid floor. Static boxes wider than this are closed triangle
-// meshes instead (outward winding, same size and thickness).
+// Rapier's shape cast drifts into large convex faces: a capsule moved by its
+// character controller, as movePet does, sinks through a cuboid floor. Static
+// boxes wider than this are closed triangle meshes instead (outward winding,
+// same size and thickness).
 const LARGE_HALF_EXTENT = 3;
 const BOX_FACES = [0,4,6,0,6,2, 1,3,7,1,7,5, 0,1,5,0,5,4, 2,6,7,2,7,3, 0,2,3,0,3,1, 4,5,7,4,7,6];
 function staticBox(R, [x,y,z]) {
@@ -273,9 +274,10 @@ export class PhysicsWorld{
         }
         this.floorCollider = this.world.createCollider(floor.setFriction(.95),ground);
       }
-      this.controller = this.world.createCharacterController(.035);
+      this.controller = this.world.createCharacterController(ACTOR_SKIN);
       this.controller.setMaxSlopeClimbAngle(Math.PI/3);
-      this.controller.enableAutostep(.24,.1,true);
+      // Rapier adds its offset to both: 0.275 m up, 0.135 m in.
+      this.controller.enableAutostep(.265,.125,true);
       this.controller.enableSnapToGround(.19);
       this.#indexColliders();
       if(migration?.token===migratedCheckpoint){
@@ -400,6 +402,8 @@ export class PhysicsWorld{
   }
   // Terrain is the creation-time floor and every tile added since.
   isTerrain=collider=>collider.handle===this.floorCollider.handle||this.terrainHandles.has(collider.handle);
+  /** The actor a collider belongs to, if it is one's capsule. */
+  petOf(collider){const ref=this.#refs.get(collider.handle)?.ref;return ref?.kind==='actor'?this.pets.get(ref.id):undefined;}
   get terrainTileCount(){return this.terrainTiles.size}
   hasTerrainTile(id){return this.terrainTiles.has(id)}
   #terrainCollider(spec){
@@ -474,13 +478,12 @@ export class PhysicsWorld{
     pet.radius=radius;
   }
   addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
+  // Whether an actor stands: on ground it could climb, no more than 9 mm above
+  // its standing height (docs/actor-locomotion.md).
   hasSupport(id,position,support){
     const pet=this.pets.get(id);if(!pet)return false;
-    const minNormal=Math.cos(this.controller.maxSlopeClimbAngle()),tolerance=this.controller.offset()+.009;
-    const hit=this.world.castShape(position||pet.body.translation(),pet.body.rotation(),{x:0,y:-1,z:0},
-      pet.collider.shape,0,tolerance/minNormal,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet.collider,undefined,
-      typeof support==='function'?support:support?collider=>collider.handle===support.handle:undefined);
-    return !!hit&&hit.normal1.y>=minNormal&&hit.time_of_impact*hit.normal1.y<=tolerance;
+    const filter=typeof support==='function'?support:support?collider=>collider.handle===support.handle:undefined;
+    return isSupported(this,pet,position||pet.body.translation(),filter);
   }
   obstacleHeight(id,dx,dz){
     const pet=this.pets.get(id),speed=Math.hypot(dx,dz);
@@ -508,7 +511,6 @@ export class PhysicsWorld{
     const o=this.pets.get(id);if(!o)return;
     const p=o.body.translation(),mag=Math.hypot(p.x+dx,p.z+dz);
     if(mag>this.radius){const m=this.radius/mag;dx=(p.x+dx)*m-p.x;dz=(p.z+dz)*m-p.z}
-    const vertical=dy??(this.groundHeight(p.x+dx,p.z+dz)+o.height+elevation-p.y);
     // In soft soil only the terrain plane is permeable; rock, trunks and
     // other creatures retain their ordinary collision shapes.
     // Existing overlaps can occur on old saves or a simultaneous realm arrival.
@@ -521,48 +523,19 @@ export class PhysicsWorld{
       if(d2>=(o.radius+peer.radius)**2||!((x*dx+z*dz)>0||d2<1e-8&&(dx||dz)))continue;
       (separating??=new Set()).add(peer.collider.handle);
     }
-    const riders=ridersClearOfStep(this,id,dx,vertical,dz);
     const terrainFilter=underground||separating?collider=>(!underground||!this.isTerrain(collider))&&!separating?.has(collider.handle):undefined;
-    const filter=riders?collider=>!riders.has(collider.handle)&&(!terrainFilter||terrainFilter(collider)):terrainFilter;
-    const flags=this.R.QueryFilterFlags.EXCLUDE_SENSORS;
-    const desired={x:dx,y:vertical,z:dz};
-    this.controller.computeColliderMovement(o.collider,desired,flags,undefined,filter);
-    let c=this.controller.computedMovement();
-    if(riders&&!clearsRiders(riders,c)){
-      this.controller.computeColliderMovement(o.collider,desired,flags,undefined,terrainFilter);
-      c=this.controller.computedMovement();
+    if(dy!==undefined){
+      const moved=resolveActorMotion(this,o,dx,dy,dz,terrainFilter);
+      o.body.setNextKinematicTranslation(moved.position);
+      return moved;
     }
-    const wanted=dx*dx+dz*dz;
-    const obstructed=move=>wanted>1e-10&&move.x*dx+move.z*dz<wanted*.70;
-    let grounded=dy!==undefined&&this.controller.computedGrounded();
-    // A downward move from standing contact can hit the flat floor at TOI 0
-    // and lose its entire horizontal component. Retry the tangent only when
-    // every original contact is this upward floor and still check all geometry.
-    if(dy<0&&grounded&&!riders&&!underground&&!this.controller.applyImpulsesToDynamicBodies()&&obstructed(c)){
-      const count=this.controller.numComputedCollisions();
-      let floorOnly=count>0;
-      for(let i=0;floorOnly&&i<count;i++){
-        const contact=this.controller.computedCollision(i);
-        floorOnly=contact?.toi===0&&!!contact.collider&&this.isTerrain(contact.collider)&&contact.normal1.y>=.9999;
-      }
-      if(floorOnly){
-        this.controller.computeColliderMovement(o.collider,{x:dx,y:0,z:dz},flags,undefined,filter);
-        const tangent=this.controller.computedMovement();
-        const landed={x:p.x+tangent.x,y:p.y+tangent.y,z:p.z+tangent.z};
-        if(!obstructed(tangent)&&this.hasSupport(id,landed,this.isTerrain)){
-          c=tangent;grounded=true;
-        }
-      }
-    }
-    const position={x:p.x+c.x,y:p.y+c.y,z:p.z+c.z};
-    o.body.setNextKinematicTranslation(position);
-    if(dy===undefined)return;
-    let ceilingHit=false;
-    if(dy>0&&c.y<dy-1e-6)for(let i=0;i<this.controller.numComputedCollisions();i++){
-      const contact=this.controller.computedCollision(i);
-      if(contact&&contact.normal1.y<-.15){ceilingHit=true;break}
-    }
-    return {dy:c.y,grounded,ceilingHit,blocked:obstructed(c),position};
+    // The host's own height rule: to the ground it names plus an elevation, by
+    // Rapier's controller. Its skin is thinner than the gap an actor stands at,
+    // or every tick would start inside the skin and lose part of the walk.
+    this.controller.computeColliderMovement(o.collider,{x:dx,y:this.groundHeight(p.x+dx,p.z+dz)+o.height+elevation-p.y,z:dz},
+      this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,terrainFilter);
+    const c=this.controller.computedMovement();
+    o.body.setNextKinematicTranslation({x:p.x+c.x,y:p.y+c.y,z:p.z+c.z});
   }
   makeBall(id,x,y,z,{radius=.26,restitution=.72,kind='ball',density=.7}={}){
     if(this.props.has(id))throw new RangeError('Duplicate body ID');
