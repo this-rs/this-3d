@@ -5,6 +5,10 @@ import type {Object3D} from 'three';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {sampleCinematic} from '@this-rs/3d/cinematic';
 import {createCinematicBinding, type CinematicThreeState} from '@this-rs/3d/cinematic/three';
+import {createAssetCatalog} from '@this-rs/3d/assets';
+import {expandGlb, GLB_EXPANDED, type GlbExpandReport} from '@this-rs/3d/glb-expand';
+import {importGlb, type GlbImportReport} from '@this-rs/3d/glb-import';
+import {createHash} from 'node:crypto';
 import {createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
 
 const model=validateGpuOpticsScene({version:'2', nodes:[{id:'bead',primitive:{kind:'sphere'}}]});
@@ -65,5 +69,24 @@ try {
   } finally {
     stage.dispose();
   }
+}
+{
+  // A triangle as the meshopt codec packs it, expanded with the decoder of the installed Three, then turned from a left-handed frame.
+  const stream = Buffer.from('oAAAAAE8AAAAgH8AAAEMAAAA/wEMAAAAfgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==', 'base64'), codec = 'EXT_meshopt_compression';
+  const json = Buffer.from(JSON.stringify({asset: {version: '2.0'}, scene: 0, scenes: [{nodes: [0]}], nodes: [{mesh: 0}], extensionsUsed: [codec], extensionsRequired: [codec],
+    buffers: [{byteLength: stream.length}, {byteLength: 36, extensions: {[codec]: {fallback: true}}}],
+    bufferViews: [{buffer: 1, byteLength: 36, byteStride: 12, extensions: {[codec]: {buffer: 0, byteLength: stream.length, byteStride: 12, count: 3, mode: 'ATTRIBUTES'}}}],
+    accessors: [{bufferView: 0, componentType: 5126, type: 'VEC3', count: 3, min: [0, 0, 0], max: [2, 1, 0]}], meshes: [{primitives: [{attributes: {POSITION: 0}}]}]}));
+  const text = (json.length + 3) & ~3, data = (stream.length + 3) & ~3, packed = new Uint8Array(28 + text + data), view = new DataView(packed.buffer);
+  [0x46546c67, 2, packed.length, text, 0x4e4f534a].forEach((value, i) => view.setUint32(4 * i, value, true));
+  packed.fill(32, 20, 20 + text); packed.set(json, 20); view.setUint32(20 + text, data, true); view.setUint32(24 + text, 0x004e4942, true); packed.set(stream, 28 + text);
+  const approve = (bytes: Uint8Array) => createAssetCatalog([{id: 'corner', bytes, sha256: createHash('sha256').update(bytes).digest('hex'), license: 'CC0-1.0', provenance: 'Written in this consumer'}]);
+  await assert.rejects(approve(packed), /extensions are not supported/);
+  const {bytes, report}: {bytes: Uint8Array; report: GlbExpandReport} = await expandGlb(packed);
+  assert.deepEqual([report.changed, report.streams, report.removed], [true, 1, [GLB_EXPANDED[0]]]);
+  const turned: {bytes: Uint8Array; report: GlbImportReport} = importGlb(bytes, {mirror: 'x'});
+  assert.equal(turned.report.mirror, 'x');
+  assert.equal((await approve(turned.bytes)).metadata('corner')?.triangles, 1);
+  await assert.rejects(expandGlb(packed, {decodedBytes: 35}), /expands to more than 35 bytes/);
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');

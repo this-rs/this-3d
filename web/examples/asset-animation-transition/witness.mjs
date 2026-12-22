@@ -48,7 +48,7 @@ async function run(audit=()=>null){
     const authority=()=>[blend,cut].map(x=>view.objects.get(x.id).position.toArray());
     const heldAuthority=authority();
     const skinsIndependent=blend.mesh.skeleton!==cut.mesh.skeleton&&blend.tip!==cut.tip&&
-      blend.mesh.material.map.image!==cut.mesh.material.map.image;
+      blend.mesh.material!==cut.mesh.material&&blend.mesh.material.map.image===cut.mesh.material.map.image;
     for(const side of [blend,cut]){side.animator.play('wave',{atTick:0});side.animator.sample(60);}
     const before={poses:poses(),frame:frame()};
     const blendAvailable=typeof blend.animator.crossfade==='function';

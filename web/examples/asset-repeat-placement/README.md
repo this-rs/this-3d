@@ -8,9 +8,10 @@ The witness builds an immutable, SHA-verified catalog and mounts six
 placements of the same approved skinned cloth in real Chromium. The
 catalog's private copy passed full validation when admitted; its limits
 can only tighten the loader defaults. The loader still reads independent
-bytes for each placement, while native image decoding, Three geometry and
-materials, and skeleton ownership remain per placement. This does not
-introduce a resource cache.
+bytes for each placement, while Three geometry and materials and skeleton
+ownership remain per placement. The picture they all embed is decoded once
+for the six, and closed with the last of them. This does not introduce a
+resource cache: nothing outlives the view.
 
 Chromium's precise call-count coverage checks the **actual** validation
 functions. With the pre-change loader the witness records ten
@@ -24,8 +25,8 @@ is also rejected.
 
 Native decoding, geometry and bitmap identity, textured pixels and disposal
 are checked separately. Both repeated attempts at the corrupt texture
-fail after real native decoding, not by returning a memoized failure. All
-seven successfully decoded bitmaps close and all nine temporary blob URLs
-are revoked. No external resource requests are allowed. The test claims
-elimination of redundant validation passes, not a measured latency speedup
-or any reduction in per-placement texture/geometry memory.
+fail after real native decoding, not by returning a memoized failure. Both
+successfully decoded bitmaps close and all four temporary blob URLs are
+revoked. No external resource requests are allowed. The test claims
+elimination of redundant validation passes and decodes, not a measured
+latency speedup or any reduction in per-placement geometry memory.

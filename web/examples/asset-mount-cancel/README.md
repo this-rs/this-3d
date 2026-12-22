@@ -28,15 +28,17 @@ CHROME_PATH="/path/to/Google Chrome" node scripts/asset-mount-cancel.cjs
 ```
 
 Omit `CHROME_PATH` to use an installed Playwright Chromium. In this offline
-witness, Chrome really decodes an approved embedded checker PNG. The test
-pauses delivery of the second bitmap of a three-asset request, aborts it,
+witness, Chrome really decodes the embedded checker PNG of three approved
+assets, one each. The test pauses delivery of the second bitmap, aborts the
+request,
 and mounts a newer request on the same canvas. After the old decoder
 returns, only the replacement label is present, its framebuffer is
 unchanged, both old bitmaps are closed, and the abandoned third decode
 never starts. The replacement bitmap closes only on its own disposal. No
 network assets or timing expectations are involved.
 
-Negative control on the original engine at `e332717`: the same request
+Negative control on the original engine at `e332717`, where the three
+placements were of one asset: the same request
 ignores cancellation and resolves with a mounted stale view. Chrome
 shows three stale labels beside the replacement, four decodes instead
 of three, and an additional canvas context request. The runner asserts

@@ -5,7 +5,7 @@ import {admitFixture,profileCeilings,sampleFixture} from '../examples/asset-firs
 test('heterogeneous first-visible fixture is content-pinned with explicit decode ceilings',async()=>{
   const fixture=sampleFixture(),{workload}=await admitFixture(fixture);
   deepEqual(workload,{
-    instances:16,triangles:51208,decodedBytes:1317712,texturePixels:65552,pngDecodes:8,
+    instances:16,triangles:51208,decodedBytes:1317712,texturePixels:65552,pngDecodes:2,
     approvedIds:['capsule','spire','reactor','stone','wave-cloth','small-banner'],archiveBytes:465348,
   });
   ok(workload.decodedBytes<=profileCeilings.decodedBytes);

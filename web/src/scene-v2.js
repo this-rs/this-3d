@@ -63,7 +63,7 @@ function disposeAssetScenes(assets){
 async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit,high){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
-  const decode=assetDecodeScheduler(decodePool),assets=new Map();
+  const decode=assetDecodeScheduler(decodePool),assets=new Map(),pictures=new Map();
   function discard(error){
     disposeAssetScenes(assets);
     signal?.throwIfAborted();
@@ -78,7 +78,7 @@ async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admi
         signal?.throwIfAborted();
         await decode(async()=>{
           try{
-            const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset);
+            const {scene:root,animations:clips}=await loadAssetGlb(assetCatalog,node.asset,{pictures});
             // Keep ownership even when the signal aborted during the decode.
             // Retire canceled roots before the decode slot can be reused.
             assets.set(node.id,{root,clips});

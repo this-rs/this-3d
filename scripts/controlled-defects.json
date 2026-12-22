@@ -1076,14 +1076,14 @@
    "issue": 170,
    "why": "A Z-up source is scaled but left lying on its side.",
    "file": "web/authoring/glb-import.js",
-   "find": "const matrix=up==='z'?[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
-   "replace": "const matrix=[s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];",
+   "find": "const columns=TURN[up].map(",
+   "replace": "const columns=TURN.y.map(",
    "tests": [
     "test/glb-import.test.mjs"
    ],
    "fails": [
     "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
-    "every unit and both axes: a point one unit along each source axis"
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
    ]
   },
   {
@@ -1091,14 +1091,14 @@
    "issue": 170,
    "why": "Z up is turned to Y up with the old Y pointing the wrong way: a mirror image.",
    "file": "web/authoring/glb-import.js",
-   "find": "[s,0,0,0, 0,0,-s,0, 0,s,0,0, 0,0,0,1]:",
-   "replace": "[s,0,0,0, 0,0,s,0, 0,s,0,0, 0,0,0,1]:",
+   "find": "z:[[1,0,0],[0,0,-1],[0,1,0]]",
+   "replace": "z:[[1,0,0],[0,0,1],[0,1,0]]",
    "tests": [
     "test/glb-import.test.mjs"
    ],
    "fails": [
     "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
-    "every unit and both axes: a point one unit along each source axis"
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
    ]
   },
   {
@@ -1106,14 +1106,14 @@
    "issue": 170,
    "why": "The declared unit is not applied.",
    "file": "web/authoring/glb-import.js",
-   "find": "  const s=report.scale;",
-   "replace": "  const s=1;",
+   "find": "value*report.scale*(",
+   "replace": "value*(",
    "tests": [
     "test/glb-import.test.mjs"
    ],
    "fails": [
     "a known vertex of a centimetre, Z-up source lands at its place in metres, Y up",
-    "every unit and both axes: a point one unit along each source axis"
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
    ]
   },
   {
@@ -1134,7 +1134,7 @@
    "id": "import-declared-length-unchecked",
    "issue": 170,
    "why": "A header that declares another length than the bytes given is accepted.",
-   "file": "web/authoring/glb-import.js",
+   "file": "web/authoring/glb-file.js",
    "find": "  if(view.getUint32(8,true)!==bytes.length)fail('declared length differs from the bytes given');\n",
    "replace": "",
    "tests": [
@@ -1167,7 +1167,7 @@
    "replace": "    true, 'level digest mismatch');",
    "command": [
     "node",
-    "scripts/level-pack-browser.cjs"
+    "scripts/level-pack-browser.mjs"
    ],
    "fails": [
     "a moved node is refused"
@@ -1182,7 +1182,7 @@
    "replace": "",
    "command": [
     "node",
-    "scripts/level-pack-browser.cjs"
+    "scripts/level-pack-browser.mjs"
    ],
    "fails": [
     "a trailing space is refused"
@@ -9399,6 +9399,322 @@
    ],
    "fails": [
     "leaves the edges smooth"
+   ]
+  },
+  {
+   "id": "import-mirror-ignored",
+   "issue": 319,
+   "why": "A left-handed source is read as it is: its reflection is mounted.",
+   "file": "web/authoring/glb-import.js",
+   "find": "(mirror==='xyz'[k]?-1:1)",
+   "replace": "1",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "a left-handed source is the object that was drawn, not its reflection: same arms, same front of every triangle",
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-mirror-after-the-turn",
+   "issue": 319,
+   "why": "The mirror is applied to an axis of the result and not of the source.",
+   "file": "web/authoring/glb-import.js",
+   "find": "column.map(value=>value*report.scale*(mirror==='xyz'[k]?-1:1)||0)",
+   "replace": "column.map((value,i)=>value*report.scale*(mirror==='xyz'[i]?-1:1)||0)",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "import-x-up-left-lying",
+   "issue": 319,
+   "why": "A source with X up is left lying on its side.",
+   "file": "web/authoring/glb-import.js",
+   "find": "x:[[0,1,0],[-1,0,0],[0,0,1]]",
+   "replace": "x:[[1,0,0],[0,1,0],[0,0,1]]",
+   "tests": [
+    "test/glb-import.test.mjs"
+   ],
+   "fails": [
+    "every unit, every axis up and every mirror: a point one unit along each source axis"
+   ]
+  },
+  {
+   "id": "sign-read-as-its-reflection",
+   "issue": 319,
+   "why": "The sign of a left-handed program is drawn as its reflection; seen in the browser.",
+   "file": "web/authoring/glb-import.js",
+   "find": "(mirror==='xyz'[k]?-1:1)",
+   "replace": "1",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.mjs"
+   ],
+   "fails": [
+    "sign: x0"
+   ]
+  },
+  {
+   "id": "morph-weights-of-any-number",
+   "issue": 319,
+   "why": "A clip may give fewer or more weights than the mesh has targets.",
+   "file": "web/src/asset-catalog.js",
+   "find": "b.count===a.count*targets",
+   "replace": "b.count%a.count===0",
+   "tests": [
+    "test/level-pack-rig.test.mjs"
+   ],
+   "fails": [
+    "an animated weight is admitted as one number a target at each time, between nothing and all of it, or not at all"
+   ]
+  },
+  {
+   "id": "morph-weight-unbounded",
+   "issue": 319,
+   "why": "An animated weight may push a target beyond what was approved.",
+   "file": "web/src/asset-catalog.js",
+   "find": "          if(!(w>=0&&w<=1))fail('animated morph weight outside 0..1');\n",
+   "replace": "",
+   "tests": [
+    "test/level-pack-rig.test.mjs"
+   ],
+   "fails": [
+    "an animated weight is admitted as one number a target at each time, between nothing and all of it, or not at all"
+   ]
+  },
+  {
+   "id": "morph-weights-counted-by-time",
+   "issue": 319,
+   "why": "The key budget counts the times of a morph clip and not its weights.",
+   "file": "web/src/asset-catalog.js",
+   "find": "animationKeys+=b.count;",
+   "replace": "animationKeys+=a.count;",
+   "tests": [
+    "test/level-pack-rig.test.mjs"
+   ],
+   "fails": [
+    "an animated weight is admitted as one number a target at each time, between nothing and all of it, or not at all"
+   ]
+  },
+  {
+   "id": "picture-uploaded-for-each-asset",
+   "issue": 319,
+   "why": "Each asset decodes and uploads the picture it shares with another.",
+   "file": "web/src/scene-v2.js",
+   "find": "loadAssetGlb(assetCatalog,node.asset,{pictures})",
+   "replace": "loadAssetGlb(assetCatalog,node.asset)",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.mjs"
+   ],
+   "fails": [
+    "one picture, one upload"
+   ]
+  },
+  {
+   "id": "shared-picture-uploaded-again",
+   "issue": 319,
+   "why": "Each asset that comes later has the picture it shares uploaded again.",
+   "file": "web/src/asset-three.js",
+   "find": ".then(texture=>{source.version=version;return texture;})",
+   "replace": ".then(texture=>texture)",
+   "command": [
+    "node",
+    "scripts/level-pack-browser.mjs"
+   ],
+   "fails": [
+    "a picture already uploaded"
+   ]
+  },
+  {
+   "id": "pictures-told-by-their-header",
+   "issue": 319,
+   "why": "Two pictures of the same size are taken for one.",
+   "file": "web/src/asset-three.js",
+   "find": "new Uint8Array(bytes,28+jsonLength+byteOffset,byteLength)",
+   "replace": "new Uint8Array(bytes,28+jsonLength+byteOffset,33)",
+   "tests": [
+    "test/asset-shared-pictures.test.mjs"
+   ],
+   "fails": [
+    "assets that embed the same picture are mounted with one: decoded once, measured once, one source under every texture"
+   ]
+  },
+  {
+   "id": "shared-picture-closed-with-the-first",
+   "issue": 319,
+   "why": "A shared picture is closed as soon as one of its assets goes.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "const left=(holders.get(image)??1)-1;",
+   "replace": "const left=0;",
+   "tests": [
+    "test/asset-shared-pictures.test.mjs"
+   ],
+   "fails": [
+    "a picture is closed with the last asset that shows it, in any order, and decoded again if one comes after",
+    "an asset that is refused after its pictures were decoded, or replaced by a revision, leaves the others theirs"
+   ]
+  },
+  {
+   "id": "closed-picture-shown-again",
+   "issue": 319,
+   "why": "An asset that comes after the last holder is given the closed picture.",
+   "file": "web/src/asset-three.js",
+   "find": "kept&&pictureOpen(kept)?kept:",
+   "replace": "kept?kept:",
+   "tests": [
+    "test/asset-shared-pictures.test.mjs"
+   ],
+   "fails": [
+    "a picture is closed with the last asset that shows it, in any order, and decoded again if one comes after"
+   ]
+  },
+  {
+   "id": "picture-kept-of-a-refused-asset",
+   "issue": 319,
+   "why": "The pictures of an asset that was refused stay available to the next.",
+   "file": "web/src/asset-three.js",
+   "find": "      decoded.set(key,first.then(texture=>texture?.source));\n",
+   "replace": "      decoded.set(key,first.then(texture=>{held.set(key,texture.source);return texture.source;}));\n",
+   "tests": [
+    "test/asset-shared-pictures.test.mjs"
+   ],
+   "fails": [
+    "an asset that is refused after its pictures were decoded, or replaced by a revision, leaves the others theirs"
+   ]
+  },
+  {
+   "id": "expand-budget-not-held",
+   "issue": 319,
+   "why": "What the streams of a file add up to is not bounded before they are decoded.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "{total+=bytes;if(total>limit)fail(`the file expands to more than ${limit} bytes`);}",
+   "replace": "{total+=bytes;}",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "what a file promises is held to the budget before anything is decoded"
+   ]
+  },
+  {
+   "id": "expand-size-of-a-stream-unchecked",
+   "issue": 319,
+   "why": "A stream may promise another size than its buffer view.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "    if(count*stride!==view.byteLength)fail(name+' does not have the size it declares');\n",
+   "replace": "",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "what a file promises is held to the budget before anything is decoded"
+   ]
+  },
+  {
+   "id": "expand-filter-ignored",
+   "issue": 319,
+   "why": "The numbers a filter packed are taken as they are.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "decoder.decodeGltfBuffer(out,count,stride,data,mode,filter);",
+   "replace": "decoder.decodeGltfBuffer(out,count,stride,data,mode,'NONE');",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "a wave packed by gltfpack is the wave again: every vertex, normal, coordinate and triangle, against its formula",
+    "every mode, every filter and both widths of index: the numbers that went in, and the same from a decoder of another hand"
+   ]
+  },
+  {
+   "id": "expand-fractions-left-whole",
+   "issue": 319,
+   "why": "A normalized integer is written as the integer and not as the fraction it stands for.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "out[i*width+k]=normalized?Math.max(value/whole,-1):value;",
+   "replace": "out[i*width+k]=value;",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "a wave packed by gltfpack is the wave again: every vertex, normal, coordinate and triangle, against its formula",
+    "every mode, every filter and both widths of index: the numbers that went in, and the same from a decoder of another hand"
+   ]
+  },
+  {
+   "id": "expand-texture-transform-dropped",
+   "issue": 319,
+   "why": "The stretch of the texture coordinates goes with its extension, and is not written into the vertices.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "stretch&&stretch.some((value,k)=>value!==(k<2?0:1))?{stretch}:{}",
+   "replace": "{}",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "a wave packed by gltfpack is the wave again: every vertex, normal, coordinate and triangle, against its formula",
+    "every mode, every filter and both widths of index: the numbers that went in, and the same from a decoder of another hand"
+   ]
+  },
+  {
+   "id": "expand-two-stretches-one-kept",
+   "issue": 319,
+   "why": "When two textures stretch the same coordinates in two ways, one of them is silently kept.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "    if(known&&known.some((value,k)=>value!==stretch[k]))fail('two textures of a material stretch the same coordinates in two ways');\n",
+   "replace": "",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "a broken stream, an accessor past its view and a transform that vertices cannot hold are refused, and no bytes come back"
+   ]
+  },
+  {
+   "id": "expand-directions-not-unit",
+   "issue": 319,
+   "why": "Rounded normals and tangents are left with the length the rounding gave them.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "      if(length)unit(values,width,length);\n",
+   "replace": "",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "every mode, every filter and both widths of index: the numbers that went in, and the same from a decoder of another hand"
+   ]
+  },
+  {
+   "id": "expand-reads-past-its-view",
+   "issue": 319,
+   "why": "An accessor is read without checking that it stays in its view.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "||!int(count,1,view.data.length)||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)",
+   "replace": "||!int(count,1,view.data.length))",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "a broken stream, an accessor past its view and a transform that vertices cannot hold are refused, and no bytes come back"
+   ]
+  },
+  {
+   "id": "expand-source-not-named",
+   "issue": 319,
+   "why": "The expanded file names its own digest and not the one of the packed bytes.",
+   "file": "web/authoring/glb-expand.js",
+   "find": "crypto.subtle.digest('SHA-256',bytes)",
+   "replace": "crypto.subtle.digest('SHA-256',binary)",
+   "tests": [
+    "test/glb-expand.test.mjs"
+   ],
+   "fails": [
+    "the result says which bytes it came from, is the same each time, and a file that is not packed is left alone"
    ]
   }
  ]

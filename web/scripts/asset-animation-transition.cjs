@@ -28,7 +28,7 @@ function verify(result){
   assert.deepEqual(afterDenied,middle);
   assert.deepEqual(rested,[0,0]);
   assert.deepEqual(result.heldAuthority,result.authorityAfter);
-  assert.deepEqual(result.released,{images:[[0,0],[0,0]],rejected:0,blobs:{created:2,revoked:2,live:0}});
+  assert.deepEqual(result.released,{images:[[0,0]],rejected:0,blobs:{created:1,revoked:1,live:0}});
 }
 async function main(){
   assert.ok(['software','default'].includes(backend),'GL_BACKEND must be software or default');
@@ -100,7 +100,7 @@ async function main(){
     });
     const issued=await page.evaluate(()=>window.animationTransitionAuditUrls());
     assert.deepEqual(postBootstrap,issued);
-    assert.equal(issued.length,2);
+    assert.equal(issued.length,1);
     assert.ok(issued.every(url=>url.startsWith('blob:'+origin+'/')));
     assert.deepEqual(errors,[]);assert.deepEqual(resourceFailures,[]);assert.deepEqual(external,[]);
     verify(result);

@@ -93,25 +93,57 @@ test('metres and Y up is the same bytes; a conversion is deterministic, keeps ot
   equal(parse(importGlb(empty, {unit: 'ft'}).bytes).json.nodes[1].matrix[0], .3048);
 });
 
-test('every unit and both axes: a point one unit along each source axis',()=>{
-  for (const [unit, metres] of Object.entries(GLB_IMPORT_UNITS)) for (const up of ['y', 'z']) {
-    if (unit === 'm' && up === 'y') continue;
-    const {report} = importGlb(bracket(), {unit, up}), m = new Matrix4().fromArray(report.matrix);
-    const image = axis => new Vector3(...axis).applyMatrix4(m).toArray();
-    near(image([1, 0, 0]), [metres, 0, 0], 1e-15);
-    near(image([0, 1, 0]), up === 'z' ? [0, 0, -metres] : [0, metres, 0], 1e-15);
-    near(image([0, 0, 1]), up === 'z' ? [0, metres, 0] : [0, 0, metres], 1e-15);
-    // A rotation and a uniform scale, nothing else: right-handed, no shear.
+test('every unit, every axis up and every mirror: a point one unit along each source axis',()=>{
+  const turned = {x: [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], y: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], z: [[1, 0, 0], [0, 0, -1], [0, 1, 0]]};
+  for (const [unit, metres] of Object.entries(GLB_IMPORT_UNITS)) for (const up of ['x', 'y', 'z']) for (const mirror of [undefined, 'x', 'y', 'z']) {
+    if (unit === 'm' && up === 'y' && !mirror) continue;
+    const {bytes, report} = importGlb(bracket(), {unit, up, ...(mirror ? {mirror} : {})}), m = new Matrix4().fromArray(report.matrix);
+    const image = axis => new Vector3(...axis).applyMatrix4(m).toArray(), axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    // The mirrored axis goes where it would have gone, the other way; the two others are not moved by it.
+    axes.forEach((axis, k) => near(image(axis), turned[up][k].map(value => value * metres * (mirror === 'xyz'[k] ? -1 : 1)), 1e-15));
+    // A rotation and a uniform scale, nothing else: no shear, no move, and a mirror only when one is declared.
     const position = new Vector3(), rotation = new Quaternion(), scale = new Vector3();
     m.decompose(position, rotation, scale);
-    near(scale.toArray(), [metres, metres, metres], 1e-12); near(position.toArray(), [0, 0, 0], 0);
-    ok(m.determinant() > 0);
+    near(scale.toArray().map(Math.abs), [metres, metres, metres], 1e-12); near(position.toArray(), [0, 0, 0], 0);
+    ok(Math.abs(m.determinant() / metres ** 3 - (mirror ? -1 : 1)) < 1e-9);
+    ok(report.matrix.every(value => !Object.is(value, -0)));
+    deepEqual(parse(bytes).json.extras, {'this.import': {format: GLB_IMPORT_FORMAT, unit, up, ...(mirror ? {mirror} : {})}});
   }
   deepEqual(GLB_IMPORT_UNITS, {m: 1, cm: .01, mm: .001, in: .0254, ft: .3048});
 });
 
+// What was drawn: a tripod whose arms are one metre to its right, two up and three to its front, and three triangles that
+// show their front to the outside. A left-handed program tells the same object with one axis running the other way.
+const ARMS = [[1, 0, 0], [0, 2, 0], [0, 0, 3]], triple = ([a, b, c]) => new Vector3(...a).dot(new Vector3(...b).cross(new Vector3(...c)));
+test('a left-handed source is the object that was drawn, not its reflection: same arms, same front of every triangle',async()=>{
+  const told = {x: [-1, 1, 1], y: [1, -1, 1], z: [1, 1, -1]}, faces = [[1, 0, 2], [2, 0, 3], [3, 0, 1]], outward = [[0, 0, -1], [-1, 0, 0], [0, -1, 0]];
+  equal(triple(ARMS), 6);
+  for (const [mirror, sign] of Object.entries(told)) {
+    const write = point => point.map((value, k) => value * sign[k]), points = [[0, 0, 0], ...ARMS].map(write);
+    // Such a program winds a triangle so that, in its own numbers, the front is where the usual cross product points.
+    const corners = faces.map((face, f) => { const [a, b, c] = face.map(k => new Vector3(...points[k])), front = b.clone().sub(a).cross(c.clone().sub(a)); return front.dot(new Vector3(...write(outward[f]))) > 0 ? face : [face[0], face[2], face[1]]; });
+    const drawn = glb({asset: {version: '2.0'}, scenes: [{nodes: [0]}], nodes: [{mesh: 0}], buffers: [{byteLength: 108}], bufferViews: [{buffer: 0, byteLength: 108}], meshes: [{primitives: [{attributes: {POSITION: 0}}]}],
+      accessors: [{bufferView: 0, componentType: 5126, count: 9, type: 'VEC3', min: [0, 1, 2].map(k => Math.min(...points.map(p => p[k]))), max: [0, 1, 2].map(k => Math.max(...points.map(p => p[k])))}]}, corners.flat().flatMap(k => points[k]));
+    const catalog = await createAssetCatalog([asset('righted', importGlb(drawn, {mirror}).bytes), asset('as-told', drawn)]);
+    const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'a', asset: 'righted'}, {id: 'b', asset: 'as-told'}]}, {assetCatalog: catalog});
+    try {
+      const world = id => { built.scene.updateMatrixWorld(true); let mesh; built.objects.get(id).traverse(object => { if (object.isMesh) mesh = object; });
+        const at = Array.from({length: 9}, (_, k) => new Vector3().fromBufferAttribute(mesh.geometry.attributes.position, k).applyMatrix4(mesh.matrixWorld));
+        const arms = [1, 2, 3].map(arm => at[corners.flat().indexOf(arm)].toArray()), side = Math.sign(mesh.matrixWorld.determinant());
+        // glTF: the front is counter-clockwise, and clockwise where the determinant is negative. Three draws by the same rule.
+        return {arms, side, fronts: [0, 1, 2].map(f => at[3 * f + 1].clone().sub(at[3 * f]).cross(at[3 * f + 2].clone().sub(at[3 * f])).multiplyScalar(side).normalize().toArray())}; };
+      const righted = world('a'), asTold = world('b');
+      righted.arms.forEach((arm, k) => near(arm, ARMS[k])); righted.fronts.forEach((front, f) => near(front, outward[f]));
+      equal(righted.side, -1);
+      // Read as if it were right-handed, the same file is the other hand: no turn of it is the tripod.
+      ok(Math.abs(triple(righted.arms) - 6) < 1e-6 && Math.abs(triple(asTold.arms) + 6) < 1e-6);
+    } finally { built.dispose(); }
+  }
+});
+
 test('a skinned, animated asset keeps its motion: every sampled position is the conversion of the source position',async()=>{
-  const source = leafAsset(2), imported = importGlb(new Uint8Array(source.bytes), {unit: 'cm', up: 'z'});
+  for (const declared of [{unit: 'cm', up: 'z'}, {mirror: 'x'}, {unit: 'cm', up: 'z', mirror: 'y'}, {unit: 'in', up: 'x', mirror: 'z'}]) {
+  const source = leafAsset(2), imported = importGlb(new Uint8Array(source.bytes), declared);
   const catalog = await createAssetCatalog([source, asset('leaf-cm', imported.bytes)]);
   const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'a', asset: source.id}, {id: 'b', asset: 'leaf-cm'}]}, {assetCatalog: catalog});
   try {
@@ -132,6 +164,7 @@ test('a skinned, animated asset keeps its motion: every sampled position is the 
     }
     ok(travelled >= 2.9, 'the clip really moved the vertex: ' + travelled);
   } finally { built.dispose(); }
+  }
 });
 
 test('malformed, truncated, oversized, multi-scene or mislabelled files are refused before anything is built',async()=>{
@@ -157,7 +190,8 @@ test('malformed, truncated, oversized, multi-scene or mislabelled files are refu
   refuse(glb({asset: {version: '2.0'}, scenes: [{nodes: [0, 0]}], nodes: [{}]}), /scene roots/);
   refuse(glb({asset: {version: '2.0'}, nodes: [{}]}), /one scene/);
   refuse(good, /unit must be/, {unit: 'furlong'});
-  refuse(good, /up must be/, {up: 'x'});
+  refuse(good, /up must be/, {up: 'w'}); refuse(good, /up must be/, {up: 'constructor'});
+  refuse(good, /mirror must be/, {mirror: '-x'}); refuse(good, /mirror must be/, {mirror: true});
   // What the import leaves alone is still judged at admission: an external buffer is refused there.
   const external = importGlb(glb({asset: {version: '2.0'}, scenes: [{nodes: [0]}], nodes: [{mesh: 0}],
     buffers: [{byteLength: 36, uri: 'https://example.invalid/mesh.bin'}], bufferViews: [{buffer: 0, byteLength: 36}],

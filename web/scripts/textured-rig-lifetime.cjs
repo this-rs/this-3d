@@ -67,11 +67,12 @@ async function main(){
     for(const batch of batches){
       assert.equal(batch.assetNodes,rigs);
       assert.equal(batch.resourceCountDrift,0,'resource counts hold across animated frames');
-      assert.deepEqual(batch.live,{geometries:1+rigs,textures:baseline.textures+2*rigs,calls:1+rigs,triangles:2+2*rigs});
+      assert.deepEqual(batch.live,{geometries:1+rigs,textures:baseline.textures+rigs+1,calls:1+rigs,triangles:2+2*rigs});
       assert.deepEqual(batch.after,baseline,'scene replacement must retire renderer-managed resources');
       assert.deepEqual(batch.disposed,{geometry:rigs,material:rigs,map:rigs,boneTexture:rigs});
-      assert.deepEqual(batch.blobs,{created:rigs,revoked:rigs,live:0});
-      if(batch.bitmaps.status!=='not-observable')assert.deepEqual(batch.bitmaps,{status:'observed',observed:rigs,closed:rigs});
+      // Every rig has its own bones; all of them show one checker.
+      assert.deepEqual(batch.blobs,{created:1,revoked:1,live:0});
+      if(batch.bitmaps.status!=='not-observable')assert.deepEqual(batch.bitmaps,{status:'observed',observed:1,closed:1});
       const [rest,wave,returned]=batch.frames;
       for(const f of batch.frames)assert.ok(f.red>1000&&f.amber>1000);
       assert.ok(wave.centroid>rest.centroid+6,'the moving joints must shift actual textured pixels');

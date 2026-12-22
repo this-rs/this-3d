@@ -1,36 +1,79 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>this-3d: a cooked level pack loaded in a browser</title>
+<link rel="icon" href="data:,">
 <script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
 <canvas></canvas>
 <pre id="result">waiting</pre>
 <script type="module">
 import {loadPackedLevel} from '/authoring/level-pack-reader.js';
+import {Color, OrthographicCamera, Scene, WebGLRenderer} from 'three';
+import {createAssetAnimator} from '/src/asset-animation.js';
+import {loadAssetGlb} from '/src/asset-three.js';
 import {mountSceneV2WithAssets} from '/src/scene-v2.js';
 
-const canvas = document.querySelector('canvas');
+const canvas = document.querySelector('canvas'), troubles = [];
+addEventListener('error', event => troubles.push(String(event.message)));
+addEventListener('unhandledrejection', event => troubles.push(String(event.reason)));
+document.addEventListener('securitypolicyviolation', event => troubles.push(event.violatedDirective + ' ' + event.blockedURI));
+
+// What the browser is really asked for: pictures decoded, pictures handed to WebGL, texture objects made and deleted.
+let gl, pictures;
+const start = () => { gl = {decoded: 0, uploads: 0, created: 0, deleted: 0, closed: 0}; pictures = []; };
+start();
+const decode = window.createImageBitmap;
+window.createImageBitmap = async (...args) => { const picture = await decode.apply(window, args); gl.decoded++; pictures.push(picture); return picture; };
+const surface = WebGL2RenderingContext.prototype, isPicture = value => value instanceof ImageBitmap || value instanceof HTMLImageElement;
+for (const [name, count] of [['texImage2D', args => { gl.uploads += args.some(isPicture); }], ['texSubImage2D', args => { gl.uploads += args.some(isPicture); }],
+  ['createTexture', () => { gl.created++; }], ['deleteTexture', ([texture]) => { gl.deleted += texture !== null; }]]) {
+  const original = surface[name];
+  surface[name] = function (...args) { count(args); return original.apply(this, args); };
+}
+function capture(width, height) {
+  const context = canvas.getContext('webgl2'), raw = new Uint8Array(width * height * 4), pixels = new Uint8Array(width * height * 3);
+  context.readPixels(0, 0, width, height, context.RGBA, context.UNSIGNED_BYTE, raw);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const from = 4 * ((height - 1 - y) * width + x);
+    pixels.set(raw.subarray(from, from + 3), 3 * (y * width + x));
+  }
+  let text = '';
+  for (let at = 0; at < pixels.length; at += 0x6000) text += String.fromCharCode(...pixels.subarray(at, at + 0x6000));
+  return btoa(text);
+}
 // The page is given the pack's text and nothing else: no path, no URL.
 window.levelPack = {
-  async show(text, levelId, format, width, height) {
+  /** One frame, or with `ticks` one for each of them, every asset playing `clip` since tick 0. */
+  async show(text, levelId, format, width, height, {clip, ticks = [0]} = {}) {
+    start();
     const level = await loadPackedLevel(text, levelId, {format});
     const mounted = await mountSceneV2WithAssets(canvas, level.document.scene, {assetCatalog: level.assetCatalog});
+    let frames, lost;
     try {
       mounted.resize(width, height, 1);
-      mounted.render(0);
-      const gl = canvas.getContext('webgl2'), raw = new Uint8Array(width * height * 4), pixels = new Array(width * height * 3);
-      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
-      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-        const from = 4 * ((height - 1 - y) * width + x), to = 3 * (y * width + x);
-        pixels[to] = raw[from]; pixels[to + 1] = raw[from + 1]; pixels[to + 2] = raw[from + 2];
-      }
-      return {pixels, fingerprint: level.fingerprint, textures: level.textures ?? null,
-        assets: level.assetCatalog.list().map(entry => entry.id), lost: gl.isContextLost()};
+      const players = clip ? [...mounted.assets.values()].map(({root, clips}) => { const player = createAssetAnimator(root, clips, {approvedNames: [clip]}); player.play(clip, {atTick: 0}); return player; }) : [];
+      frames = ticks.map(tick => { for (const player of players) player.sample(tick); mounted.render(tick); return capture(width, height); });
+      lost = canvas.getContext('webgl2').isContextLost();
     } finally { mounted.dispose(); }
+    // A bitmap that was closed has no size left.
+    gl.closed = pictures.filter(picture => picture.width === 0).length;
+    return {frames, lost, fingerprint: level.fingerprint, textures: level.textures ?? null, assets: level.assetCatalog.list().map(entry => entry.id), gl: {...gl}};
+  },
+  /** Assets loaded one after the other, a frame drawn between them, all with one map of pictures: the uploads after each. */
+  async later(text, levelId, format, ids) {
+    start();
+    const {assetCatalog} = await loadPackedLevel(text, levelId, {format}), pictures = new Map(), uploads = [];
+    const renderer = new WebGLRenderer(), scene = new Scene(), camera = new OrthographicCamera(-3, 3, 2, -1, .1, 50);
+    scene.background = new Color(0x000000); camera.position.set(0, 0, 10);
+    try {
+      for (const id of ids) { scene.add((await loadAssetGlb(assetCatalog, id, {pictures})).scene); renderer.render(scene, camera); uploads.push(gl.uploads); }
+      return {uploads, decoded: gl.decoded, textures: renderer.info.memory.textures};
+    } finally { renderer.dispose(); renderer.forceContextLoss(); }
   },
   /** The message of the refusal, or null when the pack loads. */
   async refusal(text, levelId, format) {
     try { await loadPackedLevel(text, levelId, {format}); return null; } catch (error) { return String(error.message); }
   },
+  troubles: () => troubles,
 };
 document.getElementById('result').textContent = 'ready';
 </script>

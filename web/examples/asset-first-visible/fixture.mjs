@@ -31,14 +31,16 @@ export function sampleFixture(){
 
 export async function admitFixture({records,source},limits=profileCeilings){
   const assetCatalog=await createAssetCatalog(records);
-  const workload={instances:0,triangles:0,decodedBytes:0,texturePixels:0,pngDecodes:0};
+  const workload={instances:0,triangles:0,decodedBytes:0,texturePixels:0,pngDecodes:0},pictured=new Set();
   for(const node of source.nodes){
     const row=assetCatalog.metadata(node.asset);
     if(!row)throw new Error('Missing fixture asset '+node.asset);
     workload.instances++;workload.triangles+=row.triangles;
     workload.decodedBytes+=row.decodedBytes;workload.texturePixels+=row.texturePixels;
-    if(row.texturePixels)workload.pngDecodes++;
+    if(row.texturePixels)pictured.add(node.asset);
   }
+  // Each of these assets embeds a picture of its own, decoded once for all its placements.
+  workload.pngDecodes=pictured.size;
   for(const key of ['instances','decodedBytes','texturePixels'])
     if(!Number.isSafeInteger(limits[key])||workload[key]>limits[key])throw new RangeError('Fixture admission ceiling: '+key);
   return {assetCatalog,workload:{...workload,approvedIds:assetCatalog.list().map(row=>row.id),

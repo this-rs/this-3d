@@ -29,6 +29,9 @@ jobs:
       - name: The render contract in two more engines
         working-directory: web
         run: node scripts/render-colour-browser.mjs gecko webkit
+      - name: Level packs loaded and drawn in two more engines
+        working-directory: web
+        run: node scripts/level-pack-browser.mjs gecko webkit
   graphics-processor:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
