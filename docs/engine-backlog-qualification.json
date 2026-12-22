@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "baseline": "eddc4c3d6b848ebd009dc9c9eb418b610775fcc7",
+  "baseline": "b53d5cfe453ecd2aec1698ca907778ab22aa1129",
   "snapshot": "2026-12-22",
   "prerequisitesOutsideSnapshot": [
     166,
@@ -58,9 +58,10 @@
         300,
         322,
         333,
-        334
+        334,
+        335
       ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web. ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise.",
+      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise ; bac incliné avec ouverture et coupon poreux à travers le port, chaque goutte comptée ; limites de la surface libre (ressaut, front sec, amortissement) mesurées contre des formes closes.",
       "nextProof": "Mettre un corps du monde derrière le port de couplage (film mince, bassin ou treillis attaché à un corps), avec bilan de volume et de quantité de mouvement sur le même pas.",
       "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
     },
@@ -114,9 +115,10 @@
         329,
         331,
         333,
-        334
+        334,
+        335
       ],
-      "current": "Treize lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé et le chargement d’un pack ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
+      "current": "Quatorze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180, #185) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé, le chargement d’un pack et la surface d’un film ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif.",
       "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
       "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
     },
@@ -140,34 +142,6 @@
       "current": "Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4× avec portail de budget ; aucun profil matériel n’est qualifié.",
       "nextProof": "Fixer des seuils sur matériel nommé, puis exécuter la matrice headless, desktop et Web, à froid et à chaud, avec p50/p95/p99 et compteurs de résidence.",
       "negative": "Retrait de disposal ou ajout de délai : le banc détecte fuite ou régression au seuil annoncé."
-    },
-    {
-      "issue": 185,
-      "track": "physics",
-      "title": "Eau, brèches, imbibition et optique",
-      "status": "partial",
-      "dependsOn": [
-        14,
-        177
-      ],
-      "mergedWitnesses": [
-        123,
-        188,
-        193,
-        214,
-        215,
-        216,
-        218,
-        221,
-        278,
-        279,
-        298,
-        333,
-        334
-      ],
-      "current": "Film mince avec ouverture de section connue ; coupon poreux à trois fermetures (Washburn, erfc, similitude de Brooks–Corey) ; recette intégrée du bac incliné à travers le port de couplage, volumes conservés à l’arrondi, contrôles négatifs distincts ; surface simulée remise aux deux rendus en volume fermé : le traceur Rust lit Fresnel, Snell et Beer–Lambert en forme close, WebGL montre la même surface au même endroit ; couleur non comparée entre les deux ; surface libre non réauditée.",
-      "nextProof": "Réauditer la surface libre case par case (bassin immobile, ondes, barrage sec, ressaut, cellules sèches, seuils de stabilité) et publier le domaine qualifié du lot.",
-      "negative": "Perméabilité nulle, orifice fermé, ouverture sous-maille ; l’optique ne modifie pas les reçus."
     },
     {
       "issue": 190,

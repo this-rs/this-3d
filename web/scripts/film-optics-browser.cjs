@@ -23,10 +23,10 @@ const FILM = 3, BED = 1;
 // (four sub-pixel bits is all a rasteriser promises). Thickness in metres: 0.02 mm head-on; seen at a slant it
 // is the difference of two renders, each free to place a surface a thirty-second of a pixel away from where it
 // is, so a sixteenth of a pixel of slope is allowed on top (0.2 mm at 50°, a fifth of the thinnest film).
-const DEPTH = 1e-4, SUBPIXEL = 1 / 8, THICKNESS = 2e-5, SNAP = 1 / 16;
+const DEPTH = 1e-4, SUBPIXEL = 1 / 8, THICKNESS = 2e-5, SNAP = 1 / 16, THINNEST = 1e-3;
 const SILHOUETTE = 0;      // nothing but film and bed fills these frames: no pixel may change hands off an edge
 
-function judge(frame, depth, tangent) {
+function judge(frame, depth, tangent, other) {
   const report = {film: 0, bed: 0, silhouette: 0, wrongSurface: 0, depth: 0, worstDepth: 0};
   // Along the image's horizontal axis the camera-axis depth of a level surface changes by tan(incidence) per metre.
   const slope = tangent * (scenes.frames[0].scene.camera.right - scenes.frames[0].scene.camera.left) / width;
@@ -43,7 +43,8 @@ function judge(frame, depth, tangent) {
     if (edge) continue;
     report[id === FILM ? 'film' : 'bed']++;
     const off = Math.abs(depth[index] - metres);
-    if (off > 5e-4) { report.wrongSurface++; continue; }
+    // Half the thinnest film, along the view axis: a depth this far off is the other surface, not an inaccuracy.
+    if (off > other) { report.wrongSurface++; continue; }
     report.worstDepth = Math.max(report.worstDepth, off);
     if (off > DEPTH + SUBPIXEL * slope) report.depth++;
   }
@@ -85,7 +86,8 @@ async function main() {
       const depth = await call('depth', frame.scene, width, height), under = await call('depth', bare, width, height);
 
       // 1. Silhouette and depth of what WebGL rasterises, against the tracer.
-      const report = judge(image, depth, Math.tan(radians));
+      const other = .5 * THINNEST / cosine;
+      const report = judge(image, depth, Math.tan(radians), other);
       assert.ok(report.silhouette <= SILHOUETTE, `${frame.name} silhouette: ${JSON.stringify(report)}`);
       assert.equal(report.wrongSurface, 0, `${frame.name}: every interior pixel shows the surface the tracer shows`);
       assert.equal(report.depth, 0, `${frame.name} depth: worst ${report.worstDepth} m`);
@@ -104,11 +106,11 @@ async function main() {
         thickness.push({probe: probe.name, simulated: probe.thickness, shown});
       }
       // Without the film the same comparison fails on every film pixel: the measure sees the film.
-      const without = judge(image, under, Math.tan(radians));
+      const without = judge(image, under, Math.tan(radians), other);
       assert.ok(without.wrongSurface + without.depth >= report.film, `${frame.name}: the bare bed is not the film (${JSON.stringify(without)})`);
       // And another incidence is another image.
-      const other = judge(tracer.frames[(index + 1) % 3], depth, Math.tan(radians));
-      assert.ok(other.silhouette + other.wrongSurface + other.depth > 500, frame.name + ' is not ' + tracer.frames[(index + 1) % 3].name);
+      const next = judge(tracer.frames[(index + 1) % 3], depth, Math.tan(radians), other);
+      assert.ok(next.silhouette + next.wrongSurface + next.depth > 500, frame.name + ' is not ' + tracer.frames[(index + 1) % 3].name);
 
       // 3. The engine's own mount draws the liquid: the picture changes where the film is, and only there.
       const withFilm = await call('mount', frame.scene, width, height);

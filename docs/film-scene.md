@@ -80,8 +80,8 @@ cd web && node --test test/film-optics-wasm.test.mjs                 # the WebAs
 | The tracer on the simulated film | at nine probes (three incidences × over the coupon, upstream, downstream): reflected ceiling + transmitted bed, worked out in the Rust test from Snell, Fresnel and Beer–Lambert | within 1.5e-5 of the form with the bounces the tracer follows (three crossings, two returns); those it does not follow are worth under 1.5e-4; depth of the film's top within 2 µm |
 | Each effect seen separately (50°) | no film: the bed exactly. Index 1: straight chord, no reflection. No absorption: `(1−R)/(1+R)`. Dark ceiling: transmission alone. A wrong form (straight chord with the true Fresnel term) | each within 2e-5 of its own closed form, and at least 0.01 away from the reference image |
 | Thickness is seen | 1 mm over the coupon, 2 mm beside | red channel 0.525 against 0.279 at 0°, 0.471 against 0.234 at 50°, 0.642 against 0.470 at 75° |
-| WebGL against the tracer, real browser | silhouette; camera-axis depth of every interior pixel | no pixel changes hands; depth within 0.6 µm on the three frames (Chrome 158, llvmpipe) |
-| The thickness a rasteriser shows | from the film's top to the bed under it, at the nine probes | llvmpipe: 0.99997 to 1.00001 mm where 1 mm was simulated, 1.99998 to 2.00006 mm where 2 mm was. SwiftShader places a slanted surface up to 0.035 mm off. Threshold: 0.02 mm head-on, plus a sixteenth of a pixel of slope (0.2 mm at 50°) |
+| WebGL against the tracer, real browser | silhouette; camera-axis depth of every interior pixel | no pixel changes hands. Depth: within 0.6 µm on the three frames under llvmpipe (Chrome 158); under SwiftShader (Chrome 159, the CI) 0.4 µm head-on, 0.14 mm at 50°, 0.46 mm at 75°, where an eighth of a pixel of slope is worth 0.6 mm and 1.9 mm |
+| The thickness a rasteriser shows | from the film's top to the bed under it, at the nine probes | llvmpipe: 0.99997 to 1.00001 mm where 1 mm was simulated, 1.99998 to 2.00006 mm where 2 mm was. SwiftShader: the same head-on; at a slant 0.94 to 1.04 mm and 1.95 to 2.03 mm. Threshold: 0.02 mm head-on, plus a sixteenth of a pixel of slope (0.2 mm at 50°, 0.25 mm at 75°) |
 | The engine's mount draws the liquid | the picture with and without the film | changes on at least 90 % of the film's pixels, on none away from it |
 | Mechanics untouched | a tray run that reads the film every 4 s with two unlike liquids, against one that never looks | identical receipts and port checkpoint over 1200 windows |
 
@@ -113,5 +113,10 @@ the Three mount (real browser).
   `surface()` does, and carries no normals of its own.
 - A real browser, software rasterisers (llvmpipe, SwiftShader). No GPU, no
   named hardware, no speed claimed.
-- No Leptos page was driven in a browser for this: its two modes are the two
-  renderers above, compared on the same document.
+- **No Leptos page was driven with this scene.** A `SceneView` draws with the
+  Rust tracer compiled to WebAssembly (`Backend::Rust`) or hands the document
+  to a Three mount (`Backend::Three`): those are the two renderers compared
+  above on the same document, the tracer both natively and as WebAssembly.
+  The component's own switching between them is exercised by
+  `crates/leptos/tests/browser.cjs` on its own scene. Its opt-in
+  `Backend::RustGpu` draws primitives only and cannot draw this mesh.

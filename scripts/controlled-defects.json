@@ -4096,6 +4096,132 @@
    "fails": [
     "every interior pixel shows the surface the tracer shows"
    ]
+  },
+  {
+   "id": "water-pressure-flux-halved",
+   "issue": 185,
+   "why": "The hydrostatic pressure in the momentum flux is half what it is.",
+   "file": "web/src/shallow-water.js",
+   "find": "f[i] = q[i] * u + .5 * gravity * h[i] ** 2;",
+   "replace": "f[i] = q[i] * u + .25 * gravity * h[i] ** 2;",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "breaking: a dam over water becomes a bore of the Rankine-Hugoniot speed and height, and loses the energy a bore loses"
+   ]
+  },
+  {
+   "id": "water-wave-speed-without-gravity",
+   "issue": 185,
+   "why": "The scheme takes the speed of the water for the speed of its waves.",
+   "file": "web/src/shallow-water.js",
+   "find": "c[i] = Math.abs(u) + Math.sqrt(gravity * h[i]);",
+   "replace": "c[i] = Math.abs(u);",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "breaking: a dam over water becomes a bore of the Rankine-Hugoniot speed and height, and loses the energy a bore loses"
+   ]
+  },
+  {
+   "id": "water-cfl-ten-times-loose",
+   "issue": 185,
+   "why": "The step is ten times what the CFL condition allows.",
+   "file": "web/src/shallow-water.js",
+   "find": "const CFL = 0.45;",
+   "replace": "const CFL = 4.5;",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "stability and geometry: a step the solver cannot afford is refused whole; angles and shapes it does not model are refused at the door"
+   ]
+  },
+  {
+   "id": "water-wall-lets-water-through",
+   "issue": 185,
+   "why": "The downstream wall lets water through.",
+   "file": "web/src/shallow-water.js",
+   "find": "        hf[n - 1] = 0;",
+   "replace": "        hf[n - 1] = hf[n - 2];",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "a dry bed: the Ritter profile behind a front that the scheme delays, and no water from nothing"
+   ]
+  },
+  {
+   "id": "water-substep-budget-ignored",
+   "issue": 185,
+   "why": "A step is taken however many substeps it needs.",
+   "file": "web/src/shallow-water.js",
+   "find": "      requireRange(substeps < MAX_SUBSTEPS, 'CFL substep budget');\n",
+   "replace": "",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "stability and geometry: a step the solver cannot afford is refused whole; angles and shapes it does not model are refused at the door"
+   ]
+  },
+  {
+   "id": "water-bed-step-unbalanced",
+   "issue": 185,
+   "why": "A step in the bed pushes still water.",
+   "file": "web/src/shallow-water.js",
+   "find": "          qf[i] = momentum - pL + pressure(h[i]);",
+   "replace": "          qf[i] = momentum;",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "a basin at rest stays at rest over a step in its bed, and a small wave swings at the linear period, damped by the scheme"
+   ]
+  },
+  {
+   "id": "water-scheme-without-dissipation",
+   "issue": 185,
+   "why": "The interface flux is the plain average: nothing damps the jump.",
+   "file": "web/src/shallow-water.js",
+   "find": "          hf[i] = .5 * (q[i] + q[j] - a * (h[j] - h[i]));",
+   "replace": "          hf[i] = .5 * (q[i] + q[j]);",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "breaking: a dam over water becomes a bore of the Rankine-Hugoniot speed and height, and loses the energy a bore loses"
+   ]
+  },
+  {
+   "id": "water-dry-cell-admitted-without-asking",
+   "issue": 185,
+   "why": "A dry cell is accepted without the opt-in.",
+   "file": "web/src/shallow-water.js",
+   "find": "    : (h, q) => requireRange(bounded(h, MIN_DEPTH, MAX_DEPTH) &&",
+   "replace": "    : (h, q) => requireRange(bounded(h, 0, MAX_DEPTH) &&",
+   "tests": [
+    "test/free-surface-limits.test.mjs"
+   ],
+   "fails": [
+    "a dry bed: the Ritter profile behind a front that the scheme delays, and no water from nothing"
+   ]
+  },
+  {
+   "id": "channel-wall-slides",
+   "issue": 185,
+   "why": "The walls of the channel slide with the fluid next to them.",
+   "file": "web/src/viscous-channel.js",
+   "find": "      u = next;\n      [next, spare] = [spare, next];",
+   "replace": "      next[0] = next[1]; next[intervals] = next[intervals - 1];\n      u = next;\n      [next, spare] = [spare, next];",
+   "tests": [
+    "test/viscous-channel.test.mjs"
+   ],
+   "fails": [
+    "a rest-state startup approaches the independently known plane Poiseuille profile"
+   ]
   }
  ]
 }
