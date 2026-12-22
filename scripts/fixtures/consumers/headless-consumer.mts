@@ -11,6 +11,8 @@ import {createTerrainTiles, defaultReliefRecipe, terrainTileTransferList,
   type TerrainTile, type TerrainTileRequest} from '@this-rs/3d/terrain';
 import {createGrip} from '@this-rs/3d/grip';
 import {bindActorMemory, type PerceptStore} from '@this-rs/3d/embodiment';
+import {createCast, type CastDecision, type Incarnation, type Ticket} from '@this-rs/3d/incarnation';
+import {createMemoryHost, createMemoryStore, createNarrativeHost, createStory, type StorySource, type TurnContext} from '@this-rs/3d/narrative';
 import {createSchool} from '@this-rs/3d/school';
 import {createWorld, type BodyWrench, type SensorEvent, type WorldDocument} from '@this-rs/3d/world';
 import {createSceneEditor} from '@this-rs/3d/scene-editor';
@@ -291,3 +293,42 @@ const seenThrough = filmTransmission({thickness: 1e-3, cosIncidence: .8, ior: 1.
 assert.ok(Math.abs(seenThrough.transmitted[0]! + seenThrough.reflected[0]! - 1) < 1e-12, 'a clear film loses nothing');
 // @ts-expect-error the incidence is a cosine, not an angle in a string.
 assert.throws(() => filmTransmission({thickness: 1e-3, cosIncidence: '50deg'}), RangeError);
+
+// A character is a host identity with a body; its turns are plain data, and what it remembers is its own.
+const npcDoc: WorldDocument = {format: 'this.world/1', scene: {version: '2', nodes: [
+  {id: 'first', position: [-2, 0, 0], primitive: {kind: 'sphere', radius: .3}},
+  {id: 'second', position: [-2, 0, 2], primitive: {kind: 'sphere', radius: .3}},
+  {id: 'spare', position: [-4, 0, 0], primitive: {kind: 'sphere', radius: .3}}]},
+  simulation: {actors: [{id: 'first', speed: 2}, {id: 'second', speed: 2}, {id: 'spare', speed: 2}]}};
+const npcWorld = await createWorld(npcDoc);
+const npcCast = createCast(npcWorld, {worldId: 'stage', branch: 'main'});
+const npcAda: Incarnation = npcCast.bind({character: 'ada', body: {actor: 'first'}, capabilities: ['move', 'speak']});
+npcCast.bind({character: 'bo', body: {actor: 'second'}, capabilities: ['move', 'speak']});
+assert.deepEqual([npcAda.incarnation, npcAda.body], [1, {kind: 'actor', id: 'first', generation: 0}]);
+const npcStory: StorySource = {format: 'this.story/1', id: 'stage', revision: 1,
+  chapters: [{id: 'one', facts: [{id: 'door', text: 'The stage door is to the east.'}]}],
+  characters: [{id: 'ada', profile: {version: 1, name: 'Ada'}, knows: ['door']}, {id: 'bo', profile: {version: 1, name: 'Bo'}}]};
+const npcMemory = createMemoryHost({world: 'stage', campaign: 'npcTurn', branch: 'main', store: createMemoryStore(), characters: ['ada', 'bo']});
+const npcHost = createNarrativeHost({cast: npcCast, story: createStory(npcStory), memory: npcMemory});
+const npcTurn: TurnContext = await npcHost.turn('ada');
+assert.deepEqual([npcTurn.brief.canon.map(fact => fact.id), npcTurn.memory.status, npcTurn.heard], [['door'], 'bound', []]);
+// The ticket crosses a wire and comes back; the world went on meanwhile.
+const npcTicket: Ticket = JSON.parse(JSON.stringify(npcTurn.ticket));
+for (let tick = 0; tick < 10; tick++) npcHost.step();
+const npcSpoken: CastDecision = npcHost.decide(npcTicket, {intent: {say: {to: 'bo', text: 'Places, please.'}},
+  notes: [{class: 'memory', text: 'I called places.', source: npcTurn.memory.attested[0]!.id}]});
+assert.deepEqual([npcSpoken.status, npcSpoken.kind, npcSpoken.observedAt, npcSpoken.validatedAt], ['queued', 'say', 0, 10]);
+assert.deepEqual(npcHost.step().events.map(event => [event.from.character, event.to.character, event.text]), [['ada', 'bo', 'Places, please.']]);
+await npcHost.flush();
+assert.deepEqual((await npcHost.turn('bo')).memory.dialogue.map(row => [row.kind, row.data.text]), [['heard', 'Places, please.']]);
+assert.deepEqual((await npcMemory.open('ada').recall({through: npcWorld.tick})).memory.map(row => row.data.text), ['I called places.']);
+// Another body under the same identity: the old ticket is void, the memory stays hers.
+const npcStale = npcCast.begin('ada').ticket;
+assert.equal(npcCast.rebind('ada', {actor: 'spare'}).incarnation, 2);
+assert.equal(npcCast.submit(npcStale, {move: [1, 0]}).reason, 'stale-incarnation');
+const npcSecond: TurnContext = await npcHost.turn('ada');
+assert.deepEqual([npcSecond.ticket.body.id, npcSecond.memory.memory.length, npcSecond.memory.dialogue.map(row => row.kind)], ['spare', 1, ['said']]);
+// @ts-expect-error a note is the controller's own memory or hypothesis, never an attested fact.
+assert.equal(npcHost.decide(npcSecond.ticket, {intent: {}, notes: [{class: 'attested', text: 'It is so.'}]}).reason, 'invalid-intent');
+assert.throws(() => npcMemory.open('carol'), /no memory space was provisioned for carol/);
+npcWorld.dispose();
