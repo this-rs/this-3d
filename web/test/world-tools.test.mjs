@@ -191,12 +191,12 @@ test('the editor and the inspector load and work without starting the physics, a
     visit(resolve(here,entry));
     return {packages:[...packages].sort(),files:seen.size};
   };
-  // The inspector names no package at all. The editor reaches the world's admission, which sits beside
-  // the physics binding: that package is named, and the run below shows it is never started.
-  // Neither names a renderer.
+  // Neither names a package: the admission of a document lives apart from the physics binding, and the
+  // engine reaches that same admission.
   deepEqual(packagesOf('../authoring/world-inspect.js').packages,[]);
-  deepEqual(packagesOf('../authoring/world-editor.js').packages,['@dimforge/rapier3d-compat']);
-  ok(packagesOf('../authoring/world-editor.js').files>3);
+  deepEqual(packagesOf('../authoring/world-editor.js').packages,[]);
+  ok(packagesOf('../authoring/world-editor.js').files>8);
+  deepEqual(packagesOf('../src/world.js').packages,['@dimforge/rapier3d-compat']);
   // Dynamically: every way of starting WebAssembly is counted. Editing, validating and comparing traces
   // start none; creating a world from the edited document does, which shows the counter sees the engine.
   const script=`
@@ -246,7 +246,7 @@ test('a capture reads entities, touching pairs, probes and resources at the comm
   deepEqual(start.entities.find(entity=>entity.id==='walker').components,['transform','visual','actor']);
   deepEqual(start.entities.find(entity=>entity.id==='gate').components,['transform','visual','sensor']);
   // Touching pairs: the stack, not the sensor that overlaps it, not the ball still in the air; the puck is on the ground.
-  deepEqual(start.contacts,{margin:.002,pairs:[['base','crate'],['crate','lid']],grounded:['puck'],skipped:[],truncated:false});
+  deepEqual(start.contacts,{margin:.002,pairs:[['base','crate'],['crate','lid']],grounded:['puck','walker'],skipped:[],truncated:false});
   // Probes are the world's own queries, by name.
   deepEqual(start.probes[0],{id:'down',kind:'raycast',result:world.raycast(everything.probes[0].query)});
   deepEqual(start.probes[0].result,{id:'lid',tick:0,distance:3.5,position:[0,1.5,0],normal:[0,1,0]});
@@ -263,7 +263,7 @@ test('a capture reads entities, touching pairs, probes and resources at the comm
     world.step(walk(world));
     const {contacts}=inspector.capture({contacts:true});
     if(contacts.pairs.some(pair=>pair[0]==='ball'&&pair[1]==='pad'))landed.push(world.tick);
-    deepEqual(contacts.grounded,['puck']);
+    deepEqual(contacts.grounded,['puck','walker']);
   }
   deepEqual(landed,Array.from({length:30},(_,i)=>31+i));
   deepEqual(inspector.capture({probes:[everything.probes[1]]}).probes[0].result.hits.map(hit=>hit.id),['ball','pad']);
@@ -289,8 +289,11 @@ test('the margin decides what touches: a 1.5 mm gap is a pair at 2 mm and none a
       {id:'knot',mode:'dynamic',shape:{kind:'compound',parts:[{shape:{kind:'sphere',radius:.2},position:[0,0,0]}]}}]}};
   const world=await fresh(t,still);
   const at=margin=>createWorldInspector(world,still,{margin}).capture({contacts:true}).contacts;
-  deepEqual(at(.002),{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
-  deepEqual(at(.001),{margin:.001,pairs:[],grounded:[],skipped:['knot'],truncated:false});
+  deepEqual(at(.002),{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:[],truncated:false});
+  deepEqual(at(.001),{margin:.001,pairs:[],grounded:[],skipped:[],truncated:false});
+  // A view of the world that offers no `touching`: one query per body, which knows three shapes and says which it left out.
+  const view={tick:world.tick,pose:world.pose,overlapSphere:world.overlapSphere,overlapBox:world.overlapBox,overlapCapsule:world.overlapCapsule};
+  deepEqual(createWorldInspector(view,still).capture({contacts:true}).contacts,{margin:.002,pairs:[['left','right']],grounded:['low','rod'],skipped:['knot'],truncated:false});
   // A box turned 45° about Z reaches (0.3 + 0.1)/√2 below its centre: 0.283 m, so 0.217 m above the ground here.
   deepEqual(at(.1).grounded,['low','rod']);
   const lowered=structuredClone(still);
@@ -393,7 +396,8 @@ test('capture time and engine time are counted apart, each against its own budge
   deepEqual(engine,{ticks:20,timed:20,totalMillis:80,maxMillis:4,overBudget:Array.from({length:20},(_,i)=>i+1)});
   // Each capture read the world 8 + 6 + 6 + 8 times (poses, kinematics, references, removals).
   equal(capture.ok,20);equal(capture.maxMillis,capture.totalMillis/20);
-  equal(capture.totalMillis,clock.t-80);equal(capture.maxMillis,14);
+  // One more read, on the inspector's side: whether this world tells where its steps go. It does not, and is not asked again.
+  equal(capture.totalMillis,clock.t-80-.5);equal(capture.maxMillis,14);
   // With the budgets exchanged, the captures are refused and the steps are in budget.
   const swapped=createWorldInspector(wrapped,yard,{engineMillis:10,budget:{millis:3},now});
   swapped.step(walk(world));

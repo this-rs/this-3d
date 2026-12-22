@@ -1,197 +1,25 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,PhysicsWorld,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT,FLAT_GROUND,PhysicsWorld} from './physics.js';
 import {MOTION_STEP} from './motion.js';
-import {isSceneId,validateSceneV2} from './scene-schema.js';
+import {isSceneId} from './scene-schema.js';
+import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
+  validateWorldDocument,vec,zero} from './world-document.js';
 import {registerCommittedBoxWorld} from './committed-box-state.js';
+import {STANDING_GAP} from './actor-motion.js';
+import {indexMesh} from './mesh-index.js';
+import {sweepPairs} from './pair-sweep.js';
 
-export const WORLD_FORMAT='this.world/1';
+export {WORLD_FORMAT,validateWorldDocument};
 export const VISIBLE_FORMAT='this.visible/1';
-const MAX_TICK=1_000_000;
 const QUERY_LIMIT=10_000;
-const MAX_SENSORS=16;
+const MAX_CONTACTS=4096, MAX_TOUCHING_MARGIN=.1;
 const MAX_BOX_RESIZES=16;
-const MAX_BODIES=256, MAX_COLLIDERS=1024, MAX_BIRTHS=32;
-const boxExtents=value=>vec(value,3,Math.fround(.01),3);
-const BODY_MODES=['fixed','dynamic','kinematic'];
-const MAX_WRENCH_MAGNITUDE=1_000_000;
-const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
-const vec=(v,n,min,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>finite(x,min,max));
-const list=(x,n,label)=>{if(!Array.isArray(x)||x.length>n)throw new TypeError(label+' exceeds limit or is not an array');return Array.from(x)};
-const object=(x,keys,label)=>{
-  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>!keys.includes(k)))throw new TypeError('Invalid '+label);
-};
-const int=(v,min,max)=>Number.isInteger(v)&&finite(v,min,max);
-const pos=v=>vec(v,3,-1000,1000);
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
 const wrenchVector=v=>vec(v,3,-MAX_WRENCH_MAGNITUDE,MAX_WRENCH_MAGNITUDE)&&Math.hypot(...v)<=MAX_WRENCH_MAGNITUDE;
-const zero=()=>[0,0,0];
 // JSON has no negative zero: a state told in text must not hold one.
 const told=values=>values.map(v=>v||0);
-
-function normalize(source,assetCatalog){
-  object(source,['format','seed','scene','simulation'],'world');
-  if(source.format!==WORLD_FORMAT||!int(source.seed??0,0,0xffffffff))throw new TypeError('Invalid world format or seed');
-  validateSceneV2(source.scene,{assetCatalog});
-  const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
-  const sim=source.simulation??{};
-  object(sim,['gravity','actors','bodies','joints','paths','terrain'],'simulation');
-  const gravity=sim.gravity??[0,-9.81,0];
-  if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
-  const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],MAX_BODIES,'bodies');
-  const entityIds=new Set(), bodySpecs=new Map(), reserved=new Set(), streamed=new Set();
-  let colliderCount=actors.length,sensorCount=0;
-  for(const a of actors){
-    object(a,['id','radius','speed','sight','spawnJitter','jumpSpeed'],'actor');
-    if(entityIds.has(a.id)||!sceneNodes.has(a.id)||sceneNodes.get(a.id).parent!==undefined||
-      !finite(a.radius??.35,.05,2)||!finite(a.speed??2,0,12)||!finite(a.sight??8,.1,100)||!finite(a.spawnJitter??0,0,1)||
-      (a.jumpSpeed!==undefined&&(!finite(a.jumpSpeed,1,8)||gravity[1]===0)))
-      throw new TypeError('Invalid actor '+a.id);
-    entityIds.add(a.id);
-  }
-  for(const b of bodies){
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox','canSleep'],'body');
-    if(b.canSleep!==undefined&&(b.canSleep!==false||b.mode!=='dynamic'))throw new TypeError('canSleep is false on a dynamic body, or absent');
-    if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
-       !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
-    if(b.activation!==undefined){
-      const node=sceneNodes.get(b.id);
-      // The collider must be the authored primitive itself, never derived
-      // from a render mesh: each admitted kind states its own dimensions.
-      const shape=b.shape, primitive=node.primitive;
-      const matching=shape?.kind!==primitive?.kind?false
-        :shape.kind==='sphere'?primitive.radius===shape.radius
-        :shape.kind==='box'?boxExtents(shape.halfExtents)&&[primitive.width,primitive.height,primitive.depth].every((v,i)=>v===2*shape.halfExtents[i])
-        :shape.kind==='capsule'&&primitive.radius===shape.radius&&primitive.halfHeight===shape.halfHeight;
-      const plainNode=(node.scale===undefined||node.scale===1)&&Object.keys(b).every(key=>['id','mode','shape','activation'].includes(key));
-      if(b.activation==='streamed'){
-        // A streamed body is a fixed box the host may publish, retire and
-        // publish again at tick boundaries: a cell of static collision.
-        if(b.mode!=='fixed'||shape?.kind!=='box'||!matching||!plainNode)
-          throw new TypeError('Streamed body requires a fixed box matching its unscaled scene primitive');
-        streamed.add(b.id);
-      }else if(b.activation!=='host'||b.mode!=='dynamic'||!matching||!plainNode)
-        throw new TypeError('Host spawn requires a reserved dynamic sphere, box or capsule matching its unscaled scene primitive');
-      reserved.add(b.id);
-    }
-    if (b.resizeBox!==undefined) {
-      const node=sceneNodes.get(b.id), primitive=node.primitive;
-      const shape=b.shape, extents=shape?.halfExtents;
-      if(b.resizeBox!==true||actors.length||b.mode!=='fixed'||b.sensor!==undefined||b.activation!==undefined||
-         node.instances!==undefined||(node.scale!==undefined&&node.scale!==1)||
-         shape?.kind!=='box'||!boxExtents(extents)||primitive?.kind!=='box'||
-         [primitive.width,primitive.height,primitive.depth].some((v,i)=>v!==2*extents[i]))
-        throw new TypeError('Resizable box requires a matching unscaled fixed box in an actor-free world');
-    }
-    validateCollisionGroups(b.collisionGroups);
-    if(b.transit!==undefined&&(b.transit!=='kinematic-sphere'||b.sensor!==true||b.shape?.kind!=='sphere'))
-      throw new TypeError('Sensor transit requires transit:kinematic-sphere on a spherical sensor');
-    if(b.sensor!==undefined){
-      if(b.sensor!==true||b.mode!=='fixed'||b.shape?.kind==='compound')
-        throw new TypeError('Sensor requires sensor:true on a fixed primitive body');
-      if(++sensorCount>MAX_SENSORS)throw new RangeError('World sensor budget exceeded');
-    }
-    // Retain the original union of allowed keys for standalone JSON primitives.
-    const convex=b.shape?.kind==='convexHull', node=sceneNodes.get(b.id);
-    if(convex){
-      if((node.scale!==undefined&&node.scale!==1)||node.instances!==undefined)
-        throw new TypeError('Fixed convex hull shape needs an unscaled, non-instanced scene root');
-      object(b.shape,['kind','points'],'fixed convex hull shape');
-    }else if(b.shape?.kind!=='compound')object(b.shape,['kind','radius','halfHeight','halfExtents'],'shape');
-    colliderCount+=validateRigidShape(b.shape,{
-      fixedConvex:b.mode==='fixed'&&b.sensor===undefined&&b.velocity===undefined,
-    }).parts.length;
-    if(colliderCount>MAX_COLLIDERS)throw new RangeError('World collision proxy budget exceeded');
-    entityIds.add(b.id);bodySpecs.set(b.id,b);
-  }
-  const paths=list(sim.paths??[],64,'paths'), pathIds=new Set();
-  for(const path of paths){
-    object(path,['id','keys'],'path');
-    if(bodySpecs.get(path.id)?.mode!=='kinematic'||pathIds.has(path.id))throw new TypeError('Path requires unique kinematic body');
-    const keys=list(path.keys,256,'path keys');
-    if(!keys.length)throw new TypeError('Empty path');
-    let prior=-1;
-    for(const k of keys){
-      object(k,['tick','position'],'key');
-      if(!int(k.tick,prior+1,MAX_TICK)||!pos(k.position))throw new TypeError('Invalid path key');
-      prior=k.tick;
-    }
-    const start=sceneNodes.get(path.id).position??[0,0,0];
-    if(keys[0].tick!==0||start.some((v,i)=>v!==keys[0].position[i]))throw new TypeError('Path must start at the node position at tick 0');
-    pathIds.add(path.id);
-  }
-  const joints=list(sim.joints??[],64,'joints');
-  const hosted=id=>bodySpecs.get(id)?.activation==='host';
-  const authoredPose=id=>{const node=sceneNodes.get(id);return {position:node.position??zero(),rotation:quaternion(node)};};
-  for(const j of joints){
-    const revolute=j?.kind==='revolute',prismatic=j?.kind==='prismatic';
-    object(j,revolute?['kind','a','b','anchorA','anchorB','axisA','axisB','options']:
-      prismatic?['kind','a','b','anchorA','anchorB','axis','limits']:['kind','a','b','anchorA','anchorB'],'joint');
-    if(bodySpecs.get(j.a)?.shape.kind==='convexHull'||bodySpecs.get(j.b)?.shape.kind==='convexHull')
-      throw new TypeError('Fixed convex hull shape does not support joints');
-    // A joint that holds a reserved body is born with it. Its other end is
-    // reserved as well, or fixed and in the world from the first tick: where
-    // both ends will be is then known before the tick of the birth runs.
-    const born=hosted(j.a)||hosted(j.b);
-    const admissible=id=>hosted(id)||(!reserved.has(id)&&(!born||bodySpecs.get(id)?.mode==='fixed'));
-    if(bodySpecs.get(j.a)?.resizeBox||bodySpecs.get(j.b)?.resizeBox||!admissible(j.a)||!admissible(j.b)||(!revolute&&!prismatic&&j.kind!==undefined&&j.kind!=='spherical')||j.a===j.b||!bodySpecs.has(j.a)||!bodySpecs.has(j.b)||bodySpecs.get(j.a).sensor||bodySpecs.get(j.b).sensor||
-       !vec(j.anchorA,3,-100,100)||!vec(j.anchorB,3,-100,100))throw new TypeError('Invalid joint');
-    if(revolute){
-      if(bodySpecs.get(j.a).mode!=='dynamic'&&bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid revolute joint endpoints');
-      validateJoint(j,[authoredPose(j.a),authoredPose(j.b)]);
-      if(j.options!==undefined){
-        object(j.options,['limits','motor'],'revolute joint options');
-        if(j.options.limits!==undefined)validateRevoluteLimits(j.options.limits);
-        const motor=j.options.motor;
-        if(motor!==undefined){
-          // A bounded velocity servo: rad/s, N·m·s/rad and a mandatory N·m cap.
-          object(motor,['velocity','damping','maxForce'],'revolute joint motor');
-          if(!finite(motor.velocity,-100,100)||!finite(motor.damping,1e-6,1e6)||!finite(motor.maxForce,1e-6,MAX_WRENCH_MAGNITUDE))
-            throw new TypeError('Invalid revolute joint motor');
-        }
-        if(j.options.limits===undefined&&motor===undefined)throw new TypeError('Empty revolute joint options');
-      }
-    }else if(prismatic){
-      if(bodySpecs.get(j.a).mode!=='fixed'||bodySpecs.get(j.b).mode!=='dynamic')throw new TypeError('Invalid prismatic joint endpoints');
-      validateJoint(j,[authoredPose(j.a),authoredPose(j.b)]);
-    }else if(born)validateJoint(j,[authoredPose(j.a),authoredPose(j.b)]);
-  }
-  // Reserved bodies linked by joints, directly or through one another, are one
-  // assembly: born together and retired together, with the joints.
-  const assemblies=new Map();
-  joints.forEach((j,index)=>{
-    const ends=[j.a,j.b].filter(hosted);
-    if(!ends.length)return;
-    const assembly={bodies:new Set(ends),joints:new Set([index])};
-    for(const known of new Set(ends.map(id=>assemblies.get(id)))){
-      for(const id of known?.bodies??[])assembly.bodies.add(id);
-      for(const other of known?.joints??[])assembly.joints.add(other);
-    }
-    for(const id of assembly.bodies)assemblies.set(id,assembly);
-    if(assembly.bodies.size>MAX_BIRTHS)throw new RangeError('Assembly exceeds the births of one tick');
-  });
-  let terrain;
-  if(sim.terrain!==undefined){
-    const t=sim.terrain;
-    object(t,['vertices','triangles'],'terrain');
-    const v=list(t.vertices,196608,'terrain vertices'), ix=list(t.triangles,393216,'terrain indices');
-    if(v.length<9||v.length%3||!v.every(x=>finite(x,-1000,1000))||
-       !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
-    terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
-  }
-  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed,assemblies,authoredPose,colliderCount};
-}
-const validateJoint=(j,poses)=>j.kind==='revolute'?validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,...poses)
-  :j.kind==='prismatic'?validatePrismaticJoint(j.anchorA,j.anchorB,j.axis,j.limits,...poses)
-  :validateSphericalJoint(j.anchorA,j.anchorB,...poses);
-
-function quaternion(node){
-  if(node.quaternion)return node.quaternion;
-  const [x,y,z]=(node.rotation??[0,0,0]).map(v=>v*Math.PI/360);
-  const [a,b,c]=[x,y,z].map(Math.cos),[s,t,u]=[x,y,z].map(Math.sin);
-  return [s*b*c+a*t*u,a*t*c-s*b*u,a*b*u+s*t*c,a*b*c-s*t*u];
-}
 
 function pathPosition(keys,tick){
   if(tick>=keys.at(-1).tick)return keys.at(-1).position;
@@ -215,19 +43,12 @@ function sphereTransit(start,end,center,radius){
 }
 
 // Headless authority: Three.js, DOM, LLM and memory are not dependencies.
-/**
- * The admission `createWorld` applies to its document, alone: no physics is
- * created and nothing is initialized. Throws what `createWorld` would throw
- * for the same document; the source is not modified.
- */
-export function validateWorldDocument(source,{assetCatalog}={}){
-  normalize(structuredClone(source),assetCatalog);
-}
-
-export async function createWorld(source,{snapshot,visible,journalLimit=1024,assetCatalog,checkpointMigration}={}){
+export async function createWorld(source,{snapshot,visible,journalLimit=1024,assetCatalog,checkpointMigration,contacts=false,profile}={}){
   if(!int(journalLimit,0,16384))throw new RangeError('Invalid journal limit');
+  if(typeof contacts!=='boolean')throw new TypeError('contacts is true or false');
+  if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
-  const document=structuredClone(source), cfg=normalize(document,assetCatalog);
+  const document=structuredClone(source), cfg=normalizeWorldDocument(document,assetCatalog);
   const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
@@ -364,6 +185,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       for(const j of joints)if(!jointed(j))join(j);
       world.refreshQueries();
     }
+    // A checkpoint keeps what the backend remembers of its contacts; whether
+    // that is still the last step's account is said with it.
+    if(contacts)world.keepContacts(snapshot!==undefined&&checkpointMigration===undefined&&world.tickCount>0&&snapshot.contactsMoved!==true);
+    world.contactsCurrent=snapshot!==undefined&&snapshot.contactsMoved!==true;
     const ordered=actors.map(a=>a.id).sort();
     // Every body by ID, and what an actor may see in its order: actors, then
     // the bodies of the document as authored, then the admitted ones by ID.
@@ -563,7 +388,13 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     // A query skips the narrow phase for a collider it provably cannot reach.
     const QUERY_PAD=.05;
     let boundsTick=-1;
-    const bounds=new Map();
+    const bounds=new Map(), hulls=new Map();
+    // How far a hull reaches from the origin of its body, which its points are told from.
+    const hullReach=id=>{
+      const {shape}=authoredBodies.get(id);
+      if(!hulls.has(shape))hulls.set(shape,Math.max(...shape.points.map(p=>Math.hypot(...p))));
+      return hulls.get(shape);
+    };
     const boundOf=(id,part,collider,solid)=>{
       if(boundsTick!==tickNow()){bounds.clear();boundsTick=tickNow();}
       const key=id+'\u0000'+part;
@@ -575,7 +406,8 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           :type===types.Cuboid?Math.hypot(...xyz(collider.halfExtents()))
           :type===types.Capsule?collider.halfHeight()+collider.radius()
           :type===types.Cylinder?Math.hypot(collider.halfHeight(),collider.radius())
-          :Infinity; // hulls, meshes: never pruned
+          :type===types.ConvexPolyhedron?hullReach(id)
+          :Infinity; // meshes: never pruned
         bound={centre:xyz(collider.translation()),radius:Number.isFinite(radius)?radius:Infinity};
         bounds.set(key,bound);
       }
@@ -889,6 +721,64 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     };
     const overlapBox=overlapVolume('box'), overlapCapsule=overlapVolume('capsule');
     const sweepBox=sweepVolume('box'), sweepCapsule=sweepVolume('capsule');
+    // Every pair of solids nearer than `margin` at the committed poses, at
+    // least one of them able to move: one sweep over the bounds of them all.
+    // An actor's capsule stands STANDING_GAP off its support and never rests
+    // against anything: for a pair it is in, the margin counts from there.
+    const everySolid={bodies:true,actors:true,terrain:true,actorsOut:new Set()}, nobody=new Set();
+    let ground;
+    const touching=(query={})=>{
+      live();
+      object(query,['margin'],'world touching pairs');
+      const {margin=.002}=query;
+      if(!finite(margin,0,MAX_TOUCHING_MARGIN))throw new RangeError('Touching pairs need a margin of 0 to '+MAX_TOUCHING_MARGIN+' m');
+      const solids=[], named=[];
+      let mesh=null;
+      eachTarget(everySolid,undefined,nobody,target=>{
+        const {kind,id,mode,shape}=target, rank=named.push({kind,id})-1;
+        for(let part=0;part<target.count;part++){
+          const collider=target.collider(part);
+          let solid;
+          if(kind==='terrain'){
+            ground??=terrain?{index:indexMesh(terrain.vertices,terrain.triangles)}:{shape:FLAT_GROUND};
+            if(ground.index){mesh={rank,index:ground.index};return;}
+            solid=ground.shape;
+          }else if(kind==='actor')solid={kind:'capsule',radius:collider.radius(),halfHeight:collider.halfHeight()};
+          else solid=authoredBodies.get(id).resizeBox?{kind:'box',halfExtents:xyz(collider.halfExtents())}:shape.kind==='compound'?shape.parts[part].shape:shape;
+          const {x,y,z,w}=collider.rotation();
+          solids.push({rank,moves:kind==='actor'||(kind==='body'&&mode!=='fixed'),reach:margin+(kind==='actor'?STANDING_GAP:0),shape:solid,position:xyz(collider.translation()),rotation:[x,y,z,w],collider});
+        }
+      });
+      // What a cylinder or a hull is in, the backend measures; against a sheet of triangles there is no way out to tell.
+      const depth=(a,b)=>{
+        if(!b)return 0;
+        const shapeOf=({shape,collider})=>shape.kind==='box'?new world.R.Cuboid(...shape.halfExtents):collider.shape;
+        const hit=shapeOf(a).contactShape(a.collider.translation(),a.collider.rotation(),shapeOf(b),b.collider.translation(),b.collider.rotation(),0);
+        return Math.max(0,-(hit?.distance??0));
+      };
+      return {tick:tickNow(),margin,pairs:sweepPairs(solids,mesh,depth).map(([a,b,distance])=>({a:named[a],b:named[b],distance}))};
+    };
+    // What the solver did with the contacts of the last step, for a world
+    // created with `contacts`. Reading it changes nothing.
+    const FAMILY={body:0,actor:1,terrain:2};
+    const contactsOf=(query={})=>{
+      live();
+      object(query,['of','maxContacts'],'world contacts');
+      const {of,maxContacts=1024}=query;
+      if(!contacts)throw new TypeError('This world keeps no contacts: create it with {contacts: true}');
+      if(!int(maxContacts,1,MAX_CONTACTS)||(of!==undefined&&!byActor.has(of)&&!authoredBodies.has(of)))throw new TypeError('Invalid world contacts query');
+      const rows=world.contacts();
+      if(rows===null)return {tick:tickNow(),solved:false,contacts:[],truncated:false};
+      const who=ref=>ref.kind==='floor'?{kind:'terrain',id:'ground'}:ref.kind==='body'?{kind:'body',id:ref.id,part:ref.part}:{kind:ref.kind,id:ref.id};
+      const before=(a,b)=>FAMILY[a.kind]-FAMILY[b.kind]||(a.id<b.id?-1:a.id>b.id?1:0)||(a.part??0)-(b.part??0);
+      const told=rows.map(row=>({row,a:who(row.a),b:who(row.b)})).filter(({a,b})=>of===undefined||a.id===of&&a.kind!=='terrain'||b.id===of&&b.kind!=='terrain')
+        .map(({row,a,b})=>{
+          const turned=before(a,b)>0, flip=v=>turned?v.map(x=>-x||0):v.map(x=>x||0);
+          return {a:turned?b:a,b:turned?a:b,...(row.asleep?{asleep:true}:{}),impulse:row.impulse&&flip(row.impulse),exact:row.exact,
+            points:row.points.map(({normal,position,...point})=>({position,normal:flip(normal),...point}))};
+        }).sort((p,q)=>before(p.a,q.a)||before(p.b,q.b));
+      return {tick:tickNow(),solved:true,contacts:told.slice(0,maxContacts),truncated:told.length>maxContacts};
+    };
     const observe=id=>{
       live();const a=byActor.get(id);if(!a)throw new TypeError('Unknown actor');
       const own=pose(id), origin=own.position, ownBody=getBody(id), visible=[];
@@ -933,8 +823,15 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       }
       return {tick:tickNow(),self:own,visible};
     };
+    // Where the time of a step goes, by the host's clock, for a world created
+    // with one. A clock that fails costs the measure, never the step.
+    let phases, since, lastProfile=null;
+    const clock=()=>{try{return Number(profile());}catch{return NaN;}};
+    const lap=name=>{const now=clock();phases[name]=now-since;since=now;};
+    if(profile)world.world.profilerEnabled=true;
     const step=(commands=[],options={})=>{
       live();
+      if(profile){phases={};since=clock();}
       if(tickNow()>=MAX_TICK)throw new RangeError('World tick budget exceeded');
       const current=tickNow(), input=new Map();
       for(const c of list(commands,actors.length,'commands')){
@@ -1022,6 +919,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       }
       for(const [index,poses] of joining)validateJoint(joints[index],poses);
       spawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
+      if(profile)lap('admit');
       const transitStarts=transitBodies.size?new Map():undefined;
       if(transitStarts)for(const id of transitBodies){
         const body=getBody(id);
@@ -1044,8 +942,9 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         return {id,blocked:movement.blocked,grounded,
           ...(jump===undefined?{}:{jump}),...(movement.ceilingHit?{ceilingHit:true}:{})};
       });
+      if(profile)lap('actors');
       const armed=[], driven=[];
-      let removed;
+      let removed, backend;
       try{
         // Motors act as an equal and opposite couple about the hinge axis,
         // computed from the committed state before any other input applies.
@@ -1071,6 +970,11 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         for(const {collider,halfExtents} of boxResizes)
           collider.setHalfExtents(pt(halfExtents));
         removed=world.step();
+        // Read now: a birth makes the backend run again, for no duration.
+        if(profile){
+          const {world:raw}=world;
+          backend={step:raw.timingStep(),broad:raw.timingBroadPhase(),narrow:raw.timingNarrowPhase(),solver:raw.timingSolver(),sweep:raw.timingCcd()};
+        }
       }finally{
         // Rapier's accumulated force/torque persists by default. This world owns
         // its bodies; consume only this tick's wrench and never carry it across.
@@ -1080,6 +984,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           if(hasTorque)body?.resetTorques(false);
         }
       }
+      if(profile)lap('solve');
       // Keep the body in the solver's last interval, but not in the newly
       // committed state or the following tick. A natural removal wins if it
       // already happened during that interval.
@@ -1104,6 +1009,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         for(const {body:id,like} of spawns){births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like})});tombstones.delete(id);}
         if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}
       }
+      if(profile)lap('settle');
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(pairs.length){
@@ -1120,6 +1026,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         }
         if(sensorEvents.length)receipt.sensorEvents=sensorEvents;
       }
+      if(profile)lap('sense');
       // An admitted identity is forgotten once its last events are reported:
       // its name is free again, and its next life has another generation.
       if(gone.length){
@@ -1145,6 +1052,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       }
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
+      if(profile){
+        lap('report');
+        lastProfile={tick:tickNow(),total:Object.values(phases).reduce((sum,value)=>sum+value,0),...phases,backend};
+      }
       return receipt;
     };
     // Everything another party needs to go on from here, in plain numbers, by ID.
@@ -1166,7 +1077,9 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       get tick(){return tickNow()},pose,boxGeometry,visible:tellVisible,
       // Identities the document does not name, by ID, while the world holds them.
       admitted(){live();return [...admitted.keys()].sort().map(id=>({id,like:admitted.get(id),generation:rigidBodyGeneration(id)}));},
-      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,step,
+      rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast,overlapSphere,sweepSphere,overlapBox,overlapCapsule,sweepBox,sweepCapsule,touching,contacts:contactsOf,step,
+      // The breakdown of the last step, in milliseconds; null before any, or without a clock.
+      profile(){live();return lastProfile&&structuredClone(lastProfile);},
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},
       actor(id){
         live();if(!byActor.has(id))throw new TypeError('Unknown actor');
@@ -1174,7 +1087,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       },
       checkpoint(){
         live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event)),
-          ...(births.size?{spawned:[...births.values()].map(row=>({...row}))}:{})};
+          ...(births.size?{spawned:[...births.values()].map(row=>({...row}))}:{}),...(world.contactsCurrent||tickNow()===0?{}:{contactsMoved:true})};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){

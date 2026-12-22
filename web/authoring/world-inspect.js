@@ -1,6 +1,6 @@
 // Inspection of a running world from outside it: entities, touching pairs,
-// named probes, resources and cost, plus the first tick at which two traces
-// part. Everything is read through the world's own read-only calls; nothing
+// contacts of the solver, named probes, resources and cost, plus the first
+// tick at which two traces part. Everything is read through the world's own read-only calls; nothing
 // here imports the physics or a renderer, and a capture that cannot be taken
 // is reported, never thrown into the run.
 import {describeEntities} from '../src/entities.js';
@@ -40,13 +40,30 @@ export function createWorldInspector(world,document,options={}){
   const flatGround=simulation.terrain===undefined;
   const counts={ok:0,unavailable:0,maxBytes:0,totalMillis:0,maxMillis:0};
   const engine={ticks:0,timed:0,totalMillis:0,maxMillis:0,overBudget:[]};
+  // Milliseconds by part of the step, added up over the steps that told them.
+  let parts=null, asks=typeof world.profile==='function';
+  const addUp=(into,from)=>{
+    for(const [name,value] of Object.entries(from)){
+      if(name==='tick')continue;
+      if(plain(value))addUp(into[name]??={},value);else if(Number.isFinite(value))into[name]=(into[name]??0)+value;
+    }
+    return into;
+  };
   const reasons={};
 
   const read=(name,...args)=>{
     if(typeof world[name]!=='function')throw new Error('the world offers no '+name);
     return world[name](...args);
   };
+  const byName=(p,q)=>p[0]<q[0]?-1:p[0]>q[0]?1:p[1]<q[1]?-1:p[1]>q[1]?1:0;
   function touching(){
+    // The world's own sweep over all its solids, when it has one: every shape,
+    // the actors, and the ground whatever it is made of.
+    if(typeof world.touching==='function'){
+      const met=world.touching({margin}).pairs, ground=pair=>pair.b.kind==='terrain';
+      return {margin,pairs:met.filter(pair=>!ground(pair)).map(({a,b})=>a.id<b.id?[a.id,b.id]:[b.id,a.id]).sort(byName),
+        grounded:met.filter(ground).map(({a})=>a.id).sort(),skipped:[],truncated:false};
+    }
     const pairs=new Map(), grounded=[], skipped=[];
     let truncated=false;
     for(const body of bodies){
@@ -68,7 +85,7 @@ export function createWorldInspector(world,document,options={}){
       }
       if(flatGround&&lowest(shape,pose)<=margin)grounded.push(body.id);
     }
-    return {margin,pairs:[...pairs.values()].sort((p,q)=>p[0]<q[0]?-1:p[0]>q[0]?1:p[1]<q[1]?-1:1),
+    return {margin,pairs:[...pairs.values()].sort(byName),
       // Bodies resting on the implicit flat ground; unknown (null) when the world has a terrain.
       grounded:flatGround?grounded.sort():null,skipped:skipped.sort(),truncated};
   }
@@ -118,12 +135,13 @@ export function createWorldInspector(world,document,options={}){
       let tick=null;
       try{
         tick=world.tick;
-        if(!plain(request)||Object.keys(request).some(key=>!['entities','contacts','probes','resources'].includes(key)))throw new Error('invalid request');
+        if(!plain(request)||Object.keys(request).some(key=>!['entities','contacts','solver','probes','resources'].includes(key)))throw new Error('invalid request');
         const {probes=[]}=request;
         if(!Array.isArray(probes)||probes.length>MAX_PROBES)throw new Error('invalid request: at most '+MAX_PROBES+' probes');
         const started=now(), out={status:'ok',tick};
         if(request.entities)out.entities=entities();
         if(request.contacts)out.contacts=touching();
+        if(request.solver)out.solver=read('contacts');
         if(probes.length)out.probes=probes.map((probe,i)=>{
           if(!plain(probe)||typeof probe.id!=='string'||!PROBE_KINDS.includes(probe.kind))throw new Error('invalid request: probe '+i);
           const result=read(probe.kind,probe.query);
@@ -157,11 +175,17 @@ export function createWorldInspector(world,document,options={}){
         engine.timed++;engine.totalMillis+=millis;engine.maxMillis=Math.max(engine.maxMillis,millis);
         if(engineMillis!==undefined&&millis>engineMillis&&engine.overBudget.length<MAX_TRACE)engine.overBudget.push(receipt.tick);
       }
+      // A world created with a clock says where the time of its step went.
+      // One created without says so once.
+      if(asks){
+        const told=world.profile();
+        if(told){parts??={steps:0};parts.steps++;addUp(parts,told);}else asks=false;
+      }
       return receipt;
     },
     /** Totals so far: captures on one side, engine steps on the other. */
     report(){
-      return {capture:{...counts,reasons:{...reasons}},engine:{...engine,overBudget:[...engine.overBudget]}};
+      return {capture:{...counts,reasons:{...reasons}},engine:{...engine,overBudget:[...engine.overBudget],...(parts?{parts:structuredClone(parts)}:{})}};
     },
   };
 }

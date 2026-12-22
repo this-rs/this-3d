@@ -1,145 +1,74 @@
 import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import {admitFixedConvexPoints} from './convex-admission.js';
+import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
+  validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 
-// Rapier JS uses packed 16-bit membership (high) and filter (low) masks.
-export function validateCollisionGroups(groups) {
-  if(groups===undefined)return undefined;
-  const error=()=>new TypeError('Invalid collisionGroups: expected [membership, filter] unsigned 16-bit masks');
-  if(!Array.isArray(groups)||groups.length!==2)throw error();
-  const membership=groups[0], filter=groups[1];
-  if(![membership,filter].every(mask=>Number.isInteger(mask)&&mask>=0&&mask<=0xffff))throw error();
-  return membership*0x10000+filter;
-}
-const MAX_COMPOUND_PARTS=16;
-// Authored positions are bounded: Rapier keeps them in f32, whose step grows
-// with the distance to the origin (measured in docs/world-position-range.md).
-// A dynamic body integrates its velocity into that step: at 4 km a body
-// sliding at 0.01 m/s no longer moves at all. What never integrates a
-// velocity (fixed and kinematic bodies, terrain tiles) stays exact to a
-// fraction of a millimetre much further out.
-export const DYNAMIC_POSITION_LIMIT=1000;
-export const STATIC_POSITION_LIMIT=32768;
-// Rapier caps the speed of a body at this norm when it integrates a step
-// (measured in docs/physics-velocity-limit.md): a faster request would move at
-// 400 m/s without a word. A velocity handed to this module is refused beyond.
-export const LINEAR_VELOCITY_LIMIT=400;
+// The admission of plain data lives apart from the backend; it is named here
+// for the hosts that import it from this module.
+export {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,validateCollisionGroups,validateLinearVelocity,validatePrismaticJoint,
+  validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint};
 // One step, in seconds, and how far a fast body is swept ahead along its
 // velocity: a step at LINEAR_VELOCITY_LIMIT is 6.67 m.
 const STEP=1/60, SWEEP_DISTANCE=7;
 // Contact events kept between two drains; further ones are counted, not kept.
 export const CONTACT_EVENT_LIMIT=1024;
-export function validateLinearVelocity(velocity){
-  if(!tupleIn(velocity,3,-LINEAR_VELOCITY_LIMIT,LINEAR_VELOCITY_LIMIT)||!(Math.hypot(...velocity)<=LINEAR_VELOCITY_LIMIT))
-    throw new RangeError('body `velocity` must be [x, y, z] in m/s with a speed of at most '+LINEAR_VELOCITY_LIMIT+' m/s');
-  return velocity;
-}
-const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
-const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
-// Rapier preserves the f32 magnitude it is given here, so normalize validated
-// authored quaternions before handing either body or local collider poses to it.
-function unitRotation([x,y,z,w]){
-  const n=Math.hypot(x,y,z,w);
-  return {x:x/n,y:y/n,z:z/n,w:w/n};
-}
-const hasFields=(v,allowed)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
-
-function checkPrimitive(shape,strict=false){
-  if(shape?.kind==='sphere'&&(!strict||hasFields(shape,['kind','radius']))&&tupleIn([shape.radius],1,.001,100))return shape.radius;
-  if(shape?.kind==='box'&&(!strict||hasFields(shape,['kind','halfExtents']))&&tupleIn(shape.halfExtents,3,.001,100))return Math.max(...shape.halfExtents);
-  if(shape?.kind==='capsule'&&(!strict||hasFields(shape,['kind','radius','halfHeight']))&&tupleIn([shape.radius,shape.halfHeight],2,.001,100))return shape.radius;
-  if(shape?.kind==='cylinder'&&hasFields(shape,['kind','radius','halfHeight'])&&
-     tupleIn([shape.radius,shape.halfHeight],2,.001,100))return Math.hypot(shape.radius,shape.halfHeight);
-  throw new TypeError('Invalid body shape: expected box, sphere, capsule or cylinder');
-}
-
-// Validate pure authored data before creating any Rapier objects. All parts
-// are attached to a single body and in fixed input order (including on replay).
-export function validateRigidShape(shape,{fixedConvex=false}={}){
-  if(shape?.kind==='convexHull'){
-    const points=fixedConvex&&hasFields(shape,['kind','points'])&&admitFixedConvexPoints(shape.points);
-    if(!points)
-      throw new TypeError('Invalid fixed convex hull shape: expected 4–32 distinct local points with bounded 3D volume on a fixed solid body');
-    const kind='convexHull', radius=Math.max(...points.map(p=>Math.hypot(...p)));
-    // Construct from the checked f32 copy, never re-read user-supplied points.
-    return {parts:[{shape:{kind,points}}],radius,kind};
+// Rapier's own prediction distance: a point nearer than this, in metres, is a contact for the solver.
+const CONTACT_REACH=.002;
+// The points of a manifold between two convex shapes that the solver worked
+// with, by index. It takes those near enough, or closing fast enough, and at
+// most four of them; a point it leaves out goes on showing the impulse of the
+// last step that used it, and the backend's own total counts that impulse.
+// Its list tells distances only. They name the points, except when the same
+// corner is there twice: its choice is then made again from the same numbers,
+// in single precision as it was (rapier3d, geometry/manifold_reduction.rs).
+const f32=Math.fround, minus32=(a,b)=>a.map((v,i)=>f32(v-b[i])), dot32=(a,b)=>f32(f32(f32(a[0]*b[0])+f32(a[1]*b[1]))+f32(a[2]*b[2]));
+const cross32=(a,b)=>[f32(f32(a[1]*b[2])-f32(b[1]*a[2])),f32(f32(a[2]*b[0])-f32(b[2]*a[0])),f32(f32(a[0]*b[1])-f32(b[0]*a[1]))];
+function fourOf(list,distances,points,normal){
+  let first=list[0], second=-1, furthest=-Infinity;
+  for(const i of list)if(distances[i]<distances[first])first=i;
+  for(const i of list){
+    if(i===first)continue;
+    const from=minus32(points[i],points[first]), distance=dot32(from,from);
+    if(distance>furthest){furthest=distance;second=i;}
   }
-  if(shape?.kind!=='compound')return {parts:[{shape}],radius:checkPrimitive(shape)};
-  if(!hasFields(shape,['kind','parts'])||!Array.isArray(shape.parts)||!shape.parts.length||shape.parts.length>MAX_COMPOUND_PARTS)
-    throw new TypeError('Invalid compound shape: expected 1–16 parts');
-  let radius=0;
-  const parts=Array.from(shape.parts,part=>{
-    if(!hasFields(part,['shape','position','rotation'])||
-       (part.position!==undefined&&!tupleIn(part.position,3,-100,100))||
-       (part.rotation!==undefined&&!isRotation(part.rotation)))throw new TypeError('Invalid compound part transform');
-    const extent=checkPrimitive(part.shape,true);
-    let enclosingRadius=extent;
-    if(part.shape.kind==='box')enclosingRadius=Math.hypot(...part.shape.halfExtents);
-    if(part.shape.kind==='capsule')enclosingRadius+=part.shape.halfHeight;
-    radius=Math.max(radius,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius);
-    return part;
+  if(points[second].every((v,k)=>v===points[first][k]))return [first];
+  const tangent=cross32(minus32(points[second],points[first]),normal);
+  let least=-1, most=-1, low=Infinity, high=-Infinity;
+  for(const i of list){
+    if(i===first||i===second)continue;
+    const along=dot32(minus32(points[i],points[first]),tangent);
+    if(along<low){low=along;least=i;}
+    if(along>high){high=along;most=i;}
+  }
+  return [...new Set([first,second,least,most])];
+}
+function solvedPoints(manifold,distances,points){
+  const used=Array.from({length:manifold.numSolverContacts()},(_,j)=>manifold.solverContactDist(j));
+  const every=distances.map((_,i)=>i), named=every.filter(i=>used.includes(distances[i]));
+  if(named.length===used.length)return named;
+  const told=list=>list.map(i=>distances[i]).sort((a,b)=>a-b).join(), wanted=[...used].sort((a,b)=>a-b).join();
+  for(const reach of [...new Set(distances)].filter(d=>d>=Math.max(...used)).sort((a,b)=>a-b)){
+    const list=every.filter(i=>distances[i]<=reach), chosen=list.length>4?fourOf(list,distances,points,xyz(manifold.localNormal1())):list;
+    const kept=chosen.filter(i=>used.includes(distances[i]));
+    if(told(kept)===wanted)return kept;
+  }
+  return named.slice(0,used.length);
+}
+// The patches the solver makes of the triangles under a shape: normals within
+// about 5°, points told apart beyond half a millimetre, the deepest kept
+// (rapier3d, geometry/contact_clustering.rs).
+function gather(patches,normal,distances,points){
+  let patch=patches.find(({normal:n})=>n[0]*normal[0]+n[1]*normal[1]+n[2]*normal[2]>=.996);
+  if(!patch)patches.push(patch={normal,points:[]});
+  points.forEach((at,i)=>{
+    const seen=patch.points.find(point=>(point.at[0]-at[0])**2+(point.at[1]-at[1])**2+(point.at[2]-at[2])**2<(CONTACT_REACH/4)**2);
+    if(!seen)patch.points.push({at,distance:distances[i]});
+    else if(distances[i]<seen.distance){seen.at=at;seen.distance=distances[i];}
   });
-  return {parts,radius};
 }
-
-function xyz({x,y,z}){return [x,y,z];}
-function point([x,y,z]){return {x,y,z};}
-function rotate(vector,rotation){
-  const normalized=unitRotation(rotation), q=xyz(normalized), {w}=normalized;
-  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
-  const twice=cross(q,vector).map(value=>2*value);
-  return cross(q,twice).map((value,i)=>value+w*twice[i]+vector[i]);
-}
-const l2=(a,b)=>Math.hypot(...a.map((value,i)=>value-b[i]));
-
-// Hinge stops in radians, relative to the authored assembly: [min, max]
-// contains zero, stays within half a turn and spans at least 1 mrad.
-export function validateRevoluteLimits(limits){
-  if(!tupleIn(limits,2,-Math.PI,Math.PI)||limits[0]>0||limits[1]<0||limits[1]-limits[0]<.001)
-    throw new TypeError('Invalid revolute joint limits');
-  return limits;
-}
-// Match the same bounded authored geometry in the direct API and World
-// preflight, before creating any joint. Directions use each body's own frame.
-export function validateRevoluteJoint(anchorA,anchorB,axisA,axisB,first,second){
-  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100)||
-     ![axisA,axisB].every(axis=>tupleIn(axis,3,-1,1)&&Math.abs(Math.hypot(...axis)-1)<=1e-4))
-    throw new TypeError('Invalid revolute joint anchor or axis');
-  const axes=[axisA,axisB].map(axis=>{const norm=Math.hypot(...axis);return axis.map(value=>value/norm);});
-  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
-  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3||
-     l2(rotate(axes[0],first.rotation),rotate(axes[1],second.rotation))>1e-4)
-    throw new TypeError('Revolute joint anchors and signed axes must initially align');
-  return axes;
-}
-
-// Both ends of a ball joint are one point: what a body born on a joint must
-// already satisfy, so that the solver has nothing to snap.
-export function validateSphericalJoint(anchorA,anchorB,first,second){
-  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100))throw new TypeError('Invalid spherical joint');
-  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
-  if(l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)throw new TypeError('Spherical joint anchors must initially meet');
-}
-
-// The pinned Web backend accepts one shared local axis and locks all relative
-// rotation. Admit coincident anchors and matched body frames rather than snap.
-export function validatePrismaticJoint(anchorA,anchorB,axis,limits,first,second){
-  if(!tupleIn(limits,2,-100,100)||limits[0]>0||limits[1]<0||limits[1]-limits[0]<.001)
-    throw new TypeError('Invalid prismatic joint limits');
-  if(!tupleIn(anchorA,3,-100,100)||!tupleIn(anchorB,3,-100,100)||
-     !tupleIn(axis,3,-1,1)||Math.abs(Math.hypot(...axis)-1)>1e-4)
-    throw new TypeError('Invalid prismatic joint anchor or axis');
-  const a=unitRotation(first.rotation), b=unitRotation(second.rotation);
-  const chord=Math.min(l2([a.x,a.y,a.z,a.w],[b.x,b.y,b.z,b.w]),
-    l2([a.x,a.y,a.z,a.w],[-b.x,-b.y,-b.z,-b.w]));
-  const anchor=(pose,local)=>rotate(local,pose.rotation).map((value,i)=>value+pose.position[i]);
-  if(chord>1e-4||l2(anchor(first,anchorA),anchor(second,anchorB))>1e-3)
-    throw new TypeError('Prismatic joint anchors and body frames must initially align');
-  const norm=Math.hypot(...axis);
-  return axis.map(value=>value/norm);
-}
+const near=(a,b,limit)=>Math.abs(a[0]-b[0])<limit&&Math.abs(a[1]-b[1])<limit&&Math.abs(a[2]-b[2])<limit;
 
 function primitiveCollider(R,shape){
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
@@ -201,6 +130,9 @@ function staticBox(R, [x,y,z]) {
   return R.ColliderDesc.trimesh(corners, Uint32Array.from(BOX_FACES), R.TriMeshFlags.FIX_INTERNAL_EDGES);
 }
 
+// The ground of a world that names none: its top is at y = 0.
+export const FLAT_GROUND=Object.freeze({kind:'box',halfExtents:Object.freeze([12,.25,12])});
+
 function assertRapierVersion() {
   const actual=RAPIER.version();
   if(actual!==CHECKPOINT_RAPIER_VERSION)
@@ -229,6 +161,11 @@ export class PhysicsWorld{
   #fresh=[];
   #velocity={x:0,y:0,z:0};
   #unswept=false;
+  // What the solver did with each contact of the last step, for a host that asks.
+  #account=null;
+  // Whether the backend still holds the contacts of the last step: a birth or
+  // a departure after the solver has run moves it on.
+  contactsCurrent=false;
   static async create(options){await initRapier();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
@@ -276,7 +213,7 @@ export class PhysicsWorld{
         this.world.timestep = STEP;
         const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
         let floor;
-        if (!terrain) floor = staticBox(RAPIER,[12,.25,12]).setTranslation(0,-.25,0);
+        if (!terrain) floor = staticBox(RAPIER,FLAT_GROUND.halfExtents).setTranslation(0,-FLAT_GROUND.halfExtents[1],0);
         else {
           floor = RAPIER.ColliderDesc.trimesh(terrain.vertices,terrain.triangles,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES);
         }
@@ -330,6 +267,8 @@ export class PhysicsWorld{
     else this.#refs.delete(handle);
   }
   #advance(tick){
+    const lasts=this.world.timestep>0;
+    this.contactsCurrent=lasts;
     if(!this.#queue){this.world.step();return;}
     this.world.step(this.#queue);
     const raw=[]; let begins=false;
@@ -337,14 +276,19 @@ export class PhysicsWorld{
       begins||=started;
       raw.push(first<second?[first,second,started]:[second,first,started]);
     });
-    // The force of the step, read only when a contact began during it.
+    // The force of the step, read only when a contact began during it or when
+    // the account of the contacts is kept.
     let forces=null;
-    if(begins){
+    const account=lasts?this.#account:null;
+    if(begins||account){
+      const rows=[];
       forces=new Map();
       this.#queue.drainContactForceEvents(event=>{
         const first=event.collider1(), second=event.collider2();
-        forces.set(first<second?first+':'+second:second+':'+first,event.totalForceMagnitude());
+        if(begins)forces.set(first<second?first+':'+second:second+':'+first,event.totalForceMagnitude());
+        if(account)rows.push([first,second,event.totalForce()]);
       });
+      if(account){account.rows=rows;account.held=null;account.solved=true;}
     }else this.#queue.clear();
     // Rapier handles follow creation order and survive a checkpoint: sorting
     // by them, ends before begins, gives one order for a given history.
@@ -393,6 +337,100 @@ export class PhysicsWorld{
     const result={events:this.#events,dropped:this.#dropped};
     this.#events=[];this.#dropped=0;
     return result;
+  }
+
+  // Keep the account of the contacts from now on. Every dynamic body then
+  // reports the force of each pair it is in: the backend tells impulses point
+  // by point for a pair of convex shapes only. `solved`: this world comes from
+  // a checkpoint whose backend still held the contacts of its last step.
+  keepContacts(solved=false){
+    this.#queue??=new this.R.EventQueue(true);
+    this.#account={solved,rows:null,held:null};
+    for(const {body} of this.props.values())this.#tellForces(body);
+  }
+  #tellForces(body){
+    if(!body.isDynamic())return;
+    for(let part=0;part<body.numColliders();part++){
+      const collider=body.collider(part);
+      collider.setActiveEvents(collider.activeEvents()|this.R.ActiveEvents.CONTACT_FORCE_EVENTS);
+      collider.setContactForceEventThreshold(0);
+    }
+  }
+  // Read them now if a birth or a departure is about to move the backend on.
+  holdContacts(){
+    if(this.#account?.solved)this.#account.held??=this.#readContacts();
+  }
+  // Null when the account is not kept or when nothing is known of the last step.
+  contacts(){
+    if(!this.#account)throw new TypeError('The contacts of this world are not kept');
+    return this.#account.solved?this.#account.held??this.#readContacts():null;
+  }
+  // One row per pair of colliders that the solver had to consider: what it
+  // applied to the second, and the points where they meet, on the first.
+  #readContacts(){
+    const {rows}=this.#account, sums=new Map(), done=new Map(), out=[];
+    const note=(map,a,b,value)=>{let inner=map.get(a);if(!inner)map.set(a,inner=new Map());inner.set(b,value);};
+    const find=(map,a,b)=>map.get(a)?.get(b);
+    for(const [first,second,force] of rows??[])note(sums,first,second,force);
+    const other={kind:'other'}, dt=this.world.timestep;
+    for(const {body} of this.props.values()){
+      if(!body.isDynamic())continue;
+      for(let part=0;part<body.numColliders();part++){
+        const own=body.collider(part);
+        this.world.contactPairsWith(own,met=>{
+          if(find(done,own.handle,met.handle)||find(done,met.handle,own.handle))return;
+          note(done,own.handle,met.handle,true);
+          const row=this.#readPair(own,met,find(sums,own.handle,met.handle),find(sums,met.handle,own.handle),dt);
+          if(row)out.push({a:this.#refs.get(own.handle)?.ref??other,b:this.#refs.get(met.handle)?.ref??other,...row});
+        });
+      }
+    }
+    return out;
+  }
+  #readPair(own,met,force,back,dt){
+    const mine=own.parent(), its=met.parent(), asleep=mine.isSleeping()&&(its?.isDynamic()!==true||its.isSleeping());
+    const at=xyz(own.translation()), spin=own.rotation(), q=[spin.x,spin.y,spin.z,spin.w];
+    const there=xyz(met.translation()), turn=met.rotation(), p=[turn.x,turn.y,turn.z,turn.w];
+    const points=[], sum=[0,0,0], patches=[];
+    let nearest=null, mesh=false;
+    this.world.contactPair(own,met,(manifold,flipped)=>{
+      const count=manifold.numContacts();
+      if(!count)return;
+      const distances=[], firsts=[];
+      for(let i=0;i<count;i++){distances.push(manifold.contactDist(i));firsts.push(xyz(manifold.localContactPoint1(i)));}
+      const n=manifold.normal(), sign=flipped?-1:1, normal=[n.x*sign,n.y*sign,n.z*sign];
+      // Between two convex shapes the solver's impulses are told point by point. Against a mesh or a height
+      // field there is one manifold per triangle, which the solver merges into patches it tells nothing of.
+      const each=manifold.numSolverContacts()>0;
+      if(!each){mesh=true;gather(patches,xyz(manifold.localNormal1()),distances,firsts);}
+      for(const i of each?solvedPoints(manifold,distances,firsts):distances.keys()){
+        const second=xyz(manifold.localContactPoint2(i)), [here,far]=flipped?[second,firsts[i]]:[firsts[i],second];
+        const position=rotate(here,q).map((v,k)=>v+at[k]), facing=rotate(far,p).map((v,k)=>v+there[k]);
+        // The two points where the backend left them, carried to the committed poses.
+        const distance=normal.reduce((total,v,k)=>total+v*(facing[k]-position[k]),0), impulse=each&&!asleep?manifold.contactImpulse(i):0;
+        const point={position,normal,distance,...(each?{impulse}:{})};
+        for(let k=0;k<3;k++)sum[k]+=normal[k]*impulse;
+        if(!nearest||distance<nearest.distance)nearest=point;
+        if(distance>CONTACT_REACH&&!(impulse>0))continue;
+        // Two equal faces tell each corner once for either, and neighbouring triangles the one they share.
+        const twin=points.find(seen=>near(seen.position,position,1e-4)&&near(seen.normal,normal,1e-3));
+        if(!twin)points.push(point);
+        else if(each)twin.impulse+=impulse;
+      }
+    });
+    if(!nearest)return null;
+    let impulse=sum, exact=true;
+    if(mesh&&!asleep){
+      if(!this.#account.rows){impulse=null;exact=false;}
+      else{
+        impulse=force?[force.x*dt,force.y*dt,force.z*dt]:back?[-back.x*dt,-back.y*dt,-back.z*dt]:[0,0,0];
+        // The total counts every point of a patch, the ones left out this time with what they had received before.
+        exact=impulse.every(v=>v===0)||patches.every(({points:list})=>list.length<=4&&list.every(point=>point.distance<CONTACT_REACH));
+      }
+    }
+    // Ahead of a fast body the solver acts before anything is near: its nearest point is told.
+    if(!points.length&&impulse?.some(value=>value!==0))points.push(nearest);
+    return points.length?{asleep,impulse,exact,points}:null;
   }
 
   footContact=(id,x,z,sole=0)=>{
@@ -597,6 +635,7 @@ export class PhysicsWorld{
     }catch(error){this.world.removeRigidBody(body);throw error;}
     this.props.set(id,{body,radius,kind});
     this.#indexBody(id,body);
+    if(this.#account)this.#tellForces(body);
     if(!fixed&&!kinematic){this.#sweep(body);this.#fresh.push(body);}
     this.queriesStale=true;
     return body;
@@ -710,6 +749,7 @@ export class PhysicsWorld{
   refreshQueries(){
     if(!this.queriesStale)return;
     const dt=this.world.timestep;
+    this.holdContacts();
     this.world.timestep=0;
     try{
       this.#advance(this.tickCount);
@@ -728,6 +768,7 @@ export class PhysicsWorld{
     const body=this.props.get(id)?.body;
     if(!body)return undefined;
     const {x,y,z}=body.translation();
+    this.holdContacts();this.contactsCurrent=false;
     for(let part=0;part<body.numColliders();part++)this.#forget(body.collider(part).handle);
     this.world.removeRigidBody(body);
     this.props.delete(id);

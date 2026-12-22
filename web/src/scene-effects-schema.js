@@ -1,6 +1,8 @@
 // Validation of the optional root `effects` list of a scene v2 document.
 // The Rust twin lives in crates/optics/src/effects.rs; both are exercised by
 // crates/optics/tests/fixtures/effects-cases.json. Keep the two tables aligned.
+import {placed} from './document-place.js';
+
 export const MAX_EFFECTS=64;
 export const MAX_PARTICLES_PER_EFFECT=20000;
 export const MAX_PARTICLES_TOTAL=100000;
@@ -73,10 +75,10 @@ export function validateSceneEffects(effects,nodeIds,limits){
   if(effects===undefined)return;
   req(Array.isArray(effects)&&effects.length<=MAX_EFFECTS,'effects','expected at most '+MAX_EFFECTS+' entries');
   const seen=new Set();let particles=0;
-  effects.forEach((e,i)=>{
+  effects.forEach((e,i)=>placed('scene.effects['+i+']',e?.id,()=>{
     validateEffect(e,i,nodeIds);
     req(!seen.has(e.id),'effects['+i+'].id','duplicate id');seen.add(e.id);
     if(e.kind==='particles'&&e.enabled!==false)particles+=particleBudget(e);
-  });
+  }));
   req(particles<=MAX_PARTICLES_TOTAL,'effects','total particle budget exceeded');
 }
