@@ -12,9 +12,9 @@
 //   dc dd  a longer array, object: its size
 //
 // Lengths, ranks and integers are base 128, low part first.
-const WORDS=['v','k','run','tick','document','from','to','first','window','reason','command','before','receipt','key','state','rows','gone','base',
+const WORDS=['v','k','run','tick','document','from','to','first','window','reason','command','before','receipt','key','state','rows','gone','base','at',
   'hello','welcome','cmd','need','rcpt','view','seen','refuse','version','evicted','oversize',
-  'actor','move','jump','observedAt','commands','events','despawned','id','position','rotation','velocity','spin','asleep','fall','blocked','grounded','ceilingHit',
+  'actor','move','jump','observedAt','commands','events','despawned','id','position','rotation','velocity','spin','fall','blocked','grounded','ceilingHit',
   'launched','unsupported','disabled','below-world','outside-world','host-request','wrenches','body','atTick','force','torque','generation',
   'spawns','spawned','despawns','like','sensorEvents','sensor','kind','enter','exit','transit','motors','joint','work','boxResizes','halfExtents',
   'format','actors','bodies','born','boxes','this.visible/1'];
