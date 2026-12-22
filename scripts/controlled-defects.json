@@ -5890,6 +5890,8 @@
    "replace": "(Shape::Cylinder, V::new(r, h, r), false)",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -5911,6 +5913,8 @@
    "replace": "(Shape::Cylinder, V::new(r, h + 2. * r / 3., r), false)",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -5932,6 +5936,8 @@
    "replace": "(Shape::Cylinder, V::new(r, h + r, r), false)",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -5952,6 +5958,8 @@
    "replace": "(Shape::Cylinder, V::new(r / HEAD, length * 0.5, r / HEAD), false)",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -5973,6 +5981,8 @@
    "replace": "pub(crate) const NECK: f64 = 0.32;",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -5993,6 +6003,8 @@
    "replace": "        *end = (t, V::new(p.x, p.y, p.z));",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6013,6 +6025,8 @@
    "replace": "0. * slope",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6033,6 +6047,8 @@
    "replace": "        if y.abs() <= core - 1e-9 {\n            continue;\n        } else if y.abs() <= core + 1e-9 {\n            return None;\n        }",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6053,6 +6069,8 @@
    "replace": "(Some([tail, neck]), Some([base, tip])) if neck.1.y > 9. && base.1.y < 0.",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6074,6 +6092,8 @@
    "replace": "[Some(enter), Some(leave).filter(|_| both || !both)]",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6094,6 +6114,8 @@
    "replace": "let y = 0. * cap;",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6115,6 +6137,8 @@
    "replace": "                    1.\n                } else {",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6136,6 +6160,8 @@
    "replace": "Shape::Capsule(cap) => 2. * pi * (1. - 0. * cap),",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6156,6 +6182,8 @@
    "replace": "            .any(|&i| scene.objects[i].shape == Shape::Plane)",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
@@ -6178,6 +6206,8 @@
    "replace": "                0. * cap as f32,",
    "command": [
     "cargo",
+    "--config",
+    "profile.dev.package.this-3d-optics.opt-level=1",
     "test",
     "-q",
     "-p",
