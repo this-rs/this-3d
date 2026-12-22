@@ -271,6 +271,7 @@ of two reached by a fade. Medians, on a GitHub-hosted runner with an AMD EPYC
 | 24 | 9 µs | 16 µs | 12 µs | 20 µs | 1.5 µs |
 | 64 | 21 µs | 39 µs | 31 µs | 52 µs | 1.5 µs |
 | 256 | 88 µs | 148 µs | 130 µs | 206 µs | 1.5 µs |
+
 The budget is four times what a two-core virtual machine had taken before the
 script ran in CI, and at most 6 times the cost for 4 times the bones.
 
