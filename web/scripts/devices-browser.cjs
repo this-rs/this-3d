@@ -69,7 +69,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
     const padded = await page.evaluate(() => window.devices.report());
     assert.deepEqual([padded.same, padded.history, padded.pad?.mapping], [true, inject('gamepad').history.join(' '), 'standard'], JSON.stringify(padded));
     // One whose layout the browser does not know is named, and nothing is guessed from it.
-    await page.evaluate(() => { window.pad.mapping = ''; window.pad.index = 1; window.devices.begin('gamepad'); });
+    await page.evaluate(() => { window.pad.mapping = ''; window.pad.index = 1; window.devices.begin('gamepad'); }); await wait(60);
     await pad(15, true); await pad(15, false);
     assert.deepEqual((await page.evaluate(() => window.devices.state())).history, []);
     assert.match(await page.locator('#note').textContent(), /Made up/);

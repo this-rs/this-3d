@@ -95,8 +95,12 @@ async function render() {
     const rows = await browser.evaluate((...args) => window.render(...args), Object.values(CASES));
     const judged = rows.map(({sides}, k) => judge(Object.keys(CASES)[k], Object.values(CASES)[k], sides.map(side => amplitude(side)), 2e-4));
     // The tone itself moves by at most 2π·f·A/rate from one sample to the next; a level that glides adds next to nothing, one that jumps is heard.
-    const own = 2 * Math.PI * TONE * LEVEL / RATE, [glided] = await browser.evaluate((...args) => window.render(...args), [CASES.muted]), [jumped] = await browser.evaluate((...args) => window.render(...args), [CASES.muted], 0);
+    const own = 2 * Math.PI * TONE * LEVEL / RATE, [glided] = await browser.evaluate((...args) => window.render(...args), [CASES.muted]), [jumped] = await browser.evaluate((...args) => window.render(...args), [CASES.muted], {glide: 0});
     assert.ok(glided.step < own * 1.1 && jumped.step > own * 2, `a source that stops: steps of ${glided.step} gliding, ${jumped.step} not, ${own} for the tone alone`);
+    // A sound of two channels is made one, for its place decides what each side hears; a source that is no longer told of is silent.
+    const facing = CASES['towards the listener, one metre'], [folded] = await browser.evaluate((...args) => window.render(...args), [facing], {right: true}), [gone] = await browser.evaluate((...args) => window.render(...args), [facing], {gone: true});
+    for (const side of folded.sides) assert.ok(Math.abs(amplitude(side) - LEVEL / 2 * Math.SQRT1_2) < 1e-4, 'one side of a sound of two channels: ' + amplitude(side));
+    for (const side of gone.sides) assert.ok(amplitude(side) < 1e-6, 'a source without a cue: ' + amplitude(side));
     console.log(`${browser.version}, rendered, largest difference ${Math.max(...judged.map(({error}) => error)).toExponential(1)}\n${told(judged)}`);
   } finally { await browser.close(); server.close(); }
 }

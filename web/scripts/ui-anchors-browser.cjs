@@ -65,6 +65,8 @@ async function main() {
     assert.ok(has('status', 'Score: 40') || tree.some(node => node.role === 'status'), 'the status is announced as one');
     assert.ok(has('button', 'Unavailable', true), 'the disabled button is exposed as disabled');
     assert.equal(tree.filter(node => ['button', 'link', 'checkbox'].includes(node.role) && node.name !== 'After the board').length, 12);
+    // An application, and the targets in a tool bar: without either, a screen reader keeps the arrows and the letters.
+    assert.ok(has('application', 'The board') && has('toolbar', ''), 'the stage is an application and the targets are in a tool bar');
 
     // 2. Every target is on screen where announced, at least 24 CSS pixels a side, and on top at its centre.
     let state = await page.evaluate(() => window.uiAnchors.state());
