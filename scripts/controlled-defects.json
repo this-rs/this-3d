@@ -8656,31 +8656,17 @@
    ]
   },
   {
-   "id": "trial-any-order-will-do",
-   "issue": 315,
-   "why": "The trial of a real device does not look at the order of the actions.",
-   "file": "web/examples/devices/trial.mjs",
-   "find": "const right = () => history.length <= EXPECTED.length && history.every((edge, k) => edge === EXPECTED[k]);",
-   "replace": "const right = () => history.length <= EXPECTED.length;",
-   "tests": [
-    "test/device-trial.test.mjs"
-   ],
-   "fails": [
-    "a wrong step is a wrong history, whatever comes after it"
-   ]
-  },
-  {
    "id": "trial-half-a-stick-will-do",
    "issue": 315,
    "why": "The trial takes a stick pushed half way for one pushed all the way.",
    "file": "web/examples/devices/trial.mjs",
-   "find": "moved ||= x > .95;",
-   "replace": "moved ||= x > .3;",
+   "find": "pushed ||= x > .95;",
+   "replace": "pushed ||= x > .3;",
    "tests": [
     "test/device-trial.test.mjs"
    ],
    "fails": [
-    "a hand is slow, quick, or both: the same actions come out, and the stick must have gone all the way and back"
+    "what was asked is what is left, in any order: five controls, two at once, and a stick that goes all the way and back"
    ]
   },
   {
@@ -8879,6 +8865,92 @@
    ],
    "fails": [
     "AssertionError"
+   ]
+  },
+  {
+   "id": "trial-any-order-of-actions",
+   "issue": 315,
+   "why": "What a device gave is compared with its record without looking at the order of the actions.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": "trace.history.join(' ') === history",
+   "replace": "[...trace.history].sort().join(' ') === history.split(' ').sort().join(' ')",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "what a device gave is judged by its own record: a lost, doubled, crossed or exchanged action is told"
+   ]
+  },
+  {
+   "id": "trial-focus-not-compared",
+   "issue": 315,
+   "why": "Where the focus went is not compared.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": " && trace.focus.join(' ') === focus,",
+   "replace": ",",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "what a device gave is judged by its own record: a lost, doubled, crossed or exchanged action is told"
+   ]
+  },
+  {
+   "id": "trial-corners-square",
+   "issue": 315,
+   "why": "A touch in the rounded corner of a zone, where the browser finds nothing, is read as one on the zone.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": " && Math.hypot(a.corner, b.corner) <= radius ?",
+   "replace": " ?",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "a record is read by where the finger was, by the place of a button in the standard, by the name of a key"
+   ]
+  },
+  {
+   "id": "trial-two-fingers-two-presses",
+   "issue": 315,
+   "why": "Two fingers on one zone are read as two presses.",
+   "file": "web/examples/devices/trial.mjs",
+   "find": "if (zone && !on(zone)) trace.push([frame, CONTROLS.touch[zone], true]);",
+   "replace": "if (zone) trace.push([frame, CONTROLS.touch[zone], true]);",
+   "tests": [
+    "test/device-trial.test.mjs"
+   ],
+   "fails": [
+    "a record is read by where the finger was, by the place of a button in the standard, by the name of a key"
+   ]
+  },
+  {
+   "id": "trial-pad-sides-crossed",
+   "issue": 315,
+   "why": "The page takes the left of the cross of a pad for its right.",
+   "file": "web/examples/devices/devices.js",
+   "find": "[14, 'DpadLeft'], [15, 'DpadRight']",
+   "replace": "[14, 'DpadRight'], [15, 'DpadLeft']",
+   "command": [
+    "node",
+    "scripts/devices-browser.cjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "trial-zone-wired-to-another",
+   "issue": 315,
+   "why": "The page gives the upper zone the action of the lower one.",
+   "file": "web/examples/devices/devices.js",
+   "find": "if (held.size === 1) change('touch', CONTROLS.touch[command], true, event, 'screen');",
+   "replace": "if (held.size === 1) change('touch', CONTROLS.touch[command === 'up' ? 'down' : command], true, event, 'screen');",
+   "command": [
+    "node",
+    "scripts/devices-browser.cjs"
+   ],
+   "fails": [
+    "Il reste"
    ]
   }
  ]
