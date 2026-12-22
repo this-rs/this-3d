@@ -13,9 +13,12 @@ import {createWorldInspector, firstDivergence, type Capture, type UnavailableCap
 import {createModuleHost, createModuleRegistry, MODULE_API, type BoundModule, type LogicDefinition, type ModuleDefinition} from '@this-rs/3d/modules';
 import {createSandboxedModuleHost, type SandboxedModule} from '@this-rs/3d/module-sandbox';
 import {openNodeCell} from '@this-rs/3d/module-sandbox/node';
+import {readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
 import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionInstance, type CompositionManifest} from '@this-rs/3d/compositions';
 import {describeInstances, spawnInstances, type InstanceState} from '@this-rs/3d/entities';
 
+// Before the first world: the memory of the physics is followed from its start.
+const memory = watchWasmMemory();
 const cube = (size: number) => ({kind: 'box' as const, width: size, height: size, depth: size});
 const source: WorldDocument = {format: 'this.world/1', scene: {version: '2',
   materials: [{id: 'paint', baseColor: '#cc3322'}],
@@ -99,6 +102,7 @@ const watched = await createWorld(edited, {contacts: true, profile: () => perfor
 while (watched.tick < 30) watched.step(commandsAt(watched));
 const {solved, contacts}: WorldContacts = watched.contacts({of: 'crate'});
 const weight = (watched.rigidBodyKinematics('crate')?.mass ?? NaN) * 9.81 / 60;
+assert.ok(memory.bytes() > 65536 && memory.bytes() % 65536 === 0 && ((await readHeap())?.bytes ?? 0) > 1e6);
 assert.deepEqual([solved, contacts.map(row => [row.a.id, row.b.kind, row.asleep === undefined])], [true, [['crate', 'terrain', true]]]);
 assert.ok(Math.abs((contacts[0]?.impulse?.[1] ?? NaN) + weight) < 1e-4, 'the ground carries the crate');
 assert.ok(watched.touching({margin: .01}).pairs.some(({a, b, distance}) => a.id === 'crate' && b.id === 'ground' && Math.abs(distance) < .01));
