@@ -234,7 +234,30 @@ each engine. The pictures of Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over
 the same software rasteriser are within the same thresholds, and the largest
 differences are the same to the third digit.
 
-@@GPU@@
+Three itself matters more than the engine. The law above is the one of its
+physical material since r186. The package also accepts Three from 0.183.2 on,
+and until r185 the body gets all the light, whatever the interface keeps, and a
+rough metal gets back the light between its facets by another formula. The same
+scenes were drawn with 0.183.2, 0.185.1, 0.186.0 and 0.187.0; the last two are
+within the thresholds above, the first two have thresholds of their own in the
+same script, and CI runs both ends of the range:
+
+| Against the law, largest distance | 0.183.2, slab and ball | 0.187.0, slab and ball |
+| --- | --- | --- |
+| the matte wall | 3.3 | 0.5 |
+| under a lamp or a spot; satin; gloss | 4.0, 5.5 | 0.9, 2.7 |
+| dense glaze (index 2.2) | 10.5, 12.7 | 0.6, 1.8 |
+| metal, 0.6; 1 | 10.7, 24.8; 28.5, 30.4 | 0.7, 7.4; 1.1, 2.3 |
+
+Silhouettes, depth, picking and what is left alive do not depend on it.
+
+**No graphics processor yet.** Everything above is drawn by software
+rasterisers: llvmpipe and SwiftShader. The witness has a `--gpu` option that
+refuses them, a workflow for a Mac started by hand
+(`.github/workflows/graphics-processor.yml`), and a page that runs all of it in
+whatever browser opens it and shows the report
+(`web/examples/render-contract/index.html`). Until one of them has reported
+from a named machine, nothing is claimed for one, and no speed anywhere.
 
 ### Context loss and what stays alive
 
@@ -297,6 +320,8 @@ the double encoding above.
   own and is not compared.
 - The count of live objects sees creations and deletions, not bytes: it
   proves nothing is left, not how much memory a scene takes.
+- **Before Three r186 WebGL draws another law**, by what the second table of
+  [Engines and machines](#engines-and-machines) says.
 - **Pixel centres only**, at 48 × 32, but for the finishes without a formula
   (192 × 128). No sub-pixel coverage.
 - Assets, parenting and non-uniform scale are not in these scenes.
