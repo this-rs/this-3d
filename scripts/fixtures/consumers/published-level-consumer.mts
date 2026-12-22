@@ -25,7 +25,11 @@ import {createSessionHost, decodeMessage, documentDigest, encodeMessage, recordI
 import {createCellResidency, type CellChange} from '@this-rs/3d/cell-residency';
 import {createCellPublisher, type CellView} from '@this-rs/3d/cell-publication';
 import {createThinFilm2D, THIN_FILM_FORMAT, type ThinFilmReceipt} from '@this-rs/3d/thin-film';
-import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
+import {createFocusRing, projectAnchors, UI_MIN_TARGET, type FocusDescription, type FocusEvent, type UiAnchor} from '@this-rs/3d/ui-anchors';
+import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
+import {createAudioOutput} from '@this-rs/3d/audio-output';
+import {sampleSpatialAudio} from '@this-rs/3d/spatial-audio';
+import {createInputActionSampler} from '@this-rs/3d/input-actions';
 import {createWorld, type BodyWrench, type HostSpawn, type Intent, type TickReceipt, type WorldDocument,
   type WorldSnapshot} from '@this-rs/3d/world';
 import type {AssetRevisionPreview} from '@this-rs/3d/asset-revisions';
@@ -383,6 +387,27 @@ assert.ok(first.journal.every(row => row.commands.length === 1));
   assert.equal(ring.describe().focusOrder.length, 1);
   assert.throws(() => projectAnchors([{id: 'tiny', position: [0, 0, 0], label: 'Tiny', role: 'button', target: [UI_MIN_TARGET - 1, 44]}],
     {viewProjection: identity, rect: {left: 0, top: 0, width: 200, height: 100}}), RangeError);
+  // A box that says whether it is ticked, picked by a screen reader: by name, with no key and no place.
+  ring.update(projectAnchors([{id: 'sound', position: [0, 0, 0], label: 'Sound', role: 'checkbox', checked: true}], {viewProjection: identity, rect: {left: 0, top: 0, width: 200, height: 100}}));
+  assert.deepEqual(ring.choose('sound', {activate: false}), [{type: 'focus', from: null, to: 'sound', cause: 'direct'}]);
+  const description: FocusDescription = ring.describe();
+  assert.equal(description.focusOrder[0]?.checked, true);
+  // The mirror and the audio output are typed for a page, and refuse what is not one.
+  const inPage = (stage: HTMLElement, context: AudioContext, bell: AudioNode): string[] => {
+    const mirror = createAnchorMirror(stage, {label: 'The board', position: (at, of) => `${at}/${of}`, onChoose: (id, event) => { if (event.detail) ring.pointer({x: event.clientX, y: event.clientY}); else ring.choose(id); }, onFocus: id => { ring.choose(id, {activate: false}); }});
+    const output = createAudioOutput(context, {glide: .05});
+    output.attach('bell', bell);
+    output.apply(sampleSpatialAudio({position: [0, 0, 0], forward: [0, 0, -1], up: [0, 1, 0]}, [{id: 'bell', position: [1, 0, 0]}]));
+    return [...mirror.update(description), ...output.sources];
+  };
+  assert.equal(typeof inPage, 'function');
+  assert.throws(() => createAnchorMirror(undefined as unknown as HTMLElement, {label: 'Nowhere'}), TypeError);
+  assert.throws(() => createAudioOutput(undefined as unknown as AudioContext), TypeError);
+  // A key struck for less than a tick, told as both when asked to.
+  const strike = [{type: 'digital', kind: 'keyboard', device: 'main', control: 'Enter', down: true, epoch: 0}, {type: 'digital', kind: 'keyboard', device: 'main', control: 'Enter', down: false, epoch: 0}] as const;
+  const binding = [{kind: 'keyboard', control: 'Enter', action: 'ui.activate'}] as const;
+  assert.deepEqual(createInputActionSampler(binding, {pulses: true}).sample(1, strike).pressed, ['ui.activate']);
+  assert.deepEqual(createInputActionSampler(binding).sample(1, strike).pressed, []);
 }
 const rest: Pose = {hip: {rotation: [0, 0, 0, 1], position: [0, 1, 0]}};
 assert.deepEqual(blendPoses(rest).hip?.position, [0, 1, 0]);

@@ -54,6 +54,25 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
     const wrong = await page.evaluate(() => ({...window.devices.state(), said: document.getElementById('prompt').textContent, same: window.devices.report().same}));
     assert.deepEqual([wrong.right, wrong.done, wrong.same], [false, false, false]);
     assert.match(wrong.said, /haut.*droite/);
+    // A gamepad as the browser tells of one, made up: the button that wakes it up is not a step.
+    await page.evaluate(() => {
+      window.pad = {id: 'Made up (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', buttons: Array.from({length: 17}, () => ({pressed: false, touched: false, value: 0})), axes: [.04, -.02, 0, 0]};
+      navigator.getGamepads = () => [null, window.pad, null, null];
+      window.devices.begin('gamepad');
+    });
+    const buttons = {left: 14, right: 15, up: 12, down: 13, activate: 0};
+    const pad = (index, pressed) => page.evaluate(([at, down]) => { window.pad.buttons[at] = {pressed: down, touched: down, value: down ? 1 : 0}; }, [index, pressed]).then(() => wait(40));
+    await page.evaluate(() => { window.pad.buttons[0].pressed = true; window.devices.begin('gamepad'); }); await wait(60); await pad(0, false);
+    for (const step of STEPS) { for (const command of step) await pad(buttons[command], true); for (const command of [...step].reverse()) await pad(buttons[command], false); }
+    assert.equal(await page.evaluate(() => window.devices.state().wantsStick), true, JSON.stringify(await page.evaluate(() => window.devices.state())));
+    for (const x of [.3, .8, 1, .5, .04]) { await page.evaluate(value => { window.pad.axes[0] = value; }, x); await wait(40); }
+    const padded = await page.evaluate(() => window.devices.report());
+    assert.deepEqual([padded.same, padded.history, padded.pad?.mapping], [true, inject('gamepad').history.join(' '), 'standard'], JSON.stringify(padded));
+    // One whose layout the browser does not know is named, and nothing is guessed from it.
+    await page.evaluate(() => { window.pad.mapping = ''; window.pad.index = 1; window.devices.begin('gamepad'); });
+    await pad(15, true); await pad(15, false);
+    assert.deepEqual((await page.evaluate(() => window.devices.state())).history, []);
+    assert.match(await page.locator('#note').textContent(), /Made up/);
     assert.deepEqual(errors, []);
     if (process.env.SHOT) { await page.evaluate(() => window.devices.begin('touch')); await wait(80); await page.screenshot({path: process.env.SHOT}); }
     console.log(`Devices page: OK (${browser.version()}; ${report.trusted} touches, shortest press ${report.shortestPressMs} ms)`);

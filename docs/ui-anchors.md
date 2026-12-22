@@ -2,8 +2,9 @@
 
 `@this-rs/3d/ui-anchors` is an optional presentation port with no DOM,
 renderer or world access. It answers two questions a host UI has: where on
-screen is this world point, and which target has focus. The host owns the
-elements, the styling and the screen reader; it mirrors what this port says.
+screen is this world point, and which target has focus. `@this-rs/3d/ui-mirror`
+turns the answer into the elements that a screen reader reads; the host owns
+their styling.
 
 ```js
 import {createFocusRing, projectAnchors} from '@this-rs/3d/ui-anchors';
@@ -15,7 +16,7 @@ const ring = createFocusRing();
 ring.update(projected);                  // focus on an anchor that left the view is dropped
 ring.apply(inputSample);                 // 'ui.next', 'ui.left', 'ui.activate', … from input-actions
 ring.pointer({x: event.clientX, y: event.clientY});   // tap or click
-ring.describe();                         // roles, names and order to mirror into the accessible UI
+ring.describe();                         // roles, names and order, for the mirror below
 ```
 
 ## Rules
@@ -34,15 +35,55 @@ ring.describe();                         // roles, names and order to mirror int
   moves. With nothing focused, any move focuses the first target.
 - **Activation** needs a focused target. A tap focuses and activates the
   target under it, the nearest to the camera when several overlap.
+- **By name.** `ring.choose(id, {activate})` focuses a target that something
+  else than a key or a finger has picked, such as a screen reader, with cause
+  `direct`; `activate: false` only focuses it.
+- **A box** says whether it is ticked: `checked` on an anchor of role
+  `checkbox`, and on no other. The port never ticks it: the host does, when
+  it has seen the activation.
 - **Loss.** When the focused anchor leaves the view or is disabled, focus is
   dropped with cause `unavailable`; it is never moved to a neighbour. While
   the window has lost focus (`sample.focused === false`) nothing is applied.
 - Every call returns the events it caused, in order; `snapshot()` and
   `restore()` carry the focused identifier.
 
+## The mirror
+
+```js
+import {createAnchorMirror} from '@this-rs/3d/ui-mirror';
+
+const mirror = createAnchorMirror(document.getElementById('stage'), {
+  label: 'The board',
+  onChoose(id, event) { event.detail ? ring.pointer({x: event.clientX, y: event.clientY}) : ring.choose(id); },
+  onFocus(id) { ring.choose(id, {activate: false}); },
+});
+mirror.update(ring.describe());          // after every change of the ring
+```
+
+It makes a `<button>`, `<a>` or `<input type="checkbox">` for each target, a
+live region for each `status` and a `<span>` for each `label`, over the stage
+at the place of the anchor. Style them, or leave them transparent over the
+canvas; do not hide them.
+
+What a reader needs of it is not what one would write first. Each of these
+was found with one running, and is held by a controlled defect:
+
+- **An element lasts as long as its anchor.** Remade at each change, as a
+  first version did, a status is never announced and the target in focus is
+  read again from the start.
+- **The stage is an `application` and the targets are in a `toolbar`.** Alone,
+  the first leaves Orca reading a page: it keeps the arrows and the letters to
+  itself and the game never sees them.
+- **Tab stops once.** The way in is the target in focus, else the first; from
+  there Tab is the ring's. With `wrap: false` it leaves at the last target.
+- **A reader activates without a key or a place.** The click it makes has no
+  coordinates: `ring.pointer` finds nothing there, `ring.choose` does.
+- **Focus that is lost goes to the stage**, which says its name, not to the
+  top of the page.
+
 ## Verified
 
-`cd web && node --test test/ui-anchors.test.mjs` (6 tests):
+`cd web && node --test test/ui-anchors.test.mjs` (7 tests):
 
 - positions equal those of the Three adapter's own `projectScenePoint` for
   120 random points under a perspective and an orthographic camera, on screen
@@ -61,17 +102,38 @@ ring.describe();                         // roles, names and order to mirror int
   with no UI.
 
 `CHROME_PATH=… node scripts/ui-anchors-browser.cjs` runs the same anchors in
-a real Chrome: the description mirrored into `<button>`, `<a>` and
-`<input type="checkbox">` gives each role and name in the browser's own
-accessibility tree, with the disabled button exposed as disabled; every
-target is on screen where announced, at least 24 CSS pixels a side, and
-topmost at its centre; real key presses and real touches produce the history
-the headless ring produces, and DOM focus ends where the ring says.
+a real Chrome: the mirror gives each role and name in the browser's own
+accessibility tree, with the disabled button exposed as disabled and the box
+as ticked or not; every target is on screen where announced, at least 24 CSS
+pixels a side, and topmost at its centre; real key presses and real touches
+produce the history the headless ring produces, DOM focus ends where the ring
+says, and an element is the same one from beginning to end.
+
+### With a screen reader
+
+`node scripts/screen-reader.mjs` goes through the same eleven targets with
+Orca 46.1 in three browser engines, with real keys on a real display. What is
+checked is what the reader says, and that the history of the ring is the one
+it has without a reader: no key kept, none taken twice.
+
+| Asked | Chrome 158 (Blink) | Firefox 162 (Gecko) | WebKitGTK 2.52.6 |
+| --- | --- | --- | --- |
+| Tab into the board, arrows, Tab on to the box | name and role of each target | same | same |
+| place in the order, "2 of 11" | said | said | **not said** |
+| Return on the box, ticked by the host | "checked" | "checked" | "checked" |
+| a status changes | "Score: 41", once | same | **not said** |
+| a letter that the game uses | reaches the game | same | **kept by the reader** until Orca+Z |
+| Tab at the last target, Shift+Tab back | leaves, comes back to it | same | same |
+| the target in focus goes away | "The board", the stage | same | same |
+| the reader's own default action | focuses and activates | same | same |
+
+The three gaps of WebKitGTK are in the script as they are here: the day one of
+them is closed, it fails and says which.
 
 ## Limits
 
-- The browser check is Chrome only, and reads the accessibility tree; no
-  screen reader was run and no person tested it.
+- One reader, Orca, on Linux. NVDA, JAWS, VoiceOver and TalkBack were not run,
+  and no blind person tried it. Safari is not WebKitGTK.
 - No occlusion, no text layout, no scrolling, no hover, no drag.
 - Directional navigation is a nearest-target rule, not a platform's own.
-- The port does not create elements: an unmirrored description helps nobody.
+- A description that is not mirrored helps nobody.
