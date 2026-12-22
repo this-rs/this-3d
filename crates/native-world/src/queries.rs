@@ -23,6 +23,9 @@ const MAX_TURN: f64 = 2. * std::f64::consts::PI;
 /// Two targets no further apart than this along a sweep are met together: the
 /// first in the order answers.
 const TIE: f64 = 1e-6;
+/// What single precision may leave between two faces of one plane for a ray, for
+/// each metre to the furthest number of it.
+const RAY_TIE: f64 = 2.5e-7;
 const EVERY: [u16; 2] = [u16::MAX; 2];
 const NO_TURN: Q = [0., 0., 0., 1.];
 
@@ -744,10 +747,8 @@ impl<'a> Solids<'a> {
         let long = norm(direction);
         let unit = direction.map(|v| v / long);
         let ray = Ray::new(vec3(origin), vec3(unit));
-        let mut nearest: Option<Hit> = None;
-        // The order of the world breaks exact ties of the distance.
-        for solid in solids {
-            let met = match (solid.collider, &solid.geometry) {
+        let met = solids.iter().filter_map(|solid| {
+            let (distance, normal) = match (solid.collider, &solid.geometry) {
                 (Some(collider), _) => {
                     let collider = &self.physics.colliders[collider];
                     collider
@@ -758,33 +759,29 @@ impl<'a> Solids<'a> {
                                 f64::from(hit.time_of_impact),
                                 hit.normal.to_array().map(f64::from),
                             )
-                        })
+                        })?
                 }
-                (None, Geometry::Convex(limb)) => ray_at(&limb.placed, origin, unit, most),
-                (None, Geometry::Sheet(_)) => None,
+                (None, Geometry::Convex(limb)) => ray_at(&limb.placed, origin, unit, most)?,
+                (None, Geometry::Sheet(_)) => return None,
             };
-            let Some((distance, normal)) = met else {
-                continue;
-            };
-            let known = nearest.as_ref().and_then(|hit| hit.distance);
             let length = norm(normal);
-            if !within([distance], 0., most)
-                || known.is_some_and(|known| distance >= known)
-                || !length.is_finite()
-                || length == 0.
-            {
-                continue;
-            }
-            let facing = if dot(normal, unit) > 0. { -1. } else { 1. };
-            nearest = Some(Hit {
-                tick: Some(spec.tick),
-                distance: Some(distance),
-                position: Some(plus(origin, times(unit, distance))),
-                normal: Some(Some(told(normal.map(|v| facing * v / length)))),
-                ..solid.named(spec.targets.is_some())
-            });
-        }
-        nearest
+            (within([distance], 0., most) && length.is_finite() && length > 0.)
+                .then(|| (solid, distance, normal.map(|v| v / length)))
+        });
+        let met: Vec<_> = met.collect();
+        let least = met.iter().map(|met| met.1).reduce(f64::min)?;
+        // Of those met together, the first in the order of the world.
+        let furthest = origin.iter().fold(0., |most: f64, v| most.max(v.abs()));
+        let tie = RAY_TIE * (1. + furthest + least);
+        let (solid, distance, normal) = met.into_iter().find(|met| met.1 <= least + tie)?;
+        let facing = if dot(normal, unit) > 0. { -1. } else { 1. };
+        Some(Hit {
+            tick: Some(spec.tick),
+            distance: Some(distance),
+            position: Some(plus(origin, times(unit, distance))),
+            normal: Some(Some(told(normal.map(|v| facing * v)))),
+            ..solid.named(spec.targets.is_some())
+        })
     }
 }
 /// No negative zero.

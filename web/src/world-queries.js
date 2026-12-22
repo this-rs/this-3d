@@ -23,6 +23,10 @@ const QUERY_LIMIT=10_000, MAX_TOUCHING_MARGIN=.1, MAX_MESH_TRIANGLES=1024, MAX_T
 const TIE=1e-6;
 // The backend casts rays in single precision: a solid is looked at when the ray passes this near its bounds.
 const RAY_PAD=.05;
+// Rays are the backend's, in single precision: this much, for each metre to the
+// furthest number of it, is what it may leave between two faces of one plane
+// (measured, for a ray up to sixty degrees off their normal).
+const RAY_TIE=2.5e-7;
 const FAMILIES=['bodies','actors','limbs','terrain'], NO_TURN=[0,0,0,1], EVERY=[0xffff,0xffff];
 const xyz=({x,y,z})=>[x,y,z], pt=([x,y,z])=>({x,y,z});
 const plus=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], minus=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], times=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
@@ -223,18 +227,21 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     const length=Math.hypot(...direction);
     if(length<1e-9)throw new TypeError('Degenerate world ray direction');
     const unit=direction.map(value=>value/length), ray=new R.Ray(pt(origin),pt(unit));
-    let nearest;
-    // Lexical ID and authored part order break exact ties of the distance.
-    for(const {solid} of candidates(filters,[origin.map(v=>v-RAY_PAD),origin.map(v=>v+RAY_PAD)],times(unit,maxDistance)).sort((a,b)=>inOrder(a.solid,b.solid))){
+    const met=[];
+    let least=Infinity;
+    for(const {solid} of candidates(filters,[origin.map(v=>v-RAY_PAD),origin.map(v=>v+RAY_PAD)],times(unit,maxDistance))){
       const hit=solid.kind==='limb'?rayAtLimb(solid,origin,unit,maxDistance):solid.collider.castRayAndGetNormal(ray,maxDistance,false);
-      if(!hit||!finite(hit.timeOfImpact,0,maxDistance)||(nearest&&hit.timeOfImpact>=nearest.distance))continue;
+      if(!hit||!finite(hit.timeOfImpact,0,maxDistance))continue;
       const normal=xyz(hit.normal), norm=Math.hypot(...normal);
       if(!Number.isFinite(norm)||norm===0)continue;
-      const facing=dot(normal,unit)>0?-1:1, distance=hit.timeOfImpact;
-      nearest={...named(filters.families,solid),tick:tickNow(),distance,position:origin.map((value,i)=>value+unit[i]*distance),
-        normal:normal.map(value=>facing*value/norm||0)};
+      least=Math.min(least,hit.timeOfImpact);
+      met.push({solid,distance:hit.timeOfImpact,normal:normal.map(value=>value/norm)});
     }
-    return nearest;
+    if(!met.length)return undefined;
+    // Of those met together, the first in the order of the world: by ID, then by part.
+    const tie=RAY_TIE*(1+Math.max(...origin.map(Math.abs))+least);
+    const {solid,distance,normal}=met.filter(({distance})=>distance<=least+tie).sort((a,b)=>inOrder(a.solid,b.solid))[0], facing=dot(normal,unit)>0?-1:1;
+    return {...named(filters.families,solid),tick:tickNow(),distance,position:origin.map((value,i)=>value+unit[i]*distance),normal:normal.map(value=>facing*value||0)};
   };
 
   // --- The volume of a query: convex pieces around a centre.

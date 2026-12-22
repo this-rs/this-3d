@@ -54,10 +54,7 @@ impl Surface {
 }
 
 fn corners(vertices: &[f64]) -> Vec<V> {
-    vertices
-        .chunks_exact(3)
-        .map(|v| [v[0], v[1], v[2]])
-        .collect()
+    vertices.as_chunks::<3>().0.to_vec()
 }
 /// In the precision of the physics.
 fn single(v: V) -> V {
@@ -145,8 +142,10 @@ pub fn read(surfaces: &[Surface]) -> Result<Surfaces<'_>, Error> {
 }
 fn sheet(corners: &[V], triangles: &[usize]) -> Vec<Face> {
     triangles
-        .chunks_exact(3)
-        .map(|t| [t[0], t[1], t[2]].map(|i| single(corners[i])))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| t.map(|i| single(corners[i])))
         .collect()
 }
 /// The triangles of a sheet that was put somewhere.
@@ -167,8 +166,10 @@ fn listed_collider(vertices: &[f64], triangles: &[usize]) -> Result<ColliderBuil
     collider(
         corners(vertices).into_iter().map(vec3).collect(),
         triangles
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]].map(|i| i as u32))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|i| i as u32))
             .collect(),
     )
 }
@@ -224,7 +225,7 @@ impl Mesh {
             && triangles.len().is_multiple_of(3)
             && triangles.len() <= 3 * MAX_QUERY_TRIANGLES
             && triangles.iter().all(|&i| i < vertices.len() / 3)
-            && triangles.chunks_exact(3).all(|t| {
+            && triangles.as_chunks::<3>().0.iter().all(|t| {
                 (0..3).all(|k| {
                     let side = (t[k], t[(k + 1) % 3]);
                     side.0 != side.1 && sides.insert(side)
@@ -234,8 +235,10 @@ impl Mesh {
         read.then(|| {
             let corners = corners(vertices);
             triangles
-                .chunks_exact(3)
-                .map(|t| [t[0], t[1], t[2]].map(|i| corners[i]))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| t.map(|i| corners[i]))
                 .collect()
         })
     }

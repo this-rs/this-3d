@@ -11624,6 +11624,50 @@
    "fails": [
     "not ok 4 - two actors born one inside the other walk apart"
    ]
+  },
+  {
+   "id": "ray-told-by-the-last-bit",
+   "issue": 328,
+   "why": "Of a slab and the ground flush with it, a ray is told the one that single precision puts nearer.",
+   "file": "web/src/world-queries.js",
+   "find": "const RAY_TIE=2.5e-7;",
+   "replace": "const RAY_TIE=0;",
+   "tests": [
+    "test/native-families.test.mjs"
+   ],
+   "fails": [
+    "of the faces of one plane a ray is told the first in the order"
+   ]
+  },
+  {
+   "id": "ray-tie-of-a-millimetre",
+   "issue": 328,
+   "why": "What stands a millimetre nearer on a ray is taken for met together with what lies behind.",
+   "file": "web/src/world-queries.js",
+   "find": "const RAY_TIE=2.5e-7;",
+   "replace": "const RAY_TIE=1e-3;",
+   "tests": [
+    "test/native-families.test.mjs"
+   ],
+   "fails": [
+    "of the faces of one plane a ray is told the first in the order"
+   ]
+  },
+  {
+   "id": "native-ray-told-by-the-last-bit",
+   "issue": 328,
+   "why": "The native runner tells of two flush faces the one that single precision puts nearer.",
+   "file": "crates/native-world/src/queries.rs",
+   "find": "const RAY_TIE: f64 = 2.5e-7;",
+   "replace": "const RAY_TIE: f64 = 0.;",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
+   ],
+   "fails": [
+    "of the faces of one plane a ray is told the first in the order"
+   ]
   }
  ]
 }

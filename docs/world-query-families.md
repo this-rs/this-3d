@@ -21,7 +21,11 @@ if (hit?.kind === 'limb') wound(hit.id, hit.limb);    // 'body' | 'actor' | 'lim
   document lists them, then the ground, whatever the order of `targets` and
   whatever the order in which the document lists them. An overlap lists its
   hits in that order and `maxHits` cuts that one list. A ray or a sweep returns
-  the nearest; of what is met together, the first in that order.
+  the nearest; of what is met together, the first in that order. For a ray that
+  is what lies within a quarter of a micrometre for each metre to the furthest
+  number of it: a slab laid flush with the ground answers for the ground, however
+  its thickness rounds. A ray that grazes them (over sixty degrees off their
+  normal) may still tell two faces of one plane apart.
 - **A body** is an authored simulation body, with its `mode` and its parts;
   one whose shape is a [surface](world-surfaces.md) is a body like any other.
   Sensors are never read.

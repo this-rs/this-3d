@@ -165,6 +165,29 @@ test('queries of every kind, on every family, answer the same in both',{skip},as
   t.diagnostic('3,840 queries in 16 worlds: '+JSON.stringify(most));
 });
 
+test('of the faces of one plane a ray is told the first in the order, however their numbers round; a millimetre nearer is nearer',async t=>{
+  // Floors laid flush with the ground, thin to thick, at any place, each with a twin of another thickness; and one a millimetre up.
+  const bodies=[], rays=[], half=(...halfExtents)=>({kind:'box',halfExtents});
+  for(let i=0;i<60;i++){
+    const at=(i%2?1:-1)*(i*i*.27+i*.71), thick=.05+i*.0517, twin=.03+(59-i)*.0391, id=String(i).padStart(2,'0');
+    bodies.push({id:'b'+id,position:[at,-thick,5],shape:half(.5,thick,.5)},{id:'a'+id,position:[at,-twin,5],shape:half(.5,twin,.5)},{id:'z'+id,position:[at,.001-twin,9],shape:half(.5,twin,.5)},{id:'c'+id,position:[at,-thick,9],shape:half(.5,thick,.5)});
+    const high=2+i*.317;
+    for(const [where,z] of [['flush',5],['up',9]])for(const [way,x,back] of [['down',0,0],['slant',.3,-.2]])
+      rays.push({id:where+'-'+way+'-'+id,tick:1,origin:[at-x*high,high,z-back*high],direction:[x,-1,back],maxDistance:60,targets:['bodies','terrain']});
+  }
+  const world={format:'this.world/1',scene:{version:'2',nodes:bodies.map(({id,position})=>({id,position,primitive:{kind:'sphere',radius:.1}}))},simulation:{bodies:bodies.map(({id,shape})=>({id,mode:'fixed',shape}))}};
+  // The runner answers sixty-four rays at a time.
+  for(let from=0;from<rays.length;from+=60){
+    const fixture={format:'this-3d.native-conformance/1',ticks:1,rays:rays.slice(from,from+60),world}, web=await worldTrace(createWorld,fixture), native=RUNNER&&nativeTrace(RUNNER,fixture);
+    for(const trace of [web,native].filter(Boolean))for(const {id,hit} of trace.rays){
+      const [where,,number]=id.split('-');
+      deepEqual([hit.kind,hit.id],['body',(where==='up'?'z':'a')+number],(trace===web?'World ':'native ')+id);
+    }
+    if(native)agree(native,web,{});
+  }
+  t.diagnostic(rays.length+' rays');
+});
+
 test('the native runner refuses what the World refuses',{skip},async()=>{
   const flat={kind:'mesh',vertices:[0,0,0,1,0,0,0,0,1],triangles:[0,1,2]}, sim=f=>f.world.simulation, actor=(f,id)=>sim(f).actors.find(a=>a.id===id);
   const documents={
