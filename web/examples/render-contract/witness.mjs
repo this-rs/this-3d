@@ -16,21 +16,21 @@ import {interior, linearToSrgb, litOracle, settled, srgbToLinear} from './lit.mj
 const DEPTH = {flat: 1e-4, ball: .02, round: .02};
 const SILHOUETTE = 6;      // pixels per frame that may differ, all of them on an edge of the reference
 const OTHER_SURFACE = .1;  // a depth this far off is another surface, not an inaccuracy
-const SPARKS = 6;          // pixels in which a lamp smaller than one shows in glass
 // Colour. Since its version 186 Three takes from what a surface diffuses what it mirrors, and gives a rough metal the light its
 // facets send to one another as the law here does. The package also accepts Three from 183.2 on, which did neither: there, the
 // same surfaces are a little brighter and rough metals much, and what follows is declared, not wanted.
 //   colour   a matte surface against the tracer; crease: how many pixels may be a blend of two faces of the same box
-//   law      WebGL against the law: a wall, a slab that is turned, a ball; `on` for the matters that need more
-//   apart    what separates the two renderers, on the slab and on the ball: the largest and the mean distance. The tracer's
-//            metals mirror the scene, and it does not widen a highlight by the pixel it is seen through
+//   law      WebGL against the law, which the tracer keeps to a hundredth: a wall, a slab that is turned, a ball; `on` for the
+//            matters that need more
+//   apart    what separates the two renderers on a metal, on the slab and on the ball: the largest and the mean distance. The
+//            tracer's metals mirror the scene
 //   finish   a finish against its formula, at each pixel
 //   glass    the largest and the mean distance between the two renderers
-const SINCE_186 = {colour: 3.5, crease: 6, law: {wall: 1, slab: 2, ball: 4}, on: {iron: {ball: 20}, tin: {ball: 12}, half: {ball: 6}},
-  apart: {satin: [2, 1, 20, 3], gloss: [2, 1, 45, 4], dense: [2, 1, 50, 6], iron: [170, 6, 180, 40], tin: [55, 3, 50, 25], slag: [2, 1, 4, 1.5], half: [35, 2, 55, 12]},
+const SINCE_186 = {colour: 3.5, crease: 6, law: {wall: 1, slab: 2, ball: 4}, on: {iron: {ball: 12}, tin: {ball: 6}},
+  apart: {iron: [170, 6, 180, 40], tin: [55, 3, 50, 25], half: [35, 2, 55, 12]},
   finish: 3, glass: {wall: [1, .6], pane: [5, 4.5], ball: [10, 6]}};
 const BEFORE_186 = {colour: 4.5, crease: 12, law: {wall: 4, slab: 5, ball: 7}, on: {dense: {slab: 12, ball: 14}, iron: {ball: 20}, tin: {slab: 12, ball: 27}, slag: {slab: 30, ball: 32}},
-  apart: {satin: [5, 4, 20, 5], gloss: [5, 4, 45, 6], dense: [12, 11, 50, 15], iron: [170, 6, 180, 40], tin: [55, 10, 65, 25], slag: [30, 29, 32, 28], half: [35, 3, 55, 12]},
+  apart: {iron: [170, 6, 180, 40], tin: [55, 10, 65, 25], half: [35, 3, 55, 12]},
   finish: 5, glass: {wall: [3, 2.8], pane: [6.5, 6], ball: [12, 8]}};
 // A rasteriser may place a vertex a sixteenth of a pixel away from where it is
 // (four sub-pixel bits is all the API promises). On a surface seen at a slant
@@ -155,7 +155,7 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
   const laws = [];
   for (const {name, scene} of matters.frames.filter(frame => wants('matter', frame.name))) {
     const shot = await call('mount', scene, width, height), {edge, ...law} = against(litOracle(scene, width, height, {}, {pixels: true}), shot.pixels);
-    const {slab, ball} = against(litOracle(scene, width, height, {}, {mirror: true}), shot.pixels), row = {frame: name, ...law, ...(edge.pixels ? {edge} : {}), apart: {slab, ball}};
+    const {slab, ball} = against(litOracle(scene, width, height, {}, {mirror: true, pixels: true}), shot.pixels), row = {frame: name, ...law, ...(edge.pixels ? {edge} : {}), apart: {slab, ball}};
     laws.push(row);
     for (const [surface, most] of Object.entries({...limits.law, ...limits.on[name]})) ok(law[surface].worst <= most && law[surface].pixels > 90, `${name}, the ${surface} against the law: ${JSON.stringify(law[surface])}, at most ${most}`);
     if (name === 'shadow') {
@@ -176,22 +176,19 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
   }
 
   // 4. Clear glass, for which there is no short law: the two renderers against each other.
-  const glass = {wall: {pixels: 0, worst: 0, mean: 0}, pane: {pixels: 0, worst: 0, mean: 0}, ball: {pixels: 0, worst: 0, mean: 0}, sparks: 0};
+  const glass = {wall: {pixels: 0, worst: 0, mean: 0}, pane: {pixels: 0, worst: 0, mean: 0}, ball: {pixels: 0, worst: 0, mean: 0}};
   if (wants('glass')) {
     const frame = traced.glass, inside = interior(frame.ids, width, height), {pixels} = await call('mount', scenes.glass.scene, width, height);
     for (let index = 0; index < width * height; index++) {
       const row = glass[['wall', 'pane', 'ball'][frame.ids[index] - 1]];
       if (!row || !inside[index]) continue;
-      const signed = [0, 1, 2].map(k => pixels[3 * index + k] - linearToSrgb(frame.colour[3 * index + k] * colourUnit)), worst = Math.max(...signed.map(Math.abs));
-      // A lamp in the glass is smaller than a pixel: WebGL widens it until it shows.
-      if (row === glass.ball && Math.min(...signed) > 10) { glass.sparks++; continue; }
+      const worst = Math.max(...[0, 1, 2].map(k => Math.abs(pixels[3 * index + k] - linearToSrgb(frame.colour[3 * index + k] * colourUnit))));
       row.pixels++; row.worst = Math.max(row.worst, worst); row.mean += worst;
     }
     for (const name of ['wall', 'pane', 'ball']) {
       const row = glass[name]; row.mean /= row.pixels;
       ok(row.pixels > 90 && row.worst <= limits.glass[name][0] && row.mean <= limits.glass[name][1], `glass, the ${name}: ${JSON.stringify(row)}, declared ${limits.glass[name]}`);
     }
-    ok(glass.sparks > 0 && glass.sparks <= SPARKS, 'the lamp shows in the glass: ' + glass.sparks);
   }
 
   if (wants('context')) {
@@ -242,6 +239,8 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     // What one scene leaves on the context must not show in the next: a trail ends on blended, depth-less draws.
     if (wants('effects', 'trails')) await view({...base, effects: [cases.find(item => item.kind === 'trails').effect]});
     equal(await view(base), plain, 'a scene mounted after a scene with a trail is drawn the same');
+    await call('leave');
+    equal(await view(base), plain, 'a scene mounted where another renderer left the context blending is drawn the same');
     for (const {kind, effect} of cases.filter(item => wants('effects', item.kind))) {
       const on = changed(await view({...base, effects: [effect]}), plain);
       const off = await view({...base, effects: [{...effect, enabled: false}]});
@@ -318,6 +317,6 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     equal(await call('live'), nothingAlive, name + ' leaves nothing alive');
     finished.push(row);
   }
-  if (only) return tidy({three, only, frames: rows, laws, effects, finished});
+  if (only) return tidy({three, only, frames: rows, laws, ...(wants('glass') ? {glass} : {}), effects, finished});
   return tidy({three, renderer: gpuName, frames: rows, laws, glass, lostAndRestored: true, mounts: cycles.length, alive: {busy: cycles[0].busy, idle: cycles[0].idle}, effects, finished});
 }

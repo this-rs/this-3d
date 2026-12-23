@@ -9,10 +9,12 @@ pub use color::{ColorRenderer, render_json_with_samples};
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod caustics;
+mod chart;
 mod facets;
 mod interface;
 mod scene;
 pub mod temporal;
+mod texture;
 mod trace;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod wasm;
@@ -107,32 +109,62 @@ impl Scene {
         }
     }
 
+    /// The ray of a place of the picture, in pixels from its middle, and where it is in the screen bins.
     #[inline]
-    fn primary(&self, px: f64, py: f64, view: View) -> (Ray, f64, Option<trace::Hit>) {
+    fn through(&self, px: f64, py: f64, view: View) -> (Ray, [f64; 2]) {
         let c = &self.camera;
-        let cy = view.cy;
+        let (u, v) = (px / view.cy, py / view.cy);
         if let Some([_, half]) = c.ortho {
             // Parallel rays from the camera plane. The screen bins are in
             // authored half heights, independent of the viewport shape.
-            let (u, v) = (px / cy * view.fit, py / cy * view.fit);
+            let (u, v) = (u * view.fit, v * view.fit);
             let ray = Ray {
                 origin: c.eye + c.right * (u * half) + c.up * (v * half),
                 direction: c.forward,
             };
-            return (ray, 1., self.primary_hit(ray, c.near, c.far, u, v));
+            return (ray, [u, v]);
         }
-        let direction = (c.forward * (cy / c.tan) + c.right * px + c.up * py).normalize();
+        let direction = (c.forward * (view.cy / c.tan) + c.right * px + c.up * py).normalize();
         let ray = Ray {
             origin: c.eye,
             direction,
         };
-        let cosine = direction.dot(c.forward);
-        let hit = self.primary_hit(ray, c.near / cosine, c.far / cosine, px / cy, py / cy);
+        (ray, [u, v])
+    }
+
+    #[inline]
+    fn primary(&self, px: f64, py: f64, view: View) -> (Ray, f64, Option<trace::Hit>) {
+        let c = &self.camera;
+        let (ray, [u, v]) = self.through(px, py, view);
+        let cosine = if c.ortho.is_some() {
+            1.
+        } else {
+            ray.direction.dot(c.forward)
+        };
+        let hit = self.primary_hit(ray, c.near / cosine, c.far / cosine, u, v);
         (ray, cosine, hit)
+    }
+
+    /// The rays of the pixels that a graphics processor shades with this one, of any length: it takes them two by two, from
+    /// the bottom left.
+    fn beside(&self, px: f64, py: f64, [x, y]: [u32; 2], view: View) -> [Ray; 2] {
+        let step = |k: u32| if k.is_multiple_of(2) { 1. } else { -1. };
+        let up = (view.cy * 2.) as u32 - 1 - y;
+        let c = &self.camera;
+        [(step(x), 0.), (0., step(up))].map(|(dx, dy)| {
+            if c.ortho.is_some() {
+                return self.through(px + dx, py + dy, view).0;
+            }
+            Ray {
+                origin: c.eye,
+                direction: c.forward * (view.cy / c.tan) + c.right * (px + dx) + c.up * (py + dy),
+            }
+        })
     }
 
     fn compatible(&self, old: &Scene) -> bool {
         self.lights == old.lights
+            && self.skins == old.skins
             && self.objects.len() == old.objects.len()
             && self.objects.iter().zip(&old.objects).all(|(a, b)| {
                 a.name == b.name
@@ -167,8 +199,8 @@ impl Scene {
         let primary = |px, py| self.primary(px, py, view);
         for y in 0..height {
             for x in 0..width {
-                let px = f64::from(x) + 0.5 - cx;
-                let py = cy - (f64::from(y) + 0.5);
+                let px = f64::from(x) + 0.5 - cx + self.aside[0];
+                let py = cy - (f64::from(y) + 0.5) + self.aside[1];
                 let i = (y * width + x) as usize;
                 let (ray, cosine, hit) = primary(px, py);
                 let mut uniform = true;
@@ -180,7 +212,10 @@ impl Scene {
                         let (subray, _, subhit) = primary(px + dx, py + dy);
                         uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
                         let place = [x, y, k as u32 + 1];
-                        sum += subhit.map_or_else(trace::sky, |h| self.shade(subray, h, place));
+                        sum += subhit.map_or_else(trace::sky, |h| {
+                            let beside = || self.beside(px + dx, py + dy, [x, y], view);
+                            self.shade(subray, h, place, beside)
+                        });
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
@@ -188,13 +223,13 @@ impl Scene {
                     continue;
                 };
                 if samples == 1 {
-                    frame.color[i] = self.shade(ray, hit, [x, y, 0]).as_vec3().to_array();
+                    let beside = || self.beside(px, py, [x, y], view);
+                    let light = self.shade(ray, hit, [x, y, 0], beside);
+                    frame.color[i] = light.as_vec3().to_array();
                 }
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
-                let surface = self.objects[hit.object].surface;
-                if uniform && surface.transmit == 0. && surface.metal == 0. && surface.opacity == 1.
-                {
+                if uniform && !self.relies(hit.object) {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -272,8 +307,16 @@ pub struct Renderer {
     last_samples: u32,
     meshes: scene::MeshCache,
     facets: Option<u32>,
+    aside: [f64; 2],
 }
 impl Renderer {
+    /// Look at another place of each pixel than its centre, this far from it to
+    /// the right and up: what shows within reach of it.
+    #[doc(hidden)]
+    pub fn look_aside(&mut self, by: [f64; 2]) {
+        self.aside = by;
+    }
+
     /// How many facets of a rough clear body each sample looks through: a
     /// power of two up to 1024, 16 unless told otherwise. More of them, less
     /// grain, and as much more time on the pixels that show such a body.
@@ -334,6 +377,7 @@ impl Renderer {
         }
         let mut scene = Scene::parse_with(source, &mut self.meshes)?;
         scene.facets = self.facets.unwrap_or(scene.facets);
+        scene.aside = self.aside;
         let same_size = self
             .last
             .as_ref()

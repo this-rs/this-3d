@@ -9,7 +9,8 @@
 //! Only `+ - * /`, `sqrt` and comparisons are used here, in a fixed order:
 //! the build and the traversal give the same bits natively and on wasm32.
 use super::{Result, check};
-use glam::DVec3 as V;
+use crate::texture::{Spec, Texels, Usage};
+use glam::{DVec2, DVec3 as V};
 use std::sync::{Arc, OnceLock};
 
 /// Largest leaf. Smaller leaves cost more nodes than they save tests.
@@ -34,6 +35,9 @@ pub(crate) struct Source {
     pub positions: Vec<f64>,
     pub indices: Vec<u32>,
     pub normals: Option<Vec<f64>>,
+    /// Two texture coordinates a vertex, and three channels of colour.
+    pub uvs: Option<Vec<f64>>,
+    pub colors: Option<Vec<f64>>,
     pub clockwise: bool,
 }
 
@@ -66,8 +70,12 @@ pub(crate) struct Mesh {
     closed: OnceLock<bool>,
 }
 
+/// A place on a mesh: its triangle, and the shares of the three corners there.
+pub(crate) type Patch = (u32, [f64; 3]);
+
 pub(crate) struct TriangleHit {
     pub t: f64,
+    pub patch: Patch,
     /// Unit-frame covectors: geometric (front side) and interpolated.
     pub normal: V,
     pub shading: V,
@@ -425,10 +433,44 @@ impl Mesh {
         let [na, nb, nc] = self.normals[i];
         Some(TriangleHit {
             t: max,
+            patch: (i as u32, [u, v, w]),
             normal: (b - a).cross(c - a),
             shading: na * u + nb * v + nc * w,
             front,
         })
+    }
+
+    /// Texture coordinates at a place, and what each rises by in the unit frame along its triangle.
+    pub fn chart(&self, (triangle, shares): Patch) -> Option<(DVec2, V, V)> {
+        let uvs = self.source.uvs.as_ref()?;
+        let i = triangle as usize;
+        let at = self.faces[i].map(|v| DVec2::new(uvs[2 * v as usize], uvs[2 * v as usize + 1]));
+        let [a, b, c] = self.triangles[i];
+        // The gradient of what is linear on the triangle: of each corner, across the side in front of it.
+        let n = (b - a).cross(c - a);
+        let by = [c - b, a - c, b - a].map(|side| n.cross(side) / n.length_squared());
+        let sum = |of: fn(DVec2) -> f64| (0..3).map(|k| by[k] * of(at[k])).sum::<V>();
+        let uv = (0..3).map(|k| at[k] * shares[k]).sum();
+        Some((uv, sum(|t| t.x), sum(|t| t.y)))
+    }
+    /// The colour of the vertices there.
+    pub fn color(&self, (triangle, shares): Patch) -> Option<V> {
+        let colors = self.source.colors.as_ref()?;
+        let of = |v: u32| V::from_slice(&colors[3 * v as usize..3 * v as usize + 3]);
+        let at = self.faces[triangle as usize].map(of);
+        Some((0..3).map(|k| at[k] * shares[k]).sum())
+    }
+    /// The interpolated normal where a point of the plane of a triangle is, inside it or not. Nothing where all three agree.
+    pub fn bends(&self, (triangle, _): Patch, point: V) -> Option<V> {
+        let i = triangle as usize;
+        let [a, b, c] = self.normals[i];
+        if a == b && b == c {
+            return None;
+        }
+        let [p, q, r] = self.triangles[i].map(|corner| corner - point);
+        let n = (q - p).cross(r - p);
+        let share = |x: V, y: V| x.cross(y).dot(n) / n.length_squared();
+        Some(a * share(q, r) + b * share(r, p) + c * share(p, q))
     }
 
     /// For a closed mesh: the nearest surface along a fixed direction is seen
@@ -472,16 +514,34 @@ impl Geometry {
 pub(crate) struct MeshCache {
     kept: Vec<Geometry>,
     live: Vec<Geometry>,
+    /// The textures of the last admitted scene, and those of the one that is being read.
+    worn: Vec<Arc<Texels>>,
+    wearing: Vec<Arc<Texels>>,
     /// Hierarchies built since creation.
     pub builds: usize,
 }
 impl MeshCache {
     pub fn begin(&mut self) {
         self.live.clear();
+        self.wearing.clear();
     }
     /// Only a fully admitted scene replaces the retained set.
     pub fn commit(&mut self) {
         self.kept = std::mem::take(&mut self.live);
+        self.worn = std::mem::take(&mut self.wearing);
+    }
+    /// The texels of a texture as one kind of reader has them, made once.
+    pub fn texels(&mut self, spec: Spec, usage: Usage) -> Arc<Texels> {
+        let same = |t: &&Arc<Texels>| t.is(&spec, usage);
+        if let Some(t) = self.wearing.iter().find(same) {
+            return t.clone();
+        }
+        let made = match self.worn.iter().find(same) {
+            Some(t) => t.clone(),
+            None => Arc::new(Texels::new(spec, usage)),
+        };
+        self.wearing.push(made.clone());
+        made
     }
     pub fn get(&mut self, source: Source) -> Result<Geometry> {
         if let Some(g) = self.live.iter().find(|g| g.0.source == source) {
@@ -509,6 +569,8 @@ mod tests {
             positions: positions.to_vec(),
             indices: indices.to_vec(),
             normals: None,
+            uvs: None,
+            colors: None,
             clockwise: false,
         })
         .unwrap()
@@ -605,6 +667,8 @@ mod tests {
             positions: positions.to_vec(),
             indices: vec![0, 1, 3, 2, 2, 2],
             normals: None,
+            uvs: None,
+            colors: None,
             clockwise: false,
         });
         assert!(refused.err().unwrap().contains("nonzero area"));
@@ -634,6 +698,8 @@ mod tests {
             positions: t.source.positions.clone(),
             indices: t.source.indices.clone(),
             normals: None,
+            uvs: None,
+            colors: None,
             clockwise: true,
         })
         .unwrap();
@@ -658,6 +724,8 @@ mod tests {
             positions: positions.to_vec(),
             indices: vec![0, 1, 2],
             normals: Some(vec![1., 0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 1.]),
+            uvs: None,
+            colors: None,
             clockwise: false,
         })
         .unwrap();
@@ -675,6 +743,8 @@ mod tests {
             positions: vec![shift, 0., 0., 1., 0., 0., 0., 1., 0.],
             indices: vec![0, 1, 2],
             normals: None,
+            uvs: None,
+            colors: None,
             clockwise: false,
         };
         let mut cache = MeshCache::default();

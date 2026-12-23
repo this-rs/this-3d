@@ -109,8 +109,9 @@ The tracer had another one before: Lambert's for the body and a highlight of its
 own, so that the same metal was not the same in both, and even a matte wall
 differed by 3 bytes. It has it twice, on the processor
 (`crates/optics/src/interface.rs`) and in its shader
-(`web/src/optics-shader.js`), where two fits stand for the integrals `E` needs,
-to 0.004 and 0.005 of them.
+(`web/src/optics-shader.js`). Both read the integrals that `E` needs in a table of 16
+steps of roughness by 16 of the cosine of the view, as Three does; it stops half a
+step short of its ends, so that a rough metal seen head-on lacks a hundredth.
 
 Like glTF's, the law gives too much light at a slant: a glossy white body lit
 from all around sends back up to a quarter more than it gets when seen at 84°,
@@ -121,14 +122,13 @@ and 1 % at most within 53°.
 - **An oracle** (`web/examples/render-contract/law.mjs`, `lit.mjs`) works out
   each pixel with neither renderer: it takes from Three's ray caster only which
   triangle of a box or mesh a ray meets, meets spheres as spheres, and sums the
-  integrals of the law instead of fitting them. `web/test/render-colour.test.mjs`
+  integrals of the law. `web/test/render-colour.test.mjs`
   holds it to what can be worked out by hand: a white furnace, the peak of a
   highlight, no interface at all, lamps that fall off.
 - **The tracer against the oracle** (`cargo test -p this-3d-optics --test
   matter_reference --test lit_reference`): ten scenes, a few hundred pixels of
-  each, 1 % and a thousandth allowed; the worst takes 0.7 of it (metal of
-  roughness 1), the others 0.3 at most. On the two matte frames of the reference
-  scene, colour within 7·10⁻⁴ and depth within 5.2 µm.
+  each, 1 % and a thousandth allowed; the worst takes 0.07 of it. On the two matte
+  frames of the reference scene, colour within 5·10⁻⁵ and depth within 5.2 µm.
 - **Real WebGL against both** (`node scripts/render-colour-browser.mjs`): scenes
   mounted by `mountSceneV2`, drawn by the browser and read back.
 
@@ -156,27 +156,28 @@ kinds of light. In sRGB bytes, the largest and the mean difference:
 
 | | WebGL against the law: slab | ball | WebGL against the tracer: slab | ball |
 | --- | --- | --- | --- | --- |
-| point lamp; spot; shadow | 0.5 | 2.0; 2.7; 1.7 | 0.5 | 2.0; 2.7; 1.7 |
-| satin (roughness 0.5) | 0.5, 0.4 | 1.9, 0.5 | 0.5, 0.4 | 13, 1.5 |
-| gloss (0.25) | 0.9, 0.4 | 1.8, 0.6 | 0.9, 0.4 | 34, 1.9 |
-| dense (ior 2.2, 0.4) | 0.6, 0.4 | 1.8, 0.7 | 0.6, 0.4 | 41, 4.1 |
-| metal, 0.3 | 0.5, 0.3 | 16, 2.1 | 155, 4.1 | 162, 32 |
-| metal, 0.6 | 0.7, 0.4 | 7.4, 1.5 | 45, 1.3 | 40, 21 |
-| metal, 1 | 1.1, 0.4 | 2.3, 0.6 | 1.1, 0.4 | 2.3, 0.6 |
-| half metal, 0.45 | 0.5, 0.4 | 3.7, 0.8 | 27, 0.9 | 45, 7.7 |
+| point lamp; spot; shadow | 0.5 | 2.0; 2.7; 1.7 | the law | the law |
+| satin (roughness 0.5) | 0.5, 0.4 | 1.9, 0.5 | the law | the law |
+| gloss (0.25) | 0.9, 0.4 | 1.8, 0.6 | the law | the law |
+| dense (ior 2.2, 0.4) | 0.6, 0.4 | 1.8, 0.6 | the law | the law |
+| metal, 0.3 | 0.5, 0.3 | 9.7, 1.2 | 155, 4.1 | 167, 6.4 |
+| metal, 0.6 | 0.5, 0.4 | 3.4, 0.9 | 45, 1.4 | 34, 1.8 |
+| metal, 1 | 0.5, 0.4 | 2.3, 0.5 | the law | the law |
+| half metal, 0.45 | 0.5, 0.4 | 2.3, 0.7 | 27, 0.9 | 23, 1.3 |
 
 The wall is at 0.5 everywhere: half a byte is the rounding of a byte. The first
-two columns have a threshold of 2 on the slab and 4 on the ball (20, 12 and 6
-for the three metals below roughness 1); the last two are declared, in the same
-script, and drift fails it. Two things separate the renderers, and nothing else:
+two columns have a threshold of 2 on the slab and 4 on the ball (12 and 6 for the
+metals of roughness 0.3 and 0.6); the last two are declared, in the same
+script, and drift fails it. One thing separates the renderers, and nothing else:
+**a metal of the tracer mirrors the scene**, dimmed by `(1 − roughness)²`; in
+WebGL a metal mirrors only an environment the scene gives it.
 
-- **A metal of the tracer mirrors the scene**, dimmed by `(1 − roughness)²`; in
-  WebGL a metal mirrors only an environment the scene gives it.
-- **Three makes a curved surface rougher by what its normal turns within a
-  pixel**, so that a highlight smaller than a pixel does not flicker. The oracle
-  can do the same, and is then where the second column says. The tracer does
-  not: at 48 × 32, where a pixel is an eighth of the ball's radius, its
-  highlights are narrower.
+A curved surface is made rougher by what its normal turns within a pixel, so that a
+highlight smaller than a pixel does not flicker. Three does it, by comparing the
+pixels that a graphics processor shades together, two by two; the oracle and the
+tracer compare the same ones, on the plane of the face that is drawn. At 48 × 32,
+where a pixel is an eighth of the ball's radius, a highlight of roughness 0.25 is
+more than twice as wide with it.
 
 Next to the edge of the shadow, which WebGL blurs over the texels of its map, 3
 pixels of 90 are off by more than 8 bytes; everywhere else the shadow is in its
@@ -185,8 +186,7 @@ place. Point and spot lamps cast no shadow in this format.
 **Clear glass** has no short formula once it is a ball, so the renderers are
 compared with each other: the wall behind is at 0.3 byte, a pane 3.3 (mean 3.2),
 a ball 7.2 (mean 4.1). WebGL bends what was drawn behind by a thickness, the
-tracer follows the ray through both faces. The lamp that shows in the ball is
-one or two pixels wider in WebGL; before this, the tracer did not show it.
+tracer follows the ray through both faces.
 
 That is Three's own way with clear bodies, and still the default. Mounted with
 `{light: 'followed'}`, WebGL follows the light through each pixel of them,
@@ -293,7 +293,9 @@ In the same browser run:
   twelve mounts and disposals on one canvas, and after the lost context,
   nothing is alive: no buffer, vertex array, program, shader, renderbuffer,
   texture or framebuffer;
-- the same scene mounted right after a scene with a trail is the same frame.
+- the same scene mounted right after a scene with a trail is the same frame, and so
+  is one mounted on a context that another renderer left blending, writing no depth
+  and showing the far sides.
 
 That run found three defects of `mountSceneV2`, all fixed here:
 
@@ -333,9 +335,9 @@ the double encoding above.
 
 ## Limits
 
-- **Metals and curved highlights differ between the renderers** by what the table
-  says. `clearcoat`, `sheen`, textures and normal maps are not compared: the
-  tracer does not draw them, and says so.
+- **Metals differ between the renderers** by what the table says. Textures, reliefs,
+  varnish, cloth, holes and veils are compared in scenes of their own:
+  [same-picture.md](same-picture.md).
 - A metal of the tracer mirrors as a perfect mirror, dimmed; it does not blur.
   A clear interface does not mirror the scene at all, only lamps.
 - Point and spot lamps cast no shadow. One directional lamp may, from one map:

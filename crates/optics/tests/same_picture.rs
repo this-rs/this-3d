@@ -1,0 +1,151 @@
+//! The same document, the same picture: what Three draws in a browser and what
+//! this tracer draws, for everything that a document says of a surface.
+//!
+//! `fixtures/same-picture-scenes.json` is written by
+//! `web/examples/same-picture/generate.mjs`. What the tracer draws of them is
+//! stored in `fixtures/same-picture-tracer.json`, where real browsers compare
+//! it with WebGL (`web/scripts/same-picture-browser.mjs`): the colour at the
+//! centre of each pixel and, where a small step to the side shows something
+//! else, how far that goes. Rewrite it with
+//! `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test same_picture`.
+use serde_json::{Value, json};
+use this_3d_optics::{Renderer, unrendered};
+
+const SCENES: &str = include_str!("fixtures/same-picture-scenes.json");
+const STORED: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/same-picture-tracer.json"
+);
+/// Places looked at in each pixel, along and across: one of them is its centre.
+const PLACES: i64 = 9;
+const HALF: i64 = PLACES / 2;
+
+struct Image {
+    ids: Vec<u32>,
+    /// Across a flat face it rises evenly from pixel to pixel.
+    nearness: Vec<f64>,
+    /// In bytes of sRGB.
+    colour: Vec<[f64; 3]>,
+}
+fn draw(renderer: &mut Renderer, scene: &str, width: u32, height: u32, aside: [i64; 2]) -> Image {
+    renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
+    renderer
+        .render(scene, width, height, 0., true)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let frame = renderer.guides().unwrap();
+    let shown = |v: f32| {
+        let v = f64::from(v).clamp(0., 1.);
+        255. * if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        }
+    };
+    let straight = scene.contains("\"orthographic\"");
+    let nearness = |z: &f32| {
+        let z = f64::from(*z);
+        if straight { z } else { 1. / z }
+    };
+    Image {
+        ids: frame.ids.clone(),
+        nearness: frame.depth.iter().map(nearness).collect(),
+        colour: frame.color.iter().map(|c| c.map(shown)).collect(),
+    }
+}
+
+/// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
+fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+    let source = frame["scene"].to_string();
+    assert_eq!(
+        unrendered(&source).unwrap(),
+        Vec::<String>::new(),
+        "{}: nothing is left out",
+        frame["name"]
+    );
+    let mut renderer = Renderer::default();
+    let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
+    let looks: Vec<_> = steps()
+        .map(|aside| draw(&mut renderer, &source, width, height, aside))
+        .collect();
+    let count = |v: f64| (v / unit).round().max(0.) as u32;
+    let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
+    for index in 0..(width * height) as usize {
+        let at = |[dx, dy]: [i64; 2]| &looks[((dy + HALF) * PLACES + dx + HALF) as usize];
+        // Where two surfaces meet, or two faces of one: a browser blends them there.
+        let (id, middle) = (at([0, 0]).ids[index], at([0, 0]).nearness[index]);
+        let rises = [[1, 0], [0, 1]].map(|step| at(step).nearness[index] - middle);
+        let edge = steps().any(|[dx, dy]| {
+            let flat = middle + rises[0] * dx as f64 + rises[1] * dy as f64;
+            let look = at([dx, dy]);
+            look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
+        });
+        let reach = if edge || frame["slack"] == 0.5 {
+            HALF
+        } else {
+            1
+        };
+        let here = at([0, 0]).colour[index];
+        let (mut low, mut high) = (here, here);
+        for step in steps().filter(|step| step.iter().all(|k| k.abs() <= reach)) {
+            let seen = at(step).colour[index];
+            for k in 0..3 {
+                (low[k], high[k]) = (low[k].min(seen[k]), high[k].max(seen[k]));
+            }
+        }
+        ids += &format!("{id:02x}");
+        for v in here {
+            colour += &format!("{:03x}", count(v));
+        }
+        if edge {
+            edges += &format!("{index:03x}");
+        }
+        if (0..3).any(|k| high[k] - low[k] > 0.5) {
+            wide += &format!("{index:03x}");
+            for k in 0..3 {
+                wide += &format!("{:03x}{:03x}", count(low[k]), count(high[k]));
+            }
+        }
+    }
+    json!({"name": frame["name"], "ids": ids, "colour": colour, "edges": edges, "wide": wide})
+}
+/// Numbers of three digits in base 16.
+fn numbers(text: &Value) -> Vec<u32> {
+    let text = text.as_str().unwrap();
+    (0..text.len() / 3)
+        .map(|k| u32::from_str_radix(&text[3 * k..3 * k + 3], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_stored_pictures_are_what_the_tracer_draws() {
+    let doc: Value = serde_json::from_str(SCENES).unwrap();
+    let side = |key: &str| doc[key].as_u64().unwrap() as u32;
+    let (width, height, unit) = (side("width"), side("height"), doc["unit"].as_f64().unwrap());
+    let drawn: Vec<Value> = std::thread::scope(|scope| {
+        let frames = doc["frames"].as_array().unwrap();
+        let works: Vec<_> = frames
+            .iter()
+            .map(|frame| scope.spawn(move || told(frame, width, height, unit)))
+            .collect();
+        works.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    if std::env::var_os("THIS_3D_BLESS").is_some() {
+        let text = json!({"width": width, "height": height, "unit": unit, "frames": drawn});
+        std::fs::write(STORED, text.to_string() + "\n").unwrap();
+        return;
+    }
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(STORED).unwrap()).unwrap();
+    assert_eq!(stored["frames"].as_array().unwrap().len(), drawn.len());
+    for (now, then) in drawn.iter().zip(stored["frames"].as_array().unwrap()) {
+        assert_eq!(now["name"], then["name"]);
+        assert_eq!(now["ids"], then["ids"], "{}: surfaces", now["name"]);
+        let [a, b] = [now, then].map(|frame| numbers(&frame["colour"]));
+        assert_eq!(a.len(), b.len());
+        let far = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 1);
+        assert_eq!(far.count(), 0, "{}: colour", now["name"]);
+        for part in ["edges", "wide"] {
+            let [a, b] = [now, then].map(|frame| numbers(&frame[part]).len());
+            assert_eq!(a, b, "{}: {part}", now["name"]);
+        }
+    }
+}
