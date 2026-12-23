@@ -88,8 +88,13 @@ async function witness(engine) {
     assert.equal(bare.digest, expected);
     assert.ok(bare.cracks.some(({holes}) => holes > 0), 'no crack shows without skirts: ' + JSON.stringify(bare.cracks));
     // What a worker is for: how long the page is held while big tiles come, with one and without.
+    // The best of three of each: what else the machine does makes a hold longer, never shorter.
     const holding = {};
-    for (const workers of [1, 0]) { holding[workers ? 'worker' : 'alone'] = await browser.evaluate(options => window.country.held(options), {workers, tiles: BIG}); assert.equal(holding[workers ? 'worker' : 'alone'].failure, undefined); }
+    for (const workers of [1, 0]) {
+      const tries = [];
+      for (let k = 0; k < 3; k++) { tries.push(await browser.evaluate(options => window.country.held(options), {workers, tiles: BIG})); assert.equal(tries[k].failure, undefined); }
+      holding[workers ? 'worker' : 'alone'] = tries.sort((a, b) => a.longest - b.longest)[0];
+    }
     assert.ok(holding.worker.longest < .7 * holding.alone.longest, JSON.stringify(holding));
 
     const each = ({loaded: {ms, loaded}}) => Object.fromEntries(Object.entries(ms).map(([phase, total]) => [phase, total / loaded]));
