@@ -196,9 +196,9 @@ struct Limb {
     #[serde(default, deserialize_with = "present_array")]
     rotation: Option<[f64; 4]>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Body {
+pub(crate) struct Body {
     id: String,
     mode: Mode,
     shape: Shape,
@@ -242,7 +242,7 @@ enum Mode {
     Dynamic,
     Kinematic,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Shape {
     Box {
@@ -276,7 +276,7 @@ enum Shape {
     /// The closed volume of a query.
     Mesh(Mesh),
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ColliderPart {
     shape: Shape,
@@ -977,7 +977,7 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
             _ => None,
         };
         let awake = driven.contains(b.id.as_str());
-        let handle = insert(&mut physics, &mut watch, b, surface, node.pose, awake)?;
+        let handle = insert(&mut physics, &mut watch, b, surface, node.pose, None, awake)?;
         if b.mode == Mode::Dynamic {
             fresh.push(handle);
         }
@@ -985,7 +985,7 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
             b.id.as_str(),
             Life {
                 handle,
-                body: b,
+                body: host::Carried::Document(b),
                 home: (b.mode != Mode::Dynamic).then_some(node.source.position),
                 faces: None,
                 copy: false,
@@ -1192,14 +1192,22 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
                 (None, Shape::Surface { surface }) => Some(surfaces[surface.as_str()].0),
                 _ => None,
             };
-            let handle = insert(&mut physics, &mut watch, body, surface, pose, false)?;
+            let handle = insert(
+                &mut physics,
+                &mut watch,
+                &body,
+                surface,
+                pose,
+                spec.spin,
+                false,
+            )?;
             if body.mode == Mode::Dynamic {
                 fresh.push(handle);
             }
             let life = Life {
                 handle,
-                body,
                 home: (body.mode != Mode::Dynamic).then_some(home),
+                body,
                 faces,
                 copy: spec.like.is_some(),
             };
@@ -1293,13 +1301,14 @@ impl Watch {
 }
 
 /// Put a body in: one of the document, or a copy, with its own surface or not.
-/// `driven`: a motor holds it, and it may not sleep.
+/// `spin`: how it turns as it is born. `driven`: a motor holds it, and it may not sleep.
 fn insert(
     physics: &mut PhysicsWorld,
     watch: &mut Watch,
     b: &Body,
     surface: Option<&Surface>,
     pose: rapier3d::math::Pose,
+    spin: Option<V>,
     driven: bool,
 ) -> Result<RigidBodyHandle, Error> {
     let body = match b.mode {
@@ -1308,6 +1317,7 @@ fn insert(
         Mode::Dynamic => RigidBodyBuilder::dynamic()
             .can_sleep(b.can_sleep.is_none() && !driven)
             .linvel(vec3(b.velocity.unwrap_or_default()))
+            .angvel(vec3(spin.unwrap_or_default()))
             .ccd_enabled(true),
     }
     .pose(pose);

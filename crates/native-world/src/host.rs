@@ -18,6 +18,8 @@ const MAX_EVENTS: usize = 65_536;
 /// How far from the origin a body may be born.
 const DYNAMIC_REACH: f64 = 1000.;
 const STATIC_REACH: f64 = 32_768.;
+/// How fast a body may turn as it is born, in rad/s, about each axis.
+const MAX_SPIN: f64 = 1000.;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +36,67 @@ pub struct Spawn {
     pub rotation: Option<[f64; 4]>,
     #[serde(default, deserialize_with = "present_value")]
     pub surface: Option<Surface>,
+    /// Of one that moves: how it goes and turns as it is born, and what it is, instead of what its model is.
+    #[serde(default, deserialize_with = "present_array")]
+    pub velocity: Option<V>,
+    #[serde(default, deserialize_with = "present_array")]
+    pub spin: Option<V>,
+    #[serde(default, deserialize_with = "present_value")]
+    pub solid: Option<Solid>,
+}
+/// A solid of its own, for one life.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Solid {
+    shape: Shape,
+    #[serde(default, deserialize_with = "present_value")]
+    density: Option<f64>,
+    #[serde(default, deserialize_with = "present_value")]
+    friction: Option<f64>,
+    #[serde(default, deserialize_with = "present_value")]
+    restitution: Option<f64>,
+}
+impl Solid {
+    /// As `readSolid` of `web/src/rigid-admission.js` admits it.
+    fn is_valid(&self) -> bool {
+        let shape = |shape: &Shape| {
+            let bare = matches!(
+                shape,
+                Shape::Box { .. }
+                    | Shape::Sphere { .. }
+                    | Shape::Capsule { .. }
+                    | Shape::Cylinder { .. }
+            );
+            bare && shape.valid_primitive(&Mode::Dynamic)
+        };
+        let shaped = match &self.shape {
+            Shape::Compound { parts } => {
+                (1..=16).contains(&parts.len())
+                    && parts
+                        .iter()
+                        .all(|part| shape(&part.shape) && part.local_pose().is_some())
+            }
+            one => shape(one),
+        };
+        shaped
+            && self.density.is_none_or(|v| within([v], 0.01, 25_000.))
+            && self.friction.is_none_or(|v| within([v], 0., 1.))
+            && self.restitution.is_none_or(|v| within([v], 0., 1.))
+    }
+}
+/// What a body is while it lives: what the document says, or what it was born as.
+pub(crate) enum Carried<'a> {
+    Document(&'a Body),
+    Own(Box<Body>),
+}
+impl std::ops::Deref for Carried<'_> {
+    type Target = Body;
+    fn deref(&self) -> &Body {
+        match self {
+            Carried::Document(body) => body,
+            Carried::Own(body) => body,
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,8 +174,8 @@ pub fn from(place: V, origin: V) -> V {
 /// One body while the world holds it.
 pub struct Life<'a> {
     pub handle: RigidBodyHandle,
-    /// As the document has it, or the one it copies.
-    pub body: &'a Body,
+    /// As the document has it, or the one it copies, or with a solid of its own.
+    pub body: Carried<'a>,
     /// Where one that does not move by itself stands, told from the document.
     pub home: Option<V>,
     /// The triangles of the surface it was born with.
@@ -191,7 +254,7 @@ pub fn admit<'a>(
     authored: impl Fn(&str) -> Option<(V, Rotation)>,
     jointed: &BTreeSet<&str>,
     origin: V,
-) -> Result<(&'a Body, V, V, Rotation), Error> {
+) -> Result<(Carried<'a>, V, V, Rotation), Error> {
     let bad = |why: &str| invalid(format!("Invalid native spawn of {}: {why}", spec.body));
     let model = spec.like.as_deref().unwrap_or(&spec.body);
     let body = *document
@@ -226,5 +289,39 @@ pub fn admit<'a>(
         Some(at) => std::array::from_fn(|k| at[k] + origin[k]),
         None => place,
     };
-    Ok((body, home, position, turn))
+    let Spawn {
+        velocity,
+        spin,
+        solid,
+        ..
+    } = spec;
+    if body.mode != Mode::Dynamic && (velocity.is_some() || spin.is_some() || solid.is_some()) {
+        return Err(bad(
+            "it does not move: it has no velocity, no spin and no solid of its own",
+        ));
+    }
+    if !speed_within_limit(velocity.unwrap_or_default())
+        || !within(spin.unwrap_or_default(), -MAX_SPIN, MAX_SPIN)
+    {
+        return Err(bad("it is born too fast"));
+    }
+    if solid.as_ref().is_some_and(|solid| !solid.is_valid()) {
+        return Err(bad("its solid is none"));
+    }
+    let carried = if velocity.is_some() || solid.is_some() {
+        let mut own = Body {
+            velocity: *velocity,
+            ..body.clone()
+        };
+        if let Some(solid) = solid.clone() {
+            own.shape = solid.shape;
+            own.density = solid.density.unwrap_or(own.density);
+            own.friction = solid.friction.unwrap_or(own.friction);
+            own.restitution = solid.restitution.unwrap_or(own.restitution);
+        }
+        Carried::Own(Box::new(own))
+    } else {
+        Carried::Document(body)
+    };
+    Ok((carried, home, position, turn))
 }

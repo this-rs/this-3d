@@ -258,12 +258,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     const sensors=bodyIds.filter(id=>authoredBodies.get(id).sensor===true);
     const groups=id=>authoredBodies.get(id).collisionGroups??[0xffff,0xffff];
     // The controller uses triangle surfaces for large kinematic boxes.
-    // Sensor occupancy is of the authored solid volume, including its interior.
-    const solidParts=id=>{
-      const shape=authoredBodies.get(id).shape;
-      return (shape.kind==='compound'?shape.parts.map(p=>p.shape):[shape])
-        .map(part=>part.kind==='box'?new world.R.Cuboid(...part.halfExtents):undefined);
-    };
+    // Sensor occupancy is of the authored solid volume, including its interior:
+    // of the one a body was born with, while that life lasts.
+    const solidParts=shape=>(shape.kind==='compound'?shape.parts.map(p=>p.shape):[shape])
+      .map(part=>part.kind==='box'?new world.R.Cuboid(...part.halfExtents):undefined);
     const movingPaths=new Set(paths.map(p=>p.id));
     const transitOf=(sensor,body)=>{
       const zone=authoredBodies.get(sensor), target=authoredBodies.get(body);
@@ -277,30 +275,31 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     let pairs=[];
     const compilePairs=()=>{
       if(!sensors.length)return;
-      const known=new Map(pairs.map(pair=>[pair.sensor+'\u0000'+pair.body,pair])), solids=new Map();
+      const known=new Map(pairs.map(pair=>[pair.sensor+'\u0000'+pair.body,pair]));
       const targets=bodyIds.filter(id=>authoredBodies.get(id).mode!=='fixed');
       pairs=sensors.flatMap(sensor=>{
         const [m,f]=groups(sensor);
         return targets.filter(body=>{
           const [otherM,otherF]=groups(body);
           return (m&otherF)!==0&&(otherM&f)!==0;
-        }).map(body=>{
-          const pair=known.get(sensor+'\u0000'+body);
-          if(pair)return pair;
-          if(!solids.has(body))solids.set(body,solidParts(body));
-          return {sensor,body,parts:solids.get(body),transit:transitOf(sensor,body),inside:false};
-        });
+        }).map(body=>known.get(sensor+'\u0000'+body)??{sensor,body,transit:transitOf(sensor,body),inside:false});
       });
     };
     compilePairs();
     const transitBodies=new Set(pairs.filter(pair=>pair.transit).map(pair=>pair.body));
-    function overlaps({sensor,body,parts}){
-      const target=world.props.get(body)?.body;
-      const zone=world.props.get(sensor)?.body.collider(0);
+    const volumes=new WeakMap();
+    function overlaps(pair){
+      const target=world.props.get(pair.body)?.body;
+      const zone=world.props.get(pair.sensor)?.body.collider(0);
       if(!target||!zone)return false;
+      const {shape}=authoredBodies.get(pair.body);
+      if(pair.shape!==shape){
+        if(!volumes.has(shape))volumes.set(shape,solidParts(shape));
+        pair.shape=shape;pair.parts=volumes.get(shape);
+      }
       for(let i=0;i<target.numColliders();i++){
         const part=target.collider(i);
-        if(zone.intersectsShape(parts[i]??part.shape,part.translation(),part.rotation()))return true;
+        if(zone.intersectsShape(pair.parts[i]??part.shape,part.translation(),part.rotation()))return true;
       }
       return false;
     }

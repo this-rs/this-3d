@@ -172,6 +172,24 @@ test('a country laid while the world runs, from a frame that keeps moving, goes 
   t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
 });
 
+test('what is born thrown, turning or as another solid than its model goes the same way in both, to the last bit',{skip},async t=>{
+  const seen={thrown:0,turning:0,solids:0,compounds:0,again:0,met:0}, most={};
+  for(let seed=1;seed<=16;seed++){
+    const fixture=randomCountry(seed,{queries:24,solids:true}), web=await worldTrace(createWorld,fixture), native=nativeTrace(RUNNER,fixture);
+    native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'country '+seed+', tick '+(i+1)));
+    agree(native,web,most);
+    for(const {body,velocity,spin,solid} of fixture.spawns){
+      seen.thrown+=!!velocity;seen.turning+=!!spin;seen.solids+=!!solid;seen.compounds+=solid?.shape.parts?.length>1;
+      if(solid)seen.met+=web.sweeps.concat(web.rays).filter(({hit})=>hit?.id===body).length;
+    }
+    // Without what it was born with, it is another story: nothing above holds for want of being told apart.
+    const plain={...fixture,spawns:fixture.spawns.map(({velocity,spin,solid,...spawn})=>spawn)}, before=nativeTrace(RUNNER,plain).frames;
+    seen.again+=JSON.stringify(before.at(-1).copies)!==JSON.stringify(native.frames.at(-1).copies);
+  }
+  ok(seen.thrown>90&&seen.turning>90&&seen.solids>110&&seen.compounds>30&&seen.again===16&&seen.met>5,JSON.stringify(seen));
+  t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
+});
+
 test('queries of every kind, on every family, answer the same in both',{skip},async t=>{
   const most={};
   for(let seed=101;seed<=116;seed++){const fixture=randomWorld(seed,{ticks:90,queries:24});agree(nativeTrace(RUNNER,fixture),await worldTrace(createWorld,fixture),most);}
@@ -251,6 +269,19 @@ test('the native runner refuses what the World refuses',{skip},async()=>{
   equal(refused({...laid(),spawns:[tent()]}),false);
   for(const [why,order] of Object.entries(orders)){throws(()=>host.step([],given(order)),Error,why);ok(refused({...laid(),...order}),why);}
   host.step([],given({spawns:[tent()]}));host.dispose();
+  // What one that moves is born with, and what one that does not move is not.
+  const stocked=()=>{const f=laid();f.world.scene.nodes.push({id:'load',position:[0,90,0],primitive:{kind:'sphere',radius:.2}});sim(f).bodies.push({id:'load',mode:'dynamic',activation:'host',shape:{kind:'sphere',radius:.2}});return f;};
+  const load=more=>({spawns:[{body:'load-2',like:'load',atTick:0,position:[40,9,40],...more}]}), solid=more=>load({solid:{shape:{kind:'sphere',radius:.3},...more}}), parts=count=>Array.from({length:count},()=>({shape:{kind:'sphere',radius:.1}}));
+  const births={'faster than a body goes':load({velocity:[1000,1000,1000]}),'a speed of two numbers':load({velocity:[1,2]}),'a turn beyond what is one':load({spin:[0,1001,0]}),'a turn that is null':load({spin:null}),'a solid with no shape':load({solid:{density:3}}),
+    'a solid that weighs nothing':solid({density:0}),'a solid that grips too well':solid({friction:1.1}),'a solid that gives back more than it got':solid({restitution:1.01}),'a solid with a name':solid({id:'load-2'}),'a solid of no size':solid({shape:{kind:'sphere',radius:0}}),
+    'a solid too large':solid({shape:{kind:'box',halfExtents:[101,1,1]}}),'a sheet for a solid':solid({shape:{kind:'surface',surface:'ridge'}}),'a hull for a solid':solid({shape:{kind:'convexHull',points:[[0,0,0],[1,0,0],[0,1,0],[0,0,1]]}}),
+    'a solid of no parts':solid({shape:{kind:'compound',parts:[]}}),'a solid of too many parts':solid({shape:{kind:'compound',parts:parts(17)}}),'parts within parts':solid({shape:{kind:'compound',parts:[{shape:{kind:'compound',parts:parts(1)}}]}}),
+    'a part that is no rotation':solid({shape:{kind:'compound',parts:[{shape:{kind:'sphere',radius:.1},rotation:[0,0,0,2]}]}}),
+    'a tent that is thrown':{spawns:[tent({velocity:[0,0,0]})]},'a tent that turns':{spawns:[tent({spin:[0,0,0]})]},'a tent that is a ball':{spawns:[tent({solid:{shape:{kind:'sphere',radius:1}}})]}};
+  const yard=await createWorld(stocked().world);
+  for(const [why,order] of Object.entries(births)){throws(()=>yard.step([],given(order)),Error,why);ok(refused({...stocked(),...order}),why);}
+  const good=load({velocity:[400,0,0],spin:[-1000,1000,1000],solid:{shape:{kind:'compound',parts:parts(16)},density:.01,friction:1,restitution:1}});
+  equal(refused({...stocked(),...good}),false);yard.step([],given(good));yard.dispose();
   // What only a fixture has: commands ahead of time.
   for(const [why,intents] of Object.entries({'nobody':[{actor:'nobody',tick:0,move:[0,0]}],'two at once':[{actor:'walker',tick:0,ticks:9,move:[1,0]},{actor:'walker',tick:8,move:[0,0]}],
     'faster than its pace':[{actor:'walker',tick:0,move:[1,1]}],'after the end':[{actor:'walker',tick:119,ticks:2,move:[1,0]}],'no time':[{actor:'walker',tick:0,ticks:0,move:[1,0]}]}))ok(refused({...scene(),intents}),why);

@@ -37,12 +37,12 @@ impl Pair {
                 .filter(|(_, life)| life.body.sensor == Some(true))
         };
         for (sensor, zone) in sensors() {
-            let [membership, filter] = masks(zone.body);
+            let [membership, filter] = masks(&zone.body);
             let moving = bodies
                 .iter()
                 .filter(|(_, life)| life.body.mode != Mode::Fixed);
             for (target, life) in moving {
-                let [target_membership, target_filter] = masks(life.body);
+                let [target_membership, target_filter] = masks(&life.body);
                 if membership & target_filter != 0 && target_membership & filter != 0 {
                     let pair = (sensor.clone(), target.clone());
                     pairs.entry(pair).or_insert_with(|| Self {

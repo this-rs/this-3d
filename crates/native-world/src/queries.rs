@@ -593,7 +593,7 @@ impl<'a> Solids<'a> {
         let mut solids = Vec::new();
         for (rank, (id, life)) in self.bodies.lives.iter().enumerate() {
             let id: &str = id;
-            let body = life.body;
+            let body = &*life.body;
             let groups = body.collision_groups.unwrap_or(EVERY);
             if !reads(Family::Bodies)
                 || body.sensor == Some(true)

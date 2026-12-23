@@ -119,9 +119,10 @@ export function randomMachine(seed,{ticks=120}={}){
  * A country that a host lays while the world runs, somewhere in the document:
  * tiles of hills with or without an apron, some laid anew over the old, hulls
  * and pieces of several parts, crates and balls and drums dropped on them,
- * walkers, a ferry, a zone; and a frame that keeps moving.
+ * walkers, a ferry, a zone; and a frame that keeps moving. With `solids`, the
+ * same country, where what moves is born thrown, turning, or as another solid.
  */
-export function randomCountry(seed,{ticks=150,queries=0}={}){
+export function randomCountry(seed,{ticks=150,queries=0,solids=false}={}){
   const r=randomOf(seed), u=(a,b)=>a+(b-a)*r(), whole=(a,b)=>a+Math.floor(r()*(b-a+1)), pick=list=>list[Math.floor(r()*list.length)];
   const rotation=()=>{const q=[u(-1,1),u(-1,1),u(-1,1),u(-1,1)], n=Math.hypot(...q);return q.map(v=>v/n);}, upright=()=>{const a=u(-3,3);return [0,Math.sin(a/2),0,Math.cos(a/2)];};
   const base=[whole(-600,600),0,whole(-600,600)].map(v=>v+pick([0,.1,.37])), [a,b,c,d]=[u(.2,.5),u(.2,.5),u(0,6),u(.2,1.2)], hills=(x,z)=>d*Math.sin(x*a+c)*Math.cos(z*b);
@@ -170,6 +171,18 @@ export function randomCountry(seed,{ticks=150,queries=0}={}){
       spawns.push({body:id,like,atTick:tick,position,...(r()<.7?{rotation:still?upright():rotation()}:{})});
       if(r()<.3&&tick+8<ticks)despawns.push({body:id,atTick:tick+whole(2,8)});
     }
+  }
+  if(solids){
+    // Drawn apart, so that all the rest is as without them.
+    const s=randomOf(seed+7777), v=(a,b)=>a+(b-a)*s(), one=list=>list[Math.floor(s()*list.length)], some=(chance,made)=>s()<chance?made():{};
+    const turned=()=>{const q=[v(-1,1),v(-1,1),v(-1,1),v(-1,1)], n=Math.hypot(...q);return q.map(k=>k/n);};
+    const bare=()=>one([()=>box(v(.05,.4),v(.05,.4),v(.05,.4)),()=>({kind:'sphere',radius:v(.05,.4)}),()=>({kind:'capsule',radius:v(.05,.2),halfHeight:v(.05,.4)}),()=>({kind:'cylinder',radius:v(.05,.3),halfHeight:v(.05,.3)})])();
+    const several=()=>({kind:'compound',parts:Array.from({length:1+Math.floor(s()*4)},()=>({shape:bare(),position:[v(-.4,.4),v(-.3,.3),v(-.4,.4)],...some(.6,()=>({rotation:turned()}))}))});
+    const born=()=>({...some(.6,()=>({velocity:[v(-12,12),v(-6,6),v(-12,12)]})),...some(.6,()=>({spin:[v(-15,15),v(-15,15),v(-15,15)]})),
+      ...some(.7,()=>({solid:{shape:s()<.5?bare():several(),...some(.7,()=>({density:v(.1,900)})),...some(.6,()=>({friction:v(0,1)})),...some(.4,()=>({restitution:v(0,.6)}))}}))});
+    for(const spawn of spawns)if(['crate','ball'].includes(spawn.like))Object.assign(spawn,born());
+    // One that the document names itself, once.
+    spawns.push({body:'crate',atTick:1,position:at(1,3,1),solid:{shape:several()},spin:[0,9,0]});
   }
   const surfaces=[{id:'flat',kind:'heights',cells:[1,1],size:[SIZE,SIZE],heights:[0,0,0,0]}];
   const paths=[{id:'ferry',keys:[{tick:0,position:ferry},{tick:Math.floor(ticks/2),position:ferry.map((v,k)=>v+[u(-4,4),u(0,1),u(-4,4)][k])},{tick:ticks,position:ferry}]}];

@@ -14184,6 +14184,84 @@
    "fails": [
     "what a side has just done is passed on in the same step, and booked on both sides"
    ]
+  },
+  {
+   "id": "native-birth-does-not-turn",
+   "issue": 332,
+   "why": "What is born turning does not turn in the native runner.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": ".angvel(vec3(spin.unwrap_or_default()))",
+   "replace": ".angvel(vec3(spin.map_or([0.; 3], |_| [0.; 3])))",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"what is born thrown\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is born thrown"
+   ]
+  },
+  {
+   "id": "native-birth-weighs-as-its-model",
+   "issue": 332,
+   "why": "A solid of its own weighs what its model weighs in the native runner.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "own.density = solid.density.unwrap_or(own.density);",
+   "replace": "let _ = solid.density;",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"what is born thrown\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is born thrown"
+   ]
+  },
+  {
+   "id": "native-birth-keeps-the-shape",
+   "issue": 332,
+   "why": "A solid of its own has the shape of its model in the native runner.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "            own.shape = solid.shape;\n",
+   "replace": "            let _ = solid.shape;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"what is born thrown\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is born thrown"
+   ]
+  },
+  {
+   "id": "native-birth-of-any-solid",
+   "issue": 332,
+   "why": "The native runner takes any solid for one.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "solid.as_ref().is_some_and(|solid| !solid.is_valid())",
+   "replace": "solid.as_ref().is_some_and(|_| false)",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"the native runner refuses\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - the native runner refuses"
+   ]
+  },
+  {
+   "id": "zone-sees-the-model",
+   "issue": 332,
+   "why": "A zone looks at the solid of the document and not at the one that was born.",
+   "file": "web/src/world.js",
+   "find": "      const {shape}=authoredBodies.get(pair.body);\n",
+   "replace": "      const {shape}=documentBodies.get(pair.body)??authoredBodies.get(pair.body);\n",
+   "tests": [
+    "test/world-born-solids.test.mjs"
+   ],
+   "fails": [
+    "a zone sees the solid that is there, and not the one of the document"
+   ]
   }
  ]
 }

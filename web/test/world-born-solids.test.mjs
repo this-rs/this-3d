@@ -5,7 +5,7 @@ import {createWorld} from '@this-rs/3d/world';
 // A body may be born with a solid, a velocity and a spin that are not those of its model.
 const box=(x,y,z)=>({kind:'box',halfExtents:[x,y,z]}), ball=radius=>({kind:'sphere',radius});
 const piece={kind:'compound',parts:[{shape:box(.3,.04,.2),position:[0,0,0]},{shape:ball(.08),position:[.25,.1,.1]}]};
-const drawn=shape=>shape.kind==='sphere'?{kind:'sphere',radius:shape.radius}:{kind:'box',width:.4,height:.4,depth:.4};
+const drawn=shape=>{const [width,height,depth]=(shape.halfExtents??[.2,.2,.2]).map(v=>2*v);return shape.kind==='sphere'?{kind:'sphere',radius:shape.radius}:{kind:'box',width,height,depth};};
 const documentOf=(bodies,nodes=bodies)=>({format:'this.world/1',scene:{version:'2',nodes:nodes.map(({id,position,rotation,shape})=>({id,position,...(rotation?{quaternion:rotation}:{}),primitive:drawn(shape)}))},
   simulation:{bodies:bodies.map(({position,rotation,...body})=>body)}});
 const model={id:'model',mode:'dynamic',activation:'host',shape:box(.2,.2,.2),position:[0,50,0]};
@@ -70,6 +70,25 @@ test('it goes as fast and turns as it was told, and what a world tells of it bui
   }
   deepEqual(kept.checkpoint(),world.checkpoint());
   for(const id of ['a','b'])ok(Math.hypot(...at(told[0],id).position.map((v,k)=>v-at(world,id).position[k]))<.02,'and told, it goes the same way');
+});
+
+test('a zone sees the solid that is there, and not the one of the document',async t=>{
+  // Two zones half a metre wide, a metre and a half away: the cube of the model is far from them, a bar reaches one.
+  const zone=(id,x)=>({id,mode:'fixed',sensor:true,shape:ball(.5),position:[x,50,0]}), wide={...model,id:'wide',shape:box(1.3,.2,.2),position:[0,60,0]};
+  const source=documentOf([crate,model,wide,zone('right',1.5),{...zone('above',1.5),position:[1.5,60,0]}]), bar={shape:{kind:'compound',parts:[{shape:box(1.2,.05,.05)},{shape:ball(.05)}]}}, speck={shape:ball(.05)};
+  const told=async spawn=>{const world=await make(t,source);return world.step([],{spawns:[{atTick:0,...spawn}]}).sensorEvents??[];}, seen=(sensor,body)=>[{sensor,body,kind:'enter'}];
+  deepEqual(await told({body:'model'}),[]);deepEqual(await told({body:'wide'}),seen('above','wide'));
+  deepEqual(await told({body:'model',solid:bar}),seen('right','model'));deepEqual(await told({body:'wide',solid:speck}),[]);
+  deepEqual(await told({body:'other',like:'model',position:model.position,solid:bar}),seen('right','other'));deepEqual(await told({body:'other',like:'wide',position:wide.position,solid:speck}),[]);
+  // One name, two lives: a bar, then the cube of the model.
+  const world=await make(t,source), life=(tick,more)=>world.step([],{spawns:[{body:'other',like:'model',atTick:tick,position:model.position,...more}]}).sensorEvents??[];
+  deepEqual(life(0,{solid:bar}),seen('right','other'));
+  deepEqual(world.step([],{despawns:[{body:'other',atTick:1}]}).sensorEvents,[{sensor:'right',body:'other',kind:'exit'}]);
+  deepEqual(life(2),[]);
+  // Built again from what is kept, a zone knows who was in it.
+  const held=await make(t,source);held.step([],{spawns:[{body:'model',atTick:0,solid:bar}]});
+  const kept=await make(t,source,{snapshot:held.checkpoint()}), events=each=>{const list=[];for(let i=0;i<60;i++)list.push(...(each.step().sensorEvents??[]).map(event=>({i,...event})));return list;};
+  const left=events(held);deepEqual(events(kept),left);deepEqual(left.map(({kind})=>kind),['exit']);
 });
 
 test('a solid of its own lasts one life, counts as what it is, and is refused where nothing moves',async t=>{
