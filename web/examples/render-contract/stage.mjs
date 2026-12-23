@@ -68,6 +68,14 @@ export function createStage(view, second) {
       const gl = view.getContext('webgl2');
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.cullFace(gl.FRONT);
     },
+    /** The picture with Three's own dome in the place of ours, for the same sky by formula. */
+    async borrowSky({turbidity = 2, sunIntensity = 1, sunDirection = [0, .5, -1]}) {
+      const {Sky} = await import('three/addons/objects/Sky.js'), ours = mounted.scene.getObjectByName('sky'), theirs = new Sky(), {uniforms} = theirs.material;
+      uniforms.turbidity.value = turbidity; uniforms.rayleigh.value = Math.max(.1, sunIntensity); uniforms.sunPosition.value.fromArray(sunDirection).normalize();
+      theirs.position.copy(mounted.camera.position); theirs.scale.setScalar(.45 * mounted.camera.far); theirs.frustumCulled = false;
+      ours.visible = false; mounted.scene.add(theirs);
+      try { return this.capture(); } finally { mounted.scene.remove(theirs); theirs.geometry.dispose(); theirs.material.dispose(); ours.visible = true; }
+    },
     /** Lose the context for real, and get it back. Resolves once the engine has been told. */
     async loseAndRestore() {
       const gl = view.getContext('webgl2'), extension = gl.getExtension('WEBGL_lose_context');

@@ -13,10 +13,11 @@ a document it names, field by field: see
 | Camera, place, solids, meshes, instances, hierarchy | the same surfaces at the same depth: [render-contract.md](render-contract.md) |
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
-| A liquid or a thin glass with its light followed (`light: 'followed'`), its caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md) |
-| Thick bodies of glass, one clear body behind another | not everywhere: [its limits](clear-bodies.md#limits) |
-| The shadow of a clear body without `caustics` | tinted by the tracer, black in Three |
-| `environment`, `post`, `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
+| `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
+| A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
+| What stands around a clear body, a liquid or any clear mesh, caustics | the same within a few bytes, but for what the eye does not see: [clear-bodies.md](clear-bodies.md#limits) |
+| One clear body behind another; the shadow of one without `caustics` | not seen, black, in Three; drawn, tinted, by the tracer |
+| `post`, `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
 
 It holds from Three r186 on. Before, Three drew by [another law](render-contract.md#engines-and-machines).
 
@@ -47,9 +48,9 @@ bytes, for all but one edge in a hundred.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
-| Inside a face, all scenes | 17,496 | 2 | 1.1 at most | 1.5 at most |
+| Inside a face, all thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
-| Where faces meet | 4,968 | 24, one in 100 beyond | 8 at most | 8, and two of them 44 |
+| Where faces meet | 4,978 | 24, one in 100 beyond | 8 at most | 10, and two of them 44 |
 
 Half a byte is the rounding of a byte.
 
@@ -57,10 +58,47 @@ Half a byte is the rounding of a byte.
 the page hands to its graphics processor by its own code: 21 patterns read as colours,
 as numbers and as slopes have the same sums over their 65,536 bytes.
 
-35 controlled defects are kept with this page (`node
+## Air
+
+What is between the surfaces and the eye, and behind them, in nineteen scenes of the
+same size, held the same way:
+
+| Scenes | What shows | At most, all three browsers |
+| --- | --- | --- |
+| `tones-*` | light from a hundredth to eight times white through each of the six curves, `exposure: 1.3`, and an empty background beside it | 0.5 |
+| `fog-between`, `fog-dense` | posts further and further away on a floor, a veil before the nearest; a fog that starts and ends, one that is everywhere, under a sky | 0.6 |
+| `sky-slope*`, `sky-straight` | a sky of three colours, over the horizon and under it; seen by parallel rays it is of one | 0.5 |
+| `sky-day*`, `sky-evening` | the sky of the sun and the air, its disc, its clouds | 1.6 |
+| `lit-by-*`, `lit-metal*` | six surfaces, then a metal, with no lamp but the sky: of three colours, of one, by day | 1.3 |
+
+Nine of them are drawn again with a finish that changes nothing (`post: {grading:
+{}}`): a picture does not depend on the passes that come after it. One loses its WebGL
+context, and the light of its sky with it: restored, it is the same to the byte.
+
+By day the page's sky is Three's own (`three/addons`, r187) within a byte, held to it
+in the same run; the tracer's is worked out apart from both, and its clouds are the
+same. What a page works out by itself, for an empty background or a lamp, is held to
+the tracer's in 1e-7 (`crates/optics/tests/fixtures/air-reference.json`).
+
+SwiftShader rounds the noise of the clouds another way: up to 2.7 bytes at the edge of
+a bright one, where 4 are allowed.
+
+## Clear solids
+
+Ten scenes with one clear body and nothing but a sky around it: a box, a ball, a
+cylinder, a capsule, a thin sheet that lets three fifths of the light through, two of
+them rough, one in a fog. Light goes in, turns from side to side up to twelve times,
+and comes out somewhere: the two pictures are 0.6 byte apart at most, on 15,463
+pixels, and the grain of a rough body is the same grain, facet for facet.
+
+That is what following light through a body is worth when its sides are known. What it
+meets outside is another matter: [clear-bodies.md](clear-bodies.md#limits).
+
+68 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
-a hole that stops the light, a varnish that takes nothing, a veil mixed as the screen
-shows it.
+a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
+screen shows it, a sun that is lit twice, a ball of glass that light enters by the flat
+pieces it is drawn with.
 
 ## What had to change
 
@@ -78,6 +116,24 @@ shows it.
   or without. A scene of opaque things is drawn straight on the canvas, as before.
 - **A projected material casts the shadow of its holes.** Three looked them up by
   texture coordinates, where they are not.
+- **The tracer has an air.** It drew every scene on one dark colour. It now has the
+  fogs, the skies, the curves of tones and the light of the sky, which it gathers from
+  the same maps, as coarse as those that the page has its graphics processor make.
+- **A sky is worked out for the way one looks**, by our own shader, and no longer
+  painted on a box or in a picture of 64 rows. It is the same with every version of
+  Three, has no size that a camera could leave, and is of one colour to a camera of
+  parallel rays.
+- **The disc of the sun is a lamp** where a sky lights: it was baked in a map that is
+  too coarse for it, as a white blur around it. It casts no shadow.
+- **Fog is light.** It was mixed with colours ready for the screen, unless a finish
+  followed: two pictures of one document. It is mixed in light in every scene, which
+  shows more of it over dark things.
+- **An empty background takes the exposure and the tones** of the scene, which it did
+  only with a finish.
+- **Light turns longer in a clear body.** The tracer let go of it after six faces, and
+  Three after five sides: a glass block lacked up to 4 bytes of what it sends. Both
+  follow it for twelve. A body that lets a part of the light in takes that part once,
+  where light comes in, and not again where it leaves.
 
 ## Limits
 
@@ -87,5 +143,11 @@ shows it.
   up to a hundredth of the radius aside.
 - The widening of highlights is for what is seen first. In a mirror or through glass a
   highlight is as narrow as the surface makes it.
+- The fogs `exp` and `height` are drawn as `exp2`, by both.
+- What a sky lights is not shaded by what stands around: no occlusion, in both.
+- In a mirror, or through a clear body, a fog is as thick as the whole way is long; what
+  a clear body shows from around it, and not from behind or in a flat face, is in the
+  fog as seen from its middle.
 - `Backend::RustGpu`, the tracer's shader, reads no texture: each is its mean there,
-  and what lies over a surface is left out; `unrendered()` says so.
+  and what lies over a surface is left out; it has one background, no fog and no tones.
+  `unrendered()` says so.

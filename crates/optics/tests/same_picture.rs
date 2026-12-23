@@ -32,15 +32,9 @@ fn draw(renderer: &mut Renderer, scene: &str, width: u32, height: u32, aside: [i
     renderer
         .render(scene, width, height, 0., true)
         .unwrap_or_else(|error| panic!("{error}"));
+    let colour = renderer.shown().into_iter().map(|c| c.map(|v| 255. * v));
+    let colour = colour.collect();
     let frame = renderer.guides().unwrap();
-    let shown = |v: f32| {
-        let v = f64::from(v).clamp(0., 1.);
-        255. * if v <= 0.003_130_8 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1. / 2.4) - 0.055
-        }
-    };
     let straight = scene.contains("\"orthographic\"");
     let nearness = |z: &f32| {
         let z = f64::from(*z);
@@ -49,8 +43,19 @@ fn draw(renderer: &mut Renderer, scene: &str, width: u32, height: u32, aside: [i
     Image {
         ids: frame.ids.clone(),
         nearness: frame.depth.iter().map(nearness).collect(),
-        colour: frame.color.iter().map(|c| c.map(shown)).collect(),
+        colour,
     }
+}
+
+/// The scene without what lets through, if it has any.
+fn unveiled(scene: &Value) -> Option<Value> {
+    let veil = |m: &&Value| m["alphaMode"] == "blend" || m["opacity"].as_f64().unwrap_or(1.) < 1.;
+    let materials = scene["materials"].as_array().unwrap();
+    let veils: Vec<_> = materials.iter().filter(veil).map(|m| &m["id"]).collect();
+    let mut left = scene.clone();
+    let nodes = left["nodes"].as_array_mut().unwrap();
+    nodes.retain(|n| !veils.contains(&&n["material"]));
+    (!veils.is_empty()).then_some(left)
 }
 
 /// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
@@ -64,21 +69,31 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     );
     let mut renderer = Renderer::default();
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
-    let looks: Vec<_> = steps()
-        .map(|aside| draw(&mut renderer, &source, width, height, aside))
-        .collect();
+    let mut looks = |source: &str| -> Vec<_> {
+        steps()
+            .map(|aside| draw(&mut renderer, source, width, height, aside))
+            .collect()
+    };
+    let seen = looks(&source);
+    // What is behind a veil has its edges too.
+    let behind = unveiled(&frame["scene"]).map(|scene| looks(&scene.to_string()));
     let count = |v: f64| (v / unit).round().max(0.) as u32;
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {
-        let at = |[dx, dy]: [i64; 2]| &looks[((dy + HALF) * PLACES + dx + HALF) as usize];
+        let place = |[dx, dy]: [i64; 2]| ((dy + HALF) * PLACES + dx + HALF) as usize;
+        let at = |step| &seen[place(step)];
         // Where two surfaces meet, or two faces of one: a browser blends them there.
-        let (id, middle) = (at([0, 0]).ids[index], at([0, 0]).nearness[index]);
-        let rises = [[1, 0], [0, 1]].map(|step| at(step).nearness[index] - middle);
-        let edge = steps().any(|[dx, dy]| {
-            let flat = middle + rises[0] * dx as f64 + rises[1] * dy as f64;
-            let look = at([dx, dy]);
-            look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
-        });
+        let edged = |looks: &Vec<Image>| {
+            let at = |step| &looks[place(step)];
+            let (id, middle) = (at([0, 0]).ids[index], at([0, 0]).nearness[index]);
+            let rises = [[1, 0], [0, 1]].map(|step| at(step).nearness[index] - middle);
+            steps().any(|[dx, dy]| {
+                let flat = middle + rises[0] * dx as f64 + rises[1] * dy as f64;
+                let look = at([dx, dy]);
+                look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
+            })
+        };
+        let edge = edged(&seen) || behind.as_ref().is_some_and(edged);
         let reach = if edge || frame["slack"] == 0.5 {
             HALF
         } else {
@@ -92,14 +107,14 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
                 (low[k], high[k]) = (low[k].min(seen[k]), high[k].max(seen[k]));
             }
         }
-        ids += &format!("{id:02x}");
+        ids += &format!("{:02x}", at([0, 0]).ids[index]);
         for v in here {
             colour += &format!("{:03x}", count(v));
         }
         if edge {
             edges += &format!("{index:03x}");
         }
-        if (0..3).any(|k| high[k] - low[k] > 0.5) {
+        if (0..3).any(|k| high[k] - low[k] > 1.) {
             wide += &format!("{index:03x}");
             for k in 0..3 {
                 wide += &format!("{:03x}{:03x}", count(low[k]), count(high[k]));

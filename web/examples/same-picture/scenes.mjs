@@ -136,8 +136,56 @@ function cut() {
   return [{name: 'cut', slack: .5, scene}, {name: 'cut-shade', slack: .5, scene: shade}];
 }
 
-/** Every frame: its name, its document, and how far in pixels what it shows may be from its place. */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+/** Light from a hundredth to eight times white, through each curve of tones, and an empty background beside it. */
+function toned() {
+  const steps = [[.01, '#ffffff'], [.05, '#ff8040'], [.18, '#ffffff'], [.4, '#40ff80'], [.75, '#ffffff'], [1, '#4060ff'], [1.6, '#ffc060'], [2.5, '#ff2020'], [4, '#ffffff'], [6, '#3080ff'], [8, '#ffe0a0']];
+  const {scene} = board('tones', [], steps.map(([emissiveIntensity, emissive]) => ({baseColor: [0, 0, 0], roughness: 1, ior: 1, emissive, emissiveIntensity})));
+  return ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'].map(toneMapping => ({name: 'tones-' + toneMapping, again: true, scene: {...scene, environment: {toneMapping, exposure: 1.3, sky: {mode: 'color', zenith: '#7088b8'}}}}));
+}
+/** Things further and further away on a floor, and a veil before the nearest: a fog that starts and ends, and one that is everywhere. */
+function foggy() {
+  const nodes = [{id: 'a-floor', material: 'floor', position: [0, -1, -8], primitive: {kind: 'plane', width: 14, depth: 22}}, ...[0, 1, 2, 3, 4, 5].map(k => ({id: `b-post-${k}`, material: k % 2 ? 'red' : 'blue', position: [(k % 2 ? 1 : -1) * (.9 + .35 * k), 0, 1 - 3 * k], rotation: [0, 20 * k, 0], primitive: k % 3 ? {kind: 'box', width: 1, height: 2, depth: 1} : {kind: 'sphere', radius: .9}})),
+    {id: 'c-veil', material: 'veil', position: [.2, .1, 2.6], primitive: {kind: 'quad', width: 1.4, height: 1}}];
+  const scene = {version: '2', camera: seen([0, .9, 6], 50), lights: [even(.8), sun([.5, -1, -.6], 2)], materials: [{id: 'floor', baseColor: [.5, .5, .45], roughness: 1}, {id: 'red', baseColor: [.7, .15, .1], roughness: .5}, {id: 'blue', baseColor: [.1, .2, .6], roughness: .6}, {id: 'veil', baseColor: [.2, .8, .4], roughness: 1, opacity: .4}], nodes};
+  return [{name: 'fog-between', again: true, scene: {...scene, environment: {fog: {mode: 'linear', near: 4, far: 16, color: '#a0b8d0'}}}}, {name: 'fog-dense', again: true, scene: {...scene, environment: {fog: {mode: 'exp2', density: .09, color: '#c0a080'}, toneMapping: 'aces', exposure: 1.4, sky: {mode: 'gradient', zenith: '#203860', horizon: '#c0a080', ground: '#403020'}}}}];
+}
+const DAY = {mode: 'procedural', turbidity: 3, sunDirection: [.5, .6, -1], sunIntensity: 1.2}, EVENING = {mode: 'procedural', turbidity: 12, sunDirection: [-.35, .06, -1], sunIntensity: 2};
+const SLOPE = {mode: 'gradient', zenith: '#2050b0', horizon: '#ffe8c0', ground: '#302418'};
+/** Each sky by itself, over the horizon and under it, with something small to stand before it. */
+function skies() {
+  const scene = (target, sky, more = {}) => ({version: '2', camera: {kind: 'perspective', fov: 80, near: .1, far: 50, position: [0, 0, 0], target}, lights: [even(1)], environment: {sky, ...more}, materials: [{id: 'mark', baseColor: [.6, .2, .2], roughness: 1}], nodes: [{id: 'a-mark', material: 'mark', position: target.map(value => 3 * value / Math.hypot(...target)), primitive: {kind: 'sphere', radius: .3}}]});
+  const tones = {toneMapping: 'aces', exposure: .6};
+  // To an eye that looks one way only, the sky is of one colour.
+  const straight = scene([.4, .5, -1], SLOPE);
+  straight.camera = {kind: 'orthographic', position: [0, 0, 0], target: [.4, .5, -1], near: .1, far: 50, left: -2.4, right: 2.4, bottom: -1.8, top: 1.8};
+  straight.nodes = Array.from({length: 12}, (_, k) => ({id: 'a-mark-' + String(k).padStart(2, '0'), material: 'mark', position: [2 + 1.1 * (k % 4 - 1.5), 2.5 + 1.1 * ((k >> 2) - 1), -5], rotation: [25 * k, 40, 0], primitive: k % 2 ? {kind: 'sphere', radius: .4} : {kind: 'box', width: .6, height: .6, depth: .6}}));
+  return [{name: 'sky-straight', scene: straight}, {name: 'sky-slope', scene: scene([.2, .15, -1], SLOPE)}, {name: 'sky-slope-under', scene: scene([.5, -.8, .6], SLOPE)}, {name: 'sky-day', again: true, scene: scene([.1, .5, -1], DAY, tones)}, {name: 'sky-day-away', scene: scene([-.3, .3, 1], DAY, tones)}, {name: 'sky-evening', scene: scene([-.2, .15, -1], EVENING, tones)}];
+}
+/** What a sky lights: a surface of each roughness, a metal, a varnish, a cloth; no lamp but its own sun. */
+function skylit() {
+  const kinds = [{baseColor: [.7, .7, .7], roughness: 1}, {baseColor: [.6, .1, .08], roughness: .35}, {baseColor: [.1, .3, .6], roughness: .12}, {baseColor: [.9, .7, .4], metallic: 1, roughness: 1}, {baseColor: [.3, .05, .3], roughness: .7, clearcoat: 1, clearcoatRoughness: .1}, {baseColor: [.15, .1, .3], roughness: .9, sheen: 1, sheenColor: [.8, .9, 1], sheenRoughness: .4}];
+  const lit = (sky, more) => ({version: '2', camera: seen([0, .3, 5.2]), lights: [], environment: {sky, environmentLighting: {source: 'sky', ...more}, toneMapping: 'neutral'}, materials: kinds.map((kind, k) => ({id: `m${k}`, ...kind})),
+    nodes: kinds.map((_, k) => ({id: `a-${k}`, material: `m${k}`, position: [(k % 3 - 1) * 1.35, k < 3 ? .72 : -.72, 0], rotation: [20 * k, 35, 10 * k], primitive: k % 2 ? {kind: 'box', width: .85, height: .85, depth: .85} : {kind: 'sphere', radius: .58}}))});
+  const metal = (sky, roughness) => ({...lit(sky, {intensity: .8}), materials: [{id: 'm', baseColor: [.95, .8, .6], metallic: 1, roughness}], nodes: [{id: 'a-ball', material: 'm', primitive: {kind: 'sphere', radius: 1.3}}]});
+  return [{name: 'lit-by-slope', scene: lit(SLOPE, {intensity: 1.2})}, {name: 'lit-by-day', scene: lit(DAY, {intensity: .5})}, {name: 'lit-by-one-colour', scene: lit({mode: 'color', zenith: '#8090c0'}, {})}, {name: 'lit-metal', scene: metal(SLOPE, .3)}, {name: 'lit-metal-by-day', scene: metal({...DAY, sunDirection: [.6, .5, .7]}, .15)}];
+}
+
+/** A clear body with nothing but a sky around it: each solid whose sides are known, a sheet that lets most of the light through, and rough ones. The page follows the light through it. */
+function clear() {
+  const fog = {mode: 'linear', near: 2, far: 9, color: '#a0b8d0'};
+  const scene = (name, sky, kind, primitive, more) => ({name: 'clear-' + name, light: 'followed', scene: {version: '2', camera: seen([0, .4, 5.2], 22), lights: [], environment: {sky, environmentLighting: {source: 'sky', intensity: .7}, toneMapping: 'neutral', ...more},
+    materials: [{id: 'm', baseColor: [1, 1, 1], roughness: 0, transmission: 1, thickness: 1, ...kind}], nodes: [{id: 'a-body', material: 'm', rotation: [20, 35, 10], primitive}]}});
+  const block = {kind: 'box', width: 1, height: 1, depth: 1}, ball = {kind: 'sphere', radius: .75}, ice = {ior: 1.45, attenuationColor: [.4, .8, .7], attenuationDistance: 1};
+  const rod = {kind: 'cylinder', radius: .5, height: 1.2}, capsule = {kind: 'capsule', radius: .42, halfHeight: .4};
+  return [scene('rod', SLOPE, ice, rod), scene('capsule', SLOPE, {ior: 1.5}, capsule), scene('rough-capsule', SLOPE, {...ice, roughness: .5}, capsule), scene('block', SLOPE, {ior: 1.5}, block), scene('sheet', SLOPE, {ior: 1.33, transmission: .6, baseColor: [.8, .3, .2]}, {kind: 'box', width: 1.4, height: .06, depth: 1.4}), scene('rough', SLOPE, {ior: 1.5, roughness: .35}, block), scene('ball', SLOPE, ice, ball),
+    scene('block-by-day', DAY, {ior: 1.5}, block), scene('ball-by-day', DAY, ice, ball), scene('block-in-fog', SLOPE, ice, block, {fog})];
+}
+
+/**
+ * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
+ * with a finish that changes nothing; `light` is how the page draws clear bodies.
+ */
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
 // What the graphics processor is given of a texture, for every pattern and every use, told by a sum over its bytes.
 export const USAGES = ['color', 'data', 'normal'];

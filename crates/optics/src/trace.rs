@@ -7,15 +7,21 @@ use crate::scene::{Candidates, Layers, Light, Object, Patch, Scene, Seen, Shape,
 use glam::DVec3 as V;
 
 pub(crate) const BIAS: f64 = 1e-8;
-const BOUNCES: usize = 6;
-/// Facets turn some light back inside for longer than a smooth face does.
-const TURNED: usize = 12;
-const SKY: V = V::new(0.005182, 0.009134, 0.020289); // sRGB #101827
+/// Faces that light is followed from, one after the other: that of a clear
+/// body, and twelve more, for past the critical angle it turns all of it back
+/// from side to side. A mirror counts for two.
+const BOUNCES: usize = 13;
 /// Proportions of an arrow: radius of the head over that of the shaft, and
 /// height of the base of the head, in half lengths above the centre.
 pub(crate) const HEAD: f64 = 2.6;
 pub(crate) const NECK: f64 = 0.34;
 
+/// How far light has come already, from the eye, and how much of that is along the axis of the camera.
+#[derive(Clone, Copy)]
+struct Trip {
+    far: f64,
+    slant: f64,
+}
 #[derive(Clone, Copy)]
 pub(crate) struct Ray {
     pub origin: V,
@@ -723,6 +729,12 @@ impl Scene {
                 over += power * falls * (sent / slant.max(1e-9));
             }
         }
+        if let Some((around, share)) = &self.around {
+            sum += interface.around(around) * *share;
+            if let Some(coat) = &coat {
+                over += coat.around(around) * *share;
+            }
+        }
         (sum, over)
     }
 
@@ -744,10 +756,28 @@ impl Scene {
             ..hit
         };
         let bend = self.bend(&hit, beside);
-        self.radiance(ray.direction, clipped, BOUNCES, 1., Way::from(place), bend)
+        let trip = Trip {
+            far: start,
+            slant: ray.direction.dot(self.camera.forward),
+        };
+        let way = Way::from(place);
+        self.radiance(ray.direction, clipped, BOUNCES, 1., way, trip, bend)
     }
 
-    fn radiance(&self, d: V, h: Hit, remaining: usize, weight: f64, way: Way, bend: f64) -> V {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what one ray carries to the next"
+    )]
+    fn radiance(
+        &self,
+        d: V,
+        h: Hit,
+        remaining: usize,
+        weight: f64,
+        way: Way,
+        trip: Trip,
+        bend: f64,
+    ) -> V {
         let seen = self.seen(&h, d);
         let m = match &seen {
             Some(seen) => &seen.surface,
@@ -766,6 +796,10 @@ impl Scene {
         // one never looks away from the viewer. A relief is lit as it lies.
         let shading = if d.dot(relief) < 0. { relief } else { normal };
         let lit = if relief == smooth { shading } else { relief };
+        let inside = m.transmit > 0. && !entering;
+        // Where a lamp stands for the sun, its highlight on a face is the
+        // disc that is seen there.
+        let sun = self.around.is_none();
         let onward = |dir: V, side: f64, contribution: f64, way: Way, remaining: usize| {
             let next_weight = weight * contribution;
             if remaining == 0 || next_weight < 1e-5 {
@@ -775,17 +809,19 @@ impl Scene {
                 origin: h.point + normal * (BIAS * side),
                 direction: dir,
             };
-            self.hit(ray, BIAS, f64::INFINITY).map_or(SKY, |next| {
-                self.radiance(dir, next, remaining - 1, next_weight, way, 0.)
-            })
-        };
-        let secondary = |dir: V, side: f64, contribution: f64, way: Way| {
-            onward(dir, side, contribution, way, remaining)
+            let trip = Trip {
+                far: trip.far + h.t,
+                ..trip
+            };
+            match self.hit(ray, BIAS, f64::INFINITY) {
+                Some(next) => self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0.),
+                None if side < 0. || inside || sun => self.air.sky.light(dir),
+                None => self.air.sky.even(dir),
+            }
         };
         let mut result = m.emission;
         let mut over = V::ZERO;
-        let inside = m.transmit > 0. && !entering;
-        if m.transmit < 1. || !inside {
+        if !inside {
             let (under, coat) = self.direct(h, m, layers, [lit, smooth, normal], -d, bend);
             result += under;
             over = coat;
@@ -799,6 +835,8 @@ impl Scene {
             // One facet: the face itself when it is smooth, one of those it
             // shows to the ray when it is rough. What it sends back and what
             // it lets through are both followed.
+            // The share that a body lets in is told once, where light comes in.
+            let whole = if entering { m.transmit } else { 1. };
             let split = |n: V, way: Way, remaining: usize| {
                 // A refracted ray must leave through the face it crossed.
                 let (r, through) = match dielectric(d, n, from, to) {
@@ -807,14 +845,14 @@ impl Scene {
                 };
                 let mut light = V::ZERO;
                 if let Some(dir) = through {
-                    let factor = (1. - r) * m.transmit;
+                    let factor = (1. - r) * whole;
                     // Base tint is applied once at entry. Distance-dependent
                     // absorption accounts for the complete interior path below.
                     let tint = if entering { m.color } else { V::ONE };
                     light += tint * onward(dir, -1., factor, way, remaining) * factor;
                 }
                 if r > 0. {
-                    let back = r * m.transmit;
+                    let back = r * whole;
                     light += onward(mirror(d, n, normal), 1., back, way, remaining) * back;
                 }
                 light
@@ -826,7 +864,7 @@ impl Scene {
                 // from there each part meets one facet a face.
                 let share = way.share(self.facets);
                 let count = share.len() as f64;
-                let remaining = if share.len() > 1 { TURNED } else { remaining };
+                let remaining = if share.len() > 1 { BOUNCES } else { remaining };
                 share
                     .map(|way| {
                         let (u, next) = way.draw();
@@ -841,17 +879,32 @@ impl Scene {
             };
         } else if m.metal > 0. {
             let back = m.color * m.metal * (1. - m.roughness).powi(2);
-            if back.max_element() > 0. {
-                result += back * secondary(mirror(d, shading, normal), 1., back.max_element(), way);
+            let dir = mirror(d, shading, normal);
+            // Where the sky lights, what a metal shows of it is there already.
+            let open = || {
+                let origin = h.point + normal * BIAS;
+                let ray = Ray {
+                    origin,
+                    direction: dir,
+                };
+                self.around.is_some() && self.hit(ray, BIAS, f64::INFINITY).is_none()
+            };
+            if back.max_element() > 0. && !open() {
+                let remaining = remaining.saturating_sub(1);
+                result += back * onward(dir, 1., back.max_element(), way, remaining);
             }
         }
         if let Some(coat) = layers.coat {
             result = result * Coat::new(coat, smooth, -d, 0.).keeps + over;
         }
+        // A clear body is as far as the side that is seen of it.
+        if let Some(fog) = self.air.fog.as_ref().filter(|_| !inside) {
+            result = fog.over(result, (trip.far + h.t) * trip.slant);
+        }
         if m.opacity < 1. {
             // Alpha blending over what lies straight behind, unrefracted.
             let through = 1. - m.opacity;
-            result = result * m.opacity + secondary(d, -1., through, way) * through;
+            result = result * m.opacity + onward(d, -1., through, way, remaining) * through;
         }
         // This segment has no intermediate interface. Its midpoint identifies
         // the incident medium even when the hit is an emitter inside glass.
@@ -862,10 +915,6 @@ impl Scene {
         }
         result
     }
-}
-
-pub(crate) fn sky() -> V {
-    SKY
 }
 
 #[cfg(test)]
@@ -1244,7 +1293,15 @@ mod tests {
             };
             let hit = scene.hit(ray, 0., f64::INFINITY).unwrap();
             -scene
-                .radiance(ray.direction, hit, BOUNCES, 1., Way::from([0; 3]), 0.)
+                .radiance(
+                    ray.direction,
+                    hit,
+                    BOUNCES,
+                    1.,
+                    Way::from([0; 3]),
+                    Trip { far: 0., slant: 1. },
+                    0.,
+                )
                 .x
                 .ln()
         };

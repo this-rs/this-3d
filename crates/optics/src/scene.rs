@@ -1,10 +1,12 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
+use crate::air::Air;
+use crate::around::Around;
 use crate::caustics::Beams;
 use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 #[path = "accel.rs"]
 mod accel;
@@ -640,6 +642,9 @@ impl Camera {
 pub(crate) struct Scene {
     pub camera: Camera,
     pub lights: Vec<Light>,
+    pub air: Air,
+    /// The light of the sky from all around, and how much of it, for a scene that it lights.
+    pub around: Option<(Arc<Around>, f64)>,
     pub objects: Vec<Object>,
     pub skins: Vec<material::Skin>,
     /// Innermost medium wins for strictly nested glass.
@@ -692,7 +697,7 @@ impl Scene {
             &doc,
             "version title caption camera lights materials textures nodes environment post effects effectLimits",
         )?;
-        environment::environment(&doc)?;
+        let air = environment::environment(&doc)?;
         environment::post(&doc)?;
         let textures = material::parse_textures(&doc)?;
         check(doc["version"] == "2", "expected scene v2")?;
@@ -761,6 +766,19 @@ impl Scene {
             .filter(|&i| objects[i].surface.transmit > 0.)
             .collect();
         media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
+        let mut lights = lights(&doc)?;
+        let around = air.lights.map(|share| {
+            // The disc of the sun is a lamp: no map of the sky holds one so small and so bright.
+            if let Some((toward, power)) = air.sky.sun() {
+                lights.push(Light::Directional {
+                    toward,
+                    power: power * share,
+                    shadow: false,
+                    caustics: false,
+                });
+            }
+            (cache.around(&air.sky), share)
+        });
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
             #[cfg(feature = "gpu")]
@@ -775,7 +793,9 @@ impl Scene {
             objects,
             skins,
             camera,
-            lights: lights(&doc)?,
+            lights,
+            around,
+            air,
         })
     }
 }

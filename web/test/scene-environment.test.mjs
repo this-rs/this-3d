@@ -1,7 +1,8 @@
 import {equal, ok, throws, deepEqual} from 'node:assert/strict';
 import test from 'node:test';
+import {Color} from 'three';
 import {buildSceneV2, validateSceneV2} from '@this-rs/3d/scene-v2';
-import {rendererSettings} from '../src/scene-environment.js';
+import {rendererSettings, shownBackground} from '../src/scene-environment.js';
 import {postPlan} from '../src/scene-post.js';
 
 const doc = extra => ({version:'2', nodes:[{id:'a', primitive:{kind:'box'}}], ...extra});
@@ -59,9 +60,27 @@ test('applies sky, fog, intensity and extra lights to the Three scene', () => {
   equal(rendererSettings({exposure:2, toneMapping:'aces'}).exposure, 2);
   b.dispose();
   const g = buildSceneV2(doc({environment:{sky:{mode:'gradient', zenith:'#000', horizon:'#fff'}, fog:{mode:'exp2', density:.1}}}));
-  ok(g.scene.background.isDataTexture);ok(g.scene.fog.isFogExp2);g.dispose();
+  equal(g.scene.background, null);equal(g.environment.skyMesh, g.scene.getObjectByName('sky'));ok(g.scene.fog.isFogExp2);g.dispose();
   const p = buildSceneV2(doc({environment:{sky:{mode:'procedural'}}}));
-  ok(p.environment.skyMesh);p.dispose();
+  ok(p.environment.skyMesh);equal(b.environment.skyMesh, null);p.dispose();
+});
+test('the sun of a sky that lights is a lamp, whose light is that of its disc', () => {
+  const lamp = (sky, lighting) => {const b = buildSceneV2(doc({environment:{sky, ...(lighting && {environmentLighting:lighting})}}));const sun = b.scene.getObjectByName('sun');b.dispose();return sun;};
+  const day = {mode:'procedural', sunDirection:[3,4,0], turbidity:3}, sun = lamp(day, {source:'sky', intensity:.5});
+  ok(sun.isDirectionalLight && !sun.castShadow);equal(sun.intensity, .5);
+  deepEqual(sun.position.toArray().map(v => Number(v.toPrecision(12))), [.6,.8,0]);
+  // High, it is as bright as a disc is drawn, and white; low, the air takes most of its blue.
+  const {r, g, b} = sun.color, low = lamp({...day, sunDirection:[10,1,0]}, {source:'sky'}).color;
+  ok(r > 12 && r < 13 && g === r && b === r, [r, g, b].join());ok(low.r < r && low.g < .8 * low.r && low.b < .8 * low.g, low.toArray().join());
+  equal(lamp(day), undefined);equal(lamp(day, {source:'none'}), undefined);equal(lamp({mode:'gradient', sunDirection:[1,1,0]}, {source:'sky'}), undefined);
+});
+test('an empty background goes through the exposure and the tones, and stops where a screen does', () => {
+  const grey = new Color(.18, .18, .18), shown = env => shownBackground(env, grey).toArray().map(v => Number(v.toFixed(6)));
+  deepEqual(shown({exposure:2}), [.18,.18,.18]);
+  deepEqual(shown({exposure:2, toneMapping:'linear'}), [.36,.36,.36]);
+  deepEqual(shown({exposure:2, toneMapping:'reinhard'}), Array(3).fill(Number((.36 / 1.36).toFixed(6))));
+  deepEqual(shownBackground({exposure:4, toneMapping:'linear'}, new Color(.5, .1, 0)).toArray(), [1,.4,0]);
+  equal(grey.r, .18);
 });
 test('post plan lists enabled effects in execution order', () => {
   deepEqual(postPlan({vignette:{}, bloom:{}, ssao:{}}), ['ssao', 'bloom', 'vignette']);

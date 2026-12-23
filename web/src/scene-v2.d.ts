@@ -18,7 +18,7 @@ export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
   /** Update one opt-in root box from the exact authored world's committed collider sample. */
   syncCommittedBox(world: Awaited<ReturnType<typeof createWorld>>,id:string,expectedTick?:number):WorldBoxGeometry;
-  /** Atmosphere applied to the scene; skyMesh is set for the procedural sky. */
+  /** Atmosphere applied to the scene. skyMesh draws a sky that is not of one colour, behind everything and from wherever the camera is. */
   environment: {skyMesh:Object3D|null;dispose():void};
   /** Present only when the document declares `effects`. */
   effects?: SceneEffects;dispose():void;

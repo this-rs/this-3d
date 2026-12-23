@@ -8857,8 +8857,8 @@
    "issue": 318,
    "why": "A lamp does not show in clear glass.",
    "file": "crates/optics/src/trace.rs",
-   "find": "        if m.transmit < 1. || !inside {\n",
-   "replace": "        if m.transmit < 1. {\n",
+   "find": "        if !inside {\n            let (under, coat)",
+   "replace": "        if !inside && m.transmit < 1. {\n            let (under, coat)",
    "command": [
     "cargo",
     "test",
@@ -9111,9 +9111,9 @@
    "id": "sky-gradient-straight",
    "issue": 318,
    "why": "The sky goes from horizon to zenith in a straight line.",
-   "file": "web/src/scene-environment.js",
-   "find": "c.copy(horizon).lerp(zenith, Math.pow(lat, .6));",
-   "replace": "c.copy(horizon).lerp(zenith, lat);",
+   "file": "web/src/sky.js",
+   "find": "mix(skyHorizon, skyZenith, pow(height, .6))",
+   "replace": "mix(skyHorizon, skyZenith, height)",
    "command": [
     "node",
     "scripts/render-colour-browser.mjs",
@@ -15543,7 +15543,7 @@
    "issue": 336,
    "why": "What the facets keep turning back inside is dropped at the third face.",
    "file": "crates/optics/src/trace.rs",
-   "find": "let remaining = if share.len() > 1 { TURNED } else { remaining };",
+   "find": "let remaining = if share.len() > 1 { BOUNCES } else { remaining };",
    "replace": "let remaining = if share.len() > 1 { 2 } else { remaining };",
    "command": [
     "cargo",
@@ -15912,7 +15912,7 @@
    "issue": 336,
    "why": "A clear body shows nothing of the scene in its face.",
    "file": "web/src/clear-bodies.js",
-   "find": "  totalSpecular += cbBack * cbShare;",
+   "find": "  totalSpecular += (cbBack - reflectedLight.indirectSpecular) * cbShare;",
    "replace": "",
    "command": [
     "node",
@@ -15928,8 +15928,8 @@
    "issue": 336,
    "why": "What a face sends back is let through as well.",
    "file": "web/src/clear-bodies.js",
-   "find": "  vec3 left = tint * (1. - kept);\n  for (int leg = 0; leg < 5; leg++) {",
-   "replace": "  vec3 left = tint;\n  for (int leg = 0; leg < 5; leg++) {",
+   "find": "  vec3 left = tint * (1. - kept);\n  for (int leg = 0; leg < 12; leg++) {",
+   "replace": "  vec3 left = tint;\n  for (int leg = 0; leg < 12; leg++) {",
    "command": [
     "node",
     "scripts/liquid-light-browser.mjs",
@@ -15944,7 +15944,7 @@
    "issue": 336,
    "why": "What a side turns back inside a body is lost.",
    "file": "web/src/clear-bodies.js",
-   "find": "  for (int leg = 0; leg < 5; leg++) {",
+   "find": "  for (int leg = 0; leg < 12; leg++) {",
    "replace": "  for (int leg = 0; leg < 1; leg++) {",
    "command": [
     "node",
@@ -16805,6 +16805,602 @@
    ],
    "fails": [
     "the stored scenes are the ones the generator writes"
+   ]
+  },
+  {
+   "id": "tracer-fog-by-the-length-of-the-ray",
+   "issue": 364,
+   "why": "A fog of the tracer is as thick as the ray is long, and not as the surface is far along the axis of the camera.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            result = fog.over(result, (trip.far + h.t) * trip.slant);",
+   "replace": "            result = fog.over(result, trip.far + h.t);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "lit_reference"
+   ],
+   "fails": [
+    "a_tone_a_fog_and_a_sky_are_drawn_by_their_formula"
+   ]
+  },
+  {
+   "id": "tracer-fog-that-starts-again-behind-a-veil",
+   "issue": 364,
+   "why": "Behind a veil, a fog of the tracer starts from the veil.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "                far: trip.far + h.t,",
+   "replace": "                far: 0. * trip.far,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-fogs-a-clear-body-twice",
+   "issue": 364,
+   "why": "The side that light leaves a clear body by is in the fog as well.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "self.air.fog.as_ref().filter(|_| !inside)",
+   "replace": "self.air.fog.as_ref().filter(|_| true)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-exposure-without-tones",
+   "issue": 364,
+   "why": "The tracer applies an exposure to a scene that has no tones, which the page does not.",
+   "file": "crates/optics/src/air.rs",
+   "find": "            Tone::None => light,",
+   "replace": "            Tone::None => c,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "air::"
+   ],
+   "fails": [
+    "the_curves_of_tones_are_those_of_the_page"
+   ]
+  },
+  {
+   "id": "tracer-sky-that-goes-down-as-it-goes-up",
+   "issue": 364,
+   "why": "A sky of the tracer goes to the ground by the slope it goes to the zenith by.",
+   "file": "crates/optics/src/air.rs",
+   "find": "                    horizon.lerp(*ground, (-height).powf(0.4))",
+   "replace": "                    horizon.lerp(*ground, (-height).powf(0.6))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "air::"
+   ],
+   "fails": [
+    "the_skies_are_those_of_the_page"
+   ]
+  },
+  {
+   "id": "tracer-clouds-of-another-noise",
+   "issue": 364,
+   "why": "The clouds of the tracer are not those of the page.",
+   "file": "crates/optics/src/air.rs",
+   "find": "let sum = p[0] * (p[1] + 33.33)",
+   "replace": "let sum = p[0] * (p[1] + 19.19)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "air::"
+   ],
+   "fails": [
+    "the_skies_are_those_of_the_page"
+   ]
+  },
+  {
+   "id": "tracer-sun-of-another-size",
+   "issue": 364,
+   "why": "The lamp that stands for the sun gives more than its disc.",
+   "file": "crates/optics/src/air.rs",
+   "find": "const DISC: f64 = 2. * PI * (1. - RIM - 0.5 / EDGE);",
+   "replace": "const DISC: f64 = 2. * PI * (1. - RIM);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "air::"
+   ],
+   "fails": [
+    "a_sun_as_a_lamp_gives_what_its_disc_gives"
+   ]
+  },
+  {
+   "id": "tracer-background-before-its-tones",
+   "issue": 364,
+   "why": "The background of the tracer is shown as it was before exposure and tones.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "        encode_pixel(self.show(light).as_vec3().to_array())",
+   "replace": "        encode_pixel(light.as_vec3().to_array())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "lit_reference"
+   ],
+   "fails": [
+    "the_bytes_of_a_picture_are_what_is_shown"
+   ]
+  },
+  {
+   "id": "around-corners-of-a-cube-count-as-its-middle",
+   "issue": 364,
+   "why": "What a face gathers of the sky counts the corners of the cube it is painted on as much as its middle.",
+   "file": "crates/optics/src/around.rs",
+   "find": "                size: near.powi(3),",
+   "replace": "                size: near.powi(0),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "around::"
+   ],
+   "fails": [
+    "a_face_that_scatters_gathers_the_sky_by_the_cosine_of_its_slant"
+   ]
+  },
+  {
+   "id": "around-rough-as-smooth",
+   "issue": 364,
+   "why": "A rough surface of the tracer gathers the sky as a smooth one.",
+   "file": "crates/optics/src/around.rs",
+   "find": "        let place = (last * r * (2. - r)).min(last);",
+   "replace": "        let place = (0.2 * last * r * (2. - r)).min(last);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-metal-shows-its-sky-twice",
+   "issue": 364,
+   "why": "A metal under a sky that lights shows it once as a mirror and once as a surface.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            if back.max_element() > 0. && !open() {",
+   "replace": "            if back.max_element() > 0. {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-shine-of-the-sky-head-on-only",
+   "issue": 364,
+   "why": "At a slant a surface sends back no more of the sky than head-on.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "        let once = f0 * (1. - self.lost - self.grazing) + V::splat(self.grazing);",
+   "replace": "        let once = f0 * (1. - self.lost - self.grazing);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-varnish-without-its-sky",
+   "issue": 364,
+   "why": "A varnish shows none of the sky.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "                over += coat.around(around) * *share;",
+   "replace": "                over += 0. * coat.around(around) * *share;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-sun-that-does-not-light",
+   "issue": 364,
+   "why": "Under a sky that lights, the sun of it does not.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "                    power: power * share,",
+   "replace": "                    power: 0. * power * share,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-lets-its-share-through-twice",
+   "issue": 364,
+   "why": "A body that lets a part of the light in takes that part again where light leaves it.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            let whole = if entering { m.transmit } else { 1. };",
+   "replace": "            let whole = if entering || true { m.transmit } else { 1. };",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-lets-go-after-six-faces",
+   "issue": 364,
+   "why": "Light that goes from side to side in a clear body is lost after a few.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "const BOUNCES: usize = 13;",
+   "replace": "const BOUNCES: usize = 6;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "film_reference"
+   ],
+   "fails": [
+    "each_probe_reads_fresnel_snell_and_beer_lambert_in_closed_form"
+   ]
+  },
+  {
+   "id": "page-background-without-its-tones",
+   "issue": 364,
+   "why": "On the page an empty background keeps its colour whatever the exposure and the tones.",
+   "file": "web/src/scene-v2.js",
+   "find": "toned=(source.environment?.toneMapping??'none')!=='none'&&",
+   "replace": "toned=false&&",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=tones-linear"
+   ],
+   "fails": [
+    "{\"frame\":\"tones-linear"
+   ]
+  },
+  {
+   "id": "page-light-of-the-sky-lost-with-its-context",
+   "issue": 364,
+   "why": "On the page a restored context has no light of the sky.",
+   "file": "web/src/scene-v2.js",
+   "find": "const restore=()=>{applyClearColor();skylight();};",
+   "replace": "const restore=()=>{applyClearColor();};",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by-slope"
+   ],
+   "fails": [
+    "lit-by-slope is the same once its context is lost and given back"
+   ]
+  },
+  {
+   "id": "page-sun-that-does-not-light",
+   "issue": 364,
+   "why": "On the page the sun of a sky that lights does not.",
+   "file": "web/src/scene-environment.js",
+   "find": "      if (lamp) {",
+   "replace": "      if (lamp && !sky) {",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by-day"
+   ],
+   "fails": [
+    "{\"frame\":\"lit-by-day"
+   ]
+  },
+  {
+   "id": "page-sun-lit-twice",
+   "issue": 364,
+   "why": "On the page the sun is a lamp, and in the map of the sky as well.",
+   "file": "web/src/scene-environment.js",
+   "find": "dome = sky && createSky(sky, 0);",
+   "replace": "dome = sky && createSky(sky, 1);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by-day"
+   ],
+   "fails": [
+    "{\"frame\":\"lit-by-day"
+   ]
+  },
+  {
+   "id": "page-sky-spread-before-parallel-rays",
+   "issue": 364,
+   "why": "To a camera of parallel rays the page shows a sky as wide as to any other.",
+   "file": "web/src/sky.js",
+   "find": "vec3 seen = isOrthographic ? vec3(0., 0., -1.) :",
+   "replace": "vec3 seen =",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=sky-straight"
+   ],
+   "fails": [
+    "{\"frame\":\"sky-straight"
+   ]
+  },
+  {
+   "id": "page-clouds-of-another-noise",
+   "issue": 364,
+   "why": "The clouds of the page are not those of Three, nor of the tracer.",
+   "file": "web/src/sky.js",
+   "find": "  p += dot(p, p.yzx + 33.33);",
+   "replace": "  p += dot(p, p.yzx + 19.19);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=sky-day"
+   ],
+   "fails": [
+    "{\"frame\":\"sky-day"
+   ]
+  },
+  {
+   "id": "page-sky-under-the-horizon-as-over-it",
+   "issue": 364,
+   "why": "On the page the ground of a sky is its zenith.",
+   "file": "web/src/sky.js",
+   "find": ": mix(skyHorizon, skyGround, pow(-height, .4));",
+   "replace": ": mix(skyHorizon, skyZenith, pow(-height, .4));",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=sky-slope-under"
+   ],
+   "fails": [
+    "{\"frame\":\"sky-slope-under"
+   ]
+  },
+  {
+   "id": "clear-body-shows-the-sky-where-the-eye-looks",
+   "issue": 364,
+   "why": "A clear body shows the sky that is behind it, and not the one that its rays go to.",
+   "file": "web/src/clear-bodies.js",
+   "find": "    if (seen.a <= 0.) return skyLight(along, disc);",
+   "replace": "    if (seen.a < 0.) return skyLight(along, disc);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-block"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-block"
+   ]
+  },
+  {
+   "id": "clear-body-lit-by-its-sky-besides",
+   "issue": 364,
+   "why": "What a clear body shows of the sky is there twice: by its rays, and as light from all around.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  totalSpecular += (cbBack - reflectedLight.indirectSpecular) * cbShare;",
+   "replace": "  totalSpecular += cbBack * cbShare;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-ball"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-ball"
+   ]
+  },
+  {
+   "id": "clear-solid-known-by-its-picture-alone",
+   "issue": 364,
+   "why": "The sides of a ball are looked for in a picture of it.",
+   "file": "web/src/clear-bodies.js",
+   "find": "solid:mesh.isInstancedMesh?null:shape.solid",
+   "replace": "solid:null",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-ball"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-ball"
+   ]
+  },
+  {
+   "id": "clear-solid-entered-where-it-is-drawn",
+   "issue": 364,
+   "why": "Light enters a ball by the flat pieces that it is drawn with.",
+   "file": "web/src/clear-bodies.js",
+   "find": "      n = face;",
+   "replace": "      n = normalize(cross(dFdx(cbWorld), dFdy(cbWorld)));",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-ball"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-ball"
+   ]
+  },
+  {
+   "id": "clear-capsule-without-its-ends",
+   "issue": 364,
+   "why": "A capsule goes on as a cylinder where its ends are.",
+   "file": "web/src/clear-solids.js",
+   "find": "      if (abs(up) == cbHalf.y) far = cbRound(o - middle, v, which);\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-capsule"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-capsule"
+   ]
+  },
+  {
+   "id": "clear-rod-without-its-ends",
+   "issue": 364,
+   "why": "A cylinder has no ends.",
+   "file": "web/src/clear-solids.js",
+   "find": "      if (which * (end - far) < 0.) {",
+   "replace": "      if (which * (end - far) < -1e9) {",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-rod"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-rod"
+   ]
+  },
+  {
+   "id": "rough-solid-seen-by-one-path",
+   "issue": 364,
+   "why": "The facets of a rough solid all go to the side that a smooth one would send light to.",
+   "file": "web/src/clear-bodies.js",
+   "find": "        if (to.kind != CB_STANDS) to.kind = cbLeave(here, along, way, to.side) ? CB_SEEN : CB_FAR;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-rough-capsule"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-rough-capsule"
+   ]
+  },
+  {
+   "id": "solid-known-though-it-was-moved",
+   "issue": 364,
+   "why": "A solid whose points were moved is taken for the one that was made.",
+   "file": "web/src/clear-solids.js",
+   "find": "{name,half}:null;",
+   "replace": "{name,half}:{name,half};",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a solid is known by the geometry that Three made it with"
+   ]
+  },
+  {
+   "id": "rust-gpu-lit-by-a-sun-it-does-not-say",
+   "issue": 364,
+   "why": "The shader of the tracer is lit by the sun of a sky that it says it leaves out.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "            scene.lights.pop();\n        }\n",
+   "replace": "        }\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_sky_a_fog_and_a_tone_are_reported_and_the_sun_of_a_sky_is_no_lamp_here"
+   ]
+  },
+  {
+   "id": "page-fog-mixed-as-the-screen-shows-it",
+   "issue": 364,
+   "why": "On the page a fog is mixed with colours that are made for the screen.",
+   "file": "web/src/scene-v2.js",
+   "find": "||built.scene.fog!==null||",
+   "replace": "||",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:fog"
+   ],
+   "fails": [
+    "fog against its formula"
    ]
   }
  ]

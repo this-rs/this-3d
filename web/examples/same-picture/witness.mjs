@@ -7,15 +7,24 @@
 // Bytes of sRGB. `strict` is the most that a pixel may be out by and pass, `edge` the same where two faces meet: a browser
 // blends there what each of them is at the centre of the pixel, though it stops before, and one edge in a hundred may be of
 // another face, where a rasteriser put a corner a sixteenth of a pixel away. `middle` is the median distance on the
-// surfaces, all pixels counted.
-const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {}};
+// surfaces, all pixels counted, and on the sky where there is more to it than one colour.
+//
+// Clouds are carved out of a noise whose hash is taken in single precision: a graphics processor that rounds it another way
+// moves the edge of a bright one by a hair, which is up to four bytes. And one of the sixteen facets that a pixel looks through
+// a rough body by may leave it by the next side, for the same reason: up to eight.
+const CLOUDS = {strict: 4}, FACETS = {strict: 8};
+const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
-const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}}};
+const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}}};
 export const limitsOf = (three, name) => { const {on, ...limits} = three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
 
-/** The share of a picture that is another one a pixel aside, at least: less where half of that pixel is allowed. */
-export const leastAside = slack => slack < .5 ? .05 : .01;
+/** The share of a picture that is another one a column and a row aside, at least. */
+export const ASIDE = .05;
+/** Finishes that change nothing: a scene that is drawn `again` goes through the passes that come after a picture, and stays the same. */
+const NOTHING = {grading: {}, vignette: {strength: 0}};
+/** The scene whose context is lost, with the light of its sky, and the skies by formula that Three has a dome of its own for. */
+const LOST = 'lit-by-slope', THEIRS = ['sky-day', 'sky-day-away', 'sky-evening'];
 
 function ok(condition, message) { if (!condition) throw new Error(message); }
 const numbers = text => Array.from({length: text.length / 3}, (_, k) => Number.parseInt(text.slice(3 * k, 3 * k + 3), 16));
@@ -28,11 +37,15 @@ export function unpack(frame, unit) {
   }
   return {name: frame.name, ids, colour, low, high, loose, edges: new Set(numbers(frame.edges))};
 }
+/** A picture of that width, a column and a row aside. */
+export const moved = (pixels, width) => Array.from(pixels, (_, at) => pixels[at + 3 * (width + 1)] ?? 0);
+/** Whether there is more to the background of a scene than one colour. */
+export const skied = scene => (scene.environment?.sky?.mode ?? 'gradient') !== 'color' && !!scene.environment?.sky;
 /** How far each pixel is out of its bounds, and what that makes of a frame. */
-export function judge(traced, pixels, {strict, edge} = SINCE_186) {
+export function judge(traced, pixels, {strict, edge} = SINCE_186, everywhere = false) {
   const channels = [0, 1, 2], middle = list => [...list].sort((a, b) => a - b)[list.length >> 1] ?? 0;
   const out = traced.ids.map((_, index) => Math.max(...channels.map(c => Math.max(0, traced.low[3 * index + c] - pixels[3 * index + c], pixels[3 * index + c] - traced.high[3 * index + c]))));
-  const apart = traced.ids.flatMap((id, index) => id && !traced.edges.has(index) ? [Math.max(...channels.map(c => Math.abs(traced.colour[3 * index + c] - pixels[3 * index + c])))] : []);
+  const apart = traced.ids.flatMap((id, index) => (id || everywhere) && !traced.edges.has(index) ? [Math.max(...channels.map(c => Math.abs(traced.colour[3 * index + c] - pixels[3 * index + c])))] : []);
   const inside = [...out.keys()].filter(index => !traced.edges.has(index)), at = [...traced.edges], worst = list => Math.max(0, ...list.map(index => out[index]));
   return {out, beyond: inside.filter(index => out[index] > strict), stray: at.filter(index => out[index] > edge),
     pixels: inside.length, exact: inside.filter(index => !traced.loose.has(index)).length, worst: worst(inside), middle: middle(apart), edges: at.length, worstEdge: worst(at)};
@@ -45,21 +58,37 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186) {
 export async function samePictureWitness(call, {scenes, tracer}, {only, gpu = false} = {}) {
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
-  for (const [index, {name, slack, scene}] of scenes.frames.entries()) {
+  const held = (traced, scene, pixels, name = traced.name) => {
+    const limits = limitsOf(three, traced.name), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
+    report.frames.push(row);
+    ok(row.beyond === 0 && row.stray <= limits.stray * row.edges && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
+  };
+  for (const [index, {name, again, light, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
-    const traced = unpack(tracer.frames[index], unit), limits = limitsOf(three, name), {pixels, renderer, lost} = await call('mount', scene, width, height, {});
+    const traced = unpack(tracer.frames[index], unit), {pixels, renderer, lost} = await call('mount', scene, width, height, {light});
     ok(traced.name === name && !lost, name + ' is drawn by both');
     report.renderer = renderer;
     if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
-    const {beyond, stray, out: _, ...told} = judge(traced, pixels, limits), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
-    drawn.push({traced, pixels, slack}); report.frames.push(row);
-    ok(row.beyond === 0 && row.stray <= limits.stray * row.edges && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
+    drawn.push({traced, pixels}); held(traced, scene, pixels);
+    if (name === LOST) {
+      await call('loseAndRestore');
+      ok((await call('capture')).pixels.every((value, at) => value === pixels[at]), name + ' is the same once its context is lost and given back');
+      report.restored = true;
+    }
+    // Three's own dome in the place of ours: the clouds of the two are the same since its version 187.
+    if (three >= 187 && THEIRS.includes(name)) {
+      // Theirs is painted on a box, whose corners a rasteriser moves by a sixteenth of a pixel or less: at the edge of a cloud, some bytes.
+      const theirs = (await call('borrowSky', scene.environment.sky)).pixels, apart = theirs.map((value, at) => Math.abs(value - pixels[at])), far = apart.filter(value => value > 1).length / apart.length;
+      report.theirs = {worst: Math.max(report.theirs?.worst ?? 0, ...apart), beyondOne: Math.max(report.theirs?.beyondOne ?? 0, far)};
+      ok(far <= .02 && report.theirs.worst <= 16, `${name} is the sky of Three: ${JSON.stringify(report.theirs)}`);
+    }
+    if (again) held(traced, scene, (await call('mount', {...scene, post: NOTHING}, width, height, {})).pixels, name + ', finished');
   }
   // The measure tells one picture from another, and one that is a pixel aside.
-  for (const [k, {traced, pixels, slack}] of drawn.entries()) {
-    const aside = pixels.map((_, at) => pixels[at + 3] ?? 0), seen = traced.ids.filter(id => id).length;
-    ok(judge(traced, aside).beyond.length > seen * leastAside(slack), traced.name + ', a pixel aside, is another picture');
-    if (drawn.length > 1) ok(judge(traced, drawn[(k + 1) % drawn.length].pixels).beyond.length > seen / 20, traced.name + ' is not the next one');
+  for (const [k, {traced, pixels}] of drawn.entries()) {
+    const other = pixels => judge(traced, pixels).beyond.length > ASIDE * width * height;
+    ok(other(moved(pixels, width)), traced.name + ', a column and a row aside, is another picture');
+    if (drawn.length > 1) ok(other(drawn[(k + 1) % drawn.length].pixels), traced.name + ' is not the next one');
   }
   await call('dispose');
   const left = await call('live');

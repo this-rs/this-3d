@@ -36,7 +36,7 @@ export type OpticsRenderer = {
   /**
    * What the last rendered scene asked for that this path did not draw: one
    * `path: reason` string per authored field, for example
-   * `environment.fog: accepted by the format, not rendered by this path`.
+   * `post.bloom: accepted by the format, not rendered by this path`.
    * Empty when the traced image misses nothing it was asked.
    */
   unrendered(): string[];

@@ -59,7 +59,8 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 | `mapping: "triplanar"`, `mappingScale`, `vertexColors` | by the place in the object, as the shader of the page; the colours of the corners across each triangle |
 | `cutout`, `alphaMode`, `alphaCutoff` | a hole is not there for any ray, those to a lamp included; `blend` shows what is straight behind |
 | `clearcoat`, `sheen` and what they say of them | a second interface over the first, without the relief; fibres that catch light at a slant |
-| `environment.*`, `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported. The background is one fixed colour and the output is plain sRGB |
+| `environment.*` | the picture that Three draws, to a byte: skies, fogs, tones, the light of a sky; see [same-picture.md](same-picture.md#air) |
+| `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported |
 | `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
 The WebGL optics path still accepts at most 24 visible objects and refuses
@@ -71,7 +72,8 @@ refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
 It reads no image: a
 texture is its mean there. It leaves reliefs, projections, colours of a mesh, holes,
 varnish and cloth out, spot and hemisphere
-lights, `opacity`, caustics and the facets of a rough clear body too, and says so
+lights, `opacity`, caustics, the facets of a rough clear body and all of
+`environment` too, and says so
 in `GpuScene::unrendered()`.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
 back from a live Three scene; it refuses arrows, textures, parents and instanced
@@ -153,14 +155,14 @@ one is named in a report the host can read:
 - JavaScript: `renderer.unrendered()` on the object `createOpticsRenderer` returns.
 
 Each entry is one `path: reason` string, for example
-`environment.fog: accepted by the format, not rendered by this path` or
+`post.bloom: accepted by the format, not rendered by this path` or
 `nodes.pill.label: accepted by the format, not rendered by this path`. An empty
 list means the traced image misses nothing the document asked for. A host can
 show the list, or keep the Three.js path for a scene whose list is not empty.
 
 | Reported entry | When |
 | --- | --- |
-| `environment.<key>` | any of `sky`, `fog`, `exposure`, `toneMapping`, `environmentLighting` is present |
+| `environment.<key>` | any of `sky`, `fog`, `exposure`, `toneMapping`, `environmentLighting` is present, by the WebGL path alone |
 | `post.<key>` | any of `bloom`, `ssao`, `vignette`, `grading`, `grain`, `outline`, `dof`, `motionBlur` is present |
 | `effects (n: kinds)` | at least one enabled effect |
 | `lights[i].shadow.softness` | positive: traced shadows are hard |

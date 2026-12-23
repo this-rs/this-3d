@@ -211,8 +211,8 @@ its formula where there is one, 3 bytes allowed at each pixel:
 
 | Finish | Held to | Worst |
 | --- | --- | --- |
-| exposure; Reinhard; ACES; neutral | their published formulas | 1.0; 1.0; 1.4; 0.9 |
-| fog, linear and dense | mixed with the display colour; with light when a pass follows | 0.8, 0.6; 0.9 |
+| exposure; Reinhard; ACES; neutral | their published formulas, on what is empty too | 1.0; 1.0; 1.4; 0.9 |
+| fog, linear and dense; with a pass after it | mixed with light by the distance along the camera axis | 0.9, 0.6; 0.9 |
 | sky, one colour; gradient | the background from the direction one looks in | 1.1; 1.1 |
 | light from a sky of one colour | the body's share and the interface's | 0.5 |
 | grading; vignette | their formulas, on display colours | 1.3; 1.4 |
@@ -222,8 +222,11 @@ its formula where there is one, 3 bytes allowed at each pixel:
 | outline; bloom; occlusion | on the edges; adds light and takes none; −9 bytes beside the ball, 0 away from it | |
 | depth of field; motion blur | as bright as before, a far edge five times softer; nothing at rest, a ghost of what moved | |
 
-The fallback is the same for all: the tracer draws the scene without the finish,
-byte for byte, and names it in `unrendered()`. What the format does not have —
+The tracer draws `environment`, held to the same formulas in
+`crates/optics/tests/lit_reference.rs` and to the page in
+[same-picture.md](same-picture.md#air). For `post` the fallback is the same for all:
+the tracer draws the scene without the finish, byte for byte, and names it in
+`unrendered()`. What the format does not have —
 global illumination, probes, virtual shadows, clusters, area lamps, a material
 graph — is refused by both validators, never drawn without a word.
 
@@ -342,8 +345,7 @@ the double encoding above.
   A clear interface does not mirror the scene at all, only lamps.
 - Point and spot lamps cast no shadow. One directional lamp may, from one map:
   `cascades` above 1 is admitted and drawn as 1.
-- The fogs `exp` and `height` are drawn as `exp2`; the procedural sky is Three's
-  own and is not compared.
+- The fogs `exp` and `height` are drawn as `exp2`.
 - The count of live objects sees creations and deletions, not bytes: it
   proves nothing is left, not how much memory a scene takes.
 - **Before Three r186 WebGL draws another law**, by what the second table of

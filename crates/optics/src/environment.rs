@@ -1,9 +1,10 @@
 //! Admission of the atmosphere, post-processing and extra-light blocks of
 //! scene v2, with the same bounds as web/src/scene-environment-schema.js.
-//! Spot and hemisphere lights are traced. `environment`, `post` and the
-//! shadow-map settings are not: `unrendered.rs` reports them to the host.
-use super::{Result, check, color, number, object, xyz};
-use serde_json::Value;
+//! `environment` and every kind of light are traced. `post` and the settings
+//! of a shadow map are not: `unrendered.rs` reports them to the host.
+use super::{Result, V, check, color, number, object, scalar, xyz};
+use crate::air::{Air, Day, Fog, Look, Sky, Thickness, Tone};
+use serde_json::{Value, json};
 
 fn bounded(v: &Value, key: &str, path: &str, lo: f64, hi: f64) -> Result<()> {
     v.get(key).map_or(Ok(()), |x| {
@@ -39,9 +40,68 @@ fn block<'a>(v: &'a Value, key: &str, path: &str, allowed: &str) -> Result<Optio
     Ok(Some(b))
 }
 
-pub(crate) fn environment(doc: &Value) -> Result<()> {
+/// What the block says once it is admitted, with the defaults of the page.
+fn air(env: &Value) -> Result<Air> {
+    let plain = Air::default();
+    let tint = |block: &Value, key: &str, usual: &str| {
+        color(block, key, color(&json!({"c": usual}), "c", V::ZERO)?)
+    };
+    let sky = match env.get("sky") {
+        None => plain.sky,
+        Some(s) => match s["mode"].as_str().unwrap_or("gradient") {
+            "color" => Sky::Plain(tint(s, "zenith", "#101827")?),
+            "procedural" => Sky::Day(Day::new(
+                s.get("sunDirection")
+                    .map_or(Ok(V::new(0., 0.5, -1.)), |d| xyz(d, -1000., 1000.))?,
+                scalar(s, "sunIntensity", 1., 0., 100.)?,
+                scalar(s, "turbidity", 2., 1., 20.)?,
+            )),
+            _ => {
+                let horizon = tint(s, "horizon", "#101827")?;
+                Sky::Gradient {
+                    zenith: tint(s, "zenith", "#101827")?,
+                    horizon,
+                    ground: color(s, "ground", horizon)?,
+                }
+            }
+        },
+    };
+    let fog = match env.get("fog") {
+        Some(f) if !matches!(f["mode"].as_str(), None | Some("none")) => Some(Fog {
+            color: tint(f, "color", "#9aa7bd")?,
+            // `exp` and `height` are drawn as `exp2`, here as in the page.
+            by: if f["mode"] == "linear" {
+                Thickness::Between(
+                    scalar(f, "near", 1., 0., 100000.)?,
+                    scalar(f, "far", 100., 0.001, 100000.)?,
+                )
+            } else {
+                Thickness::Dense(scalar(f, "density", 0.02, 0., 10.)?)
+            },
+        }),
+        _ => None,
+    };
+    let lighting = &env["environmentLighting"];
+    let lights = if lighting["source"] == "sky" {
+        Some(scalar(lighting, "intensity", 1., 0., 10.)?)
+    } else {
+        None
+    };
+    let tone = env["toneMapping"].as_str().and_then(Tone::named);
+    Ok(Air {
+        sky,
+        fog,
+        lights,
+        look: Look {
+            exposure: scalar(env, "exposure", 1., 0.1, 4.)?,
+            tone: tone.unwrap_or(plain.look.tone),
+        },
+    })
+}
+
+pub(crate) fn environment(doc: &Value) -> Result<Air> {
     let Some(env) = doc.get("environment") else {
-        return Ok(());
+        return Ok(Air::default());
     };
     object(env, "sky fog exposure toneMapping environmentLighting")
         .map_err(|why| format!("environment: {why}"))?;
@@ -123,7 +183,7 @@ pub(crate) fn environment(doc: &Value) -> Result<()> {
             "environment.environmentLighting.source: sky source requires environment.sky",
         )?;
     }
-    Ok(())
+    air(env)
 }
 
 pub(crate) fn post(doc: &Value) -> Result<()> {
@@ -262,6 +322,7 @@ pub(crate) fn shadow(l: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use crate::air::Air;
     use crate::scene::Scene;
     use serde_json::{Value, json};
 
@@ -294,15 +355,13 @@ mod tests {
         })))
         .unwrap();
         assert_eq!(plain.lights.len(), 1);
-        assert_eq!(full.lights.len(), 4);
+        // The fifth is the sun of the sky, that lights here.
+        assert_eq!(full.lights.len(), 5);
+        assert!(full.around.is_some() && full.air.fog.is_some());
+        assert!(plain.around.is_none() && plain.air == Air::default());
         assert!(plain.unrendered.is_empty());
         let skipped = "accepted by the format, not rendered by this path";
         let expected = [
-            "environment.environmentLighting",
-            "environment.exposure",
-            "environment.fog",
-            "environment.sky",
-            "environment.toneMapping",
             "post.bloom",
             "post.dof",
             "post.grading",

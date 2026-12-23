@@ -7,12 +7,15 @@
 //
 // A rasteriser can only look at pictures, so three are taken before each frame, all without the clear bodies: the
 // scene from the eye, with its depth; the scene from the eye's place behind the mirror that the body's flat face
-// makes, or all around a body that has none; and the far sides of the bodies. A ray meets what a picture shows as if
-// it were flat there, and looks again from where that leads: exact on flat things after one look.
+// makes, or all around a body that has none; and the sides of the bodies, but for those whose shape is known
+// (`clear-solids.js`). A ray meets what a picture shows as if it were flat there, and looks again from where that leads:
+// exact on flat things after one look. Where a picture shows the sky, the sky is worked out for the way of the ray.
 import {
   BufferGeometry, Color, CubeCamera, LinearMipmapLinearFilter, Matrix4, OrthographicCamera, PerspectiveCamera, Plane, Sphere, Vector2, Vector3, Vector4, WebGLCubeRenderTarget,
 } from 'three';
 import {FACING,PLACED,PLACES,SIDES,clearOf,evenly,meeting,photographer,swap} from './clear-light.js';
+import {solidOf} from './clear-solids.js';
+import {skyGlsl} from './sky.js';
 
 const fail=message=>{throw new TypeError('clear bodies: '+message);};
 /** A mirror shows a little more than the eye sees: rough water sends some of its rays out of the picture. */
@@ -25,32 +28,40 @@ uniform samplerCube cbAround;
 uniform mat4 cbEye, cbEyeBack, cbGlass, cbGlassBack;
 uniform vec4 cbPlane, cbBall;
 uniform vec3 cbAbsorbs, cbEmpty;
-uniform float cbIor, cbShare, cbPixel;
+uniform float cbIor, cbShare, cbPixel, cbDisc;
 
 ${FACING}
 ${meeting('Scene', 'cbSceneDepth', 'cbEye', 'cbEyeBack')}
 #ifdef CB_MIRROR
 ${meeting('Mirror', 'cbMirrorDepth', 'cbGlass', 'cbGlassBack')}
 #endif
-${SIDES}// How large a pixel is where 'p' is.
+${SIDES}// What a picture shows there. Where that is the sky, it is worked out for the way of the ray and not for that of the eye;
+// 'disc' is whether the sun shows in it.
+vec3 cbShown(vec4 seen, vec3 along, float disc) {
+  #ifdef CB_SKY
+    if (seen.a <= 0.) return skyLight(along, disc);
+  #endif
+  return seen.rgb;
+}
+// How large a pixel is where 'p' is.
 float cbPixelAt(vec3 p) { return cbPixel * (cbEye * vec4(p, 1.)).w; }
 // The light that comes to a face of the body from outside, along a ray followed backwards.
-vec3 cbSentFrom(vec3 from, vec3 along) {
+vec3 cbSentFrom(vec3 from, vec3 along, float disc) {
   #ifdef CB_MIRROR
     if (dot(cbPlane.xyz, along) > 0.) {
       vec2 at;
       vec3 face;
       cbMirrorMeet(from, along, at, face);
       #ifdef CB_AROUND
-        if (any(lessThan(at, vec2(0.))) || any(greaterThan(at, vec2(1.)))) return textureCube(cbAround, along).rgb;
+        if (any(lessThan(at, vec2(0.))) || any(greaterThan(at, vec2(1.)))) return cbShown(textureCube(cbAround, along), along, disc);
       #endif
-      return texture2D(cbMirror, at).rgb;
+      return cbShown(texture2D(cbMirror, at), along, disc);
     }
   #endif
   #ifdef CB_AROUND
-    return textureCube(cbAround, along).rgb;
+    return cbShown(textureCube(cbAround, along), along, disc);
   #else
-    return cbEmpty;
+    return cbShown(vec4(cbEmpty, 0.), along, disc);
   #endif
 }
 #ifdef CB_FACETS
@@ -78,21 +89,21 @@ float cbReach(vec3 point, vec3 face, vec3 from, vec3 along) {
   float falls = dot(along, face);
   return abs(falls) < 1e-5 ? -1. : dot(point - from, face) / falls;
 }
-vec3 cbRead(sampler2D picture, mat4 view, CbFlat flat_, vec3 from, vec3 along, vec2 else_) {
+vec3 cbRead(sampler2D picture, mat4 view, CbFlat flat_, vec3 from, vec3 along, vec2 else_, float disc) {
   float far = flat_.any ? cbReach(flat_.at, flat_.face, from, along) : -1.;
-  if (far <= 0.) return texture2D(picture, else_).rgb;
+  if (far <= 0.) return cbShown(texture2D(picture, else_), along, disc);
   vec4 shown = view * vec4(from + along * far, 1.);
   vec2 at = shown.xy / shown.w * .5 + .5;
-  return texture2D(picture, at).rgb;
+  return cbShown(texture2D(picture, at), along, disc);
 }
-vec3 cbAbove(CbFlat above, vec3 from, vec3 along, vec2 else_) {
+vec3 cbAbove(CbFlat above, vec3 from, vec3 along, vec2 else_, float disc) {
   #ifdef CB_MIRROR
-    if (dot(cbPlane.xyz, along) > 0.) return cbRead(cbMirror, cbGlass, above, from, along, else_);
+    if (dot(cbPlane.xyz, along) > 0.) return cbRead(cbMirror, cbGlass, above, from, along, else_, disc);
   #endif
   #ifdef CB_AROUND
-    return textureCube(cbAround, along).rgb;
+    return cbShown(textureCube(cbAround, along), along, disc);
   #else
-    return cbEmpty;
+    return cbShown(vec4(cbEmpty, 0.), along, disc);
   #endif
 }
 // One stretch of the way of a smooth ray in the body: the side it comes to, or what stands in the liquid, and what is beyond.
@@ -107,13 +118,14 @@ CbFlat cbBeyond(int kind, vec3 from, vec3 along, inout vec2 at) {
   #endif
   return CbFlat(from + along * met, face, met >= 0.);
 }
-// Through the facets of a rough body. They go from side to side as the ray of a smooth one does, and see the same flat things.
-void cbFacets(vec3 d, vec3 n, vec3 tint, out vec3 through, out vec3 back) {
+// Through the facets of a rough body. They go from side to side as the ray of a smooth one does, or to where the sides are when
+// that is known, and see the same flat things.
+void cbFacets(vec3 d, vec3 n, vec3 into, vec3 tint, out vec3 through, out vec3 back) {
   ivec2 size = textureSize(cbScene, 0), place = ivec2(gl_FragCoord.xy);
   uint pixel = cbMixed(uint(place.x) ^ cbMixed(uint(size.y - 1 - place.y) ^ cbMixed(0u)));
-  vec3 along, bent, face, look, here = cbWorld;
+  vec3 along, bent, face, look, here = into;
   vec2 at = vec2(.5), aboveAt = vec2(.5);
-  CbFlat above = cbBeyond(CB_SEEN, cbWorld, reflect(d, n), aboveAt);
+  CbFlat above = cbBeyond(CB_SEEN, into, reflect(d, n), aboveAt);
   CbLeg legs[CB_LEGS];
   int count = 0;
   cbFace(d, n, 1., cbIor, along);
@@ -137,24 +149,27 @@ void cbFacets(vec3 d, vec3 n, vec3 tint, out vec3 through, out vec3 back) {
   through = back = vec3(0.);
   for (int which = 0; which < CB_FACETS; which++) {
     vec3 h = cbFacet(n, -d, which, 0, pixel), left = tint;
-    here = cbWorld;
+    here = into;
     float kept = cbFace(d, h, 1., cbIor, along);
     if (kept < 1. && dot(along, n) >= 0.) kept = cbFace(d, n, 1., cbIor, along);
     vec3 away = reflect(d, h);
     if (dot(away, n) <= 0.) away = reflect(d, n);
-    back += kept * cbAbove(above, here, away, aboveAt);
+    back += kept * cbAbove(above, here, away, aboveAt, cbDisc);
     left *= 1. - kept;
     for (int leg = 0; leg < CB_TURNED; leg++) {
       // Light that facets keep turning back goes on between the last two sides.
       CbLeg to = legs[leg < count ? leg : max(0, count - 2 + (leg - count) % 2)];
       float way = max(0., cbReach(to.at, to.side, here, along));
+      #ifdef CB_SOLID
+        if (to.kind != CB_STANDS) to.kind = cbLeave(here, along, way, to.side) ? CB_SEEN : CB_FAR;
+      #endif
       here += along * way;
       left *= exp(-cbAbsorbs * way);
-      if (to.kind == CB_STANDS) { through += left * cbRead(cbScene, cbEye, to.beyond, here - along * way, along, to.look); break; }
+      if (to.kind == CB_STANDS) { through += left * cbRead(cbScene, cbEye, to.beyond, here - along * way, along, to.look, 1.); break; }
       h = cbFacet(to.side, -along, which, leg + 1, pixel);
       kept = cbFace(along, h, cbIor, 1., bent);
       if (kept < 1. && dot(bent, to.side) >= 0.) kept = cbFace(along, to.side, cbIor, 1., bent);
-      if (kept < 1.) through += left * (1. - kept) * (to.kind == CB_FAR ? cbRead(cbScene, cbEye, to.beyond, here, bent, to.look) : cbAbove(to.beyond, here, bent, to.look));
+      if (kept < 1.) through += left * (1. - kept) * (to.kind == CB_FAR ? cbRead(cbScene, cbEye, to.beyond, here, bent, to.look, 1.) : cbAbove(to.beyond, here, bent, to.look, 1.));
       left *= kept;
       if (max(left.r, max(left.g, left.b)) < 1e-3) break;
       away = reflect(along, h);
@@ -169,24 +184,30 @@ void cbLight(vec3 normal, vec3 tint, out vec3 through, out vec3 back) {
   vec3 d = isOrthographic ? -vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z) : normalize(cbWorld - cameraPosition);
   vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz);
   if (dot(d, n) > -1e-3) { n = normalize(cross(dFdx(cbWorld), dFdy(cbWorld))); n = dot(d, n) > 0. ? -n : n; }
+  vec3 here = cbWorld, along, bent, face, look;
+  #ifdef CB_SOLID
+    here += d * cbCross(here, d, -1., face);
+    #if !defined(USE_NORMALMAP) && !defined(USE_BUMPMAP)
+      n = face;
+    #endif
+  #endif
   #ifdef CB_FACETS
-    cbFacets(d, n, tint, through, back);
+    cbFacets(d, n, here, tint, through, back);
     return;
   #endif
-  vec3 here = cbWorld, along, bent, face, look;
   float kept = cbFace(d, n, 1., cbIor, along);
-  back = kept * cbSentFrom(here, reflect(d, n));
+  back = kept * cbSentFrom(here, reflect(d, n), cbDisc);
   through = vec3(0.);
   // What is still in the body, from face to face: some leaves at each.
   vec3 left = tint * (1. - kept);
-  for (int leg = 0; leg < 5; leg++) {
+  for (int leg = 0; leg < 12; leg++) {
     float far;
     vec2 at;
     bool near = cbLeave(here, along, far, face);
     // Something that stands in the liquid is met before its side.
     float met = cbSceneMeet(here, along, at, look);
     if (cbStands(met, far, cbPixelAt(here))) {
-      through += left * exp(-cbAbsorbs * met) * texture2D(cbScene, at).rgb;
+      through += left * exp(-cbAbsorbs * met) * cbShown(texture2D(cbScene, at), along, 1.);
       return;
     }
     here += along * far;
@@ -194,8 +215,8 @@ void cbLight(vec3 normal, vec3 tint, out vec3 through, out vec3 back) {
     kept = cbFace(along, face, cbIor, 1., bent);
     if (kept < 1.) {
       vec3 light;
-      if (near) light = cbSentFrom(here, bent);
-      else { cbSceneMeet(here, bent, at, look); light = texture2D(cbScene, at).rgb; }
+      if (near) light = cbSentFrom(here, bent, 1.);
+      else { cbSceneMeet(here, bent, at, look); light = cbShown(texture2D(cbScene, at), bent, 1.); }
       through += left * (1. - kept) * light;
     }
     left *= kept;
@@ -208,7 +229,8 @@ const LIT=`
   vec3 cbThrough, cbBack;
   cbLight(normal, diffuseColor.rgb, cbThrough, cbBack);
   totalDiffuse = mix(totalDiffuse, cbThrough, cbShare);
-  totalSpecular += cbBack * cbShare;
+  // What a sky lights it with from all around is in those rays already.
+  totalSpecular += (cbBack - reflectedLight.indirectSpecular) * cbShare;
 }`;
 /**
  * The flat faces of a mesh in its own frame: of the triangles turned within 30° of each axis, their area, their plane,
@@ -259,34 +281,34 @@ function mirrored(camera,plane){
  * transmission, of which it takes the index, the tint, the absorption and the share; its `thickness` is not used. Call
  * `update()` before each frame; `dispose()` gives the meshes their materials back.
  */
-export function createClearBodies(renderer,scene,camera,meshes,{around=128,facets=16}={}){
+export function createClearBodies(renderer,scene,camera,meshes,{around=128,facets=16,sky=null}={}){
   if(!renderer?.isWebGLRenderer||!scene?.isScene||!camera?.isCamera||!Array.isArray(meshes))fail('expected a WebGL renderer, a scene, a camera and meshes');
   if(!Number.isInteger(around)||around<16||around>1024)fail('around is 16 to 1024 texels');
   if(!Number.isInteger(facets)||facets<1||facets>256||facets&(facets-1))fail('facets is a power of two up to 256');
   for(const mesh of meshes)if(!mesh?.isMesh||!mesh.material?.isMeshPhysicalMaterial||!(mesh.material.transmission>0))fail('a clear mesh has one physical material that lets light through');
   const taker=photographer(renderer,scene), seen=taker.picture(), near=taker.picture({exact:true}), far=taker.picture({exact:true}), size=new Vector2(), mirrors=[];
   const shared={cbScene:{value:seen.texture},cbSceneDepth:{value:seen.depthTexture},cbNear:{value:near.texture},cbNearDepth:{value:near.depthTexture},cbFar:{value:far.texture},cbFarDepth:{value:far.depthTexture},
-    cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbPixel:{value:0},cbEmpty:{value:new Color()}};
+    cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbPixel:{value:0},cbEmpty:{value:new Color()},cbDisc:{value:1},...sky?.material.uniforms};
   const bodies=meshes.map(mesh=>{
     const given=mesh.material, clear=clearOf(given), own=given.clone();
     // Drawn with the opaque things: Three takes no picture of its own for it.
-    Object.assign(own,{transmission:0,thickness:0,attenuationDistance:Infinity,envMapIntensity:0,transparent:false});
+    Object.assign(own,{transmission:0,thickness:0,attenuationDistance:Infinity,transparent:false});
     const uniforms={...shared,cbIor:{value:clear.ior},cbShare:{value:clear.share},cbAbsorbs:{value:clear.keeps},cbPlane:{value:new Vector4()},cbBall:{value:new Vector4()},
-      cbMirror:{value:null},cbMirrorDepth:{value:null},cbGlass:{value:new Matrix4()},cbGlassBack:{value:new Matrix4()},cbAround:{value:null}};
+      cbMirror:{value:null},cbMirrorDepth:{value:null},cbGlass:{value:new Matrix4()},cbGlassBack:{value:new Matrix4()},cbAround:{value:null},cbBody:{value:new Matrix4()},cbHalf:{value:new Vector3()}};
     // Smoother than this the tracer follows a face as a clean cut, and so do we.
     const rough=clear.rough>.045, body={mesh,given,own,uniforms,shows:'',cube:null};
     if(rough)Object.assign(uniforms,{cbRough:{value:clear.rough**2},cbEven:{value:evenly(facets)}});
     own.onBeforeCompile=(shader,...rest)=>{
       given.onBeforeCompile(shader,...rest);
       Object.assign(shader.uniforms,uniforms);
-      const defines=[...body.shows.split(' ').filter(Boolean),'CB_LOOKS '+(body.shows.includes('CB_SHEET')?3:8),...(rough?['CB_FACETS '+facets]:[])];
+      const defines=[...body.shows.split(' ').filter(Boolean),'CB_LOOKS '+(body.shows.includes('CB_SHEET')?3:8),...(rough?['CB_FACETS '+facets]:[]),...(sky?['CB_SKY']:[])];
       swap(shader,'vertexShader','#include <common>','#include <common>'+PLACES);
       swap(shader,'vertexShader','#include <project_vertex>',PLACED);
-      swap(shader,'fragmentShader','#include <lights_physical_pars_fragment>','#include <lights_physical_pars_fragment>\n'+defines.map(name=>'#define '+name+'\n').join('')+FOLLOWING);
+      swap(shader,'fragmentShader','#include <lights_physical_pars_fragment>','#include <lights_physical_pars_fragment>\n'+defines.map(name=>'#define '+name+'\n').join('')+(sky?skyGlsl(sky):'')+FOLLOWING);
       swap(shader,'fragmentShader','#include <transmission_fragment>',LIT);
     };
     const key=given.customProgramCacheKey();
-    own.customProgramCacheKey=()=>key+'/clear body/'+body.shows+(rough?facets:'');
+    own.customProgramCacheKey=()=>key+'/clear body/'+body.shows+(rough?facets:'')+(sky?.material.uniforms.skySun?'/day':sky?'/slope':'');
     mesh.material=own;
     return body;
   });
@@ -306,7 +328,7 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
     }
     // A sheet shows nothing but its flat face; a block has others, and a ball has none.
     const sheet=plane!==null&&shape.thin;
-    return {plane,sheet,around:!sheet||shape.leans>.02};
+    return {plane,sheet,around:!sheet||shape.leans>.02,solid:mesh.isInstancedMesh?null:shape.solid};
   };
   const fit=target=>{if(target.width!==size.x||target.height!==size.y)target.setSize(size.x,size.y);return target;};
   let gone=false;
@@ -321,15 +343,21 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
         shared.cbEye.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);shared.cbEyeBack.value.copy(shared.cbEye.value).invert();
         shared.cbPixel.value=2/(size.y*camera.projectionMatrix.elements[5]);
         shared.cbEmpty.value.copy(scene.background?.isColor?scene.background:renderer.getClearColor(taker.clear));
+        // Where a lamp stands for the sun, its highlight on a face is the disc that is seen there.
+        shared.cbDisc.value=sky&&scene.environment?0:1;
         const cuts=renderer.clippingPlanes;
+        let unknown;
+        if(sky)sky.material.uniforms.cover.value=0;
         try{
           // Out of sight, but still there for the lamps that cast shadows.
           for(const {mesh} of bodies)mesh.material=taker.ghost;
           taker.shoot(fit(seen),camera);
           renderer.shadowMap.autoUpdate=false;
           let used=0;
+          unknown=[];
           for(const body of bodies){
-            const {plane,sheet,around:needs}=looks(body), {uniforms}=body, shows=[plane&&'CB_MIRROR',needs&&'CB_AROUND',sheet&&'CB_SHEET'].filter(Boolean).join(' ');
+            const {plane,sheet,around:needs,solid}=looks(body), {uniforms,mesh}=body, shows=[plane&&'CB_MIRROR',needs&&'CB_AROUND',sheet&&'CB_SHEET',...(solid?['CB_SOLID',solid.name]:[])].filter(Boolean).join(' ');
+            if(solid){uniforms.cbBody.value.copy(mesh.matrixWorld).invert();uniforms.cbHalf.value.set(...solid.half);}else unknown.push(mesh);
             uniforms.cbBall.value.set(...sphere.center.toArray(),sphere.radius);
             if(shows!==body.shows){body.shows=shows;body.own.needsUpdate=true;}
             if(plane){
@@ -348,8 +376,8 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
               uniforms.cbAround.value=body.cube.renderTarget.texture;
             }
           }
-        }finally{for(const {mesh,own} of bodies)mesh.material=own;}
-        for(const [target,which] of [[near,'near'],[far,'far']])taker.alone(fit(target),camera,meshes,which);
+        }finally{if(sky)sky.material.uniforms.cover.value=1;for(const {mesh,own} of bodies)mesh.material=own;}
+        if(unknown.length)for(const [target,which] of [[near,'near'],[far,'far']])taker.alone(fit(target),camera,unknown,which);
       });
     },
     dispose(){
@@ -373,7 +401,7 @@ function shapeOf(geometry){
       if(upright>.5)leans=Math.max(leans,Math.sqrt(Math.max(0,1-upright*upright)));
     }
     // `thin`: two flat faces back to back hold nearly all of it. `leans`: the sine of the most that a point leans from them.
-    shapes.set(geometry,{version,flat,leans,thin:second!==undefined&&first.normal.dot(second.normal)<-.95&&first.area+second.area>.9*whole});
+    shapes.set(geometry,{version,flat,leans,solid:solidOf(geometry),thin:second!==undefined&&first.normal.dot(second.normal)<-.95&&first.area+second.area>.9*whole});
   }
   return shapes.get(geometry);
 }

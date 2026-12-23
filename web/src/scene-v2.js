@@ -1,5 +1,5 @@
 import {
-  AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, CylinderGeometry, DirectionalLight,
+  AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight,
   Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial,
   OrthographicCamera, PCFShadowMap,
   LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
@@ -18,7 +18,7 @@ import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './sce
 import {createInstancedMesh} from './scene-instances.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
-import {applyEnvironment,bakeSkyEnvironment,followCamera,rendererSettings,extraLight,applyDirectionalShadow,DEFAULT_CLEAR} from './scene-environment.js';
+import {applyEnvironment,bakeSkyEnvironment,rendererSettings,extraLight,applyDirectionalShadow,shownBackground,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
 import {createClearBodies} from './clear-bodies.js';
 import {createCaustics} from './caustics.js';
@@ -203,7 +203,7 @@ function assemble(source,assets,high,measure=false){
       lamps.add(light);if(light.target)lamps.add(light.target);
     }
   }
-  const environment=applyEnvironment(scene,source.environment,camera);
+  const environment=applyEnvironment(scene,source.environment);
   let disposed=false;
   // Capture the authored geometry once; never infer active collision geometry
   // from a view's previous scale or interpolate it independently of physics.
@@ -313,9 +313,13 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null;
-  const finished=postNeedsComposer(source.post),veils=createVeils(built.scene);
-  // Under a finish, light is mixed as light. On the canvas what lets through would be mixed as the screen shows it, and be
-  // another picture: such a scene goes through light too, for as long as one of its veils shows.
+  // The document's own clear nodes. What a catalogue asset lets through stays with Three.
+  const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
+  const veils=createVeils(built.scene),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
+  // Under a finish, light is mixed as light. On the canvas a fog, and what lets through, would be mixed as the screen shows
+  // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an
+  // empty background seen through a clear body, when there are tones to give it.
+  const finished=postNeedsComposer(source.post)||built.scene.fog!==null||toned&&clear.length>0;
   const composed=()=>{
     if(!finished&&!veils.show())return null;
     if(!post){
@@ -338,11 +342,14 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       renderer.shadowMap.type=PCFShadowMap;
     }
   };
+  const skylight=()=>{baked.dispose();baked=bakeSkyEnvironment(renderer,built.scene,source.environment);};
+  // The light of the sky was drawn: it went with the context.
+  const restore=()=>{applyClearColor();skylight();};
   const cleanup=()=>{
     try{
       detach();
       if(listening){
-        canvas.removeEventListener('webglcontextrestored',applyClearColor);
+        canvas.removeEventListener('webglcontextrestored',restore);
         canvas.removeEventListener('webglcontextlost',forgetContext);
       }
       for(const [,element] of labels)element.remove();
@@ -372,12 +379,16 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   // Effects follow an explicit time (seconds) when given, else wall-clock since mount.
   const draw=(time)=>{
     require(!stopped,'renderer','disposed');
-    followCamera(built.environment.skyMesh,built.camera);
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
     caustics?.update();clearBodies?.update();
-    const through=composed();
-    if(through)through.render(seconds);else renderer.render(built.scene,built.camera);
+    const through=composed(),{background}=built.scene;
+    if(through)through.render(seconds);
+    else if(!toned||background?.isTexture)renderer.render(built.scene,built.camera);
+    else{
+      built.scene.background=shownBackground(source.environment,background??new Color(DEFAULT_CLEAR));
+      try{renderer.render(built.scene,built.camera);}finally{built.scene.background=background;}
+    }
     updateLabels();
   };
   try{
@@ -387,15 +398,13 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     // The context may have served another renderer: start from known GL state, not from what it left.
     renderer.resetState();
     applyClearColor();
-    baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
+    skylight();
     composed();
-    // The document's own clear nodes. What a catalogue asset lets through stays with Three.
-    const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
-    if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets});
+    if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
     // Reapply view settings after Three rebuilds the renderer on restore.
-    canvas.addEventListener('webglcontextrestored',applyClearColor);
+    canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;
     if(overlay){
       for(const node of source.nodes){
@@ -414,7 +423,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   }
   const fit=()=>{
     require(!stopped,'renderer','disposed');
-    // The sky dome must not enter the framing bounds.
+    // The sky has no place: it must not enter the framing bounds.
     const sky=built.environment.skyMesh;
     if(sky)sky.visible=false;
     try{fitted=frameScene(built.scene,built.camera,built.target,aspect);}finally{if(sky)sky.visible=true;}

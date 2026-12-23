@@ -27,11 +27,8 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = |path: String| out.push(format!("{path}: {SKIPPED}"));
 
-    // The background is a fixed colour and the output is plain sRGB.
-    for block in ["environment", "post"] {
-        for key in doc.get(block).map(present).into_iter().flatten() {
-            skip(format!("{block}.{key}"));
-        }
+    for key in doc.get("post").map(present).into_iter().flatten() {
+        skip(format!("post.{key}"));
     }
     let mut kinds: Vec<&str> = items(doc, "effects")
         .filter(|e| e["enabled"] != false)
@@ -71,10 +68,14 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     out
 }
 
-/// What a path that samples no image leaves of the materials: it takes each texture for its mean.
+/// What the shader of the page leaves out besides. It samples no image, and takes each texture for its mean; it has one
+/// background, no fog and no curve of tones.
 #[cfg(feature = "gpu")]
 pub(super) fn unsampled(doc: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    for key in doc.get("environment").map(present).into_iter().flatten() {
+        out.push(format!("environment.{key}: {SKIPPED}"));
+    }
     for t in items(doc, "textures") {
         if t["procedural"]["cutout"] == true {
             let id = t["id"].as_str().unwrap_or_default();

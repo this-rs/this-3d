@@ -162,9 +162,6 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
              "mesh":{"positions":[0,0,0,1,0,0,0,1,0],"colors":[1,0,0,0,1,0,0,0,1],
                      "indices":[0,1,2,0,1,1]}}]});
     let expected = [
-        format!("environment.exposure: {skipped}"),
-        format!("environment.fog: {skipped}"),
-        format!("environment.sky: {skipped}"),
         format!("post.bloom: {skipped}"),
         format!("post.vignette: {skipped}"),
         format!("effects (2: decals, volume): {skipped}"),

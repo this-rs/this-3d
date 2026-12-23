@@ -47,6 +47,10 @@ impl GpuScene {
             }
         }
         scene.unrendered.append(&mut scene.unsampled);
+        // Nor is it lit by a sky: neither by what is around, nor by the sun of it, which is the last lamp.
+        if scene.around.take().is_some() && scene.air.sky.sun().is_some() {
+            scene.lights.pop();
+        }
         // The shader knows ambient, directional and point lights and opaque
         // or refractive surfaces. What it leaves out is reported, not drawn.
         let lights = scene.lights.len();
@@ -361,6 +365,25 @@ mod tests {
         );
         // The CPU draws them all.
         assert!(crate::unrendered(doc).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_sky_a_fog_and_a_tone_are_reported_and_the_sun_of_a_sky_is_no_lamp_here() {
+        let doc = r##"{"version":"2","lights":[{"kind":"ambient"}],
+            "environment":{"sky":{"mode":"procedural"},"fog":{"mode":"exp2"},"exposure":2,"toneMapping":"aces",
+                "environmentLighting":{"source":"sky"}},
+            "nodes":[{"id":"a","primitive":{"kind":"sphere"}}]}"##;
+        let scene = GpuScene::parse(doc, 8, 8, 1).unwrap();
+        let skipped = "accepted by the format, not rendered by this path";
+        let left = "environmentLighting exposure fog sky toneMapping".split(' ');
+        let left: Vec<_> = left
+            .map(|k| format!("environment.{k}: {skipped}"))
+            .collect();
+        assert_eq!(scene.unrendered(), left);
+        assert_eq!(scene.scene.lights.len(), 1);
+        // The CPU draws them all, by the light of that sun too.
+        assert!(crate::unrendered(doc).unwrap().is_empty());
+        assert_eq!(Scene::parse(doc).unwrap().lights.len(), 2);
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //! Only `+ - * /`, `sqrt` and comparisons are used here, in a fixed order:
 //! the build and the traversal give the same bits natively and on wasm32.
 use super::{Result, check};
+use crate::air::Sky;
+use crate::around::Around;
 use crate::texture::{Spec, Texels, Usage};
 use glam::{DVec2, DVec3 as V};
 use std::sync::{Arc, OnceLock};
@@ -517,6 +519,8 @@ pub(crate) struct MeshCache {
     /// The textures of the last admitted scene, and those of the one that is being read.
     worn: Vec<Arc<Texels>>,
     wearing: Vec<Arc<Texels>>,
+    /// The light of the last sky that lit a scene.
+    around: Option<Arc<Around>>,
     /// Hierarchies built since creation.
     pub builds: usize,
 }
@@ -529,6 +533,12 @@ impl MeshCache {
     pub fn commit(&mut self) {
         self.kept = std::mem::take(&mut self.live);
         self.worn = std::mem::take(&mut self.wearing);
+    }
+    /// The light of a sky from all around, worked out once for as long as it is the same.
+    pub fn around(&mut self, sky: &Sky) -> Arc<Around> {
+        let same = self.around.take().filter(|around| around.is(sky));
+        let around = same.unwrap_or_else(|| Arc::new(Around::new(*sky)));
+        self.around.insert(around).clone()
     }
     /// The texels of a texture as one kind of reader has them, made once.
     pub fn texels(&mut self, spec: Spec, usage: Usage) -> Arc<Texels> {

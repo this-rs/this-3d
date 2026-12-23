@@ -57,7 +57,7 @@ The same SceneV2 document goes to both renderers the engine has:
 
 | Renderer | How it draws the film | Where |
 | --- | --- | --- |
-| Rust tracer (`this-3d-optics`): native, or WebAssembly — what a Leptos `SceneView` draws in its Rust mode | follows each ray: Fresnel at each face, Snell, absorption along the true chord, six bounces | `crates/optics` |
+| Rust tracer (`this-3d-optics`): native, or WebAssembly — what a Leptos `SceneView` draws in its Rust mode | follows each ray: Fresnel at each face, Snell, absorption along the true chord, until a hundred-thousandth of it is left or thirteen faces have been met | `crates/optics` |
 | Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{light: 'followed'}`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js` |
 
 They agree on **where the surface is**. With `followed` they draw the same colour
@@ -87,7 +87,7 @@ cd web && node --test test/film-optics-wasm.test.mjs                 # the WebAs
 | Snell | `n sin t = sin i` | 1e-15; 2 mm seen at 50° is a 2.444 mm path, not the 3.111 mm of a straight ray |
 | Beer–Lambert | one attenuation distance leaves the attenuation colour; twice the thickness, its square | 1e-15 |
 | Energy | a clear film transmits `(1−R)/(1+R)` and reflects the rest | sum = 1 within 1e-15 at 0°, 50°, 75° |
-| The tracer on the simulated film | at nine probes (three incidences × over the coupon, upstream, downstream): reflected ceiling + transmitted bed, worked out in the Rust test from Snell, Fresnel and Beer–Lambert | within 1.5e-5 of the form with the bounces the tracer follows (three crossings, two returns); those it does not follow are worth under 1.5e-4; depth of the film's top within 2 µm |
+| The tracer on the simulated film | at nine probes (three incidences × over the coupon, upstream, downstream): reflected ceiling + transmitted bed, worked out in the Rust test from Snell, Fresnel and Beer–Lambert | within 1.5e-5 of the form, every round trip in the film counted; depth of the film's top within 2 µm |
 | Each effect seen separately (50°) | no film: the bed exactly. Index 1: straight chord, no reflection. No absorption: `(1−R)/(1+R)`. Dark ceiling: transmission alone. A wrong form (straight chord with the true Fresnel term) | each within 2e-5 of its own closed form, and at least 0.01 away from the reference image |
 | Thickness is seen | 1 mm over the coupon, 2 mm beside | red channel 0.525 against 0.279 at 0°, 0.471 against 0.234 at 50°, 0.642 against 0.470 at 75° |
 | WebGL against the tracer, real browser | silhouette; camera-axis depth of every interior pixel | no pixel changes hands. Depth: within 0.6 µm on the three frames under llvmpipe (Chrome 158); under SwiftShader (Chrome 159, the CI) 0.4 µm head-on, 0.14 mm at 50°, 0.46 mm at 75°, where an eighth of a pixel of slope is worth 0.6 mm and 1.9 mm |
@@ -114,8 +114,8 @@ the Three mount (real browser).
 - Without `light: 'followed'`, Three still draws one `thickness` for the
   whole mesh and a refraction in screen space: the thickness-dependent colour is
   then the tracer's alone.
-- The tracer follows six bounces: at 75° what it leaves out is worth up to
-  1.5e-4 of colour. No waves below the grid, no foam, no interference, no
+- The tracer lets go of a ray that is worth a hundred-thousandth of what the eye
+  sees, and of any after thirteen faces. No waves below the grid, no foam, no interference, no
   polarisation. Waves, rough faces and caustics have their own references, in
   [clear-bodies.md](clear-bodies.md).
 - The optical references of this page are for a flat film. Where the thickness

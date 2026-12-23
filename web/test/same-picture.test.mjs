@@ -4,17 +4,18 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {ShaderLib} from 'three';
-import {scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
-import {PATTERNS, UNIT, frames} from '../examples/same-picture/scenes.mjs';
-import {judge, leastAside, limitsOf, unpack} from '../examples/same-picture/witness.mjs';
+import {airText, airUrl, scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
+import {PATTERNS, UNIT, WIDTH, frames} from '../examples/same-picture/scenes.mjs';
+import {ASIDE, judge, limitsOf, moved, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
+import {ENVIRONMENT_FIELDS, FOG_MODES, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 
 const read = url => JSON.parse(readFileSync(url, 'utf8'));
 const table = read(new URL('../../crates/optics/src/scene-table.json', import.meta.url)), tracer = read(new URL('../../crates/optics/tests/fixtures/same-picture-tracer.json', import.meta.url));
 
 test('the stored scenes are the ones the generator writes, and they say everything that a document can say of a surface', () => {
-  assert.equal(readFileSync(scenesUrl, 'utf8'), scenesText(), 'run node web/examples/same-picture/generate.mjs');
+  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()]]) assert.equal(readFileSync(url, 'utf8'), text, 'run node web/examples/same-picture/generate.mjs');
   const said = frames(), materials = said.flatMap(({scene}) => scene.materials), textures = said.flatMap(({scene}) => scene.textures ?? []).map(({procedural}) => procedural);
   for (const {scene} of said) validateSceneV2(scene);
   assert.deepEqual(said.map(({name}) => name), tracer.frames.map(({name}) => name));
@@ -29,14 +30,23 @@ test('the stored scenes are the ones the generator writes, and they say everythi
   assert.deepEqual(worn, [0, 1].map(() => Object.keys(table.primitives).filter(kind => kind !== 'arrow').sort((a, b) => worn[0].indexOf(a) - worn[0].indexOf(b))));
 });
 
+test('they say everything that a document can say of what is around its surfaces, and a field without a scene is told', () => {
+  const airs = frames().map(({scene}) => scene.environment).filter(Boolean), blocks = {environment: airs, ...Object.fromEntries(['sky', 'fog', 'environmentLighting'].map(name => [name, airs.map(air => air[name]).filter(Boolean)]))};
+  assert.deepEqual(Object.keys(ENVIRONMENT_FIELDS), Object.keys(blocks));
+  const unsaid = Object.entries(ENVIRONMENT_FIELDS).flatMap(([name, fields]) => fields.split(' ').filter(field => !blocks[name].some(block => block[field] !== undefined)));
+  // Both draw a fog that thins out upwards as one that does not.
+  assert.deepEqual(unsaid, ['heightFalloff']);
+  const unseen = (all, name, field, usual) => all.filter(value => !blocks[name].some(block => (block[field] ?? usual) === value));
+  assert.deepEqual([unseen(SKY_MODES, 'sky', 'mode', 'gradient'), unseen(TONE_MAPPINGS, 'environment', 'toneMapping', 'none'), unseen(FOG_MODES, 'fog', 'mode'), unseen(['sky'], 'environmentLighting', 'source')], [[], [], ['none', 'exp', 'height'], []]);
+});
+
 test('the measure of a picture against another: what the tracer drew passes, a pixel aside or a byte too many does not', () => {
-  const slack = Object.fromEntries(frames().map(frame => [frame.name, frame.slack]));
   for (const stored of tracer.frames) {
     const traced = unpack(stored, UNIT), limits = limitsOf(187, stored.name), told = judge(traced, traced.colour, limits);
     assert.deepEqual([told.beyond.length, told.stray.length, told.middle], [0, 0, 0], stored.name);
     assert.equal(told.pixels + told.edges, traced.ids.length);
-    const aside = traced.colour.map((_, at) => traced.colour[at + 3] ?? 0), brighter = traced.colour.map(value => value + limits.strict + 1), seen = traced.ids.filter(id => id).length;
-    assert.ok(judge(traced, aside, limits).beyond.length > seen * leastAside(slack[stored.name]), stored.name + ', a pixel aside');
+    const brighter = traced.colour.map(value => value + limits.strict + 1);
+    assert.ok(judge(traced, moved(traced.colour, WIDTH), limits).beyond.length > ASIDE * traced.ids.length, stored.name + ', a column and a row aside');
     // Where a step to the side shows the same thing, a byte beyond the limit is one too many.
     assert.ok(judge(traced, brighter, limits).beyond.length >= told.exact, stored.name + ', too bright');
   }

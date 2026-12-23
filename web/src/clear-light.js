@@ -3,6 +3,7 @@
 import {
   BackSide, Color, DepthTexture, DoubleSide, FloatType, FrontSide, HalfFloatType, LinearFilter, Matrix4, MeshBasicMaterial, NearestFilter, ShaderMaterial, UnsignedByteType, Vector2, Vector3, WebGLRenderTarget,
 } from 'three';
+import {SOLIDS} from './clear-solids.js';
 
 /** The layer that shows some meshes alone, for the time of one picture. */
 const LAYER=30;
@@ -74,8 +75,11 @@ float cb${name}Meet(vec3 from, vec3 along, out vec2 at, out vec3 face) {
   at = shown.xy / shown.w * .5 + .5;
   return met ? far : -1.;
 }`;
-/** How far a ray goes in the body, from the pictures of the sides that the eye sees (`cbNear`) and of those it does not (`cbFar`). */
+/** How far a ray goes in the body, from the pictures of the sides that the eye sees (`cbNear`) and of those it does not (`cbFar`), where its shape is not known (`clear-solids.js`). */
 export const SIDES=`
+#ifdef CB_SOLID
+${SOLIDS}
+#else
 // The plane that a side of the body has where the ray has come to, met further on than 'far' was: false when it is not left there.
 bool cbSide(sampler2D faces, sampler2D depths, vec3 from, vec3 along, float where, inout float far, inout vec3 face) {
   ivec2 last = textureSize(depths, 0) - 1, t = cbTexel(cbEye, from + along * where, last);
@@ -114,6 +118,7 @@ bool cbLeave(vec3 from, vec3 along, out float far, out vec3 face) {
   far = max(far, 0.);
   return near;
 }
+#endif
 // Whether what the ray meets at 'met' stands in the body, whose side is at 'far', or lies against it: closer to it than a
 // rasteriser puts a face where it is. 'pixel' is the size of one there.
 bool cbStands(float met, float far, float pixel) { return met >= 0. && met < far + .1 * pixel; }

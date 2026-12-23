@@ -157,7 +157,8 @@ test('every finish of the format has a scene of its own, and what the format doe
   }
   for (const effect of POST_EFFECTS) ok(used.has(effect), effect);
   for (const tone of TONE_MAPPINGS) ok(tone === 'none' || used.has('tone ' + tone), tone);
-  // Two more fogs are drawn as the dense one, and a sky by formula is Three's own: said in docs/scene-environment.md.
+  // Two more fogs are drawn as the dense one: said in docs/scene-environment.md. A sky by formula is held against Three's own
+  // and against the tracer's in examples/same-picture.
   deepEqual(FOG_MODES.filter(mode => mode !== 'none' && !used.has('fog ' + mode)), ['exp', 'height']);
   deepEqual(SKY_MODES.filter(mode => !used.has('sky ' + mode)), ['procedural']);
   const {base} = effectCases();
