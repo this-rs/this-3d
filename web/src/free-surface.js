@@ -546,13 +546,94 @@ export function createFreeSurface(source,options={}){
     return turns;
   }
 
-  // --- The pressure that lets no volume be made: conjugate gradients, led by an incomplete elimination.
-  const ease=three(), light=three(), diagonal=field(), pivot=field(), r=field(), z=field(), y=field(), o_=field();
-  // The cell across a side that comes round looks as it is.
-  function reach(values){for(const d of axes){const list=twins[d], s=stride[d], n=size[d];for(let q=0;q<list.length;q+=2){const c=list[q];values[c-s]=values[c+(n-1)*s];values[c+n*s]=values[c];}}}
+  // --- The pressure that lets no volume be made: conjugate gradients, led by the same question asked of ever larger cells.
+  const ease=three(), r=field(), y=field(), o_=field();
+  // Grids of cells twice as wide each, down to a few: `w[d]` is what joins a cell to the one before it, `b` what each is
+  // asked for, `x` the answer. A row more all around, for what comes round.
+  const levels=[];
+  for(let [mx,my,mz]=size;;){
+    const top=levels.length===0, tall=[1,top?wide[0]:mx+2,flat?0:top?sz:(mx+2)*(my+2)], shift=top?at(0,0,0):1+tall[1]+tall[2], many=top?total:(mx+2)*(my+2)*(flat?1:mz+2);
+    const own={n:[mx,my,mz],s:tall,first:shift,w:axes.map(()=>new Float64Array(many)),one:new Float64Array(many),rest_:new Float64Array(many),b:top?r:new Float64Array(many),x:new Float64Array(many)};
+    levels.push(own);
+    const next=[mx,my,mz].map((v,d)=>d<dims&&v>2?Math.ceil(v/2):v);
+    if(next.every((v,d)=>v===[mx,my,mz][d]))break;
+    [mx,my,mz]=next;
+  }
+  // A cell across a side that comes round looks as it is.
+  function reach(x,level=levels[0]){
+    const {n,s,first}=level;
+    for(const d of axes)if(wrapped[d]){
+      const [a,b]=beside[d], sa=s[a], sb=s[b];
+      for(let k=0;k<(b<dims?n[b]:1);k++)for(let i=0;i<(a<dims?n[a]:1);i++){const low=first+i*sa+k*sb, high=low+(n[d]-1)*s[d];x[low-s[d]]=x[high];x[high+s[d]]=x[low];}
+    }
+  }
+  const light=levels[0].w, diagonal=levels[0].one, z=levels[0].x;
+  function coarsen(){
+    for(let q=0;q<count;q++){const c=cells[q];levels[0].rest_[c]=diagonal[c]>0?1/diagonal[c]:0;}
+    for(let l=1;l<levels.length;l++){
+      const fine=levels[l-1], own=levels[l], [nx_,ny_,nz_]=fine.n, half=axes.map(d=>fine.n[d]!==own.n[d]);
+      for(const w of own.w)w.fill(0);
+      own.one.fill(0);
+      for(const d of axes){
+        const w=fine.w[d], to=own.w[d], s=fine.s, t=own.s, n=fine.n[d];
+        for(let k=0;k<nz_+(d===2?1:0);k++)for(let j=0;j<ny_+(d===1?1:0);j++)for(let i=0;i<nx_+(d===0?1:0);i++){
+          const here=d===0?i:d===1?j:k;
+          // Only the sides that two larger cells share; as far apart as they are.
+          if(half[d]&&here%2&&here!==n)continue;
+          const I=half[0]?(i+(d===0&&here===n?1:0))>>1:i, J=half[1]?(j+(d===1&&here===n?1:0))>>1:j, K=flat?0:half[2]?(k+(d===2&&here===n?1:0))>>1:k;
+          to[own.first+I+J*t[1]+K*t[2]]+=w[fine.first+i+j*s[1]+k*s[2]]*(half[d]?.5:1);
+        }
+      }
+      const [mx,my,mz]=own.n, t=own.s;
+      for(let k=0;k<mz;k++)for(let j=0;j<my;j++)for(let i=0;i<mx;i++){const c=own.first+i+j*t[1]+k*t[2];let all=0;for(const d of axes)all+=own.w[d][c]+own.w[d][c+t[d]];own.one[c]=all;own.rest_[c]=all>0?1/all:0;}
+    }
+  }
+  // Down: each cell set right by those before it, from nothing; what that leaves undone is asked of the larger cells.
+  function down({n,s,first,w,rest_,b,x},{s:S,first:F,b:B_},half){
+    const [mx,my,mz]=n, [wx,wy,wz]=w, t=s[1], q=s[2], hx=half[0]?1:0, hy=half[1]?1:0, hz=half[2]?1:0, T=S[1], Q=S[2];
+    for(const d of axes)if(wrapped[d]){const [e,g]=beside[d];for(let k=0;k<(g<dims?n[g]:1);k++)for(let i=0;i<(e<dims?n[e]:1);i++){const low=first+i*s[e]+k*s[g];x[low-s[d]]=0;x[low+n[d]*s[d]]=0;}}
+    if(flat)for(let j=0;j<my;j++)for(let c=first+j*t, end=c+mx;c<end;c++)x[c]=(b[c]+wx[c]*x[c-1]+wy[c]*x[c-t])*rest_[c];
+    else for(let k=0;k<mz;k++)for(let j=0;j<my;j++)for(let c=first+j*t+k*q, end=c+mx;c<end;c++)x[c]=(b[c]+wx[c]*x[c-1]+wy[c]*x[c-t]+wz[c]*x[c-q])*rest_[c];
+    reach(x,arguments[0]);
+    B_.fill(0);
+    for(let k=0;k<(flat?1:mz);k++)for(let j=0;j<my;j++){
+      const row=F+(j>>hy)*T+(k>>hz)*Q;let c=first+j*t+k*q;
+      if(flat)for(let i=0;i<mx;i++,c++)B_[row+(i>>hx)]+=wx[c+1]*x[c+1]+wy[c+t]*x[c+t];
+      else for(let i=0;i<mx;i++,c++)B_[row+(i>>hx)]+=wx[c+1]*x[c+1]+wy[c+t]*x[c+t]+wz[c+q]*x[c+q];
+    }
+    for(const d of axes)if(wrapped[d]){
+      const [e,g]=beside[d], v=w[d];
+      for(let k=0;k<(g<dims?n[g]:1);k++)for(let i=0;i<(e<dims?n[e]:1);i++){
+        const low=first+i*s[e]+k*s[g], place=[0,0,0];place[e]=i;if(g<3)place[g]=k;
+        B_[F+(place[0]>>hx)+(place[1]>>hy)*T+(place[2]>>hz)*Q]+=v[low]*x[low-s[d]];
+      }
+    }
+  }
+  // Up: what the larger cells answer, then each set right by all around it, from the last to the first.
+  function up({n,s,first,w,rest_,b,x},{s:S,first:F,x:X},half){
+    const [mx,my,mz]=n, [wx,wy,wz]=w, t=s[1], q=s[2], hx=half[0]?1:0, hy=half[1]?1:0, hz=half[2]?1:0, T=S[1], Q=S[2];
+    for(let k=0;k<(flat?1:mz);k++)for(let j=0;j<my;j++){const row=F+(j>>hy)*T+(k>>hz)*Q;let c=first+j*t+k*q;for(let i=0;i<mx;i++,c++)x[c]+=X[row+(i>>hx)];}
+    reach(x,arguments[0]);
+    if(flat)for(let j=my-1;j>=0;j--)for(let end=first+j*t, c=end+mx-1;c>=end;c--)x[c]=(b[c]+wx[c]*x[c-1]+wx[c+1]*x[c+1]+wy[c]*x[c-t]+wy[c+t]*x[c+t])*rest_[c];
+    else for(let k=mz-1;k>=0;k--)for(let j=my-1;j>=0;j--)for(let end=first+j*t+k*q, c=end+mx-1;c>=end;c--)x[c]=(b[c]+wx[c]*x[c-1]+wx[c+1]*x[c+1]+wy[c]*x[c-t]+wy[c+t]*x[c+t]+wz[c]*x[c-q]+wz[c+q]*x[c+q])*rest_[c];
+  }
+  // The few largest cells: to and fro.
+  function few(own){
+    const {n,s,first,w,rest_,b,x}=own, [mx,my,mz]=n, [wx,wy,wz]=w, t=s[1], q=s[2];
+    const right=c=>{let all=b[c]+wx[c]*x[c-1]+wx[c+1]*x[c+1]+wy[c]*x[c-t]+wy[c+t]*x[c+t];if(!flat)all+=wz[c]*x[c-q]+wz[c+q]*x[c+q];x[c]=all*rest_[c];};
+    x.fill(0);
+    for(let turn_=0;turn_<4;turn_++){for(let k=0;k<mz;k++)for(let j=0;j<my;j++)for(let i=0;i<mx;i++)right(first+i+j*t+k*q);reach(x,own);}
+    for(let turn_=0;turn_<4;turn_++){for(let k=mz-1;k>=0;k--)for(let j=my-1;j>=0;j--)for(let i=mx-1;i>=0;i--)right(first+i+j*t+k*q);reach(x,own);}
+  }
+  const halves=levels.slice(1).map((own,l)=>[0,1,2].map(d=>d<dims&&own.n[d]!==levels[l].n[d]));
+  function lead(){
+    const last_=levels.length-1;
+    for(let l=0;l<last_;l++)down(levels[l],levels[l+1],halves[l]);
+    few(levels[last_]);
+    for(let l=last_-1;l>=0;l--)up(levels[l],levels[l+1],halves[l]);
+  }
   function lose(V){
-    const w=B;
-    for(let q=0;q<count;q++){const c=cells[q];let all=w[0][c+1]*V[0][c+1]-w[0][c]*V[0][c]+w[1][c+sy]*V[1][c+sy]-w[1][c]*V[1][c];if(!flat)all+=w[2][c+sz]*V[2][c+sz]-w[2][c]*V[2][c];r[c]=-all;}
+    for(let q=0;q<count;q++){const c=cells[q];let all=B[0][c+1]*V[0][c+1]-B[0][c]*V[0][c]+B[1][c+sy]*V[1][c+sy]-B[1][c]*V[1][c];if(!flat)all+=B[2][c+sz]*V[2][c+sz]-B[2][c]*V[2][c];r[c]=-all;}
   }
   function spreadOut(x,out){
     const [wx,wy,wz]=light;
@@ -563,16 +644,6 @@ export function createFreeSurface(source,options={}){
       if(!flat)all-=wz[c]*x[c-sz]+wz[c+sz]*x[c+sz];
       out[c]=all;
     }
-  }
-  function lead(){
-    const [wx,wy,wz]=light;
-    if(flat){
-      for(let q=0;q<count;q++){const c=cells[q];z[c]=(r[c]+wx[c]*z[c-1]+wy[c]*z[c-sy])*pivot[c];}
-      for(let q=count-1;q>=0;q--){const c=cells[q];z[c]+=(wx[c+1]*z[c+1]+wy[c+sy]*z[c+sy])*pivot[c];}
-      return;
-    }
-    for(let q=0;q<count;q++){const c=cells[q];z[c]=(r[c]+wx[c]*z[c-1]+wy[c]*z[c-sy]+wz[c]*z[c-sz])*pivot[c];}
-    for(let q=count-1;q>=0;q--){const c=cells[q];z[c]+=(wx[c+1]*z[c+1]+wy[c+sy]*z[c+sy]+wz[c+sz]*z[c+sz])*pivot[c];}
   }
   function project(V,dt,pulled=true){
     diagonal.fill(0);
@@ -602,14 +673,7 @@ export function createFreeSurface(source,options={}){
     const enough=tolerance*h*h/(dt*dt);
     let turns=0, most=worst();
     if(!(most<=enough)){
-      const [wx,wy,wz]=light;
-      for(let q=0;q<count;q++){
-        const c=cells[q], x=wx[c], u=wy[c], w=flat?0:wz[c];
-        let e=diagonal[c]-x*x*pivot[c-1]-u*u*pivot[c-sy]-(flat?0:w*w*pivot[c-sz]);
-        // Most of what the elimination leaves out goes to the diagonal.
-        e-=.97*(x*(wy[c-1+sy]+(flat?0:wz[c-1+sz]))*pivot[c-1]+u*(wx[c-sy+1]+(flat?0:wz[c-sy+sz]))*pivot[c-sy]+(flat?0:w*(wx[c-sz+1]+wy[c-sz+sy])*pivot[c-sz]));
-        pivot[c]=1/(e>.25*diagonal[c]?e:diagonal[c]>0?diagonal[c]:1);
-      }
+      coarsen();
       lead();
       let rho=0;
       for(let q=0;q<count;q++){const c=cells[q];y[c]=z[c];rho+=r[c]*z[c];}
