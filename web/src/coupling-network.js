@@ -19,7 +19,7 @@ const MAX_STRIDE=64, MAX_WINDOW=256, MAX_CHANNELS=65536, MAX_TICK=0x7fffffff;
 const LEDGER_SHARE=1e-9;
 // How many earlier tries the next one is mixed from. When they get no nearer, at the grain of the numbers themselves,
 // the last is taken if it is off by no more than so many times what was asked.
-const MEMORY=6, GRAIN=1e4;
+const MEMORY=6, GRAIN=1e4, DUST=2**-50, SPECK=1e-3, PROBE=1024;
 
 const fail=message=>{throw new RangeError('coupling network: '+message);};
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
@@ -257,13 +257,11 @@ export function createCouplingNetwork(config,options={}){
     const first=flat();
     evaluate(from,start);
     pour(first,1);
-    let guess=first.slice(), staged=null, tries=0, miss=0, best=Infinity, idle=0;
-    const guesses=[], misses=[];
-    for(;;){
+    // What the laws say once the sides have stepped with this, less this.
+    const attempt=guess=>{
       pending.forEach(clear);
       feel(guess,(index,k,quantity,part)=>{const bank=pending[links[index].ends[k]][quantity];for(let i=0;i<bank.length;i++)bank[i]+=part[i];});
-      staged=rows.map((row,s)=>step(row,from[s],pending[s],given[row.id]));
-      const found=new Float64Array(first.length);
+      const staged=rows.map((row,s)=>step(row,from[s],pending[s],given[row.id])), found=new Float64Array(first.length);
       evaluate(staged,start+dt);
       pour(found,weight);
       // Measured by what the laws say before and after, which may cancel: two pushes against each other are not nothing.
@@ -271,10 +269,37 @@ export function createCouplingNetwork(config,options={}){
       for(let i=0;i<found.length;i++){const was=(1-weight)*first[i];size+=found[i]*found[i]+was*was;found[i]+=was;}
       const short=found.map((v,i)=>v-guess[i]);
       for(let i=0;i<short.length;i++)off+=short[i]*short[i];
+      return {staged,short,miss:off===0?0:Math.sqrt(off/size)};
+    };
+    // Two that come to agree pass each other next to nothing, and the last digits of what they hold are more than that:
+    // an exchange is found as well when it misses no more than those. Where the two push back hard it misses more, and
+    // what can be asked is that it be no more than another choice of those digits would make it miss.
+    const dust=new Float64Array(first.length), nudge=new Float64Array(first.length), held=rows.map((row,s)=>row.verified?(known[s]?.state===from[s]?known[s]:known[s]=accountOf(row,from[s])).scale:null);
+    feel(dust,(index,k,quantity,part)=>{
+      const {components}=quantities.get(quantity);
+      for(const s of links[index].ends)if(held[s]?.[quantity])for(let i=0;i<part.length;i++)part[i]+=Math.max(DUST,SPECK*tolerance)*Math.abs(held[s][quantity][i%components]);
+    });
+    // One pushed one way and the other the other: together, they would see nothing of each other.
+    feel(nudge,(index,k,quantity,part)=>{part.fill(k?-PROBE:PROBE);});
+    nudge.forEach((way,i)=>{nudge[i]=way*dust[i];});
+    const rounding=(guess,short)=>{
+      if(short.every((v,i)=>Math.abs(v)<=dust[i]))return true;
+      if(idle<3)return false;
+      // Where no law gives anything, a pinned node, nobody can be nudged.
+      const other=attempt(guess.map((v,i)=>v===0&&short[i]===0?v:v+nudge[i])).short;
+      let left=0, made=0;
+      for(let i=0;i<short.length;i++)if(dust[i]>0){const a=short[i]/dust[i], b=(other[i]-short[i])/dust[i];left+=a*a;made+=b*b;}
+      return Math.sqrt(left)<=4/PROBE*Math.sqrt(made);
+    };
+    let guess=first.slice(), staged=null, tries=0, miss=0, best=Infinity, idle=0;
+    const guesses=[], misses=[];
+    for(;;){
+      const made=attempt(guess), {short}=made;
+      ({staged,miss}=made);
       tries++;
-      miss=off===0?0:Math.sqrt(off/size);
       if(miss<best/2){best=miss;idle=0;}else idle++;
       if(miss<=tolerance||(idle>=3&&miss<=GRAIN*tolerance))break;
+      if(rounding(guess,short)){miss=0;break;}
       if(tries>=most||Number.isNaN(miss))fail('no exchange is found in '+tries+' tries: it is still '+miss.toExponential(1)+' off');
       guesses.push(guess);misses.push(short);
       if(guesses.length>MEMORY+1){guesses.shift();misses.shift();}

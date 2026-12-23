@@ -107,7 +107,7 @@ export function createSpringLattice(source,options={}){
   // how the angle of each bend grows with its two sides, and its two moments; what each face takes from the air.
   const A=Int32Array.from(links,link=>link.a), B=Int32Array.from(links,link=>link.b), firm=Float64Array.from(links,link=>link.stiffness), rests=Float64Array.from(links,link=>link.rest), damps=Float64Array.from(links,link=>link.damping);
   const P=Int32Array.from(bends,bend=>bend.a), Q=Int32Array.from(bends,bend=>bend.b), R=Int32Array.from(bends,bend=>bend.c), stiff=Float64Array.from(bends,bend=>bend.stiffness), slow=Float64Array.from(bends,bend=>bend.damping);
-  const mass=Float64Array.from(nodes,node=>node.mass);
+  const F=Int32Array.from(faces.flat()), mass=Float64Array.from(nodes,node=>node.mass);
   const steady=new Float64Array(3*n), lines=new Float64Array(5*links.length), turns=new Float64Array(8*bends.length), gusts=new Float64Array(3*faces.length);
   const rubs=air!==null||links.some(link=>link.damping>0)||bends.some(bend=>bend.damping>0);
   const intact=links.map(()=>true), gone=new Uint8Array(n);
@@ -131,7 +131,7 @@ export function createSpringLattice(source,options={}){
   // A pinned node has no velocity of its own: it has one only during the tick that moves it.
   nodes.forEach((node,i)=>{x.set(node.position,3*i);if(!node.pinned)v.set(node.velocity,3*i);});
   const alive=()=>{if(disposed)throw new Error('spring lattice is disposed');};
-  const copyLedger=()=>structuredClone(ledger);
+  const copyLedger=()=>({...ledger,impulse:[...ledger.impulse],forced:[...ledger.forced],taken:[...ledger.taken]});
 
   // Of a link that softens: its stiffness once it has been stretched by `most`. Its tension falls in a straight line
   // from the strain where it starts to give to where it has taken its toughness.
@@ -217,7 +217,7 @@ export function createSpringLattice(source,options={}){
   // The air pushes a face along its normal as the square of the speed at which it meets it, and drags it along as the
   // square of the speed at which it slides over it. A third for each corner.
   function blow(k,speeds,wind){
-    const [a,b,c]=faces[k], o=3*k;
+    const o=3*k, a=F[o], b=F[o+1], c=F[o+2];
     gusts[o]=gusts[o+1]=gusts[o+2]=0;
     if(!spans(k))return;
     const ex=x[3*b]-x[3*a], ey=x[3*b+1]-x[3*a+1], ez=x[3*b+2]-x[3*a+2], gx=x[3*c]-x[3*a], gy=x[3*c+1]-x[3*a+1], gz=x[3*c+2]-x[3*a+2];
@@ -228,7 +228,8 @@ export function createSpringLattice(source,options={}){
     const ux=nx/twice, uy=ny/twice, uz=nz/twice, across=wx*ux+wy*uy+wz*uz, tx=wx-across*ux, ty=wy-across*uy, tz=wz-across*uz;
     const quarter=air.density*twice/4, push=quarter*air.pressure*across*Math.abs(across), drag=quarter*air.friction*Math.sqrt(tx*tx+ty*ty+tz*tz);
     gusts[o]=(push*ux+drag*tx)/3;gusts[o+1]=(push*uy+drag*ty)/3;gusts[o+2]=(push*uz+drag*tz)/3;
-    for(const i of faces[k]){
+    for(let corner=o;corner<o+3;corner++){
+      const i=F[corner];
       f[3*i]+=gusts[o];f[3*i+1]+=gusts[o+1];f[3*i+2]+=gusts[o+2];
       if(!fixed[i]){pull[0]+=gusts[o];pull[1]+=gusts[o+1];pull[2]+=gusts[o+2];}
     }

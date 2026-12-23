@@ -3,6 +3,8 @@ import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
 import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
 import {Group, MeshBasicMaterial, type Object3D} from 'three';
 import {createTileStage} from '@this-rs/3d/cell-three';
+import {createLatticeView, type LatticeView} from '@this-rs/3d/lattice-three';
+import {createSpringLattice, ropeLattice} from '@this-rs/3d/spring-lattice';
 import {tileMesh} from '@this-rs/3d/cell-tiles';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {sampleCinematic} from '@this-rs/3d/cinematic';
@@ -90,6 +92,19 @@ try {
   assert.equal(turned.report.mirror, 'x');
   assert.equal((await approve(turned.bytes)).metadata('corner')?.triangles, 1);
   await assert.rejects(expandGlb(packed, {decodedBytes: 35}), /expands to more than 35 bytes/);
+}
+{
+  // A rope in a scene: it follows the lattice from tick to tick, and a piece that has left is drawn on its own.
+  const spec = ropeLattice({dt: 1 / 240, gravity: [0, -9.81, 0], segments: 6, spacing: .1, mass: .02, stiffness: 300, damping: .1, pinned: [0]}), rope = createSpringLattice(spec), parent = new Group();
+  const view: LatticeView = createLatticeView(spec, {material: new MeshBasicMaterial(), radius: .01, sides: 4});
+  parent.add(view.object); view.tell(rope.checkpoint());
+  for (let tick = 0; tick < 60; tick++) rope.step();
+  view.tell(rope.checkpoint(), {by: [0, 0, 0]}); view.show(.5);
+  const half = view.object.geometry.getAttribute('position').array[13]; view.show();
+  assert.ok(half !== undefined && half !== view.object.geometry.getAttribute('position').array[13]);
+  const piece = view.part({nodes: [5, 6], links: [5], places: [[0, 0, 0], [.1, 0, 0]]});
+  parent.add(piece.object); assert.equal(parent.children.length, 2);
+  view.dispose(); assert.equal(parent.children.length, 0);
 }
 {
   // Tiles of ground on a stage: one list of triangles for all of the same cells, put where the frame of the world says.

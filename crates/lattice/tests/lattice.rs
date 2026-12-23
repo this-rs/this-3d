@@ -169,6 +169,50 @@ fn two_balls_on_a_spring_far_too_stiff_for_the_step_keep_momentum_and_energy() {
     assert!(network.advance(0., &[], 1).is_err());
 }
 
+#[test]
+fn two_that_have_come_to_agree_go_on() {
+    // They drag each other, and go as one: what is left to pass is the last digits of what they have.
+    for (damping, weight) in [(3., 0.5), (3e3, 0.5), (3., 1.), (3e6, 1.)] {
+        let mut network = Network::new(Config {
+            dt: 0.01,
+            quantities: vec![momentum()],
+            sides: vec![ball("a", 1., 0., 1.), ball("b", 3., 1., -0.5)],
+            links: vec![LinkSpec {
+                between: ["a".to_owned(), "b".to_owned()],
+                quantities: vec!["momentum".to_owned()],
+                law: Box::new(Strut {
+                    node: None,
+                    stiffness: 0.,
+                    damping,
+                }),
+                after: None,
+            }],
+            scheme: Scheme::Iterated {
+                tolerance: 1e-12,
+                most: 50,
+                weight,
+            },
+        })
+        .unwrap();
+        for _ in 0..4000 {
+            let tick = network.tick();
+            network.advance(tick, &[], 1).unwrap();
+        }
+        let mut speed = |id: &str| match network.side(id).unwrap().get("velocity") {
+            Some(Value::List(list)) => match list[0] {
+                Value::Number(speed) => speed,
+                _ => panic!("a speed"),
+            },
+            _ => panic!("a velocity"),
+        };
+        let (a, b) = (speed("a"), speed("b"));
+        assert!(
+            (a - b).abs() < 1e-13 && (a + 3. * b + 0.5).abs() < 1e-13,
+            "{a} {b}"
+        );
+    }
+}
+
 /// Adds a tenth, two tenths and minus three in one order to one side, and takes them in another from the other.
 struct Shares(Figures, f64);
 impl Law for Shares {

@@ -25,6 +25,9 @@ const LEDGER_SHARE: f64 = 1e-9;
 /// when they get no nearer.
 const MEMORY: usize = 6;
 const GRAIN: f64 = 1e4;
+const DUST: f64 = 1. / (1_u64 << 50) as f64;
+const SPECK: f64 = 1e-3;
+const PROBE: f64 = 1024.;
 
 fn fail(message: impl Into<String>) -> Error {
     Error(format!("coupling network: {}", message.into()))
@@ -199,6 +202,16 @@ struct Joined {
     after: Option<usize>,
     names: String,
     card: Value,
+}
+/// Where a step sets out from, what it is given, when, and the share of what the laws say after it.
+type Step<'a> = (&'a [SideState], &'a [(&'a str, &'a dyn Any)], f64, f64);
+/// All that laws gave, one number after the other, a share of it.
+fn pour(into: &[[Banks; 2]], share: f64) -> Vec<f64> {
+    into.iter()
+        .flatten()
+        .flat_map(|banks| &banks.0)
+        .flat_map(|(_, bank)| bank.iter().map(|v| 0. + share * v))
+        .collect()
 }
 /// For each side or link, for each quantity, one number for each component.
 type Sums = Vec<Figures>;
@@ -851,56 +864,26 @@ impl Network {
         else {
             unreachable!("only an iterated network iterates")
         };
-        let pour = |into: &[[Banks; 2]], share: f64| -> Vec<f64> {
-            into.iter()
-                .flatten()
-                .flat_map(|banks| &banks.0)
-                .flat_map(|(_, bank)| bank.iter().map(|v| 0. + share * v))
-                .collect()
-        };
         self.evaluate(from, start, given)?;
         let first = pour(&self.into, 1.);
+        let dust = self.dust(from, tolerance)?;
+        // One pushed one way and the other the other: together, they would see nothing of each other.
+        let sizes = self.into.iter().map(|ends| {
+            let size = |banks: &Banks| banks.0.iter().map(|(_, bank)| bank.len()).sum::<usize>();
+            [size(&ends[0]), size(&ends[1])]
+        });
+        let ways = sizes.flat_map(|[a, b]| {
+            let one = std::iter::repeat_n(PROBE, a);
+            one.chain(std::iter::repeat_n(-PROBE, b))
+        });
+        let nudge: Vec<f64> = ways.zip(&dust).map(|(way, dust)| way * dust).collect();
         let mut guess = first.clone();
         let (mut tries, mut best, mut idle) = (0, f64::INFINITY, 0);
         let (mut guesses, mut misses): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (Vec::new(), Vec::new());
+        let step = (from, given, start, weight);
         let (staged, miss) = loop {
-            for bank in &mut self.pending {
-                bank.clear();
-            }
-            let mut at = 0;
-            for (link, banks) in self.links.iter().zip(&self.into) {
-                for (k, banks) in banks.iter().enumerate() {
-                    for (quantity, list) in &banks.0 {
-                        let bank = self.pending[link.ends[k]].bank(quantity);
-                        for (sum, by) in bank.iter_mut().zip(&guess[at..at + list.len()]) {
-                            *sum += by;
-                        }
-                        at += list.len();
-                    }
-                }
-            }
-            let staged = self
-                .rows
-                .iter_mut()
-                .zip(&self.pending)
-                .zip(from)
-                .map(|((row, bank), state)| row.side.advance(state, bank, given_to(given, &row.id)))
-                .collect::<Result<Vec<_>, _>>()?;
-            self.evaluate(&staged, start + self.dt, given)?;
-            let mut found = pour(&self.into, weight);
-            // Measured by what the laws say before and after, which may cancel.
-            let (mut off, mut size) = (0., 0.);
-            for (found, first) in found.iter_mut().zip(&first) {
-                let was = (1. - weight) * first;
-                size += *found * *found + was * was;
-                *found += was;
-            }
-            let short: Vec<f64> = found.iter().zip(&guess).map(|(v, g)| v - g).collect();
-            for v in &short {
-                off += v * v;
-            }
+            let (staged, short, miss) = self.attempt(&guess, &first, step)?;
             tries += 1;
-            let miss = if off == 0. { 0. } else { (off / size).sqrt() };
             if miss < best / 2. {
                 best = miss;
                 idle = 0;
@@ -910,11 +893,35 @@ impl Network {
             if miss <= tolerance || (idle >= 3 && miss <= GRAIN * tolerance) {
                 break (staged, miss);
             }
+            let mut rounding = short.iter().zip(&dust).all(|(v, dust)| v.abs() <= *dust);
+            if !rounding && idle >= 3 {
+                // Where no law gives anything, a pinned node, nobody can be nudged.
+                let nudged: Vec<f64> = guess
+                    .iter()
+                    .zip(&short)
+                    .zip(&nudge)
+                    .map(|((v, short), by)| if *v == 0. && *short == 0. { *v } else { v + by })
+                    .collect();
+                let (_, other, _) = self.attempt(&nudged, &first, step)?;
+                let (mut left, mut made) = (0., 0.);
+                for ((short, other), dust) in short.iter().zip(&other).zip(&dust) {
+                    if *dust > 0. {
+                        let (a, b) = (short / dust, (other - short) / dust);
+                        left += a * a;
+                        made += b * b;
+                    }
+                }
+                rounding = f64::sqrt(left) <= 4. / PROBE * f64::sqrt(made);
+            }
+            if rounding {
+                break (staged, 0.);
+            }
             if tries >= most || miss.is_nan() {
                 // As `toExponential` writes it: with the sign of its exponent.
                 let off = format!("{miss:.1e}")
                     .replace('e', "e+")
-                    .replace("e+-", "e-");
+                    .replace("e+-", "e-")
+                    .replace("inf", "Infinity");
                 return refuse(format!(
                     "no exchange is found in {tries} tries: it is still {off} off"
                 ));
@@ -944,6 +951,84 @@ impl Network {
             self.book(books, index, &sums);
         }
         Ok((staged, tries, miss))
+    }
+
+    /// What the laws say once the sides have stepped with this, less this; and how much of it that is.
+    fn attempt(
+        &mut self,
+        guess: &[f64],
+        first: &[f64],
+        (from, given, start, weight): Step,
+    ) -> Result<(Vec<SideState>, Vec<f64>, f64), Error> {
+        for bank in &mut self.pending {
+            bank.clear();
+        }
+        let mut at = 0;
+        for (link, banks) in self.links.iter().zip(&self.into) {
+            for (k, banks) in banks.iter().enumerate() {
+                for (quantity, list) in &banks.0 {
+                    let bank = self.pending[link.ends[k]].bank(quantity);
+                    for (sum, by) in bank.iter_mut().zip(&guess[at..at + list.len()]) {
+                        *sum += by;
+                    }
+                    at += list.len();
+                }
+            }
+        }
+        let staged = self
+            .rows
+            .iter_mut()
+            .zip(&self.pending)
+            .zip(from)
+            .map(|((row, bank), state)| row.side.advance(state, bank, given_to(given, &row.id)))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.evaluate(&staged, start + self.dt, given)?;
+        let mut found = pour(&self.into, weight);
+        // Measured by what the laws say before and after, which may cancel.
+        let (mut off, mut size) = (0., 0.);
+        for (found, first) in found.iter_mut().zip(first) {
+            let was = (1. - weight) * first;
+            size += *found * *found + was * was;
+            *found += was;
+        }
+        let short: Vec<f64> = found.iter().zip(guess).map(|(v, g)| v - g).collect();
+        for v in &short {
+            off += v * v;
+        }
+        let miss = if off == 0. { 0. } else { (off / size).sqrt() };
+        Ok((staged, short, miss))
+    }
+
+    /// Two that come to agree pass each other next to nothing, and the last digits of what they hold are more than that:
+    /// an exchange is found as well when it misses no more than those. Where the two push back hard it misses more, and
+    /// what can be asked is that it be no more than another choice of those digits would make it miss. How much they are,
+    /// number by number.
+    fn dust(&mut self, from: &[SideState], tolerance: f64) -> Result<Vec<f64>, Error> {
+        for (s, state) in from.iter().enumerate() {
+            let known = self.known[s].as_ref();
+            if self.rows[s].verified && !known.is_some_and(|known| Rc::ptr_eq(&known.state, state))
+            {
+                self.known[s] = Some(self.account_of(s, state)?);
+            }
+        }
+        let share = DUST.max(SPECK * tolerance);
+        let mut out = Vec::new();
+        for (link, into) in self.links.iter().zip(&self.into) {
+            for (quantity, list) in into.iter().flat_map(|banks| &banks.0) {
+                let held: Vec<&Vec<f64>> = link
+                    .ends
+                    .iter()
+                    .filter(|&&s| self.rows[s].verified)
+                    .filter_map(|&s| figure(&self.known[s].as_ref()?.scale, quantity))
+                    .collect();
+                let components = self.components(quantity);
+                out.extend((0..list.len()).map(|i| {
+                    held.iter()
+                        .fold(0., |sum, scale| sum + share * scale[i % components].abs())
+                }));
+            }
+        }
+        Ok(out)
     }
 
     /// One window, or `windows` of them published together, or a refusal that changes nothing.

@@ -49,7 +49,7 @@ export async function drapery({createWorld, createLatticeWorld, ticks = 300, fin
         const pieces = host.lattice('curtain').components(), sizes = new Map();
         for (const piece of pieces) if (piece >= 0) sizes.set(piece, (sizes.get(piece) ?? 0) + 1);
         const pinned = new Set(lattices[1].spec.nodes.flatMap((node, i) => node.pinned ? [pieces[i]] : []));
-        for (const [piece, size] of sizes) if (size >= 6 && size <= 60 * fine ** 2 && !pinned.has(piece)) {
+        for (const [piece, size] of sizes) if (size >= 4 && size <= 60 * fine ** 2 && !pinned.has(piece)) {
           const {spawn, ...part} = host.piece('curtain', piece);
           spawns.push({part, spawn: {body: 'shred-' + ++shreds, like: 'shred', ...spawn}});retire.push(...part.nodes);
         }

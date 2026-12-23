@@ -94,6 +94,12 @@ for(let i=0;i<120;i++){
   cases.push({kind:'network',network:{dt,sides,links,scheme},turns:whole(4,40),windows:whole(1,3),...(net&&chance(.6)&&{to:'net',given:{...(net.spec.nodes[0].pinned&&{pins:[{node:0,position:vector(.02)}]}),...(chance(.3)&&{forces:[{node:1,force:vector(.2)}]})}})});
 }
 
+// Two or three that drag each other until they go as one: what is left to pass on is the last digits of what they have.
+for(let i=0;i<20;i++){
+  const dt=1/480, sides=Array.from({length:whole(2,3)},(_,k)=>({id:'point'+k,mass:between(.05,2),position:vector(.5),velocity:vector(1),period:dt}));
+  const links=sides.slice(1).map(({id},k)=>({between:['point'+k,id],stiffness:0,damping:between(1,2)*10**whole(1,5)}));
+  cases.push({kind:'network',network:{dt,sides,links,scheme:{kind:'iterated',tolerance:one([1e-12,1e-9]),most:50,weight:one([.5,1])}},turns:whole(100,400),windows:1});
+}
 // What each is drawn with: in a few poses, some of them flat on itself, with anything broken and anyone gone.
 for(let i=0;i<160;i++){
   const net=chance(.4), {shape,options:asked}=net?{}:shapeOf(), spec=net?netOf():make[shape](asked), n=spec.nodes.length, squares=shape==='sheet'||shape==='cloth';

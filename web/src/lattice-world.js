@@ -302,8 +302,9 @@ const kept=new WeakMap();
 function solidOf(told){
   if(!kept.has(told)){
     if(told.triangles){
-      const corners=told.triangles;
-      kept.set(told,{sheet:indexMesh(corners,Uint32Array.from({length:corners.length/3},(_,i)=>i))});
+      const corners=told.triangles, low=[Infinity,Infinity,Infinity], high=[-Infinity,-Infinity,-Infinity];
+      for(let i=0;i<corners.length;i++){const k=i%3;if(corners[i]<low[k])low[k]=corners[i];if(corners[i]>high[k])high[k]=corners[i];}
+      kept.set(told,{low,high,sheet:indexMesh(corners,Uint32Array.from({length:corners.length/3},(_,i)=>i))});
     }else{
       const {shape}=told, reach=shape.kind==='sphere'?shape.radius:shape.kind==='capsule'?shape.radius+shape.halfHeight:shape.kind==='cylinder'?Math.sqrt(shape.radius*shape.radius+shape.halfHeight*shape.halfHeight):shape.kind==='box'?size(shape.halfExtents):Math.max(...shape.points.map(size));
       kept.set(told,{reach,nearest:NEAREST[shape.kind](shape)});
@@ -356,7 +357,7 @@ export function bodiesOnLattice(options={}){
     }
     for(const told of area.solids){
       const solid=solidOf(told);
-      if(solid.sheet){sheetContacts(solid.sheet,net,dt,visit);continue;}
+      if(solid.sheet){sheetContacts(solid,net,dt,visit);continue;}
       const index=told.kind==='body'&&told.velocity?world.find(told.id):-1, since=world.since;
       let place=told.position, turn=told.rotation, velocity=told.velocity??STILL, spin=told.spin??STILL, center=told.center??told.position;
       if(index>=0){
@@ -384,11 +385,13 @@ export function bodiesOnLattice(options={}){
   }
   // A surface holds from the side it faces. Of its triangles near a bead, each that faces it another way holds it; from
   // behind, only the nearest gives it back.
-  function sheetContacts(sheet,{nodes:n,pinned,gone,position:x,ahead:v},dt,visit){
+  function sheetContacts({sheet,low,high},{nodes:n,pinned,gone,position:x,ahead:v},dt,visit){
     for(let i=0;i<n;i++){
       if(pinned[i]||gone[i])continue;
-      const p=[x[3*i],x[3*i+1],x[3*i+2]], travel=Math.sqrt(v[3*i]*v[3*i]+v[3*i+1]*v[3*i+1]+v[3*i+2]*v[3*i+2])*dt, most=radius+travel, met=[];
-      sheet.near(p.map(at=>at-most-radius),p.map(at=>at+most+radius),(a,b,c)=>{
+      const px=x[3*i], py=x[3*i+1], pz=x[3*i+2], travel=Math.sqrt(v[3*i]*v[3*i]+v[3*i+1]*v[3*i+1]+v[3*i+2]*v[3*i+2])*dt, most=radius+travel, wide=most+radius;
+      if(py-wide>high[1]||py+wide<low[1]||px-wide>high[0]||px+wide<low[0]||pz-wide>high[2]||pz+wide<low[2])continue;
+      const p=[px,py,pz], met=[];
+      sheet.near([px-most-radius,py-most-radius,pz-most-radius],[px+most+radius,py+most+radius,pz+most+radius],(a,b,c)=>{
         const on=onTriangle(p,a,b,c), away=minus(p,on), far=size(away), n=cross(minus(b,a),minus(c,a)), long=size(n);
         if(long===0)return;
         const above=dot(n,minus(p,a))/long;

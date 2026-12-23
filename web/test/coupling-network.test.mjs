@@ -68,6 +68,22 @@ test('a stiff spring between two solvers keeps its energy: ten thousand steps, e
   t.diagnostic(JSON.stringify({worst,errors,made:total(short)/before}));
 });
 
+test('two that have come to agree go on: what they still pass each other is the last digits of what they hold',()=>{
+  // Two tanks joined by a pipe. Their difference dies, and then there is nothing left to iterate on but rounding.
+  const tank=(id,level)=>({id,observes:'tank',period:.1,exchanges:{volume:1},resolution:{period:.1},identity:id,initial:()=>({level}),view:state=>state,amount:({level})=>({volume:level}),supplied:()=>({volume:0}),advance:({level},{volume})=>({level:level+volume[0]}),encode:state=>state,decode:state=>state});
+  for(const [weight,flow,wanted] of [[.5,.2,2e-15],[.5,20,2e-15],[.5,200,1e-12],[1,.2,1e-14],[1,200,1e-15],[1,2e6,1e-15],[1,2e9,1e-15]]){
+    const pipe={id:'pipe/1',reads:'tank',exchange(a,b,dt,intoA,intoB){const passed=10*flow*(b.level-a.level)*dt;intoA[0]+=passed;intoB[0]-=passed;}};
+    const network=createCouplingNetwork({dt:.1,scheme:{kind:'iterated',weight},quantities:[{name:'volume',unit:'m³'}],sides:[tank('left',3),tank('right',1)],links:[{between:['left','right'],quantity:'volume',law:pipe}]});
+    let tries=0;for(let n=0;n<3000;n++){const {iterations,miss}=network.advance(n);tries+=iterations;ok(miss<=1e-8);}
+    const [left,right]=['left','right'].map(id=>network.peek(id).level);
+    near(left-right,0,2*wanted,'a pipe of '+flow+', read '+weight+' after');near(left+right,4,2e-14);ok(tries<20_000,'in '+tries+' tries');
+  }
+  // But a law that says another thing each time it is asked is refused, however little it is about.
+  let state=1;
+  const fickle={id:'fickle/1',reads:'tank',exchange(a,b,dt,intoA,intoB){state=state*48271%2147483647;const passed=1e-9*(state/2147483647-.5);intoA[0]+=passed;intoB[0]-=passed;}};
+  throws(()=>createCouplingNetwork({dt:.1,scheme:'iterated',quantities:[{name:'volume',unit:'m³'}],sides:[tank('left',3),tank('right',1)],links:[{between:['left','right'],quantity:'volume',law:fickle}]}).advance(0),/no exchange is found in 50 tries/);
+});
+
 test('five solvers in a row swing as five masses do: every mode at its own rate',()=>{
   const n=5, m=.7, k=90, seconds=1.1;
   for(const mode of [1,2,4]){
