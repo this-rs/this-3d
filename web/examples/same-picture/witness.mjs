@@ -18,7 +18,7 @@
 // as sharply as it rises, in light that the finishes before it kept in half precision: up to two. A rim follows how much a round
 // side is turned away, at the very place where triangles stand for it: up to eight.
 const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2}, RIMS = {strict: 8};
-const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS}};
+const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS, 'effect-shell-of-an-arrow': RIMS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}, 'effect-rims-level': {strict: 12}}};

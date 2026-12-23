@@ -40,7 +40,7 @@ test('high quality refines curved geometry with the same optics and dimensions',
     equal(cylinder.geometry.parameters.radialSegments,refined?96:24);
     equal(cylinder.geometry.parameters.radiusTop,.3);
     equal(cylinder.geometry.parameters.height,2);
-    equal(view.objects.get('pointer').geometry.parameters.segments,refined?48:16);
+    equal(view.objects.get('pointer').geometry.parameters.segments,refined?96:24);
 
     const light=view.scene.getObjectByProperty('isDirectionalLight',true);
     equal(light.castShadow,true);

@@ -2,7 +2,7 @@ import {
   AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight,
   Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial,
   OrthographicCamera, PCFShadowMap,
-  LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
+  PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
   Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
@@ -37,6 +37,25 @@ function highQuality(quality='standard'){
   return quality==='high';
 }
 
+/**
+ * What a line of points, each as far from the axis as it is high, makes when it turns around Y. Each of its sides has corners of
+ * its own: where two meet is an edge, and nothing round. One that narrows to a point is cut in rows, for its corners there look
+ * one way each and what is between them does not.
+ */
+function turned(line,segments){
+  const positions=[],normals=[],uvs=[],indices=[];
+  for(let k=1;k<line.length;k++){
+    const [[a,low],[b,high]]=[line[k-1],line[k]],long=Math.hypot(b-a,high-low),out=(high-low)/long,up=(a-b)/long,rows=out>0&&b===0?6:1,first=positions.length/3;
+    for(let i=0;i<=segments;i++)for(let j=0;j<=rows;j++){
+      const turn=2*Math.PI*i/segments,sin=Math.sin(turn),cos=Math.cos(turn),far=a+(b-a)*j/rows,at=first+i*(rows+1)+j;
+      positions.push(far*sin,low+(high-low)*j/rows,far*cos);normals.push(out*sin,up,out*cos);uvs.push(i/segments,(k-1+j/rows)/(line.length-1));
+      if(i<segments&&j<rows)indices.push(at,at+rows+1,at+1,at+1,at+rows+1,at+rows+2);
+    }
+  }
+  const geometry=new BufferGeometry();
+  for(const [name,list,items] of [['position',positions,3],['normal',normals,3],['uv',uvs,2]])geometry.setAttribute(name,new Float32BufferAttribute(list,items));
+  return Object.assign(geometry.setIndex(indices),{parameters:{segments}});
+}
 function makePrimitive(p,high){
   switch(p.kind){
     case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
@@ -47,7 +66,7 @@ function makePrimitive(p,high){
     case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
     case 'arrow': {
       const l=p.length??1,r=p.radius??l*.035;
-      return new LatheGeometry([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]].map(a=>new Vector2(...a)),high?48:16);
+      return turned([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]],high?96:24);
     }
     default: throw new TypeError('Unsupported primitive');
   }
@@ -263,15 +282,15 @@ function trackContext(gl){
   // Two mounts on one context cannot tell their objects apart: the second is left alone.
   if(!gl||trackedContexts.has(gl))return null;
   trackedContexts.add(gl);
-  const proto=Object.getPrototypeOf(gl),live=new Map();
+  const proto=Object.getPrototypeOf(gl),live=new Map(),gone=new WeakSet();
   for(const [create,destroy] of GL_OBJECTS){
     if(typeof proto[create]!=='function')continue;
     gl[create]=function(...args){const object=proto[create].apply(gl,args);if(object)live.set(object,destroy);return object;};
-    gl[destroy]=function(object){live.delete(object);return proto[destroy].call(gl,object);};
+    gl[destroy]=function(object){live.delete(object);if(!gone.has(object))return proto[destroy].call(gl,object);};
   }
   return {
-    // A lost context takes its objects with it.
-    forget(){live.clear();},
+    // A lost context takes its objects with it: they are not the next one's to delete.
+    forget(){for(const object of live.keys())gone.add(object);live.clear();},
     sweep(){
       for(const [create,destroy] of GL_OBJECTS){delete gl[create];delete gl[destroy];}
       for(const [object,destroy] of live)proto[destroy].call(gl,object);

@@ -344,6 +344,14 @@ fn a_view_that_is_kept_shows_its_effects_as_one_that_is_drawn_anew() {
     let (later, again) = draw(&scene(0., sparks.clone()), 1.3);
     assert!(later != first && again == whole);
     assert!(draw(&scene(1., sparks), 1.3).0 != later);
+    // Water and mist stay where they are, and change.
+    for effect in [
+        json!([{"id":"sea","kind":"water","size":[4,4],"segments":8}]),
+        json!([{"id":"mist","kind":"volume","noise":1}]),
+    ] {
+        let (first, _) = draw(&scene(0., effect.clone()), 2.);
+        assert!(draw(&scene(0., effect), 4.).0 != first);
+    }
     // A mark is the same at any moment.
     let (_, whole) = draw(&scene(0., mark.clone()), 2.);
     assert!(whole > 0);

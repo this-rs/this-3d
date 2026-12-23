@@ -67,14 +67,14 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 
 The WebGL path (`Backend::RustGpu`, `mountGpuOptics`) draws all of the above by the same
 law, written in a shader: any number of solids, meshes, textures, clear bodies one in
-another, skies and fogs, to a byte ([same-picture.md](same-picture.md#by-the-law-of-rays)).
+another, skies, fogs and effects, to a byte ([same-picture.md](same-picture.md#by-the-law-of-rays)).
 It refuses one thing that the tracer draws, rather than drawing it otherwise:
 `shadow.caustics` (`WebGL optics does not gather the light of clear bodies
 (shadow.caustics); use the CPU tracer`). From JavaScript it refuses catalogue assets
 too. `GpuScene::unrendered()` is the tracer's list.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
-back from a live Three scene; it refuses arrows, textures, parents and instanced
-meshes.
+back from a live Three scene; it refuses arrows, textures, parents, effects and
+instanced meshes.
 
 ## Triangle meshes
 

@@ -199,12 +199,19 @@ mod tests {
         let alive: Vec<_> = stream.alive(4_294_967_298. / 3000. + 0.0001).collect();
         assert_eq!(alive.len(), 3000);
         let theirs = [
-            V::new(-0.336_590_170_9, 0.990_871_131_4, -0.366_175_860_2),
-            V::new(0.718_974_769_1, 0.313_089_460_1, -0.074_372_217_1),
-            V::new(-0.904_892_444_6, -0.409_456_551_1, -0.308_558_404_4),
+            (0, [-0.336_590_170_9, 0.990_871_131_4, -0.366_175_860_2]),
+            (2295, [0.305_866_986_5, 0.237_275_540_8, -0.525_395_512_6]),
+            // The rank of this one is the first that has no number of 32 bits.
+            (2296, [0.061_449_188_7, -0.682_837_665_1, -0.854_116_022_6]),
+            (2297, [-0.534_145_891_7, 0.315_770_834_7, -0.090_546_429_2]),
+            (2298, [0.589_752_495_3, 0.828_605_473, 0.810_236_692_4]),
         ];
-        for (ours, theirs) in alive.iter().zip(theirs) {
-            assert!((ours.at - theirs).length() < 1e-6, "{:?}", ours.at);
+        for (slot, theirs) in theirs {
+            let ours = alive[slot].at;
+            assert!(
+                (ours - V::from_array(theirs)).length() < 1e-6,
+                "{slot}: {ours:?}"
+            );
         }
     }
     #[test]

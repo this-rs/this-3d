@@ -202,6 +202,11 @@ function room(nodes, materials, more = {}, textures = []) {
     materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, {id: 'red', baseColor: [.7, .1, .06], roughness: .5}, {id: 'blue', baseColor: [.06, .15, .6], roughness: .4}, {id: 'white', baseColor: [.8, .8, .8], roughness: 1}, ...materials],
     nodes: [{id: 'a-floor', material: 'floor', position: [0, -.8, 0], receivesShadow: true, primitive: {kind: 'plane', width: 8, depth: 8}}, ...nodes.map(node => ({castsShadow: true, receivesShadow: true, ...node}))], ...more};
 }
+/** Arrows, with an edge where the shaft ends, where the head begins and at its point: from its point, from its side, and from behind. */
+function arrows() {
+  const arrow = (id, material, position, rotation, length, radius) => ({id, material, position, rotation, castsShadow: false, primitive: {kind: 'arrow', length, radius}});
+  return [{name: 'arrows', scene: room([arrow('b-near', 'white', [-1.1, .25, .8], [60, 0, 20], 1.9, .2), arrow('c-aside', 'red', [.55, .1, .2], [0, 0, -65], 1.8, .16), arrow('d-behind', 'blue', [1.2, .7, .3], [-65, 0, 25], 1.7, .2)], [])}];
+}
 /** What metals show of the scene: smooth and less so, all or half of one, one in another, wherever it is seen from. */
 function mirrors() {
   const metal = (id, roughness, baseColor = [.95, .93, .9], more = {}) => ({id, baseColor, metallic: 1, roughness, ...more}), props = [{id: 'p-red', material: 'red', position: [-.5, -.5, 1.3], primitive: {kind: 'box', width: .5, height: .6, depth: .5}}, {id: 'q-blue', material: 'blue', position: [.75, -.45, 1.1], primitive: {kind: 'sphere', radius: .35}}];
@@ -281,8 +286,10 @@ function rays(frame) {
 function shells(frame) {
   const at = (id, position, primitive, more = {}) => ({id, material: 'white', position, primitive, ...more}), rim = (attach, more = {}) => ({id: 'rim-' + attach, kind: 'glow', attach, color: '#40a0ff', intensity: 1.2, power: 1.2, scale: 1.25, ...more});
   const shapes = [at('b-pill', [-1.6, .5, 0], {kind: 'capsule', radius: .25, halfHeight: .4}, {rotation: [0, 0, 30]}), at('c-rod', [-.6, .5, 0], {kind: 'cylinder', radius: .3, height: .9}, {rotation: [40, 0, 0]}), at('d-arrow', [.4, .5, 0], {kind: 'arrow', length: 1.3, radius: .09}, {rotation: [20, 0, -50]}), at('e-card', [1.5, .5, 0], {kind: 'quad', width: .8, height: 1}, {rotation: [0, 50, 0]}),
-    at('f-egg', [-.9, -.4, .8], {kind: 'sphere', radius: .4}, {scale: [1.4, .7, 1], rotation: [0, 0, 20]}), at('g-on-it', [0, 1, 0], {kind: 'box', width: .4, height: .4, depth: .4}, {parent: 'f-egg'}), {id: 'h-sheet', material: 'white', position: [1, -.3, .8], rotation: [-50, 10, 0], mesh: sheet({n: 8, m: 6, width: 1.3, height: .9, rise: .35})}];
-  return [frame('shells', [rim('b-pill'), rim('c-rod', {color: '#ff8040'}), rim('e-card', {scale: 1.1}), rim('f-egg', {color: '#40ff80'}), rim('f-egg', {id: 'rim-again', color: '#ff40ff', intensity: .5}), rim('g-on-it'), rim('h-sheet', {scale: 1.3, intensity: 2, power: .8})], {}, room(shapes, [])), frame('shell-of-an-arrow', [rim('d-arrow', {scale: 1.4})], {light: 'traced'}, room(shapes, []))];
+    at('f-egg', [-.9, -.4, .8], {kind: 'sphere', radius: .4}, {scale: [1.4, .7, 1], rotation: [0, 0, 20]}), at('g-on-it', [0, 1, 0], {kind: 'box', width: .4, height: .4, depth: .4}, {parent: 'f-egg'}), {id: 'h-sheet', material: 'white', position: [1, -.3, .8], rotation: [-80, 0, 0], mesh: sheet({n: 8, m: 6, width: 1.3, height: .9, rise: .7})}];
+  // It points at the eye and past it: one looks through the shell of its head, then through that of its shaft.
+  const large = at('d-arrow', [.1, .35, .6], {kind: 'arrow', length: 1.8, radius: .2}, {rotation: [55, 0, -25]});
+  return [frame('shells', [rim('b-pill'), rim('c-rod', {color: '#ff8040'}), rim('e-card', {scale: 1.1}), rim('f-egg', {color: '#40ff80'}), rim('f-egg', {id: 'rim-again', color: '#ff40ff', intensity: .5}), rim('g-on-it'), rim('h-sheet', {scale: 1.3, intensity: 2, power: .8})], {}, room(shapes, [])), frame('shell-of-an-arrow', [rim('d-arrow', {scale: 1.4, power: .5, intensity: .8})], {}, room([shapes[0], large], []))];
 }
 /** One in another and one through another: what is nearer is over what is further, whatever each of them is. */
 function together(frame) {
@@ -334,7 +341,7 @@ function affected() {
  * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
 /** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {
