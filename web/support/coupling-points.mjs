@@ -37,3 +37,7 @@ export function pointSide({id,mass,position=[0],velocity,period,own=0,heat=false
 export const strut=({stiffness=0,damping=0})=>({id:'strut/'+stiffness+'/'+damping,reads:'point',exchange(a,b,dt,intoA,intoB){
   a.position.forEach((x,k)=>{const push=(stiffness*(b.position[k]-x)+damping*(b.velocity[k]-a.velocity[k]))*dt;intoA[k]+=push;intoB[k]-=push;});
 }});
+/** The same between a node of a lattice (`latticeSide`), first, and a point. */
+export const tether=({node,stiffness=0,damping=0})=>({id:'tether/'+node+'/'+stiffness+'/'+damping,reads:['lattice','point'],exchange(net,point,dt,intoNet,intoPoint){
+  point.position.forEach((x,k)=>{const push=(stiffness*(x-net.position[3*node+k])+damping*(point.velocity[k]-net.ahead[3*node+k]))*dt;intoNet[3*node+k]+=push;intoPoint[k]-=push;});
+}});
