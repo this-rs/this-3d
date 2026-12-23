@@ -1,103 +1,151 @@
-# Spring lattice: ropes and sheets whose links break
+# Spring lattice: ropes, sheets and cloth that bend, fold, catch the wind and tear
 
 `@this-rs/3d/spring-lattice` (`web/src/spring-lattice.js`) is a bounded
-mass-spring lattice on a fixed step: point masses, links with stiffness,
-damping and an optional breaking strain, pins that the caller may move, and
-forces the caller may apply. It has no renderer, no collision and no world: it
-is the deformable and fracturing solver of [#177](https://github.com/this-rs/this-3d/issues/177),
-kept apart so that it can be checked against closed forms before it is coupled
-to anything (see [coupling-port.md](coupling-port.md)).
+mass-spring lattice on a fixed step. Point masses are joined by links that
+stretch, damp and break; bends keep them in line; faces catch the wind; beads
+keep off each other. It has no renderer and knows no world, so that it can be
+checked against what is known in closed form:
+
+| To | See |
+| --- | --- |
+| lay it on what a World holds, hang it from a body, tie a body to it | [lattice-world.md](lattice-world.md) |
+| put it in water | [lattice-world.md](lattice-world.md#in-water) |
+| join it to another solver | [coupling-network.md](coupling-network.md), [coupling-port.md](coupling-port.md) |
+| draw it, in Three, in Leptos or as numbers | [lattice-drawing.md](lattice-drawing.md) |
 
 ```js
-import {createSpringLattice, sheetLattice} from '@this-rs/3d/spring-lattice';
+import {clothLattice, createSpringLattice} from '@this-rs/3d/spring-lattice';
 
-const cloth = createSpringLattice(sheetLattice({dt: 1/480, gravity: [0, -9.81, 0], columns: 9, rows: 9, spacing: .1,
-  along: [0, -1, 0], mass: .02, stiffness: 800, shear: 300, damping: .6, breakStrain: .3, pinned: [0, 8]}));
-const {broken} = cloth.step({forces: [{node: 80, force: [0, 0, .5]}], pins: [{node: 8, position: [.9, 0, 0]}]});
-cloth.state();        // positions, velocities, intact links, ledgers
-cloth.components();   // which piece each node belongs to
-cloth.reaction(0);    // what the pin supplies, in newtons
-const saved = cloth.checkpoint();   // JSON; createSpringLattice(spec, {checkpoint: saved}) or cloth.restore(saved)
+// A sheet of a material: pascals, metres, kilograms a cubic metre.
+const spec = clothLattice({dt: 1/960, gravity: [0, -9.81, 0], columns: 17, rows: 11, spacing: .075, young: 5e5, thickness: .0016,
+  density: 420, along: [0, -1, 0], damping: .03, breakStrain: .3, pinned: [0, 17, 34], air: {density: 1.2}, contact: {radius: .03}});
+const flag = createSpringLattice(spec);
+const {broken} = flag.step({wind: [8, 0, 2], pins: [{node: 0, position: [0, .01, 0]}]});
+flag.state();        // positions, velocities, whole links, ledgers
+flag.components();   // which piece each node belongs to
+flag.reaction(0);    // what the pin supplies, in newtons
+flag.account();      // joules: what is there, plus what went, less what came. It does not change
+const saved = flag.checkpoint();   // JSON; createSpringLattice(spec, {checkpoint: saved}) or flag.restore(saved)
 ```
 
-## Contract
+`ropeLattice`, `sheetLattice` and `clothLattice` author the common shapes.
+Anything else is a document: `nodes`, `links`, `bends`, `faces`, `air`,
+`contact`.
 
-- **Step.** Velocity Verlet by default (`integrator: 'euler'` is symplectic
-  Euler, first order). A tick is refused, before anything changed, when its
-  input is not admissible (a force on a pinned node, a pin move on a free one,
-  a repeated node, a non-finite number) or when the lattice would leave
-  ±`LATTICE_LIMIT` (10⁶ m, 10⁶ m/s): the lattice goes back to where the tick
-  found it and throws `RangeError`.
-- **Rupture.** A link breaks at the end of the tick in which its stretch first
-  exceeds `breakStrain` of its rest length. It carries that tick to its end,
-  then is gone for good. Only stretch breaks a link; a squeezed one holds.
-- **Pins.** A pinned node moves only when a step names it. During that tick it
-  has the steady speed of its move, so the dampers of its links feel it.
-- **Ledgers.** `state().ledger` holds the work of the applied forces
-  (`external`), the work of moved pins (`pins`), what the dampers took
-  (`dissipated`), the elastic energy broken links held when they broke
-  (`released`) and the momentum the free nodes took from pins and gravity
-  (`impulse`). With `energy()`, every joule is in one of
-  kinetic + elastic + potential + dissipated + released − external − pins.
-- **Checkpoint.** `this.spring-lattice/1`, bound to the authored lattice and to
-  the build (`producer`, numeric `stateCodec`, see
-  [checkpoint-producer.md](checkpoint-producer.md)). A checkpoint of another
-  lattice, another build or a damaged one is refused and changes nothing.
-- **Bounds.** At most 4096 nodes and 16384 links.
+## What it is made of
 
-`ropeLattice` and `sheetLattice` author the two common shapes; a sheet's
-`shear` adds both diagonals of every square.
+- **Links** pull along themselves as they are stretched, and push when they are
+  squeezed. `damping` slows how fast they do either.
+- **Bends** join three nodes. The energy of one is `½ k (q − rest)²`, where `q`
+  is `2 sin(θ/2)` for an angle θ between its two sides: all its forces follow
+  from sums, products and square roots. A squeezed line stays straight up to
+  Euler's load, and buckles beyond.
+- **Folds.** A bend with a `yield` keeps what it is forced beyond it.
+- **Air** pushes a face along its normal as the square of the speed at which it
+  meets it, and drags it along as the square of the speed at which it slides
+  over it. The wind is one velocity, or one for each face.
+- **Contact.** Nodes that no link joins are beads of a `radius`. Two that would
+  meet within a tick are kept from it, without a bounce, and rub (`friction`).
+  A sheet whose beads have a radius of nearly half a link (0.45 of one in the
+  tests) never goes through itself.
+- **Breaking.** A link breaks at the end of the tick in which its stretch first
+  exceeds `breakStrain` of its rest length. With a `toughness`, in joules, it
+  weakens from there instead: its tension falls in a straight line until it has
+  taken that much, elastic part included, and then it parts. Let go halfway, it
+  keeps the stiffness it has left. Nothing heals. What goes along a broken link
+  goes with it: its bends, its faces.
+
+## A step
+
+Velocity Verlet by default (`integrator: 'euler'` is symplectic Euler, of first
+order). `forces` hold for the tick, `impulses` are given in the middle of it,
+`pins` say where pinned nodes are at its end, `wind` how the air goes, and
+`retire` who leaves, by whole pieces.
+
+- **Refused before anything changed**: a force on a pinned node, a pin that is
+  not one, a repeated node, a number that is not finite, a piece that still
+  hangs from the rest, or a step after which something would be beyond
+  ±`LATTICE_LIMIT` (10⁶ m, 10⁶ m/s).
+- **`stableStep(spec)`** is the longest step that holds, told beforehand.
+- **`ahead(input)`** says at what speeds the nodes are about to set out, before
+  any impulse: whoever keeps them from something needs to know that, and
+  nothing changes. The `step` that follows with the same input takes up where
+  it left.
+- **`rebase(by)`** tells every place from another zero.
+
+## Every joule and every newton-second
+
+`state().ledger` counts, term by term, what came and what went: the work of
+`external` forces, of `pins` and of the `wind`; what dampers `dissipated`, what
+tearing `released`, what was `folded` and `collided`, what was `handed` over
+with a piece, `reframed` with the zero of heights; and, apart from all that,
+what the `scheme` itself made or lost, which is an error, and goes as the square
+of the step. The sum closes to the last digits. The momentum that the free nodes
+had from outside is in `impulse`, `forced` and `taken`.
+
+A checkpoint (`this.spring-lattice/1`) is bound to the authored lattice and to
+the build ([checkpoint-producer.md](checkpoint-producer.md)). One of another
+lattice, of another build, or damaged, is refused and changes nothing.
+
+At most 4,096 nodes, 16,384 links, 16,384 bends and 8,192 faces.
+
+## The native twin
+
+`crates/lattice` (`this-3d-lattice`) reads the same documents, refuses the same
+ones in the same words and finds the same bits: `node
+scripts/check-lattice-parity.mjs` puts 879 cases through both, among them 260
+lattices of any shape that fold, tear, collide, leave by pieces and are told
+from another zero, 154 authored shapes, 160 spoiled documents, 140 networks and
+160 skins. What comes of each is compared as text, after every tick. The same
+flag stepped by Rust in WebAssembly and by JavaScript in one page is the same
+too, 800 ticks and a tear later.
 
 ## What is verified
 
-`cd web && node --test test/spring-lattice.test.mjs` (9 tests, about a second).
+`cd web && node --test test/spring-lattice.test.mjs test/lattice-cloth.test.mjs`
 
-| Property | Oracle (independent of the code under test) | Measured |
+| Property | Oracle, which knows nothing of the code | Measured |
 | --- | --- | --- |
-| Convergence | Exact normal mode of the discrete held chain, `w = 2 sqrt(k/m) sin(pi/(2(N+1)))`, error in the energy norm after 1.3 periods | Verlet 6.0e-4, 1.5e-4, 3.7e-5, 9.4e-6 of the amplitude at 1/250 … 1/2000 s (ratio 4.0); Euler 1.9e-2 … 2.3e-3 (ratio 2.0) |
-| Spatial resolution | Continuous string of the same length and wave speed: the chain's frequency is low by `1 − sin(x)/x`, `x = pi/(2(N+1))` | 5.1e-3 at N = 8, 1.4e-3 at 16, 3.8e-4 at 32 |
-| Statics | Hanging rope: link j carries the nodes below it. Hanging cloth: the pins carry the weight | rope nodes within 1e-7 m, pin within 5e-5 N of 13.734 N; cloth within 5e-4 N of 15.892 N, equal shares |
-| Momentum | Direct sums; no pin, no gravity; then gravity, two pins and a force | free sheet: linear and angular momentum within 1e-13 over 3000 ticks; hung sheet: free-node momentum = force × time + `impulse` within 1e-12 |
-| Threshold, slow pull | `k × strain × rest` = 16 N between two ticks of a 0.15 mm pin move | breaks at tick 134 = ⌊0.02/0.00015⌋ + 1; 15.96 N held on the last intact tick; pin work = released energy within 1e-12 J |
-| Threshold, sudden load | A mass let go on an unstretched link swings to twice its static stretch | peak within 1e-6 of `2 m g / k`; a threshold at 1.99 × static breaks (tick 190), at 2.01 × holds |
-| Topology | Breadth-first walk over intact links, every tick; the links that cross the cut | a 6×4 sheet thrown apart at ±3 m/s breaks exactly its 10 crossing links (4 structural, 6 diagonals) into 2 pieces; at ±1 m/s it holds |
-| Conservation across rupture | Energy account; total momentum | remainder 6.9e-3 J of 5.4 J at 1 ms, 4.2e-4 J at 0.25 ms; total momentum 0 within 1e-13; the halves leave with equal and opposite momentum |
-| Every joule | Forces, a moving pin, damping and six ruptures in one run | remainder 1.6e-2 J of 8.3 J moved at 2 ms, 9.3e-4 J at 0.5 ms |
-| Resume | Uninterrupted run | bit-identical state, ruptures and ledgers after a JSON round trip saved between two ruptures, afresh and in place; ten damaged checkpoints and one of another lattice refused, lattice unchanged |
-| Stability bound | One mass on one link, `w dt < 2` | at 1.9 the swing stays within 4 cm for 4000 ticks; at 2.1 it grows until the step is refused (state unchanged, refused again) |
+| Waves | The exact normal mode of a held chain, error in energy after 1.3 periods | Verlet 6.0e-4, 1.5e-4, 3.7e-5, 9.4e-6 of the amplitude at 1/250 … 1/2000 s; Euler 1.9e-2 … 2.3e-3 |
+| Statics | A hanging rope: each link carries what is under it. A hanging cloth: the pins carry it all | nodes within 1e-7 m, a pin within 5e-5 N of 13.734; cloth within 5e-4 N of 15.892 |
+| Buckling | Euler's load of a held line of beads: below, it swings; above, it parts at a known rate | swing −0.99 for −0.99 at 0.9 of the load; growth 3.7624 for 3.7624 at 1.1 of it |
+| A rod held at one end | The heavy elastica, by shooting | the tip within 5.5e-4, 1.3e-4, 3.1e-5 of its length with 8, 16, 32 links when it is stiff, 1.0e-2 … 5.2e-4 when it hangs almost straight down |
+| A plate | One stiffness whichever way it is bent; Navier's series for one that rests on its four sides | 0.979 to 0.990 of it, over six directions; sag 5.1 % off, then 1.3 % at half the spacing |
+| A material | Pulled, it is longer by stress over modulus and narrower by a third of that; skewed, 3/8 of the modulus | 1.0000e-3 for 1e-3, 3.332e-4 for 3.333e-4, 0.375 |
+| Air | A sheet that falls flat reaches the speed at which it is borne; one held along its top leans until the push of the wind balances its weight | 7.9e-4, 1.9e-4, 4.8e-5 off 2.62 m/s at 1/60, 1/120, 1/240 s; leans of 14.22°, 47.70°, 65.11° for 14.20°, 47.68°, 65.48° |
+| Breaking | `k × strain × rest` = 16 N, pulled slowly; twice the static stretch, let go at once | breaks at the tick foreseen; 1.99 times the static stretch breaks, 2.01 holds |
+| Tearing | The work done on a link that parts slowly is its toughness; a mass thrown at the end of one tears it if it has that much energy | 0.03001 J for 0.03; six in line, one parts and takes 1.026 of its own; thrown at 0.97 of the toughness it holds, at 1.03 it parts, at two stiffnesses |
+| A fold | Work of a constant moment beyond what the bend bears | what it keeps, to 1e-12; what that took, to 5e-5 J |
+| Contact | Two beads off centre: no bounce, the slip loses `friction` times as much, momentum kept; two hundred pairs at up to 30 m/s, each as if alone; a strip that heaps up on itself, looked at edge by triangle | to 1e-12; 84 met, to 1e-9 m; never nearer than 0.986 of two radii, and never through itself |
+| Momentum | Direct sums | within 1e-13 over 3,000 ticks, free; force × time + `impulse` within 1e-12, hung |
+| Every joule | All of the above in one run of 1.5 s | 3.7e-12 J unaccounted for of 9.46 J moved; the error of the scheme, told apart, a quarter at half the step; what a damper took, against the closed form: 2.2e-4, 5.5e-5, 1.4e-5, 3.4e-6 J |
+| A piece that leaves | A twin that keeps it | the rest does not notice, to the bit; what it took along is what it had |
+| The longest step | A long line shaken by a hair | holds at 0.999 of it, bursts at 1.002 |
+| Resume | The run that was not stopped | the same bits, between two breaks, afresh and in place |
 
-Controlled defects: `node scripts/check-controlled-defects.mjs --issue 177`
-replays, among others, twenty-one defects in this file (a link that pulls its two
-ends unequally, a broken link that still pulls, a threshold in metres, a
-squeezed link that breaks, ledgers that forget a term, a resume that forgets
-the ruptures…); each must make a named test fail.
+Controlled defects: `node scripts/check-controlled-defects.mjs --issue 177` and
+`--issue 332`.
 
-## Cost
+## What it costs
 
-`node web/support/coupling-bench.mjs`, two-core container without GPU, Node 22;
-microseconds per tick, median (99th centile) over ticks 200–1000. The first
-200 ticks cost up to twice the median, with peaks of several milliseconds.
+`node web/scripts/lattice-cost.mjs` and `cargo run --release -p this-3d-lattice
+--example lattice_cost`; milliseconds a tick, median. A budget is held in CI.
 
-| Sheet | Nodes | Links | Tick | Checkpoint |
-| --- | --- | --- | --- | --- |
-| 8×8 | 64 | 210 | 22 (100–113) | 12 |
-| 16×16 | 256 | 930 | 98 (223) | 31 |
-| 32×32 | 1024 | 3906 | 450 (580–880) | 108 |
-| 64×64 | 4096 | 16002 | 2400–2535 (3140–3302) | 800–836 |
+COST_TABLE
 
 ## Limits
 
-- No collision, with a world or with itself; no bending stiffness; no wind.
-  A squeezed link does not buckle. A lattice is not a `World` participant.
-- The damper ledger is first order in the step: at 1/240 s it closes to about
-  4 parts in 10⁴ of what it counts (rope above: 1.3e-4 J of 0.35 J).
-- Link dampers hardly slow a motion that stretches nothing: the hanging cloth
-  still breathes by a part in 10⁵ of its weight after 30 s.
-- Near a rupture threshold the outcome depends on the step: the 6×4 sheet at
-  ±2 m/s breaks 6 links at 1 ms and 4 at 0.5 ms. Thresholds above are checked
-  away from that band.
+- **A lattice of springs is one material**: it narrows by a third of what it is
+  stretched, whatever one would like.
+- **The step is explicit.** A cloth twice as fine, of the same material, needs
+  half the step: real cotton is out of reach, and a cloth in a game is one that
+  stretches more than cotton does. `stableStep` says what is asked for.
+- **Beads touch, not the cloth between them.** Two beads that a link joins never
+  touch each other, and a cloth whose beads are much narrower than its links can
+  be gone through between them.
+- Between two breaking strengths the outcome depends on the step: the 6 × 4
+  sheet of the tests, thrown apart at 2 m/s, breaks six links at 1 ms and four
+  at half of that.
+- Air is a pressure on each face by itself: no lift by what goes round, no
+  shelter of one behind another.
 - Exact resume is promised on the same build only.
-- No native (Rust) counterpart; `src/materials.rs` is a different, axial model.
-- Costs are from one unnamed machine; no named-hardware measurement.
-
-Deferred work is listed in [#332](https://github.com/this-rs/this-3d/issues/332).

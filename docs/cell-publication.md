@@ -132,7 +132,27 @@ worker, drawn by Three at three levels while the world runs in the page.
 `node scripts/cell-streaming-browser.cjs` is the older witness of the publisher
 in Chrome: 18,212 probes of cells and seams, no disagreement.
 
-@GPU@
+**On a graphics processor.** The same country, 5,400 ticks and 2,652 m of it,
+on a GitHub-hosted Mac (Apple M1, virtual, 3 cores, 7 GB, macOS 26.7) in a view
+of 640 × 360 (`open-country-browser.mjs blink gecko webkit --gpu --long`, run
+[51210973190](https://github.com/this-rs/this-3d/actions/runs/51210973190)):
+
+| | Chrome 159 | Firefox 162 | Safari 27.2 |
+|---|---|---|---|
+| the pass, told by the processor itself (4,096 frames) | 0.55 ms, 13.4 at most | no timer | no timer |
+| drawing calls, on the main thread: median, 99th, most | 0.2, 2.5, 224 ms | under 1, 2, 342 ms | under 1, 1, 131 ms |
+| a tick that publishes: median, 95th, most | 0.6, 2.9, 39 ms | 1, 2, 83 ms | 1, 3, 31 ms |
+| a tick that does not: median, 95th, most | 0.3, 1.1, 14 ms | under 1, 1, 7 ms | under 1, 1, 17 ms |
+| main thread held while sixteen big tiles come: by a worker, by itself | 1.4, 12 ms | 4, 11 ms | 1, 12 ms |
+| memory of the processor held at most, by the ledger | 1.11 MB | 1.10 MB | 1.10 MB |
+| rays where what is seen is not what is solid | 0 of 118,530 | 0 of 118,530 | 0 of 118,530 |
+| holes, over 90 stops × 16 views | 0 (182 without skirts) | 0 (182) | 0 (182) |
+
+The longest drawing call is the first one: it compiles. A pass is timed by
+`EXT_disjoint_timer_query_webgl2`, which only Chrome gives; for the others the
+bytes and the calls are known, not the time the processor took. A country of
+flat colours over at most 196 tiles costs little to draw: these are the costs of
+publishing it, not a budget for a scene.
 
 What a tick costs, in the page (Chrome 158, software rasteriser, two cores):
 0.3 ms while nothing comes, 0.5 to 0.8 ms and 6 ms at worst in twenty when

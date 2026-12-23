@@ -47,7 +47,9 @@ function runTests(tests, only = []) {
   const named = only.map(name => '--test-name-pattern=' + name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
   // The reporter is named: the default differs between Node versions when the output is not a terminal.
   // And run as from a shell: called from a test, node would skip the files.
-  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: {...process.env, NODE_TEST_CONTEXT: undefined}});
+  // A defect may leave its witness waiting for ever, which is a failure like another; without one, only the whole is limited.
+  const limits = only.length ? ['--test-timeout=60000', '--test-force-exit'] : [];
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...limits, ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: {...process.env, NODE_TEST_CONTEXT: undefined}});
   if (done.error) throw done.error;
   return {status: done.status, failures: failed(done.stdout ?? '')};
 }

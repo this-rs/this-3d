@@ -116,7 +116,7 @@ test('what may pass is tried again, later each time; what will not is told at on
   equal(disk.stats().retried,1);
 });
 
-test('a worker that dies takes only what it was doing, and a loader that closes answers everybody',async t=>{
+test('a worker that dies takes only what it was doing, and a loader that closes answers everybody',{timeout:10_000},async t=>{
   const dir=await folder(t,[[nameOf([0,0],0),tileFile([0,0],0)]]), made=[];
   const loader=createCellLoader({urlOf:inFolder(dir),worker(){
     let answer, crash;

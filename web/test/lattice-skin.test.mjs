@@ -43,6 +43,9 @@ test('a sheet is as thick as it is said, closed all round, and a picture is laid
     equal(at.length,4);for(const i of at){near(skin.uvs[2*i],u,1e-6);near(skin.uvs[2*i+1],v,1e-6);}
   }
   for(const [k,low,high] of [[0,0,.8],[1,1.4,2],[2,-.01,.01]]){near(skin.low[k],low,1e-6);near(skin.high[k],high,1e-6);}
+  // What goes under its faces from corner to corner is in it, and is not drawn over it.
+  const skew=sheet({air:{density:1.2},shear:20}), crossed=createLatticeSkin(skew,{thickness:.02});crossed.update(places(skew));
+  deepEqual([crossed.positions,crossed.indices],[skin.positions,skin.indices]);
   // A sheet that feels no air has no faces of its own, and is drawn with those one gives.
   const still=sheet(), drawn=createLatticeSkin(still,{thickness:.02,faces:sheetFaces(9,7)});drawn.update(places(still));
   deepEqual([drawn.positions,drawn.indices],[skin.positions,skin.indices]);

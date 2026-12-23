@@ -2161,8 +2161,8 @@
    "issue": 177,
    "why": "One end of a link is pulled half as hard as the other: the lattice makes momentum.",
    "file": "web/src/spring-lattice.js",
-   "find": "f[3*b]-=tension*ux;f[3*b+1]-=tension*uy;f[3*b+2]-=tension*uz;",
-   "replace": "f[3*b]-=.5*tension*ux;f[3*b+1]-=.5*tension*uy;f[3*b+2]-=.5*tension*uz;",
+   "find": "out[3*b]-=fx;out[3*b+1]-=fy;out[3*b+2]-=fz;",
+   "replace": "out[3*b]-=.5*fx;out[3*b+1]-=.5*fy;out[3*b+2]-=.5*fz;",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2175,8 +2175,8 @@
    "issue": 177,
    "why": "A stretched link pushes its ends apart.",
    "file": "web/src/spring-lattice.js",
-   "find": "const tension=stiffness*(length-rest)+damping*closing;",
-   "replace": "const tension=-stiffness*(length-rest)+damping*closing;",
+   "find": "stretch=length-rests[l], elastic=strength(l)*stretch;",
+   "replace": "stretch=length-rests[l], elastic=-strength(l)*stretch;",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2189,8 +2189,8 @@
    "issue": 177,
    "why": "Velocity Verlet loses its second half kick.",
    "file": "web/src/spring-lattice.js",
-   "find": "      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
-   "replace": "      const dampedAfter=accumulate(forces);",
+   "find": "        if(rubs)rub(felt(dt/2),wind,forces);\n        kick(dt/2,forces,booked);\n",
+   "replace": "        if(rubs)rub(felt(dt/2),wind,forces);\n",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2203,8 +2203,8 @@
    "issue": 177,
    "why": "The threshold is read in metres instead of as a share of the rest length.",
    "file": "web/src/spring-lattice.js",
-   "find": "if(stretch/rest>breakStrain){intact[l]=false;",
-   "replace": "if(stretch>breakStrain){intact[l]=false;",
+   "find": "          if(stretch/rest>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}",
+   "replace": "          if(stretch>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2217,8 +2217,8 @@
    "issue": 177,
    "why": "A squeezed link breaks like a stretched one.",
    "file": "web/src/spring-lattice.js",
-   "find": "if(stretch/rest>breakStrain){intact[l]=false;",
-   "replace": "if(Math.abs(stretch)/rest>breakStrain){intact[l]=false;",
+   "find": "          if(stretch/rest>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}",
+   "replace": "          if(Math.abs(stretch)/rest>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2231,8 +2231,8 @@
    "issue": 177,
    "why": "A broken link keeps pulling.",
    "file": "web/src/spring-lattice.js",
-   "find": "      if(!intact[l])continue;\n      const {a,b,stiffness,rest,damping}=links[l];",
-   "replace": "      const {a,b,stiffness,rest,damping}=links[l];",
+   "find": "length=intact[l]?Math.sqrt(dx*dx+dy*dy+dz*dz):0;",
+   "replace": "length=Math.sqrt(dx*dx+dy*dy+dz*dz);",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2245,8 +2245,8 @@
    "issue": 177,
    "why": "The energy a link held when it broke vanishes from the ledger.",
    "file": "web/src/spring-lattice.js",
-   "find": "intact[l]=false;broken.push(l);ledger.released+=.5*stiffness*stretch*stretch;}",
-   "replace": "intact[l]=false;broken.push(l);}",
+   "find": "          if(stretch/rest>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}",
+   "replace": "          if(stretch/rest>breakStrain){intact[l]=false;broken.push(l);}",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2273,8 +2273,8 @@
    "issue": 177,
    "why": "What the pins give the free nodes is left out of the momentum ledger.",
    "file": "web/src/spring-lattice.js",
-   "find": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt+freeMass*gravity[k]*dt;",
-   "replace": "freeMass*gravity[k]*dt;",
+   "find": "booked.impulse[k]+=(pull[k]+freeMass()*gravity[k])*h;",
+   "replace": "booked.impulse[k]+=freeMass()*gravity[k]*h;",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2287,8 +2287,8 @@
    "issue": 177,
    "why": "What gravity gives the free nodes is left out of the momentum ledger.",
    "file": "web/src/spring-lattice.js",
-   "find": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt+freeMass*gravity[k]*dt;",
-   "replace": "(integrator==='verlet'?.5*(pulled[k]+pull[k]):pulled[k])*dt;",
+   "find": "booked.impulse[k]+=(pull[k]+freeMass()*gravity[k])*h;",
+   "replace": "booked.impulse[k]+=pull[k]*h;",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2299,10 +2299,10 @@
   {
    "id": "lattice-pin-work-half",
    "issue": 177,
-   "why": "The work of a moving pin is counted with the force it held at the start of the tick only.",
+   "why": "Half of the work of a pin that moves is left out.",
    "file": "web/src/spring-lattice.js",
-   "find": "ledger.pins+=.5*(held[3*node+k]+reaction[3*node+k])*(x[3*node+k]-before[3*node+k]);",
-   "replace": "ledger.pins+=held[3*node+k]*(x[3*node+k]-before[3*node+k]);",
+   "find": "booked.wind+=blown*h;booked.pins+=held*h;",
+   "replace": "booked.wind+=blown*h;booked.pins+=held*h/2;",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2315,7 +2315,7 @@
    "issue": 177,
    "why": "What the dampers take is not counted.",
    "file": "web/src/spring-lattice.js",
-   "find": "      damped+=damping*closing*closing;\n",
+   "find": "booked.dissipated-=viscous*h;",
    "replace": "",
    "tests": [
     "test/spring-lattice.test.mjs"
@@ -2357,7 +2357,7 @@
    "issue": 177,
    "why": "A restored lattice starts its energy ledger again.",
    "file": "web/src/spring-lattice.js",
-   "find": "    for(const name of ['external','pins','dissipated','released'])ledger[name]=saved.ledger[name];\n",
+   "find": "    for(const name of SUMS)ledger[name]=sums[name]??0;\n",
    "replace": "",
    "tests": [
     "test/spring-lattice.test.mjs"
@@ -2385,8 +2385,8 @@
    "issue": 177,
    "why": "A force on a pinned node is accepted and ignored.",
    "file": "web/src/spring-lattice.js",
-   "find": "pushed.has(row.node)||nodes[row.node].pinned||!vec3(row.force)",
-   "replace": "pushed.has(row.node)||!vec3(row.force)",
+   "find": "seen.has(row.node)||nodes[row.node].pinned||gone[row.node]",
+   "replace": "seen.has(row.node)||gone[row.node]",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2399,8 +2399,8 @@
    "issue": 177,
    "why": "A link that breaks takes no part in the tick that breaks it: the pin that pulled it did less work than the link released.",
    "file": "web/src/spring-lattice.js",
-   "find": "      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
-   "replace": "      for(let l=0;l<links.length;l++){const {a,b,rest,breakStrain}=links[l];if(intact[l]&&breakStrain!==null&&(Math.hypot(x[3*b]-x[3*a],x[3*b+1]-x[3*a+1],x[3*b+2]-x[3*a+2])-rest)/rest>breakStrain){intact[l]=false;ledger.released+=.5*links[l].stiffness*(Math.hypot(x[3*b]-x[3*a],x[3*b+1]-x[3*a+1],x[3*b+2]-x[3*a+2])-rest)**2;}}\n      const dampedAfter=accumulate(forces);\n      if(integrator==='verlet')kick(dt/2);",
+   "find": "      let kept;\n      if(integrator==='verlet'){\n",
+   "replace": "      let kept;\n      for(let l=0;l<links.length;l++)if(intact[l]&&links[l].breakStrain!==null&&stretchOf(l)/links[l].rest>links[l].breakStrain){ledger.released+=stored(l);intact[l]=false;}\n      if(integrator==='verlet'){\n",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -2803,15 +2803,15 @@
   {
    "id": "water-side-account-with-walls",
    "issue": 177,
-   "why": "A reach with walls claims an account it cannot keep.",
+   "why": "What the walls of a reach give its water is left out of its account.",
    "file": "web/src/coupling-sides.js",
-   "find": "  if(periodic&&level){side.amount=momentum;side.supplied=()=>0;}",
-   "replace": "  side.amount=momentum;side.supplied=()=>0;",
+   "find": "outside:state.outside+density*(walls+bed)",
+   "replace": "outside:state.outside+density*bed",
    "tests": [
-    "test/coupling-port.test.mjs"
+    "test/water-lattice.test.mjs"
    ],
    "fails": [
-    "the manifest names units, periods and resolution; the port admits only what it can account for"
+    "the reach of a port accounts for its walls and its slopes, and takes more than 256 pushes"
    ]
   },
   {
@@ -2832,9 +2832,9 @@
    "id": "plate-water-load-cut",
    "issue": 177,
    "why": "The plate does not feel the water above it.",
-   "file": "web/src/hydrostatic-plate.js",
-   "find": "const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;",
-   "replace": "const netUpwardForce=upwardSupportForce-weight;",
+   "file": "web/src/bed-plates.js",
+   "find": "const push=load(over.water.depth)*h;",
+   "replace": "const push=0*load(over.water.depth)*h;",
    "tests": [
     "test/hydrostatic-plate.test.mjs"
    ],
@@ -2846,9 +2846,9 @@
    "id": "plate-water-load-reversed",
    "issue": 177,
    "why": "The water above the plate lifts it.",
-   "file": "web/src/hydrostatic-plate.js",
-   "find": "const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;",
-   "replace": "const netUpwardForce=upwardSupportForce-weight+downwardWaterLoad;",
+   "file": "web/src/bed-plates.js",
+   "find": "const push=load(over.water.depth)*h;",
+   "replace": "const push=-load(over.water.depth)*h;",
    "tests": [
     "test/hydrostatic-plate.test.mjs"
    ],
@@ -2887,10 +2887,10 @@
   {
    "id": "plate-published-before-water-accepts",
    "issue": 177,
-   "why": "The plate is published before the water stage has accepted the tick.",
+   "why": "The clock of a plate moves on before the water has accepted the tick.",
    "file": "web/src/hydrostatic-plate.js",
-   "find": "    const offsets=new Float64Array(n);\n    const stroke=nextDisplacement-displacement;",
-   "replace": "    const offsets=new Float64Array(n);\n    const stroke=nextDisplacement-displacement;\n    velocity=nextVelocity;",
+   "find": "    const {plates:[after],water:{stepWork:[waterStepWork],substeps}}=coupled.step();\n    tick++;\n",
+   "replace": "    tick++;\n    const {plates:[after],water:{stepWork:[waterStepWork],substeps}}=coupled.step();\n",
    "tests": [
     "test/hydrostatic-plate.test.mjs"
    ],
@@ -2917,8 +2917,8 @@
    "issue": 177,
    "why": "A step refused for leaving the bounds stays in the lattice.",
    "file": "web/src/spring-lattice.js",
-   "find": "        x.set(before);v.set(speed);\n        fail('the lattice left its bounds; the step is refused');",
-   "replace": "        fail('the lattice left its bounds; the step is refused');",
+   "find": "        x.set(before);v.set(speed);held.set(given);laid=null;\n        if(whole)",
+   "replace": "        laid=null;\n        if(whole)",
    "tests": [
     "test/spring-lattice.test.mjs"
    ],
@@ -12865,8 +12865,8 @@
    "issue": 330,
    "why": "A receipt says that ground was laid, not which.",
    "file": "web/src/world.js",
-   "find": ",...(surface?{surface:plain}:{})});",
-   "replace": "});",
+   "find": "...(surface?{surface:plain}:{}),...motion",
+   "replace": "...motion",
    "tests": [
     "test/streamed-surfaces.test.mjs"
    ],
@@ -13266,6 +13266,938 @@
    ],
    "fails": [
     "not ok 1 - a journey over ground read from files"
+   ]
+  },
+  {
+   "id": "cloth-bend-half-as-stiff",
+   "issue": 332,
+   "why": "A bend pushes back with half its moment.",
+   "file": "web/src/spring-lattice.js",
+   "find": "    swing(steady,hold,k,elastic);\n",
+   "replace": "    swing(steady,hold,k,elastic/2);\n",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a squeezed line stays straight up to Euler’s load: it swings at the rate of its first mode below, and parts from it at that rate above",
+    "a rod held at one end hangs as the heavy elastica: a curve found by shooting, at half the step a quarter of the error"
+   ]
+  },
+  {
+   "id": "cloth-plate-stiffer-aslant",
+   "issue": 332,
+   "why": "A plate is stiffer along its diagonals than along its rows.",
+   "file": "web/src/spring-lattice.js",
+   "find": "slant=bend/3*reach(column,columns)",
+   "replace": "slant=bend/2*reach(column,columns)",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a plate bends as easily whichever way, and one that rests on its four sides sags as Navier says"
+   ]
+  },
+  {
+   "id": "cloth-skews-too-hard",
+   "issue": 332,
+   "why": "A cloth resists being skewed twice as much as its material does.",
+   "file": "web/src/spring-lattice.js",
+   "find": "shear:3*young*thickness/8",
+   "replace": "shear:3*young*thickness/4",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a cloth of a material stretches, narrows and weighs as that material"
+   ]
+  },
+  {
+   "id": "cloth-edge-as-heavy-as-the-middle",
+   "issue": 332,
+   "why": "The nodes at the edge of a cloth weigh as much as those that have cloth all round.",
+   "file": "web/src/spring-lattice.js",
+   "find": "node.mass*=(column?.5:1)*(row?.5:1);",
+   "replace": "node.mass*=1;",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a cloth of a material stretches, narrows and weighs as that material"
+   ]
+  },
+  {
+   "id": "wind-pushes-one-way-only",
+   "issue": 332,
+   "why": "The air pushes a face the same way whichever side it comes from.",
+   "file": "web/src/spring-lattice.js",
+   "find": "push=quarter*air.pressure*across*Math.abs(across)",
+   "replace": "push=quarter*air.pressure*across*across",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a sheet in the air: how it falls, how far the wind lifts it, and what the air gives and takes"
+   ]
+  },
+  {
+   "id": "wind-felt-by-the-square-of-nothing",
+   "issue": 332,
+   "why": "What slides over a face is dragged as its speed, not as the square of it.",
+   "file": "web/src/spring-lattice.js",
+   "find": "drag=quarter*air.friction*Math.sqrt(tx*tx+ty*ty+tz*tz)",
+   "replace": "drag=quarter*air.friction",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a sheet in the air: how it falls, how far the wind lifts it, and what the air gives and takes"
+   ]
+  },
+  {
+   "id": "tear-costs-nothing",
+   "issue": 332,
+   "why": "A link that softens gives way at once.",
+   "file": "web/src/spring-lattice.js",
+   "find": "return most>=end?0:stiffness*onset*(end-most)/(most*(end-onset));",
+   "replace": "return 0;",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "tearing has a price: a link gives way little by little and has taken its toughness when it parts, however stiff it is and however many are in line"
+   ]
+  },
+  {
+   "id": "tear-heals",
+   "issue": 332,
+   "why": "A link that was let go halfway is as strong as before.",
+   "file": "web/src/spring-lattice.js",
+   "find": "const strength=l=>worn[l]===0?firm[l]:stiffnessOf(l,worn[l]);",
+   "replace": "const strength=l=>firm[l];",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "tearing has a price: a link gives way little by little and has taken its toughness when it parts, however stiff it is and however many are in line"
+   ]
+  },
+  {
+   "id": "tear-heat-not-counted",
+   "issue": 332,
+   "why": "What a link takes as it softens is left out of the account.",
+   "file": "web/src/spring-lattice.js",
+   "find": "else ledger.released+=held-stored(l);",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "tearing has a price: a link gives way little by little and has taken its toughness when it parts, however stiff it is and however many are in line",
+    "every joule, to the last digits: forces, impulses, pins, wind, dampers, folds, contacts and tears in one run; what is left is the error of the scheme, and it is of second order"
+   ]
+  },
+  {
+   "id": "fold-forgotten",
+   "issue": 332,
+   "why": "What is folded too far springs back.",
+   "file": "web/src/spring-lattice.js",
+   "find": "sets[k]=by>0?chord-limit:chord+limit;laid=null;",
+   "replace": "laid=null;",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a line folded too far keeps the fold, and the fold is paid for"
+   ]
+  },
+  {
+   "id": "fold-free-of-charge",
+   "issue": 332,
+   "why": "A fold takes no energy.",
+   "file": "web/src/spring-lattice.js",
+   "find": "        ledger.folded+=.5*bends[k].stiffness*(by*by-limit*limit);\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a line folded too far keeps the fold, and the fold is paid for",
+    "every joule, to the last digits: forces, impulses, pins, wind, dampers, folds, contacts and tears in one run; what is left is the error of the scheme, and it is of second order"
+   ]
+  },
+  {
+   "id": "beads-rub-without-bound",
+   "issue": 332,
+   "why": "Two beads that touch hold each other however little they press.",
+   "file": "web/src/spring-lattice.js",
+   "find": "most=contact.friction*pushed;\n      if(size>most)",
+   "replace": "most=Infinity;\n      if(size>most)",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "beads that meet do not pass, do not bounce and rub; a cloth that falls on itself never goes through itself"
+   ]
+  },
+  {
+   "id": "beads-meet-too-late",
+   "issue": 332,
+   "why": "Two beads are kept apart only once they overlap.",
+   "file": "web/src/spring-lattice.js",
+   "find": "least:gap>0?-gap/dt:-PUSH*gap/dt,pushed:0,tx:0",
+   "replace": "least:gap>0?-Infinity:-PUSH*gap/dt,pushed:0,tx:0",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "beads that meet do not pass, do not bounce and rub; a cloth that falls on itself never goes through itself"
+   ]
+  },
+  {
+   "id": "beads-lose-motion-untold",
+   "issue": 332,
+   "why": "The motion lost where beads meet is left out of the account.",
+   "file": "web/src/spring-lattice.js",
+   "find": "booked.collided-=nodes[i].mass*by*(v[o]+before[o])/2;",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "every joule, to the last digits: forces, impulses, pins, wind, dampers, folds, contacts and tears in one run; what is left is the error of the scheme, and it is of second order"
+   ]
+  },
+  {
+   "id": "scheme-error-hidden",
+   "issue": 332,
+   "why": "What the scheme itself makes or loses is not told apart.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      ledger.scheme+=booked.conservative+kept-begun;\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "every joule, to the last digits: forces, impulses, pins, wind, dampers, folds, contacts and tears in one run; what is left is the error of the scheme, and it is of second order"
+   ]
+  },
+  {
+   "id": "dampers-feel-the-speed-before",
+   "issue": 332,
+   "why": "Dampers and the air answer to the speeds half-way of the tick, not to those at its end.",
+   "file": "web/src/spring-lattice.js",
+   "find": "        if(rubs)rub(felt(dt/2),wind,forces);\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "every joule, to the last digits: forces, impulses, pins, wind, dampers, folds, contacts and tears in one run; what is left is the error of the scheme, and it is of second order"
+   ]
+  },
+  {
+   "id": "piece-leaves-its-energy-behind",
+   "issue": 332,
+   "why": "What leaves with a piece is not counted.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      ledger.handed+=handed;\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a piece that has come loose leaves whole with all it has, and the rest does not notice"
+   ]
+  },
+  {
+   "id": "piece-cut-from-the-rest",
+   "issue": 332,
+   "why": "A piece leaves while it still hangs from the rest.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(retire.length)for(let l=0;l<links.length;l++)if(intact[l]&&leaving[links[l].a]!==leaving[links[l].b])fail('a piece leaves whole: link '+l+' would be cut');",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a piece that has come loose leaves whole with all it has, and the rest does not notice"
+   ]
+  },
+  {
+   "id": "ahead-forgets-the-forces",
+   "issue": 332,
+   "why": "What is about to happen is told without the forces of the caller.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      const asked=readStep(input), speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
+   "replace": "      const asked={...readStep(input),forces:[]}, speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "what is about to happen can be read before it does: an impulse in the middle of the tick stops a node on the spot"
+   ]
+  },
+  {
+   "id": "longest-step-without-the-bends",
+   "issue": 332,
+   "why": "The longest step is told as if nothing bent.",
+   "file": "web/src/spring-lattice.js",
+   "find": "for(const [i,s] of [[a,p],[b,p+q],[c,q]]){rows[i]+=stiffness*s*all;",
+   "replace": "for(const [i,s] of [[a,p],[b,p+q],[c,q]]){rows[i]+=0*s*all;",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "the longest step that holds is told beforehand, exactly for a long line"
+   ]
+  },
+  {
+   "id": "iterated-reads-only-after",
+   "issue": 332,
+   "why": "A middle scheme takes what the laws say after the step for the whole of it.",
+   "file": "web/src/coupling-network.js",
+   "find": "      pour(found,weight);\n",
+   "replace": "      pour(found,1);\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "an exchange found by iteration: of second order, or of first, and stable however hard the two hold each other",
+    "a stiff spring between two solvers keeps its energy: ten thousand steps, each far too long for a step by step exchange"
+   ]
+  },
+  {
+   "id": "iterated-learns-nothing",
+   "issue": 332,
+   "why": "Each try is what the last one said, not a mix of the last few.",
+   "file": "web/src/coupling-network.js",
+   "find": "      guess=mixed(guesses,misses);\n",
+   "replace": "      guess=mixed(guesses.slice(-1),misses.slice(-1));\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "a stiff spring between two solvers keeps its energy: ten thousand steps, each far too long for a step by step exchange"
+   ]
+  },
+  {
+   "id": "agreement-never-reached",
+   "issue": 332,
+   "why": "An exchange of next to nothing must be known to the same share as any other.",
+   "file": "web/src/coupling-network.js",
+   "find": "      if(rounding(guess,short)){miss=0;break;}\n",
+   "replace": "",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "two that have come to agree go on: what they still pass each other is the last digits of what they hold"
+   ]
+  },
+  {
+   "id": "rounding-believed-unasked",
+   "issue": 332,
+   "why": "When the tries get no nearer, what is left is taken for rounding.",
+   "file": "web/src/coupling-network.js",
+   "find": "      if(idle<3)return false;\n",
+   "replace": "      return idle>=3;\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "two that have come to agree go on: what they still pass each other is the last digits of what they hold"
+   ]
+  },
+  {
+   "id": "law-says-what-it-adds-in-vain",
+   "issue": 332,
+   "why": "What a law says it adds up is not listened to.",
+   "file": "web/src/coupling-network.js",
+   "find": "bank[quantity].gross=bank[quantity].gross.map((v,c)=>Math.max(v,list[c]));",
+   "replace": "bank[quantity].gross=bank[quantity].gross.map(v=>v);",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "shares that all but cancel are judged by what they were, and a leak is still a leak"
+   ]
+  },
+  {
+   "id": "leak-in-the-second-direction",
+   "issue": 332,
+   "why": "Only the first component of a quantity is held to account.",
+   "file": "web/src/coupling-network.js",
+   "find": "    for(const quantity of names)sums[0][quantity].sum.forEach((sum,c)=>{\n",
+   "replace": "    for(const quantity of names)sums[0][quantity].sum.slice(0,1).forEach((sum,c)=>{\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "momentum in three directions and energy, in one exchange: what the drag takes from the motion warms the two"
+   ]
+  },
+  {
+   "id": "slow-side-read-where-it-was",
+   "issue": 332,
+   "why": "A side that steps less often is read where it last stepped.",
+   "file": "web/src/coupling-network.js",
+   "find": "return scheme.kind==='foreseen'&&side.foresee&&(since>0||touched[s])?side.foresee",
+   "replace": "return scheme.kind==='foreseen'&&side.foresee&&(since>0||touched[s])&&false?side.foresee",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "a slow side read where it has got to, not where it last was"
+   ]
+  },
+  {
+   "id": "last-side-asked-first",
+   "issue": 332,
+   "why": "What cannot be undone steps before the accounts of the others are read.",
+   "file": "web/src/coupling-network.js",
+   "find": "      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n        staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n",
+   "replace": "      if(final>=0)staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "one that cannot be undone is asked last, once, and only if all the others agree"
+   ]
+  },
+  {
+   "id": "done-given-twice",
+   "issue": 332,
+   "why": "What a side has just done is given to it again at its next step.",
+   "file": "web/src/coupling-network.js",
+   "find": "      link.ends.forEach((s,k)=>{if(link.after!==k){\n",
+   "replace": "      link.ends.forEach((s,k)=>{if(true){\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "what a side has just done is passed on in the same step, and booked on both sides"
+   ]
+  },
+  {
+   "id": "network-takes-any-checkpoint",
+   "issue": 332,
+   "why": "A checkpoint of another network is put back in this one.",
+   "file": "web/src/coupling-network.js",
+   "find": "saved.network!==signature",
+   "replace": "false",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "an iteration that finds nothing publishes nothing; a checkpoint goes on bit for bit; what is foreign is refused"
+   ]
+  },
+  {
+   "id": "rope-body-pushed-at-its-centre",
+   "issue": 332,
+   "why": "What a rope does to a body does not turn it.",
+   "file": "web/src/lattice-world.js",
+   "find": "turnWorld[o]-=tx;turnWorld[o+1]-=ty;turnWorld[o+2]-=tz;",
+   "replace": "{const c=k<0?[0,0,0]:world.body(k).center;turnWorld[o]-=c[1]*jz-c[2]*jy;turnWorld[o+1]-=c[2]*jx-c[0]*jz;turnWorld[o+2]-=c[0]*jy-c[1]*jx;}",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "between a rope and what it ties, neither momentum nor angular momentum is made"
+   ]
+  },
+  {
+   "id": "rope-turn-told-where-it-was",
+   "issue": 332,
+   "why": "A body is turned about where it stood, not about where it will stand while it is pushed.",
+   "file": "web/src/lattice-world.js",
+   "find": "cross(center.map((v,c)=>v+period*(OLD*velocity[c]+NEW*(push[c]/mass+drift[c]*period))),push)",
+   "replace": "cross(center,push)",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "between a rope and what it ties, neither momentum nor angular momentum is made"
+   ]
+  },
+  {
+   "id": "rope-body-read-once-a-step",
+   "issue": 332,
+   "why": "A body stands still for a rope between two steps of the World.",
+   "file": "web/src/lattice-world.js",
+   "find": "more=all.map((v,c)=>v-had[c]);go(body,more.slice(0,3),more.slice(3));body.had=all;",
+   "replace": "body.had=all;",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a weight hangs from a rope as long as the rope is under it, and swings as a line of beads does",
+    "between a rope and what it ties, neither momentum nor angular momentum is made"
+   ]
+  },
+  {
+   "id": "bead-held-only-once-inside",
+   "issue": 332,
+   "why": "A bead is kept from a solid only once it is in it.",
+   "file": "web/src/lattice-world.js",
+   "find": "least:gap>0?-gap/dt:-PUSH*gap/dt,weight:",
+   "replace": "least:gap>0?-Infinity:-PUSH*gap/dt,weight:",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight",
+    "what falls on a net is thrown back, and what is thrown at a curtain does not go through it"
+   ]
+  },
+  {
+   "id": "rope-rubs-without-bound",
+   "issue": 332,
+   "why": "Friction holds a rope however little it presses.",
+   "file": "web/src/lattice-world.js",
+   "find": "long=Math.sqrt(nx*nx+ny*ny+nz*nz), most=friction*pushed;",
+   "replace": "long=Math.sqrt(nx*nx+ny*ny+nz*nz), most=Infinity;",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a rope rubs as Coulomb and Euler say: on a slope, and round a drum"
+   ]
+  },
+  {
+   "id": "box-edge-taken-for-its-face",
+   "issue": 332,
+   "why": "The nearest point of a box is on its nearest face, even past an edge.",
+   "file": "web/src/lattice-world.js",
+   "find": "const on=p.map((v,k)=>Math.max(-h[k],Math.min(h[k],v))), far=size(minus(p,on));\n    if(far>0)return",
+   "replace": "const on=p.map((v,k)=>Math.max(-h[k],Math.min(h[k],v))), far=0;\n    if(far>0)return",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight"
+   ]
+  },
+  {
+   "id": "compound-part-at-the-centre",
+   "issue": 332,
+   "why": "A part of a body that goes is left where the body was.",
+   "file": "web/src/lattice-world.js",
+   "find": "place=plus(now.position,turned(now.rotation,local));",
+   "replace": "place=plus(was.position,turned(now.rotation,local));",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "what falls on a net is thrown back, and what is thrown at a curtain does not go through it"
+   ]
+  },
+  {
+   "id": "piece-turns-as-it-did-not",
+   "issue": 332,
+   "why": "A piece handed over does not keep its angular momentum.",
+   "file": "web/src/lattice-world.js",
+   "find": "const spinIn=rotation=>turned(rotation,back(rotation,about).map((v,k)=>v/own[k]));",
+   "replace": "const spinIn=rotation=>turned(rotation,back(rotation,about).map((v,k)=>v/own[2-k]));",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a piece that hangs by nothing any more goes on as a rigid body, with all its momentum"
+   ]
+  },
+  {
+   "id": "piece-told-as-broken",
+   "issue": 332,
+   "why": "The links of a piece that has left are told as broken.",
+   "file": "web/src/lattice-world.js",
+   "find": "&&!left.has(ends[l].a)?[l]:[]",
+   "replace": "?[l]:[]",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a piece that hangs by nothing any more goes on as a rigid body, with all its momentum"
+   ]
+  },
+  {
+   "id": "lattice-stays-behind-the-zero",
+   "issue": 332,
+   "why": "A lattice is told from the old zero after the World has moved it.",
+   "file": "web/src/lattice-world.js",
+   "find": "    put(scratch,state).rebase(minus(frame,state.frame));\n",
+   "replace": "    put(scratch,state);\n",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "the zero of the World moves, and what lies on it does not"
+   ]
+  },
+  {
+   "id": "lattice-pins-from-the-old-zero",
+   "issue": 332,
+   "why": "The pins of a step that moves the zero are told from the old one.",
+   "file": "web/src/lattice-world.js",
+   "find": "({node,position:plus(position,by)})",
+   "replace": "({node,position})",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "the zero of the World moves, and what lies on it does not"
+   ]
+  },
+  {
+   "id": "lattice-too-stiff-admitted",
+   "issue": 332,
+   "why": "A lattice too stiff for its steps is let in.",
+   "file": "web/src/lattice-world.js",
+   "find": "    if(longest<dt)fail('the lattice '+id+' is too stiff or too light for '+steps+' steps: it needs '+Math.ceil(MOTION_STEP/longest));\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "what is kept goes on to the bit, a step that is refused moves nobody, and what is tied can be let go"
+   ]
+  },
+  {
+   "id": "world-checkpoint-of-another-tick",
+   "issue": 332,
+   "why": "A checkpoint of the lattices is put in a World at another tick.",
+   "file": "web/src/lattice-world.js",
+   "find": "      if(saved.tick!==world.tick)fail('the world is at '+world.tick+', the checkpoint at '+saved.tick+': bring it back first');\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "what is kept goes on to the bit, a step that is refused moves nobody, and what is tied can be let go"
+   ]
+  },
+  {
+   "id": "around-forgets-what-comes",
+   "issue": 332,
+   "why": "What will be in the box within the time asked is not told.",
+   "file": "web/src/world-queries.js",
+   "find": "if(velocity&&!had.has(solid)&&filters.reads(solid)&&!apart(",
+   "replace": "if(velocity&&!had.has(solid)&&filters.reads(solid)&&false&&!apart(",
+   "tests": [
+    "test/world-around.test.mjs"
+   ],
+   "fails": [
+    "what comes fast is seen coming, filters and bounds hold, and what is not a question is refused"
+   ]
+  },
+  {
+   "id": "around-turns-about-the-origin",
+   "issue": 332,
+   "why": "A body is told to turn about its origin, not about its centre of mass.",
+   "file": "web/src/world-queries.js",
+   "find": "center:xyz(mode==='dynamic'?own.worldCom():own.translation())",
+   "replace": "center:xyz(own.translation())",
+   "tests": [
+    "test/world-around.test.mjs"
+   ],
+   "fails": [
+    "everything that is in a box is told, where it stands and as it moves, and nothing that is far from it"
+   ]
+  },
+  {
+   "id": "around-triangles-unbounded",
+   "issue": 332,
+   "why": "More triangles than asked for are told.",
+   "file": "web/src/world-queries.js",
+   "find": "      if(left<0)throw new RangeError('More than '+maxTriangles+' triangles around there');\n",
+   "replace": "",
+   "tests": [
+    "test/world-around.test.mjs"
+   ],
+   "fails": [
+    "what comes fast is seen coming, filters and bounds hold, and what is not a question is refused"
+   ]
+  },
+  {
+   "id": "float-borne-whole-at-the-surface",
+   "issue": 332,
+   "why": "A float that is half out is borne as if it were under.",
+   "file": "web/src/water-sides.js",
+   "find": "share=dip*dip*(3-2*dip);",
+   "replace": "share=dip>0?1:0;",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "what is lighter than water floats as Archimedes says, and what is held under pulls by what it lacks in weight"
+   ]
+  },
+  {
+   "id": "float-not-pushed-down-the-slope",
+   "issue": 332,
+   "why": "A float does not feel the slope of the surface.",
+   "file": "web/src/water-sides.js",
+   "find": "j=[-borne*slope(0,dx,west,east),borne,-borne*slope(2,dz,south,north)]",
+   "replace": "j=[0,borne,0]",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "what weighs as water goes as the water goes: in a wave that swings in a basin, and round again"
+   ]
+  },
+  {
+   "id": "drag-found-before-the-step",
+   "issue": 332,
+   "why": "The drag is found from the speeds before it.",
+   "file": "web/src/water-sides.js",
+   "find": "j[k]-=rate*through[k]/(1+rate*light);",
+   "replace": "j[k]-=rate*through[k];",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "no drag is too stiff, what is refused changes nothing, and what is kept goes on to the bit"
+   ]
+  },
+  {
+   "id": "drag-as-the-speed-alone",
+   "issue": 332,
+   "why": "What resists as the square of the speed resists as the speed.",
+   "file": "web/src/water-sides.js",
+   "find": "rate=share*(slowOf(i)+squareOf(i)*fast)*dt;",
+   "replace": "rate=share*(slowOf(i)+squareOf(i))*dt;",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "a tethered float leans in a stream by what drags it over what lifts it, and the water loses what it gains"
+   ]
+  },
+  {
+   "id": "basin-walls-not-told",
+   "issue": 332,
+   "why": "What the walls of a basin give the water is left out of its account.",
+   "file": "web/src/water-sides.js",
+   "find": "outside:[ox+density*(walls[0]+ground[0]+film[0])",
+   "replace": "outside:[ox+density*(ground[0]+film[0])",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "the account of the water closes with walls, slopes, dry ground and outlets, however many cells are pushed"
+   ]
+  },
+  {
+   "id": "basin-left-behind-by-the-zero",
+   "issue": 332,
+   "why": "A basin stays where it was when the zero of the World moves.",
+   "file": "web/src/water-sides.js",
+   "find": "origin:frame?origin.map((v,k)=>v-frame[k]):origin,gravity",
+   "replace": "origin,gravity",
+   "tests": [
+    "test/water-lattice.test.mjs"
+   ],
+   "fails": [
+    "in one World, a rope holds a buoy to the ground of a pool where a ball is moored, wherever the zero is"
+   ]
+  },
+  {
+   "id": "plate-bed-ahead-of-its-stroke",
+   "issue": 332,
+   "why": "The bed is held where the plates end their stroke, not half-way.",
+   "file": "web/src/bed-plates.js",
+   "find": "waterAt(places.map((y,k)=>y+strokes[k]*.5),water)",
+   "replace": "waterAt(places.map((y,k)=>y+strokes[k]),water)",
+   "tests": [
+    "test/coupling-couples.test.mjs"
+   ],
+   "fails": [
+    "two plates and the water over them go as in a step of two stages written by hand, and stop where it stops"
+   ]
+  },
+  {
+   "id": "plate-swept-volume-not-passed",
+   "issue": 332,
+   "why": "The water is not told what the plate has swept.",
+   "file": "web/src/bed-plates.js",
+   "find": "intoPlate[0]-=plate.swept;intoWater[k]+=plate.swept;",
+   "replace": "",
+   "tests": [
+    "test/coupling-couples.test.mjs"
+   ],
+   "fails": [
+    "of a plate in a channel or a basin, all that passes is told, and the bed is where the plate is, to the bit",
+    "two plates and the water over them go as in a step of two stages written by hand, and stop where it stops"
+   ]
+  },
+  {
+   "id": "skin-rim-left-open",
+   "issue": 332,
+   "why": "The two sides of a sheet are not joined at its edge.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "rims.push([a,b,k]);indices.push(p,p+1,q+1,p,q+1,q);",
+   "replace": "rims.push([a,b,k]);",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a sheet is as thick as it is said, closed all round, and a picture is laid over it once",
+    "all that holds is drawn, as cloth or as thread, and nothing that is broken"
+   ]
+  },
+  {
+   "id": "skin-back-turned-inside",
+   "issue": 332,
+   "why": "The far side of a sheet is seen from within.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "indices.push(a,b,c,c+1,b+1,a+1);",
+   "replace": "indices.push(a,b,c,a+1,b+1,c+1);",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a sheet is as thick as it is said, closed all round, and a picture is laid over it once"
+   ]
+  },
+  {
+   "id": "skin-torn-face-still-drawn",
+   "issue": 332,
+   "why": "A face is drawn though a link along it is broken.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "&&along[k].every(l=>l<0||intact[l])",
+   "replace": "",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "all that holds is drawn, as cloth or as thread, and nothing that is broken"
+   ]
+  },
+  {
+   "id": "skin-threads-not-drawn",
+   "issue": 332,
+   "why": "What a tear leaves hanging by a thread is not seen.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "const loose=links.map(({a,b},l)=>intact[l]&&!gone[a]&&!gone[b]&&!covers[l].some(set=>set.every(k=>stands[k])))",
+   "replace": "const loose=links.map(({a,b},l)=>intact[l]&&!gone[a]&&!gone[b]&&!covers[l].length)",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "all that holds is drawn, as cloth or as thread, and nothing that is broken"
+   ]
+  },
+  {
+   "id": "skin-diagonal-drawn-over",
+   "issue": 332,
+   "why": "The other diagonal of a square is drawn over its two faces.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "    if(across!==undefined)covers[across].push([k,other]);\n",
+   "replace": "",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a sheet is as thick as it is said, closed all round, and a picture is laid over it once"
+   ]
+  },
+  {
+   "id": "cord-thin-where-it-turns",
+   "issue": 332,
+   "why": "A cord is thinner where it turns.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "more=(long<1?2:2/long)-1;",
+   "replace": "more=0;",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a cord is round along every link, however it turns, and rounded at its ends"
+   ]
+  },
+  {
+   "id": "cord-end-too-long",
+   "issue": 332,
+   "why": "A cord goes on past its last node by more than its radius.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "put(end+1,cx+radius*dx,cy+radius*dy,cz+radius*dz,dx,dy,dz);",
+   "replace": "put(end+1,cx+2*radius*dx,cy+2*radius*dy,cz+2*radius*dz,dx,dy,dz);",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a cord is round along every link, however it turns, and rounded at its ends"
+   ]
+  },
+  {
+   "id": "skin-keeps-its-old-triangles",
+   "issue": 332,
+   "why": "What broke since the last frame is still drawn.",
+   "file": "web/presentation/lattice-skin.js",
+   "find": "same=net&&seen.intact.every((flag,l)=>flag===intact[l])&&",
+   "replace": "same=net&&",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "what is drawn depends on how the lattice stands, not on how it came there"
+   ]
+  },
+  {
+   "id": "piece-places-not-turned",
+   "issue": 332,
+   "why": "The places of the beads of a piece are told as if its body were not turned.",
+   "file": "web/src/lattice-world.js",
+   "find": "places:beads.map(({position})=>back(now,minus(position,center))),",
+   "replace": "places:beads.map(({position})=>minus(position,center)),",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "a piece is drawn where it was when the World takes it over, and goes where its body goes"
+   ]
+  },
+  {
+   "id": "view-between-two-zeros",
+   "issue": 332,
+   "why": "What is between two ticks is told from the old zero.",
+   "file": "web/presentation/lattice-three.js",
+   "find": "before[k]=value-by[k%3];",
+   "replace": "before[k]=value;",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "in a scene one mesh follows the lattice, between two ticks too, and gives back what it held"
+   ]
+  },
+  {
+   "id": "view-keeps-old-buffers",
+   "issue": 332,
+   "why": "The buffers of the former triangles are never given back.",
+   "file": "web/presentation/lattice-three.js",
+   "find": "        geometry.dispose();\n        const fresh",
+   "replace": "        const fresh",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "in a scene one mesh follows the lattice, between two ticks too, and gives back what it held"
+   ]
+  },
+  {
+   "id": "view-culled-by-its-first-box",
+   "issue": 332,
+   "why": "The box of a sheet is that of its first frame.",
+   "file": "web/presentation/lattice-three.js",
+   "find": "      bound(geometry,skin);\n      object.visible",
+   "replace": "      if(!geometry.boundingBox)bound(geometry,skin);\n      object.visible",
+   "tests": [
+    "test/lattice-skin.test.mjs"
+   ],
+   "fails": [
+    "in a scene one mesh follows the lattice, between two ticks too, and gives back what it held"
    ]
   }
  ]
