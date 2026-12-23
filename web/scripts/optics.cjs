@@ -171,7 +171,8 @@ async function check(browser, viewport) {
     console.log('GPU vs Rust',frame.shape,frame.changed,'/',frame.total,'max',frame.max,'MAE',frame.mae);
     assert.equal(frame.mode,'gpu');
     assert.equal(frame.reference,'cpu');
-    assert.ok(Number(frame.mae)<.08 && Number(frame.changed)/Number(frame.total)<.008,
+    // The two follow one law: what is off is the rounding of a byte, and a pixel or two in ten thousand on the edge of something.
+    assert.ok(Number(frame.mae)<.003 && Number(frame.changed)/Number(frame.total)<.004,
       'GPU image drift '+JSON.stringify(frame));
   }
   closeToRust(gpu);
