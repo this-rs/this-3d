@@ -167,6 +167,8 @@ export function createFreeSurface(source,options={}){
   const each=visit=>{for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)visit(at(i,j,k),i,j,k);};
   const field=()=>new Float64Array(total), three=()=>[field(),field(),field()];
   const wrapped=axes.map(d=>spec.wrap.includes('xyz'[d]));
+  // What weighs acts where the surface is; along an axis that comes round there is no height, and it pulls on all.
+  const sink=gravity.map((v,d)=>wrapped[d]?0:v), haul=gravity.map((v,d)=>wrapped[d]?v:0);
   // How much of a cell a hole through a block leaves, and how much of the face before each cell is open.
   const solid=new Uint8Array(total), pierced=field().fill(1), A=three();
   for(const {from,to,holes} of spec.blocks){
@@ -192,7 +194,7 @@ export function createFreeSurface(source,options={}){
       if(bare){
         A[d][face]=along(c,d);
         // How far down the middle of the face is, along what weighs.
-        let lies=0;for(const e of axes)lies+=gravity[e]*h*(place[e]+(e===d?side%2:.5));
+        let lies=0;for(const e of axes)lies+=sink[e]*h*(place[e]+(e===d?side%2:.5));
         vents.push({side,d,face,cell:c,out:side%2?1:-1,lies,index:sides[sides.length-1].index,ran:0});
       }
     }
@@ -445,15 +447,57 @@ export function createFreeSurface(source,options={}){
     }
     return NaN;
   }
-  // Too thin or too broken for that: as the cells beside it bend; or by how the directions at its corners spread.
-  function guessed(c){
-    let all=0, many=0;
-    for(let k=flat?0:-1;k<(flat?1:2);k++)for(let j=-1;j<2;j++)for(let i=-1;i<2;i++){
-      const o=c+i+j*sy+k*sz, v=f[o];
-      if(o===c||!(v>WISP&&v<1-WISP)||!reaches(o))continue;
-      const own=bends(o);if(!Number.isNaN(own)){all+=own;many++;}
+  // Where the surface in a cell is, in the cell: the point of it over the middle, or the middle of what is in it. And how large
+  // what is in it is.
+  let size_=0;
+  function spot(c){
+    const wide_=facet(Math.abs(N0),Math.abs(N1),Math.abs(N2),clear(f[c]));
+    if(Number.isNaN(high)){if(N0<0)middle[0]=1-middle[0];if(N1<0)middle[1]=1-middle[1];if(N2<0)middle[2]=1-middle[2];}
+    else{middle[0]=middle[1]=middle[2]=.5;middle[upright]=high;}
+    return wide_;
+  }
+  // Too thin or too broken for heights: the bowl that goes nearest to the surface in the cells around, two away, the nearer
+  // and the larger the more, looked at from this one.
+  const spots=three(), sizes=field(), terms=flat?3:6, sums=new Float64Array(terms*(terms+1)), bowl=new Float64Array(terms), at_=new Float64Array(terms);
+  function fitted(c){
+    normal(c);
+    const x0=spots[0][c], y0=spots[1][c], z0=flat?0:spots[2][c], long=Math.sqrt(N0*N0+N1*N1+N2*N2), n0=N0/long, n1=N1/long, n2=N2/long;
+    // Two directions along it: across the axis that it leans least along, and across both.
+    const a=Math.abs(n0), b=Math.abs(n1), g=Math.abs(n2);
+    let t0, t1, t2;
+    if(flat){t0=n1;t1=-n0;t2=0;}
+    else if(a<=b&&a<=g){t0=0;t1=n2;t2=-n1;}else if(b<=g){t0=-n2;t1=0;t2=n0;}else{t0=n1;t1=-n0;t2=0;}
+    const wide_=Math.sqrt(t0*t0+t1*t1+t2*t2);t0/=wide_;t1/=wide_;t2/=wide_;
+    const s0=n1*t2-n2*t1, s1=n2*t0-n0*t2, s2=n0*t1-n1*t0;
+    sums.fill(0);
+    let many=0;
+    for(let k=flat?0:-2;k<(flat?1:3);k++)for(let j=-2;j<3;j++)for(let i=-2;i<3;i++){
+      const o=inBox(c+i+j*sy+k*sz);
+      if(o<0||known[o]===0)continue;
+      const x=i+spots[0][o]-x0, y=j+spots[1][o]-y0, w=flat?0:k+spots[2][o]-z0, far=(x*x+y*y+w*w)/5;
+      if(far>=1)continue;
+      const weight_=sizes[o]*(1-far)*(1-far), p=x*t0+y*t1+w*t2, q=x*s0+y*s1+w*s2, high_=x*n0+y*n1+w*n2;
+      if(flat){at_[0]=p*p;at_[1]=p;at_[2]=1;}else{at_[0]=p*p;at_[1]=q*q;at_[2]=p*q;at_[3]=p;at_[4]=q;at_[5]=1;}
+      for(let l=0;l<terms;l++){for(let m=0;m<terms;m++)sums[l*(terms+1)+m]+=weight_*at_[l]*at_[m];sums[l*(terms+1)+terms]+=weight_*at_[l]*high_;}
+      many++;
     }
-    if(many>0)return all/many;
+    if(many<terms)return NaN;
+    // Elimination, the largest first.
+    for(let l=0;l<terms;l++){
+      let best=l;for(let m=l+1;m<terms;m++)if(Math.abs(sums[m*(terms+1)+l])>Math.abs(sums[best*(terms+1)+l]))best=m;
+      const top=sums[best*(terms+1)+l];
+      if(!(Math.abs(top)>1e-8))return NaN;
+      if(best!==l)for(let m=l;m<=terms;m++){const v=sums[l*(terms+1)+m];sums[l*(terms+1)+m]=sums[best*(terms+1)+m];sums[best*(terms+1)+m]=v;}
+      for(let m=l+1;m<terms;m++){const v=sums[m*(terms+1)+l]/sums[l*(terms+1)+l];for(let o=l;o<=terms;o++)sums[m*(terms+1)+o]-=v*sums[l*(terms+1)+o];}
+    }
+    for(let l=terms-1;l>=0;l--){let v=sums[l*(terms+1)+terms];for(let m=l+1;m<terms;m++)v-=sums[l*(terms+1)+m]*bowl[m];bowl[l]=v/sums[l*(terms+1)+l];}
+    if(flat){const k=1+bowl[1]*bowl[1];return -2*bowl[0]/(k*Math.sqrt(k))/h;}
+    const p=bowl[3], q=bowl[4], k=1+p*p+q*q;
+    return -2*(bowl[0]*(1+q*q)+bowl[1]*(1+p*p)-bowl[2]*p*q)/(k*Math.sqrt(k))/h;
+  }
+  // And where there is too little for that: how the directions at its corners spread.
+  function guessed(c){
+    let all=0;
     for(let k=0;k<(flat?1:2);k++)for(let j=0;j<2;j++)for(let i=0;i<2;i++){
       const o=c+(i-1)+(j-1)*sy+(k-1)*sz;
       let x=0, y=0, z=0;
@@ -464,42 +508,52 @@ export function createFreeSurface(source,options={}){
     }
     return all/(flat?2:4)/h;
   }
-  // Cells of the box itself: from those of the frame nothing more is seen.
   const placed=(c,d)=>(d===0?c%wide[0]-off[0]:d===1?Math.floor(c/wide[0])%wide[1]-off[1]:flat?0:Math.floor(c/(wide[0]*wide[1]))-off[2]);
-  const reaches=c=>{for(const d of axes){const v=placed(c,d);if(v<0||v>=size[d])return false;}return true;};
-  // What the surface in a cell pulls with, as a pressure that the liquid has over the gas: how it bends, and how high it
-  // stands. Weight acts on the surface alone, the pressure being told without that of what lies level: what is light beside
-  // it is not pushed as what is heavy.
-  function pulls(c){
-    let all=0, bent=bends(c);
-    if(weighs){
-      // The point of the surface over the middle of the cell; or the middle of what is in it.
-      if(Number.isNaN(high)){facet(Math.abs(N0),Math.abs(N1),Math.abs(N2),clear(f[c]));if(N0<0)middle[0]=1-middle[0];if(N1<0)middle[1]=1-middle[1];if(N2<0)middle[2]=1-middle[2];}
-      else{middle[0]=middle[1]=middle[2]=.5;middle[upright]=high;}
-      let fallen=0;
-      for(const d of axes)fallen+=gravity[d]*(placed(c,d)+middle[d]);
-      all=-heavy*h*fallen;
-    }
-    if(tension>0){
-      if(Number.isNaN(bent))bent=guessed(c);
-      const most=(dims-1)/h;
-      all+=tension*Math.max(-most,Math.min(most,bent));
-    }
-    return all;
+  // How high the surface stands, as a pressure that the liquid has over the gas. Weight acts on the surface alone, the
+  // pressure being told without that of what lies level: what is light beside it is not pushed as what is heavy.
+  function lift(c){
+    if(!weighs)return 0;
+    size_=spot(c);
+    let fallen=0;
+    for(const d of axes)fallen+=sink[d]*(placed(c,d)+middle[d]);
+    return -heavy*h*fallen;
   }
-  const weighs=gravity.some(v=>v!==0);
+  const weighs=sink.some(v=>v!==0), drives=haul.some(v=>v!==0), most=(dims-1)/h, tight=k=>tension*Math.max(-most,Math.min(most,k));
+  // What the surface pulls with where it goes along the side of a cell that is full.
+  function pulls(c){const k=bends(c), up=lift(c);return up+(tension>0?tight(Number.isNaN(k)?guessed(c):k):0);}
+  const rests=field(), lost=new Int32Array(count);
   function draw(V,dt){
-    known.fill(0);
-    const pull=c=>{if(!known[c]){known[c]=1;const v=f[c];bend[c]=v>WISP&&v<1-WISP?pulls(c):NaN;}return bend[c];};
+    if(drives)for(const d of axes)if(haul[d]!==0){const list=faces[d], v=V[d];for(let q=0;q<list.length;q++)v[list[q]]+=dt*haul[d];}
+    if(!weighs&&tension===0)return;
+    let many=0;
+    for(let q=0;q<count;q++){
+      const c=cells[q], v=f[c];
+      if(!(v>WISP&&v<1-WISP)){known[c]=0;continue;}
+      const k=bends(c);rests[c]=lift(c);known[c]=1;bend[c]=k;
+      if(tension===0)continue;
+      if(!weighs)size_=spot(c);
+      sizes[c]=size_;for(const d of axes)spots[d][c]=middle[d];
+      if(Number.isNaN(k))lost[many++]=c;
+    }
+    for(let q=0;q<many;q++){const c=lost[q], k=fitted(c);bend[c]=Number.isNaN(k)?guessed(c):k;}
+    if(tension>0)for(let q=0;q<count;q++){const c=cells[q];if(known[c])bend[c]=rests[c]+tight(bend[c]);}
+    else for(let q=0;q<count;q++){const c=cells[q];if(known[c])bend[c]=rests[c];}
+    for(const d of axes)if(wrapped[d]){const list=twins[d], s=stride[d], n=size[d];for(let q=0;q<list.length;q+=2){const c=list[q], end=c+(n-1)*s;known[c-s]=known[end];bend[c-s]=bend[end];}}
     for(const d of axes){
       const s=stride[d], list=faces[d], v=V[d];
       for(let q=0;q<list.length;q++){
         const c=list[q], jump=f[c]-f[c-s];
         if(jump===0)continue;
-        const one=pull(c), two=pull(c-s), k=Number.isNaN(one)?(Number.isNaN(two)?pulls(jump>0?c:c-s):two):Number.isNaN(two)?one:(one+two)/2;
+        const one=known[c]===1, two=known[c-s]===1, k=one?(two?(bend[c]+bend[c-s])/2:bend[c]):two?bend[c-s]:pulls(jump>0?c:inBox(c-s));
         v[c]+=dt*k*jump/h/(airy+heavy*(f[c]+f[c-s])/2);
       }
     }
+  }
+  // A cell as one of the box: across a side that comes round, the one at the other end; −1 in a wall.
+  function inBox(c){
+    let at_=c;
+    for(const d of axes){const v=placed(c,d);if(v>=0&&v<size[d])continue;if(!wrapped[d])return -1;at_+=(v<0?size[d]:-size[d])*stride[d];}
+    return at_;
   }
 
   // --- What liquid and gas rub with, over the whole step: (ρ − dt ∇·μ(∇ + ∇ᵀ)) V = ρ V*, by conjugate gradients.
@@ -743,7 +797,7 @@ export function createFreeSurface(source,options={}){
   if(rest<Infinity){
     draw(G,1);
     let mean=0, many=0;
-    for(let q=0;q<count;q++){const c=cells[q];if(known[c]&&!Number.isNaN(bend[c])){mean+=bend[c];many++;}}
+    for(let q=0;q<count;q++){const c=cells[q];if(known[c]){mean+=bend[c];many++;}}
     if(many===0)for(const d of axes)for(const c of faces[d])if(f[c]!==f[c-stride[d]]){mean+=pulls(f[c]>f[c-stride[d]]?c:c-stride[d]);many++;}
     for(let q=0;q<count;q++){const c=cells[q];p[c]=many>0?mean/many*f[c]:0;}
     for(const d of axes)for(const c of faces[d])G[d][c]*=rest;
@@ -767,7 +821,7 @@ export function createFreeSurface(source,options={}){
     for(const d of axes){const list=faces[d], v=V[d], g=G[d];for(let q=0;q<list.length;q++){const c=list[q];v[c]+=dt*g[c];}}
     last.rubs+=rub(V,dt);
     for(const d of axes){const list=faces[d], v=V[d], g=G[d], b=bare[d];for(let q=0;q<list.length;q++){const c=list[q];b[c]=v[c]-dt*g[c];v[c]=b[c];}}
-    if(weighs||tension>0)draw(V,dt);
+    if(rest<Infinity)draw(V,dt);
     last.turns+=project(V,dt);
     for(const d of axes){
       const list=faces[d], v=V[d], g=G[d], b=bare[d], u=U[d];
@@ -797,8 +851,8 @@ export function createFreeSurface(source,options={}){
     for(const own of list){own.rate=own.amount/seconds;B[own.d][own.face]=1;U[own.d][own.face]=own.into*own.rate/(h*h);}
     feeds=list;
   }
-  const kept=()=>({f:f.slice(),U:U.map(v=>v.slice()),G:G.map(v=>v.slice()),p:p.slice(),turn,tick,time,told:{...told}});
-  function put(state){f.set(state.f);p.set(state.p);U.forEach((v,d)=>v.set(state.U[d]));G.forEach((v,d)=>v.set(state.G[d]));({turn,tick,time}=state);Object.assign(told,state.told);}
+  const kept=()=>({f:f.slice(),U:U.map(v=>v.slice()),G:G.map(v=>v.slice()),p:p.slice(),q:q_.slice(),pace,turn,tick,time,told:{...told}});
+  function put(state){f.set(state.f);p.set(state.p);q_.set(state.q);U.forEach((v,d)=>v.set(state.U[d]));G.forEach((v,d)=>v.set(state.G[d]));({pace,turn,tick,time}=state);Object.assign(told,state.told);}
   /** One atomic step of `seconds`, in as many of its own as it takes. */
   function advance(seconds,moreOptions={}){
     alive();
@@ -873,7 +927,7 @@ export function createFreeSurface(source,options={}){
     }
     for(let q=0;q<count;q++){
       const c=cells[q], share=clear(f[c]);let fallen=0;
-      for(const d of axes)fallen+=gravity[d]*(placed(c,d)+.5)*h;
+      for(const d of axes)fallen+=sink[d]*(placed(c,d)+.5)*h;
       lifted-=(airy+heavy*f[c])*fallen;
       if(share>WISP&&share<1-WISP){
         normal(c);
@@ -881,7 +935,7 @@ export function createFreeSurface(source,options={}){
         wide_+=facet(a,b,g,share);
         // The middle of the liquid is not that of the cell: by what it lacks, on the side of its surface.
         const far=planeFor(a,b,g,share);
-        for(const d of axes)if(gravity[d]!==0)lifted-=heavy*gravity[d]*h*(n[d]>=0?1:-1)*(leaning(a,b,g,far,d)-share/2);
+        for(const d of axes)if(sink[d]!==0)lifted-=heavy*sink[d]*h*(n[d]>=0?1:-1)*(leaning(a,b,g,far,d)-share/2);
       }
     }
     return {moving:moving*volume,lifted:lifted*volume,surface:tension*wide_*h*h};
@@ -901,29 +955,29 @@ export function createFreeSurface(source,options={}){
     /** m/s through the face before each cell, along each axis. */
     speed(){alive();return Object.fromEntries(axes.map(d=>['xyz'[d],listed(U[d])]));},
     /** Pa over the room, in the middle of each cell. */
-    pressure(){alive();const out=listed(p);each((c,i,j,k)=>{let fallen=0;for(const d of axes)fallen+=gravity[d]*([i,j,k][d]+.5)*h;out[i+nx*(j+ny*k)]=solid[c]?0:p[c]+(airy+heavy*f[c])*fallen;});return out;},
+    pressure(){alive();const out=listed(p);each((c,i,j,k)=>{let fallen=0;for(const d of axes)fallen+=sink[d]*([i,j,k][d]+.5)*h;out[i+nx*(j+ny*k)]=solid[c]?0:p[c]+(airy+heavy*f[c])*fallen;});return out;},
     /** The surface as triangles, in metres from the corner of the box; `closed` with what it leans on, as a body. */
     surface(surfaceOptions={}){alive();return {tick,...liquidSkin({nx,ny,nz,cell:h,fraction:listed(f),solid:spec.blocks.length?Uint8Array.from(listed(solid)):null,wrap:spec.wrap},surfaceOptions)};},
     checkpoint(){
       alive();
       const all=(values,list)=>{const out=new Array(list.length);for(let q=0;q<list.length;q++)out[q]=values[list[q]];return out;};
-      return {format:FREE_SURFACE_FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FREE_SURFACE_FORMAT),surface:key,tick,time,turn,...told,initial,
-        fraction:all(f,cells),pressure:all(p,cells),speed:axes.map(d=>all(U[d],faces[d])),drawn:axes.map(d=>all(G[d],faces[d]))};
+      return {format:FREE_SURFACE_FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FREE_SURFACE_FORMAT),surface:key,tick,time,pace,turn,...told,initial,
+        fraction:all(f,cells),pressure:all(p,cells),early:all(q_,cells),speed:axes.map(d=>all(U[d],faces[d])),drawn:axes.map(d=>all(G[d],faces[d]))};
     },
     restore(saved,restoreOptions={}){alive();only(restoreOptions,['checkpointMigration'],'restore options');restore(saved,restoreOptions.checkpointMigration);},
     dispose(){disposed=true;},
   };
   function restore(saved,mode){
-    only(saved,['format','producer','stateCodec','surface','tick','time','turn','came','gone','slack','initial','fraction','pressure','speed','drawn'],'checkpoint');
+    only(saved,['format','producer','stateCodec','surface','tick','time','pace','turn','came','gone','slack','initial','fraction','pressure','early','speed','drawn'],'checkpoint');
     admitNumericCheckpoint(saved,FREE_SURFACE_FORMAT,mode);
     if(saved.surface!==key)fail('this checkpoint belongs to another free surface');
     const list=(v,many,low,high)=>Array.isArray(v)&&v.length===many&&v.every(x=>finite(x,low,high)), four=(v,low,high)=>Array.isArray(v)&&v.length===dims&&v.every((own,d)=>list(own,faces[d].length,low,high));
-    if(!Number.isSafeInteger(saved.tick)||saved.tick<0||!finite(saved.time,0,1e12)||!Number.isInteger(saved.turn)||saved.turn<0||saved.turn>5||![saved.came,saved.gone,saved.slack,saved.initial].every(v=>finite(v,-1e12,1e12))||
-       !list(saved.fraction,count,-1e-6,1+1e-6)||!list(saved.pressure,count,-1e15,1e15)||!four(saved.speed,-1e6,1e6)||!four(saved.drawn,-1e12,1e12))fail('invalid checkpoint');
-    f.fill(0);p.fill(0);
-    cells.forEach((c,q)=>{f[c]=saved.fraction[q];p[c]=saved.pressure[q];});
+    if(!Number.isSafeInteger(saved.tick)||saved.tick<0||!finite(saved.time,0,1e12)||!finite(saved.pace,0,1e6)||!Number.isInteger(saved.turn)||saved.turn<0||saved.turn>5||![saved.came,saved.gone,saved.slack,saved.initial].every(v=>finite(v,-1e12,1e12))||
+       !list(saved.fraction,count,-1e-6,1+1e-6)||!list(saved.pressure,count,-1e15,1e15)||!list(saved.early,count,-1e15,1e15)||!four(saved.speed,-1e6,1e6)||!four(saved.drawn,-1e12,1e12))fail('invalid checkpoint');
+    f.fill(0);p.fill(0);q_.fill(0);
+    cells.forEach((c,q)=>{f[c]=saved.fraction[q];p[c]=saved.pressure[q];q_[c]=saved.early[q];});
     for(const d of axes){U[d].fill(0);G[d].fill(0);faces[d].forEach((c,q)=>{U[d][c]=saved.speed[d][q];G[d][c]=saved.drawn[d][q];});pair(U[d],d);}
-    ({tick,time,turn,initial}=saved);Object.assign(told,{came:saved.came,gone:saved.gone,slack:saved.slack});
+    ({tick,time,pace,turn,initial}=saved);Object.assign(told,{came:saved.came,gone:saved.gone,slack:saved.slack});
     shown(f);
   }
   if(options.checkpoint!==undefined)restore(options.checkpoint,options.checkpointMigration);
