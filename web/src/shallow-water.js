@@ -1,5 +1,6 @@
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+import {createWaterScheme,exchangeWater,readRub} from './water-scheme.js';
 
 const MAX_CELLS = 4096;
 const MAX_SUBSTEPS = 256;
@@ -33,7 +34,7 @@ function readCells(input, n, field) {
 // One unit-width Saint-Venant reach. Conservative
 // finite volumes, local Lax–Friedrichs flux, globally limited substep.
 export function createShallowWater1D(options) {
-  const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false,
+  const { cellWidth, gravity = 9.81, boundary = 'periodic', allowDry = false, order = 1, friction, pull = 0,
     bedElevation, bedMotion, depth: initialDepth, discharge: initialDischarge, snapshot, checkpointMigration } = options ?? {};
   const n = initialDepth?.length;
   requireRange(Number.isInteger(n) && bounded(n, 3, MAX_CELLS), 'cell count');
@@ -41,6 +42,11 @@ export function createShallowWater1D(options) {
   requireRange(bounded(gravity, .001, 100), 'gravity');
   requireRange(boundary === 'periodic' || boundary === 'reflecting', 'boundary');
   requireRange(typeof allowDry === 'boolean', 'allowDry');
+  requireRange(order === 1 || order === 2, 'order');
+  requireRange(friction === undefined || order === 2, 'friction without the second-order scheme');
+  requireRange(bedMotion === undefined || order === 1, 'bedMotion with the second-order scheme');
+  requireRange(bounded(pull, -100, 100) && (pull === 0 || order === 2), 'pull');
+  const rub = readRub(friction, n, requireRange);
   const reflecting = boundary === 'reflecting';
   const authoredBed = bedElevation === undefined ? undefined : readCells(bedElevation, n, 'bedElevation');
   if (authoredBed) for (const z of authoredBed) {
@@ -112,7 +118,8 @@ export function createShallowWater1D(options) {
   // Build lazily, so callers that never checkpoint retain the flat fast path.
   // Bind the equation/configuration, not arbitrary future author mutations.
   const configuration = () => JSON.stringify([cellWidth, gravity, boundary, allowDry, n,
-    authoredBed ? [...authoredBed] : null, stroke ? [rampSeconds, [...stroke]] : null, hydrostaticDensity ?? null]);
+    authoredBed ? [...authoredBed] : null, stroke ? [rampSeconds, [...stroke]] : null, hydrostaticDensity ?? null,
+    ...(order === 2 ? [{ order, pull, rub: rub ? [rub.kind, typeof rub.of === 'number' ? rub.of : [...rub.of]] : null }] : [])]);
   if (snapshot !== undefined) {
     admitNumericCheckpoint(snapshot,CHECKPOINT_FORMAT,checkpointMigration);
     requireRange(
@@ -142,6 +149,14 @@ export function createShallowWater1D(options) {
       ...(trackHydrostatics ? {bedHydrostatics:{workOnWater,initialMechanicalEnergy}} : {}) };
   }
 
+  // What comes into cells or goes from them before the rest: an impulse, or water.
+  function stage(source) {
+    if(source===undefined||source.exchange===undefined)return {h:depth,q:stageImpulses(source),brought:0};
+    const {exchange,...rest}=source, h=depth.slice(), q=stageImpulses(Object.keys(rest).length?rest:undefined).slice();
+    const [brought]=exchangeWater(exchange,{h,x:q},cellWidth,MAX_DEPTH,requireRange);
+    for(let i=0;i<n;i++)validateCell(h[i],q[i]);
+    return {h,q,brought};
+  }
   function stageImpulses(source) {
     if(source===undefined)return discharge;
     requireRange(source&&typeof source==='object'&&!Array.isArray(source)&&
@@ -172,7 +187,9 @@ export function createShallowWater1D(options) {
     return staged;
   }
 
-  let given = { walls: 0, bed: 0 };
+  let given = { walls: 0, bed: 0, friction: 0, pull: 0, exchange: 0 };
+  const scheme = order === 2 ? createWaterScheme({ nx: n, nz: 1, dx: cellWidth, dz: 1, gravity, reflect: reflecting, bed: staticBed, ports: [],
+    sides: { '-x': new Map(), '+x': new Map(), '-z': new Map(), '+z': new Map() }, rub, pull: [pull, 0], validate: (h, q) => validateCell(h, q), need: requireRange }) : undefined;
   function advance(seconds,source) {
     requireRange(!advancing,'reentrant advance');
     advancing=true;
@@ -184,8 +201,16 @@ export function createShallowWater1D(options) {
     requireRange(bounded(seconds, 1e-9, 60), 'duration');
     const end = time + seconds;
     requireRange(Number.isFinite(end) && end > time, 'clock');
+    requireRange(source === undefined || (source && typeof source === 'object' && !Array.isArray(source)), 'impulse options');
     requireRange(!stroke || source === undefined, 'bedMotion cannot be combined with a horizontal impulse');
-    let h = depth, q = stageImpulses(source);
+    const staged = stage(source);
+    if (scheme) {
+      const { h, x, substeps, walls, bed, drag, pull: drawn } = scheme.advance({ h: staged.h, x: staged.q, z: new Float64Array(n) }, seconds);
+      depth = h; discharge = x; time = end;
+      given = { walls: walls[0], bed: bed[0], friction: drag[0], pull: drawn[0], exchange: staged.brought };
+      return { time, substeps };
+    }
+    let { h, q } = staged;
     let hNext = new Float64Array(n), qNext = new Float64Array(n);
     let hOther = new Float64Array(n), qOther = new Float64Array(n);
     const c = new Float64Array(n), f = new Float64Array(n);
@@ -273,7 +298,7 @@ export function createShallowWater1D(options) {
     discharge = q;
     workOnWater = stagedWork;
     time = end;
-    given = { walls: fromWalls, bed: fromBed };
+    given = { walls: fromWalls, bed: fromBed, friction: 0, pull: 0, exchange: staged.brought };
     return { time, substeps };
   }
 

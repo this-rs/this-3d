@@ -19,11 +19,12 @@ const LEAST=1e-6;
  * Basin options are those of `createShallowWater2D`; `origin` is where the corner of its first cell stands, at the height
  * that beds are told from. It takes momentum in every cell that has water, and accounts for it whatever its walls and its
  * bed: what they give it is told by the solver. Read between two of its steps, a cell goes as it has been pushed since.
+ * With `volume`, the name of a quantity in m³, it takes and gives water too, one number a cell: what comes brings no speed.
  */
 export function basinSide(basin,options={}){
-  only(options,['id','period','density','origin','turns'],'basin side options');
-  const {id='water',period,density=1000,origin=[0,0,0],turns=true}=options;
-  if(typeof id!=='string'||!finite(period,1e-6,60)||!finite(density,1,25000)||!Array.isArray(origin)||origin.length!==3||!origin.every(v=>finite(v,-1e6,1e6))||typeof turns!=='boolean')fail('invalid basin side options');
+  only(options,['id','period','density','origin','turns','momentum','volume'],'basin side options');
+  const {id='water',period,density=1000,origin=[0,0,0],momentum:pushed=true,turns=pushed,volume}=options;
+  if(typeof id!=='string'||!finite(period,1e-6,60)||!finite(density,1,25000)||!Array.isArray(origin)||origin.length!==3||!origin.every(v=>finite(v,-1e6,1e6))||typeof turns!=='boolean'||typeof pushed!=='boolean'||!(volume===undefined?pushed:typeof volume==='string')||(turns&&!pushed))fail('invalid basin side options');
   if(!plain(basin)||basin.snapshot!==undefined)fail('the water side takes plain basin options, without snapshot');
   const solver=createShallowWater2D(basin), template=solver.checkpoint(), {nx,nz,dx,dz,gravity=9.81,boundary='periodic'}=basin, n=nx*nz, area=dx*dz, bed=solver.bedElevation();
   const {time,depth,dischargeX,dischargeZ}=solver.state(), start={time,depth,dischargeX,dischargeZ,outlets:template.outletVolumes,outside:[0,0,0]};
@@ -34,18 +35,20 @@ export function basinSide(basin,options={}){
     for(let i=0;i<n;i++)if(depth[i]>=LEAST){
       u[i]=(X[i]+(given?given[3*i]/(density*area):0))/depth[i];w[i]=(Z[i]+(given?given[3*i+2]/(density*area):0))/depth[i];
     }
-    return {nx,nz,dx,dz,area,origin:frame?origin.map((v,k)=>v-frame[k]):origin,gravity,density,periodic:boundary==='periodic',bed,depth,u,w};
+    return {nx,nz,dx,dz,area,period,origin:frame?origin.map((v,k)=>v-frame[k]):origin,gravity,density,periodic:boundary==='periodic',bed,depth,u,w};
   };
   return {
-    id,observes:'basin',period,exchanges:{momentum:n,...(turns?{'angular momentum':1}:{})},resolution:{period,nx,nz,dx,dz},identity:digest(JSON.stringify([template.config,density,origin,period])),
+    id,observes:'basin',period,exchanges:{...(pushed?{momentum:n}:{}),...(turns?{'angular momentum':1}:{}),...(volume?{[volume]:n}:{})},resolution:{period,nx,nz,dx,dz},identity:digest(JSON.stringify([template.config,density,origin,period,...(volume||!pushed?[pushed,volume??null]:[])])),
     initial:()=>start,
     // `given.frame`: where the zero of places now stands, for those who are told from it.
     view:(state,given)=>show(state,undefined,given),
     foresee:(state,{momentum},_,given)=>show(state,momentum,given),
-    advance(state,{momentum}){
+    advance(state,bank){
+      const {momentum}=bank, exchange=[];
       const X=Float64Array.from(state.dischargeX), Z=Float64Array.from(state.dischargeZ), [ox,oy,oz]=state.outside;
       let borne=0;
-      for(let i=0;i<n;i++){
+      if(volume)for(let cell=0;cell<n;cell++)if(bank[volume][cell]!==0)exchange.push({cell,volume:bank[volume][cell]});
+      if(momentum)for(let i=0;i<n;i++){
         const x=momentum[3*i], z=momentum[3*i+2];
         borne+=momentum[3*i+1];
         if(x===0&&z===0)continue;
@@ -53,18 +56,18 @@ export function basinSide(basin,options={}){
         X[i]+=x/(density*area);Z[i]+=z/(density*area);
       }
       const next=build({...state,dischargeX:X,dischargeZ:Z});
-      next.advance(period);
-      const {walls,bed:ground,film}=next.momentumGiven(), {outletVolumes}=next.checkpoint(), now=next.state();
-      return {time:now.time,depth:now.depth,dischargeX:now.dischargeX,dischargeZ:now.dischargeZ,outlets:outletVolumes,outside:[ox+density*(walls[0]+ground[0]+film[0]),oy-borne,oz+density*(walls[1]+ground[1]+film[1])]};
+      next.advance(period,exchange.length?{exchange}:undefined);
+      const had=next.momentumGiven(), {outletVolumes}=next.checkpoint(), now=next.state(), by=k=>density*(had.walls[k]+had.bed[k]+had.film[k]+had.friction[k]+had.pull[k]+had.exchange[k]);
+      return {time:now.time,depth:now.depth,dischargeX:now.dischargeX,dischargeZ:now.dischargeZ,outlets:outletVolumes,outside:[ox+by(0),oy-borne,oz+by(1)]};
     },
-    amount(state){const [x,z]=sums(state);return {momentum:[x,0,z]};},
-    supplied:({outside})=>({momentum:outside}),
+    amount(state){const [x,z]=sums(state);return {...(pushed?{momentum:[x,0,z]}:{}),...(volume?{[volume]:area*state.depth.reduce((sum,h)=>sum+h,0)}:{})};},
+    supplied:({outside,outlets})=>({...(pushed?{momentum:outside}:{}),...(volume?{[volume]:-Array.from(outlets).reduce((sum,v)=>sum+v,0)}:{})}),
     // Its flow, signs aside, and what its columns press each other with in a step.
     scale(state){
       const [x,z]=sums(state,Math.abs);let press=0;
       for(let i=0;i<n;i++)press+=state.depth[i]*state.depth[i];
       press*=.5*density*gravity*period;
-      return {momentum:[x+press*dz,x+z+press*(dx+dz),z+press*dx]};
+      return {...(pushed?{momentum:[x+press*dz,x+z+press*(dx+dz),z+press*dx]}:{}),...(volume?{[volume]:area*state.depth.reduce((sum,h)=>sum+h,0)}:{})};
     },
     encode:({time,depth,dischargeX,dischargeZ,outlets,outside})=>({time,depth:Array.from(depth),dischargeX:Array.from(dischargeX),dischargeZ:Array.from(dischargeZ),outlets:Array.from(outlets),outside:[...outside]}),
     decode(saved){

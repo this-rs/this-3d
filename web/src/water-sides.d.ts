@@ -30,8 +30,10 @@ export function basinSide(basin: Basin, options: {
   density?: number;
   /** The corner of its first cell, at the height that beds are told from. */
   origin?: Vec3Array;
-  /** Whether the network passes angular momentum too; true by default. */
-  turns?: boolean;
+  /** Whether the network passes momentum, and angular momentum too; true by default. */
+  momentum?: boolean; turns?: boolean;
+  /** The name of a quantity in m³ that it takes and gives as water, one number a cell. */
+  volume?: string;
 }): NetworkSide<BasinState>;
 
 export interface WaterOnLattice {

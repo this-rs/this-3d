@@ -76,6 +76,8 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
 - `shallowWaterSide(reach, {id, period, density})`: a one-metre-wide
   [shallow-water](shallow-water-1d.md) reach. Its account counts what walls and
   bed gave, as the solver tells it (`momentumGiven()`).
+- For a film with holes and a contact line, a basin that takes and gives volume
+  and a porous body with weight, see [liquid-sides.md](liquid-sides.md).
 - `thinFilmSide(film, {id, period})`: a [thin film](thin-film.md) exchanging
   volume cell by cell; what crosses its own edges is what it took from outside
   the port. `porousCouponSide(spec, {id, period, cells})`: a

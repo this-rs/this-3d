@@ -3,6 +3,8 @@
 `@this-rs/3d/thin-film` evolves the thickness of a viscous liquid film on a
 tilted rectangular plane, in the lubrication limit. It is a small reference
 solver with its own ledger and receipts, not a general free-surface method.
+For surface tension, contact angles, holes, islands and the second order, see
+[film.md](film.md).
 
 ```js
 import {createThinFilm2D} from '@this-rs/3d/thin-film';
