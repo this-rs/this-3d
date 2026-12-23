@@ -132,20 +132,21 @@ export function createFilm(source,options={}){
       const d=-(P[b]-P[a])/dy, c=d>=0?a:b, at=Math.max(0,d>=0?h[a]+slopeY[a]:h[b]-slopeY[b]), m=mobile(at), q=sideY[f]*dx*m*d;
       driveY[f]=sideY[f]*dx*m/dy;giveY[f]=sideY[f]*dx*moreMobile(at)*d;fromY[f]=c;out[a]-=q;out[b]+=q;
     }
-    let came=0, ran=0, fell=0;
+    let came=0;
+    if(passed){passed.edge.fill(0);passed.holes.fill(0);}
     for(let j=0;j<ny;j++){
       const first=j*nx, last=first+nx-1;
-      if(inflow>0){out[first]+=inflow/ny;came+=inflow/ny;}
-      if(mouth[j]>0){const at=Math.max(0,h[last]),q=mouth[j]*down*mobile(at);out[last]-=q;ran+=q;edge[j]=mouth[j]*down*moreMobile(at);}
+      if(feed>0){out[first]+=feed/ny;came+=feed/ny;}
+      if(mouth[j]>0){const at=Math.max(0,h[last]),q=mouth[j]*down*mobile(at);out[last]-=q;if(passed)passed.edge[j]=q;edge[j]=mouth[j]*down*moreMobile(at);}
     }
     // Over the rim of a hole it thins to nothing, and falls.
     sink.fill(0);
-    for(const {cell:c,length,out:way,far} of rims){
+    for(const {cell:c,length,out:way,far,shape} of rims){
       const at=Math.max(0,h[c]), q=length*(across*draining(at)/far+Math.max(0,down*way[0])*mobile(at));
-      out[c]-=q;fell+=q;sink[c]+=length*(across*mobile(at)/far+Math.max(0,down*way[0])*moreMobile(at));
+      out[c]-=q;if(passed)passed.holes[shape]+=q;sink[c]+=length*(across*mobile(at)/far+Math.max(0,down*way[0])*moreMobile(at));
     }
     for(let c=0;c<n;c++)out[c]=room[c]>0?out[c]/room[c]:0;
-    if(passed){passed.inflow=came;passed.outflow=ran;passed.fallen=fell;}
+    if(passed)passed.inflow=came;
   }
   // How the rates change with the film, along `v`.
   const head=new Float64Array(n), bent=new Float64Array(n);
@@ -218,7 +219,9 @@ export function createFilm(source,options={}){
     }
     if(closed)for(let c=0;c<n;c++)if(room[c]===0)out[c]=0;
   }
-  if(inflow>0||outlet)for(let j=0;j<ny;j++)need((inflow===0||room[j*nx]>0)&&(mouth[j]===0||room[j*nx+nx-1]>0),'shape over an edge that is fed or open');
+  // Whether it can be fed from uphill.
+  const fed=down>0&&room.every((area,c)=>c%nx>0||area>0);let feed=0;
+  if(inflow>0||outlet)for(let j=0;j<ny;j++)need((inflow===0||fed)&&(mouth[j]===0||room[j*nx+nx-1]>0),'shape over an edge that is fed or open');
   const dot=(a,b)=>{let sum=0;for(let c=0;c<n;c++)sum+=a[c]*b[c];return sum;}, most=a=>{let top=0;for(let c=0;c<n;c++)top=Math.max(top,Math.abs(a[c]));return top;};
   // How fast what differs from one cell to the next settles, a second.
   function fastest(){
@@ -286,9 +289,11 @@ export function createFilm(source,options={}){
   function advance(seconds,options={}){
     alive();
     if(!finite(seconds,1e-9,3600))fail('a step lasts 1e-9 to 3600 s');
-    only(options,['exchange'],'step options');
+    only(options,['exchange','inflow'],'step options');
     let H=h.slice(), received=0;
-    const {exchange=[]}=options;
+    const {exchange=[],inflow=spec.inflow}=options;
+    if(!finite(inflow,0,1e3)||(inflow>0&&!fed))fail('invalid inflow');
+    feed=inflow;
     if(!Array.isArray(exchange)||exchange.length>n)fail('invalid exchange');
     const seen=new Set();
     for(const row of exchange){
@@ -300,8 +305,9 @@ export function createFilm(source,options={}){
       if(!(has>=-4*Number.EPSILON*H[c]-1e-290)||has>10)fail('exchange: cell '+c+' cannot give or hold that volume');
       H[c]=has>0?has:0;received+=by;
     }
-    let elapsed=0, steps=0, next=pace, came=0, ran=0, fell=0;
-    const k1=new Float64Array(n), k2=new Float64Array(n), base=new Float64Array(n), first={}, second={};
+    let elapsed=0, steps=0, next=pace, came=0;
+    const ran=new Float64Array(ny), fell=new Float64Array(holes.length), record=()=>({inflow:0,edge:new Float64Array(ny),holes:new Float64Array(holes.length)});
+    const k1=new Float64Array(n), k2=new Float64Array(n), base=new Float64Array(n), first=record(), second=record();
     let settled=false;
     while(elapsed<seconds){
       if(++steps>MAX_FILM_STEPS)fail('a step needs more than '+MAX_FILM_STEPS+' smaller ones');
@@ -335,14 +341,19 @@ export function createFilm(source,options={}){
       const share=dt===remaining?seconds:elapsed+dt;
       if(!(share>elapsed))fail('the clock stands still');
       const a=(1-GAMMA)*dt, b=GAMMA*dt;
-      came+=a*first.inflow+b*second.inflow;ran+=a*first.outflow+b*second.outflow;fell+=a*first.fallen+b*second.fallen;
+      came+=a*first.inflow+b*second.inflow;
+      for(let j=0;j<ny;j++)ran[j]+=a*first.edge[j]+b*second.edge[j];
+      for(let k=0;k<fell.length;k++)fell[k]+=a*first.holes[k]+b*second.holes[k];
       H=Y2;elapsed=share;
       const factor=gap>0?.8*Math.sqrt(tolerance*scale/gap):3, wanted=dt*Math.min(3,Math.max(.3,factor));
       // A step cut short by the end of the window says nothing against longer ones.
       next=dt===remaining&&next>dt?Math.max(wanted,next):wanted;
     }
-    h=H;tick++;time+=seconds;entered+=came;left+=ran;fallen+=fell;exchanged+=received;pace=next;
-    return {tick,time,steps,inflow:came,outflow:ran,fall:fell,exchange:received,...ledger()};
+    let outflow=0, fall=0;
+    for(const v of ran)outflow+=v;
+    for(const v of fell)fall+=v;
+    h=H;tick++;time+=seconds;entered+=came;left+=outflow;fallen+=fall;exchanged+=received;pace=next;
+    return {tick,time,steps,inflow:came,outflow,fall,exchange:received,edge:ran,holes:fell,...ledger()};
   }
   const books=()=>({entered,left,exchanged,fallen});
   function ledger(){

@@ -305,6 +305,14 @@
       "types": "./src/film.d.ts",
       "import": "./src/film.js"
     },
+    "./porous-medium": {
+      "types": "./src/porous-medium.d.ts",
+      "import": "./src/porous-medium.js"
+    },
+    "./liquid-sides": {
+      "types": "./src/liquid-sides.d.ts",
+      "import": "./src/liquid-sides.js"
+    },
     "./coupled-world": {
       "types": "./src/coupled-world.d.ts",
       "import": "./src/coupled-world.js"

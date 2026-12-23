@@ -53,6 +53,8 @@ export type FilmReceipt = FilmLedger & {
   steps: number;
   /** m³ during this step. */
   inflow: number; outflow: number; fall: number; exchange: number;
+  /** The same outflow for each row of cells, and the same fall for each hole. */
+  edge: Float64Array; holes: Float64Array;
 };
 export type FilmCheckpoint = {
   format: typeof FILM_FORMAT; producer: string; stateCodec: string; film: string;
@@ -67,9 +69,10 @@ export type Film = {
   readonly tick: number; readonly time: number;
   /**
    * One atomic step of 1e-9 to 3600 s. `exchange` is what cells receive before the film moves, in m³, below nothing what
-   * they give: one row at most for each. Throws, leaving the film as it was, when it cannot.
+   * they give: one row at most for each. `inflow` (m³/s) is what comes in uphill in this step, instead of the authored one.
+   * Throws, leaving the film as it was, when it cannot.
    */
-  advance(seconds: number, options?: {exchange?: readonly {cell: number; volume: number}[]}): FilmReceipt;
+  advance(seconds: number, options?: {exchange?: readonly {cell: number; volume: number}[]; inflow?: number}): FilmReceipt;
   ledger(): FilmLedger;
   /** Metres, for each cell: the mean over what is left of it. */
   thickness(): Float64Array;
