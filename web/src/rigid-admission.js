@@ -30,6 +30,12 @@ export function validateLinearVelocity(velocity){
     throw new RangeError('body `velocity` must be [x, y, z] in m/s with a speed of at most '+LINEAR_VELOCITY_LIMIT+' m/s');
   return velocity;
 }
+// Turned so fast, a point a metre from the axis goes at a thousand metres a second.
+export const ANGULAR_VELOCITY_LIMIT=1000;
+export function validateAngularVelocity(spin){
+  if(!tupleIn(spin,3,-ANGULAR_VELOCITY_LIMIT,ANGULAR_VELOCITY_LIMIT))throw new RangeError('body `spin` must be [x, y, z] in rad/s, each at most '+ANGULAR_VELOCITY_LIMIT);
+  return spin;
+}
 export const tupleIn=(a,n,min,max)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(v=>Number.isFinite(v)&&v>=min&&v<=max);
 export const isRotation=a=>tupleIn(a,4,-1,1)&&Math.abs(Math.hypot(...a)-1)<=1e-4;
 // Rapier preserves the f32 magnitude it is given here, so normalize validated
@@ -47,6 +53,15 @@ function checkPrimitive(shape,strict=false){
   if(shape?.kind==='cylinder'&&hasFields(shape,['kind','radius','halfHeight'])&&
      tupleIn([shape.radius,shape.halfHeight],2,.001,100))return Math.hypot(shape.radius,shape.halfHeight);
   throw new TypeError('Invalid body shape: expected box, sphere, capsule or cylinder');
+}
+
+/** The solid that a body is born with, when it is not that of its model: its shape, and what it is made of. */
+export function readSolid(solid){
+  if(!hasFields(solid,['shape','density','friction','restitution']))throw new TypeError('A solid of its own is a shape, a density, a friction and a restitution');
+  const {density,friction,restitution}=solid;
+  validateRigidShape(solid.shape);
+  if((density!==undefined&&!tupleIn([density],1,.01,25000))||(friction!==undefined&&!tupleIn([friction],1,0,1))||(restitution!==undefined&&!tupleIn([restitution],1,0,1)))throw new TypeError('Invalid solid of its own');
+  return structuredClone(solid);
 }
 
 // Validate pure authored data before creating any Rapier objects. All parts

@@ -1,7 +1,7 @@
 import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
-  validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
+  validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateAngularVelocity,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
@@ -700,11 +700,12 @@ export class PhysicsWorld{
   // Render-neutral rigid bodies; snapshots persist their Rapier handles.
   addRigidBody(id, spec) {
     if (!['string','number'].includes(typeof id) || this.props.has(id)) throw new TypeError('Invalid or duplicate body ID');
-    const {position, rotation=[0,0,0,1], velocity:authoredVelocity, fixed=false, kinematic=false, shape,
+    const {position, rotation=[0,0,0,1], velocity:authoredVelocity, spin, fixed=false, kinematic=false, shape,
       density=1, friction=.6, restitution=0, collisionGroups, sensor, contactEvents, canSleep}=spec;
     const velocity=authoredVelocity===undefined?[0,0,0]:authoredVelocity;
     const reach=fixed===true||kinematic===true?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
     validateLinearVelocity(velocity);
+    if(spin!==undefined){validateAngularVelocity(spin);if(fixed||kinematic)throw new TypeError('body `spin` is that of a dynamic body');}
     if(contactEvents!==undefined&&contactEvents!==true)throw new TypeError('body `contactEvents` must be true when present');
     if(canSleep!==undefined&&(canSleep!==false||fixed||kinematic))throw new TypeError('body `canSleep` is false on a dynamic body, or absent');
     if(!tupleIn(position,3,-reach,reach)||!isRotation(rotation)||
@@ -737,7 +738,7 @@ export class PhysicsWorld{
     });
     let desc=(fixed?R.RigidBodyDesc.fixed():kinematic?R.RigidBodyDesc.kinematicPositionBased():R.RigidBodyDesc.dynamic())
       .setTranslation(...position).setRotation(unitRotation(rotation));
-    if(!fixed&&!kinematic)desc=desc.setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep!==false);
+    if(!fixed&&!kinematic)desc=(spin===undefined?desc:desc.setAngvel({x:spin[0],y:spin[1],z:spin[2]})).setLinvel(...velocity).setCcdEnabled(true).setCanSleep(canSleep!==false);
     const body=this.world.createRigidBody(desc);
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);

@@ -444,12 +444,18 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
   };
   const around=query=>{
     live();
-    object(query,['center','halfExtents','maxTriangles',...FILTERS],'world surroundings');
-    const {center,halfExtents,maxTriangles=65_536}=query, filters=readFilters(query);
-    if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(halfExtents,3,0,QUERY_LIMIT)||!int(maxTriangles,1,1_048_576))throw new TypeError('Invalid world surroundings');
+    object(query,['center','halfExtents','within','maxTriangles',...FILTERS],'world surroundings');
+    const {center,halfExtents,within=0,maxTriangles=65_536}=query, filters=readFilters(query);
+    if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(halfExtents,3,0,QUERY_LIMIT)||!finite(within,0,1)||!int(maxTriangles,1,1_048_576))throw new TypeError('Invalid world surroundings');
     const low=center.map((v,k)=>v-halfExtents[k]), high=center.map((v,k)=>v+halfExtents[k]), solids=[];
+    const found=candidates(filters,[low,high]), had=new Set(found);
+    // And those that their present speed would bring there in that time.
+    if(within>0)for(const solid of moving){
+      const {velocity}=motionOf(solid);
+      if(velocity&&!had.has(solid)&&filters.reads(solid)&&!apart([low,high],solid.box.map((corner,far)=>corner.map((at,k)=>at+(far?Math.max(0,velocity[k]*within):Math.min(0,velocity[k]*within))))))found.push(solid);
+    }
     let left=maxTriangles;
-    for(const solid of candidates(filters,[low,high]).sort(inOrder)){
+    for(const solid of found.sort(inOrder)){
       const told={kind:solid.kind,id:solid.id,...(solid.limb?{limb:solid.limb}:{}),part:solid.part};
       if(!solid.mesh){solids.push({...told,shape:structuredClone(solid.shape),position:[...solid.position],rotation:[...solid.rotation],...motionOf(solid)});continue;}
       const corners=[];

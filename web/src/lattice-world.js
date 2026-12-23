@@ -3,7 +3,7 @@
 // once; between the two pass momentum and angular momentum, through a
 // coupling network, and what one gives the other gets.
 import {createCouplingNetwork} from './coupling-network.js';
-import {createSpringLattice} from './spring-lattice.js';
+import {createSpringLattice,stableStep} from './spring-lattice.js';
 import {placedShape,shapeDistance} from './convex-distance.js';
 import {indexMesh} from './mesh-index.js';
 import {MOTION_STEP} from './motion.js';
@@ -36,49 +36,67 @@ export const LATTICE_QUANTITIES=Object.freeze([Object.freeze({name:'momentum',un
 /**
  * A lattice as one side of a network, in three directions: it takes momentum node by node, in the middle of its tick,
  * and shows where its nodes are and how fast they are about to set out. `pace` is how many of its ticks a window has: a
- * pin named in `given.pins` gets there at a steady speed by the end of it. `given` may also hold `wind`, `forces`, and
- * `retire`, for the first tick of the window.
+ * pin named in `given.pins` gets there at a steady speed by the end of it. `given` may also hold `wind`, `forces`;
+ * `retire`, for the first tick of the window; `attach`, what is tied to what in this window; and `frame`, where the zero
+ * of places now stands: the lattice is told from there first.
  */
 export function latticeSide(spec,options={}){
   only(options,['id','pace'],'lattice side options');
   const {id='lattice',pace=1}=options;
   if(typeof id!=='string'||!int(pace,1,64))fail('invalid lattice side options');
-  const working=createSpringLattice(spec), scratch=createSpringLattice(spec), first=working.checkpoint(), n=spec.nodes.length, period=spec.dt;
+  const working=createSpringLattice(spec), scratch=createSpringLattice(spec), n=spec.nodes.length, period=spec.dt, first={frame:[0,0,0],...working.checkpoint()};
   const mass=Float64Array.from(spec.nodes,node=>node.mass), pinned=Uint8Array.from(spec.nodes,node=>node.pinned===true?1:0);
   const long=({a,b,rest})=>rest??size(minus(spec.nodes[a].position,spec.nodes[b].position)), inside=spec.links.reduce((sum,link)=>sum+.01*link.stiffness*long(link)*period,0);
+  const put=(lattice,{frame,...saved},how)=>{lattice.restore(saved,how);return lattice;};
   let latest=first;
-  const hold=state=>{if(state!==latest){working.restore(state);latest=state;}return working;};
-  const inputOf=(state,given={})=>{
-    only(given,['pins','wind','forces','retire'],'what is given to '+id);
-    const left=pace-state.tick%pace, {pins,retire,...rest}=given;
-    return {...rest,...(retire&&left===pace?{retire}:{}),
-      ...(pins?{pins:pins.map(({node,position})=>({node,position:position.map((v,k)=>state.positions[3*node+k]+(v-state.positions[3*node+k])/left)}))}:{})};
+  const hold=state=>{if(state!==latest){put(working,state);latest=state;}return working;};
+  // The same state told from another zero, made once.
+  const told=new WeakMap();
+  const from=(state,frame)=>{
+    if(!frame||frame.every((v,k)=>v===state.frame[k]))return state;
+    const was=told.get(state);
+    if(was?.frame.every((v,k)=>v===frame[k]))return was;
+    put(scratch,state).rebase(minus(frame,state.frame));
+    const next={frame:[...frame],...scratch.checkpoint()};
+    told.set(state,next);
+    return next;
+  };
+  // What a tick of the window is given, and the state it starts from.
+  const start=(state,given={})=>{
+    only(given,['pins','wind','forces','retire','attach','frame'],'what is given to '+id);
+    const {pins,retire,attach,frame,...rest}=given, at=from(state,frame), left=pace-at.tick%pace;
+    return {at,leaving:retire&&left===pace?retire:[],input:{...rest,...(pins?{pins:pins.map(({node,position})=>({node,position:position.map((v,k)=>at.positions[3*node+k]+(v-at.positions[3*node+k])/left)}))}:{})}};
   };
   return {
     id,observes:'lattice',period,exchanges:{momentum:n,'angular momentum':1},resolution:{period,nodes:n,links:spec.links.length},identity:working.signature+':'+pace,
     initial:()=>first,
     view(state,given){
-      const {retire,...input}=inputOf(state,given), gone=new Uint8Array(n);
-      for(const node of [...state.gone??[],...retire??[]])gone[node]=1;
-      return {nodes:n,mass,pinned,gone,position:state.positions,velocity:state.velocities,ahead:hold(state).ahead(input)};
+      const {at,leaving,input}=start(state,given), gone=new Uint8Array(n);
+      for(const node of [...at.gone??[],...leaving])gone[node]=1;
+      return {nodes:n,mass,pinned,gone,attach:given?.attach,position:at.positions,velocity:at.velocities,ahead:hold(at).ahead(input)};
     },
-    // The momentum of its free nodes, and what they took from pins, weight and wind.
+    // The momentum of its free nodes; what they took from pins, weight, wind and `forces`, less what left with those who left.
     amount(state){const sum=[0,0,0], left=new Set(state.gone??[]);for(let i=0;i<n;i++)if(!pinned[i]&&!left.has(i))for(let k=0;k<3;k++)sum[k]+=mass[i]*state.velocities[3*i+k];return {momentum:sum};},
-    supplied:state=>({momentum:state.ledger.impulse}),
+    supplied:({ledger})=>({momentum:minus(plus(ledger.impulse,ledger.forced),ledger.taken)}),
     // What its nodes have, signs aside, and what its links pass each other in a tick when they are a hundredth too long.
     scale(state){let sum=inside;for(let i=0;i<n;i++)if(!pinned[i])for(let k=0;k<3;k++)sum+=mass[i]*Math.abs(state.velocities[3*i+k]);return {momentum:[sum,sum,sum]};},
     advance(state,received,given){
-      const impulses=[], {momentum}=received;
+      const impulses=[], {momentum}=received, {at,leaving,input}=start(state,given);
       for(let i=0;i<n;i++)if(momentum[3*i]!==0||momentum[3*i+1]!==0||momentum[3*i+2]!==0)impulses.push({node:i,impulse:[momentum[3*i],momentum[3*i+1],momentum[3*i+2]]});
-      hold(state).step({...inputOf(state,given),impulses});
-      return latest=working.checkpoint();
+      hold(at).step({...input,...(leaving.length?{retire:leaving}:{}),impulses});
+      return latest={frame:at.frame,...working.checkpoint()};
     },
     encode:state=>structuredClone(state),
-    decode(saved,checkpointMigration){scratch.restore(saved,{checkpointMigration});return scratch.checkpoint();},
+    decode(saved,checkpointMigration){
+      if(!plain(saved)||!vec3(saved.frame))fail('invalid checkpoint');
+      return {frame:[...saved.frame],...put(scratch,saved,{checkpointMigration}).checkpoint()};
+    },
     /** Momentum, energy, account and pieces of a state, by a lattice of its own. */
-    measure(state){scratch.restore(state);return {momentum:scratch.momentum(),energy:scratch.energy(),account:scratch.account(),ledger:scratch.state().ledger,pieces:scratch.components().reduce((most,piece)=>Math.max(most,piece+1),0)};},
+    measure(state){put(scratch,state);return {momentum:scratch.momentum(),energy:scratch.energy(),account:scratch.account(),ledger:scratch.state().ledger,pieces:scratch.components().reduce((most,piece)=>Math.max(most,piece+1),0)};},
+    /** A state told from another zero of places; the same one if it is there already. */
+    from,
     /** The lattice at a state, to be read: not to be stepped. */
-    at(state){scratch.restore(state);return scratch;},
+    at:state=>put(scratch,state),
   };
 }
 
@@ -138,7 +156,7 @@ export function worldSide(world,options={}){
   }
   const around=(now,center,halfExtents,targets,excludeBodyIds)=>{
     const key=JSON.stringify([center,halfExtents,targets,excludeBodyIds]);
-    if(!now.near.has(key))now.near.set(key,world.around({center,halfExtents,targets,...(excludeBodyIds?.length?{excludeBodyIds}:{})}).solids);
+    if(!now.near.has(key))now.near.set(key,world.around({center,halfExtents,within:period,targets,...(excludeBodyIds?.length?{excludeBodyIds}:{})}).solids);
     return now.near.get(key);
   };
   const view=now=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),around:(...place)=>around(now,...place),areas:now.areas,home:k=>now.bodies[k],
@@ -282,14 +300,20 @@ export function bodiesOnLattice(options={}){
   only(options,['radius','friction','attach','targets','excludeBodyIds'],'contact options');
   const {radius=null,friction=0,attach=[],targets=['bodies','actors','terrain'],excludeBodyIds=[]}=options;
   if((radius!==null&&!finite(radius,1e-6,10))||!finite(friction,0,100)||!Array.isArray(attach)||!Array.isArray(targets)||!Array.isArray(excludeBodyIds))fail('invalid contact options');
-  const held=new Map();
-  for(const row of attach){
-    only(row,['node','body','point'],'attachment');
-    if(!int(row.node,0,4095)||held.has(row.node)||typeof row.body!=='string'||!vec3(row.point))fail('an attachment names a node once, a body and a point of it');
-    held.set(row.node,row.body);
-  }
+  const heldBy=rows=>{
+    const held=new Map();
+    if(!Array.isArray(rows)||rows.length>4096)fail('invalid attachments');
+    for(const row of rows){
+      only(row,['node','body','point'],'attachment');
+      if(!int(row.node,0,4095)||held.has(row.node)||typeof row.body!=='string'||!vec3(row.point))fail('an attachment names a node once, a body and a point of it');
+      held.set(row.node,row.body);
+    }
+    return held;
+  };
+  const always=heldBy(attach);
+  let asked=null, now=null;
   // The beads that could meet something within the tick: which, what, where and which way is out.
-  function contacts(net,world,dt,visit){
+  function contacts(net,world,dt,held,visit){
     const {nodes:n,pinned,gone,position:x,ahead:v}=net, low=[Infinity,Infinity,Infinity], high=[-Infinity,-Infinity,-Infinity];
     let fastest=0;
     for(let i=0;i<n;i++){
@@ -364,14 +388,19 @@ export function bodiesOnLattice(options={}){
       const bodyOf=k=>{if(k<0)return null;const body=world.body(k);return bodies[k]??={m:1/body.mass,I:body.inverse.flat(),c:body.center,v:[...body.velocity],w:[...body.spin]};};
       // How light a body is, at a place and along a direction.
       const light=({m,I},[a,b,c],[x,y,z])=>{const p=b*z-c*y, q=c*x-a*z, r=a*y-b*x;return m+p*(I[0]*p+I[1]*q+I[2]*r)+q*(I[3]*p+I[4]*q+I[5]*r)+r*(I[6]*p+I[7]*q+I[8]*r);};
-      for(const {node,body,point} of attach){
+      // What is tied in this window, if that was said; what always is, if not.
+      const ties=net.attach??attach;
+      if(net.attach&&net.attach!==asked){now=heldBy(net.attach);asked=net.attach;}
+      const held=net.attach?now:always;
+      for(const {node,body,point} of ties){
+        if(node>=net.nodes)fail('there is no node '+node);
         if(pinned[node]||gone[node])continue;
         const k=world.find(body);
         if(k<0)fail('nobody that can be pushed is called '+body);
         const now=world.body(k), own=bodyOf(k), place=plus(now.position,turned(now.rotation,point)), here=[x[3*node],x[3*node+1],x[3*node+2]], r=minus(here,now.center), w=1/mass[node];
         rows.push({tied:true,i:3*node,w,k,own,r,want:minus(place,here).map(d=>d/dt),weight:[[1,0,0],[0,1,0],[0,0,1]].map(n=>1/(w+light(own,r,n))),got:[0,0,0]});
       }
-      if(radius!==null)contacts(net,world,dt,(node,k,gap,out,base)=>{
+      if(radius!==null)contacts(net,world,dt,held,(node,k,gap,out,base)=>{
         const own=bodyOf(k), w=1/mass[node], r=own?[x[3*node]-own.c[0],x[3*node+1]-own.c[1],x[3*node+2]-own.c[2]]:STILL;
         rows.push({tied:false,i:3*node,w,k,own,r,out,base,least:gap>0?-gap/dt:-PUSH*gap/dt,weight:1/(w+(own?light(own,r,out):0)),pushed:0,got:[0,0,0]});
       });
@@ -421,6 +450,54 @@ export function bodiesOnLattice(options={}){
   };
 }
 
+// The axes of a symmetric 3 × 3 matrix (Jacobi), as columns, the longest first.
+function axesOf(A){
+  const a=A.map(row=>[...row]), V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let turn=0;turn<30;turn++)for(const [p,q] of [[0,1],[0,2],[1,2]]){
+    if(a[p][q]===0)continue;
+    const theta=(a[q][q]-a[p][p])/(2*a[p][q]), t=(theta<0?-1:1)/(Math.abs(theta)+Math.sqrt(theta*theta+1)), c=1/Math.sqrt(t*t+1), s=t*c;
+    if(!Number.isFinite(theta))continue;
+    for(let k=0;k<3;k++){const x=a[k][p], y=a[k][q];a[k][p]=c*x-s*y;a[k][q]=s*x+c*y;}
+    for(let k=0;k<3;k++){const x=a[p][k], y=a[q][k];a[p][k]=c*x-s*y;a[q][k]=s*x+c*y;}
+    for(let k=0;k<3;k++){const x=V[k][p], y=V[k][q];V[k][p]=c*x-s*y;V[k][q]=s*x+c*y;}
+  }
+  const axes=[0,1,2].sort((i,j)=>a[j][j]-a[i][i]).map(k=>[V[0][k],V[1][k],V[2][k]]);
+  axes[2]=cross(axes[0],axes[1]);
+  return axes;
+}
+// The quaternion that takes x, y and z to these three axes.
+function frameOf([a,b,c]){
+  const m=[[a[0],b[0],c[0]],[a[1],b[1],c[1]],[a[2],b[2],c[2]]], trace=m[0][0]+m[1][1]+m[2][2];
+  if(trace>0){const s=2*Math.sqrt(trace+1);return [(m[2][1]-m[1][2])/s,(m[0][2]-m[2][0])/s,(m[1][0]-m[0][1])/s,s/4];}
+  const i=m[0][0]>m[1][1]&&m[0][0]>m[2][2]?0:m[1][1]>m[2][2]?1:2, j=(i+1)%3, k=(i+2)%3, s=2*Math.sqrt(1+m[i][i]-m[j][j]-m[k][k]), q=[0,0,0,(m[k][j]-m[j][k])/s];
+  q[i]=s/4;q[j]=(m[j][i]+m[i][j])/s;q[k]=(m[k][i]+m[i][k])/s;
+  return q;
+}
+/**
+ * Beads that go on together as one solid: a box as long, as wide and as thick as they are, along their own axes, `radius`
+ * more on each side; a ball for one alone. It weighs what they weigh and has their momentum and their angular momentum;
+ * what they did among themselves is over, and `energy` tells the motion they had and the motion it has. The solid is
+ * where it will be `after` seconds later, flying free under `gravity`: what a World is told is born at the end of its step.
+ */
+export function rigidPiece(beads,{radius=.01,after=0,gravity=STILL}={}){
+  if(!Array.isArray(beads)||!beads.length||!finite(radius,.001,10)||!finite(after,0,1)||!vec3(gravity))fail('invalid piece');
+  const mass=beads.reduce((sum,bead)=>sum+bead.mass,0), sum=pick=>beads.reduce((all,bead)=>plus(all,pick(bead)),STILL);
+  const push=sum(({mass:m,velocity})=>velocity.map(v=>m*v)), turn=sum(({mass:m,position,velocity})=>cross(position,velocity).map(v=>m*v)), middle=sum(({mass:m,position})=>position.map(x=>m*x/mass));
+  const spread=[0,1,2].map(i=>[0,1,2].map(j=>beads.reduce((all,{mass:m,position:x})=>all+m*(x[i]-middle[i])*(x[j]-middle[j]),0)));
+  const alone=beads.length===1, axes=alone?[[1,0,0],[0,1,0],[0,0,1]]:axesOf(spread);
+  const reach=axes.map(axis=>beads.reduce(([low,high],{position})=>{const along=dot(axis,minus(position,middle));return [Math.min(low,along),Math.max(high,along)];},[Infinity,-Infinity]));
+  const half=reach.map(([low,high])=>(high-low)/2+radius), center=axes.reduce((at,axis,k)=>plus(at,axis.map(v=>v*(reach[k][0]+reach[k][1])/2)),middle);
+  const velocity=push.map(p=>p/mass), about=minus(turn,cross(center,push)), own=alone?[1,1,1].map(()=>.4*mass*radius*radius):[0,1,2].map(k=>mass/3*(dot(half,half)-half[k]*half[k]));
+  // How fast it turns with that angular momentum about its centre, as it now stands.
+  const spinIn=rotation=>turned(rotation,back(rotation,about).map((v,k)=>v/own[k]));
+  const now=frameOf(axes), later=spun(now,spinIn(now),after), long=Math.sqrt(later.reduce((all,v)=>all+v*v,0)), rotation=later.map(v=>v/long), spin=spinIn(rotation);
+  const was=beads.reduce((all,{mass:m,velocity:v})=>all+.5*m*dot(v,v),0), is=.5*mass*dot(velocity,velocity)+.5*dot(about,spinIn(now));
+  return {
+    solid:{shape:alone?{kind:'sphere',radius}:{kind:'box',halfExtents:half},density:alone?mass/(4/3*Math.PI*radius*radius*radius):mass/(8*half[0]*half[1]*half[2])},
+    position:center.map((v,k)=>v+velocity[k]*after+gravity[k]*after*after/2),rotation,velocity:velocity.map((v,k)=>v+gravity[k]*after),spin,energy:{was,is},
+  };
+}
+
 /**
  * Lattices in a World, stepped with it: `steps` of theirs to one of its own. Each has an `id`, a `spec` whose `dt` is that
  * share of a sixtieth of a second, and what `bodiesOnLattice` takes: the `radius` of its beads, their `friction`, and
@@ -431,17 +508,19 @@ export function createLatticeWorld(world,config,options={}){
   only(options,['checkpoint','checkpointMigration'],'options');
   const {steps=8,lattices}=config;
   if(!int(steps,1,64)||!Array.isArray(lattices)||!int(lattices.length,1,15))fail('expected 1 to 64 steps, and 1 to 15 lattices');
-  const dt=MOTION_STEP/steps, sides=new Map();
+  const dt=MOTION_STEP/steps, sides=new Map(), authored=new Map(lattices.map(row=>[row?.id,row]));
   const links=lattices.map(row=>{
     only(row,['id','spec','radius','friction','attach','targets','excludeBodyIds'],'lattice');
     const {id,spec,...contact}=row;
     if(!plain(spec)||Math.abs(spec.dt-dt)>1e-12*dt)fail('the lattice '+id+' steps every '+spec?.dt+' s, not '+dt);
     if(sides.has(id))fail('two lattices are called '+id);
+    const longest=stableStep(spec);
+    if(longest<dt)fail('the lattice '+id+' is too stiff or too light for '+steps+' steps: it needs '+Math.ceil(MOTION_STEP/longest));
     sides.set(id,latticeSide({...spec,dt},{id,pace:steps}));
     return {between:[id,'world'],quantities:LATTICE_QUANTITIES.map(({name})=>name),law:bodiesOnLattice(contact)};
   });
   const network=createCouplingNetwork({dt,quantities:LATTICE_QUANTITIES,sides:[...sides.values(),worldSide(world,{pace:steps})],links,scheme:'foreseen'},options);
-  const sideOf=id=>sides.get(id)??fail('no lattice is called '+id);
+  const sideOf=id=>sides.get(id)??fail('no lattice is called '+id), stands=id=>sideOf(id).from(network.peek(id),world.origin);
   return {
     manifest:network.manifest,
     get tick(){return network.tick;},
@@ -450,18 +529,31 @@ export function createLatticeWorld(world,config,options={}){
      * pins of a lattice, blows on it, pushes it. If the World refuses, no lattice has moved.
      */
     step(commands=[],options={},given={}){
-      if(Object.keys(given).some(id=>!sides.has(id)))fail('no lattice is called '+Object.keys(given).find(id=>!sides.has(id)));
-      const before=[...sides.keys()].map(id=>network.peek(id).intact), {told,passed}=network.advance(network.tick,{given:{...given,world:{commands,options}}});
+      for(const id of Object.keys(given))sideOf(id);
+      // All that is said in a step that moves the zero of the World is told from the new one; the lattices get there after it.
+      const frame=world.origin, by=options.origin?minus(options.origin,frame):[0,0,0], hands={world:{commands,options}};
+      for(const id of sides.keys())hands[id]={...given[id],frame,...(given[id]?.pins?{pins:given[id].pins.map(({node,position})=>({node,position:plus(position,by)}))}:{})};
+      const before=[...sides.keys()].map(id=>network.peek(id).intact), {told,passed}=network.advance(network.tick,{given:hands});
       return {tick:network.tick,receipt:told.world,lattices:Object.fromEntries([...sides.keys()].map((id,i)=>{
         const {intact}=network.peek(id);
         // What it gave the World, all together.
         return [id,{broken:intact.flatMap((flag,l)=>!flag&&before[i][l]?[l]:[]),given:passed[i].momentum}];
       }))};
     },
-    /** A lattice as it stands, to be read: `state()`, `energy()`, `components()`… */
-    lattice:id=>sideOf(id).at(network.peek(id)),
+    /** A lattice as it stands, told from the zero of the World, to be read: `state()`, `energy()`, `components()`… */
+    lattice:id=>sideOf(id).at(stands(id)),
     /** Where the nodes of a lattice are, three numbers each, and which of its links are whole: not to be written to. */
-    peek(id){sideOf(id);const {positions,velocities,intact,gone}=network.peek(id);return {positions,velocities,intact,gone:gone??[]};},
+    peek(id){const {positions,velocities,intact,gone}=stands(id);return {positions,velocities,intact,gone:gone??[]};},
+    /**
+     * A piece that hangs by nothing any more, ready to be a rigid body of the World: give `nodes` to `retire` and `spawn`,
+     * with a name, to `spawns`, both in the next step. Pieces are numbered as `components()` numbers them.
+     */
+    piece(id,number){
+      const lattice=sideOf(id).at(stands(id)), names=lattice.components(), nodes=names.flatMap((piece,i)=>piece===number?[i]:[]), {spec,radius}=authored.get(id), {positions,velocities}=lattice.state();
+      if(!nodes.length||nodes.some(i=>spec.nodes[i].pinned))fail('no piece '+number+' of '+id+' is free');
+      const {energy,solid,...spawn}=rigidPiece(nodes.map(i=>({mass:spec.nodes[i].mass,position:positions[i],velocity:velocities[i]})),{...(radius?{radius}:{}),after:MOTION_STEP,gravity:world.gravity});
+      return {nodes,energy,spawn:{atTick:world.tick,...spawn,solid}};
+    },
     report:()=>network.report(),
     /** With a checkpoint of the World at the same tick, all there is. */
     checkpoint:()=>network.checkpoint(),

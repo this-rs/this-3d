@@ -87,7 +87,7 @@ function readSpec(spec){
   return {dt,gravity:[...gravity],integrator,nodes:readNodes,links:readLinks,
     ...(readBends.length?{bends:readBends}:{}),...(readFaces.length?{faces:readFaces}:{}),...(readAir?{air:readAir}:{}),...(readContact?{contact:readContact}:{})};
 }
-const SUMS=['external','pins','wind','dissipated','released','folded','collided','handed','scheme'];
+const SUMS=['external','pins','wind','dissipated','released','folded','collided','handed','reframed','scheme'];
 const STILL=[0,0,0];
 
 /**
@@ -124,14 +124,14 @@ export function createSpringLattice(source,options={}){
   // And a face lies between three.
   const around=faces.map(([a,b,c])=>[at.get(pairOf(a,b))??-1,at.get(pairOf(b,c))??-1,at.get(pairOf(a,c))??-1]);
   const spans=k=>{const [p,q,r]=around[k];return (p<0||intact[p])&&(q<0||intact[q])&&(r<0||intact[r])&&!gone[faces[k][0]];};
-  const ledger={external:0,pins:0,wind:0,dissipated:0,released:0,folded:0,collided:0,handed:0,scheme:0,impulse:[0,0,0]};
+  const ledger={external:0,pins:0,wind:0,dissipated:0,released:0,folded:0,collided:0,handed:0,reframed:0,scheme:0,impulse:[0,0,0],forced:[0,0,0],taken:[0,0,0]};
   // What the free nodes get from the pinned ones and from the air, of the last forces, and the part of it no speed enters.
   const pull=[0,0,0], hold=[0,0,0], fixed=Uint8Array.from(nodes,node=>node.pinned?1:0);
   let tick=0, disposed=false;
   // A pinned node has no velocity of its own: it has one only during the tick that moves it.
   nodes.forEach((node,i)=>{x.set(node.position,3*i);if(!node.pinned)v.set(node.velocity,3*i);});
   const alive=()=>{if(disposed)throw new Error('spring lattice is disposed');};
-  const copyLedger=()=>({...ledger,impulse:[...ledger.impulse]});
+  const copyLedger=()=>structuredClone(ledger);
 
   // Of a link that softens: its stiffness once it has been stretched by `most`. Its tension falls in a straight line
   // from the strain where it starts to give to where it has taken its toughness.
@@ -261,7 +261,7 @@ export function createSpringLattice(source,options={}){
       elastic+=m*(gravity[0]*mean[3*i]+gravity[1]*mean[3*i+1]+gravity[2]*mean[3*i+2]);
       if(fixed[i])held+=reaction[3*i]*mean[3*i]+reaction[3*i+1]*mean[3*i+1]+reaction[3*i+2]*mean[3*i+2];
     }
-    for(const {node,force} of external)given+=force[0]*mean[3*node]+force[1]*mean[3*node+1]+force[2]*mean[3*node+2];
+    for(const {node,force} of external){given+=force[0]*mean[3*node]+force[1]*mean[3*node+1]+force[2]*mean[3*node+2];for(let k=0;k<3;k++)booked.forced[k]+=force[k]*h;}
     for(let k=0;k<faces.length;k++){
       const [a,b,c]=faces[k], o=3*k;
       blown+=gusts[o]*(mean[3*a]+mean[3*b]+mean[3*c])+gusts[o+1]*(mean[3*a+1]+mean[3*b+1]+mean[3*c+1])+gusts[o+2]*(mean[3*a+2]+mean[3*b+2]+mean[3*c+2]);
@@ -406,7 +406,7 @@ export function createSpringLattice(source,options={}){
     return Math.sqrt(cx*cx+cy*cy+cz*cz);
   };
   const bent=k=>{const by=chordOf(k)-sets[k];return .5*bends[k].stiffness*by*by;};
-  const emptyBook=()=>({conservative:0,dissipated:0,external:0,wind:0,pins:0,collided:0,impulse:[0,0,0]});
+  const emptyBook=()=>({conservative:0,dissipated:0,external:0,wind:0,pins:0,collided:0,impulse:[0,0,0],forced:[0,0,0]});
   // What the last forces were found for: they hold for as long as nothing they depend on has changed. And the first half
   // of a tick that was looked at, for the tick that follows with the same input.
   let laid=null, looked=null;
@@ -452,8 +452,10 @@ export function createSpringLattice(source,options={}){
       looked=null;
       const whole=retire.length?{intact:[...intact],gone:Uint8Array.from(gone)}:null;
       let handed=0;
+      const taken=[0,0,0];
       if(whole){
         const all=energy();
+        for(const node of retire)for(let k=0;k<3;k++)taken[k]+=mass[node]*v[3*node+k];
         for(const node of retire){gone[node]=1;held.fill(0,3*node,3*node+3);}
         for(let l=0;l<links.length;l++)if(intact[l]&&gone[links[l].a])intact[l]=false;
         free=undefined;laid=null;
@@ -488,7 +490,7 @@ export function createSpringLattice(source,options={}){
       // What springs and weight did, and what they have in store, part by the error of the scheme, which is told apart.
       if(kept===undefined){const {elastic,potential}=energy();kept=elastic+potential;}
       ledger.scheme+=booked.conservative+kept-begun;
-      for(let k=0;k<3;k++)ledger.impulse[k]+=booked.impulse[k];
+      for(let k=0;k<3;k++){ledger.impulse[k]+=booked.impulse[k];ledger.forced[k]+=booked.forced[k];ledger.taken[k]+=taken[k];}
       for(const {node} of pins)v[3*node]=v[3*node+1]=v[3*node+2]=0;
       // Rupture, judged where the tick ends, in link order. What the link held there leaves the model, and is counted;
       // so is what the bends along it held.
@@ -536,7 +538,7 @@ export function createSpringLattice(source,options={}){
     account(){
       alive();
       const {kinetic,elastic,potential}=energy();
-      return kinetic+elastic+potential+ledger.dissipated+ledger.released+ledger.folded+ledger.collided+ledger.handed-ledger.external-ledger.pins-ledger.wind-ledger.scheme;
+      return kinetic+elastic+potential+ledger.dissipated+ledger.released+ledger.folded+ledger.collided+ledger.handed-ledger.external-ledger.pins-ledger.wind-ledger.reframed-ledger.scheme;
     },
     /** Linear momentum of the free nodes and their angular momentum about the origin. */
     momentum(){
@@ -578,6 +580,16 @@ export function createSpringLattice(source,options={}){
       only(restoreOptions,['checkpointMigration'],'restore options');
       restore(saved,restoreOptions.checkpointMigration);
     },
+    /** Tell every place from another zero, `by` from the present one. What the weight has in store changes with it: that is `reframed`. */
+    rebase(by){
+      alive();
+      if(!vec3(by))fail('invalid rebase');
+      for(let i=0;i<n;i++){
+        for(let k=0;k<3;k++)x[3*i+k]-=by[k];
+        if(!gone[i])ledger.reframed+=mass[i]*(gravity[0]*by[0]+gravity[1]*by[1]+gravity[2]*by[2]);
+      }
+      laid=looked=null;
+    },
     dispose(){disposed=true;},
   };
   const leavers=()=>{const out=[];for(let i=0;i<n;i++)if(gone[i])out.push(i);return out;};
@@ -592,10 +604,9 @@ export function createSpringLattice(source,options={}){
     const left=saved.gone??[];
     if(!Array.isArray(left)||left.some((node,k)=>!int(node,0,n-1)||nodes[node].pinned||(k&&node<=left[k-1]))||links.some((link,l)=>saved.intact[l]&&(left.includes(link.a)||left.includes(link.b))))fail('invalid checkpoint');
     // The first builds counted fewer things: what they did not count was not there.
-    const {impulse,...sums}=plain(saved.ledger)?saved.ledger:{};
+    const {impulse,forced=[0,0,0],taken=[0,0,0],...sums}=plain(saved.ledger)?saved.ledger:{}, three=list=>Array.isArray(list)&&list.length===3&&list.every(value=>finite(value,-1e18,1e18));
     only(sums,SUMS,'checkpoint.ledger');
-    if(!['external','pins','dissipated','released'].every(name=>name in sums)||!Object.values(sums).every(value=>finite(value,-1e18,1e18))||!Array.isArray(impulse)||impulse.length!==3||
-       !impulse.every(value=>finite(value,-1e18,1e18)))fail('invalid checkpoint ledger');
+    if(!['external','pins','dissipated','released'].every(name=>name in sums)||!Object.values(sums).every(value=>finite(value,-1e18,1e18))||!three(impulse)||!three(forced)||!three(taken))fail('invalid checkpoint ledger');
     // A pinned node has no velocity of its own: a checkpoint that gives it one was not written here.
     for(let i=0;i<n;i++)if(nodes[i].pinned&&(saved.velocities[3*i]!==0||saved.velocities[3*i+1]!==0||saved.velocities[3*i+2]!==0))fail('invalid checkpoint');
     x.set(saved.positions);v.set(saved.velocities);laid=looked=null;
@@ -606,7 +617,7 @@ export function createSpringLattice(source,options={}){
     if(yields)sets.set(saved.sets);
     held.fill(0);if(saved.held)held.set(saved.held);
     for(const name of SUMS)ledger[name]=sums[name]??0;
-    ledger.impulse=[...impulse];
+    Object.assign(ledger,{impulse:[...impulse],forced:[...forced],taken:[...taken]});
     tick=saved.tick;
   }
   if(options.checkpoint!==undefined)restore(options.checkpoint,options.checkpointMigration);
