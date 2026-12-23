@@ -17,11 +17,11 @@ export type SceneEffects={
   object:Group;objects:ReadonlyMap<string,Object3D>;
   /** Particles each enabled emitter asked for and was given; absent when the scene declares no limit. */
   quota?:readonly {id:string;requested:number;granted:number}[];
-  /** Advances every enabled effect to `time` seconds; pure in (document, time) for particles, water and volumes. */
+  /** Advances every enabled effect to `time` seconds; pure in (document, time) for all but trails. A third argument is no longer read. */
   update(time:number,camera:Camera,options?:{viewportHeight?:number}):void;
-  /** Whether one of them has to know how far what it is drawn over is. */
-  readonly misty:boolean;
-  /** Before a picture that goes into that target, whose depth is of floats: mist ends at the surfaces that stand in it. */
+  /** Whether one of them has to know how far what it is drawn over is, and whether any of them showed at the last `update`. */
+  readonly misty:boolean;readonly shows:boolean;
+  /** Before a picture that goes into that target, whose depth is of floats: mist ends at the surfaces that stand in it, and what is under water is seen through it. */
   ready(renderer:WebGLRenderer,target:WebGLRenderTarget):void;
   /** Says what each that shows is, as of the last `update`, in the order of the document. Letters are a picture that only a page has. */
   layers(put:EffectLayers):void;

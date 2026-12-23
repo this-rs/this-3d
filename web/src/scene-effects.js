@@ -482,7 +482,8 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
       dips = arrange(camera);
     },
     ready(renderer, target) {
-      if (disposed) return;
+      // Where rays go through all of this by themselves, letters alone are seen through it here.
+      if (disposed || !drawn.visible && !items.some(item => item.lettered && item.shows)) return;
       if (misty) glance.ready(renderer, target);
       if (!dips) return;
       pool.draw(renderer, target, seen); shared.uniforms.uWet.value = true;

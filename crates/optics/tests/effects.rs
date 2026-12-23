@@ -146,7 +146,9 @@ fn mist_hides_by_how_much_of_it_there_is_on_the_way() {
     );
     // A sign in the middle of it is seen through half of it, and what is behind that through the other half as well.
     let mut both = mist(json!({}));
-    both.as_array_mut().unwrap().push(json!({"id":"sign","kind":"billboards","icon":"disc","color":"#00ff00","opacity":0.5}));
+    both.as_array_mut().unwrap().push(
+        json!({"id":"sign","kind":"billboards","icon":"disc","color":"#00ff00","opacity":0.5}),
+    );
     let half = |behind: Light| over([1.; 3], 1. - (-0.6f64).exp(), behind);
     let told = half(over([0., 1., 0.], 0.5, half(WALL)));
     near(along(both, [0., 0.], 0., &plain), told, "a sign in it");

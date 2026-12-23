@@ -324,8 +324,11 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   // A ray sees all of that by itself, and what it brings back is light already.
   // Letters are drawn over it by the page all the same.
   const mixes=light!=='traced'||(source.effects??[]).some(e=>e.enabled!==false&&e.text!==undefined), finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
+  // A canvas goes on looking at as many places of a pixel as it was first asked to: one that smooths what it shows cannot be
+  // told not to, and a scene that asks for one place is drawn apart then.
+  let apart=false;
   const composed=()=>{
-    if(!finished&&!(mixes&&veils.show()))return null;
+    if(!finished&&!apart&&!(mixes&&veils.show()))return null;
     if(!post){
       const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
       post=createPost(renderer,built.scene,built.camera,source.post,{samples,told:built.effects?.misty,before:target=>built.effects?.ready(renderer,target)});
@@ -403,6 +406,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     require(samples===1||samples===4,'samples','expected 1 or 4');
     const made=createTrackedRenderer(canvas,samples>1);
     renderer=made.renderer;tracker=made.tracker;
+    apart=samples===1&&renderer.getContext().getContextAttributes?.()?.antialias===true;
     // The context may have served another renderer: start from known GL state, not from what it left.
     renderer.resetState();
     applyClearColor();

@@ -55,7 +55,7 @@ async function main() {
           writes=[];view.render(t);
           out.drawImage(canvas,0,0);
           const pixels=out.getImageData(0,0,96,72).data;
-          const live=view.effects.objects.get('puff').geometry.instanceCount;
+          const live=view.effects.objects.get('puff').userData.alive;
           return {writes:[...writes],live,pixels};
         }
         const early=sample(.02), changed=sample(.20), full=sample(2.1), empty=sample(-1), replay=sample(.02);
@@ -69,9 +69,10 @@ async function main() {
     });
     console.log(JSON.stringify({version:browser.version(),...rows}));
     assert.deepEqual(rows.lives,[101,1001,10000,0,101]);
-    assert.deepEqual(rows.early,[101*12,101*16,101*4]);
-    assert.deepEqual(rows.changed,[1001*12,1001*16,1001*4]);
-    assert.deepEqual(rows.full,[10000*12,10000*16,10000*4]);
+    // Twelve numbers each, and nothing of those that are not there.
+    assert.deepEqual(rows.early,[101*48]);
+    assert.deepEqual(rows.changed,[1001*48]);
+    assert.deepEqual(rows.full,[10000*48]);
     assert.deepEqual(rows.empty,[]);
     assert.deepEqual(rows.replay,rows.early);
     assert.equal(rows.repeatPixels,0);

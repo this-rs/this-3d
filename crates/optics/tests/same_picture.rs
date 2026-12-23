@@ -68,6 +68,17 @@ fn unveiled(scene: &Value) -> Option<Value> {
     (!veils.is_empty()).then_some(left)
 }
 
+/// The scene with its water and without it, if it has any, before what comes after a picture.
+fn drained(scene: &Value) -> Option<[Value; 2]> {
+    let mut wet = scene.clone();
+    wet.as_object_mut().unwrap().remove("post");
+    let mut dry = wet.clone();
+    let effects = dry["effects"].as_array_mut()?;
+    let all = effects.len();
+    effects.retain(|effect| effect["kind"] != "water");
+    (effects.len() < all).then_some([wet, dry])
+}
+
 /// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
 fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     let source = frame["scene"].to_string();
@@ -106,6 +117,9 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     let seen = looks(&scenes);
     // What is behind a veil has its edges too.
     let behind = unveiled(&frame["scene"]).map(|scene| looks(&[(scene.to_string(), time)]));
+    // So has water, which is made of triangles and is no surface: it ends where it no longer changes anything.
+    let pools = drained(&frame["scene"]);
+    let pools = pools.map(|both| both.map(|scene| looks(&[(scene.to_string(), time)])));
     let count = |v: f64| (v / unit).round().max(0.) as u32;
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {
@@ -122,7 +136,15 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
                 look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
             })
         };
-        let edge = edged(&seen) || behind.as_ref().is_some_and(edged);
+        let shore = |pools: &[Vec<Image>; 2]| {
+            let wet = |step| {
+                let [with, without] = pools.each_ref().map(|l| l[place(step)].colour[index]);
+                (0..3).any(|k| (with[k] - without[k]).abs() > 1.)
+            };
+            steps().any(|step| wet(step) != wet([0, 0]))
+        };
+        let edge =
+            edged(&seen) || behind.as_ref().is_some_and(edged) || pools.as_ref().is_some_and(shore);
         let reach = if edge || frame["slack"] == 0.5 {
             HALF
         } else {
