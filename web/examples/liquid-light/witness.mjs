@@ -154,3 +154,23 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
   await call('dispose');
   return tidy(report);
 }
+
+/**
+ * What a frame costs, by the way its clear bodies are drawn: ripples that fill a picture of 1080 × 720, smooth and rough, and
+ * three bodies of glass in one of 1440 × 720, whose light on the floor is followed once, or again in each frame as one of them
+ * moves. Milliseconds, the middle one of `frames`.
+ */
+export async function liquidLightCost(call, scenes, {frames = 60} = {}) {
+  const [ripples, glass] = ['ripples', 'glass'].map(name => whole(scenes).find(frame => frame.name === name).scene), rows = [];
+  const without = scene => { const plain = structuredClone(scene); for (const light of plain.lights) delete light.shadow?.caustics; return plain; };
+  const rough = structuredClone(ripples); rough.materials.find(({id}) => id === 'liquid').roughness = .5;
+  for (const [what, scene, size, options, more] of [
+    ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {transmission: 'followed'}], ['rough ripples, followed, 16 facets', rough, [1080, 720], {transmission: 'followed'}],
+    ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {transmission: 'followed'}],
+    ['glass, followed, its light gathered', glass, [1440, 720], {transmission: 'followed'}], ['the same, a body moves', glass, [1440, 720], {transmission: 'followed'}, {moving: 'b-ball'}]]) {
+    const {renderer} = await call('mount', scene, ...size, options);
+    rows.push({what, size, ...await call('cost', {frames, ...more}), renderer});
+  }
+  await call('dispose');
+  return {unit: 'ms', frames, renderer: rows[0].renderer, rows: tidy(rows.map(({renderer, ...row}) => row))};
+}

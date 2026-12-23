@@ -1491,9 +1491,18 @@ dependencies = [
  "serde_json",
  "this-3d-json",
  "this-3d-lattice",
+ "this-3d-liquid",
  "this-3d-optics",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "this-3d-liquid"
+version = "0.1.0"
+dependencies = [
+ "this-3d-json",
+ "this-3d-lattice",
 ]
 
 [[package]]

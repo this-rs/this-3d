@@ -41,3 +41,6 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
           cd web
           node scripts/liquid-cost.mjs
+      - name: The light of a liquid on a graphics processor, in three engines, and what a frame of it costs
+        working-directory: web
+        run: node scripts/liquid-light-browser.mjs blink gecko webkit --gpu --cost

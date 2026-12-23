@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tray · Leptos · This 3D</title>
+<style>
+  :root {color-scheme:dark; font:15px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {max-width:900px; margin:auto; padding:clamp(14px,4vw,36px)}
+  small {font:600 .81rem ui-monospace,monospace; color:#6fe2d7; letter-spacing:.11em}
+  h1 {margin:0 0 18px; font-size:clamp(1.5rem,4vw,2rem); letter-spacing:-.04em}
+  main {padding:16px; background:#101f2a; border:1px solid #2e414e; border-radius:14px; text-align:center}
+  canvas {display:block; margin:auto; max-width:100%; height:auto; border-radius:8px}
+  p {display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin:14px 0; color:#b4c7d2}
+  label {display:flex; align-items:center; gap:8px; flex:1 1 260px}
+  input {flex:1; min-width:0; accent-color:#6fe2d7}
+  output {min-width:3.5em; font-variant-numeric:tabular-nums}
+  button {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+  button:hover,button[aria-pressed=true] {border-color:#6fe2d7; color:#6fe2d7}
+  button:focus-visible,input:focus-visible {outline:2px solid #ffab66; outline-offset:3px}
+  [role=status] {color:#ffbc83}
+</style>
+<link rel="icon" href="data:,">
+<script type="importmap">
+{"imports":{
+  "three":"../../../web/node_modules/three/build/three.module.js","three/addons/":"../../../web/node_modules/three/examples/jsm/",
+  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js"
+}}
+</script>
+<small>THIS 3D / LEPTOS</small>
+<h1>A film on a tray, stepped in Rust</h1>
+<main></main>
+<p>Drawn by <button id="rust" aria-pressed="true">the Rust tracer</button> <button id="three" aria-pressed="false">Three</button></p>
+<p><label>Time <input id="time" type="range" min="0" max="200" step="2" value="40"> <output></output></label>
+  <label>Eye <input id="eye" type="range" min="0" max="75" step="5" value="50"> <output></output></label></p>
+<p id="told" aria-live="polite"></p>
+<script type="module">
+import init, {TrayView, primarySurfaces} from '../target/browser/scene.js';
+import {createThreeMount} from '../three.js';
+
+const main = document.querySelector('main'), slope = 10*Math.PI/180;
+/** From the frame of the tray, x down it, y off it and z across, to the world. */
+const world = ([x, y, z]) => [x*Math.cos(slope)+y*Math.sin(slope), y*Math.cos(slope)-x*Math.sin(slope), z];
+/** A striped tray under a lamp, and the coupon that drinks flush with it, seen `degrees` off the vertical. The film is put in it by Rust. */
+function stage(degrees) {
+  const turn = degrees*Math.PI/180, from = [.25, .97], target = [.29, -.05, .15], far = .72;
+  // Flush: what lies on the tray stands out of it by a hundredth of a millimetre.
+  const plate = (id, material, high, [x, z], [width, depth]) => ({id, position:world([x, high-.005, z]), rotation:[0, 0, -10], primitive:{kind:'box', width, height:.01, depth}, material, receivesShadow:true});
+  const matte = (id, baseColor) => ({id, baseColor, roughness:1, ior:1});
+  return {version:'2',
+    camera:{kind:'perspective', position:[target[0]+far*Math.sin(turn)*from[0], target[1]+far*Math.cos(turn), target[2]+far*Math.sin(turn)*from[1]], target, up:[0, Math.sin(turn), -Math.cos(turn)], fov:40, near:.05, far:5},
+    lights:[{kind:'ambient', intensity:.5}, {kind:'directional', direction:[.35, -1, -.3], intensity:2.4, castsShadow:true, shadowExtent:1, shadow:{mapSize:2048, caustics:true}}],
+    materials:[matte('slate', [.12, .17, .24]), matte('chalk', [.8, .77, .7]), matte('clay', [.6, .27, .15])],
+    nodes:[plate('a-tray', 'slate', 2e-5, [.3, .15], [.64, .34]), ...Array.from({length:16}, (_, k) => plate('a-tray-'+String(k).padStart(2, '0'), 'chalk', 3e-5, [.04*k, .15], [.02, .336])),
+      plate('b-coupon', 'clay', 4e-5, [.3, .15], [.1, .1])]};
+}
+const frame = () => new Promise(requestAnimationFrame);
+await init();
+
+if (location.search === '?witness') {
+  // The film of the same recipe in JavaScript, in the same documents. What is judged is judged elsewhere.
+  const {filmReference} = await import('../../../web/examples/film-optics/film.mjs');
+  const {filmMaterial, filmSceneNode} = await import('../../../web/presentation/film-scene.js');
+  const {TRAY, trayRecipe} = await import('../../../web/support/tray-recipe.mjs');
+  const drink = {ior:1.333, attenuationColor:[.25, .55, .9], attenuationDistance:2e-3, thickness:1.5e-3};
+  const twin = (doc, recipe) => {
+    const {thickness, tick} = recipe.port.side('film'), field = {nx:recipe.nx, ny:recipe.ny, dx:TRAY.length/recipe.nx, dy:TRAY.width/recipe.ny, thickness, tick};
+    const {node} = filmSceneNode(field, {id:'c-film', slope:TRAY.slope, material:'liquid'});
+    return JSON.stringify({...doc, materials:[...doc.materials, filmMaterial({id:'liquid', ...drink})], nodes:[...doc.nodes, {...node, castsShadow:true}]});
+  };
+  // Rows from the top, three bytes a pixel. The view draws in a frame of its own: what WebGL drew is read before it is shown.
+  const rgb = (rgba, width, height, below) => Array.from({length:3*width*height}, (_, i) => {
+    const pixel = Math.floor(i/3), y = Math.floor(pixel/width);
+    return rgba[4*((below ? height-1-y : y)*width+pixel%width)+i%3];
+  });
+  let way = 'followed', drawn = null, mounts = 0, disposals = 0;
+  const three = (canvas, json, width, height) => {
+    const dispose = createThreeMount({transmission:way})(canvas, json, width, height), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    drawn = rgb(raw, width, height, true);
+    mounts++;
+    return () => { dispose(); disposals++; };
+  };
+  // The film that the renderers have been held to since it was first drawn, at three incidences; then the page's own, under its lamp.
+  const reference = filmReference(), without = doc => ({...doc, materials:doc.materials.slice(0, -1), nodes:doc.nodes.slice(0, -1)});
+  const cases = [...reference.frames.map(({name, scene}) => ({name, seconds:45, flooded:true, size:[192, 96], doc:without(scene)})),
+    ...[[40, 50], [200, 20]].map(([seconds, eye]) => ({name:`tray-${seconds}s-${eye}`, seconds, flooded:false, size:[360, 225], doc:stage(eye)}))];
+  window.witness = {
+    names:cases.map(({name}) => name),
+    async run(k) {
+      const {name, seconds, flooded, size:[width, height], doc} = cases[k];
+      const view = new TrayView(main, JSON.stringify(doc), flooded, width, height, three), told = () => main.querySelector('[role=status]').textContent;
+      const recipe = trayRecipe(flooded ? {gravity:0, inflow:0, thickness:2e-3} : {});
+      for (let window = 0; window < Math.round(seconds/recipe.dt); window++) recipe.port.advance(window);
+      try {
+        view.run(seconds);
+        const written = view.show(JSON.stringify(doc));
+        await frame(); await frame();
+        const canvas = main.querySelector('canvas'), rust = rgb(canvas.getContext('2d').getImageData(0, 0, width, height).data, width, height);
+        const pictures = {};
+        for (way of ['followed', 'screen']) {
+          view.draw(true); await frame(); await frame();
+          pictures[way] = drawn; drawn = null;
+          view.draw(false); await frame(); await frame();
+        }
+        return {name, width, height, same:written === twin(doc, recipe), length:written.length, balance:Array.from(view.balance()), status:told(),
+          film:JSON.parse(written).nodes.map(({id}) => id).sort().indexOf('c-film')+1, ids:Array.from(primarySurfaces(written, width, height).subarray(0, width*height)), rust, ...pictures};
+      } finally { view.free(); await frame(); }
+    },
+    left:() => ({canvases:main.querySelectorAll('canvas').length, mounts, disposals}),
+  };
+} else {
+  const time = document.querySelector('#time'), eye = document.querySelector('#eye'), told = document.querySelector('#told');
+  const view = new TrayView(main, JSON.stringify(stage(+eye.value)), false, 720, 450, createThreeMount({transmission:'followed'}));
+  const show = () => {
+    time.nextElementSibling.value = time.value+' s';
+    eye.nextElementSibling.value = eye.value+'°';
+    view.run(+time.value);
+    view.show(JSON.stringify(stage(+eye.value)));
+    const [lies, drunk, gone] = Array.from(view.balance(), v => (1e6*v).toFixed(1)+' mL');
+    told.textContent = `On the tray ${lies} · in the coupon ${drunk} · gone through the opening ${gone}`;
+  };
+  time.oninput = eye.oninput = show;
+  for (const name of ['rust', 'three']) document.getElementById(name).onclick = () => {
+    view.draw(name === 'three');
+    for (const other of ['rust', 'three']) document.getElementById(other).setAttribute('aria-pressed', other === name);
+  };
+  show();
+}
+</script>

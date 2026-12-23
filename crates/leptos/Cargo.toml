@@ -46,6 +46,8 @@ leptos = { version = "0.8", default-features = false, features = ["ssr"] }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 serde_json = "1.0"
 this-3d-json = { path = "../json" }
+this-3d-lattice = { path = "../lattice" }
+this-3d-liquid = { path = "../liquid" }
 
 [[test]]
 name = "lattice"
