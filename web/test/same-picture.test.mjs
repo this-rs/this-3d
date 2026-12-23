@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {ShaderLib} from 'three';
-import {airText, airUrl, scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
+import {airText, airUrl, raysText, raysUrl, scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
 import {PATTERNS, UNIT, WIDTH, frames} from '../examples/same-picture/scenes.mjs';
 import {ASIDE, judge, limitsOf, moved, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
@@ -15,16 +15,14 @@ const read = url => JSON.parse(readFileSync(url, 'utf8'));
 const table = read(new URL('../../crates/optics/src/scene-table.json', import.meta.url)), tracer = read(new URL('../../crates/optics/tests/fixtures/same-picture-tracer.json', import.meta.url));
 
 test('the stored scenes are the ones the generator writes, and they say everything that a document can say of a surface', () => {
-  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()]]) assert.equal(readFileSync(url, 'utf8'), text, 'run node web/examples/same-picture/generate.mjs');
+  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, raysText()]]) assert.equal(readFileSync(url, 'utf8'), text, 'run node web/examples/same-picture/generate.mjs');
   const said = frames(), materials = said.flatMap(({scene}) => scene.materials), textures = said.flatMap(({scene}) => scene.textures ?? []).map(({procedural}) => procedural);
   for (const {scene} of said) validateSceneV2(scene);
   assert.deepEqual(said.map(({name}) => name), tracer.frames.map(({name}) => name));
-  // A clear body has its own scenes (`clear-bodies.md`): what a picture of it needs is not a field of its surface alone.
-  const elsewhere = new Set(['ior', 'transmission', 'thickness', 'attenuationColor', 'attenuationDistance']), used = list => new Set(list.flatMap(Object.keys));
-  const unsaid = (group, list) => table.fields[group].split(' ').filter(field => !elsewhere.has(field) && !used(list).has(field));
+  const used = list => new Set(list.flatMap(Object.keys)), unsaid = (group, list) => table.fields[group].split(' ').filter(field => !used(list).has(field));
   assert.deepEqual([unsaid('material', materials), unsaid('texture', said.flatMap(({scene}) => scene.textures ?? [])), unsaid('procedural', [...textures, ...PATTERNS])], [[], [], []]);
   for (const list of [textures, PATTERNS]) assert.deepEqual([...new Set(list.map(({type}) => type))].sort(), Object.keys(table.procedural.types).sort());
-  assert.deepEqual([...new Set(materials.map(({alphaMode}) => alphaMode))].sort(), ['blend', 'mask', undefined]);
+  assert.deepEqual([...new Set(materials.map(({alphaMode = 'opaque'}) => alphaMode))].sort(), ['blend', 'mask', 'opaque']);
   // Every solid that can wear a texture does, and is seen from two sides.
   const worn = said.filter(({name}) => name.startsWith('wrapped')).map(({scene}) => scene.nodes.map(({primitive}) => primitive.kind));
   assert.deepEqual(worn, [0, 1].map(() => Object.keys(table.primitives).filter(kind => kind !== 'arrow').sort((a, b) => worn[0].indexOf(a) - worn[0].indexOf(b))));
@@ -41,8 +39,8 @@ test('they say everything that a document can say of what is around its surfaces
 });
 
 test('the measure of a picture against another: what the tracer drew passes, a pixel aside or a byte too many does not', () => {
-  for (const stored of tracer.frames) {
-    const traced = unpack(stored, UNIT), limits = limitsOf(187, stored.name), told = judge(traced, traced.colour, limits);
+  for (const stored of tracer.frames) for (const way of ['screen', 'traced', 'view']) {
+    const traced = unpack(stored, UNIT), limits = limitsOf(187, stored.name, way), told = judge(traced, traced.colour, limits);
     assert.deepEqual([told.beyond.length, told.stray.length, told.middle], [0, 0, 0], stored.name);
     assert.equal(told.pixels + told.edges, traced.ids.length);
     const brighter = traced.colour.map(value => value + limits.strict + 1);
@@ -52,6 +50,9 @@ test('the measure of a picture against another: what the tracer drew passes, a p
   }
   // Before its version 186 Three drew by another law: its limits are wider, and said apart.
   assert.ok(limitsOf(183, 'matters').strict > 10 * limitsOf(187, 'matters').strict && limitsOf(183, 'cut').strict > limitsOf(187, 'cut').strict);
+  // The law of rays is the tracer's, whatever its version, and a view has no triangle in the place of a round side.
+  for (const way of ['traced', 'view']) assert.deepEqual(limitsOf(183, 'matters', way), limitsOf(187, 'matters', way));
+  assert.ok(limitsOf(187, 'matters', 'traced').strict < limitsOf(187, 'matters').strict && limitsOf(187, 'matters', 'view').edge < limitsOf(187, 'matters', 'traced').edge);
 });
 
 test('a projected material with holes casts the shadow of its holes, and no other needs a program of its own for it', () => {

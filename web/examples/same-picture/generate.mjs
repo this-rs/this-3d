@@ -5,6 +5,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {proceduralPixels} from '../../src/procedural-texture.js';
 import {createRays} from '../../src/rays-scene.js';
+import {toldOf} from '../../src/rays-view.js';
 import {buildSceneV2} from '../../src/scene-v2.js';
 import {skyLight, skyOf, sunLamp} from '../../src/sky.js';
 import {toneCurve} from '../../src/tone-curve.js';
@@ -28,15 +29,17 @@ export function airText() {
   return JSON.stringify({skies: said('sky').filter(skyOf).map(sky), tones: said('toneMapping').map(tone)}) + '\n';
 }
 
-/** Some of those scenes as `rays-shader.js` reads them: every solid, every matter and every lamp, four numbers a row. */
-const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough'];
+/** Some of those scenes as `rays-shader.js` reads them: every solid, every matter and every lamp, four numbers a row, and what a view of them is told. */
+const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense'];
 export function raysText() {
   const written = ({name, scene}) => {
     const built = buildSceneV2(scene);
-    built.scene.updateMatrixWorld(true);
-    const rays = createRays(scene, built.objects, built.scene), features = rays.update(), {raData, raFrom, raMany, raClear} = rays.set, {data} = raData.value.image;
-    const [solids, , matters, lamps] = raFrom.value, [count, clear, lit] = raMany.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), value => Number(value.toPrecision(8))));
-    const told = {name, features, solids: rows(solids, 7 * count), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear)};
+    built.scene.updateMatrixWorld(true); built.camera.updateMatrixWorld(true);
+    const short = value => Number(value.toPrecision(8)), rays = createRays(scene, built.objects, built.scene), features = rays.update(), {raData, raFrom, raMany, raClear} = rays.set, {data} = raData.value.image;
+    const [solids, , matters, lamps] = raFrom.value, [count, clear, lit] = raMany.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), short));
+    const told = {name, features, solids: rows(solids, 7 * count), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear),
+      // Where each list starts is each one's own.
+      uniforms: toldOf(scene, built, rays, {width: WIDTH, height: HEIGHT}).filter(([name]) => name !== 'raFrom' && name !== 'raClear').map(([name, value]) => [name, typeof value === 'number' ? [short(value)] : Array.from(value, name === 'raEven' ? Number : short)])};
     rays.dispose(); built.dispose();
     return told;
   };

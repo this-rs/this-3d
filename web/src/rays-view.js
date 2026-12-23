@@ -1,6 +1,12 @@
 // A whole picture drawn by `rays-shader.js`, for a host that has a WebGL 2 context and nothing else: a page
 // (`optics-gpu.js`), and Rust (crates/optics/src/gpu.rs reads this file, crates/leptos draws with it). A program is `HEAD`, the
 // law of the sky if there is one (`sky-shader.js`), the law of rays, `AROUND` if a sky lights the scene, then `VIEW`.
+import {Color} from 'three';
+import {orthographicFrustum} from './camera.js';
+import {evenly} from './clear-light.js';
+import {DEFAULT_CLEAR} from './scene-environment.js';
+import {skyOf} from './sky.js';
+
 export const HEAD = String.raw`precision highp float;
 precision highp int;
 `;
@@ -117,3 +123,28 @@ void main() {
   mpLight = vec4(sum / whole, 1.);
 }
 `;
+
+/** The curves of tones, by the number that `VIEW` knows them by; and how many levels a map of the light of a sky has past its first. */
+const TONES = ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'];
+export const LAST = 5;
+/** What the law of a sky is told by. */
+export const toldOfSky = sky => !sky ? [] : sky.day ? [['skySun', sky.sun.toArray()], ['skyMolecules', sky.molecules.toArray()], ['skyHaze', sky.haze.toArray()], ['skyBright', sky.bright]]
+  : [['skyZenith', sky.zenith.toArray()], ['skyHorizon', sky.horizon.toArray()], ['skyGround', sky.ground.toArray()]];
+/**
+ * What `VIEW` is told of an admitted document, `built` by `buildSceneV2` and written by `createRays`: each number or list of
+ * numbers by the name of its uniform, and `i` for those that are whole, `u` for words. crates/optics/src/gpu.rs tells the same.
+ */
+export function toldOf(source, built, rays, {width, height, samples = 1, facets = 16}) {
+  const {environment = {}} = source, {fog, background} = built.scene, {camera} = built, e = camera.matrixWorld.elements, axis = k => [e[4 * k], e[4 * k + 1], e[4 * k + 2]], [right, up, back] = [0, 1, 2].map(axis), eye = [e[12], e[13], e[14]], view = [width / 2, height / 2, height / 2, 0];
+  if (camera.isOrthographicCamera) {
+    // The middle of the picture is that of the frustum, and the rays are level: a pixel is as wide everywhere.
+    const f = orthographicFrustum(source.camera, width, height), zoom = source.camera.zoom ?? 1;
+    for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
+    view[3] = (f.top - f.bottom) / (zoom * height);
+  } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
+  const {raFrom, raMany, raClear} = rays.set, sky = skyOf(environment.sky);
+  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
+    ['raRight', right], ['raUp', up], ['raFront', back.map(v => -v)], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ...(sky ? toldOfSky(sky) : [['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()]]),
+    ['raSamples', samples, 'i'], ['raTone', TONES.indexOf(environment.toneMapping ?? 'none'), 'i'], ['raExposure', environment.exposure ?? 1],
+    ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : []), ...(environment.environmentLighting?.source === 'sky' && environment.sky ? [['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]] : [])];
+}

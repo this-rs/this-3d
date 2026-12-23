@@ -1,12 +1,15 @@
 import type {SceneV2} from './scene-schema.js';
 
 /**
- * Validate and snapshot the GPU subset of SceneV2. A perspective or
- * orthographic camera, up to 24 root primitives of any kind, 8 lights and one
- * visible glass volume, closed and convex: not a plane, a quad or an arrow.
- * No textures, alpha, meshes or scene graph.
+ * Validate and snapshot what the GPU path of the tracer draws: all that the
+ * tracer draws of a document, but for the light that clear bodies gather
+ * (`shadow.caustics`), which it refuses. No catalog assets, and no plane or
+ * quad that lets light through.
  */
 export function validateGpuOpticsScene(source:unknown): SceneV2;
+
+/** The fields of an admitted scene that this path does not draw, one `path: reason` each, as the tracer names its own. */
+export function unrenderedByGpuOptics(scene:SceneV2): string[];
 
 export type GpuOpticsRenderer = {
   /** Dimensions are physical pixels, limited to 4096 per side and 1,048,576 total. */
@@ -17,7 +20,8 @@ export type GpuOpticsRenderer = {
 };
 
 /**
- * Use a dedicated fresh WebGL2 canvas. This independent highp floating-point
- * tracer has no temporal filter. Edge pixels can differ from the CPU tracer.
+ * Use a dedicated fresh WebGL2 canvas. The law is that of the tracer, in single
+ * precision and with no temporal filter: its picture is the tracer's to a byte
+ * (docs/same-picture.md).
  */
 export function mountGpuOptics(canvas:HTMLCanvasElement):GpuOpticsRenderer;

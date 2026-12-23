@@ -603,7 +603,7 @@ fn lamp(light: &Light) -> [[f64; 4]; LAMP] {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     const DEMO: &str = include_str!("../../../web/examples/optics/scene.json");
     const SCENES: &str = include_str!("../tests/fixtures/same-picture-scenes.json");
@@ -663,6 +663,33 @@ mod tests {
             let features: BTreeSet<_> = features.split_whitespace().collect();
             for name in ["RA_MESHES", "RA_ARROWS", "RA_PATTERNS", "RA_CLEAR"] {
                 assert_eq!(has(name), features.contains(name), "{name}");
+            }
+            // A view of it is told the same, by the same names; where each list starts is each one's own.
+            let mut ours = BTreeMap::new();
+            scene.uniforms(|name, value| {
+                let list: Vec<f64> = match value {
+                    Uniform::Int(v) => vec![v.into()],
+                    Uniform::Ints(v) => v.iter().map(|&v| v.into()).collect(),
+                    Uniform::Words(v) => v.iter().map(|&v| v.into()).collect(),
+                    Uniform::Float(v) => vec![v.into()],
+                    Uniform::Vec2(v) => v.map(f64::from).to_vec(),
+                    Uniform::Vec3(v) => v.map(f64::from).to_vec(),
+                    Uniform::Vec4(v) => v.map(f64::from).to_vec(),
+                };
+                ours.insert(name.to_owned(), list);
+            });
+            ours.retain(|name, _| name != "raFrom" && name != "raClear");
+            let theirs: Vec<(String, Vec<f64>)> =
+                serde_json::from_value(told["uniforms"].clone()).unwrap();
+            let names: BTreeSet<_> = theirs.iter().map(|(name, _)| name).collect();
+            assert_eq!(ours.keys().collect::<BTreeSet<_>>(), names, "{name}");
+            for (uniform, theirs) in &theirs {
+                let ours = &ours[uniform];
+                let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 2e-6 * b.abs().max(1.);
+                assert!(
+                    ours.len() == theirs.len() && ours.iter().zip(theirs).all(near),
+                    "{name}, {uniform}: {ours:?} for {theirs:?}"
+                );
             }
         }
     }

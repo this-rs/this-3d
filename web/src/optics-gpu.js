@@ -1,21 +1,17 @@
 // The picture of the Rust tracer drawn by a graphics processor, in a canvas of its own: one triangle over it, and the law of
 // rays (`rays-view.js`) for each pixel. crates/leptos/src/gpu.rs does the same from Rust, with the same shaders. Three draws
 // nothing here: it says where the nodes of a document are.
-import {Color} from 'three';
-import {orthographicFrustum} from './camera.js';
-import {evenly} from './clear-light.js';
 import {createRays} from './rays-scene.js';
 import {RAYS} from './rays-shader.js';
-import {AROUND, HEAD, MAPS, VIEW} from './rays-view.js';
-import {DEFAULT_CLEAR} from './scene-environment.js';
+import {AROUND, HEAD, LAST, MAPS, VIEW, toldOf, toldOfSky} from './rays-view.js';
 import {validateSceneV2} from './scene-schema.js';
 import {buildSceneV2} from './scene-v2.js';
 import {DAY, SLOPE} from './sky-shader.js';
-import {skyOf, sunLamp} from './sky.js';
+import {skyOf} from './sky.js';
 
-const FACETS = 16, TONES = ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'];
-/** The light of a sky from all around: how wide its map is, and how many degrees of roughness it has past the first. */
-const WIDE = 256, LAST = 5;
+const FACETS = 16;
+/** How wide the map of the light of a sky is. */
+const WIDE = 256;
 
 /** Admits what this path draws, which is what the tracer draws but for the light that clear bodies gather, and detaches it. */
 export function validateGpuOpticsScene(source) {
@@ -26,6 +22,16 @@ export function validateGpuOpticsScene(source) {
     if (materials.get(material ?? mesh?.material)?.transmission > 0 && ['plane', 'quad'].includes(primitive?.kind)) throw new TypeError(`Glass requires a closed primitive: node ${id}`);
   }
   return scene;
+}
+
+/** The fields of an admitted document that this path does not draw, as the tracer names its own (`renderer.unrendered()`). */
+export function unrenderedByGpuOptics(scene) {
+  const skipped = 'accepted by the format, not rendered by this path', kinds = (scene.effects ?? []).filter(effect => effect.enabled !== false).map(effect => effect.kind), out = [];
+  for (const name of Object.keys(scene.post ?? {})) out.push(`post.${name}: ${skipped}`);
+  if (kinds.length) out.push(`effects (${kinds.length}: ${[...new Set(kinds)].sort().join(', ')}): ${skipped}`);
+  for (const [k, light] of (scene.lights ?? []).entries()) if (light.shadow?.softness > 0) out.push(`lights[${k}].shadow.softness: ${skipped}`);
+  for (const node of scene.nodes) if (node.label !== undefined) out.push(`nodes.${node.id}.label: ${skipped}`);
+  return out;
 }
 
 function programOf(gl, fragment, vertex = 'void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }') {
@@ -55,8 +61,6 @@ function tell(gl, {at}, values) {
   }
 }
 const lawOf = sky => sky ? sky.day ? DAY : SLOPE : '';
-const said = sky => !sky ? [] : sky.day ? [['skySun', sky.sun.toArray()], ['skyMolecules', sky.molecules.toArray()], ['skyHaze', sky.haze.toArray()], ['skyBright', sky.bright]]
-  : [['skyZenith', sky.zenith.toArray()], ['skyHorizon', sky.horizon.toArray()], ['skyGround', sky.ground.toArray()]];
 
 /** The light of a sky from all around, for each degree of roughness: a cube, drawn once. */
 function mapsOf(gl, sky, plain) {
@@ -80,7 +84,7 @@ function mapsOf(gl, sky, plain) {
   };
   gl.disable(gl.SCISSOR_TEST);
   gl.useProgram(drawn.program);
-  tell(gl, drawn, [...(sky ? said(sky) : [['skyPlain', plain]]), ['mpSource', 0, 'i']]);
+  tell(gl, drawn, [...(sky ? toldOfSky(sky) : [['skyPlain', plain]]), ['mpSource', 0, 'i']]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
@@ -151,19 +155,8 @@ export function mountGpuOptics(canvas) {
       texture(0, 'raData', gl.TEXTURE_2D, sheet(raData));
       if (features.includes('RA_MESHES')) texture(1, 'raMeshes', gl.TEXTURE_2D, sheet(raMeshes));
       if (features.includes('RA_PATTERNS')) { const {image} = raPatterns.value; texture(2, 'raPatterns', gl.TEXTURE_2D_ARRAY, () => gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, image.width, image.height, image.depth, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.data)); }
-      if (around) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_CUBE_MAP, maps); tell(gl, program, [['raSky', 3, 'i'], ['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]]); }
-      const {camera} = built, e = camera.matrixWorld.elements, axis = k => [e[4 * k], e[4 * k + 1], e[4 * k + 2]], [right, up, back] = [0, 1, 2].map(axis), front = back.map(v => -v), eye = [e[12], e[13], e[14]], view = [width / 2, height / 2, height / 2, 0];
-      if (camera.isOrthographicCamera) {
-        // The middle of the picture is that of the frustum, and the rays are level: a pixel is as wide everywhere.
-        const f = orthographicFrustum(scene.camera, width, height), zoom = scene.camera.zoom ?? 1;
-        for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
-        view[3] = (f.top - f.bottom) / (zoom * height);
-      } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
-      const tone = environment.toneMapping ?? 'none';
-      tell(gl, program, [['raFrom', rays.set.raFrom.value, 'i'], ['raMany', rays.set.raMany.value, 'i'], ...(features.includes('RA_CLEAR') ? [['raClear', rays.set.raClear.value, 'i'], ['raEven', evenly(FACETS), 'u']] : []),
-        ['raRight', right], ['raUp', up], ['raFront', front], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()],
-        ['raSamples', samples, 'i'], ['raTone', TONES.indexOf(tone), 'i'], ['raExposure', environment.exposure ?? 1], ...said(sky),
-        ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : [])]);
+      if (around) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_CUBE_MAP, maps); tell(gl, program, [['raSky', 3, 'i']]); }
+      tell(gl, program, toldOf(scene, built, rays, {width, height, samples, facets: FACETS}));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       alive();
       rendered = true;
