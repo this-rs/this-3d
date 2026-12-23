@@ -1,7 +1,9 @@
 // One corpus of liquids through crates/liquid and through its JavaScript twins:
 // coupons of every closure, handed all they ask for or less; films on trays of
 // any slope, given to and taken from; trays with a coupon, shut, sealed, off
-// the grid, at any stride; and what a renderer is handed of them. What comes of
+// the grid, at any stride; films with a surface that pulls, an edge of their
+// own, holes and islands; bodies of any closure and outline, wetted, drained,
+// dried and handed what they get; and what a renderer is handed. What comes of
 // them must be the same text, and so the same bits; what one refuses the other
 // must refuse, in the same words.
 import {equal, fail, ok} from 'node:assert/strict';
@@ -11,7 +13,9 @@ import {createCouplingNetwork} from '../web/src/coupling-network.js';
 import {CHECKPOINT_PRODUCER} from '../web/src/checkpoint-producer-generated.js';
 import {filmMaterial, filmSceneNode, filmTransmission} from '../web/presentation/film-scene.js';
 import {POROUS_FORMAT, createPorousCoupon} from '../web/src/porous-coupon.js';
+import {FILM_FORMAT, createFilm} from '../web/src/film.js';
 import {cosine, exponential, logarithm, power, sine} from '../web/src/portable-math.js';
+import {MEDIUM_FORMAT, createPorousMedium} from '../web/src/porous-medium.js';
 import {createThinFilm2D} from '../web/src/thin-film.js';
 import {VOLUME, trayRecipe} from '../web/support/tray-recipe.mjs';
 
@@ -58,6 +62,49 @@ for(let i=0;i<120;i++){
     light:{thickness:between(0,.01),cosIncidence:between(.01,1),ior:between(1,2.3),attenuationColor:many(3,()=>between(.05,1)),attenuationDistance:scale(-3,0)}});
 }
 
+// Second order: shapes anywhere on the grid, an edge of its own, a bed, a slip.
+const roundOf=(length,width,least)=>{const radius=between(least,.45*Math.min(length,width));return {x:between(radius,length-radius),y:between(radius,width-radius),radius};};
+const cornersOf=(length,width)=>{const n=whole(3,7), x=between(.3,.7)*length, y=between(.3,.7)*width, wide=between(.1,.28)*Math.min(length,width);let turn=between(0,6);const points=many(n,()=>{turn+=2*Math.PI/n*between(.7,1.2);const r=wide*between(.6,1);return [x+r*Math.cos(turn),y+r*Math.sin(turn)];});return {points:chance(.5)?points:points.reverse()};};
+const filmOf2=()=>{
+  const nx=whole(4,20), ny=whole(1,9), length=between(.05,.4), width=between(.03,.3), slope=chance(.2)?0:between(-.3,1), pulls=chance(.6), n=nx*ny, shapes=ny>2&&nx>5?whole(0,2):0, thick=between(1e-4,2e-3);
+  const [first,second]=[many(shapes>0?1:0,()=>chance(.5)?roundOf(length,width,1e-3):cornersOf(length,width)),many(shapes>1?1:0,()=>chance(.5)?roundOf(length,width,1e-3):cornersOf(length,width))];
+  return {format:FILM_FORMAT,nx,ny,length,width,slope,viscosity:scale(-5,-3),...(chance(.2)&&{gravity:between(0,12)}),...(pulls&&{tension:scale(-6,-4)}),...(pulls&&chance(.6)&&{contact:{...(chance(.8)&&{angle:between(0,.8)}),precursor:scale(-4.3,-3.5)}}),...(chance(.3)&&{slip:scale(-6,-4)}),
+    ...(chance(.2)&&{bed:many(n,()=>between(0,5e-4))}),...(slope>0&&chance(.4)&&{inflow:scale(-7.5,-6)}),...(slope>0&&chance(.4)&&{outlet:{from:between(0,.4)*width,to:between(.6,1)*width}}),...(first.length&&{holes:first}),...(second.length&&{islands:second}),...(chance(.3)&&{tolerance:scale(-4,-2)}),
+    ...(chance(.9)&&{thickness:chance(.4)?thick:many(n,()=>chance(.3)?0:between(0,thick))})};
+};
+for(let i=0;i<170;i++){
+  const spec=filmOf2(), n=spec.nx*spec.ny;
+  cases.push({kind:'film',spec,script:many(whole(2,7),()=>{const cells=many(n,c=>c).filter(()=>chance(.1));return {dt:scale(-2,.3),...(chance(.5)&&{exchange:cells.map(cell=>({cell,volume:chance(.03)?-1e-4:between(0,2e-8)}))}),...(spec.slope>0&&chance(.2)&&{inflow:scale(-7,-6)})};})});
+}
+for(let i=0;i<80;i++){
+  const wrong=filmOf2(), spoil=(key,value)=>{wrong[key]=value;}, disc={x:wrong.length/2,y:wrong.width/2,radius:wrong.width/9};
+  one([()=>spoil('format','x'),()=>spoil('nx',3),()=>spoil('ny',1.5),()=>spoil('length',null),()=>spoil('slope',2),()=>spoil('viscosity',0),()=>spoil('tension',2),()=>spoil('inflow',-1),()=>spoil('tolerance',1),()=>spoil('tide',1),()=>{delete wrong.tension;spoil('contact',{precursor:1e-4});},()=>spoil('contact',{precursor:1e-4,angel:1}),()=>spoil('contact',3),
+    ()=>spoil('bed',[1]),()=>spoil('bed',11),()=>spoil('thickness',[1]),()=>spoil('thickness',11),()=>spoil('outlet',{from:.1,to:0}),()=>{spoil('slope',-.1);delete wrong.outlet;spoil('inflow',1e-6);},()=>spoil('holes',3),()=>spoil('holes',[{x:0,y:0}]),()=>spoil('holes',[{x:0,y:0,radius:.01}]),()=>spoil('holes',[{points:[[0,0],[1,0]]}]),()=>spoil('holes',[{points:[[0,0],[1e-3,1e-3],[2e-3,2e-3]]}]),
+    ()=>spoil('islands',[{points:[[0,0],[1e9,0],[0,1e-3]]}]),()=>{spoil('holes',[disc]);spoil('islands',[disc]);},()=>{spoil('slope',.3);spoil('inflow',1e-6);spoil('holes',[]);spoil('islands',[{points:[[0,0],[wrong.length/wrong.nx,0],[wrong.length/wrong.nx,wrong.width],[0,wrong.width]]}]);}])();
+  cases.push({kind:'film',spec:wrong,script:[]});
+}
+const curveOf=()=>one([()=>({kind:'brooks-corey',entry:scale(2,4),lambda:between(.4,5),...(chance(.2)&&{power:between(1,12)})}),()=>({kind:'van-genuchten',suction:scale(2,4),n:between(1.2,8),...(chance(.2)&&{connectivity:between(-1,2)})}),()=>({kind:'gardner',suction:scale(2,4)}),()=>({kind:'haverkamp',suction:scale(2,4),beta:between(1.2,6),conduction:scale(2,4),gamma:between(1.5,9)})])();
+// One that holds more tightly than it draws in: the same curve, some times as strong.
+const tighterOf=closure=>{const by=between(1.1,3);return Object.fromEntries(Object.entries(closure).map(([key,v])=>[key,key==='entry'||key==='suction'||(closure.kind==='haverkamp'&&key==='conduction')?v*by:v]));};
+const bodyOf=()=>{
+  const nx=whole(1,6), ny=whole(1,5), dx=between(.005,.02), dy=between(.005,.02), closure=curveOf();
+  return {format:MEDIUM_FORMAT,nx,ny,dx,dy,thickness:between(2e-3,.05),layers:whole(1,8),porosity:between(.2,.8),permeability:chance(.5)?scale(-13,-10):many(3,()=>scale(-13,-10)),closure,...(chance(.35)&&{drying:tighterOf(closure)}),viscosity:scale(-3,-1),...(chance(.3)&&{density:between(700,1400)}),...(chance(.7)&&{gravity:chance(.5)?[0,0,-9.81]:[between(-5,5),between(-5,5),-9]}),
+    ...(nx*ny>3&&chance(.5)&&{footprint:chance(.5)?roundOf(nx*dx,ny*dy,.3*Math.min(nx*dx,ny*dy)):cornersOf(nx*dx,ny*dy)}),...(chance(.7)&&{saturation:between(0,1)}),...(chance(.2)&&{drained:true}),...(chance(.2)&&{tolerance:scale(-3,-1)})};
+};
+const told=(count,of)=>chance(.6)?of():many(count,of);
+for(let i=0;i<170;i++){
+  const spec=bodyOf();let model;try{model=createPorousMedium(spec);}catch{continue;}
+  const under=()=>Object.fromEntries(['top','bottom','rim'].filter(()=>chance(.6)).map(name=>{const n=model.faces(name).length;return [name,one([()=>({pressure:told(n,()=>chance(.2)?null:between(-3e3,1e3)),...(chance(.3)&&{share:told(n,()=>between(0,1))}),...(chance(.4)&&{open:true})}),()=>({open:true,...(chance(.5)&&{drying:scale(-8,-5)})}),()=>({drying:told(n,()=>scale(-8,-5))}),()=>({given:many(n,()=>chance(.3)?null:between(-1,2)*1e-11)})])()];}));
+  cases.push({kind:'body',spec,script:many(whole(2,6),()=>({dt:scale(-1,2),under:plainly(under())}))});
+}
+function plainly(sides){for(const what of Object.values(sides))if(typeof what.pressure!=='number'&&what.pressure===null)delete what.pressure;return sides;}
+for(let i=0;i<80;i++){
+  const wrong=bodyOf(), spoil=(key,value)=>{wrong[key]=value;};
+  one([()=>spoil('format','x'),()=>spoil('nx',0),()=>spoil('layers',300),()=>spoil('dx',0),()=>spoil('porosity',2),()=>spoil('viscosity',null),()=>spoil('permeability',[1,2]),()=>spoil('permeability',1),()=>spoil('gravity',[0,0]),()=>spoil('drained',1),()=>spoil('tolerance',1),()=>spoil('tide',1),()=>spoil('footprint',{x:0}),()=>spoil('footprint',{x:0,y:0,radius:1}),()=>spoil('saturation',2),()=>spoil('saturation',[1]),
+    ()=>spoil('closure',null),()=>spoil('closure',{kind:'sponge'}),()=>spoil('closure',{kind:'gardner',suction:0}),()=>spoil('closure',{kind:'gardner',suction:1,n:2}),()=>spoil('closure',{kind:'van-genuchten',suction:1,n:1}),()=>spoil('closure',{kind:'haverkamp',suction:1}),()=>spoil('closure',{kind:'brooks-corey',entry:1,lambda:99}),()=>{spoil('closure',{kind:'gardner',suction:100});spoil('drying',{kind:'gardner',suction:50});}])();
+  cases.push({kind:'body',spec:wrong,script:[]});
+}
+
 // --- The JavaScript side of each.
 const producer=CHECKPOINT_PRODUCER, plain=value=>JSON.parse(JSON.stringify(value));
 const run={
@@ -78,6 +125,25 @@ const run={
       return tryTo(()=>film.advance(dt,exchange?{exchange}:undefined),r=>[r.time,r.substeps,r.inflow,r.outflow,r.exchange,r.volume,r.residual]);
     });
     return {told,end:kept()};
+  },
+  film({spec,script}){
+    let film;try{film=createFilm(spec);}catch(error){return refused(error);}
+    const told=script.map(({dt,...given},at)=>{
+      if(at===Math.floor(script.length/2))film=createFilm(spec,{checkpoint:plain(film.checkpoint())});
+      return tryTo(()=>film.advance(dt,given),r=>({all:[r.time,r.steps,r.inflow,r.outflow,r.fall,r.exchange,r.volume,r.residual],edge:Array.from(r.edge),holes:Array.from(r.holes)}));
+    });
+    const {positions,indices}=film.surface();
+    return {told,room:Array.from(film.room()),wet:Array.from(film.wet()),positions:Array.from(positions),indices,end:film.checkpoint()};
+  },
+  body({spec,script}){
+    let body;try{body=createPorousMedium(spec);}catch(error){return refused(error);}
+    // What is not told of a face is no number.
+    const names=['top','bottom','rim'], numbers=v=>Array.isArray(v)?v.map(x=>x??NaN):v, read=under=>Object.fromEntries(Object.entries(under).map(([name,what])=>[name,Object.fromEntries(Object.entries(what).map(([key,v])=>[key,numbers(v)]))]));
+    const told=script.map(({dt,under},at)=>{
+      if(at===Math.floor(script.length/2))body=createPorousMedium(spec,{checkpoint:plain(body.checkpoint())});
+      return tryTo(()=>body.propose(dt,read(under)),proposal=>{const {taken,dried}=proposal, r=proposal.commit();return {all:[r.time,r.steps,r.came.top,r.came.bottom,r.came.rim,r.air,r.held,r.residual],taken:names.map(name=>Array.from(taken[name])),dried:names.map(name=>Array.from(dried[name]))};});
+    });
+    return {told,ground:body.ground().areas,faces:names.map(name=>body.faces(name).map(({column,layer,area,over,out,at})=>[column,layer,area,...(out?[over,...out,...at]:[])])),pressure:Array.from(body.pressure(),p=>Number.isFinite(p)?p:-1e300),end:body.checkpoint()};
   },
   tray({options,turns,windows}){
     const build=checkpoint=>{const {filmSide,couponSide,law,dt}=trayRecipe(options);return createCouplingNetwork({dt,quantities:[VOLUME],sides:[filmSide,couponSide],links:[{between:['film','coupon'],quantity:VOLUME.name,law}]},checkpoint?{checkpoint}:{});};
@@ -117,7 +183,7 @@ const root=fileURLToPath(new URL('..',import.meta.url)), own=process.env.THIS_3D
 const command=own?[own,[]]:['cargo',['run','--release','--locked','--quiet','-p','this-3d-liquid','--example','liquid_cases']];
 const done=spawnSync(command[0],command[1],{cwd:root,input:JSON.stringify({producer,cases}),encoding:'utf8',maxBuffer:1<<30});
 if(done.status!==0){console.error(done.stderr);process.exit(1);}
-const native=JSON.parse(done.stdout), tally={refusals:0,steps:0,partial:0,windows:0,passed:0,quads:0};
+const native=JSON.parse(done.stdout), tally={refusals:0,steps:0,partial:0,windows:0,passed:0,quads:0,filmSteps:0,fallen:0,bodySteps:0,dried:0};
 equal(native.length,cases.length);
 cases.forEach((each,at)=>{
   const mine=plain(run[each.kind](each)), label=each.kind+' '+at;
@@ -125,9 +191,11 @@ cases.forEach((each,at)=>{
   if(mine.refused||mine.told?.some(row=>row?.refused)||mine.node?.refused)tally.refusals++;
   if(each.kind==='coupon'&&mine.told){tally.steps+=mine.told.length;tally.partial+=each.script.reduce((sum,{share})=>sum+share.filter(v=>v<1).length,0);}
   if(each.kind==='thin'&&mine.told)tally.steps+=mine.told.reduce((sum,row)=>sum+(row.refused?0:row[1]),0);
+  if(each.kind==='film'&&mine.told)for(const row of mine.told)if(row.all){tally.filmSteps+=row.all[1];tally.fallen+=row.all[4]>0?1:0;}
+  if(each.kind==='body'&&mine.told)for(const row of mine.told)if(row.all){tally.bodySteps+=row.all[1];tally.dried+=row.all[5]>0?1:0;}
   if(each.kind==='tray'&&mine.end){tally.windows+=mine.end.tick;tally.passed+=mine.told.filter(row=>row.passed?.[0]>0).length;}
   if(each.kind==='scene')tally.quads+=mine.node?.quads??0;
 });
 // The corpus went through all of it.
-for(const [what,least] of Object.entries({refusals:140,steps:5000,partial:900,windows:2000,passed:900,quads:1200}))ok(tally[what]>=least,what+': '+tally[what]);
+for(const [what,least] of Object.entries({refusals:140,steps:5000,partial:900,windows:2000,passed:900,quads:1200,filmSteps:4000,fallen:80,bodySteps:4000,dried:60}))ok(tally[what]>=least,what+': '+tally[what]);
 console.log('Liquid parity: '+cases.length+' cases to the bit. '+Object.entries(tally).map(([what,many])=>what+' '+many).join(', ')+'.');

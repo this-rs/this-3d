@@ -4,7 +4,9 @@ use std::io::{self, Read};
 use this_3d_json::Value;
 use this_3d_lattice::Network;
 use this_3d_liquid::coupon::{self, Coupon};
+use this_3d_liquid::film::{self, Film};
 use this_3d_liquid::math::{cosine, exponential, logarithm, power, sine};
+use this_3d_liquid::medium::{self, Conditions, Each, FACINGS, Facing, Medium, Under};
 use this_3d_liquid::scene::{Field, Liquid, film_transmission, film_volume};
 use this_3d_liquid::thin_film::{self, ThinFilm};
 use this_3d_liquid::tray::{Draws, Tray};
@@ -146,6 +148,159 @@ fn thin(case: &Value) -> Value {
     object(vec![
         ("told", Value::List(told)),
         ("end", film.checkpoint()),
+    ])
+}
+
+fn film(case: &Value, producer: &str) -> Value {
+    let made = film::Spec::read(case.get("spec").expect("a spec")).and_then(Film::new);
+    let mut film = match made {
+        Ok(film) => film,
+        Err(error) => return refused(error),
+    };
+    let script = rows(case.get("script"));
+    let mut told = Vec::new();
+    for (at, row) in script.iter().enumerate() {
+        if at == script.len() / 2 {
+            let mut other = Film::new(film.spec().clone()).expect("the same");
+            let saved = film.checkpoint(producer);
+            other.set(&film.read_checkpoint(&saved, producer).expect("its own"));
+            film = other;
+        }
+        let passed = exchange(row.get("exchange"));
+        let inflow = row.get("inflow").map(|v| number(Some(v)));
+        told.push(match film.advance(number(row.get("dt")), &passed, inflow) {
+            Ok(receipt) => object(vec![
+                (
+                    "all",
+                    numbers([
+                        receipt.time,
+                        receipt.steps as f64,
+                        receipt.inflow,
+                        receipt.outflow,
+                        receipt.fall,
+                        receipt.exchange,
+                        receipt.ledger.volume,
+                        receipt.ledger.residual,
+                    ]),
+                ),
+                ("edge", numbers(receipt.edge)),
+                ("holes", numbers(receipt.holes)),
+            ]),
+            Err(error) => refused(error),
+        });
+    }
+    let surface = film.surface();
+    object(vec![
+        ("told", Value::List(told)),
+        ("room", numbers(film.room().iter().copied())),
+        (
+            "wet",
+            numbers(film.wet().into_iter().map(|wet| f64::from(u8::from(wet)))),
+        ),
+        ("positions", numbers(surface.positions)),
+        (
+            "indices",
+            numbers(surface.indices.into_iter().map(|i| i as f64)),
+        ),
+        ("end", film.checkpoint(producer)),
+    ])
+}
+
+fn each(value: Option<&Value>) -> Each {
+    match value {
+        None => Each::None,
+        Some(Value::List(list)) => Each::List(
+            list.iter()
+                .map(|v| match v {
+                    Value::Number(n) => *n,
+                    _ => f64::NAN,
+                })
+                .collect(),
+        ),
+        some => Each::All(number(some)),
+    }
+}
+fn conditions(value: Option<&Value>) -> Conditions {
+    let mut all = Conditions::default();
+    for side in FACINGS {
+        all.0[side as usize] = value.and_then(|v| v.get(side.name())).map(|what| Under {
+            pressure: each(what.get("pressure")),
+            share: each(what.get("share")),
+            open: what.get("open").map(|open| *open == Value::Bool(true)),
+            drying: each(what.get("drying")),
+            given: each(what.get("given")),
+        });
+    }
+    all
+}
+fn face_list(medium: &Medium, side: Facing) -> Value {
+    let faces = medium.faces(side).iter().map(|face| {
+        let mut all = vec![face.column as f64, face.layer as f64, face.area];
+        if side == Facing::Rim {
+            all.push(face.over.map_or(-1., |over| over as f64));
+            all.extend(face.out);
+            all.extend(face.at);
+        }
+        numbers(all)
+    });
+    Value::List(faces.collect())
+}
+fn body(case: &Value, producer: &str) -> Value {
+    let made = medium::Spec::read(case.get("spec").expect("a spec")).and_then(Medium::new);
+    let mut body = match made {
+        Ok(body) => body,
+        Err(error) => return refused(error),
+    };
+    let script = rows(case.get("script"));
+    let mut told = Vec::new();
+    for (at, row) in script.iter().enumerate() {
+        if at == script.len() / 2 {
+            let mut other = Medium::new(body.spec().clone()).expect("the same");
+            let saved = body.checkpoint(producer);
+            other.set(&body.read_checkpoint(&saved, producer).expect("its own"));
+            body = other;
+        }
+        let seconds = number(row.get("dt"));
+        let proposal = match body.propose(seconds, &conditions(row.get("under"))) {
+            Ok(proposal) => proposal,
+            Err(error) => {
+                told.push(refused(error));
+                continue;
+            }
+        };
+        let (taken, dried) = (proposal.taken.clone(), proposal.dried.clone());
+        let receipt = body.commit(proposal).expect("just proposed");
+        told.push(object(vec![
+            (
+                "all",
+                numbers([
+                    receipt.time,
+                    receipt.steps as f64,
+                    receipt.came[0],
+                    receipt.came[1],
+                    receipt.came[2],
+                    receipt.air,
+                    receipt.ledger.held,
+                    receipt.ledger.residual,
+                ]),
+            ),
+            ("taken", Value::List(taken.map(numbers).to_vec())),
+            ("dried", Value::List(dried.map(numbers).to_vec())),
+        ]));
+    }
+    let pressure = body.pressure().into_iter();
+    object(vec![
+        ("told", Value::List(told)),
+        ("ground", numbers(body.ground().1.iter().copied())),
+        (
+            "faces",
+            Value::List(FACINGS.map(|side| face_list(&body, side)).to_vec()),
+        ),
+        (
+            "pressure",
+            numbers(pressure.map(|p| if p.is_finite() { p } else { -1e300 })),
+        ),
+        ("end", body.checkpoint(producer)),
     ])
 }
 
@@ -311,6 +466,8 @@ fn main() {
             "sums" => sums(case),
             "coupon" => soak(case, &producer),
             "thin" => thin(case),
+            "film" => film(case, &producer),
+            "body" => body(case, &producer),
             "tray" => tray(case, &producer),
             "scene" => scene(case),
             other => panic!("no such case: {other}"),

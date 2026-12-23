@@ -8,9 +8,16 @@
 //! same ones with the same words, and find the same bits. Nothing here calls a
 //! function whose last digits depend on the platform.
 
+// Several lists are walked side by side, by the index that they share in the twin.
+#![allow(clippy::needless_range_loop)]
+
+pub mod closures;
 pub mod coupon;
+pub mod film;
 pub mod math;
+pub mod medium;
 pub mod scene;
+pub mod shapes;
 pub mod sides;
 pub mod thin_film;
 pub mod tray;
