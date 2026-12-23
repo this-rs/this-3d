@@ -56,8 +56,9 @@ test('fields the tracer does not draw are listed for the host', async t => {
   source.environment = {fog:{mode:'exp',density:.1}};
   source.post = {bloom:{strength:1}};
   source.lights = [{kind:'spot',direction:[0,0,-1],position:[0,0,4]},{kind:'hemisphere'}];
+  source.nodes[0].label = 'Frame';
   renderer.render(source, 8, 8);
   deepEqual(renderer.unrendered(), [
-    'post.bloom: accepted by the format, not rendered by this path',
+    'nodes.frame.label: accepted by the format, not rendered by this path',
   ]);
 });
