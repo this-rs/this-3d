@@ -136,9 +136,9 @@ const SKY = [.005182, .009134, .020289], AWAY = 1e-6; // sRGB #101827, and how f
  * shadows; `seen` has the material, the normal and the direction to the eye.
  * With `mirror`, a metal also shows the scene around it, once for
  * each bounce, as the tracer does and WebGL does not. With `pixels`, a surface
- * is as much rougher as its normal turns from one pixel to the next, which is
- * what Three adds so that a highlight smaller than a pixel does not flicker,
- * and what the tracer does not do. `mutate` breaks the oracle on purpose.
+ * is as much rougher as its normal turns from one pixel to the next, which both
+ * add so that a highlight smaller than a pixel does not flicker: without it a
+ * surface is what it would be under a lens. `mutate` breaks the oracle on purpose.
  */
 export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {mirror = false, pixels = false} = {}) {
   const built = buildSceneV2(scene);
@@ -162,20 +162,21 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {m
           const {centre, radius} = each.ball, offset = add(origin, centre, -1), b = dot(offset, direction), root = b * b - dot(offset, offset) + radius ** 2;
           const distance = -b - Math.sqrt(Math.max(0, root));
           if (root <= 0 || distance <= near || distance >= (best?.distance ?? far)) continue;
-          const point = add(origin, direction, distance);
-          best = {each, distance, point, normal: unit(add(point, centre, -1))};
+          const point = add(origin, direction, distance), looks = place => unit(add(place, centre, -1));
+          best = {each, distance, point, normal: looks(point), face: looks(point), looks};
           continue;
         }
         caster.set(new Vector3(...origin), new Vector3(...direction));
         const hit = caster.intersectObject(each.object, true).find(({distance}) => distance > near);
         if (!hit || hit.distance >= (best?.distance ?? far)) continue;
-        const normal = new Vector3();
-        if (each.normals) {
+        const world = normal => normal.transformDirection(hit.object.matrixWorld).toArray(), face = world(hit.face.normal.clone()), point = hit.point.toArray();
+        // Across a triangle, and beyond its edges as within them.
+        const looks = each.normals && (place => {
           const {positions} = each.node.mesh, {a, b, c} = hit.face, corner = i => new Vector3(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]);
-          const [wa, wb, wc] = weights(hit.object.worldToLocal(hit.point.clone()), corner(a), corner(b), corner(c));
-          normal.addScaledVector(each.normals[a], wa).addScaledVector(each.normals[b], wb).addScaledVector(each.normals[c], wc).normalize();
-        } else normal.copy(hit.face.normal);
-        best = {each, distance: hit.distance, point: hit.point.toArray(), normal: normal.transformDirection(hit.object.matrixWorld).toArray()};
+          const [wa, wb, wc] = weights(hit.object.worldToLocal(new Vector3(...place)), corner(a), corner(b), corner(c));
+          return world(new Vector3().addScaledVector(each.normals[a], wa).addScaledVector(each.normals[b], wb).addScaledVector(each.normals[c], wc).normalize());
+        });
+        best = {each, distance: hit.distance, point, normal: looks ? looks(point) : face, face, looks};
       }
       return best;
     };
@@ -196,9 +197,9 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {m
         const towards = surface.towards(beam.direction);
         for (let k = 0; k < 3; k++) sum[k] += towards[k] * cosine * beam.power[k];
       }
-      const {metallic = 0, roughness = .65, baseColor} = material;
+      const {metallic = 0, baseColor} = material;
       if (mirror && metallic > 0 && bounces > 0) {
-        const next = unit(add(direction, normal, -2 * dot(direction, normal))), seen = nearest(add(point, normal, AWAY), next), share = metallic * (1 - roughness) ** 2;
+        const next = unit(add(direction, normal, -2 * dot(direction, normal))), seen = nearest(add(point, normal, AWAY), next), share = metallic * (1 - smooth) ** 2;
         const shown = seen ? shade(seen, next, bounces - 1).sum : SKY;
         for (let k = 0; k < 3; k++) sum[k] += baseColor[k] * share * shown[k];
       }
@@ -209,13 +210,18 @@ export function litOracle(scene, width = WIDTH, height = HEIGHT, mutate = {}, {m
       caster.setFromCamera(new Vector2((x + .5) / width * 2 - 1, 1 - (y + .5) / height * 2), camera);
       const origin = caster.ray.origin.toArray(), direction = caster.ray.direction.toArray(), along = dot(direction, forward);
       const seen = nearest(origin, direction, {near: camera.near / along, far: camera.far / along});
-      rays.push({seen, direction, along, view: seen && pixels ? new Vector3(...seen.normal).transformDirection(camera.matrixWorldInverse).toArray() : null});
+      rays.push({seen, origin, direction, along});
     }
-    // A graphics processor draws two by two pixels, counted from the bottom left, and compares within them; a flat face does not turn.
+    // A graphics processor draws two by two pixels, counted from the bottom left, and compares within them: what the surface
+    // that it draws here would be there, on the plane of its face. A flat face does not turn.
+    const axes = [0, 1, 2].map(k => new Vector3().setFromMatrixColumn(camera.matrixWorld, k).toArray());
     const turned = (x, y) => {
-      if (!rays[y * width + x].seen.each.ball && !rays[y * width + x].seen.each.normals) return 0;
-      const here = rays[y * width + x], beside = rays[y * width + (x ^ 1)], above = rays[(height - 1 - ((height - 1 - y) ^ 1)) * width + x];
-      return Math.max(0, ...[beside, above].flatMap(other => other?.seen?.each === here.seen.each ? here.view.map((value, k) => Math.abs(value - other.view[k])) : []));
+      const {seen} = rays[y * width + x], beside = rays[y * width + (x ^ 1)], above = rays[(height - 1 - ((height - 1 - y) ^ 1)) * width + x];
+      if (!seen.looks) return 0;
+      return Math.max(0, ...[beside, above].flatMap(({origin, direction}) => {
+        const far = dot(add(seen.point, origin, -1), seen.face) / dot(direction, seen.face), change = add(seen.looks(add(origin, direction, far)), seen.normal, -1);
+        return axes.map(axis => Math.abs(dot(change, axis)));
+      }));
     };
     const ids = [], depth = [], rgb = [], flat = [], lit = [], sight = [];
     for (const [index, {seen, direction, along}] of rays.entries()) {

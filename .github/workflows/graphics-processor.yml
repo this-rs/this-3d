@@ -50,3 +50,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/liquid-light-browser.mjs blink gecko webkit --gpu --cost
+      - name: The same picture of a document from Three and from the Rust tracer, on a graphics processor, in three engines
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: node scripts/same-picture-browser.mjs blink gecko webkit --gpu

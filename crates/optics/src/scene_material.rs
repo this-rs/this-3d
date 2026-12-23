@@ -2,21 +2,19 @@
 //! ranges come from `scene-table.json`, the file the JS validator is generated
 //! from (`web/scripts/gen-scene-table.mjs`).
 //!
-//! The tracer is analytic and samples no image. Every authored field is
-//! validated exactly like the web schema, then approximated:
-//! - a procedural texture becomes its mean (colour: linear mid-mix of
-//!   `colorA`/`colorB`; `solid` is `colorA`), multiplied into the matching
-//!   base colour, emission, roughness (G) or metallic (B) channel;
-//! - normal maps, clearcoat, sheen, triplanar mapping and vertex colours do
-//!   not change the traced image (`unrendered.rs` reports them);
-//! - `opacity` blends the surface with what lies straight behind it. A
-//!   surface whose opacity is under its legacy `alphaCutoff` is not drawn,
-//!   as in the browser.
-use super::{Result, Surface, array, check, color, flag, identifier, number, object, scalar};
+//! A material is a few plain numbers, `Surface`, and for those that have more
+//! a `Skin`: textures, relief, projection, vertex colours, coat and sheen. A
+//! surface is seen through its skin at the point that a ray meets
+//! (`Scene::seen`). A path that samples no image takes each texture for its
+//! mean and says so (`Skin::flat`).
+use super::{MeshCache, Object, Result, Surface};
+use super::{array, check, color, flag, identifier, number, object, scalar};
+use crate::texture::{Kind, Spec, Texels, Usage};
+use crate::trace::Contact;
 use glam::DVec3 as V;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub(super) fn table() -> &'static Value {
     static TABLE: OnceLock<Value> = OnceLock::new();
@@ -33,31 +31,167 @@ pub(super) fn fields(group: &str) -> &'static str {
         .expect("known field group")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Texture {
-    /// Mean colour, linear working space.
-    mean: V,
-    /// Mean raw channels when the texture is read as data (roughness, metallic).
-    data: V,
+/// What a material has beyond its plain numbers: its pictures and its layers.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Skin {
+    base: Option<Arc<Texels>>,
+    emissive: Option<Arc<Texels>>,
+    roughness: Option<Arc<Texels>>,
+    metallic: Option<Arc<Texels>>,
+    /// Slopes, and how much of them is taken.
+    relief: Option<(Arc<Texels>, f64)>,
+    /// Tiles a metre along the axes of the object, in place of its texture coordinates.
+    triplanar: Option<f64>,
+    vertex_colors: bool,
+    /// Under this alpha there is nothing.
+    cutoff: f64,
+    /// Whether the alpha of the texture lets what is behind show.
+    fades: bool,
+    pub layers: Layers,
 }
-
-fn encode(c: V) -> V {
-    let f = |v: f64| {
-        let v = v.clamp(0., 1.);
-        if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1. / 2.4) - 0.055
-        }
+/// What lies over the surface: a clear coat, how much of it and how rough, and a sheen, its colour and how rough.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Layers {
+    pub coat: Option<(f64, f64)>,
+    pub sheen: Option<(V, f64)>,
+}
+impl Layers {
+    pub const NONE: Self = Self {
+        coat: None,
+        sheen: None,
     };
-    V::new(f(c.x), f(c.y), f(c.z))
+}
+/// A surface where a ray meets it.
+pub(crate) struct Seen {
+    pub surface: Surface,
+    /// The way it looks there, relief included, on the side of the ray.
+    pub shading: V,
+    pub layers: Layers,
 }
 
-fn procedural(q: &Value) -> Result<Texture> {
+impl Skin {
+    /// Whether its texture lets what is behind show.
+    pub fn fades(&self) -> bool {
+        self.fades && self.base.is_some()
+    }
+    /// Whether some of its surface is not there.
+    pub fn holed(&self) -> bool {
+        self.cutoff > 0. && self.base.is_some()
+    }
+    /// The surface of a node at a place, seen along `d`. Nothing where a texture leaves a hole.
+    pub fn seen(&self, object: &Object, c: &Contact, point: V, d: V) -> Option<Seen> {
+        let mut m = object.surface;
+        let back = d.dot(c.outward) > 0.;
+        let smooth = if back { -c.shading } else { c.shading };
+        let chart = if self.triplanar.is_none() {
+            object.chart(c, point)
+        } else {
+            None
+        };
+        let across = self.triplanar.map(|tiles| {
+            let (place, facing) = object.authored(point, c.shading);
+            let w = facing * facing;
+            let w = w * w;
+            (place * tiles, facing, w / w.element_sum())
+        });
+        let read = |t: &Arc<Texels>| match (&across, &chart) {
+            (Some((p, _, w)), _) => {
+                let sides = [t.at(p.z, p.y), t.at(p.x, p.z), t.at(p.x, p.y)];
+                let sum = |k: usize| sides[k].0 * w[k];
+                (
+                    sum(0) + sum(1) + sum(2),
+                    sides[0].1 * w.x + sides[1].1 * w.y + sides[2].1 * w.z,
+                )
+            }
+            (_, Some(chart)) => t.at(chart.uv.x, chart.uv.y),
+            _ => (V::ONE, 1.),
+        };
+        let mut alpha = m.opacity;
+        if let Some((rgb, a)) = self.base.as_ref().map(read) {
+            m.color *= rgb;
+            alpha *= a;
+        }
+        if self.vertex_colors
+            && let Some(own) = object.mesh.as_ref().and_then(|mesh| mesh.color(c.patch))
+        {
+            m.color *= own;
+        }
+        if self.holed() && alpha < self.cutoff {
+            return None;
+        }
+        m.opacity = if self.fades { alpha } else { m.opacity };
+        if let Some(t) = &self.roughness {
+            m.roughness *= read(t).0.y;
+        }
+        if let Some(t) = &self.metallic {
+            m.metal *= read(t).0.z;
+        }
+        if let Some(t) = &self.emissive {
+            m.emission *= read(t).0;
+        }
+        let shading = self.relief.as_ref().map_or(smooth, |(t, strength)| {
+            let slopes = |t: (V, f64)| {
+                let n = t.0 * 2. - 1.;
+                V::new(n.x * strength, n.y * strength, n.z)
+            };
+            match (&across, &chart) {
+                (Some((p, n, w)), _) => {
+                    // The slopes of each projection over the normal that it is of ("whiteout").
+                    let (x, y, z) = (
+                        slopes(t.at(p.z, p.y)),
+                        slopes(t.at(p.x, p.z)),
+                        slopes(t.at(p.x, p.y)),
+                    );
+                    let x = V::new(x.x + n.z, x.y + n.y, x.z.abs() * n.x);
+                    let y = V::new(y.x + n.x, y.y + n.z, y.z.abs() * n.y);
+                    let z = V::new(z.x + n.x, z.y + n.y, z.z.abs() * n.z);
+                    let sum = V::new(x.z, x.y, x.x) * w.x + V::new(y.x, y.z, y.y) * w.y + z * w.z;
+                    let turned = object.turned(sum.normalize_or_zero());
+                    if back { -turned } else { turned }
+                }
+                (_, Some(chart)) => {
+                    // Along the texture, across the normal: the longer of the two is of length one.
+                    let flat = |v: V| v - smooth * v.dot(smooth);
+                    let (du, dv) = (flat(chart.du), flat(chart.dv));
+                    let long = du.length_squared().max(dv.length_squared()).sqrt();
+                    if long == 0. {
+                        return smooth;
+                    }
+                    let n = slopes(t.at(chart.uv.x, chart.uv.y));
+                    let side = if back { -1. } else { 1. };
+                    ((du * n.x + dv * n.y) * (side / long) + smooth * n.z)
+                        .try_normalize()
+                        .unwrap_or(smooth)
+                }
+                _ => smooth,
+            }
+        });
+        Some(Seen {
+            surface: m,
+            shading,
+            layers: self.layers,
+        })
+    }
+
+    /// The surface for a path that samples no image: each texture is its mean, and the layers are left out.
+    pub fn flat(&self, m: &Surface) -> Surface {
+        let mean = |t: &Option<Arc<Texels>>| t.as_ref().map_or((V::ONE, V::ONE), |t| t.mean());
+        Surface {
+            color: m.color * mean(&self.base).0,
+            emission: m.emission * mean(&self.emissive).0,
+            roughness: m.roughness * mean(&self.roughness).1.y,
+            metal: m.metal * mean(&self.metallic).1.z,
+            ..*m
+        }
+    }
+}
+
+fn procedural(q: &Value) -> Result<Spec> {
     object(q, fields("procedural"))?;
     let types = table()["procedural"]["types"].as_object().expect("types");
     let kind = q["type"].as_str().filter(|k| types.contains_key(*k));
     let kind = kind.ok_or("unsupported procedural type")?;
+    let mut given = BTreeMap::new();
     for (name, r) in table()["procedural"]["params"].as_object().expect("params") {
         let Some(value) = q.get(name) else { continue };
         let n = number(
@@ -79,23 +213,29 @@ fn procedural(q: &Value) -> Result<Texture> {
             name == "scale" || listed,
             "texture parameter not applicable to its type",
         )?;
+        given.insert(name.as_str(), n);
     }
-    flag(q, "cutout", false)?;
     let base = color(q, "color", V::ONE)?;
     let a = color(q, "colorA", base)?;
     let b = color(q, "colorB", color(&json!({"c": "#262f42"}), "c", V::ZERO)?)?;
-    let solid = kind == "solid";
-    Ok(Texture {
-        mean: if solid { a } else { (a + b) * 0.5 },
-        data: if solid {
-            encode(a)
-        } else {
-            (encode(a) + encode(b)) * 0.5
-        },
+    let told = |name: &str, usual: f64| given.get(name).copied().unwrap_or(usual);
+    let kind = Kind::named(kind).ok_or("unsupported procedural type")?;
+    Ok(Spec {
+        kind,
+        scale: told("scale", 8.) as u32,
+        seed: told("seed", 1.) as u32,
+        octaves: told("octaves", 4.) as u32,
+        jitter: told("jitter", if kind == Kind::Dots { 0.4 } else { 1. }),
+        mortar: told("mortar", 0.08),
+        radius: told("radius", 0.3),
+        angle: told("angle", 0.),
+        turbulence: told("turbulence", if kind == Kind::Marble { 3. } else { 1.5 }),
+        cutout: flag(q, "cutout", false)?,
+        colors: [a, b],
     })
 }
 
-pub(super) fn parse_textures(doc: &Value) -> Result<BTreeMap<&str, Texture>> {
+pub(super) fn parse_textures(doc: &Value) -> Result<BTreeMap<&str, Spec>> {
     let mut out = BTreeMap::new();
     for t in array(doc, "textures", limit("textures"))? {
         object(t, fields("texture"))?;
@@ -123,7 +263,13 @@ fn enumerated(m: &Value, key: &str) -> Result<Option<&'static str>> {
 }
 
 impl Surface {
-    pub(super) fn parse(m: &Value, textures: &BTreeMap<&str, Texture>) -> Result<Self> {
+    /// `skins` takes what the material has beyond plain numbers.
+    pub(super) fn parse(
+        m: &Value,
+        textures: &BTreeMap<&str, Spec>,
+        cache: &mut MeshCache,
+        skins: &mut Vec<Skin>,
+    ) -> Result<Self> {
         object(m, fields("material"))?;
         for (key, r) in table()["materialRanges"].as_object().expect("ranges") {
             if m.get(key).is_some() {
@@ -175,15 +321,20 @@ impl Surface {
             "sheenColor and sheenRoughness require sheen",
         )?;
         let mut slot = BTreeMap::new();
-        let mut textured = false;
         for key in table()["textureSlots"].as_array().expect("slots") {
             let key = key.as_str().expect("slot");
             if let Some(id) = m.get(key) {
-                let tex = id.as_str().and_then(|id| textures.get(id));
-                slot.insert(key, *tex.ok_or_else(|| format!("unknown texture: {key}"))?);
-                textured = true;
+                let spec = id.as_str().and_then(|id| textures.get(id));
+                let spec = *spec.ok_or_else(|| format!("unknown texture: {key}"))?;
+                let usage = match key {
+                    "normalTexture" => Usage::Normal,
+                    "roughnessTexture" | "metallicTexture" => Usage::Data,
+                    _ => Usage::Color,
+                };
+                slot.insert(key, cache.texels(spec, usage));
             }
         }
+        let textured = !slot.is_empty();
         check(
             !has("normalScale") || has("normalTexture"),
             "normalScale requires normalTexture",
@@ -203,16 +354,46 @@ impl Surface {
             },
             "alphaMode inconsistent with opacity or alphaCutoff",
         )?;
-        let tex = |key: &str, pick: fn(&Texture) -> V| slot.get(key).map_or(V::ONE, pick);
-        let roughness =
-            scalar(m, "roughness", 0.65, 0., 1.)? * tex("roughnessTexture", |t| t.data).y;
+        let layers = Layers {
+            coat: positive("clearcoat")
+                .then(|| {
+                    Ok::<_, String>((
+                        scalar(m, "clearcoat", 0., 0., 1.)?,
+                        scalar(m, "clearcoatRoughness", 0., 0., 1.)?,
+                    ))
+                })
+                .transpose()?,
+            sheen: positive("sheen")
+                .then(|| {
+                    let share = scalar(m, "sheen", 0., 0., 1.)?;
+                    Ok::<_, String>((
+                        color(m, "sheenColor", V::ONE)? * share,
+                        scalar(m, "sheenRoughness", 1., 0., 1.)?,
+                    ))
+                })
+                .transpose()?,
+        };
+        let skin = (textured || vertex_colors || layers != Layers::default()).then(|| {
+            let mut take = |key: &str| slot.remove(key);
+            skins.push(Skin {
+                base: take("baseColorTexture"),
+                emissive: take("emissiveTexture"),
+                roughness: take("roughnessTexture"),
+                metallic: take("metallicTexture"),
+                relief: take("normalTexture").map(|t| (t, m["normalScale"].as_f64().unwrap_or(1.))),
+                triplanar: triplanar.then(|| m["mappingScale"].as_f64().unwrap_or(1.)),
+                vertex_colors,
+                cutoff,
+                fades: mode == Some("blend") || (mode.is_none() && opacity < 1.),
+                layers,
+            });
+            (skins.len() - 1) as u16
+        });
         Ok(Self {
-            color: color(m, "baseColor", V::ONE)? * tex("baseColorTexture", |t| t.mean),
-            emission: color(m, "emissive", V::ZERO)?
-                * scalar(m, "emissiveIntensity", 1., 0., 64.)?
-                * tex("emissiveTexture", |t| t.mean),
-            metal: metal * tex("metallicTexture", |t| t.data).z,
-            roughness,
+            color: color(m, "baseColor", V::ONE)?,
+            emission: color(m, "emissive", V::ZERO)? * scalar(m, "emissiveIntensity", 1., 0., 64.)?,
+            metal,
+            roughness: scalar(m, "roughness", 0.65, 0., 1.)?,
             transmit,
             ior: scalar(m, "ior", 1.5, 1., 2.333)?,
             absorption,
@@ -226,6 +407,44 @@ impl Surface {
             textured,
             triplanar,
             vertex_colors,
+            skin,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FNV-1a, 32 bits.
+    fn sum(bytes: &[[u8; 4]]) -> u32 {
+        bytes.iter().flatten().fold(0x811c_9dc5, |h, byte| {
+            (h ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+        })
+    }
+
+    #[test]
+    fn a_texture_is_the_same_bytes_as_the_one_a_page_wraps_around_a_node() {
+        // Told by `web/examples/same-picture/generate.mjs`, from the code that makes them for the page.
+        let doc: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/same-picture-scenes.json"))
+                .unwrap();
+        let told = doc["textures"].as_array().unwrap();
+        assert!(told.len() > 20);
+        for t in told {
+            let spec = procedural(&t["procedural"]).unwrap();
+            for (name, usage) in [
+                ("color", Usage::Color),
+                ("data", Usage::Data),
+                ("normal", Usage::Normal),
+            ] {
+                assert_eq!(
+                    u64::from(sum(&spec.pixels(usage))),
+                    t["sums"][name],
+                    "{} as {name}",
+                    t["procedural"]
+                );
+            }
+        }
     }
 }

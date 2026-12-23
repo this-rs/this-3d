@@ -1,4 +1,4 @@
-import {DoubleSide,MeshPhysicalMaterial} from 'three';
+import {DoubleSide,MeshDepthMaterial,MeshPhysicalMaterial} from 'three';
 import {alphaMode} from './scene-schema.js';
 import {attenuationColor,toColor} from './scene-color.js';
 
@@ -60,9 +60,9 @@ vTpX=tpNormalMatrix[0];vTpY=tpNormalMatrix[1];vTpZ=tpNormalMatrix[2];`],
 ]);
 
 /** Rewrite a Three shader program in place so mapped slots use object-space triplanar projection. */
-export function applyTriplanar(shader,scale){
+export function applyTriplanar(shader,scale,patches=TRIPLANAR_PATCHES){
   shader.uniforms.tpScale={value:scale};
-  for(const [stage,from,to] of TRIPLANAR_PATCHES){
+  for(const [stage,from,to] of patches){
     if(!shader[stage].includes(from))throw new TypeError('Triplanar patch target missing: '+from);
     shader[stage]=shader[stage].replace(from,to);
   }
@@ -95,5 +95,19 @@ export function createSceneMaterial(m,texture){
     material.onBeforeCompile=shader=>applyTriplanar(shader,scale);
     material.customProgramCacheKey=()=>'triplanar';
   }
+  return material;
+}
+
+// A depth program reads the colour map alone, for its holes.
+const SHADOW_PATCHES=TRIPLANAR_PATCHES.filter(([,from])=>/<(?:common|begin_vertex|map_fragment)>/.test(from));
+/**
+ * What a cut-out material that is projected casts its shadow with: Three looks its holes up by texture coordinates, which
+ * are not where the surface has them. `undefined` for any other material.
+ */
+export function createSceneShadowMaterial(m){
+  if(m.mapping!=='triplanar'||m.baseColorTexture===undefined||!(m.alphaCutoff>0))return undefined;
+  const material=new MeshDepthMaterial(),scale=m.mappingScale??1;
+  material.onBeforeCompile=shader=>applyTriplanar(shader,scale,SHADOW_PATCHES);
+  material.customProgramCacheKey=()=>'triplanar-shadow';
   return material;
 }

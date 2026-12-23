@@ -180,7 +180,7 @@ fn numbers(
 }
 
 /// Validate an inline mesh like the web schema and return its triangles,
-/// built once per distinct set of arrays. UVs and colours are checked only.
+/// built once per distinct set of arrays.
 pub(super) fn mesh(m: &Value, total: &mut usize, cache: &mut MeshCache) -> Result<Geometry> {
     object(m, fields("mesh"))?;
     let positions = numbers(
@@ -210,7 +210,7 @@ pub(super) fn mesh(m: &Value, total: &mut usize, cache: &mut MeshCache) -> Resul
     )?;
     *total += positions.len() + indices.len();
     check(*total <= limit("meshTotal"), "mesh budget exceeded")?;
-    let mut normals = None;
+    let (mut normals, mut uvs, mut colors) = (None, None, None);
     for (key, len, lo, hi) in [
         ("normals", positions.len(), -1., 1.),
         ("uvs", count * 2, -64., 64.),
@@ -218,9 +218,11 @@ pub(super) fn mesh(m: &Value, total: &mut usize, cache: &mut MeshCache) -> Resul
     ] {
         if m.get(key).is_some() {
             let values = numbers(m.get(key), key, Some(len), len, lo, hi)?;
-            if key == "normals" {
-                normals = Some(values);
-            }
+            *match key {
+                "normals" => &mut normals,
+                "uvs" => &mut uvs,
+                _ => &mut colors,
+            } = Some(values);
         }
     }
     if let Some(w) = m.get("winding") {
@@ -237,6 +239,8 @@ pub(super) fn mesh(m: &Value, total: &mut usize, cache: &mut MeshCache) -> Resul
         positions,
         indices: indices.iter().map(|&i| i as u32).collect(),
         normals,
+        uvs,
+        colors,
         clockwise: m.get("winding").is_some_and(|w| w == "cw"),
     })
 }
@@ -408,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn textures_and_materials_are_approximated_by_their_mean() {
+    fn a_path_without_images_takes_a_texture_for_its_mean() {
         let s = parse(
             json!([{"id":"a","primitive":{"kind":"box"},"material":"m"}]),
             json!({"textures":[
@@ -418,8 +422,10 @@ mod tests {
                 "opacity":0.5,"clearcoat":1,"normalTexture":"grain","mapping":"triplanar"}]}),
         );
         let surface = s.objects[0].surface;
-        near(surface.color, V::new(1., 0., 0.));
-        assert!((surface.roughness - 0.5).abs() < 1e-9);
         assert!(surface.triplanar && surface.textured);
+        near(surface.color, V::ONE);
+        let flat = s.skins[usize::from(surface.skin.unwrap())].flat(&surface);
+        near(flat.color, V::new(1., 0., 0.));
+        assert!((flat.roughness - 0.5).abs() < 1e-9);
     }
 }

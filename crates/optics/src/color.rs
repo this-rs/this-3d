@@ -115,9 +115,11 @@ impl ColorRenderer {
                 let Some(hit) = hit else {
                     return trace::sky();
                 };
-                let m = &scene.objects[hit.object].surface;
-                secondary |= m.transmit > 0. || m.metal > 0. || m.opacity < 1.;
-                scene.shade(ray, hit, [i as u32 % width, i as u32 / width, k])
+                secondary |= scene.relies(hit.object);
+                let at = [i as u32 % width, i as u32 / width];
+                scene.shade(ray, hit, [at[0], at[1], k], || {
+                    scene.beside((x - cx) + dx, (cy - y) + dy, at, view)
+                })
             };
             let linear = if samples == 1 {
                 sample([0.; 2], 0)
@@ -153,6 +155,7 @@ pub(crate) const EMPTY: [f64; 4] = [
 pub(crate) fn damage(old: &Scene, scene: &Scene) -> Option<[f64; 4]> {
     if old.camera != scene.camera
         || old.lights != scene.lights
+        || old.skins != scene.skins
         || old.objects.len() != scene.objects.len()
     {
         return None;

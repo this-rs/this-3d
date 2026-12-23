@@ -19,7 +19,8 @@ mod graph;
 mod material;
 #[path = "mesh.rs"]
 mod mesh;
-pub(crate) use mesh::{Geometry, MeshCache};
+pub(crate) use material::{Layers, Seen};
+pub(crate) use mesh::{Geometry, MeshCache, Patch};
 #[path = "static_assets.rs"]
 mod static_assets;
 #[path = "unrendered.rs"]
@@ -132,10 +133,12 @@ pub(crate) struct Surface {
     pub two_sided: bool,
     /// Share of the surface colour kept; the rest comes from straight behind.
     pub opacity: f64,
-    /// Admitted but not traced: any texture slot, triplanar mapping, vertex colours.
+    /// What its nodes have to hold for it: texture coordinates, unless they are projected, or vertex colours.
     pub textured: bool,
     pub triplanar: bool,
     pub vertex_colors: bool,
+    /// Which of the skins of the scene it is seen through, if it has more than these numbers.
+    pub skin: Option<u16>,
 }
 impl Surface {
     /// Whether the facets of a clear body are told apart.
@@ -166,6 +169,11 @@ pub(crate) struct Object {
     pub rotation: DQuat,
     aligned: bool,
     pub half: V,
+    /// Half extents before any scale, and where their middle is in the authored geometry.
+    pub own: V,
+    pub origin: V,
+    /// A quad: the floor that it is drawn as was turned up.
+    pub upright: bool,
     pub surface: Surface,
     pub casts: bool,
     pub receives: bool,
@@ -318,6 +326,7 @@ impl Object {
         let name = identifier(node)?;
         // The frame of a mesh is centred on its bounds: the innermost offset,
         // applied before the instance and the node.
+        let origin = centre;
         let centre = graph::Trs {
             translation: centre,
             ..graph::Trs::IDENTITY
@@ -349,6 +358,9 @@ impl Object {
                     rotation,
                     aligned: rotation == DQuat::IDENTITY,
                     half: half * scale,
+                    own: half,
+                    origin,
+                    upright: quad,
                     surface,
                     casts,
                     receives,
@@ -629,12 +641,15 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub lights: Vec<Light>,
     pub objects: Vec<Object>,
+    pub skins: Vec<material::Skin>,
     /// Innermost medium wins for strictly nested glass.
     pub media: Vec<usize>,
     pub bvh: accel::Bvh,
     pub primary: accel::Primary,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
+    /// And those of the materials that a path without images leaves out besides.
+    pub unsampled: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
     /// The light that clear bodies bend, followed once it is asked for.
@@ -690,15 +705,20 @@ impl Scene {
         }
         let camera = Camera::parse(doc.get("camera").unwrap_or(&json!({})))?;
         let mut materials = BTreeMap::new();
+        let mut skins = Vec::new();
         for m in array(&doc, "materials", material::limit("materials"))? {
             check(
                 materials
-                    .insert(identifier(m)?, Surface::parse(m, &textures)?)
+                    .insert(
+                        identifier(m)?,
+                        Surface::parse(m, &textures, cache, &mut skins)?,
+                    )
                     .is_none(),
                 "duplicate material",
             )?;
         }
-        let fallback = Surface::parse(&json!({"baseColor":"#b8c6df"}), &textures)?;
+        let plain = json!({"baseColor":"#b8c6df"});
+        let fallback = Surface::parse(&plain, &textures, cache, &mut skins)?;
         let nodes = array(&doc, "nodes", material::limit("nodes"))?;
         check(!nodes.is_empty(), "expected at least one node")?;
         let placed = graph::place(nodes)?;
@@ -740,6 +760,7 @@ impl Scene {
         media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            unsampled: unrendered::unsampled(&doc),
             facets: crate::facets::FACETS,
             beams: OnceLock::new(),
             beams_across: crate::caustics::ACROSS,
@@ -747,6 +768,7 @@ impl Scene {
             primary: accel::Primary::build(&objects, &camera),
             media,
             objects,
+            skins,
             camera,
             lights: lights(&doc)?,
         })

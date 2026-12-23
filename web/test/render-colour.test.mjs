@@ -9,9 +9,8 @@ import {absent, finishes} from '../examples/render-contract/finishes.mjs';
 import {FOG_MODES, POST_EFFECTS, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
 
 const stored = JSON.parse(readFileSync(tracerUrl, 'utf8')), {width, height, depthUnit, colourUnit} = stored;
-// Colour within a thousandth, depth within twenty micrometres: the stored units, their rounding, and the two fits of the
-// tracer that stand for integrals summed here.
-const COLOUR = 1e-3, DEPTH = 2e-5;
+// Colour within two ten-thousandths, depth within twenty micrometres: the stored units and their rounding.
+const COLOUR = 2e-4, DEPTH = 2e-5;
 
 /** The tracer's stored image against an oracle, each measure on its own. */
 function compare(frame, oracle) {
@@ -93,8 +92,9 @@ test('the law by hand: a white furnace, a mirror angle, no interface at all, and
     return {sum, around: surface.around[0] * Math.PI};
   };
   for (const roughness of [.35, .6, .9]) for (const cosine of [.3, .7, 1]) {
+    // Head-on is beyond the last step of the table, as in Three: a hundredth is missing there.
     const {sum} = around({metallic: 1, roughness}, cosine);
-    ok(Math.abs(sum - 1) < .01, `roughness ${roughness}, cosine ${cosine}: ${sum}`);
+    ok(Math.abs(sum - 1) < (cosine === 1 ? .013 : .01), `roughness ${roughness}, cosine ${cosine}: ${sum}`);
   }
   // An index of 1 is no interface: seen and lit head-on, Lambert's law and nothing else.
   const plain = matter({baseColor: [.5, .5, .5], roughness: 1, ior: 1}, [0, 1, 0], [0, 1, 0]);
@@ -116,7 +116,7 @@ test('the law by hand: a white furnace, a mirror angle, no interface at all, and
 test('a term of the law left out, or a light that forgets its shadow, its distance or its edge, is far from the stored reference',()=>{
   const reference = JSON.parse(readFileSync(matterUrl, 'utf8'));
   const off = (name, mutate) => {
-    const {scene, points, colour} = reference.frames.find(frame => frame.name === name), oracle = litOracle(scene, width, height, mutate, {mirror: true});
+    const {scene, points, colour} = reference.frames.find(frame => frame.name === name), oracle = litOracle(scene, width, height, mutate, {mirror: true, pixels: true});
     return points.filter((index, at) => [0, 1, 2].some(k => Math.abs(oracle.rgb[index][k] - colour[3 * at + k] * colourUnit) > 1e-3 + .01 * oracle.rgb[index][k])).length;
   };
   for (const {name} of reference.frames) equal(off(name, {}), 0, name);

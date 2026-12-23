@@ -8,10 +8,13 @@ fn centre(scene: &Value) -> [f32; 3] {
     r.render(&scene.to_string(), 1, 1, 0., false).unwrap();
     r.guides().unwrap().color[0]
 }
-fn near(a: [f32; 3], b: [f64; 3]) {
+fn within(a: [f32; 3], b: [f64; 3], most: f64) {
     for k in 0..3 {
-        assert!((f64::from(a[k]) - b[k]).abs() < 1e-5, "{a:?} vs {b:?}");
+        assert!((f64::from(a[k]) - b[k]).abs() < most, "{a:?} vs {b:?}");
     }
+}
+fn near(a: [f32; 3], b: [f64; 3]) {
+    within(a, b, 1e-5);
 }
 
 #[test]
@@ -67,9 +70,10 @@ fn a_hemisphere_light_fades_from_sky_to_ground_with_the_normal() {
             "nodes":[{"id":"box","material":"matte","primitive":{"kind":"box"}}]}),
         )
     };
-    near(view([0., 5., 0.], [0., 0., -1.]), [1., 0.5, 0.25]);
-    near(view([0., -5., 0.], [0., 0., 1.]), [0.2, 0.1, 0.]);
-    near(view([0., 0., 5.], [0., 1., 0.]), [0.6, 0.3, 0.125]);
+    // Even light goes by the table of what an interface keeps, whose last step is short of head-on.
+    within(view([0., 5., 0.], [0., 0., -1.]), [1., 0.5, 0.25], 1e-4);
+    within(view([0., -5., 0.], [0., 0., 1.]), [0.2, 0.1, 0.], 1e-4);
+    within(view([0., 0., 5.], [0., 1., 0.]), [0.6, 0.3, 0.125], 1e-4);
     // The defaults of the browser path: white above, #444 below.
     let grey = centre(
         &json!({"version":"2","camera":{"position":[0,-5,0],"target":[0,0,0],"up":[0,0,1]},
@@ -165,14 +169,6 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
         format!("post.vignette: {skipped}"),
         format!("effects (2: decals, volume): {skipped}"),
         format!("lights[0].shadow.softness: {skipped}"),
-        format!("textures.grain.procedural.cutout: {skipped}"),
-        "materials.coat.baseColorTexture: reduced to its mean colour".into(),
-        format!("materials.coat.clearcoat: {skipped}"),
-        format!("materials.coat.mapping: {skipped}"),
-        format!("materials.coat.normalTexture: {skipped}"),
-        "materials.coat.roughnessTexture: reduced to its mean value".into(),
-        format!("materials.coat.sheen: {skipped}"),
-        format!("materials.paint.vertexColors: {skipped}"),
         format!("nodes.a.label: {skipped}"),
         "nodes.c.mesh: 1 triangles without area left out".into(),
     ];

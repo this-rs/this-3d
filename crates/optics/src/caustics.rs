@@ -12,7 +12,7 @@
 //! left out, and the body stands in air: what a second one does to the light
 //! of the first is not followed.
 use crate::scene::{Object, Scene};
-use crate::trace::{BIAS, Ray, dielectric};
+use crate::trace::{BIAS, Contact, Ray, dielectric};
 use glam::{DVec2, DVec3 as V};
 
 /// Beams along the longer side of a body, as the lamp sees it.
@@ -236,7 +236,13 @@ struct Passed {
 fn passes(object: &Object, ray: Ray) -> Option<Passed> {
     let m = &object.surface;
     let facing = |d: V, shading: V, face: V| if d.dot(shading) < 0. { shading } else { face };
-    let (t, face, shading) = object.intersect(ray, 0., f64::INFINITY)?;
+    let met = object.intersect(ray, 0., f64::INFINITY)?;
+    let Contact {
+        t,
+        outward: face,
+        shading,
+        ..
+    } = met;
     if ray.direction.dot(face) >= 0. {
         return None;
     }
@@ -264,7 +270,13 @@ fn passes(object: &Object, ray: Ray) -> Option<Passed> {
             origin: at + side * BIAS,
             direction: d,
         };
-        let (s, face, shading) = object.intersect(from, BIAS, f64::INFINITY)?;
+        let met = object.intersect(from, BIAS, f64::INFINITY)?;
+        let Contact {
+            t: s,
+            outward: face,
+            shading,
+            ..
+        } = met;
         if d.dot(face) <= 0. {
             return None;
         }

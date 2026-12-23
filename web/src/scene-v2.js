@@ -14,7 +14,7 @@ import {disposeAssetRoots} from './asset-scene-resources.js';
 import {assembledResources,assembledTotals,assembledLimits,requireAssembledFootprint} from './assembled-footprint.js';
 import {toColor} from './scene-color.js';
 import {proceduralTexture} from './procedural-texture.js';
-import {createSceneMaterial,TEXTURE_SLOTS} from './scene-material.js';
+import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './scene-material.js';
 import {createInstancedMesh} from './scene-instances.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
@@ -132,6 +132,7 @@ function assemble(source,assets,high,measure=false){
     textures.set(t.id+'/'+usage,proceduralTexture(t.procedural,high,usage));
   const texture=(id,usage)=>textures.get(id+'/'+usage);
   const materials=new Map((source.materials??[]).map(m=>[m.id,createSceneMaterial(m,texture)]));
+  const shades=new Map((source.materials??[]).map(m=>[m.id,createSceneShadowMaterial(m)]));
   for(const spec of source.nodes){
     const asset=assets.get(spec.id);
     let visual;
@@ -156,6 +157,7 @@ function assemble(source,assets,high,measure=false){
       const material=materials.get(spec.material??m?.material)??fallback;
       visual=spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material);
       visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;
+      const shade=shades.get(spec.material??m?.material);if(shade)visual.customDepthMaterial=shade;
     }
     visual.name=spec.id;visual.position.fromArray(spec.position??[0,0,0]);
     if(spec.quaternion)visual.quaternion.fromArray(spec.quaternion).normalize();
@@ -226,7 +228,7 @@ function assemble(source,assets,high,measure=false){
     dispose(){
     if(disposed)return;disposed=true;environment.dispose();
     effects?.dispose();
-    for(const item of [...geometries,...materials.values(),fallback,...textures.values()]) item.dispose();
+    for(const item of [...geometries,...materials.values(),...shades.values(),fallback,...textures.values()]) item?.dispose();
     disposeAssetScenes(assets);
     for(const light of lamps.children)light.shadow?.dispose();
     objects.clear();scene.clear();
@@ -296,6 +298,14 @@ function lampOf(scene){
   return lamp;
 }
 
+/** What lets through of a scene, and whether any of it shows at this moment. */
+function createVeils(scene){
+  const veils=[];
+  scene.traverse(object=>{if([object.material].flat().some(m=>m?.transparent))veils.push(object);});
+  const shown=object=>{for(let p=object;p;p=p.parent)if(!p.visible)return false;return true;};
+  return {show:()=>veils.some(shown)};
+}
+
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
@@ -303,6 +313,18 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null;
+  const finished=postNeedsComposer(source.post),veils=createVeils(built.scene);
+  // Under a finish, light is mixed as light. On the canvas what lets through would be mixed as the screen shows it, and be
+  // another picture: such a scene goes through light too, for as long as one of its veils shows.
+  const composed=()=>{
+    if(!finished&&!veils.show())return null;
+    if(!post){
+      const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
+      post=createPost(renderer,built.scene,built.camera,source.post);
+      post.resize(size.x,size.y,ratio);
+    }
+    return post;
+  };
   const applyClearColor=()=>{
     viewport=null; // A restored context must reapply the next resize, even at the same size.
     caustics?.forget();
@@ -354,7 +376,8 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
     caustics?.update();clearBodies?.update();
-    if(post)post.render(seconds);else renderer.render(built.scene,built.camera);
+    const through=composed();
+    if(through)through.render(seconds);else renderer.render(built.scene,built.camera);
     updateLabels();
   };
   try{
@@ -365,7 +388,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     renderer.resetState();
     applyClearColor();
     baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
-    if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
+    composed();
     // The document's own clear nodes. What a catalogue asset lets through stays with Three.
     const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);

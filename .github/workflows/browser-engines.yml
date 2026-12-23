@@ -47,3 +47,6 @@ jobs:
       - name: The light of a liquid, followed through it as the tracer follows it, in two more engines
         working-directory: web
         run: node scripts/liquid-light-browser.mjs gecko webkit
+      - name: The same picture of a document from Three and from the Rust tracer, in three engines
+        working-directory: web
+        run: node scripts/same-picture-browser.mjs blink gecko webkit

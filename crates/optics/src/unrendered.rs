@@ -50,28 +50,6 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
             skip(format!("lights[{i}].shadow.softness"));
         }
     }
-    for t in items(doc, "textures") {
-        if t["procedural"]["cutout"] == true {
-            skip(format!(
-                "textures.{}.procedural.cutout",
-                t["id"].as_str().unwrap_or_default()
-            ));
-        }
-    }
-    for m in items(doc, "materials") {
-        let id = m["id"].as_str().unwrap_or_default();
-        for key in present(m) {
-            let why = match key {
-                "normalTexture" | "vertexColors" => SKIPPED,
-                "clearcoat" | "sheen" if positive(m, key) => SKIPPED,
-                "mapping" if m[key] == "triplanar" => SKIPPED,
-                "baseColorTexture" | "emissiveTexture" => "reduced to its mean colour",
-                "roughnessTexture" | "metallicTexture" => "reduced to its mean value",
-                _ => continue,
-            };
-            out.push(format!("materials.{id}.{key}: {why}"));
-        }
-    }
     for n in items(doc, "nodes") {
         let id = n["id"].as_str().unwrap_or_default();
         if n.get("label").is_some() {
@@ -89,6 +67,32 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
             ));
         }
         last = Some(&o.name);
+    }
+    out
+}
+
+/// What a path that samples no image leaves of the materials: it takes each texture for its mean.
+pub(super) fn unsampled(doc: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in items(doc, "textures") {
+        if t["procedural"]["cutout"] == true {
+            let id = t["id"].as_str().unwrap_or_default();
+            out.push(format!("textures.{id}.procedural.cutout: {SKIPPED}"));
+        }
+    }
+    for m in items(doc, "materials") {
+        let id = m["id"].as_str().unwrap_or_default();
+        for key in present(m) {
+            let why = match key {
+                "normalTexture" | "vertexColors" => SKIPPED,
+                "clearcoat" | "sheen" if positive(m, key) => SKIPPED,
+                "mapping" if m[key] == "triplanar" => SKIPPED,
+                "baseColorTexture" | "emissiveTexture" => "reduced to its mean colour",
+                "roughnessTexture" | "metallicTexture" => "reduced to its mean value",
+                _ => continue,
+            };
+            out.push(format!("materials.{id}.{key}: {why}"));
+        }
     }
     out
 }

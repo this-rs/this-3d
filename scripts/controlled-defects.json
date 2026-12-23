@@ -8794,8 +8794,8 @@
    "issue": 318,
    "why": "The body gets all the light, as if the interface over it reflected none.",
    "file": "crates/optics/src/interface.rs",
-   "find": "            + self.body * (V::ONE - schlick(self.clear, vh))\n",
-   "replace": "            + self.body\n",
+   "find": "            + self.body * (V::ONE - schlick(self.clear, vh));\n",
+   "replace": "            + self.body;\n",
    "command": [
     "cargo",
     "test",
@@ -8815,8 +8815,8 @@
    "issue": 318,
    "why": "The roughness of a material is used as it is, not squared.",
    "file": "crates/optics/src/interface.rs",
-   "find": "            alpha: m.roughness.clamp(SMOOTHEST, 1.).powi(2),",
-   "replace": "            alpha: m.roughness.clamp(SMOOTHEST, 1.),",
+   "find": "            alpha: roughness * roughness,",
+   "replace": "            alpha: roughness,",
    "command": [
     "cargo",
     "test",

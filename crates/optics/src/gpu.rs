@@ -40,6 +40,13 @@ impl GpuScene {
             return Err("samples must be 1 or 4".into());
         }
         let mut scene = Scene::parse(source)?;
+        // It samples no image: a texture is its mean there.
+        for object in &mut scene.objects {
+            if let Some(skin) = object.surface.skin.take() {
+                object.surface = scene.skins[usize::from(skin)].flat(&object.surface);
+            }
+        }
+        scene.unrendered.append(&mut scene.unsampled);
         // The shader knows ambient, directional and point lights and opaque
         // or refractive surfaces. What it leaves out is reported, not drawn.
         let lights = scene.lights.len();
@@ -326,6 +333,34 @@ mod tests {
         assert!(notes[0].starts_with("lights: spot and hemisphere"));
         assert!(notes[1].starts_with("materials: opacity"));
         assert!(crate::unrendered(lit).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_texture_is_its_mean_and_what_lies_over_a_surface_is_reported() {
+        let doc = r##"{"version":"2",
+            "textures":[{"id":"grain","kind":"procedural","procedural":{"type":"noise","cutout":true,"colorA":"#000","colorB":"#fff"}}],
+            "materials":[{"id":"coat","clearcoat":1,"sheen":0.5,"baseColorTexture":"grain","roughnessTexture":"grain",
+                "roughness":1,"normalTexture":"grain","mapping":"triplanar"},{"id":"bare","clearcoat":0}],
+            "nodes":[{"id":"a","material":"coat","primitive":{"kind":"capsule"}}]}"##;
+        let scene = GpuScene::parse(doc, 8, 8, 1).unwrap();
+        let surface = scene.scene.objects[0].surface;
+        assert!((surface.color - DVec3::splat(0.5)).length() < 1e-9 && surface.skin.is_none());
+        assert!((surface.roughness - 0.5).abs() < 1e-9);
+        let skipped = "accepted by the format, not rendered by this path";
+        assert_eq!(
+            scene.unrendered(),
+            [
+                format!("textures.grain.procedural.cutout: {skipped}"),
+                "materials.coat.baseColorTexture: reduced to its mean colour".into(),
+                format!("materials.coat.clearcoat: {skipped}"),
+                format!("materials.coat.mapping: {skipped}"),
+                format!("materials.coat.normalTexture: {skipped}"),
+                "materials.coat.roughnessTexture: reduced to its mean value".into(),
+                format!("materials.coat.sheen: {skipped}"),
+            ]
+        );
+        // The CPU draws them all.
+        assert!(crate::unrendered(doc).unwrap().is_empty());
     }
 
     #[test]

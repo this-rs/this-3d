@@ -40,9 +40,10 @@ hides its subtree in both renderers.
 
 ## What the tracer does with each field
 
-The tracer samples no image. Fields are validated exactly like the web schema,
-then traced, approximated, or left out. What is left out is not silent: see
-[Accepted but not rendered](#accepted-but-not-rendered).
+Fields are validated exactly like the web schema, then traced, approximated, or left
+out. What is left out is not silent: see
+[Accepted but not rendered](#accepted-but-not-rendered). What is traced is the picture
+that Three draws, to a byte: see [same-picture.md](same-picture.md).
 
 | Field | Tracer |
 | --- | --- |
@@ -54,10 +55,12 @@ then traced, approximated, or left out. What is left out is not silent: see
 | `instances` | one object per instance (total at most 4096 objects, 256 nodes + instances); the instances of a mesh share one hierarchy |
 | `spot`, `hemisphere` lights | traced with the defaults and falloff of the Three.js lights (cone with smooth-step penumbra; sky to ground by `0.5 * normal.y + 0.5`, diffuse only). No shadow, as in the format |
 | `opacity` | the surface colour is blended with what lies straight behind it, unrefracted, like alpha blending. Shadows stay full, as with a shadow map. Without `alphaMode`, a surface whose `opacity` is under its `alphaCutoff` is not drawn |
-| any `*Texture` | mean of the texture (`solid`: `colorA`; others: mid-mix of `colorA`/`colorB`) multiplied into base colour, emission, roughness (G) or metallic (B); reported. `normalTexture` is not rendered; reported |
-| `clearcoat`, `sheen`, `mapping: "triplanar"`, `vertexColors`, `cutout` | not rendered; reported |
+| any `*Texture`, `normalScale` | the nearest texel, of the same 128 × 128 bytes as in the page, multiplied into base colour, emission, roughness (G) or metallic (B); a relief leans the surface that lamps light, not the way a ray is mirrored where it would look away from it |
+| `mapping: "triplanar"`, `mappingScale`, `vertexColors` | by the place in the object, as the shader of the page; the colours of the corners across each triangle |
+| `cutout`, `alphaMode`, `alphaCutoff` | a hole is not there for any ray, those to a lamp included; `blend` shows what is straight behind |
+| `clearcoat`, `sheen` and what they say of them | a second interface over the first, without the relief; fibres that catch light at a slant |
 | `environment.*`, `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported. The background is one fixed colour and the output is plain sRGB |
-| `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness`, `normalScale`, `mappingScale`, `clearcoatRoughness`, `sheenColor`, `sheenRoughness`, `alphaMode: "mask"` | no effect and no report: settings of a shadow map, of an approximation the tracer does not need (it measures the real path in glass), or of a field already reported |
+| `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
 The WebGL optics path still accepts at most 24 visible objects and refuses
 larger scenes with an explicit error. It has the same analytic kernels for the
@@ -65,8 +68,10 @@ seven primitives, and no other: a scene with a mesh node is refused (`WebGL
 optics does not trace triangle meshes; use the CPU tracer`) instead of being
 drawn as boxes. Its one glass volume must be convex, so a transmissive arrow is
 refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
-It leaves spot and hemisphere
-lights, `opacity`, caustics and the facets of a rough clear body out and says so
+It reads no image: a
+texture is its mean there. It leaves reliefs, projections, colours of a mesh, holes,
+varnish and cloth out, spot and hemisphere
+lights, `opacity`, caustics and the facets of a rough clear body too, and says so
 in `GpuScene::unrendered()`.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
 back from a live Three scene; it refuses arrows, textures, parents and instanced
@@ -148,8 +153,7 @@ one is named in a report the host can read:
 - JavaScript: `renderer.unrendered()` on the object `createOpticsRenderer` returns.
 
 Each entry is one `path: reason` string, for example
-`environment.fog: accepted by the format, not rendered by this path`,
-`materials.rust.baseColorTexture: reduced to its mean colour` or
+`environment.fog: accepted by the format, not rendered by this path` or
 `nodes.pill.label: accepted by the format, not rendered by this path`. An empty
 list means the traced image misses nothing the document asked for. A host can
 show the list, or keep the Three.js path for a scene whose list is not empty.
@@ -160,12 +164,11 @@ show the list, or keep the Three.js path for a scene whose list is not empty.
 | `post.<key>` | any of `bloom`, `ssao`, `vignette`, `grading`, `grain`, `outline`, `dof`, `motionBlur` is present |
 | `effects (n: kinds)` | at least one enabled effect |
 | `lights[i].shadow.softness` | positive: traced shadows are hard |
-| `textures.<id>.procedural.cutout` | `true` |
-| `materials.<id>.<slot>Texture` | reduced to its mean colour or value; `normalTexture` not rendered |
-| `materials.<id>.clearcoat`, `.sheen` | positive |
-| `materials.<id>.mapping`, `.vertexColors` | `triplanar`; present |
 | `nodes.<id>.label` | present |
 | `nodes.<id>.mesh` | triangles without area were left out |
+| `textures.<id>.procedural.cutout` | `true`, by the WebGL path alone |
+| `materials.<id>.<slot>Texture` | the same: reduced to its mean colour or value; `normalTexture` not rendered |
+| `materials.<id>.clearcoat`, `.sheen`; `.mapping`, `.vertexColors` | the same: positive; `triplanar`, present |
 
 ## Materials
 
