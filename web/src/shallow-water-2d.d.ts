@@ -1,4 +1,5 @@
 import type {CheckpointMigrationMode} from './index.js';
+import type {WaterExchange,WaterFriction} from './shallow-water.js';
 /** Cell-centred, row-major x + nx*z. Depth is m; discharge components are m²/s. */
 export interface ShallowWater2DState {
   time: number;
@@ -43,6 +44,12 @@ export interface ShallowWater2DOptions {
   dischargeZ?: readonly number[] | Float64Array;
   /** Static cell elevations in metres, [-10000, 10000]; omitted means zero. */
   bedElevation?: readonly number[] | Float64Array;
+  /** 1, the default: constant in each cell. 2: straight lines in each cell and Heun's rule, for about four times the work. */
+  order?: 1 | 2;
+  /** Only with `order: 2`. */
+  friction?: WaterFriction;
+  /** m/s², along x and z: what draws the water along besides its own pressure. Only with `order: 2`. */
+  pull?: readonly [number, number];
   /** Trusted same-producer state with matching grid, gravity, boundary, and authored bed. */
   snapshot?: ShallowWater2DCheckpoint;
   checkpointMigration?: CheckpointMigrationMode;
@@ -56,8 +63,11 @@ export interface ShallowWater2D {
   /** Detached per-face cumulative volumes in m³, in canonical side/index order. */
   outletLedger(): {side: ShallowWaterOutletSide; index: number; volume: number}[];
   /** Advance seconds atomically with a bounded adaptive CFL budget. */
-  advance(seconds: number): {time: number; substeps: number};
-  /** Of the last advance: the momentum along x and z that walls, outlets included, the bed, and films brought to rest gave the water, over its density, in m⁴/s. */
-  momentumGiven(): {walls: [number, number]; bed: [number, number]; film: [number, number]};
+  advance(seconds: number, options?: {exchange?: readonly WaterExchange[]}): {time: number; substeps: number};
+  /**
+   * Of the last advance: the momentum along x and z that walls, outlets included, the bed, films brought to rest, what
+   * rubs on the ground, `pull` and the water exchanged gave this water, over its density, in m⁴/s.
+   */
+  momentumGiven(): {walls: [number, number]; bed: [number, number]; film: [number, number]; friction: [number, number]; pull: [number, number]; exchange: [number, number]};
 }
 export function createShallowWater2D(options: ShallowWater2DOptions): ShallowWater2D;

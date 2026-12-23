@@ -301,6 +301,10 @@
       "types": "./src/thin-film.d.ts",
       "import": "./src/thin-film.js"
     },
+    "./film": {
+      "types": "./src/film.d.ts",
+      "import": "./src/film.js"
+    },
     "./coupled-world": {
       "types": "./src/coupled-world.d.ts",
       "import": "./src/coupled-world.js"

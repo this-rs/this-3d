@@ -326,6 +326,10 @@
       "types": "./web/src/thin-film.d.ts",
       "import": "./web/src/thin-film.js"
     },
+    "./film": {
+      "types": "./web/src/film.d.ts",
+      "import": "./web/src/film.js"
+    },
     "./coupled-world": {
       "types": "./web/src/coupled-world.d.ts",
       "import": "./web/src/coupled-world.js"

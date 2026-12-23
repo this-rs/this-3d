@@ -1,7 +1,7 @@
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+import {FILM_DEPTH,createWaterScheme,exchangeWater,readRub} from './water-scheme.js';
 
-const FILM_DEPTH=1e-10; // metres; never used as a depth floor
 const FORMAT='this-3d.shallow-water-2d/5';
 function need(condition,field){
   if(!condition)throw new RangeError('Invalid shallow-water 2D '+field);
@@ -10,12 +10,15 @@ const bounded=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
 
 export function createShallowWater2D(options){
   need(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>
-    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','outlets','snapshot','checkpointMigration'].includes(k)), 'options');
-  const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',allowDry=false,snapshot,checkpointMigration}=options;
+    ['nx','nz','dx','dz','gravity','boundary','depth','dischargeX','dischargeZ','bedElevation','allowDry','outlet','outlets','order','friction','pull','snapshot','checkpointMigration'].includes(k)), 'options');
+  const {nx,nz,dx,dz,gravity=9.81,boundary='periodic',allowDry=false,order=1,friction,pull=[0,0],snapshot,checkpointMigration}=options;
   need([nx,nz].every(n=>Number.isInteger(n)&&bounded(n,3,256))&&nx*nz<=16384,'grid');
   need(bounded(dx,.001,10000)&&bounded(dz,.001,10000)&&bounded(gravity,.001,100),'units');
   need(boundary==='periodic'||boundary==='reflecting','boundary');
   need(typeof allowDry==='boolean','allowDry');
+  need(order===1||order===2,'order');
+  need(friction===undefined||order===2,'friction without the second-order scheme');
+  need(Array.isArray(pull)&&pull.length===2&&pull.every(value=>bounded(value,-100,100))&&(order===2||pull.every(value=>value===0)),'pull');
   const n=nx*nz,reflect=boundary==='reflecting';
   const sides=['-x','+x','-z','+z'];
   const {outlet,outlets}=options;
@@ -52,7 +55,9 @@ export function createShallowWater2D(options){
   const authoredBed=options.bedElevation===undefined?undefined:copy(options.bedElevation,'bedElevation');
   if(authoredBed)need(authoredBed.every(value=>bounded(value,-1e4,1e4)),'bed elevation bounds');
   const bed=authoredBed?.some(value=>value!==authoredBed[0])?authoredBed:undefined;
-  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,allowDry,authoredBed&&Array.from(authoredBed),ports]);
+  const rub=readRub(friction,n,need);
+  const config=JSON.stringify([nx,nz,dx,dz,gravity,boundary,allowDry,authoredBed&&Array.from(authoredBed),ports,
+    ...(order===2?[{order,pull:[...pull],rub:rub?[rub.kind,typeof rub.of==='number'?rub.of:Array.from(rub.of)]:null}]:[])]);
   if(snapshot!==undefined){
     admitNumericCheckpoint(snapshot,FORMAT,checkpointMigration);
     need(snapshot.config===config&&bounded(snapshot.time,0,Number.MAX_SAFE_INTEGER),'checkpoint');
@@ -84,10 +89,27 @@ export function createShallowWater2D(options){
   }
   const state=()=>({time,depth:h.slice(),dischargeX:qx.slice(),dischargeZ:qz.slice()});
   const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,drainedVolume:total(drained),outletVolumes:Array.from(drained),...state()});
-  let given={walls:[0,0],bed:[0,0],film:[0,0]};
-  function advance(seconds){
+  let given={walls:[0,0],bed:[0,0],film:[0,0],friction:[0,0],pull:[0,0],exchange:[0,0]};
+  // The bed at the face of an outlet is that of its cell.
+  const cellOf=({side,index})=>side==='-x'?index*nx:side==='+x'?index*nx+nx-1:side==='-z'?index:(nz-1)*nx+index;
+  const scheme=order===2?createWaterScheme({nx,nz,dx,dz,gravity,reflect,bed,ports:ports.map(port=>({...port,bed:authoredBed?.[cellOf(port)]??0})),sides:bySide,rub,pull:[...pull],validate,need}):undefined;
+  function advance(seconds,options){
     need(bounded(seconds,1e-9,60)&&time+seconds>time&&time+seconds<=Number.MAX_SAFE_INTEGER,'duration');
-    let H=h,X=qx,Z=qz,elapsed=0,substeps=0;
+    need(options===undefined||(options&&typeof options==='object'&&!Array.isArray(options)&&Object.keys(options).every(k=>k==='exchange')),'advance options');
+    let from={h,x:qx,z:qz}, brought=[0,0];
+    if(options?.exchange!==undefined){
+      from={h:h.slice(),x:qx.slice(),z:qz.slice()};
+      brought=exchangeWater(options.exchange,from,dx*dz,1e4,need);
+      for(let i=0;i<n;i++)validate(from.h[i],from.x[i],from.z[i]);
+    }
+    if(scheme){
+      const next=scheme.advance(from,seconds), volumes=drained.map((value,i)=>value+next.spilt[i]);
+      need(Number.isFinite(total(volumes)),'total outlet volume');
+      h=next.h;qx=next.x;qz=next.z;time+=seconds;drained=volumes;
+      given={walls:next.walls,bed:next.bed,film:next.film,friction:next.drag,pull:next.pull,exchange:brought};
+      return {time,substeps:next.substeps};
+    }
+    let H=from.h,X=from.x,Z=from.z,elapsed=0,substeps=0;
     // What walls, outlets included, a bed that is not level and films brought to rest give the water in momentum, over density.
     const walls=[0,0],ground=[0,0],film=[0,0];
     const volume=drained.slice();
@@ -204,7 +226,7 @@ export function createShallowWater2D(options){
     }
     need(Number.isFinite(total(volume)),'total outlet volume');
     h=H;qx=X;qz=Z;time+=seconds;drained=volume;
-    given={walls,bed:ground,film};
+    given={walls,bed:ground,film,friction:[0,0],pull:[0,0],exchange:brought};
     return {time,substeps};
   }
   // Of the last advance: the momentum along x and z that walls, bed and films gave the water, over its density, in m⁴/s.

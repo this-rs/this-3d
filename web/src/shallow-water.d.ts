@@ -1,4 +1,18 @@
 import type {CheckpointMigrationMode} from './index.js';
+/** What rubs on the ground, of one kind; one value, or one for each cell. Only with `order: 2`. */
+export type WaterFriction =
+  /** Manning's n, in s/m^⅓: a turbulent river. */
+  | {manning: number | readonly number[] | Float64Array}
+  /** The Darcy–Weisbach factor. */
+  | {darcy: number | readonly number[] | Float64Array}
+  /** The kinematic viscosity, in m²/s, of a sheet that runs smoothly: it is dragged by 3νu/h. */
+  | {laminar: number | readonly number[] | Float64Array};
+/** Water that a cell receives before the rest moves, in m³ (in m², of a reach one metre wide); below nothing, that it gives. */
+export interface WaterExchange {
+  /** At most one row for each cell. It cannot give more than it has. */
+  cell: number;
+  volume: number;
+}
 export interface ShallowWaterBedMotion {
   /** Final signed height change in metres per cell. Ramp starts at t=0. */
   offsets: readonly number[] | Float64Array;
@@ -18,6 +32,14 @@ export interface ShallowWaterOptions {
   allowDry?: boolean;
   /** Static piecewise-constant bed elevations in metres, one per cell. Defaults to flat. */
   bedElevation?: readonly number[] | Float64Array;
+  /**
+   * 1, the default: constant in each cell, a little water at rest wears a wave down. 2: straight lines in each cell and
+   * Heun's rule, for about four times the work; `bedMotion` is not for it.
+   */
+  order?: 1 | 2;
+  friction?: WaterFriction;
+  /** m/s²: what draws the water along besides its own pressure, as g sin θ does down a plane. Only with `order: 2`. */
+  pull?: number;
   /** Prescribed linear bed ramp in a reflecting, strictly wet reach. */
   bedMotion?: ShallowWaterBedMotion;
   /** Trusted same-build state with matching grid, boundary, and bed schedule. */
@@ -76,8 +98,11 @@ export interface ShallowWater1D {
   bedHydrostatics(): ShallowWaterBedHydrostatics | undefined;
   checkpoint(): ShallowWaterCheckpoint;
   /** Advance the given seconds or throw without changing state. */
-  advance(seconds: number, source?: ShallowWaterImpulseBatch): {time: number; substeps: number};
-  /** Of the last advance: the momentum that walls and the bed gave the water, over its density, in m³/s for a metre of width. */
-  momentumGiven(): {walls: number; bed: number};
+  advance(seconds: number, source?: ShallowWaterImpulseBatch | (Partial<ShallowWaterImpulseBatch> & {exchange: readonly WaterExchange[]})): {time: number; substeps: number};
+  /**
+   * Of the last advance: the momentum that walls, the bed, what rubs on it, `pull` and the water exchanged gave this
+   * water, over its density, in m³/s for a metre of width.
+   */
+  momentumGiven(): {walls: number; bed: number; friction: number; pull: number; exchange: number};
 }
 export function createShallowWater1D(options: ShallowWaterOptions): ShallowWater1D;
