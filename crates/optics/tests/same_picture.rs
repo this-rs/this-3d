@@ -27,16 +27,17 @@ struct Image {
     /// In bytes of sRGB.
     colour: Vec<[f64; 3]>,
 }
-/// The pictures of a scene one after the other, by `rays` a pixel, the last one looked at.
+/// The pictures of a scene one after the other, each at its moment, by `rays` a pixel, the last one looked at.
 fn draw(
     renderer: &mut Renderer,
-    scenes: &[String],
+    scenes: &[(String, f64)],
     [width, height]: [u32; 2],
     aside: [i64; 2],
     rays: u32,
 ) -> Image {
     renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
-    for (k, scene) in scenes.iter().enumerate() {
+    for (k, (scene, time)) in scenes.iter().enumerate() {
+        renderer.set_time(*time).unwrap();
         renderer
             .render_with_samples(scene, width, height, 0., k == 0, rays)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -44,7 +45,7 @@ fn draw(
     let colour = renderer.shown().into_iter().map(|c| c.map(|v| 255. * v));
     let colour = colour.collect();
     let frame = renderer.guides().unwrap();
-    let straight = scenes[0].contains("\"orthographic\"");
+    let straight = scenes[0].0.contains("\"orthographic\"");
     let nearness = |z: &f32| {
         let z = f64::from(*z);
         if straight { z } else { 1. / z }
@@ -77,28 +78,34 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         frame["name"]
     );
     let mut renderer = Renderer::default();
-    renderer
-        .set_time(frame["time"].as_f64().unwrap_or(0.))
-        .unwrap();
-    // One of its nodes was somewhere else in the picture before.
-    let mut scenes = vec![source];
-    if let Some(before) = frame.get("before") {
-        let mut was = frame["scene"].clone();
-        let nodes = was["nodes"].as_array_mut().unwrap();
-        let moved = nodes.iter_mut().find(|n| n["id"] == before["id"]).unwrap();
-        moved["position"] = before["position"].clone();
-        scenes.insert(0, was.to_string());
-    }
+    let time = frame["time"].as_f64().unwrap_or(0.);
+    // One of its nodes was somewhere else in the picture before, or in each of those before.
+    let steps = match frame.get("before") {
+        None => vec![],
+        Some(Value::Array(steps)) => steps.clone(),
+        Some(step) => vec![step.clone()],
+    };
+    let mut scenes: Vec<_> = steps
+        .iter()
+        .map(|before| {
+            let mut was = frame["scene"].clone();
+            let nodes = was["nodes"].as_array_mut().unwrap();
+            let moved = nodes.iter_mut().find(|n| n["id"] == before["id"]).unwrap();
+            moved["position"] = before["position"].clone();
+            (was.to_string(), before["time"].as_f64().unwrap_or(time))
+        })
+        .collect();
+    scenes.push((source, time));
     let rays = frame["rays"].as_u64().unwrap_or(1) as u32;
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
-    let mut looks = |scenes: &[String]| -> Vec<_> {
+    let mut looks = |scenes: &[(String, f64)]| -> Vec<_> {
         steps()
             .map(|aside| draw(&mut renderer, scenes, [width, height], aside, rays))
             .collect()
     };
     let seen = looks(&scenes);
     // What is behind a veil has its edges too.
-    let behind = unveiled(&frame["scene"]).map(|scene| looks(&[scene.to_string()]));
+    let behind = unveiled(&frame["scene"]).map(|scene| looks(&[(scene.to_string(), time)]));
     let count = |v: f64| (v / unit).round().max(0.) as u32;
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {

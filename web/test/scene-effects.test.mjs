@@ -75,7 +75,7 @@ test('builds and disposes every effect kind headlessly',()=>{
   built.scene.updateMatrixWorld(true);
   built.effects.update(1,camera);built.effects.update(1.5,camera);
   const p=built.effects.objects.get('sparks');
-  equal(p.geometry.drawRange.count>0,true);
+  equal(p.geometry.instanceCount>0,true);
   const before=[...p.geometry.attributes.position.array.slice(0,12)];
   built.effects.update(1.5,camera);
   deepEqual([...p.geometry.attributes.position.array.slice(0,12)],before);
@@ -84,7 +84,7 @@ test('builds and disposes every effect kind headlessly',()=>{
 test('disabled effects are hidden and not simulated',()=>{
   const b=buildSceneV2(doc([{id:'s',kind:'particles',rate:10,lifetime:1,enabled:false}]));
   const camera=new PerspectiveCamera();b.effects.update(1,camera);
-  equal(b.effects.objects.get('s').visible,false);equal(b.effects.objects.get('s').geometry.drawRange.count,0);
+  equal(b.effects.objects.get('s').visible,false);equal(b.effects.objects.get('s').geometry.instanceCount,0);
   b.dispose();
 });
 
@@ -154,7 +154,7 @@ test('a scene that declares a limit is built within it: what is drawn is counted
   const emitters=[{id:'smoke',kind:'particles',rate:50,lifetime:2,priority:1},{id:'sparks',kind:'particles',rate:150,lifetime:2,priority:5},
     {id:'dust',kind:'particles',rate:25,lifetime:2},{id:'ash',kind:'particles',rate:25,lifetime:2,enabled:false},{id:'mark',kind:'decals',size:[1,1]}];
   const build=effectLimits=>{const built=buildSceneV2({...doc(emitters),...(effectLimits?{effectLimits}:{})});t.after(()=>built.dispose());return built.effects;};
-  const camera=new PerspectiveCamera(), drawn=(effects,time)=>{effects.update(time,camera);return Object.fromEntries(['smoke','sparks','dust','ash'].map(id=>[id,effects.objects.get(id).geometry.drawRange.count]));};
+  const camera=new PerspectiveCamera(), drawn=(effects,time)=>{effects.update(time,camera);return Object.fromEntries(['smoke','sparks','dust','ash'].map(id=>[id,effects.objects.get(id).geometry.instanceCount]));};
   const free=build(), limited=build({maxParticles:380}), none=build({maxParticles:0});
   equal(free.quota,undefined);
   // Asked: 100, 300, 50, and an emitter that is off asks for nothing.

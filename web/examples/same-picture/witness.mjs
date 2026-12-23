@@ -15,9 +15,10 @@
 // Clouds are carved out of a noise whose hash is taken in single precision: a graphics processor that rounds it another way
 // moves the edge of a bright one by a hair, which is up to four bytes. And one of the sixteen facets that a pixel looks through
 // a rough body by may leave it by the next side, for the same reason: up to eight. A contour tells a step from none, twenty times
-// as sharply as it rises, in light that the finishes before it kept in half precision: up to two.
-const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2};
-const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS}};
+// as sharply as it rises, in light that the finishes before it kept in half precision: up to two. A rim follows how much a round
+// side is turned away, at the very place where triangles stand for it: up to eight.
+const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2}, RIMS = {strict: 8};
+const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}}};
@@ -89,14 +90,14 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
       if (before) {
         // It was somewhere else, and comes back.
-        const {id, ...was} = before, {position} = scene.nodes.find(node => node.id === id);
-        await call('change', {nodes: {[id]: was}}); await call('capture', time);
-        await call('change', {nodes: {[id]: {position}}}); shot = await call('capture', time);
+        const steps = [before].flat(), {position} = scene.nodes.find(node => node.id === steps[0].id);
+        for (const {id, time: then = time, ...was} of steps) { await call('change', {nodes: {[id]: was}}); await call('capture', then); }
+        await call('change', {nodes: {[steps[0].id]: {position}}}); shot = await call('capture', time);
       }
       return shot.pixels;
     };
     if (ways.includes('view')) {
-      if (before) await call('trace', {...scene, nodes: scene.nodes.map(node => node.id === before.id ? {...node, ...before} : node)}, width, height, rays, time, true);
+      for (const [k, {time: then = time, ...was}] of [before ?? []].flat().entries()) await call('trace', {...scene, nodes: scene.nodes.map(node => node.id === was.id ? {...node, ...was} : node)}, width, height, rays, then, k === 0);
       const {pixels} = await call('trace', scene, width, height, rays, time, !before);
       held(traced, scene, pixels, 'view', name + ', by the view'); if (rays > 1 || !ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels});
     }

@@ -305,7 +305,7 @@ impl GpuScene {
             let listed = std::array::from_fn(|e| row.get(e).map_or(-1., |&i| i as f64));
             solids.put(clear + k, listed);
         }
-        let boxes: Vec<_> = scene.objects.iter().map(bounds).collect();
+        let boxes: Vec<_> = scene.objects.iter().map(Object::bounds).collect();
         let (nodes, order) = tree::shallow(&boxes, 1, DEEP);
         let over = solids.tree(&nodes, |_, items| items[0] as usize, &order);
         let mut list = |rows: Vec<[f64; 4]>| {
@@ -678,18 +678,6 @@ impl Around<'_> {
         }
         sky(&self.0.scene.air.sky, &mut send);
     }
-}
-
-/// The corners of the box, along the axes of the world, that holds an object.
-fn bounds(o: &Object) -> (V, V) {
-    let half = if o.shape == Shape::Plane {
-        o.half * V::new(1., 0., 1.)
-    } else {
-        o.half
-    };
-    let axes = [V::X, V::Y, V::Z].map(|axis| o.rotate(axis).abs() * axis.dot(half));
-    let wide = axes[0] + axes[1] + axes[2];
-    (o.position - wide, o.position + wide)
 }
 
 /// The triangles of a mesh, in the order of the leaves of its tree: where that starts.

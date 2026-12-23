@@ -261,14 +261,34 @@ function finished() {
     {...frame('by-four', {ssao: {radius: .7}, dof: {focus: 5, aperture: .008, maxBlur: .03}}), rays: 4}];
 }
 
+/** What is light and nothing else, each kind by itself: over things that stand before it and behind it, and never one through another, which only a ray puts in order. */
+function affected() {
+  const props = [{id: 'c-ball', material: 'red', position: [-.9, -.25, .3], primitive: {kind: 'sphere', radius: .55}}, {id: 'd-block', material: 'white', position: [1.05, -.2, -.5], rotation: [0, 30, 0], scale: [1, 1.2, .8], primitive: {kind: 'box', width: .9, height: .9, depth: .9}}, {id: 'f-post', material: 'blue', position: [.15, -.3, 1.2], rotation: [0, 20, 0], primitive: {kind: 'box', width: .2, height: 1, depth: .2}}];
+  const scene = room(props, [], {lights: [even(.5), sun([.5, -1, -.7], 2.2, [1, .95, .85])]}), level = {...scene, camera: {kind: 'orthographic', left: -2.4, right: 2.4, bottom: -1.5, top: 2.1, near: .1, far: 14, position: [2.2, 2.4, 6], target: [0, -.2, 0]}};
+  const frame = (name, effects, more = {}, seen = scene) => ({name: 'effect-' + name, samples: 1, scene: {...seen, effects}, ...more});
+  const sparks = {id: 'sparks', kind: 'particles', attach: 'd-block', position: [0, .6, 0], seed: 11, emitter: 'cone', angle: 35, rate: 24, lifetime: 1.6, speed: [.6, 1.3], gravity: [0, -.8, 0], sizeOverLife: [.25, .4, .1], alphaOverLife: [1, .8, 0], colorOverLife: ['#ffe080', '#ff6020'], sprite: 'star', blend: 'additive'};
+  const puffs = {id: 'puffs', kind: 'particles', position: [-1.1, .5, -.6], seed: 5, emitter: 'box', extent: [.5, .3, .4], rate: 12, lifetime: 2, speed: [0, .3], sizeOverLife: [.5, .9], alphaOverLife: [.9, .5], colorOverLife: ['#406080', '#d0d8e0'], sprite: 'smoke'}, beads = {id: 'beads', kind: 'particles', position: [.1, 1, .2], seed: 3, emitter: 'sphere', radius: .5, rate: 20, lifetime: 2, speed: [0, .1], sizeOverLife: [.35, .2], alphaOverLife: [1, .7], colorOverLife: ['#30c0a0', '#f0f040', '#c03060']};
+  const laid = [{id: 'a', kind: 'decals', size: [1.6, 1.2], position: [-.2, -.8, 1], rotation: 30, pattern: 'splat', seed: 9, color: '#c02010'}, {id: 'b', kind: 'decals', size: [.7, .7], attach: 'd-block', position: [0, 0, .45], normal: [0, 0, 1], rotation: 20, pattern: 'cross', color: '#2050d0', opacity: .8}, {id: 'c', kind: 'decals', size: [1.2, 1.2], position: [1.6, -.8, 1.3], pattern: 'ring', color: '#ffd040', blend: 'additive'}, {id: 'd', kind: 'decals', size: [2, 1.4], position: [-1.6, .6, -2.1], normal: [0, 0, 1], color: '#40e080', opacity: .7}];
+  const signs = ['disc', 'star', 'ring', 'cross', 'arrow'].map((icon, k) => ({id: 'sign-' + icon, kind: 'billboards', icon, size: .6, position: [-1.8 + .85 * k, 1.05 - .12 * k, .4 - .2 * k], color: ['#e04020', '#f0c020', '#30b0f0', '#80d040', '#ffffff'][k], opacity: 1 - .1 * k})).concat({id: 'held', kind: 'billboards', icon: 'ring', attach: 'd-block', position: [0, 0, .9], size: .5, color: '#ff40c0', blend: 'additive'});
+  const sea = {id: 'sea', kind: 'water', seed: 4, position: [.2, -.55, .4], size: [4.4, 3.2], segments: 12, waveHeight: .12, waveLength: 1.6, windDirection: 25, foam: .8, depth: 1, opacity: .8}, mist = {id: 'mist', kind: 'volume', seed: 2, position: [-.5, .1, .2], size: [2, 1.6, 1.6], density: 1.1, noise: .8, shafts: .6, lightDirection: [.3, -.4, .8], color: '#e0e8f0'};
+  const rims = [{id: 'ball-rim', kind: 'glow', attach: 'c-ball', color: '#40a0ff', intensity: 1.4, power: 1.5, scale: 1.15}, {id: 'block-rim', kind: 'glow', attach: 'd-block', color: '#ffb040', intensity: 1, power: 1, scale: 1.2}], wake = {id: 'wake', kind: 'trails', attach: 'c-ball', segments: 6, duration: 1.5, width: .5, color: '#60ffc0', opacity: .9};
+  const steps = [[-2, .9, -.6], [-1.6, 1.2, -.4], [-.9, 1.1, -.2], [-.3, .7, 0], [.2, .9, .3]].map((position, k) => ({id: 'c-ball', position, time: .3 * k}));
+  return [frame('sparks', [sparks], {time: 2.35}), frame('puffs', [puffs], {time: 3.1}), frame('beads', [beads], {time: 2.7}), frame('beads-level', [beads], {time: 2.7}, level), frame('laid', laid), frame('signs', signs), frame('water', [sea], {time: 1.7}), frame('water-level', [sea], {time: 1.7}, level), frame('mist', [mist], {time: 4}), frame('mist-level', [mist], {time: 4}, level),
+    // The eye is in it.
+    frame('mist-around', [{...mist, position: [0, 0, 2], size: [6, 4, 9], density: .15, attach: 'd-block'}]), frame('rims', rims), frame('rims-level', rims, {}, level), frame('trail', [wake], {time: 1.5, before: steps}),
+    // Shown through a curve of tones, and before everything that comes after a picture: how far things are is without them, but for the water.
+    {...frame('finished', [{...(({attach, ...free}) => free)(sparks), position: [-1, .6, -.4]}, sea], {time: 2.35}, {...scene, environment: {toneMapping: 'aces', exposure: 1.2}, post: {ssao: {radius: .5}, dof: {focus: 5, aperture: .01, maxBlur: .03}, bloom: {strength: .3, threshold: .8}}})}];
+}
+
 /**
  * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
  * with a finish that changes nothing; `light` is how the page draws it first, by its own materials unless that is said. Then it
  * is `traced`, and drawn by the view that has no Three. `samples` is how many places of a pixel the page looks at, four unless
- * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before. `rays` is how many
+ * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before, or in each of those
+ * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
 /** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles. */
 export function measured() {

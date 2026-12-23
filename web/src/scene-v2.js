@@ -327,7 +327,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     if(!finished&&!(mixes&&veils.show()))return null;
     if(!post){
       const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
-      post=createPost(renderer,built.scene,built.camera,source.post,{samples});
+      post=createPost(renderer,built.scene,built.camera,source.post,{samples,told:built.effects?.misty,before:target=>built.effects?.ready(renderer,target)});
       post.resize(size.x,size.y,ratio);
     }
     return post;

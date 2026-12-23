@@ -55,7 +55,7 @@ async function main() {
           writes=[];view.render(t);
           out.drawImage(canvas,0,0);
           const pixels=out.getImageData(0,0,96,72).data;
-          const live=view.effects.objects.get('puff').geometry.drawRange.count;
+          const live=view.effects.objects.get('puff').geometry.instanceCount;
           return {writes:[...writes],live,pixels};
         }
         const early=sample(.02), changed=sample(.20), full=sample(2.1), empty=sample(-1), replay=sample(.02);

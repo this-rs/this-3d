@@ -1,8 +1,10 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
 use crate::air::Air;
 use crate::around::Around;
+use crate::authored;
 use crate::caustics::Beams;
 use crate::finish::Post;
+use crate::layers::{Crossed, Effect, Memory};
 use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
@@ -166,7 +168,7 @@ pub(crate) enum Shape {
     Mesh,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Object {
     pub name: String,
     pub shape: Shape,
@@ -208,6 +210,56 @@ impl Object {
     }
     pub fn world(&self, point: V) -> V {
         self.position + self.rotate(point * self.half)
+    }
+    /// The corners of the box, along the axes of the world, that holds it.
+    pub fn bounds(&self) -> (V, V) {
+        let half = if self.shape == Shape::Plane {
+            self.half * V::new(1., 0., 1.)
+        } else {
+            self.half
+        };
+        let axes = [V::X, V::Y, V::Z].map(|axis| self.rotate(axis).abs() * axis.dot(half));
+        let wide = axes[0] + axes[1] + axes[2];
+        (self.position - wide, self.position + wide)
+    }
+    /// So many times as large, around a point.
+    pub fn around(self, point: V, scale: f64) -> Self {
+        Self {
+            position: point + (self.position - point) * scale,
+            half: self.half * scale,
+            ..self
+        }
+    }
+    /// The same shape where another transform of its node puts it.
+    fn at(&self, w: graph::Trs) -> Self {
+        // The frame of a mesh is centred on its bounds: the innermost offset,
+        // applied before the instance and the node.
+        let w = if self.mesh.is_some() {
+            w.then(graph::Trs {
+                translation: self.origin,
+                ..graph::Trs::IDENTITY
+            })
+        } else {
+            w
+        };
+        // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
+        // after permuting scale in authored local axes. Both Rust renderers
+        // consume this transform; no branch is needed in the ray or shader.
+        let (rotation, scale) = if self.upright {
+            (
+                w.rotation * DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+                V::new(w.scale.x, w.scale.z, w.scale.y),
+            )
+        } else {
+            (w.rotation, w.scale)
+        };
+        Self {
+            position: w.translation,
+            rotation,
+            aligned: rotation == DQuat::IDENTITY,
+            half: self.own * scale,
+            ..self.clone()
+        }
     }
     /// In cubic metres: a point within several media belongs to the smallest.
     pub fn volume(&self) -> f64 {
@@ -328,50 +380,24 @@ impl Object {
             flag(node, "castsShadow", false)?,
             flag(node, "receivesShadow", false)?,
         );
-        let name = identifier(node)?;
-        // The frame of a mesh is centred on its bounds: the innermost offset,
-        // applied before the instance and the node.
-        let origin = centre;
-        let centre = graph::Trs {
-            translation: centre,
-            ..graph::Trs::IDENTITY
+        let template = Self {
+            name: identifier(node)?.into(),
+            shape,
+            position: V::ZERO,
+            rotation: DQuat::IDENTITY,
+            aligned: true,
+            half,
+            own: half,
+            origin: centre,
+            upright: quad,
+            surface,
+            casts,
+            receives,
+            mesh: geometry,
         };
         Ok(graph::instances(node, &mut budget.instances)?
             .into_iter()
-            .map(|instance| {
-                let w = world.then(instance);
-                let w = if geometry.is_some() {
-                    w.then(centre)
-                } else {
-                    w
-                };
-                // The analytic plane is XZ/+Y. Lower XY/+Z into the same kernel
-                // after permuting scale in authored local axes. Both Rust renderers
-                // consume this transform; no branch is needed in the ray or shader.
-                let (rotation, scale) = if quad {
-                    (
-                        w.rotation * DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
-                        V::new(w.scale.x, w.scale.z, w.scale.y),
-                    )
-                } else {
-                    (w.rotation, w.scale)
-                };
-                Self {
-                    name: name.into(),
-                    shape,
-                    position: w.translation,
-                    rotation,
-                    aligned: rotation == DQuat::IDENTITY,
-                    half: half * scale,
-                    own: half,
-                    origin,
-                    upright: quad,
-                    surface,
-                    casts,
-                    receives,
-                    mesh: geometry.clone(),
-                }
-            })
+            .map(|instance| template.at(world.then(instance)))
             .collect())
     }
 
@@ -656,6 +682,9 @@ pub(crate) struct Scene {
     pub media: Vec<usize>,
     pub bvh: accel::Bvh,
     pub primary: accel::Primary,
+    /// What a ray goes through on its way, as the document says it, and where that is at the moment of the picture.
+    pub effects: Vec<Effect>,
+    pub crossed: Crossed,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
@@ -667,6 +696,11 @@ pub(crate) struct Scene {
     pub beams_across: f64,
 }
 impl Scene {
+    /// What its effects are at a moment. Those that remember find it in `memory`.
+    pub fn moment(&mut self, seconds: f64, memory: &mut Memory) {
+        self.crossed = Crossed::new(&self.effects, &self.camera, seconds, memory);
+    }
+
     pub fn parse(source: &str) -> Result<Self> {
         Self::parse_with(source, &mut MeshCache::default())
     }
@@ -740,8 +774,15 @@ impl Scene {
             cache,
             assets,
         };
+        // Where each node is, whether it shows, and what it draws, without its instances: what effects are attached to.
+        let mut hosts = BTreeMap::new();
         for (n, at) in nodes.iter().zip(placed) {
             let parsed = Object::parse(n, &materials, fallback, at.world, &mut budget)?;
+            let first = parsed.first().map(|object| Object {
+                surface: fallback,
+                ..object.at(at.world)
+            });
+            hosts.insert(identifier(n)?, (at.world, at.visible, first));
             if let Some(label) = n.get("label") {
                 labels += 1;
                 check(
@@ -761,6 +802,14 @@ impl Scene {
             .map(identifier)
             .collect::<Result<BTreeSet<_>>>()?;
         effects::validate(&doc, &names)?;
+        let effects = authored::read(&doc, |id| {
+            let (world, visible, first) = &hosts[id];
+            authored::Host {
+                frame: world.matrix(),
+                visible: *visible,
+                first: first.as_ref(),
+            }
+        });
         // IDs are deterministic lexical slots; instances of one node keep their
         // declared order. A change to this list resets history.
         objects.sort_by(|a, b| a.name.cmp(&b.name));
@@ -783,6 +832,8 @@ impl Scene {
         });
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            effects,
+            crossed: Crossed::default(),
             post,
             facets: crate::facets::FACETS,
             aside: [0.; 2],

@@ -22,15 +22,11 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = |path: String| out.push(format!("{path}: {SKIPPED}"));
 
-    let mut kinds: Vec<&str> = items(doc, "effects")
-        .filter(|e| e["enabled"] != false)
-        .filter_map(|e| e["kind"].as_str())
-        .collect();
-    if !kinds.is_empty() {
-        let count = kinds.len();
-        kinds.sort_unstable();
-        kinds.dedup();
-        skip(format!("effects ({count}: {})", kinds.join(", ")));
+    for (i, e) in items(doc, "effects").enumerate() {
+        // The tracer has no letters: a page draws them with those of its browser.
+        if e["enabled"] != false && e.get("text").is_some() {
+            skip(format!("effects[{i}].text"));
+        }
     }
     for (i, l) in items(doc, "lights").enumerate() {
         // Traced shadows are exact and hard: the map settings have no object

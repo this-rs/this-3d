@@ -10,11 +10,14 @@ pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod air;
 mod around;
+mod authored;
 mod caustics;
 mod chart;
 mod facets;
 mod finish;
 mod interface;
+mod layers;
+mod particles;
 mod scene;
 pub mod temporal;
 mod texture;
@@ -143,15 +146,33 @@ impl Scene {
         seconds: f64,
         trail: &mut Vec<glam::DVec3>,
     ) -> Vec<[f64; 3]> {
+        let water = self.afloat(frame);
         let picture = finish::Picture {
             width: frame.width,
             height: frame.height,
             light,
-            deep: &frame.depth,
+            deep: water.as_ref().unwrap_or(&frame.depth),
             eye: self.eye(frame.width, frame.height),
         };
         let look = &self.air.look;
         self.post.finish(&picture, look, seconds, trail)
+    }
+    /// How far what shows is at each pixel, where there is water before the surfaces.
+    fn afloat(&self, frame: &Frame) -> Option<Vec<f32>> {
+        let wet = self.effects.iter().any(|e| matches!(e.kind, layers::Kind::Water(_)));
+        let view = self.view(frame.width, frame.height);
+        let (cx, cy) = (f64::from(frame.width) * 0.5, f64::from(frame.height) * 0.5);
+        let away = |(i, &depth): (usize, &f32)| {
+            let (x, y) = (i as u32 % frame.width, i as u32 / frame.width);
+            let (px, py) = (f64::from(x) + 0.5 - cx, cy - (f64::from(y) + 0.5));
+            let (ray, _) = self.through(px + self.aside[0], py + self.aside[1], view);
+            let slant = ray.direction.dot(self.camera.forward);
+            let end = if depth > 0. { f64::from(depth) } else { self.camera.far };
+            let reach = [self.camera.near / slant, end / slant];
+            let water = self.crossed.water(&self.effects, ray, reach);
+            water.map_or(depth, |t| (t * slant) as f32)
+        };
+        wet.then(|| frame.depth.iter().enumerate().map(away).collect())
     }
     /// How a pixel of that viewport sees.
     pub(crate) fn eye(&self, width: u32, height: u32) -> finish::Eye {
@@ -269,29 +290,23 @@ impl Scene {
                         let (subray, _, subhit) = primary(px + dx, py + dy);
                         uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
                         let place = [x, y, k as u32 + 1];
-                        sum += match subhit {
-                            Some(h) => self.shade(subray, h, place, || {
-                                self.beside(px + dx, py + dy, [x, y], view)
-                            }),
-                            None => self.air.sky.light(subray.direction),
-                        };
+                        sum += self.sees(subray, subhit, place, || {
+                            self.beside(px + dx, py + dy, [x, y], view)
+                        });
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
-                let Some(hit) = hit else {
-                    if samples == 1 {
-                        frame.color[i] = self.air.sky.light(ray.direction).as_vec3().to_array();
-                    }
-                    continue;
-                };
                 if samples == 1 {
                     let beside = || self.beside(px, py, [x, y], view);
-                    let light = self.shade(ray, hit, [x, y, 0], beside);
+                    let light = self.sees(ray, hit, [x, y, 0], beside);
                     frame.color[i] = light.as_vec3().to_array();
                 }
+                let Some(hit) = hit else {
+                    continue;
+                };
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
-                if uniform && !self.relies(hit.object) {
+                if uniform && self.crossed.none() && !self.relies(hit.object) {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -375,9 +390,10 @@ pub struct Renderer {
     trail: Vec<glam::DVec3>,
     /// The colours of the screen, once its finishes are on, for a scene that asks for some.
     finished: Vec<[f64; 3]>,
+    memory: layers::Memory,
 }
 impl Renderer {
-    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it.
+    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.
     pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() {
             return Err("expected a time in seconds".into());
@@ -473,6 +489,10 @@ impl Renderer {
         let mut scene = Scene::parse_with(source, &mut self.meshes)?;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
+        if reset {
+            self.memory.clear();
+        }
+        scene.moment(self.seconds, &mut self.memory);
         let same_size = self
             .last
             .as_ref()

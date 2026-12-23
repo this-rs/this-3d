@@ -61,9 +61,14 @@ export function createStage(view, second) {
       return this.capture(seconds);
     },
     capture(seconds = 0) {
-      mounted.render(seconds);
       const gl = view.getContext('webgl2');
-      return {pixels: read(gl, ...size), lost: gl.isContextLost(), ...info(gl)};
+      // What went wrong before is not of this picture: a lost context leaves things that the next one does not know.
+      gl.getError();
+      mounted.render(seconds);
+      const pixels = read(gl, ...size), wrong = gl.getError();
+      // A shader that is refused leaves a picture without what it draws, and says so here and nowhere else.
+      if (wrong !== gl.NO_ERROR && wrong !== gl.CONTEXT_LOST_WEBGL) throw new Error('WebGL error ' + wrong);
+      return {pixels, lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
     /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */

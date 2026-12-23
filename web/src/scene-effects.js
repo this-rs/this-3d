@@ -1,255 +1,276 @@
 import {
-  AdditiveBlending,BackSide,BoxGeometry,BufferAttribute,BufferGeometry,CanvasTexture,Color,DoubleSide,Group,
-  Matrix4,Mesh,NormalBlending,PlaneGeometry,Points,Quaternion,ShaderMaterial,SRGBColorSpace,Vector3,Vector4,
+  AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group,
+  InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, NormalBlending, PlaneGeometry, Quaternion, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
-import {allocateParticleQuota,normalizeParticles,fillParticles,parseColor,rand,TrailHistory} from './scene-effects-sim.js';
+import {EFFECTS, FAINT, MARKS} from './effects-shader.js';
+import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor, rand} from './scene-effects-sim.js';
 
-// Renders the root `effects` list of a scene v2 document. Everything is
-// procedural (no textures to fetch, no new dependency). State is a pure
-// function of (document, time), so `update(t)` is deterministic.
-const toColor=v=>{const [r,g,b]=parseColor(v);return new Color().setRGB(r,g,b,SRGBColorSpace)};
-const blendOf=b=>b==='additive'?AdditiveBlending:NormalBlending;
-const GLSL_NOISE=`
-float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float vnoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vnoise(p);p*=2.03;a*=.5;}return s;}`;
-// Shape mask in [0,1] for a unit quad coordinate q in [-1,1]^2. kind: 0 disc 1 star 2 smoke 3 ring 4 cross 5 arrow 6 splat 7 soft
-const GLSL_SHAPE=GLSL_NOISE+`
-float shape(int kind,vec2 q,float seed){
-  float r=length(q);
-  if(kind==0)return 1.-smoothstep(.85,1.,r);
-  if(kind==1){float a=atan(q.y,q.x);float rr=.35+.65*pow(abs(cos(a*2.5)),2.);return 1.-smoothstep(rr*.9,rr,r);}
-  if(kind==2){float n=fbm(q*2.5+seed*7.);return smoothstep(1.,.2,r+.45*(n-.5)*2.)*smoothstep(1.,.6,r);}
-  if(kind==3)return smoothstep(.55,.7,r)*(1.-smoothstep(.85,1.,r));
-  if(kind==4){float w=.18;return max(1.-smoothstep(w,w*1.4,abs(q.x)),1.-smoothstep(w,w*1.4,abs(q.y)))*step(r,1.);}
-  if(kind==5){float tri=step(abs(q.x),(.9-q.y)*.5)*step(0.,q.y+.1)*step(q.y,.9);float stem=step(abs(q.x),.14)*step(-.9,q.y)*step(q.y,.0);return max(tri,stem);}
-  if(kind==6){float n=fbm(q*3.+seed*13.);return 1.-smoothstep(.55,.95,r+.5*(n-.5));}
-  return pow(1.-smoothstep(0.,1.,r),1.5);
-}`;
-const KIND={disc:0,star:1,smoke:2,ring:3,cross:4,arrow:5,splat:6,soft:7};
+// Draws the root `effects` list of a scene v2 document with Three, by the law of `effects-shader.js`. Everything is procedural (no
+// texture to fetch, no new dependency). What is drawn is a pure function of the document and of a time, so `update(t)` is
+// deterministic; a trail also is of what its node did before.
+const toColor = v => new Color().setRGB(...parseColor(v), SRGBColorSpace);
+const lightOf = v => { const {r, g, b} = toColor(v); return new Vector3(r, g, b); };
+const blendOf = blend => blend === 'additive' ? AdditiveBlending : NormalBlending;
+/** The way from a place of the world to the eye, whose rays may be level. */
+const TO_EYE = 'vec3 toEye(vec3 place) { return isOrthographic ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(cameraPosition - place); }\n';
+/** `body` sets `sent`: light, and the share of it that is seen. */
+const material = (vertexShader, body, {blend = 'normal', ...rest}) => new ShaderMaterial({transparent: true, depthWrite: false, blending: blendOf(blend), vertexShader, ...rest,
+  fragmentShader: EFFECTS + body.replace('void main() {', 'void main() {\n  vec4 sent;').replace(/\}\s*$/, `  if (sent.a < ${FAINT}) discard;
+  gl_FragColor = sent;
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`)});
 
-function particles(spec,{sim=normalizeParticles(spec)}){
-  const s=sim,n=s.count;
-  const pos=new Float32Array(3*n),col=new Float32Array(4*n),size=new Float32Array(n);
-  const g=new BufferGeometry();
-  g.setAttribute('position',new BufferAttribute(pos,3).setUsage(35048));
-  g.setAttribute('aColor',new BufferAttribute(col,4).setUsage(35048));
-  g.setAttribute('aSize',new BufferAttribute(size,1).setUsage(35048));
-  const uploads=[g.attributes.position,g.attributes.aColor,g.attributes.aSize];
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,blending:blendOf(s.blend),
-    uniforms:{uScale:{value:500},uKind:{value:KIND[s.sprite]},uSeed:{value:(s.seed%1024)/1024}},
-    vertexShader:`attribute vec4 aColor;attribute float aSize;uniform float uScale;varying vec4 vC;
-      void main(){vC=aColor;vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;
-      gl_PointSize=aSize*uScale/(projectionMatrix[3][3]>.5?1.:max(-mv.z,1e-3));}`,
-    fragmentShader:GLSL_SHAPE+`uniform int uKind;uniform float uSeed;varying vec4 vC;
-      void main(){float m=shape(uKind,gl_PointCoord*2.-1.,uSeed+vC.r);float a=m*vC.a;if(a<.003)discard;
-      gl_FragColor=vec4(vC.rgb,a);}`});
-  const o=new Points(g,m);o.frustumCulled=false;g.setDrawRange(0,0);
-  return {object:o,geometries:[g],materials:[m],
-    update(t,ctx){
-      m.uniforms.uScale.value=ctx.pointScale;
-      const live=fillParticles(s,t,pos,col,size);
-      g.setDrawRange(0,live);
-      if(live===0)return;
+/** Which of `count` numbers comes first, then next, the equal ones as they are: the bits of a number of single precision go up with it. */
+function sorter(count) {
+  const keys = new Float32Array(count), bits = new Uint32Array(keys.buffer), ranks = new Uint32Array(count);
+  let order = new Uint32Array(count), other = new Uint32Array(count);
+  return {keys, sort(live) {
+    for (let k = 0; k < live; k++) { const b = bits[k]; ranks[k] = b & 0x80000000 ? ~b : b | 0x80000000; order[k] = k; }
+    for (const shift of [0, 11, 22]) {
+      const starts = new Uint32Array(2049);
+      for (let k = 0; k < live; k++) starts[(ranks[k] >>> shift & 2047) + 1]++;
+      for (let k = 0; k < 2047; k++) starts[k + 1] += starts[k];
+      for (let k = 0; k < live; k++) other[starts[ranks[order[k]] >>> shift & 2047]++] = order[k];
+      [order, other] = [other, order];
+    }
+    return order;
+  }};
+}
+
+/** Squares that face the camera, one draw of them all. Those that hide what is behind them are drawn from the furthest on. */
+function particles(spec, {sim = normalizeParticles(spec)}) {
+  const {count, blend} = sim, sorted = blend !== 'additive', rank = sorted ? sorter(count) : null, seen = new Matrix4(), middle = new Vector3();
+  const pos = new Float32Array(3 * count), col = new Float32Array(4 * count), size = new Float32Array(count), drawn = sorted ? [pos, col, size].map(list => new Float32Array(list.length)) : [pos, col, size];
+  const g = new InstancedBufferGeometry(), uploads = [['position', 3], ['aColor', 4], ['aSize', 1]].map(([name, items], k) => { const a = new InstancedBufferAttribute(drawn[k], items).setUsage(DynamicDrawUsage); g.setAttribute(name, a); return a; });
+  g.setIndex([0, 1, 2, 2, 1, 3]); g.instanceCount = 0;
+  const m = material(`attribute vec4 aColor; attribute float aSize; flat varying vec4 vColor; varying vec2 vPlace;
+    void main() {
+      vPlace = 2. * vec2(gl_VertexID & 1, gl_VertexID >> 1) - 1.; vColor = aColor;
+      vec4 at = modelViewMatrix * vec4(position, 1.);
+      at.xy += .5 * aSize * vPlace;
+      gl_Position = projectionMatrix * at;
+    }`, `uniform int uKind; uniform float uSeed; flat varying vec4 vColor; varying vec2 vPlace;
+    void main() { sent = vec4(fxLight(vColor.rgb), fxMark(uKind, vPlace, uSeed + vColor.r) * vColor.a); }`,
+  {blend, uniforms: {uKind: {value: MARKS[sim.sprite]}, uSeed: {value: sim.seed % 1024 / 1024}}});
+  const o = new Mesh(g, m); o.frustumCulled = false;
+  return {object: o, geometries: [g], materials: [m],
+    update(t, {camera}) {
+      const live = fillParticles(sim, t, pos, col, size);
+      g.instanceCount = live;
+      if (live === 0) return;
+      // It stands where its particles are, for what is drawn before and after it.
+      middle.set(0, 0, 0);
+      for (let k = 0; k < 3 * live; k++) middle.setComponent(k % 3, middle.getComponent(k % 3) + pos[k] / live);
+      o.position.copy(middle);
+      if (sorted) {
+        o.updateWorldMatrix(true, false);
+        const e = seen.multiplyMatrices(camera.matrixWorldInverse, o.parent?.matrixWorld ?? seen.identity()).elements;
+        for (let k = 0; k < live; k++) rank.keys[k] = e[2] * pos[3 * k] + e[6] * pos[3 * k + 1] + e[10] * pos[3 * k + 2];
+        const order = rank.sort(live);
+        for (let k = 0; k < live; k++) { const from = order[k]; for (let c = 0; c < 3; c++) drawn[0][3 * k + c] = pos[3 * from + c] - middle.getComponent(c); for (let c = 0; c < 4; c++) drawn[1][4 * k + c] = col[4 * from + c]; drawn[2][k] = size[from]; }
+      } else for (let k = 0; k < 3 * live; k++) pos[k] -= middle.getComponent(k % 3);
       // The simulator writes a packed live prefix. No draw reads its unused tail.
-      for(const attribute of uploads){
-        attribute.clearUpdateRanges();
-        attribute.addUpdateRange(0,live*attribute.itemSize);
-        attribute.needsUpdate=true;
-      }
+      for (const attribute of uploads) { attribute.clearUpdateRanges(); attribute.addUpdateRange(0, live * attribute.itemSize); attribute.needsUpdate = true; }
     }};
 }
 
-function decal(spec){
-  const [w,h]=spec.size,n=new Vector3(...(spec.normal??[0,1,0])).normalize();
-  const g=new PlaneGeometry(w,h);
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,blending:blendOf(spec.blend??'normal'),side:DoubleSide,
-    polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,
-    uniforms:{uColor:{value:toColor(spec.color??'#ffffff')},uOpacity:{value:spec.opacity??1},
-      uKind:{value:KIND[spec.pattern??'soft']},uSeed:{value:(spec.seed??0)%1024/1024}},
-    vertexShader:'varying vec2 vQ;void main(){vQ=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader:GLSL_SHAPE+`uniform vec3 uColor;uniform float uOpacity;uniform int uKind;uniform float uSeed;varying vec2 vQ;
-      void main(){float a=shape(uKind,vQ,uSeed)*uOpacity;if(a<.003)discard;gl_FragColor=vec4(uColor,a);}`});
-  const o=new Mesh(g,m);
-  o.quaternion.setFromUnitVectors(new Vector3(0,0,1),n);
-  o.quaternion.multiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),(spec.rotation??0)*Math.PI/180));
-  o.position.fromArray(spec.position??[0,0,0]).addScaledVector(n,.003);
-  return {object:o,geometries:[g],materials:[m]};
+/** A mark laid on a surface, from both sides. */
+function decal(spec) {
+  const [w, h] = spec.size, n = new Vector3(...(spec.normal ?? [0, 1, 0])).normalize(), g = new PlaneGeometry(w, h);
+  // It is drawn a little before the surface that it is on, whose depth is not told finely enough from its own when it is far: an
+  // eighth of a pixel, or what stands on that surface would be marked as well.
+  const m = material('varying vec2 vPlace; void main() { vPlace = 2. * uv - 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    'uniform vec3 uColor; uniform float uOpacity, uSeed; uniform int uKind; varying vec2 vPlace; void main() { sent = vec4(uColor, fxMark(uKind, vPlace, uSeed) * uOpacity); }',
+    {blend: spec.blend, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: -.125, polygonOffsetUnits: -4, uniforms: {uColor: {value: lightOf(spec.color ?? '#ffffff')}, uOpacity: {value: spec.opacity ?? 1}, uKind: {value: MARKS[spec.pattern ?? 'soft']}, uSeed: {value: (spec.seed ?? 0) % 1024 / 1024}}});
+  const o = new Mesh(g, m);
+  o.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), n).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), (spec.rotation ?? 0) * Math.PI / 180));
+  o.position.fromArray(spec.position ?? [0, 0, 0]).addScaledVector(n, .003);
+  return {object: o, geometries: [g], materials: [m]};
 }
 
-function textTexture(text,color){
-  if(typeof document==='undefined')return null;
-  const c=document.createElement('canvas');c.width=512;c.height=128;
-  const x=c.getContext('2d');if(!x)return null;
-  x.font='bold 64px sans-serif';x.textAlign='center';x.textBaseline='middle';
-  x.fillStyle='#'+color.getHexString(SRGBColorSpace);x.fillText(text,256,64,500);
-  const t=new CanvasTexture(c);t.colorSpace=SRGBColorSpace;return t;
+function textTexture(text, color) {
+  if (typeof document === 'undefined') return null;
+  const c = Object.assign(document.createElement('canvas'), {width: 512, height: 128}), x = c.getContext('2d');
+  if (!x) return null;
+  Object.assign(x, {font: 'bold 64px sans-serif', textAlign: 'center', textBaseline: 'middle', fillStyle: '#' + color.getHexString(SRGBColorSpace)}).fillText(text, 256, 64, 500);
+  return Object.assign(new CanvasTexture(c), {colorSpace: SRGBColorSpace});
 }
-function billboard(spec){
-  const textual=spec.text!==undefined,s=spec.size??1,col=toColor(spec.color??'#ffffff');
-  const tex=textual?textTexture(spec.text,col):null;
-  const g=new PlaneGeometry(textual?4:1,1);
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,blending:blendOf(spec.blend??'normal'),
-    uniforms:{uColor:{value:col},uOpacity:{value:spec.opacity??1},uMap:{value:tex},uKind:{value:KIND[spec.icon??'disc']},
-      uScale:{value:s}},
-    vertexShader:`uniform float uScale;varying vec2 vQ;varying vec2 vUv;void main(){vUv=uv;vQ=uv*2.-1.;
-      vec3 sc=vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),1.);
-      vec4 mv=modelViewMatrix*vec4(0.,0.,0.,1.);mv.xy+=position.xy*sc.xy*uScale;gl_Position=projectionMatrix*mv;}`,
-    fragmentShader:GLSL_SHAPE+`uniform vec3 uColor;uniform float uOpacity;uniform int uKind;uniform sampler2D uMap;varying vec2 vQ;varying vec2 vUv;
-      void main(){float a=${tex?'texture2D(uMap,vUv).a':'shape(uKind,vQ,0.)'}*uOpacity;if(a<.003)discard;gl_FragColor=vec4(uColor,a);}`});
-  const o=new Mesh(g,m);o.position.fromArray(spec.position??[0,0,0]);o.frustumCulled=false;
-  return {object:o,geometries:[g],materials:[m],textures:tex?[tex]:[]};
+/** A sign that faces the camera. */
+function billboard(spec) {
+  const textual = spec.text !== undefined, map = textual ? textTexture(spec.text, toColor(spec.color ?? '#ffffff')) : null, g = new PlaneGeometry(textual ? 4 : 1, 1);
+  const m = material(`uniform float uSize; varying vec2 vPlace; varying vec2 vUv;
+    void main() {
+      vUv = uv; vPlace = 2. * uv - 1.;
+      vec4 at = modelViewMatrix * vec4(0., 0., 0., 1.);
+      at.xy += position.xy * vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz)) * uSize;
+      gl_Position = projectionMatrix * at;
+    }`, `uniform vec3 uColor; uniform float uOpacity; uniform int uKind; uniform sampler2D uMap; varying vec2 vPlace; varying vec2 vUv;
+    void main() { sent = vec4(uColor, ${map ? 'texture2D(uMap, vUv).a' : textual ? '0.' : 'fxMark(uKind, vPlace, 0.)'} * uOpacity); }`,
+  {blend: spec.blend, uniforms: {uColor: {value: lightOf(spec.color ?? '#ffffff')}, uOpacity: {value: spec.opacity ?? 1}, uMap: {value: map}, uKind: {value: MARKS[spec.icon ?? 'disc']}, uSize: {value: spec.size ?? 1}}});
+  const o = new Mesh(g, m); o.position.fromArray(spec.position ?? [0, 0, 0]); o.frustumCulled = false;
+  return {object: o, geometries: [g], materials: [m], textures: map ? [map] : []};
 }
 
-function trail(spec,ctx){
-  const n=spec.segments??32,hist=new TrailHistory(n,spec.duration??1);
-  const pos=new Float32Array(6*n),alpha=new Float32Array(2*n),idx=[];
-  for(let i=0;i<n-1;i++)idx.push(2*i,2*i+1,2*i+2,2*i+1,2*i+3,2*i+2);
-  const g=new BufferGeometry();
-  g.setAttribute('position',new BufferAttribute(pos,3).setUsage(35048));
-  g.setAttribute('aAlpha',new BufferAttribute(alpha,1).setUsage(35048));
-  g.setIndex(idx);g.setDrawRange(0,0);
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,side:DoubleSide,blending:blendOf(spec.blend??'additive'),
-    uniforms:{uColor:{value:toColor(spec.color??'#ffffff')},uOpacity:{value:spec.opacity??1}},
-    vertexShader:'attribute float aAlpha;varying float vA;void main(){vA=aAlpha;gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}',
-    fragmentShader:'uniform vec3 uColor;uniform float uOpacity;varying float vA;void main(){gl_FragColor=vec4(uColor,vA*uOpacity);}'});
-  const o=new Mesh(g,m);o.frustumCulled=false;o.matrixAutoUpdate=false;
-  const p=new Vector3(),dir=new Vector3(),view=new Vector3(),side=new Vector3(),w=(spec.width??.1)/2;
-  return {object:o,world:true,geometries:[g],materials:[m],history:hist,
-    update(t,c){
-      c.target.getWorldPosition(p);hist.push(t,p.x,p.y,p.z);
-      const pts=hist.points;
-      if(pts.length<2){g.setDrawRange(0,0);return;}
-      for(let i=0;i<pts.length;i++){
-        const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)];
-        dir.set(b.x-a.x,b.y-a.y,b.z-a.z);
-        view.set(c.camera.position.x-pts[i].x,c.camera.position.y-pts[i].y,c.camera.position.z-pts[i].z);
-        side.crossVectors(dir,view);
-        side.length()>1e-9?side.normalize():side.set(0,1,0);
-        const life=1-(t-pts[i].t)/hist.duration,taper=Math.max(0,Math.min(1,life));
-        const ww=w*taper;
-        pos.set([pts[i].x-side.x*ww,pts[i].y-side.y*ww,pts[i].z-side.z*ww,pts[i].x+side.x*ww,pts[i].y+side.y*ww,pts[i].z+side.z*ww],6*i);
-        alpha[2*i]=alpha[2*i+1]=taper;
-      }
-      g.setDrawRange(0,6*(pts.length-1));
-      g.attributes.position.needsUpdate=g.attributes.aAlpha.needsUpdate=true;
+/** A ribbon along where a node has been, turned to the eye, thinner and fainter towards its end. */
+function trail(spec) {
+  const n = spec.segments ?? 32, history = new TrailHistory(n, spec.duration ?? 1), pos = new Float32Array(6 * n), alpha = new Float32Array(2 * n), index = [];
+  for (let i = 0; i < n - 1; i++) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(pos, 3).setUsage(DynamicDrawUsage)); g.setAttribute('aAlpha', new BufferAttribute(alpha, 1).setUsage(DynamicDrawUsage));
+  g.setIndex(index); g.setDrawRange(0, 0);
+  const m = material('attribute float aAlpha; varying float vAlpha; void main() { vAlpha = aAlpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    'uniform vec3 uColor; uniform float uOpacity; varying float vAlpha; void main() { sent = vec4(uColor, vAlpha * uOpacity); }',
+    {blend: spec.blend ?? 'additive', side: DoubleSide, uniforms: {uColor: {value: lightOf(spec.color ?? '#ffffff')}, uOpacity: {value: spec.opacity ?? 1}}});
+  const o = new Mesh(g, m), at = new Vector3(), forward = new Vector3(); o.frustumCulled = false;
+  return {object: o, world: true, geometries: [g], materials: [m], history,
+    update(t, {target, camera}) {
+      target.getWorldPosition(at); history.push(t, at.x, at.y, at.z);
+      const ribbon = ribbonOf(history, t, spec.width ?? .1, camera.getWorldPosition(new Vector3()).toArray(), camera.isOrthographicCamera ? camera.getWorldDirection(forward).toArray() : null);
+      g.setDrawRange(0, ribbon.length < 2 ? 0 : 6 * (ribbon.length - 1));
+      if (ribbon.length < 2) return;
+      o.position.set(0, 0, 0);
+      for (const {at} of ribbon) o.position.add(new Vector3(...at).divideScalar(ribbon.length));
+      const {x, y, z} = o.position;
+      ribbon.forEach(({at: [a, b, c], side: [u, v, w], fades}, i) => { pos.set([a - u - x, b - v - y, c - w - z, a + u - x, b + v - y, c + w - z], 6 * i); alpha.fill(fades, 2 * i, 2 * i + 2); });
+      g.attributes.position.needsUpdate = g.attributes.aAlpha.needsUpdate = true;
     }};
 }
-
-function water(spec){
-  const [w,d]=spec.size??[20,20],seg=spec.segments??64,seed=spec.seed??0;
-  const g=new PlaneGeometry(w,d,seg,seg).rotateX(-Math.PI/2);
-  const len=spec.waveLength??4,wind=(spec.windDirection??0)*Math.PI/180;
-  // Three fixed wave trains, spread around the wind direction by the seed.
-  const waves=[0,1,2].map(i=>{
-    const a=wind+(rand(seed,i,1)-.5)*1.2,k=2*Math.PI/(len*(1-.28*i));
-    return {x:Math.cos(a)*k,z:Math.sin(a)*k,amp:(spec.waveHeight??.2)*(1-.3*i)/(1+i),phase:rand(seed,i,2)*Math.PI*2};
+/** The middle of a ribbon at each place that a trail remembers, half its width across the view, and what is left of it there. `front` is the way that level rays go. */
+export function ribbonOf({points, duration}, t, width, eye, front = null) {
+  return points.map((p, i) => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], way = [b.x - a.x, b.y - a.y, b.z - a.z], view = front ? front.map(v => -v) : [eye[0] - p.x, eye[1] - p.y, eye[2] - p.z];
+    const side = [way[1] * view[2] - way[2] * view[1], way[2] * view[0] - way[0] * view[2], way[0] * view[1] - way[1] * view[0]], long = Math.hypot(...side), fades = Math.max(0, Math.min(1, 1 - (t - p.t) / duration));
+    return {at: [p.x, p.y, p.z], side: (long > 1e-9 ? side.map(v => v / long) : [0, 1, 0]).map(v => v * width / 2 * fades), fades};
   });
-  const wv=waves.map(q=>[q.x,q.z,q.amp,q.phase]);
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,
-    uniforms:{uTime:{value:0},uSpeed:{value:spec.waveSpeed??1},uColor:{value:toColor(spec.color??'#1e6f8f')},uAbs:{value:toColor(spec.absorptionColor??'#0a3a4a')},
-      uSky:{value:toColor(spec.skyColor??'#8fb8e8')},uHorizon:{value:toColor(spec.horizonColor??'#dbe9f5')},
-      uWaves:{value:wv.map(q=>new Vector4(...q))},uDepth:{value:spec.depth??2},uOpacity:{value:spec.opacity??.85},uFoam:{value:spec.foam??.4},uHeight:{value:spec.waveHeight??.2}},
-    vertexShader:`uniform float uTime;uniform float uSpeed;uniform vec4 uWaves[3];varying vec3 vN;varying vec3 vW;varying float vH;
-    void main(){vec3 p=position;float h=0.;vec2 gr=vec2(0.);
-      for(int i=0;i<3;i++){vec4 q=uWaves[i];float ph=dot(q.xy,p.xz)+uTime*uSpeed*sqrt(9.81*length(q.xy))+q.w;
-        h+=q.z*sin(ph);gr+=q.z*cos(ph)*q.xy;}
-      p.y+=h;vH=h;vN=normalize(mat3(modelMatrix)*vec3(-gr.x,1.,-gr.y));
-      vec4 wp=modelMatrix*vec4(p,1.);vW=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`,
-    fragmentShader:GLSL_NOISE+`uniform vec3 uColor,uAbs,uSky,uHorizon;uniform float uDepth,uOpacity,uFoam,uHeight,uTime;
-    varying vec3 vN;varying vec3 vW;varying float vH;
-    void main(){vec3 n=normalize(vN),v=normalize(cameraPosition-vW);float c=max(dot(n,v),.02);
-      vec3 r=reflect(-v,n);vec3 sky=mix(uHorizon,uSky,clamp(r.y,0.,1.));
-      float f=.02+.98*pow(1.-c,5.);
-      // Beer-Lambert through a slab of uDepth metres; colour channels attenuate towards uAbs.
-      float path=uDepth/c;vec3 T=exp(-(vec3(1.)-uAbs)*path*.35);
-      vec3 body=mix(uAbs,uColor,T);
-      float crest=smoothstep(.55,1.,vH/max(uHeight,1e-4)*.5+.5);
-      float foam=uFoam*crest*smoothstep(.35,.7,fbm(vW.xz*3.+uTime*.2));
-      vec3 col=mix(body,sky,f)+vec3(foam);
-      float a=clamp(mix(uOpacity*(1.-.6*T.g),1.,f)+foam,0.,1.);
-      gl_FragColor=vec4(col,a);}`});
-  const o=new Mesh(g,m);o.position.fromArray(spec.position??[0,0,0]);o.frustumCulled=false;
-  return {object:o,geometries:[g],materials:[m],update(t){m.uniforms.uTime.value=t;}};
 }
 
-function volume(spec){
-  const [sx,sy,sz]=spec.size??[4,4,4],g=new BoxGeometry(sx,sy,sz);
-  const l=new Vector3(...(spec.lightDirection??[0,-1,0])).normalize();
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,side:BackSide,
-    uniforms:{uColor:{value:toColor(spec.color??'#ffffff')},uDensity:{value:spec.density??.5},uNoise:{value:spec.noise??.5},
-      uShafts:{value:spec.shafts??0},uLight:{value:l},uHalf:{value:new Vector3(sx,sy,sz).multiplyScalar(.5)},
-      uInv:{value:new Matrix4()},uTime:{value:0},uSeed:{value:(spec.seed??0)%1024}},
-    vertexShader:'varying vec3 vL;void main(){vL=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader:GLSL_NOISE+`uniform vec3 uColor,uHalf,uLight;uniform float uDensity,uNoise,uShafts,uTime,uSeed;uniform mat4 uInv;varying vec3 vL;
-      void main(){vec3 ro=(uInv*vec4(cameraPosition,1.)).xyz;vec3 rd=vL-ro;float L=length(rd);rd/=L;
-        vec3 inv=1./rd,t0=(-uHalf-ro)*inv,t1=(uHalf-ro)*inv;vec3 tn=min(t0,t1),tf=max(t0,t1);
-        float a=max(max(max(tn.x,tn.y),tn.z),0.),b=min(min(tf.x,tf.y),tf.z);if(b<=a)discard;
-        float sum=0.;float dt=(b-a)/24.;
-        float fw=pow(max(dot(rd,-uLight),0.),3.);
-        for(int i=0;i<24;i++){vec3 p=ro+rd*(a+(float(i)+.5)*dt);
-          float n=1.+uNoise*(fbm(p.xz*.8+p.y*.3+uSeed+uTime*.05)*2.-1.);
-          float sh=1.+uShafts*3.*fw*vnoise(vec2(dot(p,cross(uLight,vec3(0,0,1)))*2.5,dot(p,cross(uLight,vec3(1,0,0)))*2.5));
-          sum+=max(n,0.)*sh*uDensity*dt;}
-        float al=1.-exp(-sum);gl_FragColor=vec4(uColor,al);}`});
-  const o=new Mesh(g,m);o.position.fromArray(spec.position??[0,0,0]);o.frustumCulled=false;
-  const inv=new Matrix4();
-  return {object:o,geometries:[g],materials:[m],update(t){
-    o.updateWorldMatrix(true,false);m.uniforms.uInv.value.copy(inv.copy(o.matrixWorld).invert());m.uniforms.uTime.value=t;}};
+/** Three trains of waves, spread around the wind by the seed: how many radians a metre is along x and z, how high, and from where. */
+export function wavesOf({seed = 0, waveLength = 4, waveHeight = .2, windDirection = 0}) {
+  return [0, 1, 2].map(i => {
+    const a = windDirection * Math.PI / 180 + (rand(seed, i, 1) - .5) * 1.2, k = 2 * Math.PI / (waveLength * (1 - .28 * i));
+    return [Math.cos(a) * k, Math.sin(a) * k, waveHeight * (1 - .3 * i) / (1 + i), rand(seed, i, 2) * Math.PI * 2];
+  });
+}
+function water(spec) {
+  const [w, d] = spec.size ?? [20, 20], segments = spec.segments ?? 64, g = new PlaneGeometry(w, d, segments, segments).rotateX(-Math.PI / 2), time = {value: 0};
+  const uniforms = {uTime: time, uSpeed: {value: spec.waveSpeed ?? 1}, uWaves: {value: wavesOf(spec).map(wave => new Vector4(...wave))}, uColor: {value: lightOf(spec.color ?? '#1e6f8f')}, uDeep: {value: lightOf(spec.absorptionColor ?? '#0a3a4a')}, uSky: {value: lightOf(spec.skyColor ?? '#8fb8e8')}, uHorizon: {value: lightOf(spec.horizonColor ?? '#dbe9f5')},
+    uDepth: {value: spec.depth ?? 2}, uOpacity: {value: spec.opacity ?? .85}, uFoam: {value: spec.foam ?? .4}, uTall: {value: spec.waveHeight ?? .2}};
+  const vertex = `uniform float uTime, uSpeed; uniform vec4 uWaves[3]; varying vec3 vUp, vWorld; varying float vHigh; invariant gl_Position;
+    void main() {
+      vHigh = 0.; vec2 slope = vec2(0.);
+      for (int k = 0; k < 3; k++) { vec4 q = uWaves[k]; float turn = dot(q.xy, position.xz) + uTime * uSpeed * sqrt(9.81 * length(q.xy)) + q.w; vHigh += q.z * sin(turn); slope += q.z * cos(turn) * q.xy; }
+      vUp = normalize(mat3(modelMatrix) * vec3(-slope.x, 1., -slope.y));
+      vWorld = (modelMatrix * vec4(position.x, position.y + vHigh, position.z, 1.)).xyz;
+      gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
+    }`;
+  const m = material(vertex, `${TO_EYE}uniform vec3 uColor, uDeep, uSky, uHorizon; uniform float uDepth, uOpacity, uFoam, uTall, uTime; varying vec3 vUp, vWorld; varying float vHigh;
+    void main() { sent = fxSea(FxSea(uColor, uDeep, uSky, uHorizon, uDepth, uOpacity, uFoam, uTall, uTime), normalize(vUp), toEye(vWorld), vWorld, vHigh); }`, {uniforms});
+  // One sees the nearest side of it and no wave behind that: what is nearest is told before anything is drawn.
+  const first = new ShaderMaterial({transparent: true, colorWrite: false, vertexShader: vertex, fragmentShader: 'void main() { gl_FragColor = vec4(0.); }', uniforms});
+  const o = new Mesh(g, first), over = new Mesh(g, m);
+  o.add(over); o.position.fromArray(spec.position ?? [0, 0, 0]); o.frustumCulled = over.frustumCulled = false;
+  return {object: o, geometries: [g], materials: [first, m], update(t) { time.value = t; }};
 }
 
-function glow(spec,ctx){
-  let src=null;ctx.target.traverse(c=>{if(!src&&c.isMesh)src=c;});
-  if(!src)return null;
-  const m=new ShaderMaterial({transparent:true,depthWrite:false,blending:AdditiveBlending,
-    uniforms:{uColor:{value:toColor(spec.color??'#66ccff')},uI:{value:spec.intensity??1},uP:{value:spec.power??2}},
-    vertexShader:'varying vec3 vN;varying vec3 vV;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);vN=normalize(normalMatrix*normal);vV=-mv.xyz;gl_Position=projectionMatrix*mv;}',
-    fragmentShader:'uniform vec3 uColor;uniform float uI,uP;varying vec3 vN;varying vec3 vV;void main(){float f=pow(1.-abs(dot(normalize(vN),normalize(vV))),uP)*uI;gl_FragColor=vec4(uColor*f,clamp(f,0.,1.));}'});
-  const o=new Mesh(src.geometry,m);o.scale.setScalar(spec.scale??1.08);o.raycast=()=>{};
-  return {object:o,geometries:[],materials:[m],host:src};
+/** A box of mist. It ends at the surfaces that are drawn before it: `glance` says how far they are. */
+function volume(spec, {glance}) {
+  const [x, y, z] = spec.size ?? [4, 4, 4], g = new BoxGeometry(x, y, z), inverse = new Matrix4();
+  const m = material('varying vec3 vPlace; void main() { vPlace = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    `uniform vec3 uColor, uHalf, uLight; uniform float uDense, uNoise, uShafts, uTime, uSeed; uniform vec2 uClip; uniform bool uTold; uniform mat4 uInto; uniform highp sampler2D uAway; varying vec3 vPlace;
+    void main() {
+      vec3 front = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]), into = mat3(uInto) * front, along = into, from = vPlace;
+      float unit = 1.;
+      if (isOrthographic) from -= into * dot(vPlace - (uInto * vec4(cameraPosition, 1.)).xyz, into) / dot(into, into);
+      else { from = (uInto * vec4(cameraPosition, 1.)).xyz; along = vPlace - from; }
+      // A metre along the axis of the camera is that many along the ray in the frame of the box.
+      vec3 world = inverse(mat3(uInto)) * along;
+      float span = length(along), far = 1e9;
+      unit = span / dot(world, front);
+      if (uTold) { float d = texelFetch(uAway, ivec2(gl_FragCoord.xy), 0).r; if (d < 1.) far = (isOrthographic ? mix(uClip.x, uClip.y, d) : uClip.x * uClip.y / (uClip.y - d * (uClip.y - uClip.x))) * unit; }
+      sent = vec4(uColor, fxMist(FxMist(uHalf, uLight, uDense, uNoise, uShafts, uSeed, uTime), from, along / span, uClip.x * unit, far));
+    }`, {side: BackSide, uniforms: {uColor: {value: lightOf(spec.color ?? '#ffffff')}, uDense: {value: spec.density ?? .5}, uNoise: {value: spec.noise ?? .5}, uShafts: {value: spec.shafts ?? 0}, uLight: {value: new Vector3(...(spec.lightDirection ?? [0, -1, 0])).normalize()}, uHalf: {value: new Vector3(x, y, z).multiplyScalar(.5)},
+      uInto: {value: inverse}, uTime: {value: 0}, uSeed: {value: (spec.seed ?? 0) % 1024}, uClip: {value: new Vector2(0, 1)}, uTold: {value: false}, uAway: {value: null}}});
+  const o = new Mesh(g, m); o.position.fromArray(spec.position ?? [0, 0, 0]); o.frustumCulled = false;
+  o.onBeforeRender = (renderer, _scene, camera) => {
+    const {uniforms} = m, away = glance.look(renderer);
+    // Where nothing says how far things are, what stands in the mist hides all of it.
+    m.depthTest = !away; uniforms.uTold.value = away !== null; uniforms.uAway.value = away; uniforms.uClip.value.set(camera.near, camera.far); m.uniformsNeedUpdate = true;
+  };
+  return {object: o, geometries: [g], materials: [m], update(t) { o.updateWorldMatrix(true, false); inverse.copy(o.matrixWorld).invert(); m.uniforms.uTime.value = t; }};
+}
+/** How far what is drawn already is, for what is drawn next into the same target: a copy of its depth, which must be of floats. */
+function createGlance() {
+  let copy = null;
+  const fits = target => target?.depthTexture?.type === FloatType;
+  return {
+    /** Before a picture into a target of that size: nothing can be made within one. */
+    ready(renderer, target) {
+      if (!fits(target)) return;
+      if (copy && (copy.width !== target.width || copy.height !== target.height)) { copy.depthTexture.dispose(); copy.dispose(); copy = null; }
+      if (!copy) { copy = new WebGLRenderTarget(target.width, target.height, {depthTexture: new DepthTexture(target.width, target.height, FloatType)}); renderer.initRenderTarget(copy); }
+    },
+    look(renderer) {
+      const target = renderer.getRenderTarget(), into = copy && renderer.properties.get(copy).__webglFramebuffer;
+      if (!into || !fits(target) || copy.width !== target.width || copy.height !== target.height) return null;
+      const gl = renderer.getContext(), from = gl.getParameter(gl.FRAMEBUFFER_BINDING), {width, height} = copy;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, into);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, from);
+      return copy.depthTexture;
+    },
+    dispose() { copy?.depthTexture.dispose(); copy?.dispose(); copy = null; },
+  };
 }
 
-const BUILD={particles,decals:decal,billboards:billboard,trails:trail,water,volume,glow};
+/** A shell around the first mesh of a node, that shows where it turns away from the eye. */
+function glow(spec, {target}) {
+  let source = null;
+  target.traverse(child => { if (!source && child.isMesh) source = child; });
+  if (!source) return null;
+  const m = material('varying vec3 vNormal, vAway; void main() { vec4 at = modelViewMatrix * vec4(position, 1.); vNormal = normalMatrix * normal; vAway = isOrthographic ? vec3(0., 0., 1.) : -at.xyz; gl_Position = projectionMatrix * at; }',
+    'uniform vec3 uColor; uniform float uStrength, uPower; varying vec3 vNormal, vAway; void main() { sent = fxRim(uColor, uStrength, uPower, dot(normalize(vNormal), normalize(vAway))); }',
+    {blend: 'additive', uniforms: {uColor: {value: lightOf(spec.color ?? '#66ccff')}, uStrength: {value: spec.intensity ?? 1}, uPower: {value: spec.power ?? 2}}});
+  const o = new Mesh(source.geometry, m); o.scale.setScalar(spec.scale ?? 1.08); o.raycast = () => {};
+  return {object: o, geometries: [], materials: [m], host: source};
+}
+
+const BUILD = {particles, decals: decal, billboards: billboard, trails: trail, water, volume, glow};
 
 /**
  * Builds every effect of `effects` under `scene`/`objects` (node visuals by ID).
- * `update(time,camera,{viewportHeight})` advances to an explicit time in seconds.
+ * `update(time, camera)` advances to an explicit time in seconds; before a picture that goes into a target, `ready(renderer,
+ * target)` lets mist end at the surfaces that stand in it.
  * With `maxParticles`, the enabled emitters share that many: by priority, then
  * by ID; one that gets less emits more slowly, one that gets nothing is empty.
  */
-export function createSceneEffects(effects,objects,scene,{maxParticles}={}){
-  const emitters=effects.filter(e=>e.kind==='particles'&&e.enabled!==false).map(e=>({id:e.id,sim:normalizeParticles(e),priority:e.priority}));
-  const shares=maxParticles===undefined?undefined:new Map(allocateParticleQuota(emitters,{maxParticles}).map(row=>[row.id,row]));
-  const root=new Group();root.name='effects';scene.add(root);
-  const items=[],byId=new Map();let disposed=false;
-  for(const spec of effects){
-    const target=spec.attach?objects.get(spec.attach):undefined;
-    const item=BUILD[spec.kind](spec,{target,sim:shares?.get(spec.id)?.sim});
-    if(!item)continue;
-    item.spec=spec;item.target=target;
-    item.object.name=spec.id;item.object.visible=spec.enabled!==false;
-    const host=item.host??(!item.world&&target?target:root);
-    host.add(item.object);
-    items.push(item);byId.set(spec.id,item.object);
+export function createSceneEffects(effects, objects, scene, {maxParticles} = {}) {
+  const emitters = effects.filter(e => e.kind === 'particles' && e.enabled !== false).map(e => ({id: e.id, sim: normalizeParticles(e), priority: e.priority}));
+  const shares = maxParticles === undefined ? undefined : new Map(allocateParticleQuota(emitters, {maxParticles}).map(row => [row.id, row]));
+  const root = new Group(), glance = createGlance(); root.name = 'effects'; scene.add(root);
+  const items = [], byId = new Map(); let disposed = false;
+  for (const spec of effects) {
+    const target = spec.attach ? objects.get(spec.attach) : undefined, item = BUILD[spec.kind](spec, {target, glance, sim: shares?.get(spec.id)?.sim});
+    if (!item) continue;
+    Object.assign(item, {spec, target}); Object.assign(item.object, {name: spec.id, visible: spec.enabled !== false});
+    (item.host ?? (!item.world && target ? target : root)).add(item.object);
+    items.push(item); byId.set(spec.id, item.object);
   }
-  const pointScale=(camera,h)=>camera.isOrthographicCamera?h/(camera.top-camera.bottom)*camera.zoom:h*.5*camera.projectionMatrix.elements[5];
-  return {object:root,objects:byId,
+  const misty = items.some(({spec}) => spec.kind === 'volume');
+  return {object: root, objects: byId,
+    /** Whether one of them has to know how far what it is drawn over is. */
+    misty,
     // What each emitter asked for and was given; absent when the scene declares no limit.
-    ...(shares?{quota:[...shares.values()].map(({id,requested,granted})=>({id,requested,granted}))}:{}),
-    update(time,camera,{viewportHeight=720}={}){
-      if(disposed)return;
-      for(const it of items){
-        if(!it.object.visible||!it.update)continue;
-        it.update(time,{camera,target:it.target,pointScale:pointScale(camera,viewportHeight)});
-      }
+    ...(shares ? {quota: [...shares.values()].map(({id, requested, granted}) => ({id, requested, granted}))} : {}),
+    update(time, camera) {
+      if (disposed) return;
+      if (camera.parent === null) camera.updateMatrixWorld();
+      for (const item of items) if (item.object.visible && item.update) item.update(time, {camera, target: item.target});
     },
-    dispose(){
-      if(disposed)return;disposed=true;
-      for(const it of items){
-        it.object.removeFromParent();
-        for(const x of [...it.geometries,...it.materials,...(it.textures??[])])x.dispose();
-      }
-      root.removeFromParent();items.length=0;byId.clear();
+    ready(renderer, target) { if (!disposed && misty) glance.ready(renderer, target); },
+    dispose() {
+      if (disposed) return; disposed = true;
+      for (const {object, geometries, materials, textures = []} of items) { object.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
+      glance.dispose(); root.removeFromParent(); items.length = 0; byId.clear();
     }};
 }
