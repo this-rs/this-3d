@@ -23,15 +23,14 @@ async function scene(t){
     actors:[{id:'who',speed:3}],paths:[{id:'b2',keys:[{tick:0,position:bodies[2].position},{tick:30,position:bodies[2].position.map(v=>v+1)}]}],bodies:bodies.map(({position,quaternion,...body})=>body)}});
   t.after(()=>world.dispose());
   for(let i=0;i<5;i++)world.step([{actor:'who',observedAt:i,move:[1,0]}]);
-  return {world,draw};
+  return {world,draw,ids:bodies.map(({id})=>id)};
 }
 const names=list=>[...new Set(list.map(({id,limb})=>id+(limb??'')))].sort();
 
 test('everything that is in a box is told, where it stands and as it moves, and nothing that is far from it',async t=>{
-  const {world,draw}=await scene(t), before=JSON.stringify(world.checkpoint());
+  const {world,draw,ids}=await scene(t), before=JSON.stringify(world.checkpoint());
   let told=0, near=0;
-  const others=world.visible().bodies.map(({id})=>id);
-  for(let k=0;k<60;k++){
+  for(let k=0;k<160;k++){
     const center=[draw()*7-3.5,draw()*9-3,draw()*7-3.5], halfExtents=[draw()+.05,draw()+.05,draw()+.05], {tick,solids}=world.around({center,halfExtents});
     equal(tick,5);
     // What a box of that size touches is there: found by another query, that measures shapes.
@@ -43,7 +42,7 @@ test('everything that is in a box is told, where it stands and as it moves, and 
       if(solid.triangles){
         // Of a surface, the triangles whose bounds meet the box. Their corners are on it, and where a ray meets it in the box one of them is.
         const list=Array.from({length:solid.triangles.length/9},(_,f)=>[0,1,2].map(c=>Array.from(solid.triangles.slice(9*f+3*c,9*f+3*c+3))));
-        const down=(x,z)=>world.raycast({origin:[x,9,z],direction:[0,-1,0],maxDistance:20,targets:['bodies'],excludeBodyIds:others.filter(id=>id!==solid.id)});
+        const down=(x,z)=>world.raycast({origin:[x,9,z],direction:[0,-1,0],maxDistance:20,targets:['bodies'],excludeBodyIds:ids.filter(id=>id!==solid.id)});
         for(const corners of list){
           ok([0,1,2].every(x=>Math.min(...corners.map(p=>p[x]))<=center[x]+halfExtents[x]&&Math.max(...corners.map(p=>p[x]))>=center[x]-halfExtents[x]),'a triangle that is not there');
           const middle=[0,1,2].map(x=>corners.reduce((sum,p)=>sum+p[x]/3,0)), hit=down(middle[0],middle[2]);

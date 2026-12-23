@@ -90,9 +90,9 @@ function readScheme(scheme='explicit'){
 }
 
 /**
- * `advance(expectedTick, {given})` runs one window: the least common multiple of the strides, in fine ticks. Whoever
- * refuses, a side, a law, an account, an iteration that finds no exchange, nothing is published and the same call can be
- * made again. `given[id]` is handed to that side as it is.
+ * `advance(expectedTick, {given, windows})` runs one window, the least common multiple of the strides in fine ticks, or
+ * several that are published together. Whoever refuses, a side, a law, an account, an iteration that finds no exchange,
+ * nothing is published and the same call can be made again. `given[id]` is handed to that side as it is.
  */
 export function createCouplingNetwork(config,options={}){
   only(config,['dt','quantities','sides','links','scheme'],'network');
@@ -155,13 +155,19 @@ export function createCouplingNetwork(config,options={}){
     const out={};
     for(const quantity in bank){
       const {components}=quantities.get(quantity), list=bank[quantity], sum=Array(components).fill(0), gross=Array(components).fill(0);
-      for(let i=0;i<list.length;i++){const amount=list[i], c=i%components;if(!Number.isFinite(amount))fail('the law gave a non-finite amount');sum[c]+=amount;gross[c]+=Math.abs(amount);}
+      for(let c=0;c<components;c++){
+        let all=0, size=0;
+        for(let i=c;i<list.length;i+=components){all+=list[i];size+=Math.abs(list[i]);}
+        if(!Number.isFinite(size))fail('the law gave a non-finite amount');
+        sum[c]=all;gross[c]=size;
+      }
       out[quantity]={sum,gross};
     }
     return out;
   });
   // Booked: what each side has had of each quantity, and how much moved to make it up; what each link passed on.
-  const openBooks=()=>({received:zeros(),gross:zeros(),passed:ledger.passed.map(row=>Object.fromEntries(Object.entries(row).map(([quantity,list])=>[quantity,list.map(()=>0)])))});
+  const zerosOf=passed=>passed.map(row=>Object.fromEntries(Object.entries(row).map(([quantity,list])=>[quantity,list.map(()=>0)])));
+  const openBooks=()=>({received:zeros(),gross:zeros(),passed:zerosOf(ledger.passed)});
   function book(books,index,sums){
     sums.forEach((bank,k)=>{
       const s=links[index].ends[k];
@@ -184,23 +190,24 @@ export function createCouplingNetwork(config,options={}){
     return out;
   };
   // Each side's own account: what it holds changed by what it received and by what it says it took from elsewhere.
-  function settle(row,s,state,books,residual,strict){
+  // Rounding is told against what the sums were made of, which may cancel: a sheet that spreads has no momentum.
+  const known=rows.map(()=>null);
+  const accountOf=(row,state)=>{const amount=figures(row,state,'amount');return {state,amount,supplied:figures(row,state,'supplied'),scale:row.side.scale?figures(row,state,'scale'):amount};};
+  function settle(row,s,from,state,books,residual,strict){
     if(!row.verified)return;
-    const before=figures(row,committed[s],'amount'), after=figures(row,state,'amount'), had=figures(row,committed[s],'supplied'), has=figures(row,state,'supplied');
-    // Rounding is told against what the sums were made of, which may cancel: a sheet that spreads has no momentum.
-    const [was,is]=row.side.scale?[figures(row,committed[s],'scale'),figures(row,state,'scale')]:[before,after];
-    for(const quantity in before)for(let c=0;c<before[quantity].length;c++){
-      const outside=has[quantity][c]-had[quantity][c], left=after[quantity][c]-before[quantity][c]-books.received[s][quantity][c]-outside;
+    const was=known[s]?.state===from?known[s]:accountOf(row,from), is=known[s]=accountOf(row,state);
+    for(const quantity in was.amount)for(let c=0;c<was.amount[quantity].length;c++){
+      const outside=is.supplied[quantity][c]-was.supplied[quantity][c], left=is.amount[quantity][c]-was.amount[quantity][c]-books.received[s][quantity][c]-outside;
       residual[s][quantity][c]=left;
-      if(strict&&Math.abs(left)>LEDGER_SHARE*(Math.abs(was[quantity][c])+Math.abs(is[quantity][c])+books.gross[s][quantity][c]+Math.abs(outside)))fail('the account of '+row.id+' does not close: '+quantity);
+      if(strict&&Math.abs(left)>LEDGER_SHARE*(Math.abs(was.scale[quantity][c])+Math.abs(is.scale[quantity][c])+books.gross[s][quantity][c]+Math.abs(outside)))fail('the account of '+row.id+' does not close: '+quantity);
     }
   }
 
   // Step by step: each law sees each side where it is, or, foreseen, where it has got to since its last step.
   const final=rows.findIndex(row=>row.last);
-  function run(books,given,start){
+  function run(from,books,given,start){
     // A view is made when a law asks for it, and lasts until its side has moved on.
-    const staged=[...committed], made=rows.map(()=>null), views=s=>made[s]??=rows[s].side.view(staged[s],given[rows[s].id]);
+    const staged=[...from], made=rows.map(()=>null), views=s=>made[s]??=rows[s].side.view(staged[s],given[rows[s].id]);
     pending.forEach(clear);
     const pass=(link,index,time)=>{
       book(books,index,ask(link,index,views,time));
@@ -224,21 +231,21 @@ export function createCouplingNetwork(config,options={}){
   // All together: the exchange is a share of what the laws say before the step and the rest of what they say after it.
   // The step depends on the exchange: tries are made until one gives itself back, each mixed from the last few so that
   // it is found however hard the sides push back.
-  function iterate(books,given,start){
+  function iterate(from,books,given,start){
     const {tolerance,most,weight}=scheme;
     const flat=()=>{let size=0;for(const banks of into)for(const bank of banks)for(const quantity in bank)size+=bank[quantity].length;return new Float64Array(size);};
     const pour=(target,share)=>{let at=0;for(const banks of into)for(const bank of banks)for(const quantity in bank){const list=bank[quantity];for(let i=0;i<list.length;i++)target[at++]+=share*list[i];}};
     const feel=(source,visit)=>{let at=0;links.forEach((link,index)=>into[index].forEach((bank,k)=>{for(const quantity of link.names){const list=bank[quantity];visit(index,k,quantity,source.subarray(at,at+=list.length));}}));};
     const evaluate=(states,time)=>{const made=[], views=s=>made[s]??=rows[s].side.view(states[s],given[rows[s].id]);links.forEach((link,index)=>ask(link,index,views,time));};
     const first=flat();
-    evaluate(committed,start);
+    evaluate(from,start);
     pour(first,1);
     let guess=first.slice(), staged=null, tries=0, miss=0, best=Infinity, idle=0;
     const guesses=[], misses=[];
     for(;;){
       pending.forEach(clear);
       feel(guess,(index,k,quantity,part)=>{const bank=pending[links[index].ends[k]][quantity];for(let i=0;i<bank.length;i++)bank[i]+=part[i];});
-      staged=rows.map((row,s)=>step(row,committed[s],pending[s],given[row.id]));
+      staged=rows.map((row,s)=>step(row,from[s],pending[s],given[row.id]));
       const found=new Float64Array(first.length);
       evaluate(staged,start+dt);
       pour(found,weight);
@@ -265,25 +272,34 @@ export function createCouplingNetwork(config,options={}){
   function advance(expectedTick,stepOptions={}){
     alive();
     if(expectedTick!==tick)fail('stale tick: the network is at '+tick);
-    if(tick>=MAX_TICK)fail('the clock is exhausted');
-    only(stepOptions,['given'],'advance options');
-    const given=stepOptions.given??{};
+    if(tick>=MAX_TICK-MAX_WINDOW)fail('the clock is exhausted');
+    only(stepOptions,['given','windows'],'advance options');
+    const {given={},windows=1}=stepOptions;
     only(given,rows.map(row=>row.id),'given');
-    const books=openBooks(), residual=zeros(), {staged,tries,miss}=(scheme.kind==='iterated'?iterate:run)(books,given,tick*window*dt);
-    rows.forEach((row,s)=>{if(!row.last)settle(row,s,staged[s],books,residual,true);});
-    if(final>=0){
-      staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);
-      // It has stepped, whatever its account says: that is told, and cannot be refused any more.
-      settle(rows[final],final,staged[final],books,residual,false);
+    if(!int(windows,1,MAX_WINDOW))fail('expected 1 to '+MAX_WINDOW+' windows');
+    if(final>=0&&windows>1)fail(rows[final].id+' cannot be undone: it goes one window at a time');
+    const passed=zerosOf(ledger.passed), residual=zeros(), worst=zeros();
+    let states=committed, tries=0, miss=0;
+    for(let k=0;k<windows;k++){
+      const books=openBooks(), missed=zeros(), done=(scheme.kind==='iterated'?iterate:run)(states,books,given,(tick+k)*window*dt), {staged}=done;
+      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});
+      if(final>=0){
+        staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);
+        // It has stepped, whatever its account says: that is told, and cannot be refused any more.
+        settle(rows[final],final,states[final],staged[final],books,missed,false);
+      }
+      states=staged;tries+=done.tries??0;miss=Math.max(miss,done.miss??0);
+      links.forEach(({names},index)=>{for(const quantity of names)books.passed[index][quantity].forEach((amount,c)=>{passed[index][quantity][c]+=amount;});});
+      rows.forEach((_,s)=>{for(const quantity in missed[s])missed[s][quantity].forEach((left,c)=>{residual[s][quantity][c]+=left;worst[s][quantity][c]=Math.max(worst[s][quantity][c],Math.abs(left));});});
     }
     // One publication: every state, the clock and the ledger.
-    committed=staged;
-    tick++;
-    links.forEach(({names},index)=>{for(const quantity of names)books.passed[index][quantity].forEach((amount,c)=>{ledger.passed[index][quantity][c]+=amount;});});
-    rows.forEach((row,s)=>{for(const quantity in residual[s])residual[s][quantity].forEach((left,c)=>{ledger.residual[s][quantity][c]+=left;ledger.worst[s][quantity][c]=Math.max(ledger.worst[s][quantity][c],Math.abs(left));});});
-    if(tries)ledger.iterations+=tries;
-    const told=Object.fromEntries(rows.flatMap((row,s)=>row.side.told?[[row.id,row.side.told(staged[s])]]:[]));
-    return {tick,passed:books.passed,residual:Object.fromEntries(rows.map((row,s)=>[row.id,row.verified?residual[s]:null])),...(tries?{iterations:tries,miss}:{}),...(Object.keys(told).length?{told}:{})};
+    committed=states;
+    tick+=windows;
+    links.forEach(({names},index)=>{for(const quantity of names)passed[index][quantity].forEach((amount,c)=>{ledger.passed[index][quantity][c]+=amount;});});
+    rows.forEach((_,s)=>{for(const quantity in residual[s])residual[s][quantity].forEach((left,c)=>{ledger.residual[s][quantity][c]+=left;ledger.worst[s][quantity][c]=Math.max(ledger.worst[s][quantity][c],worst[s][quantity][c]);});});
+    ledger.iterations+=tries;
+    const told=Object.fromEntries(rows.flatMap((row,s)=>row.side.told?[[row.id,row.side.told(states[s])]]:[]));
+    return {tick,passed,residual:Object.fromEntries(rows.map((row,s)=>[row.id,row.verified?residual[s]:null])),...(tries?{iterations:tries,miss}:{}),...(Object.keys(told).length?{told}:{})};
   }
 
   const copy=value=>structuredClone(value), find=id=>{const s=ids.get(id);if(s===undefined)fail('unknown side '+String(id));return s;};

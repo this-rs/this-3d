@@ -216,3 +216,30 @@ test('coupled migration preserves both clocks, field cells and kernel with a rea
   await rejects(migrateTrustedCheckpoint({...snapshot,kernel:'invalid'},
     {mode:ACCEPT_PHYSICS_CHANGE,restore}),/kernel/);
 });
+
+test('the field and the World are two sides of a network: what bodies give off is what the field takes in', async t => {
+  const w = await open(t, structuredClone(vivarium)), first = w.totals(), ids = vivarium.world.simulation.bodies.map(b => b.id);
+  const rate = vivarium.field.sources.reduce((sum, {perSecond: [a, b]}) => sum + a + b, 0), pushed = ids.find(id => vivarium.school.bodies.includes(id));
+  let steered = [0, 0, 0];
+  for (let k = 0; k < 90; k++) {
+    // The one that the host pushes is not steered in that tick.
+    const wrenches = k % 9 === 4 ? [{body: pushed, atTick: k, force: [0, .25, 0]}] : [];
+    const receipt = w.step([], {wrenches});
+    const rows = receipt.wrenches ?? [];
+    equal(rows.filter(row => row.body === pushed).length, 1);
+    if (wrenches.length) deepEqual(rows.find(row => row.body === pushed).force, [0, .25, 0]);
+    for (const {body, force} of rows) if (!(wrenches.length && body === pushed)) steered = steered.map((v, c) => v + force[c] / 60);
+  }
+  const {links: [given, push], sides: [field, world]} = w.exchange(), total = w.totals();
+  ok(Math.abs(total[0] + total[1] - first[0] - first[1] - rate * 1.5) < 1e-9 * rate, 'all that was given off is there');
+  ok(Math.abs(given.passed.substance[0] + rate * 1.5) < 1e-9 * rate, 'and is told');
+  ok(field.verified && field.worstResidual.substance[0] < 1e-10 && !world.verified, JSON.stringify(field.worstResidual));
+  push.passed.momentum.forEach((v, c) => ok(Math.abs(v - steered[c]) < 1e-9, 'what steers them pushes the medium back: ' + v + ' ' + steered[c]));
+  // A World that refuses leaves the field where it was, the bank that was written to unseen.
+  const kept = structuredClone(w.checkpoint());
+  throws(() => w.step([], {wrenches: [{body: 'nobody', atTick: w.tick, force: [1, 0, 0]}]}));
+  deepEqual(w.checkpoint(), kept);
+  const other = await open(t, structuredClone(vivarium), kept);
+  for (let k = 0; k < 20; k++) { w.step(); other.step(); }
+  deepEqual(other.checkpoint(), w.checkpoint());
+});

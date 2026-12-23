@@ -3,6 +3,7 @@ import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater1D} from './shallow-water.js';
 import {axisCoverage} from './hydrostatic-footprint.js';
+import {createBedPlates} from './bed-plates.js';
 
 const FORMAT='this-3d.hydrostatic-plate/1';
 const MAX_TICK=1_000_000;
@@ -80,70 +81,57 @@ export function createHydrostaticPlate1D(options){
     return output;
   };
   const source=(z,h,q)=>({cellWidth,gravity,boundary:'reflecting',bedElevation:elevation(z),depth:h,discharge:q});
-  let tick=snapshot?.tick??0, displacement=snapshot?.displacement??initialDisplacement, velocity=snapshot?.velocity??initialVelocity;
-  let waterWork=snapshot?.waterWork??0;
-  let {depth,discharge}=createShallowWater1D(source(displacement,
+  const startsAt=snapshot?.displacement??initialDisplacement, basin=createShallowWater1D(source(startsAt,
     snapshot===undefined?h0:cells(snapshot.water?.depth,n,'checkpoint depth',1e-6,1e4),
     snapshot===undefined?q0:cells(snapshot.water?.discharge,n,'checkpoint discharge',-1e7,1e7))).state();
   // Authored initial discharge must remain meaningful even when restoring.
   if(snapshot!==undefined)createShallowWater1D(source(initialDisplacement,h0,q0));
-  const weight=mass*gravity;
-  const loadFactor=density*gravity*cellWidth;
-  let disposed=false;
+  const weight=mass*gravity, loadFactor=density*gravity*cellWidth;
+  const support=(y,v)=>preload-stiffness*(y-restDisplacement)-damping*v;
+  // Match the stroke and bed raster exactly. The solver's generic
+  // actuated-cell diagnostic counts entire touched cells, not fractions.
+  const load=depth=>{let weighted=0;for(const {index,fraction} of footprint)weighted+=fraction*depth[index];return loadFactor*weighted;};
+  // Explicit load and semi-implicit mechanical displacement. A hard
+  // stroke/speed boundary rejects rather than imposing a hidden stop.
+  const coupled=createBedPlates({dt,stages:1,need:requireValue,
+    plates:[{id:'plate',mass,weight,support,load,area:cellWidth*footprint.reduce((sum,{fraction})=>sum+fraction,0),
+      initial:{displacement:startsAt,velocity:snapshot?.velocity??initialVelocity,waterWork:snapshot?.waterWork??0}}],
+    water:{initial:{depth:basin.depth,discharge:basin.discharge},places:[startsAt],flow([y],[stroke],{depth,discharge}){
+      const offsets=new Float64Array(n);
+      for(const {index,fraction} of footprint)offsets[index]=fraction*stroke;
+      // Reuse the common conservative bed-ramp solver over one accepted tick.
+      // The local ramp clock starts at zero; depth/discharge are the committed
+      // input. No impulse, depth injection or surface reset is performed.
+      const staged=createShallowWater1D({...source(y,depth,discharge),bedMotion:{offsets,duration:dt,hydrostaticDensity:density}});
+      const {substeps}=staged.advance(dt), {depth:h,discharge:q}=staged.state();
+      return {water:{depth:h,discharge:q},work:[staged.bedHydrostatics().workOnWater],substeps};
+    }}});
+  let tick=snapshot?.tick??0, disposed=false;
   const live=()=>{if(disposed)throw new Error('Hydrostatic plate disposed');};
+  const now=()=>{const {plates:[plate],water}=coupled.peek();return {displacement:plate.displacement,velocity:plate.velocity,waterWork:water.work[0],water:{depth:water.water.depth.slice(),discharge:water.water.discharge.slice()}};};
 
   function state(){
     live();
-    return {tick,time:tick*dt,displacement,velocity,waterWork,
-      bedElevation:elevation(displacement),water:{depth:depth.slice(),discharge:discharge.slice()}};
+    const {displacement,velocity,waterWork,water}=now();
+    return {tick,time:tick*dt,displacement,velocity,waterWork,bedElevation:elevation(displacement),water};
   }
 
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,displacement,velocity,waterWork,
-      water:{depth:depth.slice(),discharge:discharge.slice()}};
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,...now()};
   }
 
   function step(atTick){
     live();
     requireValue(atTick===tick&&tick<MAX_TICK,'tick (stale or invalid)');
-    // Match the stroke and bed raster exactly. The solver's generic
-    // actuated-cell diagnostic counts entire touched cells, not fractions.
-    let weightedDepth=0;
-    for(const {index,fraction} of footprint)weightedDepth+=fraction*depth[index];
-    const downwardWaterLoad=loadFactor*weightedDepth;
-    const upwardSupportForce=preload-stiffness*(displacement-restDisplacement)-damping*velocity;
-    const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;
-    // Explicit load and semi-implicit mechanical displacement. A hard
-    // stroke/speed boundary rejects rather than imposing a hidden stop.
-    const nextVelocity=velocity+dt*netUpwardForce/mass;
-    const nextDisplacement=displacement+dt*nextVelocity;
-    requireValue(bounded(nextVelocity,-.9,.9)&&bounded(nextDisplacement,-1,1),'predicted vertical speed or stroke');
-    const offsets=new Float64Array(n);
-    const stroke=nextDisplacement-displacement;
-    for(const {index,fraction} of footprint)offsets[index]=fraction*stroke;
-
-    // Reuse the common conservative bed-ramp solver over one accepted tick.
-    // The local ramp clock starts at zero; depth/discharge are the committed
-    // input. No impulse, depth injection or surface reset is performed.
-    const staged=createShallowWater1D({...source(displacement,depth,discharge),
-      bedMotion:{offsets,duration:dt,hydrostaticDensity:density}});
-    const {substeps}=staged.advance(dt);
-    const water=staged.state();
-    const waterStepWork=staged.bedHydrostatics().workOnWater;
-    const totalWaterWork=waterWork+waterStepWork;
-    requireValue(Number.isFinite(totalWaterWork),'work ledger');
-    depth=water.depth;
-    discharge=water.discharge;
-    velocity=nextVelocity;
-    displacement=nextDisplacement;
-    waterWork=totalWaterWork;
+    const {plates:[before],water:{water}}=coupled.peek(), downwardWaterLoad=load(water.depth), upwardSupportForce=support(before.displacement,before.velocity);
+    const {plates:[after],water:{stepWork:[waterStepWork],substeps}}=coupled.step();
     tick++;
-    return {tick,atTick,time:tick*dt,downwardWaterLoad,upwardSupportForce,weight,netUpwardForce,
-      displacement,velocity,stroke,waterStepWork,substeps};
+    return {tick,atTick,time:tick*dt,downwardWaterLoad,upwardSupportForce,weight,netUpwardForce:upwardSupportForce-weight-downwardWaterLoad,
+      displacement:after.displacement,velocity:after.velocity,stroke:after.displacement-before.displacement,waterStepWork,substeps};
   }
 
-  return Object.freeze({state,checkpoint,step,dispose(){disposed=true;}});
+  return Object.freeze({state,checkpoint,step,exchange(){live();return coupled.exchange();},dispose(){disposed=true;}});
 }
 
 export {createHydrostaticPlate2D} from './hydrostatic-plate-2d.js';

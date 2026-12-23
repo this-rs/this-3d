@@ -114,11 +114,14 @@ const lasting=(a,b)=>dot(a,b)>0?dot(a,a)<dot(b,b)?a:b:STILL;
  * is read where it has got to: pushed as it has been, and drawn by what else has drawn it for two steps, its weight, a
  * ground, another rope; by its weight alone if nobody looked at it before. What cannot be moved takes what it is given on
  * a channel of its own. `given` holds the `commands` of the actors and the `options` of the step.
+ *
+ * With `turns: false` it exchanges momentum alone, and every push is at a centre of mass. `gives` names other quantities
+ * that its bodies give off or take in, and that it keeps no account of.
  */
 export function worldSide(world,options={}){
-  only(options,['id','pace'],'world side options');
-  const {id='world',pace=1}=options, period=MOTION_STEP, fine=period/pace;
-  if(typeof id!=='string'||!int(pace,1,64))fail('invalid world side options');
+  only(options,['id','pace','turns','gives'],'world side options');
+  const {id='world',pace=1,turns=true,gives=[]}=options, period=MOTION_STEP, fine=period/pace;
+  if(typeof id!=='string'||!int(pace,1,64)||typeof turns!=='boolean'||!Array.isArray(gives)||!gives.every(name=>typeof name==='string'))fail('invalid world side options');
   // So many times as far as at its new speed does a push take a body in the tick in which it comes, that it may be at the
   // end where the World will have it.
   const reach=pace*(FAR-.5)+.5;
@@ -132,7 +135,7 @@ export function worldSide(world,options={}){
   const NOTHING=[0,0,0];
   // One tick of the others: what a body was given in it, as a push and as a turn about the origin.
   function go(body,push,angular){
-    const twist=minus(angular,cross(body.now.center,push)), {center,velocity,spin,rotation}=body.now;
+    const twist=turns?minus(angular,cross(body.now.center,push)):NOTHING, {center,velocity,spin,rotation}=body.now;
     const gain=push.map((p,c)=>p/body.mass+body.drift[c]*fine), whirl=apply(body.inverse,twist).map((v,c)=>v+body.twist[c]*fine);
     body.now={center:center.map((v,c)=>v+fine*(velocity[c]+reach*gain[c])),velocity:plus(velocity,gain),spin:plus(spin,whirl),rotation:spun(rotation,spin.map((v,c)=>v+reach*whirl[c]),fine)};
   }
@@ -159,7 +162,9 @@ export function worldSide(world,options={}){
     if(!now.near.has(key))now.near.set(key,world.around({center,halfExtents,within:period,targets,...(excludeBodyIds?.length?{excludeBodyIds}:{})}).solids);
     return now.near.get(key);
   };
-  const view=now=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),around:(...place)=>around(now,...place),areas:now.areas,home:k=>now.bodies[k],
+  const view=(now,given)=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),
+    // Where anybody was when the World last stepped, and whom the host pushes himself in this step.
+    place:who=>world.pose(who),pushed:body=>given?.options?.wrenches?.some(row=>row?.body===body)===true,around:(...place)=>around(now,...place),areas:now.areas,home:k=>now.bodies[k],
     // As it is about to set out, and as light as the way it goes under a push makes it.
     body:k=>now.shown[k]??=(()=>{
       const body=now.bodies[k], {center,velocity,spin,rotation}=body.now;
@@ -168,11 +173,11 @@ export function worldSide(world,options={}){
         position:now.since===0?body.position:plus(center,turned(rotation,back(body.rotation,minus(body.position,body.center))))};
     })()});
   return {
-    id,observes:'bodies',period,last:true,exchanges:{momentum:MAX_PUSHED+1,'angular momentum':MAX_PUSHED+1},resolution:{period},identity:'world:'+pace,
+    id,observes:'bodies',period,last:true,exchanges:{momentum:MAX_PUSHED+1,...(turns?{'angular momentum':MAX_PUSHED+1}:{}),...Object.fromEntries(gives.map(name=>[name,1]))},resolution:{period},identity:'world:'+pace,
     initial:()=>({tick:world.tick,moving:[]}),
     // A window that is tried again starts again.
-    view(state){if(seen?.since>0)seen=null;return view(at(state));},
-    foresee(state,{momentum,'angular momentum':angular}){
+    view(state,given){if(seen?.since>0)seen=null;return view(at(state),given);},
+    foresee(state,{momentum,'angular momentum':angular=momentum}){
       const now=at(state);
       now.bodies.forEach((body,k)=>{
         const {had}=body, all=[momentum[3*k],momentum[3*k+1],momentum[3*k+2],angular[3*k],angular[3*k+1],angular[3*k+2]], more=all.map((v,c)=>v-had[c]);
@@ -181,13 +186,13 @@ export function worldSide(world,options={}){
       now.since++;now.shown=[];
       return view(now);
     },
-    advance(state,{momentum,'angular momentum':angular},given={}){
+    advance(state,{momentum,'angular momentum':angular=momentum},given={}){
       only(given,['commands','options'],'what is given to '+id);
       const {commands=[],options={}}=given, wrenches=new Map((options.wrenches??[]).map(row=>[row.body,{...row}])), atTick=world.tick;
       const moving=at(state).bodies.map((body,k)=>{
         const push=[momentum[3*k],momentum[3*k+1],momentum[3*k+2]], turn=[angular[3*k],angular[3*k+1],angular[3*k+2]], {mass,center,velocity,spin,drift}=body;
         // About where it will stand on average while it is pushed: so what it is given about the origin is what it gets.
-        const twist=minus(turn,cross(center.map((v,c)=>v+period*(OLD*velocity[c]+NEW*(push[c]/mass+drift[c]*period))),push));
+        const twist=turns?minus(turn,cross(center.map((v,c)=>v+period*(OLD*velocity[c]+NEW*(push[c]/mass+drift[c]*period))),push)):NOTHING;
         if([...push,...twist].some(v=>v!==0)){
           const was=wrenches.get(body.id), add=(a,b=STILL)=>a.map((v,c)=>v/period+b[c]);
           wrenches.set(body.id,{...was,body:body.id,atTick,force:add(push,was?.force),torque:add(twist,was?.torque)});
