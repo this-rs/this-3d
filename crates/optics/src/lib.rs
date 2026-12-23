@@ -8,6 +8,7 @@ mod scissor;
 pub use color::{ColorRenderer, render_json_with_samples};
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
+mod facets;
 mod interface;
 mod scene;
 pub mod temporal;
@@ -84,6 +85,9 @@ fn validate_canvas(width: u32, height: u32) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Where the four samples of a pixel are, from its centre.
+const QUARTERS: [[f64; 2]; 4] = [[-0.25, 0.25], [0.25, 0.25], [-0.25, -0.25], [0.25, -0.25]];
 
 /// What a primary ray needs to know about the viewport.
 #[derive(Clone, Copy)]
@@ -171,12 +175,11 @@ impl Scene {
                     // Independent 2×2 stratified colour samples, even if the
                     // centre ray misses. Average radiance before sRGB encoding.
                     let mut sum = glam::DVec3::ZERO;
-                    for dy in [0.25, -0.25] {
-                        for dx in [-0.25, 0.25] {
-                            let (subray, _, subhit) = primary(px + dx, py + dy);
-                            uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
-                            sum += subhit.map_or_else(trace::sky, |h| self.shade(subray, h));
-                        }
+                    for (k, [dx, dy]) in QUARTERS.into_iter().enumerate() {
+                        let (subray, _, subhit) = primary(px + dx, py + dy);
+                        uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
+                        let place = [x, y, k as u32 + 1];
+                        sum += subhit.map_or_else(trace::sky, |h| self.shade(subray, h, place));
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
@@ -184,7 +187,7 @@ impl Scene {
                     continue;
                 };
                 if samples == 1 {
-                    frame.color[i] = self.shade(ray, hit).as_vec3().to_array();
+                    frame.color[i] = self.shade(ray, hit, [x, y, 0]).as_vec3().to_array();
                 }
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
@@ -267,8 +270,20 @@ pub struct Renderer {
     history: temporal::History,
     last_samples: u32,
     meshes: scene::MeshCache,
+    facets: Option<u32>,
 }
 impl Renderer {
+    /// How many facets of a rough clear body each sample looks through: a
+    /// power of two up to 1024, 16 unless told otherwise. More of them, less
+    /// grain, and as much more time on the pixels that show such a body.
+    pub fn set_facets(&mut self, facets: u32) -> Result<(), String> {
+        if !facets.is_power_of_two() || facets > 1024 {
+            return Err("facets must be a power of two up to 1024".into());
+        }
+        self.facets = Some(facets);
+        Ok(())
+    }
+
     /// Last successfully rendered raw image and motion guides.
     pub fn guides(&self) -> Option<&Frame> {
         self.last.as_ref()
@@ -316,7 +331,8 @@ impl Renderer {
         if !(0.0..=0.95).contains(&history_weight) {
             return Err("invalid history weight".into());
         }
-        let scene = Scene::parse_with(source, &mut self.meshes)?;
+        let mut scene = Scene::parse_with(source, &mut self.meshes)?;
+        scene.facets = self.facets.unwrap_or(scene.facets);
         let same_size = self
             .last
             .as_ref()

@@ -1,6 +1,6 @@
 //! Stateless colour evaluation and conservative reuse for a retained viewport.
 //! Neither path allocates a temporal history, depth or motion buffers.
-use crate::{PreparedStaticAssets, Scene, encode_pixel, trace, validate_canvas};
+use crate::{PreparedStaticAssets, QUARTERS, Scene, encode_pixel, trace, validate_canvas};
 use glam::DVec3;
 
 #[derive(Default)]
@@ -110,23 +110,21 @@ impl ColorRenderer {
             }
             self.traced += 1;
             let mut secondary = false;
-            let mut sample = |dx: f64, dy: f64| {
+            let mut sample = |[dx, dy]: [f64; 2], k: u32| {
                 let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, view);
                 let Some(hit) = hit else {
                     return trace::sky();
                 };
                 let m = &scene.objects[hit.object].surface;
                 secondary |= m.transmit > 0. || m.metal > 0. || m.opacity < 1.;
-                scene.shade(ray, hit)
+                scene.shade(ray, hit, [i as u32 % width, i as u32 / width, k])
             };
             let linear = if samples == 1 {
-                sample(0., 0.)
+                sample([0.; 2], 0)
             } else {
                 let mut sum = DVec3::ZERO;
-                for dy in [0.25, -0.25] {
-                    for dx in [-0.25, 0.25] {
-                        sum += sample(dx, dy);
-                    }
+                for (k, at) in QUARTERS.into_iter().enumerate() {
+                    sum += sample(at, k as u32 + 1);
                 }
                 sum * 0.25
             };

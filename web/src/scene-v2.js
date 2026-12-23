@@ -233,8 +233,8 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,transmission}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,transmission});
+export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,transmission,facets}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,transmission,facets});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
@@ -288,7 +288,7 @@ function createTrackedRenderer(canvas){
   finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,transmission='screen'}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,transmission='screen',facets=16}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
@@ -359,7 +359,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
     // The document's own clear nodes. What a catalogue asset lets through stays with Three.
     if(transmission==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,
-      source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0));
+      source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0),{facets});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',applyClearColor);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

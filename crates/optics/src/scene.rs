@@ -135,7 +135,12 @@ pub(crate) struct Surface {
     pub triplanar: bool,
     pub vertex_colors: bool,
 }
-impl Surface {}
+impl Surface {
+    /// Whether the facets of a clear body are told apart.
+    pub fn rough(&self) -> bool {
+        self.roughness > crate::facets::SMOOTHEST
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Shape {
@@ -624,6 +629,8 @@ pub(crate) struct Scene {
     pub primary: accel::Primary,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
+    /// Facets of a rough clear body that each sample looks through.
+    pub facets: u32,
 }
 impl Scene {
     pub fn parse(source: &str) -> Result<Self> {
@@ -724,6 +731,7 @@ impl Scene {
         media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            facets: crate::facets::FACETS,
             bvh: accel::Bvh::build(&objects),
             primary: accel::Primary::build(&objects, &camera),
             media,

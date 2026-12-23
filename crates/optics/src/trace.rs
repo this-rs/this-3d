@@ -1,5 +1,6 @@
 //! Primary, shadow, reflected and transmitted rays in world metres, against
 //! analytic solids and triangle meshes.
+use crate::facets::{Way, facet};
 use crate::interface::Interface;
 use crate::scene::{Candidates, Light, Object, Scene, Shape, Surface};
 use glam::DVec3 as V;
@@ -364,6 +365,16 @@ fn dielectric(i: V, normal: V, from: f64, to: f64) -> (f64, Option<V>) {
     ((rs * rs + rp * rp) * 0.5, Some(refracted))
 }
 
+/// Where a facet of normal `n` sends a ray back, always away from its face.
+fn mirror(d: V, n: V, face: V) -> V {
+    let back = d - 2. * d.dot(n) * n;
+    if back.dot(face) > 0. {
+        back
+    } else {
+        d - 2. * d.dot(face) * face
+    }
+}
+
 impl Scene {
     pub fn hit(&self, ray: Ray, min: f64, max: f64) -> Option<Hit> {
         self.closest(ray, min, max, self.bvh.along(ray, min, max))
@@ -553,7 +564,9 @@ impl Scene {
         sum
     }
 
-    pub fn shade(&self, ray: Ray, hit: Hit) -> V {
+    /// `place` tells one ray from the next: the facets of rough clear bodies
+    /// are drawn from it.
+    pub fn shade(&self, ray: Ray, hit: Hit, place: [u32; 3]) -> V {
         // The clipped segment starts at the near plane. Keep hit.t measured
         // from the eye for the external depth guide.
         let start = self.camera.near / ray.direction.dot(self.camera.forward);
@@ -561,10 +574,10 @@ impl Scene {
             t: (hit.t - start).max(0.),
             ..hit
         };
-        self.radiance(ray.direction, clipped, BOUNCES, 1.)
+        self.radiance(ray.direction, clipped, BOUNCES, 1., Way::from(place))
     }
 
-    fn radiance(&self, d: V, h: Hit, remaining: usize, weight: f64) -> V {
+    fn radiance(&self, d: V, h: Hit, remaining: usize, weight: f64, way: Way) -> V {
         let m = &self.objects[h.object].surface;
         let entering = d.dot(h.outward) < 0.;
         let normal = if entering { h.outward } else { -h.outward };
@@ -572,7 +585,7 @@ impl Scene {
         // one never looks away from the viewer.
         let shading = if entering { h.shading } else { -h.shading };
         let shading = if d.dot(shading) < 0. { shading } else { normal };
-        let secondary = |dir: V, side: f64, contribution: f64| {
+        let secondary = |dir: V, side: f64, contribution: f64, way: Way| {
             let next_weight = weight * contribution;
             if remaining == 0 || next_weight < 1e-5 {
                 return V::ZERO;
@@ -582,7 +595,7 @@ impl Scene {
                 direction: dir,
             };
             self.hit(ray, BIAS, f64::INFINITY).map_or(SKY, |next| {
-                self.radiance(dir, next, remaining - 1, next_weight)
+                self.radiance(dir, next, remaining - 1, next_weight, way)
             })
         };
         let mut result = m.emission;
@@ -590,40 +603,60 @@ impl Scene {
         if m.transmit < 1. || !inside {
             result += self.direct(h, shading, normal, -d, inside);
         }
-        let mut reflect = V::ZERO;
         if m.transmit > 0. {
             // Query on both sides so a ray can originate inside a medium,
             // leave a nested inclusion or cross a shared planar boundary.
             let index = |p| self.medium(p).map_or(1., |medium| medium.ior);
             let from = index(h.point + normal * BIAS);
             let to = index(h.point - normal * BIAS);
-            // A refracted ray must leave through the face it crossed.
-            let (r, through) = match dielectric(d, shading, from, to) {
-                (_, Some(dir)) if dir.dot(normal) >= 0. => dielectric(d, normal, from, to),
-                bent => bent,
+            // One facet: the face itself when it is smooth, one of those it
+            // shows to the ray when it is rough. What it sends back and what
+            // it lets through are both followed.
+            let split = |n: V, way: Way| {
+                // A refracted ray must leave through the face it crossed.
+                let (r, through) = match dielectric(d, n, from, to) {
+                    (_, Some(dir)) if dir.dot(normal) >= 0. => dielectric(d, normal, from, to),
+                    bent => bent,
+                };
+                let mut light = V::ZERO;
+                if let Some(dir) = through {
+                    let factor = (1. - r) * m.transmit;
+                    // Base tint is applied once at entry. Distance-dependent
+                    // absorption accounts for the complete interior path below.
+                    let tint = if entering { m.color } else { V::ONE };
+                    light += tint * secondary(dir, -1., factor, way) * factor;
+                }
+                if r > 0. {
+                    let back = r * m.transmit;
+                    light += secondary(mirror(d, n, normal), 1., back, way) * back;
+                }
+                light
             };
-            reflect = V::splat(r * m.transmit);
-            if let Some(dir) = through {
-                let factor = (1. - r) * m.transmit;
-                // Base tint is applied once at entry. Distance-dependent
-                // absorption accounts for the complete interior path below.
-                let tint = if entering { m.color } else { V::ONE };
-                result += tint * secondary(dir, -1., factor) * factor;
-            }
+            result += if from == to || !m.rough() {
+                split(shading, way)
+            } else {
+                // The first rough face shares the ray between its facets;
+                // from there each part meets one facet a face.
+                let share = way.share(self.facets);
+                let count = share.len() as f64;
+                share
+                    .map(|way| {
+                        let (u, next) = way.draw();
+                        split(facet(shading, -d, m.roughness * m.roughness, u), next)
+                    })
+                    .sum::<V>()
+                    / count
+            };
         } else if m.metal > 0. {
-            reflect = m.color * m.metal * (1. - m.roughness).powi(2);
-        }
-        if reflect.max_element() > 0. {
-            let mut reflected = d - 2. * d.dot(shading) * shading;
-            if reflected.dot(normal) <= 0. {
-                reflected = d - 2. * d.dot(normal) * normal;
+            let back = m.color * m.metal * (1. - m.roughness).powi(2);
+            if back.max_element() > 0. {
+                result += back * secondary(mirror(d, shading, normal), 1., back.max_element(), way);
             }
-            result += reflect * secondary(reflected, 1., reflect.max_element());
         }
         if m.opacity < 1. {
             // Alpha blending over what lies straight behind, unrefracted.
             let through = 1. - m.opacity;
-            result = result * m.opacity + secondary(d, -1., through) * through;
+            result = result * m.opacity + secondary(d, -1., through, way) * through;
         }
         // This segment has no intermediate interface. Its midpoint identifies
         // the incident medium even when the hit is an emitter inside glass.
@@ -1015,7 +1048,10 @@ mod tests {
                 }
             };
             let hit = scene.hit(ray, 0., f64::INFINITY).unwrap();
-            -scene.radiance(ray.direction, hit, BOUNCES, 1.).x.ln()
+            -scene
+                .radiance(ray.direction, hit, BOUNCES, 1., Way::from([0; 3]))
+                .x
+                .ln()
         };
         let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got} {want}");
         let capsule = r#"{"kind":"capsule","radius":0.3,"halfHeight":0.6}"#;
