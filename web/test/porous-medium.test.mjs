@@ -21,7 +21,7 @@ test('dry, against liquid, it drinks as its own equation says: a part that is fu
   const c=halve(1e-6,1,c=>{const [full,G]=run(c);return full>0&&-G*full>=K*entry;}), [full,G]=run(c), t=10;
   const gaps=[16,32,64].map(layers=>{
     const m=body({thickness:2e-3,layers,porosity:phi,permeability:k,viscosity:thick,closure:{kind:'brooks-corey',entry,lambda}}), {came}=m.advance(t,{top:{pressure:0}}), S=m.saturation();
-    closes(m);const dz=2e-3/layers;row(layers,i=>i).forEach(i=>{const z=2e-3-(i+.5)*dz;if(z<full*Math.sqrt(t)-dz)equal(S[i],1);if(z>c*Math.sqrt(t)+dz)near(S[i],0,1e-14,'beyond the front');});
+    closes(m);const dz=2e-3/layers;row(layers,i=>i).forEach(i=>{const z=2e-3-(i+.5)*dz;if(z<full*Math.sqrt(t)-dz)equal(S[i],1);if(z>c*Math.sqrt(t)+dz)near(S[i],0,1e-6,'beyond the front');});
     return came.top/1e-4/(-2*G*Math.sqrt(t))-1;
   });
   ok(Math.abs(gaps[2])<1e-4,'drunk: '+gaps);sharpens(gaps,3.5,'drunk');

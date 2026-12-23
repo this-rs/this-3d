@@ -17,9 +17,9 @@ export function filmSide(film: FilmSpec, options: {
   quantity?: string;
   /** What a law passes on, and that it then does not lose: what goes through its opening, or into its holes. */
   hands?: readonly ('edge' | 'holes')[];
-}): NetworkSide<FilmState>;
+}): NetworkSide<FilmState, unknown, {inflow?: number}>;
 /** A porous body as a side: m³ for each of its faces. `given[id]` is what its faces are under besides what a law says. */
-export function mediumSide(body: MediumSpec, options: {id?: string; period: number; quantity?: string}): NetworkSide<BodyState> & {readonly given?: MediumConditions};
+export function mediumSide(body: MediumSpec, options: {id?: string; period: number; quantity?: string}): NetworkSide<BodyState, unknown, MediumConditions>;
 /** Liquid that lies on a body, or stands beside it, and what it lets out. The liquid comes first. */
 export function soaking(options?: {
   /** A film, or a `basinSide` with a `volume`. */
