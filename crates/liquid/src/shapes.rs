@@ -222,8 +222,8 @@ fn inside(points: &[Point], k: usize, at: f64, low: f64, high: f64) -> f64 {
     }
     cuts.sort_by(f64::total_cmp);
     let mut sum = 0.;
-    for pair in cuts.chunks_exact(2) {
-        sum += most(0., least(high, pair[1]) - most(low, pair[0]));
+    for [enter, leave] in cuts.as_chunks::<2>().0 {
+        sum += most(0., least(high, *leave) - most(low, *enter));
     }
     sum
 }
