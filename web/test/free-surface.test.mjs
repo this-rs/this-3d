@@ -3,13 +3,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {behindPlane,planeFor} from '../src/cell-planes.js';
-import {createFreeSurface,FREE_SURFACE_FORMAT} from '../src/free-surface.js';
+import {createFreeSurface,FREE_SIDES,FREE_SURFACE_FORMAT} from '../src/free-surface.js';
 import {coverGrid} from '../src/plane-shapes.js';
 import {createOverturningWave} from '../support/overturning-wave.mjs';
 
 const WATER={density:1000,viscosity:1e-3}, AIR={density:1.2,viscosity:1.8e-5}, STILL={density:1000,viscosity:0}, g=9.81;
 const build=(spec,options)=>createFreeSurface({format:FREE_SURFACE_FORMAT,liquid:WATER,...spec},options);
 const cells=(nx,ny,nz,share)=>{const out=new Float64Array(nx*ny*nz);for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)out[i+nx*(j+ny*k)]=Math.max(0,Math.min(1,share(i,j,k)));return out;};
+// The same to the bit, and told in a word when it is not.
+const same=(one,two)=>JSON.stringify(one)===JSON.stringify(two);
 const most=lists=>Object.values(lists).reduce((top,list)=>list.reduce((a,v)=>Math.max(a,Math.abs(v)),top),0);
 // What a disc or a ball leaves in each cell, by columns told exactly.
 const round=(nx,ny,nz,[x,y,z],R,many=nz>1?16:200)=>{
@@ -77,6 +79,19 @@ test('a standing wave beats as two liquids of their depths do, second order, and
   for(let q=0;q<124;q++){w.advance(T/40);if(q<116)continue;const f=w.fraction();let s=0;for(let i=0;i<n;i++){let e=0;for(let j=0;j<n;j++)e+=f[i+n*j];s+=(e*h-H)*Math.cos(k*(i+.5)*h);}top=Math.max(top,2*s/n/a);}
   const pace=-Math.log(top)/(2*nu*k*k*3*T);
   assert.ok(Math.abs(pace-.98)<.05,`${pace}`);
+});
+
+test('what turns keeps turning, and a swell has no more than it had, whatever the length of the steps', () => {
+  // Two eddies in a box that holds nothing back.
+  const n=32, h=1/n, psi=(i,j)=>Math.sin(Math.PI*i*h)*Math.sin(Math.PI*j*h)/Math.PI+.3*Math.sin(2*Math.PI*i*h)*Math.sin(Math.PI*j*h)/2/Math.PI, flow={x:cells(n,n,1,()=>0),y:cells(n,n,1,()=>0)};
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){flow.x[i+n*j]=(psi(i,j+1)-psi(i,j))/h;flow.y[i+n*j]=(psi(i,j)-psi(i+1,j))/h;}
+  const box=build({nx:n,ny:n,cell:h,gravity:[0,0,0],slip:true,liquid:{density:1,viscosity:0},gas:{density:1,viscosity:0},fill:1,flow}), began=box.energy().moving;box.advance(4);
+  assert.ok(Math.abs(box.energy().moving/began-1)<6e-3,`${box.energy().moving/began}`);
+  // A swell so high that its steps are shorter when it falls than when it stands.
+  const m=48, L=1, H=.5, a=.06, k=Math.PI/L, T=2*Math.PI/Math.sqrt(g*k*998.8/(1000/Math.tanh(k*H)+1.2/Math.tanh(k*(L-H)))), swell=build({nx:m,ny:m,cell:L/m,slip:true,liquid:STILL,gas:{density:1.2,viscosity:0},fill:cells(m,m,1,(i,j)=>(H+a*(Math.sin(k*(i+1)*L/m)-Math.sin(k*i*L/m))/(k*L/m))*m/L-j)});
+  const level=(1000*g*H*H/2+1.2*g*.375)*L/m, has=()=>{const e=swell.energy();return e.moving+e.lifted-level;}, had=has(), taken=new Set();let steps=0;
+  for(let q=0;q<120;q++){const r=swell.advance(T/40);steps+=r.steps;taken.add(r.steps);}
+  assert.ok(taken.size>1&&steps<400&&has()/had<1.001&&has()/had>.99,`${has()/had} ${steps} ${[...taken]}`);
 });
 
 // A steep wave of one metre over half a metre of water, that turns over within half a second: what the surface alone does.
@@ -208,11 +223,22 @@ test('what is the same all the way across is one slice of itself, and falls as w
 
 test('a film that runs down a wall is as fast as its thickness asks', () => {
   // Nusselt: u(y) = g sin θ (H y − y²/2)/ν on a floor that holds it.
-  const nx=4, ny=20, h=1e-3, H=.012, nu=1e-4, slope=.02, w=build({nx,ny,cell:h,wrap:['x'],slip:['+y'],gravity:[g*Math.sin(slope),-g*Math.cos(slope),0],liquid:{density:1000,viscosity:1000*nu},gas:{density:1.2,viscosity:1.8e-5},fill:cells(nx,ny,1,(i,j)=>H/h-j)});
+  const nx=4, ny=20, h=1e-3, H=.012, nu=4e-4, slope=.02, w=build({nx,ny,cell:h,wrap:['x'],slip:['+y'],gravity:[g*Math.sin(slope),-g*Math.cos(slope),0],liquid:{density:1000,viscosity:1000*nu},gas:{density:1.2,viscosity:1.8e-5},fill:cells(nx,ny,1,(i,j)=>H/h-j)});
   w.advance(6*H*H/nu);
   const u=w.speed().x, top=g*Math.sin(slope)*H*H/2/nu;let worst=0;
   for(let j=0;j<12;j++){const y=(j+.5)*h;worst=Math.max(worst,Math.abs(u[nx*j]-g*Math.sin(slope)*(H*y-y*y/2)/nu)/top);}
-  assert.ok(worst<.01,`${worst}`);
+  assert.ok(worst<.005,`${worst}`);
+});
+
+test('a trickle thinner than a cell falls from where it comes in, and does not hang', () => {
+  const nx=6, ny=8, h=.025, w=build({nx,ny,cell:h,open:['+y'],liquid:{density:1200,viscosity:.12},tension:.05}), given=new Float64Array(ny);given[ny-1]=2e-7;
+  let steps=0;for(let q=0;q<8;q++)steps+=w.advance(.05,{given:{'-x':given}}).steps;
+  // In 0.4 s it has had time to fall 0.8 m, and has 0.2.
+  const f=w.fraction();let low=0, high=0;f.forEach((share,c)=>{if(c<nx)low+=share;if(c>=nx*(ny-2))high+=share;});
+  assert.ok(low>.6*w.ledger().volume/h**3&&high<.15*w.ledger().volume/h**3&&steps<250,`${low} ${high} ${w.ledger().volume/h**3} ${steps}`);
+  // A strip of two fifths of a cell in still air goes as fast as a stone.
+  const strip=build({nx:16,ny:24,cell:.005,slip:true,fill:cells(16,24,1,(i,j)=>i>=5&&i<10&&j===18?.4:0)});
+  for(let q=1;q<=4;q++){strip.advance(.02);const all=strip.pieces(), fast=all.reduce((sum,p)=>sum+p.volume*p.speed[1],0)/all.reduce((sum,p)=>sum+p.volume,0);assert.ok(Math.abs(fast/(-g*.02*q)-1)<(q===1?.12:.07),`${q} ${fast/(-g*.02*q)}`);}
 });
 
 test('every litre is somewhere: through walls, through a hole, out of an open side; kept, refused', () => {
@@ -224,14 +250,26 @@ test('every litre is somewhere: through walls, through a hole, out of an open si
   // Brought back from text, it goes on to the bit.
   const saved=JSON.parse(JSON.stringify(w.checkpoint())), again=build(spec,{checkpoint:saved});
   for(const one of [w,again]){one.advance(.03,{given:{'-x':side}});one.advance(.03);}
-  assert.deepEqual(again.checkpoint(),w.checkpoint());
+  assert.ok(same(again.checkpoint(),w.checkpoint()));
+  // What is given no more comes no more.
+  assert.ok(Math.abs(w.ledger().residual)<1e-17&&Math.abs(w.ledger().entered-7*3e-7)<1e-18,`${w.ledger().residual} ${w.ledger().entered}`);
   assert.throws(()=>build({...spec,tension:.06},{checkpoint:saved}),/another free surface/);
   // A wall that asks for liquid where there is none, or more than a room without a way out can take: nothing moves.
   const before=w.checkpoint(), dry=new Float64Array(ny*nz);dry[11+ny*2]=-1e-8;
   assert.throws(()=>w.advance(.02,{given:{'+x':dry}}),/less liquid than a face is to let out/);
   assert.throws(()=>w.advance(.02,{given:{'+y':new Float64Array(nx*nz).fill(1e-9)}}),/no wall/);
   assert.throws(()=>w.advance(0),RangeError);
-  assert.deepEqual(w.checkpoint(),before);
+  assert.ok(same(w.checkpoint(),before));
+  // Unless it may have it from where there is some: from the surface of the water under it. But not more than there is.
+  const near=build(spec,{checkpoint:before}), took=near.advance(.02,{given:{'+x':dry},nearby:true}), left_=build(spec,{checkpoint:before}), as=left_.advance(.02), f=left_.fraction(), off=near.fraction().map((v,c)=>f[c]-v);
+  assert.ok(took.came===-1e-8&&off.filter(v=>v>1e-3).length===1&&Math.abs(off.reduce((a,b)=>a+b,0)*h**3-1e-8-took.gone+as.gone)<1e-16&&Math.abs(took.residual)<1e-17,`${took.came} ${off.filter(v=>v>1e-3).length} ${took.residual} ${off.reduce((a,b)=>a+b,0)*h**3-1e-8-took.gone+as.gone} ${took.gone} ${as.gone}`);
+  const damp=build({nx:4,ny:4,cell:h,open:['+y'],fill:cells(4,4,1,(i,j)=>j===0?.1:0)});
+  assert.throws(()=>damp.advance(.02,{given:{'-y':new Float64Array(4).fill(-2e-7)},nearby:true}),/more than there is/);
+  damp.advance(.02,{given:{'-y':[-4e-7,0,0,0]},nearby:true});assert.ok(Math.abs(damp.ledger().volume)<1e-20);
+  // What the cells hold is what there is, none of it in a block; and all that its walls can be asked for at once is there.
+  const all=list=>list.reduce((a,b)=>a+b,0), asked=one=>FREE_SIDES.filter(side=>one.nz>1||side[1]!=='z').reduce((sum,side)=>sum+all(one.wall(side).holds),0);
+  assert.ok(Math.abs(all(w.fraction())*h**3-w.ledger().volume)<1e-17&&asked(w)<=w.ledger().volume+1e-17,`${asked(w)}`);
+  const puddle=build({nx:5,ny:4,nz:4,cell:h,open:['+y'],fill:cells(5,4,4,(i,j)=>j===0?.3:0)});assert.ok(Math.abs(asked(puddle)-puddle.ledger().volume)<1e-18);
   const shut=build({...spec,open:[]});
   assert.throws(()=>shut.advance(.02,{given:{'-x':side}}),/no way out/);
   // As much out as in: a room that is shut can do that.

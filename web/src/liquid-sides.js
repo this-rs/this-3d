@@ -138,11 +138,9 @@ export function tankSide(spec,options={}){
   const working=createFreeSurface(spec), {nx,ny,nz,cell}=working, spans=FREE_SIDES.map((_,side)=>side<2?ny*nz:side<4?nx*nz:nx*ny), start={};
   let channels=0;
   FREE_SIDES.forEach((name,side)=>{start[name]=channels;channels+=nz===1&&side>3?0:spans[side];});
-  // What a wall was promised and did not find, because what lay there had gone elsewhere, is still in the tank; it is no
-  // longer the tank's, and goes as soon as there is some.
-  const first={tank:working.checkpoint(),owed:new Float64Array(channels)};
+  const first={tank:working.checkpoint()};
   let latest=first;
-  const at=state=>{if(state!==latest){working.restore(state.tank);latest=state;}return working;}, views=new WeakMap(), debt=({owed})=>{let all=0;for(const v of owed)all+=v;return all;};
+  const at=state=>{if(state!==latest){working.restore(state.tank);latest=state;}return working;}, views=new WeakMap();
   return {
     id,observes:'tank',period,exchanges:{[quantity]:channels},resolution:{period,nx,ny,nz,cell},identity:digest(JSON.stringify([working.signature,period])),
     initial:()=>first,
@@ -150,32 +148,30 @@ export function tankSide(spec,options={}){
       let view=views.get(state);
       if(!view){
         const walls={};
-        // Told when asked: what stands against a wall, and how hard.
-        const wall=name=>{const told=at(state).wall(name), from=start[name];return {...told,holds:told.holds.map((v,q)=>Math.max(0,v-state.owed[from+q]))};};
-        view={nx,ny,nz,cell,period,channels,start,wall:name=>walls[name]??=wall(name)};views.set(state,view);
+        // Told when asked: what stands against a wall, how hard, and how much of it can be asked for.
+        view={nx,ny,nz,cell,period,channels,start,wall:name=>walls[name]??=at(state).wall(name)};views.set(state,view);
       }
       return view;
     },
     advance(state,bank){
       const received=bank[quantity], given={};
-      FREE_SIDES.forEach((name,side)=>{if(nz===1&&side>3)return;const from=start[name], own=received.slice(from,from+spans[side]).map((v,q)=>v-state.owed[from+q]);if(own.some(v=>v!==0))given[name]=own;});
-      const {lacked}=at(state).advance(period,{given,partly:true}), owed=new Float64Array(channels);
-      for(const [name,volumes] of Object.entries(lacked))owed.set(volumes,start[name]);
-      latest={tank:working.checkpoint(),owed};
+      FREE_SIDES.forEach((name,side)=>{const own=start[name];if((nz>1||side<4)&&received.subarray(own,own+spans[side]).some(v=>v!==0))given[name]=received.slice(own,own+spans[side]);});
+      // What lay against a wall when it was promised, and has gone elsewhere since, is taken from where it is.
+      at(state).advance(period,{given,nearby:true});
+      latest={tank:working.checkpoint()};
       return latest;
     },
-    amount:state=>({[quantity]:at(state).ledger().volume-debt(state)}),
+    amount:state=>({[quantity]:at(state).ledger().volume}),
     supplied:({tank})=>({[quantity]:-tank.gone}),
-    encode:({tank,owed})=>({tank:structuredClone(tank),owed:Array.from(owed)}),
+    encode:({tank})=>({tank:structuredClone(tank)}),
     decode(saved,checkpointMigration){
-      only(saved,['tank','owed'],'tank state');
-      if(!Array.isArray(saved.owed)||saved.owed.length!==channels||!saved.owed.every(v=>finite(v,0,1e9)))fail('invalid tank state');
+      only(saved,['tank'],'tank state');
       working.restore(saved.tank,{checkpointMigration});
-      latest={tank:working.checkpoint(),owed:Float64Array.from(saved.owed)};
+      latest={tank:working.checkpoint()};
       return latest;
     },
-    /** m³ held, come in through walls, gone out of open sides, and promised to walls; J. */
-    measure:state=>({...at(state).ledger(),...at(state).energy(),owed:debt(state)}),
+    /** m³ held, come in through walls and gone out of open sides; J. */
+    measure:state=>({...at(state).ledger(),...at(state).energy()}),
   };
 }
 

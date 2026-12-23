@@ -86,7 +86,8 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | --- | --- |
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
-| [liquid-sides](docs/liquid-sides.md) | A [film](docs/film.md) that runs down a plane, [water](docs/shallow-water-2d.md) with waves, a [porous body](docs/porous-medium.md) that drinks and drips, passing liquid to each other to the last drop. |
+| [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
+| [liquid-sides](docs/liquid-sides.md) | A [film](docs/film.md) that runs down a plane, [water](docs/shallow-water-2d.md) with waves, a [tank](docs/free-surface.md) that splashes, a [porous body](docs/porous-medium.md) that drinks and drips, passing liquid to each other to the last drop. |
 | [grip](docs/world-grip.md) | Pick up, carry and release eligible rigid bodies with a bounded spring. |
 | [school](docs/school.md) | Turn neighbours and a local gradient into steering forces. |
 | [embodiment](docs/embodiment.md) | Persist scoped observations through Obrain and read them from this-rs. |

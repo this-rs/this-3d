@@ -45,10 +45,23 @@ test('a film falls over its edge into a tank that runs out of a hole and sinks i
   while(net.time<10-1e-9)net.advance(net.tick,{given:{tray:{inflow:net.time<8-1e-9?4e-5:0}}});
   const now=tankBalance(net);
   near(now.came,3.2e-4,1e-18);ok(Math.abs(now.left-first.left)<1e-16,'every drop: '+(now.left-first.left));
-  ok(now.tank>2e-5&&now.floor>1e-5&&now.gone>5e-5&&now.owed<1e-6,JSON.stringify(now));closes(net);
+  // What was over the foot of the hole has gone through it, but for what the tray still brings; the rest stands there.
+  ok(now.tank>9.4e-4&&now.tank<1.6e-3&&now.floor>1.5e-4&&now.gone>3e-4,JSON.stringify(now));closes(net);
   // Kept through JSON, it goes on to the bit.
   const one=tankRecipe({});for(let q=0;q<40;q++)one.advance(one.tick,{given:{tray:{inflow:4e-5}}});
   const two=tankRecipe({checkpoint:JSON.parse(JSON.stringify(one.checkpoint()))});for(let q=0;q<5;q++){one.advance(one.tick);two.advance(two.tick);}deepEqual(two.checkpoint(),one.checkpoint());
+});
+
+test('what lay against a wall when it was promised, and has slid away since, is taken from where it went',()=>{
+  // Four cells of water that slide along the smooth floor of a tank without an end, two and a half cells in a tick; all that
+  // lies on a face of the floor falls into a tank below, which leaks.
+  const nx=12, ny=6, spec={format:FREE_SURFACE_FORMAT,nx,ny,cell:.01,slip:true,liquid:{density:1000,viscosity:1e-3}}, row=of=>Array.from({length:nx*ny},(_,c)=>of(c%nx,Math.floor(c/nx)));
+  const falls=part=>({id:'falls/'+part,reads:['tank','tank'],exchange(over,under,dt,from,to){over.wall('-y').holds.forEach((v,c)=>{const some=part*v*dt/over.period;(from[LIQUID]??from)[over.start['-y']+c]-=some;(to[LIQUID]??to)[under.start['+y']+c]+=some;});}});
+  for(const part of [.5,1]){
+    const net=createCouplingNetwork({dt:.05,quantities,sides:[tankSide({...spec,wrap:['x'],open:['+y'],fill:row((i,j)=>j===0&&i>1&&i<6?1:0),flow:{x:row((i,j)=>j===0&&i>1&&i<7?.8:0)}},{id:'over',period:.05}),tankSide({...spec,open:['-x'],fill:row((i,j)=>j<2?1:0)},{id:'under',period:.05})],links:[{between:['over','under'],quantity:LIQUID,law:falls(part)}]});
+    for(let q=1;q<=6;q++){net.advance(net.tick);const [over,under]=net.report().sides.map(({measure})=>measure);near(over.volume,4e-6*(1-part)**q,1e-18,'left over');near(over.volume+under.volume+under.left,28e-6,1e-18,'in all');}
+    closes(net);
+  }
 });
 
 test('what does not fit a tank is refused',()=>{

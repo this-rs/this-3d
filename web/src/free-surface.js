@@ -8,11 +8,19 @@
 // goes through a face is what lies behind that plane, axis after axis, so that
 // no liquid is made or lost (Weymouth and Yue 2010); momentum goes with the
 // mass that carries it, whatever the two weigh: a drop in still air keeps its
-// speed. The speeds stand on the faces. They are moved on, pulled, rubbed
-// (implicitly), and then made to lose no volume by a pressure found with the
-// density that each face has. Surface tension stands on the same faces as the
-// pressure that answers it; how the surface bends is told by how high it
-// stands in the columns around.
+// speed. The speeds stand on the faces.
+//
+// A step is of second order in time. What is carried goes with the speeds of
+// the middle of the step, found first as if nothing pulled; then it is pulled,
+// rubbed (implicitly), and made to lose no volume by a pressure found with the
+// density that each face has. What pulls is given half for the step before and
+// half for the step after, however long either is.
+//
+// Weight and surface tension both act where the surface is, on the faces that
+// the pressure which answers them acts on: what is at rest stays at rest. How
+// high the surface stands and how it bends is told by the columns around, or
+// where they do not tell, by a bowl fitted to the pieces of it near by. What is
+// thinner than a cell weighs as a whole.
 //
 // Walls are the sides of the box and blocks of cells, which may have holes of
 // any shape through them. A side may be open to the room, and two may be one.
@@ -665,16 +673,36 @@ export function createFreeSurface(source,options={}){
   }
   const kept=()=>({f:f.slice(),U:U.map(v=>v.slice()),drawn:drawn.map(v=>v.slice()),p:p.slice(),q:early.slice(),pace,turn,tick,time,told:{...told}});
   function put(state){f.set(state.f);p.set(state.p);early.set(state.q);U.forEach((v,d)=>v.set(state.U[d]));drawn.forEach((v,d)=>v.set(state.drawn[d]));({pace,turn,tick,time}=state);Object.assign(told,state.told);}
+  // Which cells the faces of the walls that can be asked for liquid reach: up to the first that is not full.
+  let reached=null;
+  function walk({side,d,cell},visit){const into=(side%2?-1:1)*stride[d];for(let t=0, c=cell;t<size[d]&&!solid[c];t++,c+=into){visit(c);if(f[c]<1-WISP)break;}}
+  const reaches=()=>{if(!reached){reached=new Uint8Array(total);for(const own of sides)if(!own.bare)walk(own,c=>{reached[c]++;});}return reached;};
+  // What faces were to let out and did not find, `lacks` of them, is where it went: in the cells nearest to them, those of
+  // the surface before those that are full; or, of what was there when the step began, out of an open side.
+  function gather(lacks){
+    const wanted=new Float64Array(rooms.length), seen=new Uint8Array(total), near=[], join=c=>{if(!seen[c]){seen[c]=1;near.push(c);}};
+    for(const own of lacks){wanted[room[own.cell]]-=own.left;own.left=0;join(own.cell);}
+    const take=c=>{const own=room[c], some=Math.min(wanted[own],clear(f[c])*volume);if(some>0){f[c]-=some/volume;wanted[own]-=some;}};
+    for(let q=0;q<near.length&&wanted.some(v=>v>0);q++){
+      const c=near[q];
+      if(f[c]<1-WISP)take(c);
+      for(const d of axes){const s=stride[d];for(const [face,next] of [[c,c-s],[c+s,c+s]]){const other=wrapOf(next,d);if(shareOf(face,d)>0&&other>=0&&!solid[other])join(other);}}
+    }
+    for(const c of near)take(c);
+    for(const vent of vents){const own=room[vent.cell], some=Math.min(wanted[own],Math.max(0,vent.ran));vent.ran-=some;wanted[own]-=some;}
+    if(wanted.some(v=>v>1e-12*volume))fail('walls are to let out more than there is');
+    shown(f);
+  }
   /** One atomic step of `seconds`, in as many of its own as it takes. */
   function advance(seconds,moreOptions={}){
     alive();
-    only(moreOptions,['given','partly'],'advance options');
-    need(moreOptions.partly===undefined||typeof moreOptions.partly==='boolean','partly');
+    only(moreOptions,['given','nearby'],'advance options');
+    need(moreOptions.nearby===undefined||typeof moreOptions.nearby==='boolean','nearby');
     need(finite(seconds,1e-12,1e6),'seconds');
     const before=kept();
-    last.steps=last.turns=last.rubs=0;
+    last.steps=last.turns=last.rubs=0;reached=null;
     for(const vent of vents)vent.ran=0;
-    const out={}, lacked={};
+    const out={};
     try{
       feed(moreOptions.given??{},seconds);
       let rests=seconds;
@@ -682,23 +710,18 @@ export function createFreeSurface(source,options={}){
         const some=Math.max(1,Math.ceil(rests/longest()-1e-9));
         if(last.steps+some>MAX_FREE_STEPS)fail('too many steps');
         const dt=rests/some;
-        // What a face did not find liquid for, it asks for again.
-        for(const own of feeds){own.rate=own.left/rests;U[own.d][own.face]=own.into*own.rate/(h*h);}
         step(dt);
         rests=some===1?0:rests-dt;
       }
+      const lacks=feeds.filter(own=>Math.abs(own.left)>1e-12*volume);
+      if(lacks.length){if(!moreOptions.nearby)fail('there is less liquid than a face is to let out');gather(lacks);}
       let came=0, gone=0;
-      for(const own of feeds){
-        came+=own.amount-own.left;
-        if(!(Math.abs(own.left)>1e-12*volume))continue;
-        if(!moreOptions.partly)fail('there is less liquid than a face is to let out');
-        (lacked[nameOf(own.side)]??=new Float64Array(spans(own.side)))[own.index]=-own.left;
-      }
+      for(const own of feeds)came+=own.amount-own.left;
       for(const vent of vents){gone+=vent.ran;(out[nameOf(vent.side)]??=new Float64Array(spans(vent.side)))[vent.index]=vent.ran;}
       told.came+=came;told.gone+=gone;tick++;time+=seconds;
-      return {tick,time,...last,came,gone,out,lacked,...ledger()};
+      return {tick,time,...last,came,gone,out,...ledger()};
     }catch(error){put(before);shown(f);throw error;}
-    finally{for(const {d,face} of feeds)B[d][face]=U[d][face]=a[d][face]=F[d][face]=M[d][face]=0;feeds=[];}
+    finally{for(const {d,face} of feeds)B[d][face]=U[d][face]=a[d][face]=F[d][face]=M[d][face]=0;feeds=[];reached=null;}
   }
   function ledger(){
     const held=sum(f)*volume;
@@ -769,27 +792,28 @@ export function createFreeSurface(source,options={}){
     get tick(){return tick;},get time(){return time;},
     advance,ledger(){alive();return ledger();},energy(){alive();return energy();},pieces(of='liquid'){alive();return pieces(of);},
     /** How much of each cell is liquid, `i + nx (j + ny k)`; nothing in a block. */
-    fraction(){alive();return listed(f);},
+    fraction(){alive();const out=listed(f);if(spec.blocks.length)each((c,i,j,k)=>{if(solid[c])out[i+nx*(j+ny*k)]=0;});return out;},
     /** m/s through the face before each cell, along each axis. */
     speed(){alive();return Object.fromEntries(axes.map(d=>['xyz'[d],listed(U[d])]));},
     /** Pa over the room, in the middle of each cell. */
     pressure(){alive();const out=listed(p);each((c,i,j,k)=>{let fallen=0;for(const d of axes)fallen+=sink[d]*([i,j,k][d]+.5)*h;out[i+nx*(j+ny*k)]=solid[c]?0:p[c]+(airy+heavy*f[c])*fallen;});return out;},
     /**
      * What stands against a wall, face by face in the order of `given`: how much of the face is `wet`; the `pressure` on that,
-     * in Pa over the room; and what `holds` there, in m³: the liquid between it and the first cell that is not full.
+     * in Pa over the room; and what it `holds`, in m³: the liquid between it and the first cell that is not full, shared
+     * where several walls reach the same, so that they can all be asked for theirs at once.
      */
     wall(name){
       alive();
       const side=FREE_SIDES.indexOf(name), many=side<0?0:spans(side);
       need(side>=0&&(!flat||side<4),'wall');
-      const d=side>>1, into=(side%2?-1:1)*stride[d], wet=new Float64Array(many), pressure=new Float64Array(many), holds=new Float64Array(many), thin=1e-3;
+      const d=side>>1, wet=new Float64Array(many), pressure=new Float64Array(many), holds=new Float64Array(many), thin=1e-3;
       for(const own of sides)if(own.side===side){
         const c=own.cell, q=own.index, place=placeOf(c);
         wet[q]=slab(c,d,side%2?1-thin:0,thin)/thin;
-        for(let t=0, o=c;t<size[d]&&!solid[o];t++,o+=into){holds[q]+=clear(f[o])*volume;if(f[o]<1-WISP)break;}
+        if(!own.bare)walk(own,o=>{holds[q]+=clear(f[o])*volume/reaches()[o];});
         // Less than a cell of it lies on what it is pulled to; more presses as it is found to.
         const lies=(side%2?1:-1)*sink[d];
-        if(f[c]<1-WISP&&lies>0){pressure[q]=heavy*lies*holds[q]/(h*h);continue;}
+        if(f[c]<1-WISP&&lies>0){pressure[q]=heavy*lies*clear(f[c])*h;continue;}
         let fallen=0;for(const e of axes)fallen+=sink[e]*(place[e]+(e===d?side%2:.5))*h;
         pressure[q]=p[c]+(airy+heavy*f[c])*fallen;
       }
@@ -816,7 +840,7 @@ export function createFreeSurface(source,options={}){
     f.fill(0);p.fill(0);early.fill(0);
     cells.forEach((c,q)=>{f[c]=saved.fraction[q];p[c]=saved.pressure[q];early[c]=saved.early[q];});
     for(const d of axes){U[d].fill(0);drawn[d].fill(0);faces[d].forEach((c,q)=>{U[d][c]=saved.speed[d][q];drawn[d][c]=saved.drawn[d][q];});pair(U[d],d);}
-    ({tick,time,pace,turn,initial}=saved);Object.assign(told,{came:saved.came,gone:saved.gone,slack:saved.slack});
+    reached=null;({tick,time,pace,turn,initial}=saved);Object.assign(told,{came:saved.came,gone:saved.gone,slack:saved.slack});
     shown(f);
   }
   if(options.checkpoint!==undefined)restore(options.checkpoint,options.checkpointMigration);
