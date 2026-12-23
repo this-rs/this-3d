@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>win</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<pre id="result">waiting</pre>
+<script type="module">
+import {RAYS} from '/src/rays-shader.js';
+import * as V from '/src/rays-view.js';
+import {SLOPE, DAY} from '/src/sky-shader.js';
+let SCREEN = ''; try { ({SCREEN} = await import('/src/finish-shader.js')); } catch {}
+// How long a program takes until it is linked, told by the browser as it compiles on the side.
+window.win = async (defines, sky, limit) => {
+  const gl = document.createElement('canvas').getContext('webgl2'), ext = gl.getExtension('KHR_parallel_shader_compile'), start = performance.now(), program = gl.createProgram();
+  for (const [kind, text] of [[gl.VERTEX_SHADER, (defines[0] === 'PAGE' ? 'flat out highp int raNumber; centroid out highp vec3 raPlace;' : '') + 'void main() { ' + (defines[0] === 'PAGE' ? 'raNumber = gl_InstanceID; raPlace = vec3(gl_VertexID);' : '') + 'gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }'], [gl.FRAGMENT_SHADER, defines[0] === 'OLDER' ? await (await fetch('/zz-older.frag')).text() : defines[0] === 'PAGE' ? await (await fetch(`/zz-page-${defines[1]}.frag`)).text() : V.HEAD + defines.map(d => `#define ${d}\n`).join('') + (sky === 'day' ? DAY : sky === 'slope' ? SLOPE : '') + RAYS + (defines.includes('RA_AROUND') ? V.AROUND : '') + SCREEN + V.VIEW]]) { const s = gl.createShader(kind); gl.shaderSource(s, '#version 300 es\n' + text); gl.compileShader(s); gl.attachShader(program, s); }
+  gl.linkProgram(program);
+  while (ext && !gl.getProgramParameter(program, ext.COMPLETION_STATUS_KHR)) { if (performance.now() - start > limit) { gl.getExtension('WEBGL_lose_context')?.loseContext(); return {ms: null, renderer: 'not done'}; } await new Promise(done => setTimeout(done, 20)); }
+  const linked = gl.getProgramParameter(program, gl.LINK_STATUS), ms = Math.round(performance.now() - start), debug = gl.getExtension('WEBGL_debug_renderer_info'), hlsl = (() => { const x = gl.getExtension('WEBGL_debug_shaders'); return x ? gl.getAttachedShaders(program).map(s => x.getTranslatedShaderSource(s).length).join('+') : null; })();
+  const out = {ms, linked, ext: !!ext, log: linked ? '' : gl.getProgramInfoLog(program)?.slice(0, 600), renderer: gl.getParameter(debug.UNMASKED_RENDERER_WEBGL), hlsl};
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return out;
+};
+document.getElementById('result').textContent = 'ready';
+</script>

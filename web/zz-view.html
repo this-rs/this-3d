@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>view</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<canvas id="view"></canvas><pre id="result">waiting</pre>
+<script type="module">
+import {mountGpuOptics} from '/src/optics-gpu.js';
+const gpu = mountGpuOptics(document.getElementById('view'));
+window.view = {draw(scene, w, h, samples = 1) { const t = performance.now(); try { gpu.render(scene, w, h, {samples}); const raw = gpu.readPixels(); return {ms: performance.now() - t, pixels: Array.from({length: 3 * w * h}, (_, k) => raw[4 * (k / 3 | 0) + k % 3])}; } catch (error) { return {fault: String(error)}; } }};
+document.getElementById('result').textContent = 'ready';
+</script>
