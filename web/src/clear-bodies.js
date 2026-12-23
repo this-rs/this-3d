@@ -95,7 +95,7 @@ vec3 cbAbove(CbFlat above, vec3 from, vec3 along, vec2 else_) {
 }
 // One stretch of the way of a smooth ray in the body: the side it comes to, or what stands in the liquid, and what is beyond.
 struct CbLeg { vec3 at, side; CbFlat beyond; vec2 look; int kind; };
-const int CB_LEGS = 4, CB_FAR = 0, CB_SEEN = 1, CB_STANDS = 2;
+const int CB_LEGS = 4, CB_TURNED = 12, CB_FAR = 0, CB_SEEN = 1, CB_STANDS = 2;
 CbFlat cbBeyond(int kind, vec3 from, vec3 along, inout vec2 at) {
   vec3 face = -along;
   float met = -1.;
@@ -142,8 +142,9 @@ void cbFacets(vec3 d, vec3 n, vec3 tint, out vec3 through, out vec3 back) {
     if (dot(away, n) <= 0.) away = reflect(d, n);
     back += kept * cbAbove(above, here, away, aboveAt);
     left *= 1. - kept;
-    for (int leg = 0; leg < count; leg++) {
-      CbLeg to = legs[leg];
+    for (int leg = 0; leg < CB_TURNED; leg++) {
+      // Light that facets keep turning back goes on between the last two sides.
+      CbLeg to = legs[leg < count ? leg : max(0, count - 2 + (leg - count) % 2)];
       float way = max(0., cbReach(to.at, to.side, here, along));
       here += along * way;
       left *= exp(-cbAbsorbs * way);

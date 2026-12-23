@@ -442,7 +442,12 @@ impl Beams {
                 if !within && scene.hidden(p, back / long, (depth - from) * long) {
                     return;
                 }
-                let light = V::new(of(|c| c.light.x), of(|c| c.light.y), of(|c| c.light.z));
+                let mut light = V::new(of(|c| c.light.x), of(|c| c.light.y), of(|c| c.light.z));
+                if within {
+                    // It is still on its way through the body, which keeps some of it.
+                    let kept = scene.objects[body.object].surface.absorption;
+                    light *= (-(depth - from) * long * kept).exp();
+                }
                 // At a fold the beams are of no width: as bright as it gets.
                 let narrow = 1e-4 * body.side * body.side;
                 sum += light * (body.side * body.side / wide.max(narrow) * falls);

@@ -8,6 +8,8 @@ use glam::DVec3 as V;
 
 pub(crate) const BIAS: f64 = 1e-8;
 const BOUNCES: usize = 6;
+/// Facets turn some light back inside for longer than a smooth face does.
+const TURNED: usize = 12;
 const SKY: V = V::new(0.005182, 0.009134, 0.020289); // sRGB #101827
 /// Proportions of an arrow: radius of the head over that of the shaft, and
 /// height of the base of the head, in half lengths above the centre.
@@ -623,7 +625,7 @@ impl Scene {
         // one never looks away from the viewer.
         let shading = if entering { h.shading } else { -h.shading };
         let shading = if d.dot(shading) < 0. { shading } else { normal };
-        let secondary = |dir: V, side: f64, contribution: f64, way: Way| {
+        let onward = |dir: V, side: f64, contribution: f64, way: Way, remaining: usize| {
             let next_weight = weight * contribution;
             if remaining == 0 || next_weight < 1e-5 {
                 return V::ZERO;
@@ -635,6 +637,9 @@ impl Scene {
             self.hit(ray, BIAS, f64::INFINITY).map_or(SKY, |next| {
                 self.radiance(dir, next, remaining - 1, next_weight, way)
             })
+        };
+        let secondary = |dir: V, side: f64, contribution: f64, way: Way| {
+            onward(dir, side, contribution, way, remaining)
         };
         let mut result = m.emission;
         let inside = m.transmit > 0. && !entering;
@@ -650,7 +655,7 @@ impl Scene {
             // One facet: the face itself when it is smooth, one of those it
             // shows to the ray when it is rough. What it sends back and what
             // it lets through are both followed.
-            let split = |n: V, way: Way| {
+            let split = |n: V, way: Way, remaining: usize| {
                 // A refracted ray must leave through the face it crossed.
                 let (r, through) = match dielectric(d, n, from, to) {
                     (_, Some(dir)) if dir.dot(normal) >= 0. => dielectric(d, normal, from, to),
@@ -662,25 +667,30 @@ impl Scene {
                     // Base tint is applied once at entry. Distance-dependent
                     // absorption accounts for the complete interior path below.
                     let tint = if entering { m.color } else { V::ONE };
-                    light += tint * secondary(dir, -1., factor, way) * factor;
+                    light += tint * onward(dir, -1., factor, way, remaining) * factor;
                 }
                 if r > 0. {
                     let back = r * m.transmit;
-                    light += secondary(mirror(d, n, normal), 1., back, way) * back;
+                    light += onward(mirror(d, n, normal), 1., back, way, remaining) * back;
                 }
                 light
             };
             result += if from == to || !m.rough() {
-                split(shading, way)
+                split(shading, way, remaining)
             } else {
                 // The first rough face shares the ray between its facets;
                 // from there each part meets one facet a face.
                 let share = way.share(self.facets);
                 let count = share.len() as f64;
+                let remaining = if share.len() > 1 { TURNED } else { remaining };
                 share
                     .map(|way| {
                         let (u, next) = way.draw();
-                        split(facet(shading, -d, m.roughness * m.roughness, u), next)
+                        split(
+                            facet(shading, -d, m.roughness * m.roughness, u),
+                            next,
+                            remaining,
+                        )
                     })
                     .sum::<V>()
                     / count
