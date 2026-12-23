@@ -57,6 +57,11 @@ Half a byte is the rounding of a byte.
 the page hands to its graphics processor by its own code: 21 patterns read as colours,
 as numbers and as slopes have the same sums over their 65,536 bytes.
 
+35 controlled defects are kept with this page (`node
+scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
+a hole that stops the light, a varnish that takes nothing, a veil mixed as the screen
+shows it.
+
 ## What had to change
 
 - **The tracer samples textures.** It took each for its mean, and left reliefs,

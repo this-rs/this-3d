@@ -16146,6 +16146,666 @@
    "fails": [
     "rough-rests-"
    ]
+  },
+  {
+   "id": "texture-noise-of-other-corners",
+   "issue": 364,
+   "why": "The noise of the tracer is mixed from other corners than that of the page.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "    let bottom = at(0, 1) * (1. - fx) + at(1, 1) * fx;",
+   "replace": "    let bottom = at(0, 1) * (1. - fx) + at(1, 0) * fx;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_texture_is"
+   ],
+   "fails": [
+    "a_texture_is_the_same_bytes_as_the_one_a_page_wraps_around_a_node"
+   ]
+  },
+  {
+   "id": "texture-relief-upside-down",
+   "issue": 364,
+   "why": "A relief of the tracer is lit from below where that of the page is from above.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "                    [half(-dx), half(-dy), half(1.), 255]",
+   "replace": "                    [half(-dx), half(dy), half(1.), 255]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_texture_is"
+   ],
+   "fails": [
+    "a_texture_is_the_same_bytes_as_the_one_a_page_wraps_around_a_node"
+   ]
+  },
+  {
+   "id": "texture-rows-for-columns",
+   "issue": 364,
+   "why": "The tracer reads across the texture what goes along it.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "self.bytes[index(v) * SIZE + index(u)];",
+   "replace": "self.bytes[index(u) * SIZE + index(v)];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "texture-that-ends-at-its-edge",
+   "issue": 364,
+   "why": "Beyond the edge of its tile a texture does not start again.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "((x - x.floor()) * SIZE as f64) as usize % SIZE;",
+   "replace": "(x.clamp(0., 1.) * SIZE as f64) as usize % SIZE;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "ball-worn-from-another-side",
+   "issue": 364,
+   "why": "A texture starts elsewhere round a ball than on the page.",
+   "file": "crates/optics/src/chart.rs",
+   "find": "                    turn(q.z, -q.x),\n                    1. - flat",
+   "replace": "                    turn(q.x, q.z),\n                    1. - flat",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "box-side-seen-in-a-mirror",
+   "issue": 364,
+   "why": "Two sides of a box wear their texture the wrong way round.",
+   "file": "crates/optics/src/chart.rs",
+   "find": "(V::NEG_Z * n.x.signum(), V::Y)",
+   "replace": "(V::Z * n.x.signum(), V::Y)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "lid-turned-over",
+   "issue": 364,
+   "why": "The lids of a cylinder wear their texture turned over.",
+   "file": "crates/optics/src/chart.rs",
+   "find": "                        0.5 + q.x / 2. * up,",
+   "replace": "                        0.5 - q.x / 2. * up,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "relief-that-does-not-turn-with-its-solid",
+   "issue": 364,
+   "why": "The relief of a solid that is turned leans as if it were not.",
+   "file": "crates/optics/src/chart.rs",
+   "find": "            let by = self.rotate(by / self.half);",
+   "replace": "            let by = by / self.half;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "relief-seen-from-behind-as-from-the-front",
+   "issue": 364,
+   "why": "From behind, a relief leans the way it does from the front.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "                    let side = if back { -1. } else { 1. };",
+   "replace": "                    let side = 1.;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "relief-as-deep-whatever-it-is-told",
+   "issue": 364,
+   "why": "A relief is as deep whatever normalScale says.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "                V::new(n.x * strength, n.y * strength, n.z)",
+   "replace": "                V::new(n.x + 0. * strength, n.y, n.z)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "projection-by-the-place-in-the-world",
+   "issue": 364,
+   "why": "A projected texture stays where it is when the object moves.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "            let (place, facing) = object.authored(point, c.shading);",
+   "replace": "            let (place, facing) = (point, object.authored(point, c.shading).1);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "projected-relief-in-place-of-the-normal",
+   "issue": 364,
+   "why": "A projected relief forgets the way the surface looks.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "                    let z = V::new(z.x + n.x, z.y + n.y, z.z.abs() * n.z);",
+   "replace": "                    let z = V::new(z.x, z.y, z.z.abs() * n.z);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "roughness-read-in-red",
+   "issue": 364,
+   "why": "A texture of roughness is read in another channel than on the page.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "            m.roughness *= read(t).0.y;",
+   "replace": "            m.roughness *= read(t).0.x;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "metal-read-in-green",
+   "issue": 364,
+   "why": "A texture of metal is read in another channel than on the page.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "            m.metal *= read(t).0.z;",
+   "replace": "            m.metal *= read(t).0.y;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "mesh-in-the-colour-of-its-corners-alone",
+   "issue": 364,
+   "why": "A triangle has the colour of its first corner all over.",
+   "file": "crates/optics/src/mesh.rs",
+   "find": "        Some((0..3).map(|k| at[k] * shares[k]).sum())",
+   "replace": "        Some((0..3).map(|k| at[0] * shares[k]).sum())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "hole-that-is-there",
+   "issue": 364,
+   "why": "What a texture cuts out of a surface is still seen.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "        if self.holed() && alpha < self.cutoff {",
+   "replace": "        if self.holed() && alpha < 0. {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "hole-that-stops-the-light",
+   "issue": 364,
+   "why": "A surface with holes casts the shadow of one that has none.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "        if holed {\n            self.meets",
+   "replace": "        if holed && min > 1. {\n            self.meets",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "veil-as-thick-whatever-it-shows",
+   "issue": 364,
+   "why": "A texture that is half there hides as much where it is not.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "        m.opacity = if self.fades { alpha } else { m.opacity };",
+   "replace": "        m.opacity = if self.fades { m.opacity } else { m.opacity };",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "varnish-that-takes-nothing",
+   "issue": 364,
+   "why": "A varnish sends light back and lets it all through as well.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "            keeps: 1. - share * Self::fresnel(seen),",
+   "replace": "            keeps: 1. - 0. * share * Self::fresnel(seen),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "varnish-with-the-relief-under-it",
+   "issue": 364,
+   "why": "A varnish shines as the relief under it leans.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "Coat::new(coat, smooth, view, bend));",
+   "replace": "Coat::new(coat, n, view, bend));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "cloth-over-all-its-body",
+   "issue": 364,
+   "why": "What the fibres of a cloth catch reaches the body as well.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "        under * (1. - taken) + s.reflect(nl, self.seen, nh)",
+   "replace": "        under * (1. - 0. * taken) + s.reflect(nl, self.seen, nh)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "cloth-dark-in-even-light",
+   "issue": 364,
+   "why": "The fibres of a cloth take from even light and send nothing back.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "            ambient += s.color * (s.seen / PI);",
+   "replace": "            ambient += s.color * (0. * s.seen / PI);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "highlight-narrower-than-its-pixel",
+   "issue": 364,
+   "why": "A highlight of the tracer is narrower than that of the page on a small ball.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "        let bend = self.bend(&hit, beside);",
+   "replace": "        let bend = 0. * self.bend(&hit, beside);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "pixels-paired-from-the-top",
+   "issue": 364,
+   "why": "A pixel is compared with another one than a graphics processor takes.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "        let up = (view.cy * 2.) as u32 - 1 - y;",
+   "replace": "        let up = y;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "table-read-half-a-step-aside",
+   "issue": 364,
+   "why": "What a rough surface loses is read half a step aside in its table.",
+   "file": "crates/optics/src/interface.rs",
+   "find": "        let v = (v * STEPS as f64 - 0.5).clamp(",
+   "replace": "        let v = (v * STEPS as f64).clamp(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "matter_reference"
+   ],
+   "fails": [
+    "lamps_shadows_gloss_and_metals_follow_the_law_worked_out_apart"
+   ]
+  },
+  {
+   "id": "shader-with-a-table-of-its-own",
+   "issue": 364,
+   "why": "The shader of the tracer reads another table than the processor.",
+   "file": "web/src/optics-shader.js",
+   "find": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.0035571,",
+   "replace": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.1035571,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "the_shader_of_a_page"
+   ],
+   "fails": [
+    "the_shader_of_a_page_reads_the_same_table"
+   ]
+  },
+  {
+   "id": "veil-mixed-as-the-screen-shows-it",
+   "issue": 364,
+   "why": "A veil on the page is mixed with colours that are made for the screen.",
+   "file": "web/src/scene-v2.js",
+   "find": "    if(!finished&&!veils.show())return null;",
+   "replace": "    if(!finished)return null;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=cut"
+   ],
+   "fails": [
+    "{\"frame\":\"cut"
+   ]
+  },
+  {
+   "id": "projected-holes-stop-the-light",
+   "issue": 364,
+   "why": "On the page the shadow of a projected material is that of other holes.",
+   "file": "web/src/scene-v2.js",
+   "find": "if(shade)visual.customDepthMaterial=shade;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=cut"
+   ],
+   "fails": [
+    "{\"frame\":\"cut"
+   ]
+  },
+  {
+   "id": "page-relief-leans-one-way-only",
+   "issue": 364,
+   "why": "On the page a relief is turned over along one of its directions.",
+   "file": "web/src/scene-material.js",
+   "find": "material.normalScale.set(m.normalScale,m.normalScale);",
+   "replace": "material.normalScale.set(m.normalScale,-m.normalScale);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=embossed"
+   ],
+   "fails": [
+    "{\"frame\":\"embossed"
+   ]
+  },
+  {
+   "id": "page-projection-of-one-size",
+   "issue": 364,
+   "why": "On the page a projected texture is a tile a metre whatever is asked.",
+   "file": "web/src/scene-material.js",
+   "find": "  shader.uniforms.tpScale={value:scale};",
+   "replace": "  shader.uniforms.tpScale={value:scale>0?1:scale};",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=projected"
+   ],
+   "fails": [
+    "{\"frame\":\"projected"
+   ]
+  },
+  {
+   "id": "page-varnish-always-smooth",
+   "issue": 364,
+   "why": "On the page a varnish is smooth whatever is asked.",
+   "file": "web/src/scene-material.js",
+   "find": "clearcoatRoughness:m.clearcoatRoughness??0,",
+   "replace": "clearcoatRoughness:0,",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=layered"
+   ],
+   "fails": [
+    "{\"frame\":\"layered"
+   ]
+  },
+  {
+   "id": "page-cloth-always-white",
+   "issue": 364,
+   "why": "On the page the fibres of a cloth are white whatever is asked.",
+   "file": "web/src/scene-material.js",
+   "find": "sheenColor:toColor(m.sheenColor??'ffffff'),",
+   "replace": "sheenColor:toColor('ffffff'),",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=layered"
+   ],
+   "fails": [
+    "{\"frame\":\"layered"
+   ]
+  },
+  {
+   "id": "page-colours-of-a-mesh-forgotten",
+   "issue": 364,
+   "why": "On the page a mesh loses the colours of its corners.",
+   "file": "web/src/scene-material.js",
+   "find": "    vertexColors:m.vertexColors===true,",
+   "replace": "    vertexColors:false,",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=painted"
+   ],
+   "fails": [
+    "{\"frame\":\"painted"
+   ]
+  },
+  {
+   "id": "same-picture-with-everything-allowed",
+   "issue": 364,
+   "why": "A pixel of WebGL may be anything that the tracer shows somewhere.",
+   "file": "web/examples/same-picture/witness.mjs",
+   "find": "const SINCE_186 = {strict: 2,",
+   "replace": "const SINCE_186 = {strict: 200,",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "the measure of a picture against another"
+   ]
+  },
+  {
+   "id": "surface-field-without-a-scene",
+   "issue": 364,
+   "why": "A field of a surface is drawn by both, or not, and no scene tells.",
+   "file": "web/examples/same-picture/scenes.mjs",
+   "find": "clearcoat: .7, clearcoatRoughness: .4, normalTexture: 'relief', normalScale: 2}",
+   "replace": "clearcoat: .7, normalTexture: 'relief', normalScale: 2}",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "the stored scenes are the ones the generator writes"
+   ]
   }
  ]
 }
