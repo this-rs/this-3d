@@ -56,6 +56,34 @@ reserved body: see [identities the document does not name](entities.md#identitie
 - No overlap test is made at birth. The host owns placement; use
   [volume queries](world-volume-queries.md) first if clearance matters.
 
+## Thrown, turning, or another solid
+
+Of a dynamic body, a birth may also say how it goes and what it is, for that
+life only:
+
+```js
+world.step([], {spawns: [{body: 'shard-3', like: 'scrap', atTick: world.tick, position, rotation,
+  velocity: [2, 5, 0],                     // m/s, of its centre of mass; at most 400
+  spin: [0, 3, 0],                         // rad/s about the axes of the World; at most 1000 each
+  solid: {shape: {kind: 'compound', parts}, density: 420, friction: .6, restitution: .1}}]});
+```
+
+- `solid` takes any shape that can move: box, sphere, capsule,
+  [cylinder](rigid-cylinder.md), or a compound of 1 to 16 of them. What it does not say
+  (`density`, `friction`, `restitution`) is that of the model. Queries,
+  [zones](world-sensors.md), contacts and the budget of colliders know the solid
+  that is there, not that of the document.
+- The receipt says all that was asked; a checkpoint keeps it, and so does
+  [`world.visible()`](world-session.md). The next life of that name
+  is that of the model again.
+- A body that does not move by itself has none of the three, and is refused with
+  one.
+
+A solid born so goes as if the document had always had it: 0.44 mm away at most
+after 150 steps, contacts and all. The [native runner](native-world-conformance.md)
+takes the same births and goes the same way to the bit
+(`test/world-born-solids.test.mjs`, `test/native-families.test.mjs`).
+
 ## Streamed fixed bodies
 
 `activation:'streamed'` reserves a **fixed** solid instead: static collision
@@ -151,5 +179,5 @@ claimed.
 
 No prefab or manifest format, no generic component schema, no visual/body/sensor
 transaction beyond a body birth, no reuse of an identity the document reserves
-for one life, no sensor or kinematic birth, no compound one that moves, no
+for one life, no sensor or kinematic birth, no hull that moves, no
 parent/local transform propagation for bodies.

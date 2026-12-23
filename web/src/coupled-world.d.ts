@@ -3,6 +3,7 @@ import type {Vec3Array} from './index.js';
 import type {SceneAssetOptions} from './scene-schema.js';
 import type {createWorld, WorldDocument, WorldSnapshot} from './world.js';
 import type {SchoolConfig} from './school.js';
+import type {NetworkReport} from './coupling-network.js';
 
 export const COUPLED_FORMAT: 'this.coupled/1';
 type Pair = [number, number];
@@ -33,6 +34,8 @@ export type CoupledWorld = Omit<Awaited<ReturnType<typeof createWorld>>, 'checkp
   totals(): Pair;
   /** Detached concentrations, A followed by B, X fastest. */
   values(): Float64Array;
+  /** What has passed between the field and the World, two sides of a network, and what the account of the field missed. */
+  exchange(): NetworkReport;
   checkpoint(): CoupledSnapshot;
 };
 export function createCoupledWorld(source: CoupledDocument, options: SceneAssetOptions & {

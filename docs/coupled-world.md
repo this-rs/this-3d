@@ -46,6 +46,10 @@ independent.
    actual applied wrenches. Only then publish the staged field. An invalid
    batch advances neither state. A removed entity stops emitting from the
    next tick. A source outside the domain emits nothing.
+   The field and the World are two sides of a
+   [coupling network](coupling-network.md). `exchange()` returns what has passed
+   between them, the substance that bodies gave off and the momentum the school
+   pushed the medium with, and what the account of the field missed.
 4. Read the returned World receipt or sample the new state. A host may attach
    [Obrain memory](embodiment.md) to an actor. A pending decision can coexist
    with host forces through `scheduler.step(manual, {wrenches})`. Global field

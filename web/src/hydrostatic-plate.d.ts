@@ -1,4 +1,5 @@
 import type {CheckpointMigrationMode} from './index.js';
+import type {NetworkReport} from './coupling-network.js';
 export type HydrostaticPlateSupport = (
   /** Legacy full cell of a unit-width reach. */
   {cell: number; interval?: never} |
@@ -78,6 +79,8 @@ export interface HydrostaticPlate1D {
   checkpoint(): HydrostaticPlateCheckpoint;
   /** Advance one common 60 Hz tick; stale/invalid or unsafe inputs publish nothing. */
   step(atTick: number): HydrostaticPlateReceipt;
+  /** What has passed between its sides, which are those of a network, and what their accounts missed. */
+  exchange(): NetworkReport;
   dispose(): void;
 }
 export function createHydrostaticPlate1D(options: HydrostaticPlateOptions): HydrostaticPlate1D;
@@ -161,6 +164,8 @@ export interface HydrostaticPlate2D {
   checkpoint(): HydrostaticPlate2DCheckpoint;
   /** Accept exactly one World-sized 1/60 s reference step, or leave both states unchanged. */
   step(atTick: number): HydrostaticPlate2DReceipt;
+  /** What has passed between its sides, which are those of a network, and what their accounts missed. */
+  exchange(): NetworkReport;
   dispose(): void;
 }
 export function createHydrostaticPlate2D(options: HydrostaticPlate2DOptions): HydrostaticPlate2D;
@@ -194,6 +199,8 @@ export interface HydrostaticPlatePair2D {
   checkpoint(): HydrostaticPlatePair2DCheckpoint;
   /** Stage both plates and the common reflecting basin atomically. */
   step(atTick:number): HydrostaticPlatePair2DReceipt;
+  /** What has passed between its sides, which are those of a network, and what their accounts missed. */
+  exchange(): NetworkReport;
   dispose(): void;
 }
 export function createHydrostaticPlatePair2D(options:HydrostaticPlatePair2DOptions):HydrostaticPlatePair2D;

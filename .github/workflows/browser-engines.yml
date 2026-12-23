@@ -41,3 +41,6 @@ jobs:
       - name: An open country read from files, seen and solid, in two more engines
         working-directory: web
         run: node scripts/open-country-browser.mjs gecko webkit
+      - name: A cloth, a curtain and a rope in a world, the same to the last bit and nothing seen through them, in two more engines
+        working-directory: web
+        run: node scripts/lattice-browser.mjs gecko webkit

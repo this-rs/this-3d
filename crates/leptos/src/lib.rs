@@ -7,6 +7,11 @@ use leptos::prelude::*;
 mod canvas;
 #[cfg(all(target_arch = "wasm32", feature = "gpu"))]
 mod gpu;
+#[cfg(feature = "lattice")]
+mod lattice;
+
+#[cfg(feature = "lattice")]
+pub use lattice::{Eye, LatticeView};
 
 /// Select the renderer without changing the source document.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]

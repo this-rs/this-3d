@@ -72,7 +72,11 @@ both neighbours; side-specific pressure corrections enter only normal
 momentum. Static bed can exchange horizontal momentum with the water,
 so only total water volume, not total horizontal momentum, is conserved
 on arbitrary periodic terrain. Reflecting wall pressure is treated
-separately. A reconstructed face depth can be zero, but **cell** depth (in default strictly wet mode) must
+separately. `momentumGiven()` returns what the last advance had from walls and
+outlets, from the bed, and from films brought to rest, along X and Z, over the
+density of the water: with it, momentum closes to the last digits whatever the
+basin, and a [lattice in the water](lattice-world.md#in-water) is accounted
+for. A reconstructed face depth can be zero, but **cell** depth (in default strictly wet mode) must
 stay above the wet bound; failure rolls back the full requested advance.
 Uniform elevation uses the original flat solver path bit-for-bit.
 

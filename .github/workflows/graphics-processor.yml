@@ -30,3 +30,9 @@ jobs:
       - name: An open country read from files, and what it costs the graphics processor
         working-directory: web
         run: node scripts/open-country-browser.mjs blink gecko webkit --gpu --long
+      - name: Ropes and cloth, and what they cost its processor and its graphics
+        run: |
+          cargo run --release --locked --quiet -p this-3d-lattice --example lattice_cost
+          cd web
+          node scripts/lattice-cost.mjs
+          node scripts/lattice-browser.mjs blink gecko webkit --gpu --long

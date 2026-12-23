@@ -77,5 +77,7 @@ export interface ShallowWater1D {
   checkpoint(): ShallowWaterCheckpoint;
   /** Advance the given seconds or throw without changing state. */
   advance(seconds: number, source?: ShallowWaterImpulseBatch): {time: number; substeps: number};
+  /** Of the last advance: the momentum that walls and the bed gave the water, over its density, in m³/s for a metre of width. */
+  momentumGiven(): {walls: number; bed: number};
 }
 export function createShallowWater1D(options: ShallowWaterOptions): ShallowWater1D;

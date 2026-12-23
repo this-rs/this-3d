@@ -57,6 +57,14 @@ jobs:
           cargo check --locked -p this-3d-pose --target wasm32-unknown-unknown
           cargo test --locked --release -p this-3d-pose --test budget -- --nocapture
           node scripts/check-pose-parity.mjs
+      - name: Ropes, cloth and networks of solvers, natively and as in JavaScript
+        run: |
+          cargo fmt -p this-3d-lattice -- --check
+          cargo test --locked -p this-3d-lattice
+          cargo clippy --locked -p this-3d-lattice --all-targets -- -D warnings
+          cargo check --locked -p this-3d-lattice --target wasm32-unknown-unknown
+          node scripts/check-lattice-parity.mjs
+          cargo run --release --locked --quiet -p this-3d-lattice --example lattice_cost
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check
@@ -97,6 +105,9 @@ jobs:
         working-directory: web
       - name: Cost of an open country, its tiles, its frame and its files, against a budget fixed in advance
         run: node scripts/cell-cost.mjs --budget
+        working-directory: web
+      - name: Cost of ropes and cloth, alone, in a world and in water, against a budget fixed in advance
+        run: node scripts/lattice-cost.mjs --budget
         working-directory: web
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget
@@ -238,7 +249,7 @@ jobs:
         with:
           tool: wasm-bindgen-cli@0.2.130
       - run: |
-          cargo test --locked --manifest-path crates/leptos/Cargo.toml
+          cargo test --locked --features lattice --manifest-path crates/leptos/Cargo.toml
           npm ci --prefix web --ignore-scripts --no-audit --no-fund
           if command -v google-chrome >/dev/null; then
             export CHROME_PATH="$(command -v google-chrome)"

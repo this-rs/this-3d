@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flag · Leptos · This 3D</title>
+<style>
+  :root {color-scheme:dark; font:15px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {max-width:900px; margin:auto; padding:clamp(14px,4vw,36px)}
+  small {font:600 .81rem ui-monospace,monospace; color:#6fe2d7; letter-spacing:.11em}
+  h1 {margin:0 0 18px; font-size:clamp(1.5rem,4vw,2rem); letter-spacing:-.04em}
+  main {display:flex; flex-wrap:wrap; justify-content:center; gap:16px; padding:16px; border:1px solid #2e414e; border-radius:14px;
+    background:linear-gradient(#24455c,#101f2a)}
+  canvas {display:block; max-width:100%; height:auto}
+  label {display:block; margin:18px 0; color:#b4c7d2}
+  input {width:min(340px,100%); vertical-align:middle; accent-color:#6fe2d7}
+  output {display:inline-block; min-width:4em}
+  button {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+</style>
+<link rel="icon" href="data:,">
+<script type="importmap">
+{"imports":{"three":"../../../web/node_modules/three/build/three.module.js"}}
+</script>
+<small>THIS 3D / LEPTOS</small>
+<h1>A flag, stepped and drawn in Rust</h1>
+<main></main>
+<label>Wind <input type="range" min="0" max="35" step="1" value="8"> <output>8 m/s</output> <button>New flag</button></label>
+<script type="module">
+import init, {LatticeWitness, primarySurfaces} from '../target/browser/scene.js';
+import {clothLattice} from '../../../web/src/spring-lattice.js';
+
+const main = document.querySelector('main'), [width, height] = [480, 300];
+const eye = [1.1, 1.35, 2.2, .62, 1.2, 0, 45, .1, 20];
+// Its document is made in JavaScript, and read in Rust.
+const flag = clothLattice({dt:1/960, gravity:[0,-9.81,0], columns:17, rows:11, spacing:.075, young:5e5, thickness:.0016, density:420, origin:[0,1.6,0],
+  along:[0,-1,0], damping:.03, breakStrain:.3, pinned:Array.from({length:11}, (_, row) => 17*row), air:{density:1.2, friction:.05}});
+await init();
+
+if (location.search === '?witness') {
+  // The same flag by JavaScript and Three, side by side with it. What is judged is judged elsewhere.
+  const {createSpringLattice} = await import('../../../web/src/spring-lattice.js');
+  const {createLatticeView} = await import('../../../web/presentation/lattice-three.js');
+  const {MeshBasicMaterial, PerspectiveCamera, Scene, WebGLRenderer} = await import('three');
+  const host = document.createElement('div'), beside = document.createElement('canvas');
+  main.append(host, beside);
+  const rust = new LatticeWitness(host, JSON.stringify(flag), .012, new Float64Array(eye), width, height);
+  const lattice = createSpringLattice(flag), scene = new Scene(), view = createLatticeView(flag, {material:new MeshBasicMaterial(), thickness:.012});
+  const renderer = new WebGLRenderer({canvas:beside, antialias:false, alpha:true, preserveDrawingBuffer:true});
+  renderer.setSize(width, height, false);
+  const camera = new PerspectiveCamera(eye[6], width/height, eye[7], eye[8]);
+  camera.position.set(...eye.slice(0,3));
+  camera.lookAt(...eye.slice(3,6));
+  scene.add(view.object);
+  // Which pixels are drawn, row by row from below.
+  const covered = canvas => {
+    const gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    return Array.from({length:width*height}, (_, i) => raw[4*i+3] > 0 ? '1' : '0').join('');
+  };
+  const frame = () => new Promise(requestAnimationFrame);
+  let tick = 0;
+  window.witness = {
+    async run(ticks, gust) {
+      const broken = [[], []];
+      for (let t = 0; t < ticks; t++, tick++) {
+        const input = {wind:[7+gust, .4, (3+gust/4)*Math.sin(tick/140)]};
+        broken[0].push(...rust.step(JSON.stringify(input)));
+        broken[1].push(...lattice.step(input).broken);
+      }
+      rust.show();
+      const now = lattice.checkpoint();
+      view.tell(now);
+      view.show();
+      renderer.render(scene, camera);
+      await frame();
+      const canvas = host.querySelector('canvas'), skin = view.skin, scenes = JSON.stringify({version:'2',
+        camera:{kind:'perspective', position:eye.slice(0,3), target:eye.slice(3,6), fov:eye[6], near:eye[7], far:eye[8]},
+        materials:[{id:'cloth', baseColor:'#d8412f'}], nodes:[JSON.parse(rust.node('cloth'))]});
+      const traced = Array.from(primarySurfaces(scenes, width, height).subarray(0, width*height));
+      return {tick, broken, positions:[Array.from(rust.positions()), now.positions],
+        vertices:[Array.from(rust.vertices()), Array.from(skin.positions.subarray(0, 3*skin.vertices))], indices:[Array.from(rust.indices()), Array.from(skin.indices)],
+        // From the top in a document, from below in WebGL.
+        drawn:[covered(canvas), covered(beside), Array.from({length:height}, (_, y) => traced.slice((height-1-y)*width, (height-y)*width).map(id => id > 0 ? '1' : '0').join('')).join('')]};
+    },
+    /** Lose the context of the canvas that Rust draws on, and give it back. */
+    async lose() {
+      const canvas = host.querySelector('canvas'), lost = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+      const event = name => new Promise(done => canvas.addEventListener(name, done, {once:true}));
+      const before = covered(canvas), gone = event('webglcontextlost');
+      lost.loseContext();
+      await gone;
+      await frame();
+      const back = event('webglcontextrestored');
+      lost.restoreContext();
+      await back;
+      return [before, covered(canvas)];
+    },
+    free() {
+      rust.free();
+      view.dispose();
+      renderer.dispose();
+      return host.childElementCount;
+    },
+  };
+} else {
+  const wind = document.querySelector('input'), raise = () => new LatticeWitness(main, JSON.stringify(flag), .004, new Float64Array(eye), width, height);
+  let flying = raise(), tick = 0, last = performance.now(), left = 0;
+  wind.oninput = () => { document.querySelector('output').value = wind.value+' m/s'; };
+  // A strong wind tears it off.
+  document.querySelector('button').onclick = () => { flying.free(); flying = raise(); };
+  requestAnimationFrame(function next(now) {
+    left = Math.min(left+(now-last)/1000, .05);
+    last = now;
+    for (; left >= flag.dt; left -= flag.dt, tick++) flying.step(JSON.stringify({wind:[+wind.value, .4, .35*wind.value*Math.sin(tick/140)]}));
+    flying.show();
+    requestAnimationFrame(next);
+  });
+}
+</script>

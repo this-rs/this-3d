@@ -1,6 +1,8 @@
 import {assertWorldCheckpointProducer} from './world-checkpoint.js';
 import {MOTION_STEP} from './motion.js';
 import {createWorld} from './world.js';
+import {createCouplingNetwork} from './coupling-network.js';
+import {worldSide} from './lattice-world.js';
 
 const FORMAT='this-3d.reciprocal-drag/2';
 const BODY='body';
@@ -48,40 +50,56 @@ export async function createReciprocalDrag1D(options){
     const speed=world.rigidBodyKinematics(BODY).linearVelocity[0];
     fluidMomentum=speed===0?0:fluidMass*speed;
   }
+  // The parcel and the World are two sides of a network, and pass each other
+  // momentum: the parcel goes first, the World last, and both or neither.
+  const fluid={
+    id:'fluid',observes:'fluid parcel',period:MOTION_STEP,exchanges:{momentum:1},resolution:{period:MOTION_STEP},identity:config,
+    initial:()=>fluidMomentum,view:momentum=>momentum,
+    advance(momentum,received){
+      const next=momentum+received.momentum[0];
+      requireValue(Number.isFinite(next),'computed momentum');
+      return next;
+    },
+    amount:momentum=>({momentum:[momentum,0,0]}),supplied:()=>({momentum:[0,0,0]}),
+    encode:momentum=>momentum,decode:momentum=>momentum,
+  };
+  const drag={id:'drag-decay/1',reads:['fluid parcel','bodies'],exchange(momentum,bodies,h,intoFluid,intoBodies){
+    const k=bodies.find(BODY),{mass,velocity:[bodyVelocity]}=bodies.home(k);
+    const weightedInverse=1/mass+1/fluidMass;
+    // Exact decay of relative speed for the closed two-mass exchange.
+    // Avoid loss of tiny positive drag by using expm1 near zero.
+    const delta= -Math.expm1(-dragCoefficient*weightedInverse*h);
+    // Compare momenta first, so an exactly shared speed survives f64
+    // multiplication/division round-off even when fluidMass is not binary exact.
+    const relative=(momentum-fluidMass*bodyVelocity)/fluidMass, impulse=relative*delta/weightedInverse;
+    requireValue(Number.isFinite(impulse),'computed momentum');
+    if(impulse===0)return;
+    intoBodies[3*k]+=impulse;intoFluid[0]-=impulse;
+  }};
+  const network=createCouplingNetwork({dt:MOTION_STEP,quantities:[{name:'momentum',unit:'kg·m/s',components:3}],
+    sides:[fluid,worldSide(world,{turns:false})],links:[{between:['fluid','world'],quantity:'momentum',law:drag}]});
   let disposed=false;
   const live=()=>{if(disposed)throw new Error('Reciprocal drag disposed')};
   function state(){
     live();
-    const body=world.rigidBodyKinematics(BODY);
+    const body=world.rigidBodyKinematics(BODY),fluidMomentum=network.peek('fluid');
     return {tick:body.tick,bodyMass:body.mass,bodyVelocity:body.linearVelocity[0],
       bodyPosition:body.centerOfMass[0],fluidMass,fluidMomentum,fluidVelocity:fluidMomentum/fluidMass};
   }
   function checkpoint(){
     live();
-    return {format:FORMAT,config,tick:world.tick,fluidMomentum,world:world.checkpoint()};
+    return {format:FORMAT,config,tick:world.tick,fluidMomentum:network.peek('fluid'),world:world.checkpoint()};
   }
   function step(atTick){
     live();
     requireValue(atTick===world.tick,'tick (stale or invalid)');
-    const {bodyVelocity,bodyMass:actualMass}=state();
-    const weightedInverse=1/actualMass+1/fluidMass;
-    // Exact decay of relative speed for the closed two-mass exchange.
-    // Avoid loss of tiny positive drag by using expm1 near zero.
-    const delta= -Math.expm1(-dragCoefficient*weightedInverse*MOTION_STEP);
-    // Compare momenta first, so an exactly shared speed survives f64
-    // multiplication/division round-off even when fluidMass is not binary exact.
-    const relative=(fluidMomentum-fluidMass*bodyVelocity)/fluidMass;
-    const exchange=relative*delta/weightedInverse;
-    const impulse=exchange===0?0:exchange;
-    const fluidImpulse=impulse===0?0:-impulse;
-    const nextFluidMomentum=fluidMomentum+fluidImpulse;
-    requireValue(Number.isFinite(impulse)&&Number.isFinite(nextFluidMomentum),'computed momentum');
-    const receipt=world.step([],impulse===0?undefined:{wrenches:[{body:BODY,atTick,force:[impulse/MOTION_STEP,0,0]}]});
-    fluidMomentum=nextFluidMomentum;
-    return {tick:receipt.tick,bodyImpulse:impulse,fluidImpulse,world:receipt};
+    const {told:{world:receipt},passed:[{momentum:[bodyImpulse]}]}=network.advance(network.tick);
+    return {tick:receipt.tick,bodyImpulse,fluidImpulse:bodyImpulse===0?0:-bodyImpulse,world:receipt};
   }
   function dispose(){
     if(!disposed){disposed=true;world.dispose();}
   }
-  return Object.freeze({state,checkpoint,step,dispose});
+  /** What has passed between the two, and what the account of the parcel missed. */
+  const exchange=()=>{live();return network.report();};
+  return Object.freeze({state,checkpoint,step,exchange,dispose});
 }

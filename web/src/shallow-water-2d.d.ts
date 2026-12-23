@@ -57,5 +57,7 @@ export interface ShallowWater2D {
   outletLedger(): {side: ShallowWaterOutletSide; index: number; volume: number}[];
   /** Advance seconds atomically with a bounded adaptive CFL budget. */
   advance(seconds: number): {time: number; substeps: number};
+  /** Of the last advance: the momentum along x and z that walls, outlets included, the bed, and films brought to rest gave the water, over its density, in m⁴/s. */
+  momentumGiven(): {walls: [number, number]; bed: [number, number]; film: [number, number]};
 }
 export function createShallowWater2D(options: ShallowWater2DOptions): ShallowWater2D;

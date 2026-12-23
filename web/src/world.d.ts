@@ -240,13 +240,16 @@ export type Observation = {tick: number; /** Where the frame of the world stands
 /** Trusted-host resize for a matching fixed, unsensored, unjointed cuboid. */
 export type HostBoxResize = {body:string; atTick:number; halfExtents:Vec3Array};
 export type WorldBoxGeometry = Pose & {tick:number; halfExtents:Vec3Array};
+/** What a dynamic body is born as, when that is not its model. What it does not say is as in its model. */
+export type BornSolid = {shape: RigidShape; density?: number; friction?: number; restitution?: number};
 /**
  * Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose.
  * With `like`, `body` is an identity the document does not name: a copy of that reserved body, which
  * no joint holds. Bodies linked by joints are born in one batch, or not at all. A streamed body whose
- * shape is a surface may bring its own, for that life only.
+ * shape is a surface may bring its own, for that life only; a dynamic one may be thrown (`velocity`, m/s),
+ * turning (`spin`, rad/s), and be another `solid` than its model.
  */
-export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray; surface?:BornSurface};
+export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray; surface?:BornSurface; velocity?:Vec3Array; spin?:Vec3Array; solid?:BornSolid};
 export type Spawn = {id:string; tick:number; like?:string; position:Vec3Array};
 /** An identity the document does not name, while the world holds it. */
 export type AdmittedBody = {id:string; like:string; generation:number};
@@ -256,8 +259,8 @@ export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
 export type TickReceipt = {tick: number; /** Where the frame of the world stands, when it was asked for in this tick or is not where it began. */ origin?: Vec3Array; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
 export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: Birth[]; /** Taken when the backend had moved on from the contacts of the last step: a birth or a departure ended it, or none was taken. */ contactsMoved?: true};
-/** What a world remembers of a birth: where one that does not move by itself stands, told from the document, and the surface it brought. */
-export type Birth = {id: string; tick: number; like?: string; at?: Vec3Array; surface?: BornSurface<number[]>};
+/** What a world remembers of a birth: where one that does not move by itself stands, told from the document, and the surface or the solid it brought. */
+export type Birth = {id: string; tick: number; like?: string; at?: Vec3Array; surface?: BornSurface<number[]>; solid?: BornSolid};
 export const VISIBLE_FORMAT: 'this.visible/1';
 /** How far the frame of a world may be put from where it began, in metres. */
 export const ORIGIN_LIMIT: 10_000_000;
@@ -279,6 +282,21 @@ export type {DocumentPlace} from './world-document.js';
 
 /** One side of a pair of solids. The ground, flat or a mesh, is `{kind: 'terrain', id: 'ground'}`. */
 export type WorldSolid = {kind: 'body' | 'actor'; id: string} | {kind: 'terrain'; id: 'ground'};
+/**
+ * A solid as `around` tells it. One that can move says how it does: `velocity` and `spin` about `center`, world space.
+ * A surface is the triangles of it that are there, nine numbers each, in the order that faces out.
+ */
+export type WorldSolidAround = {part: number} & (WorldOtherTarget | {kind: 'body'; id: string}) & (
+  {shape: Exclude<RigidShape, {kind: 'compound'}> | FixedConvexShape; position: Vec3Array; rotation: QuaternionArray; velocity?: Vec3Array; spin?: Vec3Array; center?: Vec3Array; triangles?: undefined} |
+  {triangles: Float64Array; shape?: undefined});
+export type WorldAround = {
+  center: Vec3Array; halfExtents: Vec3Array;
+  /** Also those that their present speed would bring there in so many seconds, 0 to 1. */
+  within?: number;
+  /** Refused beyond: 1..1048576 (default 65536). */
+  maxTriangles?: number;
+  mode?: WorldBodyMode; excludeBodyIds?: readonly string[]; collisionGroups?: CollisionGroups;
+} & Partial<WorldQueryFamilies>;
 /** Pairs of solids no further apart than `margin` at the committed poses, one of them at least able to move. */
 export type WorldTouching = {
   tick: number;
@@ -350,6 +368,8 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   readonly tick: number;
   /** Where the frame of the world stands in that of its document, in whole metres: poses, queries, events and commands are told from there. */
   readonly origin: Vec3Array;
+  /** In m/s², straight down. */
+  readonly gravity: Readonly<Vec3Array>;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
   /** Pose and actual cuboid dimensions from one committed physics revision; detached. */
@@ -396,6 +416,11 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   sweepAll(query: WorldSweep & {maxHits?: number}): WorldSweepAll<WorldSphereSweepHit & WorldSweepTouch>;
   /** Every pair of solids that touch, in one pass. `margin` is 0..0.1 m (default 0.002); for a pair an actor is in, it counts from the 2 cm its capsule floats above its ground. */
   touching(query?: {margin?: number}): WorldTouching;
+  /**
+   * The solids whose bounds meet a box, as plain numbers: for whoever measures them all himself, many times in a tick.
+   * The bodies alone unless `targets` says otherwise. The shapes and arrays told are not to be written to.
+   */
+  around(query: WorldAround): {tick: number; solids: WorldSolidAround[]};
   /** What the solver did with each contact during the last step. Refused by a world created without `contacts: true`. `maxContacts` is 1..4096 (default 1024). */
   contacts(query?: {of?: string; maxContacts?: number}): WorldContacts;
   /** Where the time of the last step went; null before any, or for a world created without `profile`. */

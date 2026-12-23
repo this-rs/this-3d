@@ -3,6 +3,7 @@ import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
 import {rectangleCoverage} from './hydrostatic-footprint.js';
+import {createBedPlates,flowAtMidStroke} from './bed-plates.js';
 
 const FORMAT='this-3d.hydrostatic-plate-2d/1';
 const MAX_TICK=1_000_000;
@@ -59,67 +60,43 @@ export function createHydrostaticPlate2D(options){
       bounded(snapshot.velocity,-.9,.9)&&Number.isFinite(snapshot.waterWork)&&Number.isFinite(snapshot.plateFluidWork),
     'checkpoint state');
   }
-  let tick=snapshot?.tick??0,displacement=snapshot?.displacement??initialDisplacement;
-  let velocity=snapshot?.velocity??initialVelocity,waterWork=snapshot?.waterWork??0;
-  let plateFluidWork=snapshot?.plateFluidWork??0;
-  let {depth,dischargeX,dischargeZ}=snapshot===undefined?initial:waterAt(displacement,
+  const startsAt=snapshot?.displacement??initialDisplacement;
+  const {depth,dischargeX,dischargeZ}=snapshot===undefined?initial:waterAt(startsAt,
     snapshot.water?.depth,snapshot.water?.dischargeX,snapshot.water?.dischargeZ).state();
   if(snapshot!==undefined)need(snapshot.water.dischargeX!==undefined&&snapshot.water.dischargeZ!==undefined,
     'checkpoint water discharge fields');
-  let disposed=false;
-  const live=()=>{if(disposed)throw new Error('Hydrostatic plate 2D disposed');};
-  const weight=mass*gravity;
+  const weight=mass*gravity,support=(y,v)=>preload-stiffness*(y-restDisplacement)-damping*v;
   function load(depth){
     let h=0;
     for(const {index,fraction} of patch)h+=fraction*depth[index];
     return density*gravity*area*h;
   }
-  const waterCopy=()=>({depth:depth.slice(),dischargeX:dischargeX.slice(),dischargeZ:dischargeZ.slice()});
+  const coupled=createBedPlates({dt,stages:couplingSubsteps,need,
+    plates:[{id:'plate',mass,weight,support,load,area:plateArea,initial:{displacement:startsAt,velocity:snapshot?.velocity??initialVelocity,
+      waterWork:snapshot?.waterWork??0,plateFluidWork:snapshot?.plateFluidWork??0}}],
+    water:{initial:{depth,dischargeX,dischargeZ},places:[startsAt],flow:flowAtMidStroke(([y],water)=>waterAt(y,water.depth,water.dischargeX,water.dischargeZ),[load],splitDt)}});
+  let tick=snapshot?.tick??0,disposed=false;
+  const live=()=>{if(disposed)throw new Error('Hydrostatic plate 2D disposed');};
+  const now=()=>{const {plates:[plate],water:{water:{depth,dischargeX,dischargeZ},work:[waterWork]}}=coupled.peek();return {displacement:plate.displacement,velocity:plate.velocity,waterWork,plateFluidWork:plate.work,
+    water:{depth:depth.slice(),dischargeX:dischargeX.slice(),dischargeZ:dischargeZ.slice()}};};
   function state(){
     live();
+    const {displacement,velocity,waterWork,plateFluidWork,water}=now();
     return {tick,time:tick*dt,displacement,velocity,displacedVolume:plateArea*displacement,
-      waterWork,plateFluidWork,bedElevation:elevation(displacement),water:waterCopy()};
+      waterWork,plateFluidWork,bedElevation:elevation(displacement),water};
   }
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,displacement,velocity,waterWork,
-      plateFluidWork,water:waterCopy()};
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,...now()};
   }
   function step(atTick){
     live();
     need(atTick===tick&&tick<MAX_TICK,'tick (stale or invalid)');
-    const downwardWaterLoad=load(depth);
-    const support=(y,v)=>preload-stiffness*(y-restDisplacement)-damping*v;
-    const upwardSupportForce=support(displacement,velocity);
-    const netUpwardForce=upwardSupportForce-weight-downwardWaterLoad;
-    let next={depth,dischargeX,dischargeZ},y=displacement,v=velocity,F=downwardWaterLoad;
-    let waterStepWork=0,plateStepFluidWork=0,substeps=0;
-    for(let i=0;i<couplingSubsteps;i++){
-      need(substeps<256, 'CFL substep budget');
-      const force=i===0?netUpwardForce:support(y,v)-weight-F;
-      const nextVelocity=v+splitDt*force/mass;
-      const nextDisplacement=y+splitDt*nextVelocity;
-      need(bounded(nextVelocity,-.9,.9)&&bounded(nextDisplacement,-1,1),'predicted vertical speed or stroke');
-      const stroke=nextDisplacement-y;
-      // Freeze the water geometry at this split's midpoint, not at each
-      // internal CFL substep. No resets of depth or discharge.
-      const staged=waterAt(y+stroke*.5,next.depth,next.dischargeX,next.dischargeZ);
-      substeps+=staged.advance(splitDt).substeps;
-      need(substeps<=256,'CFL substep budget');
-      next=staged.state();
-      const endLoad=load(next.depth);
-      const waterDelta=stroke*(F+endLoad)*.5,plateDelta=-stroke*F;
-      waterStepWork=i===0?waterDelta:waterStepWork+waterDelta;
-      plateStepFluidWork=i===0?plateDelta:plateStepFluidWork+plateDelta;
-      y=nextDisplacement;v=nextVelocity;F=endLoad;
-    }
-    const stroke=y-displacement,exchangeResidual=waterStepWork+plateStepFluidWork;
-    need([waterWork+waterStepWork,plateFluidWork+plateStepFluidWork,exchangeResidual].every(Number.isFinite),'work ledger');
-    ({depth,dischargeX,dischargeZ}=next);
-    displacement=y;velocity=v;
-    waterWork+=waterStepWork;plateFluidWork+=plateStepFluidWork;tick++;
-    return {tick,atTick,time:tick*dt,downwardWaterLoad,endpointWaterLoad:F,upwardSupportForce,weight,netUpwardForce,
-      displacement,velocity,stroke,displacedVolumeChange:plateArea*stroke,waterStepWork,plateStepFluidWork,exchangeResidual,substeps};
+    const {plates:[before],water:{water}}=coupled.peek(),downwardWaterLoad=load(water.depth),upwardSupportForce=support(before.displacement,before.velocity);
+    const {plates:[after],water:{water:next,stepWork:[waterStepWork],substeps}}=coupled.step(),plateStepFluidWork=after.stepWork,stroke=after.displacement-before.displacement;
+    tick++;
+    return {tick,atTick,time:tick*dt,downwardWaterLoad,endpointWaterLoad:load(next.depth),upwardSupportForce,weight,netUpwardForce:upwardSupportForce-weight-downwardWaterLoad,
+      displacement:after.displacement,velocity:after.velocity,stroke,displacedVolumeChange:plateArea*stroke,waterStepWork,plateStepFluidWork,exchangeResidual:waterStepWork+plateStepFluidWork,substeps};
   }
-  return Object.freeze({state,checkpoint,step,dispose(){disposed=true;}});
+  return Object.freeze({state,checkpoint,step,exchange(){live();return coupled.exchange();},dispose(){disposed=true;}});
 }

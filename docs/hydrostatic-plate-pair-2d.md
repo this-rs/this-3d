@@ -30,6 +30,10 @@ plate or the fluid rejects, neither plate nor water publishes.
 No added-mass term, sub-CFL pressure iteration or exact energy
 balance is implied.
 
+The two plates and the basin are three sides of a
+[coupling network](coupling-network.md). `exchange()` returns, link by
+link, the impulse and the volume each plate has passed to the water.
+
 `step(tick).plates` returns the initial/endpoint loads, work,
 and displacement-volume change **per plate** in author order.
 `state().displacedVolume` is the signed sum, equal to the integrated

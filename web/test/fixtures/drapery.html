@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>this-3d: a cloth, a curtain and a rope in a world</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","@dimforge/rapier3d-compat":"/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<canvas id="view" width="960" height="540"></canvas>
+<pre id="result">waiting</pre>
+<script type="module">
+import {BoxGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Scene, SphereGeometry, WebGLRenderer} from 'three';
+import {createWorld} from '/src/world.js';
+import {createLatticeWorld} from '/src/lattice-world.js';
+import {createLatticeView} from '/presentation/lattice-three.js';
+import {createGpuTimer, watchWasmMemory} from '/authoring/world-profile.js';
+import {BODIES, THICKNESS, drapery, placesOf} from '/support/drapery.mjs';
+import {watchWebGL} from '/test/fixtures/webgl-ledger.mjs';
+
+const ledger=watchWebGL(), wasm=watchWasmMemory(), WIDTH=960, HEIGHT=540, canvas=document.getElementById('view');
+const sorted=list=>[...list].sort((a,b)=>a-b), share=(list,p)=>{const all=sorted(list);return all.length?all[Math.min(all.length-1,Math.floor(p*all.length))]:0;};
+const figures=list=>({median:share(list,.5),p95:share(list,.95),peak:share(list,1),count:list.length});
+const turn=(()=>{const {port1,port2}=new MessageChannel(), waiting=[];port1.onmessage=()=>waiting.shift()();return ()=>new Promise(done=>{waiting.push(done);port2.postMessage(0);});})();
+const shapeOf=({kind,halfExtents:h,radius})=>kind==='box'?new BoxGeometry(2*h[0],2*h[1],2*h[2]):new SphereGeometry(radius,48,32);
+
+/** The story that Node told, drawn while it is told again here. */
+async function run({ticks,fine=1,check=30,draw=1}){
+  const renderer=new WebGLRenderer({canvas,antialias:true}), gl=renderer.getContext(), scene=new Scene(), eye=new PerspectiveCamera(42,WIDTH/HEIGHT,.1,60), pixels=new Uint8Array(4*WIDTH*HEIGHT);
+  renderer.setSize(WIDTH,HEIGHT,false);renderer.setPixelRatio(1);renderer.shadowMap.enabled=true;renderer.shadowMap.type=PCFShadowMap;
+  scene.background=new Color(0x9fb8c9);
+  const sun=new DirectionalLight(0xffffff,3);
+  sun.position.set(2.5,5,3.5);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.02;
+  Object.assign(sun.shadow.camera,{left:-4,right:4,top:4,bottom:-4,near:.1,far:14});
+  const wood=new MeshStandardMaterial({color:0x8a6242,roughness:.7}), stone=new MeshStandardMaterial({color:0xc9c4b8,roughness:.9});
+  const ground=new Mesh(new PlaneGeometry(24,24),stone);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;
+  scene.add(sun,new HemisphereLight(0xdfeaf2,0x6b6455,1.4),ground);
+  eye.position.set(.2,2.1,5.2);eye.lookAt(.1,.75,0);
+  const solids=new Map(BODIES.filter(({activation})=>!activation).map(({id,shape,position})=>{const mesh=new Mesh(shapeOf(shape),wood);mesh.castShadow=mesh.receiveShadow=true;mesh.position.set(...position);scene.add(mesh);return [id,mesh];}));
+  const views={}, colours={cloth:0xb23a48,curtain:0x2f6690,rope:0xd9b382}, shreds=[], track=[], spent=[], dressing=[], drawing=[], through=[];
+  // From above, over the table: what is drawn of the cloth alone, and what is seen of what lies under it.
+  const above=new OrthographicCamera(-.85,.85,.85*HEIGHT/WIDTH,-.85*HEIGHT/WIDTH,.1,10), white=new MeshBasicMaterial({color:0xffffff}), red=new MeshBasicMaterial({color:0xff0000}), black=new Color(0);
+  above.position.set(-1.4,4,0);above.up.set(0,0,-1);above.lookAt(-1.4,0,0);
+  const seen=()=>{
+    const others=scene.children.filter(child=>child!==views.cloth.object), shown=others.map(({visible})=>visible), own=[views.cloth.object.material,...['table','bowl'].map(id=>solids.get(id).material)], sky=scene.background;
+    scene.background=black;views.cloth.object.material=white;
+    const read=()=>{renderer.render(scene,above);gl.readPixels(0,0,WIDTH,HEIGHT,gl.RGBA,gl.UNSIGNED_BYTE,pixels);};
+    for(const child of others)child.visible=false;
+    read();
+    const covered=new Uint8Array(WIDTH*HEIGHT);let area=0, bare=0;
+    // An edge that covers a part of a pixel does not cover what is under the rest of it.
+    for(let i=0;i<covered.length;i++)if(pixels[4*i]===255){covered[i]=1;area++;}
+    for(const id of ['table','bowl']){const mesh=solids.get(id);mesh.visible=true;mesh.material=red;}
+    read();
+    for(let i=0;i<covered.length;i++)if(covered[i]&&pixels[4*i+1]<255)bare++;
+    others.forEach((child,i)=>{child.visible=shown[i];});scene.background=sky;[views.cloth.object.material]=own;['table','bowl'].forEach((id,i)=>{solids.get(id).material=own[i+1];});
+    return {area,bare};
+  };
+  const timer=createGpuTimer(gl,{keep:4096,pending:256}), parts=[];
+  try{
+    const told=await drapery({createWorld,createLatticeWorld,ticks,fine,async each(state){
+      const {tick,world,host,lattices,born,spent:took}=state;
+      if(!tick)for(const {id,spec} of lattices){
+        views[id]=createLatticeView(spec,{material:new MeshStandardMaterial({color:colours[id],roughness:.8}),thickness:THICKNESS[id],castShadow:true,receiveShadow:true});
+        scene.add(views[id].object);
+      }
+      spent.push(took);
+      const started=performance.now();
+      for(const id in views){views[id].tell(host.peek(id));views[id].show();}
+      dressing.push(performance.now()-started);
+      for(const {part,spawn} of born){
+        // A shred is drawn as the piece that it was, where its body is.
+        const drawn=views.curtain.part(part);scene.add(drawn.object);parts.push(drawn);solids.set(spawn.body,drawn.object);shreds.push(spawn.body);
+      }
+      for(const [id,mesh] of solids){const pose=world.pose(id);if(pose){mesh.position.set(...pose.position);mesh.quaternion.set(...pose.rotation);}}
+      track.push(placesOf(state,shreds));
+      if(tick%draw===0){
+        const start=performance.now();
+        timer.time('drapery',()=>renderer.render(scene,eye));
+        drawing.push(performance.now()-start);timer.poll();
+      }
+      // Drawn once before it is looked at: until 0.187, in a frame without lights that comes after one with shadows, Three
+      // draws a geometry as it was.
+      if(tick%check===check-1){renderer.render(scene,eye);through.push({tick,...seen()});renderer.render(scene,eye);}
+      await turn();
+    }});
+    gl.finish();for(let n=0;n<200&&timer.report().pending;n++){await new Promise(done=>setTimeout(done,5));timer.poll();}
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(track))))].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const info=gl.getExtension('WEBGL_debug_renderer_info'), triangles=Object.fromEntries(Object.entries(views).map(([id,{skin}])=>[id,skin.indices.length/3]));
+    // What the views take is given back, and nothing else is.
+    const before=ledger.live().bufferBytes, held=[...Object.values(views).map(({object})=>object),...parts.map(({object})=>object)].reduce((sum,{geometry})=>sum+geometry.index.array.byteLength+['position','normal','uv'].reduce((all,name)=>all+geometry.getAttribute(name).array.byteLength,0),0);
+    for(const view of Object.values(views))view.dispose();
+    return {digest,ticks:track.length,...told,through,triangles,bytes:{held,freed:before-ledger.live().bufferBytes,peak:ledger.peakBytes()},
+      cost:{step:figures(spent),dressing:figures(dressing),drawing:figures(drawing)},gpu:timer.report(),wasm:wasm.bytes(),renderer:info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER),error:gl.getError()};
+  }finally{timer.dispose();renderer.dispose();}
+}
+const guarded=work=>async options=>{try{return await work(options);}catch(error){return {failure:String(error)+'\n'+(error?.stack??'')};}};
+window.drapery={start:guarded(run)};
+document.getElementById('result').textContent='ready';
+</script>

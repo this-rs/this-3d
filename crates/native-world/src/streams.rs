@@ -380,6 +380,9 @@ impl<'a> Streams<'a> {
                 position: Some(host::from(place, frame)),
                 rotation: None,
                 surface: new.surface.take(),
+                velocity: None,
+                spin: None,
+                solid: None,
             });
         }
         order.retired.extend(gone);

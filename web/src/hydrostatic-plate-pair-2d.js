@@ -3,6 +3,7 @@ import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {MOTION_STEP as dt} from './motion.js';
 import {createShallowWater2D} from './shallow-water-2d.js';
 import {rectangleCoverage} from './hydrostatic-footprint.js';
+import {createBedPlates,flowAtMidStroke} from './bed-plates.js';
 
 const FORMAT='this-3d.hydrostatic-plate-pair-2d/1';
 const MAX_TICK=1_000_000;
@@ -87,66 +88,39 @@ export function createHydrostaticPlatePair2D(options){
     water=waterAt(displacements(bodies),snapshot.water.depth,snapshot.water.dischargeX,snapshot.water.dischargeZ).state();
     tick=snapshot.tick;
   }
+  const loads=specs.map(({patch})=>depth=>density*gravity*area*patch.reduce((sum,{index,fraction})=>sum+fraction*depth[index],0));
+  const coupled=createBedPlates({dt,stages:couplingSubsteps,need,
+    plates:specs.map(({mass,weight,support,area},i)=>({id:'plate-'+(i+1),mass,weight,support,area,load:loads[i],initial:bodies[i]})),
+    water:{initial:water,places:displacements(bodies),flow:flowAtMidStroke((places,{depth,dischargeX,dischargeZ})=>waterAt(places,depth,dischargeX,dischargeZ),loads,splitDt)}});
   let disposed=false;
   const live=()=>{if(disposed)throw new Error('Hydrostatic plate pair 2D disposed');};
-  function loads(depth){
-    return specs.map(({patch})=>density*gravity*area*
-      patch.reduce((sum,{index,fraction})=>sum+fraction*depth[index],0));
-  }
-  const waterCopy=()=>({depth:water.depth.slice(),dischargeX:water.dischargeX.slice(),dischargeZ:water.dischargeZ.slice()});
+  const now=()=>{
+    const {plates,water:{water:{depth,dischargeX,dischargeZ},work}}=coupled.peek();
+    return {plates:plates.map(({displacement,velocity,work:plateFluidWork},i)=>({displacement,velocity,waterWork:work[i],plateFluidWork})),
+      water:{depth:depth.slice(),dischargeX:dischargeX.slice(),dischargeZ:dischargeZ.slice()}};
+  };
   function state(){
     live();
-    const plates=bodies.map((p,i)=>({...p,displacedVolume:specs[i].area*p.displacement}));
+    const at=now(),plates=at.plates.map((p,i)=>({...p,displacedVolume:specs[i].area*p.displacement}));
     return {tick,time:tick*dt,plates,displacedVolume:plates[0].displacedVolume+plates[1].displacedVolume,
-      bedElevation:bedAt(displacements(bodies)),water:waterCopy()};
+      bedElevation:bedAt(displacements(at.plates)),water:at.water};
   }
   function checkpoint(){
     live();
-    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,plates:bodies.map(p=>({...p})),water:waterCopy()};
+    return {format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,tick,...now()};
   }
   function step(atTick){
     live();
     need(atTick===tick&&tick<MAX_TICK,'tick (stale or invalid)');
-    const initialLoads=loads(water.depth);
-    let nextWater=water,F=initialLoads,next=bodies,substeps=0;
-    const history=bodies.map((p,i)=>{
-      const s=specs[i],upwardSupportForce=s.support(p.displacement,p.velocity);
-      return {downwardWaterLoad:F[i],upwardSupportForce,weight:s.weight,
-        netUpwardForce:upwardSupportForce-s.weight-F[i],waterStepWork:0,plateStepFluidWork:0};
+    const was=coupled.peek(),is=coupled.step();
+    const plates=was.plates.map((before,i)=>{
+      const s=specs[i],after=is.plates[i],downwardWaterLoad=loads[i](was.water.water.depth),upwardSupportForce=s.support(before.displacement,before.velocity);
+      const stroke=after.displacement-before.displacement,waterStepWork=is.water.stepWork[i],plateStepFluidWork=after.stepWork;
+      return {downwardWaterLoad,upwardSupportForce,weight:s.weight,netUpwardForce:upwardSupportForce-s.weight-downwardWaterLoad,waterStepWork,plateStepFluidWork,
+        endpointWaterLoad:loads[i](is.water.water.depth),displacement:after.displacement,velocity:after.velocity,stroke,displacedVolumeChange:s.area*stroke,exchangeResidual:waterStepWork+plateStepFluidWork};
     });
-    for(let stage=0;stage<couplingSubsteps;stage++){
-      need(substeps<256,'CFL substep budget');
-      const staged=next.map(({displacement:y,velocity:v},i)=>{
-        const s=specs[i],force=s.support(y,v)-s.weight-F[i];
-        const velocity=v+splitDt*force/s.mass,displacement=y+splitDt*velocity;
-        need(bounded(velocity,-.9,.9)&&bounded(displacement,-1,1),'predicted vertical speed or stroke');
-        return {displacement,velocity};
-      });
-      const stroke=staged.map((p,i)=>p.displacement-next[i].displacement);
-      const fluid=waterAt(next.map((p,i)=>p.displacement+stroke[i]*.5),
-        nextWater.depth,nextWater.dischargeX,nextWater.dischargeZ);
-      substeps+=fluid.advance(splitDt).substeps;
-      need(substeps<=256,'CFL substep budget');
-      nextWater=fluid.state();
-      const G=loads(nextWater.depth);
-      for(let i=0;i<2;i++){
-        history[i].waterStepWork+=stroke[i]*(F[i]+G[i])*.5;
-        history[i].plateStepFluidWork-=stroke[i]*F[i];
-      }
-      next=staged;F=G;
-    }
-    const result=next.map((p,i)=>{
-      const stroke=p.displacement-bodies[i].displacement;
-      const {waterStepWork,plateStepFluidWork}=history[i];
-      const exchangeResidual=waterStepWork+plateStepFluidWork;
-      need([bodies[i].waterWork+waterStepWork,bodies[i].plateFluidWork+plateStepFluidWork,exchangeResidual]
-        .every(Number.isFinite),'work ledger');
-      return {...history[i],endpointWaterLoad:F[i],...p,stroke,displacedVolumeChange:specs[i].area*stroke,exchangeResidual};
-    });
-    bodies=next.map((p,i)=>({...p,waterWork:bodies[i].waterWork+result[i].waterStepWork,
-      plateFluidWork:bodies[i].plateFluidWork+result[i].plateStepFluidWork}));
-    water=nextWater;tick++;
-    return {tick,atTick,time:tick*dt,plates:result,substeps};
+    tick++;
+    return {tick,atTick,time:tick*dt,plates,substeps:is.water.substeps};
   }
-  return Object.freeze({state,checkpoint,step,dispose(){disposed=true;}});
+  return Object.freeze({state,checkpoint,step,exchange(){live();return coupled.exchange();},dispose(){disposed=true;}});
 }

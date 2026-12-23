@@ -37,7 +37,8 @@ export async function createFieldGrid(field, entities, wasm, snapshot) {
   const n = nx * ny * nz;
   if (n > CAPACITY) throw new RangeError('Field cell budget exceeded');
   const inverseVolume = 1 / h ** 3;
-  const current = new Float64Array(2 * n);
+  // Two banks: what was published, and what the next tick writes.
+  const banks = [new Float64Array(2 * n), new Float64Array(2 * n)], first = banks[0];
   const upper = origin.map((lo, i) => lo + size[i] * h);
 
   // The domain starts at the lower corner. Cell values live half a cell in.
@@ -59,16 +60,14 @@ export async function createFieldGrid(field, entities, wasm, snapshot) {
     }
     return true;
   }
-  function deposit(bank, point, amount, scale) {
-    return visit(point, (i, weight) => {
-      const multiplier = weight * inverseVolume * scale;
-      bank[i] += amount[0] * multiplier;
-      bank[n + i] += amount[1] * multiplier;
-    });
-  }
+  // What is given off at a point goes to the cells around it: so much of A, then of B.
+  const deposit = (bank, point, amount, scale) => visit(point, (i, weight) => {
+    bank[i] += amount[0] * weight * scale;
+    bank[n + i] += amount[1] * weight * scale;
+  });
   for (const seed of list(seeds, 4096)) {
     record(seed, ['position', 'amount'], 'field seed');
-    if (!position(seed.position) || !pair(seed.amount) || !deposit(current, seed.position, seed.amount, 1))
+    if (!position(seed.position) || !pair(seed.amount) || !deposit(first, seed.position, seed.amount, inverseVolume))
       throw new TypeError('Invalid or out-of-domain field seed');
   }
   const ids = new Set();
@@ -85,23 +84,20 @@ export async function createFieldGrid(field, entities, wasm, snapshot) {
     // tick still put the sum of both species below 1e38.
     if (snapshot.kernel !== hash || !vector(snapshot.values, 2 * n, 0, 1e40))
       throw new TypeError('Incompatible field kernel or snapshot data');
-    current.set(snapshot.values);
+    first.set(snapshot.values);
   }
   const input = new Float64Array(api.memory.buffer, api.field_buffer(), 2 * n);
   const next = new Float64Array(api.memory.buffer, api.field_buffer() + 16 * CAPACITY, 2 * n);
-  function stage(pose) {
-    input.set(current);
-    if (pose) for (const {id, perSecond} of sources) {
-      const entity = pose(id);
-      if (entity) deposit(input, entity.position, perSecond, MOTION_STEP);
-    }
+  function stage(from, received) {
+    input.set(from);
+    if (received) for (let i = 0; i < 2 * n; ++i) if (received[i] !== 0) input[i] += received[i] * inverseVolume;
     const result = api.field_step(nx, ny, nz, h, ...diffusion, ...rates, MOTION_STEP);
     if (result === 2) throw new RangeError('Unstable field diffusion at 60 Hz');
     if (result !== 0) throw new RangeError('Invalid field step');
   }
-  stage(); // Check coefficients in Rust at admission, without publishing a tick.
+  stage(first); // Check coefficients in Rust at admission, without publishing a tick.
 
-  function sample(point) {
+  function sample(point, current) {
     if (!position(point)) throw new TypeError('Invalid field sample position');
     const concentration = [0, 0], gradient = [0, 0, 0];
     const inside = visit(point, (i, weight, x, y, z) => {
@@ -116,14 +112,38 @@ export async function createFieldGrid(field, entities, wasm, snapshot) {
     });
     if (inside) return {concentration, gradient};
   }
+  const total = bank => { let sum = 0; for (let i = 0; i < 2 * n; ++i) sum += bank[i]; return sum / inverseVolume; };
   return {
-    hash, sample, stage,
-    commit() { current.set(next); },
-    values() { return current.slice(); },
-    totals() {
+    hash, sample,
+    totals(current) {
       let a = 0, b = 0;
       for (let i = 0; i < n; ++i) { a += current[i]; b += current[n + i]; }
       return [a / inverseVolume, b / inverseVolume];
+    },
+    /** What each source gives off in `dt` seconds, in the cells it is in; returns how much in all. */
+    emit(pose, dt, into) {
+      let given = 0;
+      for (const {id, perSecond} of sources) {
+        const entity = pose(id);
+        if (entity && deposit(into, entity.position, perSecond, dt)) given += (perSecond[0] + perSecond[1]) * dt;
+      }
+      return given;
+    },
+    /**
+     * The field as a side of a network. Its state is one of the two banks; the other is written to, and becomes the
+     * state when all have agreed. A turns into B and back, so its account is of both together.
+     */
+    side: {
+      id: 'field', observes: 'field', period: MOTION_STEP, exchanges: {substance: 2 * n, momentum: 1}, resolution: {period: MOTION_STEP, cells: n, spacing: h}, identity: hash,
+      initial: () => first, view: bank => ({bank, sample: point => sample(point, bank)}),
+      advance(bank, {substance}) {
+        stage(bank, substance);
+        const other = banks[bank === banks[0] ? 1 : 0];
+        other.set(next);
+        return other;
+      },
+      amount: bank => ({substance: total(bank)}), supplied: () => ({substance: 0}),
+      encode: bank => Array.from(bank), decode(saved) { first.set(saved); return first; },
     },
   };
 }

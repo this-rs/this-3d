@@ -77,6 +77,38 @@ types.
 - Native SSR emits a labeled placeholder without embedding the scene JSON.
   The included browser example uses client-side mounting (CSR).
 
+## A lattice as it moves
+
+With `features = ["lattice"]` the crate has `<LatticeView>`: ropes, sheets and
+cloth of [this-3d-lattice](../lattice), drawn by WebGL 2 straight from Rust. No
+Three.js, and no document to write and read again for each frame.
+
+```rust
+use leptos::prelude::*;
+use this_3d_lattice::{Input, Lattice, Skin};
+use this_3d_leptos::{Eye, LatticeView};
+
+let surface = RwSignal::new(skin.surface().clone());
+view! { <LatticeView surface=surface eye=Eye::default() width=640u32 height=360u32
+    color=[0.85, 0.27, 0.18] label="Flag" /> }
+// Before each frame:
+lattice.step(&Input::default())?;
+skin.follow(&lattice)?;
+surface.set(skin.surface().clone());
+```
+
+- Writes in between are drawn once, at the last. The vertices are sent each
+  time, the triangles when they change. After a lost context the last frame is
+  drawn again.
+- `eye` is where one looks from, at what and how wide. The canvas lets the page
+  through where there is nothing.
+- `examples/lattice.html` is a flag in the wind that tears.
+  `examples/lattice.html?witness` draws three moments of it by this view, by
+  Three.js and by the tracer of `../optics`, and counts the pixels each covers:
+  the browser check wants the same ones.
+
+See [what is drawn, and how](../../docs/lattice-drawing.md).
+
 ## Switch without changing optical rendering
 
 The optical adapter builds the Three.js scene, captures its live camera, lights,
@@ -135,7 +167,7 @@ root over local HTTP and open `/crates/leptos/examples/scene.html`. Append
 `?mode=raster` to try conventional Three.js rasterization at one sample.
 Append `?mode=demo` for the [striped lens](../../web/examples/optics/scene.json)
 at 600 × 400 with four samples. The smoke script builds the release WASM
-application with the optional `gpu` feature. Use Step to move the lens, Repeat to issue an unchanged update
+application with the optional `gpu` and `lattice` features. Use Step to move the lens, Repeat to issue an unchanged update
 and 1× / 4× to switch the spatial sampling count. Compare the direct and
 optical paths with the same resolution, sample count and signal sequence.
 Results for these CPU paths do not measure throughput for GPU ray tracing

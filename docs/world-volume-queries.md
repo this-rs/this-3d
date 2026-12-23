@@ -63,6 +63,35 @@ page.
   or not a number, a shape that is none of these, an open or badly wound mesh,
   a flat hull, a way without length, a turn of nothing.
 
+## What is around, as numbers
+
+`world.around({center, halfExtents, within?, targets?, …})` measures nothing: it
+hands over the solids whose bounds meet a box, for whoever will measure them
+himself, many times before the next step. A [lattice in a World](lattice-world.md)
+asks once a step, and its beads are held a thousand times.
+
+```js
+const {tick, solids} = world.around({center: [0, 1, 0], halfExtents: [2, 1, 2], within: 1 / 60, targets: ['bodies', 'actors', 'terrain']});
+// {kind, id, part, shape, position, rotation, velocity?, spin?, center?} for a convex part,
+// {kind, id, part, triangles} for a surface: nine numbers a triangle, in the order that faces out
+```
+
+- One row for each part of a body, in the frame of the world. What can move
+  says how it does: `velocity` and `spin` about `center`, its centre of mass.
+- `within` (0 to 1 s) adds those that their present speed would bring there in
+  that time.
+- Of a surface, of the terrain, only the triangles that meet the box are told.
+  More than `maxTriangles` (65,536 unless you say, 1,048,576 at most) is
+  refused, never cut short.
+- `mode`, `excludeBodyIds`, `targets` and the layers read as everywhere else.
+  Zones are not solids.
+- The shapes and arrays are those the world keeps: read them, do not write to
+  them.
+
+160 boxes drawn at random among 43 bodies, two of them surfaces, and an actor: all that
+[another query](#contract) finds in them is told, and as many triangles as going
+through the whole mesh finds (`test/world-around.test.mjs`).
+
 ## Precision
 
 Distances are computed on the shapes in double precision, by an iteration that

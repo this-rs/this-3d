@@ -1,4 +1,5 @@
 import type {CheckpointMigrationMode} from './index.js';
+import type {NetworkReport} from './coupling-network.js';
 import type {TickReceipt, WorldSnapshot} from './world.js';
 
 export interface ReciprocalDragCheckpoint {
@@ -51,6 +52,8 @@ export interface ReciprocalDrag1D {
   checkpoint(): ReciprocalDragCheckpoint;
   /** Advance the paired system one 60 Hz tick. Reject mismatched ticks. */
   step(atTick: number): ReciprocalDragReceipt;
+  /** What has passed between its sides, which are those of a network, and what their accounts missed. */
+  exchange(): NetworkReport;
   dispose(): void;
 }
 

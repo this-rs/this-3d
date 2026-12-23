@@ -1,0 +1,12 @@
+[package]
+name = "this-3d-lattice"
+version = "0.1.0"
+edition = "2024"
+description = "Ropes, sheets and cloth as lattices of springs, and networks of coupled solvers, bit for bit those of the web package"
+publish = false
+
+[dependencies]
+this-3d-json = { path = "../json" }
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

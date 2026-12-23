@@ -17,8 +17,17 @@ gpu = [
   "web-sys/WebGlContextAttributes", "web-sys/Event", "web-sys/EventTarget",
 ]
 
+lattice = [
+  "dep:this-3d-lattice",
+  "web-sys/WebGl2RenderingContext", "web-sys/WebGlProgram",
+  "web-sys/WebGlShader", "web-sys/WebGlUniformLocation",
+  "web-sys/WebGlBuffer", "web-sys/WebGlVertexArrayObject",
+  "web-sys/WebGlContextAttributes", "web-sys/Event", "web-sys/EventTarget",
+]
+
 [dependencies]
 leptos = { version = "0.8", default-features = false }
+this-3d-lattice = { path = "../lattice", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptos = { version = "0.8", default-features = false, features = ["csr"] }
@@ -33,6 +42,14 @@ web-sys = { version = "0.3", features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 leptos = { version = "0.8", default-features = false, features = ["ssr"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+serde_json = "1.0"
+this-3d-json = { path = "../json" }
+
+[[test]]
+name = "lattice"
+required-features = ["lattice"]
 
 [[example]]
 name = "scene"
