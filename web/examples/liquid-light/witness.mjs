@@ -144,9 +144,11 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     const moved = (await call('capture')).pixels, there = structuredClone(frame.scene);
     let changed = 0; for (let k = 0; k < moved.length; k++) if (Math.abs(moved[k] - before[k]) > 8) changed++;
     await call('move', 'b-ball', -.25);
-    ok(changed > 1000 && same((await call('capture')).pixels, before), `moved and put back: ${changed}`);
+    // There and back is not to the last bit of a double: here and there a graphics processor rounds another way.
+    const off = (a, b) => a.filter((value, k) => Math.abs(value - b[k]) > 2).length, again = off((await call('capture')).pixels, before);
+    ok(changed > 1000 && again < before.length / 1000, `moved and put back: ${changed}, then ${again}`);
     there.nodes.find(({id}) => id === 'b-ball').position[0] += .25;
-    ok(same(await show(there, frame), moved), 'a body that moved is drawn, with its light, as one that was there from the start');
+    ok(off(await show(there, frame), moved) < moved.length / 1000, 'a body that moved is drawn, with its light, as one that was there from the start');
     // Nothing is left alive, mount after mount.
     const left = [];
     for (let turn = 0; turn < 4; turn++) { await show(frames[turn % 2 ? 1 : 6].scene, frames[turn % 2 ? 1 : 6]); await call('dispose'); left.push(await call('live')); }

@@ -128,8 +128,17 @@ but for the film, 3.5 at most, the block, 220 beyond, and the gathered light bel
 | On the floor, which is in the liquid | 0.4 % | 1.0 % |
 
 In the same run a context is lost and restored, a body moves and comes back, and
-scenes are mounted and taken down: the picture is the same to the byte, and nothing
-is left alive.
+scenes are mounted and taken down: the picture is the same, and nothing is left
+alive.
+
+**On a graphics processor**, that of an Apple M1 through Metal, all of it passed on
+2026-12-23 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and
+one engine's figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle
+and 2.9 at most; 26 pixels of the ripples beyond; 32, 205 and 91 of the ball, the
+block and the rod; the gathered light 0.4 to 0.9 % in the middle, 4.2 % at most.
+[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 4; 15 for three bodies of glass, for
+4.5.
 
 37 controlled defects are kept with this page
 (`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends

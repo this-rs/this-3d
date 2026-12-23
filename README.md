@@ -89,6 +89,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
 | [clear-bodies](docs/clear-bodies.md) | Liquid and glass drawn by following the light through them, and the light they gather behind them, the same in Three as in the Rust tracer. |
+| [liquid-costs](docs/liquid-costs.md) | What liquids cost to work out and to draw, on an Apple M1 and a server's Xeon. |
 | [this_3d_liquid](docs/native-liquids.md) | The tray natively: film, porous coupon, the law that joins them and the scene of it, bit for bit those of the web package. |
 | [liquid-sides](docs/liquid-sides.md) | A [film](docs/film.md) that runs down a plane, [water](docs/shallow-water-2d.md) with waves, a [tank](docs/free-surface.md) that splashes, a [porous body](docs/porous-medium.md) that drinks and drips, passing liquid to each other to the last drop. |
 | [grip](docs/world-grip.md) | Pick up, carry and release eligible rigid bodies with a bounded spring. |
