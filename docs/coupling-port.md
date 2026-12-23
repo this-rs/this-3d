@@ -121,7 +121,7 @@ meets the target, and the rung before it misses it. The test
 | euler integrator, held chain | 1.0e-3 | 1/8000 s | 5.8e-4 | 6652 |
 | explicit drag, water stepped less often | 1.0e-3 | no rung of the ladder | — | — |
 | relaxed drag, water stepped less often | 1.0e-3 | 1 water step per 2 fine ticks | 3.9e-4 | 48 |
-| explicit drag, anchored rope | 5.0e-4 m | 1/120 s | 3.4e-4 m | 30 |
+| explicit drag, anchored rope | 5.0e-4 m | 1/120 s | 3.3e-4 m | 30 |
 | relaxed drag, anchored rope | 5.0e-4 m | 1/480 s | 2.5e-4 m | 120 |
 
 Ladders: 1/30 … 1/1920 s (free net, relative speed after 0.2 s, as a share of
