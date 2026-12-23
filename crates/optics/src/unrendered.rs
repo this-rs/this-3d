@@ -72,6 +72,7 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
 }
 
 /// What a path that samples no image leaves of the materials: it takes each texture for its mean.
+#[cfg(feature = "gpu")]
 pub(super) fn unsampled(doc: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for t in items(doc, "textures") {

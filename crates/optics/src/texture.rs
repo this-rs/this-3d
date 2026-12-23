@@ -220,6 +220,7 @@ impl Spec {
     }
 
     /// Its mean, for a path that samples no image: as a colour, and as plain numbers.
+    #[cfg(any(feature = "gpu", test))]
     pub fn mean(&self) -> (V, V) {
         let [a, b] = self.colors;
         let shown = |c: V| {
@@ -271,6 +272,7 @@ impl Texels {
             worth,
         }
     }
+    #[cfg(any(feature = "gpu", test))]
     pub fn mean(&self) -> (V, V) {
         self.spec.mean()
     }

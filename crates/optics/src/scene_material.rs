@@ -174,6 +174,7 @@ impl Skin {
     }
 
     /// The surface for a path that samples no image: each texture is its mean, and the layers are left out.
+    #[cfg(any(feature = "gpu", test))]
     pub fn flat(&self, m: &Surface) -> Surface {
         let mean = |t: &Option<Arc<Texels>>| t.as_ref().map_or((V::ONE, V::ONE), |t| t.mean());
         Surface {

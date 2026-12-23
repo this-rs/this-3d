@@ -649,6 +649,7 @@ pub(crate) struct Scene {
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
     /// And those of the materials that a path without images leaves out besides.
+    #[cfg(feature = "gpu")]
     pub unsampled: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
@@ -762,6 +763,7 @@ impl Scene {
         media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            #[cfg(feature = "gpu")]
             unsampled: unrendered::unsampled(&doc),
             facets: crate::facets::FACETS,
             aside: [0.; 2],
