@@ -14,6 +14,7 @@
 pub mod closures;
 pub mod coupon;
 pub mod film;
+pub mod liquids;
 pub mod math;
 pub mod medium;
 pub mod scene;
