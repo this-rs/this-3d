@@ -35,7 +35,7 @@ The last two do not depend on it.
 
 ## Surfaces
 
-Everything that a document can say of a surface, in fourteen small scenes
+Everything that a document can say of a surface, in fifteen small scenes
 (`web/examples/same-picture/scenes.mjs`); a field added to the format without a
 place in them fails a test.
 
@@ -49,6 +49,7 @@ place in them fails a test.
 | `painted` | colours at the corners of a sheet, with a texture and a relief, from both sides |
 | `cut`, `cut-shade` | holes that let the light of a lamp through, by coordinates and by projection, their shadows seen from above, and a veil that hides half of what is behind it |
 | `placed` | every kind of lamp over solids that are in one another, turned by angles or by a quaternion, stretched, repeated, hidden, wound the other way |
+| `arrows` | the one solid with edges all around it, from its point, from its side and from behind |
 
 Each is drawn at 48 × 36 pixels by the tracer
 (`crates/optics/tests/same_picture.rs`), and by real browsers through
@@ -61,9 +62,9 @@ bytes, for all but one edge in a hundred, or two in a small scene.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
-| Inside a face, the first thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
+| Inside a face | 20,294 | 2 | 1.5 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
-| Where faces meet | 4,978 | 24, one in 100 or two beyond | 8 at most | 10, and two of them 44 |
+| Where faces meet | 5,626 | 24, one in 100 or two beyond | 8 at most, and one of an arrow 46 | 10, and a few of them more |
 
 Half a byte is the rounding of a byte.
 
@@ -279,6 +280,9 @@ light and past a veil; a trail as wide and as seen as it is young.
   the pixel itself is now looked at. A grain is another draw, by whole numbers.
 - **An outline has the colour it was given.** It was drawn with that colour as light on a
   screen, darker for every grey.
+- **An arrow has edges.** On a page its shaft, the back of its head and its point were
+  shaded as one round thing: up to 105 bytes away from what they are, on 45 of the 1,376
+  pixels of a scene of three. Each of its sides now has corners of its own.
 - **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
   no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
 - **An effect has the colour it was given**, and is mixed as light. The light of a decal, a

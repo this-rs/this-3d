@@ -278,7 +278,7 @@ function rays(frame) {
   return [turned('mirrored', [{...sparks, position: [.5, .5, -.3]}, sign, mark, rim], room([wall, ball], [smooth])), turned('mirrored-water', [pool], room([wall, ball], [smooth])), turned('mirrored-mist', [haze], room([wall, ball], [smooth])),
     turned('through-glass', [{...sparks, position: [-.7, .3, -.6]}, {...sign, position: [.9, .2, -.9]}, mark, inside], room(clear, [glass])), turned('through-rough-glass', [{...sign, position: [-.7, .1, -.5]}, inside], room(clear, [{...glass, roughness: .35}])),
     // The eye is in a body that takes some of the light, and all of this with it.
-    turned('in-glass', [sign, {...sparks, position: [.6, .2, 0]}], {...room([ball, {id: 'z-around', material: 'glass', position: [0, 1, 4.6], primitive: {kind: 'box', width: 5, height: 4, depth: 6.5}}], [glass])}),
+    turned('in-glass', [{...sign, position: [-.5, .6, 2.2]}, {...sparks, position: [.6, .2, 0]}], {...room([ball, {id: 'z-around', material: 'glass', position: [0, 1, 4.6], primitive: {kind: 'box', width: 5, height: 4, depth: 6.5}}], [glass])}),
     turned('past-a-veil', behind, room(veils, [{id: 'veil', baseColor: [.2, .9, .5], opacity: .4, roughness: 1, doubleSided: true}, {id: 'cut', baseColor: [.9, .8, .2], baseColorTexture: 'holes', alphaMode: 'mask', alphaCutoff: .5, doubleSided: true}], {}, [texture('holes', 'dots', {scale: 3, seed: 4, radius: .35, cutout: true, colorA: '#60a0e0', colorB: '#000000'})])),
     frame('in-fog', air, {time: 2.35}, room([ball], [], {environment: {sky: SLOPE, fog: {mode: 'linear', near: 3, far: 9, color: '#c8c0b0'}}})), frame('by-day', air, {time: 2.35}, room([ball, {id: 'd-steel', material: 'smooth', position: [-.4, .1, .4], primitive: {kind: 'sphere', radius: .5}}], [{...smooth, roughness: .2}], {lights: [], environment: {sky: DAY, environmentLighting: {source: 'sky', intensity: .5}, toneMapping: 'aces', exposure: .35}}))];
 }
@@ -323,6 +323,8 @@ function affected() {
   const rims = [{id: 'ball-rim', kind: 'glow', attach: 'c-ball', color: '#40a0ff', intensity: 1.4, power: 1.5, scale: 1.15}, {id: 'block-rim', kind: 'glow', attach: 'd-block', color: '#ffb040', intensity: 1, power: 1, scale: 1.2}], wake = {id: 'wake', kind: 'trails', attach: 'c-ball', segments: 6, duration: 1.5, width: .5, color: '#60ffc0', opacity: .9};
   const steps = [[-2, .9, -.6], [-1.6, 1.2, -.4], [-.9, 1.1, -.2], [-.3, .7, 0], [.2, .9, .3]].map((position, k) => ({id: 'c-ball', position, time: .3 * k}));
   return [frame('sparks', [sparks], {time: 2.35}), frame('puffs', [puffs], {time: 3.1}), frame('beads', [beads], {time: 2.7}), frame('beads-level', [beads], {time: 2.7}, level), frame('laid', laid), frame('signs', signs), frame('water', [sea], {time: 1.7}), frame('water-level', [sea], {time: 1.7}, level),
+    // From just over it a wave hides those behind it, which are drawn after it from that side: the crests run across the view.
+    frame('water-along', [sea], {time: 1.7}, {...scene, camera: {position: [-2.3, -.25, 1.2], target: [.4, -.55, .4], fov: 50, near: .1, far: 60}}),
     // From under it there is none: waves have one side.
     frame('water-from-below', [{...sea, position: [0, .5, 0]}], {time: 1.7}, {...scene, camera: {position: [.3, -.3, 4.4], target: [0, .5, 0], fov: 48, near: .1, far: 60}}), frame('mist', [mist], {time: 4}), frame('mist-level', [mist], {time: 4}, level),
     // The eye is in it.

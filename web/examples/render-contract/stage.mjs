@@ -33,6 +33,8 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
   let mounted = null, size = null, traced = null;
+  // All that were drawn on: one that has never served can be asked for.
+  const views = [view];
   // The canvas of the view that has no Three, once it is asked for.
   const own = document.createElement('canvas');
   // Rows from the top, as the tracer stores them.
@@ -52,9 +54,10 @@ export function createStage(view, second) {
   return {
     /** The version of Three that draws. */
     three: () => Number.parseInt(REVISION, 10),
-    /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. */
-    mount(scene, width, height, options = {}, seconds = 0) {
+    /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. `fresh` asks for a canvas that has not served. */
+    mount(scene, width, height, {fresh = false, ...options} = {}, seconds = 0) {
       mounted?.dispose();
+      if (fresh) views.push(view = document.createElement('canvas'));
       mounted = mountSceneV2(view, scene, options);
       mounted.resize(width, height, 1);
       size = [width, height];
@@ -159,7 +162,7 @@ export function createStage(view, second) {
       } finally { for (const material of owned) material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
     },
     /** WebGL objects of the contexts drawn on that were created and not deleted. */
-    live() { const all = {...counts(view.getContext('webgl2'))}; for (const [kind, count] of Object.entries(counts(own.getContext('webgl2')))) all[kind] += count; return all; },
+    live() { const all = {}; for (const canvas of [...views, own]) for (const [kind, count] of Object.entries(counts(canvas.getContext('webgl2')))) all[kind] = (all[kind] ?? 0) + count; return all; },
     /** Move a node of the mounted scene, as a host animating it would. */
     move(id, dx) { mounted.objects.get(id).position.x += dx; },
     /**

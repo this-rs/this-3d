@@ -71,7 +71,7 @@ export const steps = ({scene, time = 0, before}) => [...[before ?? []].flat().ma
 
 /**
  * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`, and `changed` what `scenes.mjs` says of a scene that
- * a host changes. `only` asks for the frames whose names start so, `ways` for some of the ways: `screen`, that of the materials
+ * a host changes. `only` asks for the frames whose names start so, and `samples` for how many places of a pixel are looked at; `ways` for some of the ways: `screen`, that of the materials
  * of Three, `traced` and `view`. `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what
  * each measured.
  */
@@ -143,6 +143,16 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
     const other = pixels => judge(traced, pixels).beyond.length > ASIDE * width * height;
     ok(other(moved(pixels, width)), traced.name + ', a column and a row aside, is another picture');
     if (drawn.length > 1) ok(other(drawn[(k + 1) % drawn.length].pixels), traced.name + ' is not the next one');
+  }
+  if (ways.includes('screen') && (!only || only.some(asked => 'samples'.startsWith(asked)))) {
+    // A sheet that glows before nothing: one place of a pixel is on it or not, and four of them may be both.
+    const sheet = {version: '2', camera: {position: [0, 0, 4], target: [0, 0, 0]}, lights: [{kind: 'ambient', intensity: 0}], materials: [{id: 'glow', baseColor: [0, 0, 0], roughness: 1, ior: 1, emissive: '#ffffff'}], nodes: [{id: 'sheet', material: 'glow', rotation: [0, 0, 20], primitive: {kind: 'quad', width: 2, height: 2}}]}, between = [];
+    // On a canvas that was first asked for one, then on one that was first asked for the other.
+    for (const [first, second] of [[1, 4], [4, 1]]) for (const light of ['screen', 'traced']) for (const samples of [first, second]) {
+      const {pixels} = await call('mount', sheet, width, height, {fresh: samples === first, samples, light}), reds = pixels.filter((_, at) => at % 3 === 0), low = Math.min(...reds);
+      between.push({samples, light, between: reds.filter(value => value !== low && value !== 255).length});
+    }
+    ok(between.every(({samples, between}) => samples === 1 ? between === 0 : between > 20), 'a scene is looked at in as many places of a pixel as it asks for: ' + JSON.stringify(between));
   }
   await call('dispose');
   const left = await call('live');
