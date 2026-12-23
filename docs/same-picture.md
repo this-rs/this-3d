@@ -132,10 +132,18 @@ At 600 × 400 with four rays a pixel, a glass solid over a striped wall differs 
 Rust tracer's bytes on 173 to 369 of 240,000 pixels, nearly all by one
 (`web/scripts/optics.cjs`).
 
-It costs what following every ray costs. Over a software rasteriser, at 320 × 180: a
-room of plain things 75 ms a frame where the materials of Three take 16, one with metals
-89 for 12, one with clear bodies 388 for 23 (82 followed), 1,200 solids and 14,000
-triangles 1,347 for 284. So it is asked for, and not the default.
+It costs what following every ray costs, and is asked for, not the default:
+
+| ms a frame | Materials of Three | `followed` | `traced` |
+| --- | --- | --- | --- |
+| Apple M1, hosted, 1280 × 720: a room of plain things | 2.2 | | 60 to 67 |
+| the same in metal | 2.2 | | 57 to 67 |
+| a room of clear bodies | 5 | 8 to 11 | 154 to 168 |
+| 1,200 solids and 14,000 triangles | 4 to 5 | | 156 to 164 |
+| A software rasteriser, 320 × 180: the first room | 16 | | 91 |
+| in metal | 16 | | 135 |
+| of clear bodies | 26 | 92 | 514 |
+| the 1,200 solids | 382 | | 1,970 |
 
 **What its compiler makes of it.** Chrome and Firefox hand their shaders to Direct3D on
 Windows, whose compiler puts every call in line and is lost in a loop that stands in
