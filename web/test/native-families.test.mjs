@@ -172,32 +172,6 @@ test('a country laid while the world runs, from a frame that keeps moving, goes 
   t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
 });
 
-test('bodies whose parts are turned in them go the same way in both, to the last bit',{skip},async()=>{
-  // The axes that such a body turns about are found with sines: those of the system end on another last bit.
-  for(let seed=1;seed<=36;seed++){
-    const fixture=randomThrown(seed), web=await worldTrace(createWorld,fixture);
-    nativeTrace(RUNNER,fixture).frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'world '+seed+', tick '+(i+1)));
-  }
-});
-
-test('what is born thrown, turning or as another solid than its model goes the same way in both, to the last bit',{skip},async t=>{
-  const seen={thrown:0,turning:0,solids:0,compounds:0,again:0,met:0}, most={};
-  for(let seed=1;seed<=16;seed++){
-    const fixture=randomCountry(seed,{queries:24,solids:true}), web=await worldTrace(createWorld,fixture), native=nativeTrace(RUNNER,fixture);
-    native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'country '+seed+', tick '+(i+1)));
-    agree(native,web,most);
-    for(const {body,velocity,spin,solid} of fixture.spawns){
-      seen.thrown+=!!velocity;seen.turning+=!!spin;seen.solids+=!!solid;seen.compounds+=solid?.shape.parts?.length>1;
-      if(solid)seen.met+=web.sweeps.concat(web.rays).filter(({hit})=>hit?.id===body).length;
-    }
-    // Without what it was born with, it is another story: nothing above holds for want of being told apart.
-    const plain={...fixture,spawns:fixture.spawns.map(({velocity,spin,solid,...spawn})=>spawn)}, before=nativeTrace(RUNNER,plain).frames;
-    seen.again+=JSON.stringify(before.at(-1).copies)!==JSON.stringify(native.frames.at(-1).copies);
-  }
-  ok(seen.thrown>90&&seen.turning>90&&seen.solids>110&&seen.compounds>30&&seen.again===16&&seen.met>5,JSON.stringify(seen));
-  t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
-});
-
 test('queries of every kind, on every family, answer the same in both',{skip},async t=>{
   const most={};
   for(let seed=101;seed<=116;seed++){const fixture=randomWorld(seed,{ticks:90,queries:24});agree(nativeTrace(RUNNER,fixture),await worldTrace(createWorld,fixture),most);}
@@ -300,4 +274,30 @@ test('whatever comes and goes far away, whoever walks here walks the same way in
   native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'tick '+(i+1)));
   const asked=native.frames.flatMap(({events=[]})=>events).filter(({jump})=>jump);
   ok(asked.length>10&&asked.every(({jump})=>jump!=='unsupported'),JSON.stringify(asked));
+});
+
+test('bodies whose parts are turned in them go the same way in both, to the last bit',{skip},async()=>{
+  // The axes that such a body turns about are found with sines: those of the system end on another last bit.
+  for(let seed=1;seed<=36;seed++){
+    const fixture=randomThrown(seed), web=await worldTrace(createWorld,fixture);
+    nativeTrace(RUNNER,fixture).frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'world '+seed+', tick '+(i+1)));
+  }
+});
+
+test('what is born thrown, turning or as another solid than its model goes the same way in both, to the last bit',{skip},async t=>{
+  const seen={thrown:0,turning:0,solids:0,compounds:0,again:0,met:0}, most={};
+  for(let seed=1;seed<=16;seed++){
+    const fixture=randomCountry(seed,{queries:24,solids:true}), web=await worldTrace(createWorld,fixture), native=nativeTrace(RUNNER,fixture);
+    native.frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'country '+seed+', tick '+(i+1)));
+    agree(native,web,most);
+    for(const {body,velocity,spin,solid} of fixture.spawns){
+      seen.thrown+=!!velocity;seen.turning+=!!spin;seen.solids+=!!solid;seen.compounds+=solid?.shape.parts?.length>1;
+      if(solid)seen.met+=web.sweeps.concat(web.rays).filter(({hit})=>hit?.id===body).length;
+    }
+    // Without what it was born with, it is another story: nothing above holds for want of being told apart.
+    const plain={...fixture,spawns:fixture.spawns.map(({velocity,spin,solid,...spawn})=>spawn)}, before=nativeTrace(RUNNER,plain).frames;
+    seen.again+=JSON.stringify(before.at(-1).copies)!==JSON.stringify(native.frames.at(-1).copies);
+  }
+  ok(seen.thrown>90&&seen.turning>90&&seen.solids>110&&seen.compounds>30&&seen.again===16&&seen.met>5,JSON.stringify(seen));
+  t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
 });

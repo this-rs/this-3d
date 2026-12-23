@@ -74,7 +74,9 @@ async function run({ticks,fine=1,check=30,draw=1}){
         timer.time('drapery',()=>renderer.render(scene,eye));
         drawing.push(performance.now()-start);timer.poll();
       }
-      if(tick%check===check-1){through.push({tick,...seen()});renderer.render(scene,eye);}
+      // Drawn once before it is looked at: until 0.187, in a frame without lights that comes after one with shadows, Three
+      // draws a geometry as it was.
+      if(tick%check===check-1){renderer.render(scene,eye);through.push({tick,...seen()});renderer.render(scene,eye);}
       await turn();
     }});
     gl.finish();for(let n=0;n<200&&timer.report().pending;n++){await new Promise(done=>setTimeout(done,5));timer.poll();}

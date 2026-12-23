@@ -82,7 +82,7 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
       timer.time('country',()=>renderer.render(scene,eye));
       drawing.push(performance.now()-start);frames++;timer.poll();
       // What the streams say that the view takes is what WebGL was given: every tile was drawn once when it came.
-      const {gpu}=streams.stats().view.bytes, live=ledger.live().bufferBytes-run.base;
+      const {gpu={resident:0}}=streams.stats().view.bytes, live=ledger.live().bufferBytes-run.base;
       bytes.checks++;bytes.most=Math.max(bytes.most,gpu.resident);
       if(gpu.resident+stage.shared()!==live)throw new Error('tick '+tick+': '+gpu.resident+' and '+stage.shared()+' bytes told, '+live+' given');
       seenNow=streams.pump().view;
