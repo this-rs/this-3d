@@ -20,6 +20,7 @@ import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
 import {applyEnvironment,bakeSkyEnvironment,followCamera,rendererSettings,extraLight,applyDirectionalShadow,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
+import {createClearBodies} from './clear-bodies.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2,orthographicFrustum};
@@ -232,8 +233,8 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame});
+export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,transmission}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,transmission});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
@@ -287,13 +288,13 @@ function createTrackedRenderer(canvas){
   finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,transmission='screen'}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
-  let post=null,baked={dispose(){}},viewport=null;
+  let post=null,baked={dispose(){}},viewport=null,clearBodies=null;
   const applyClearColor=()=>{
     viewport=null; // A restored context must reapply the next resize, even at the same size.
     renderer.setClearColor(DEFAULT_CLEAR);
@@ -315,7 +316,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       }
       for(const [,element] of labels)element.remove();
       labels.length=0;
-      post?.dispose();baked.dispose();
+      clearBodies?.dispose();post?.dispose();baked.dispose();
     }finally{
       // Scene first: its programs, buffers and textures are deleted by a renderer that still listens.
       try{built.dispose();}finally{try{renderer?.dispose();}finally{tracker?.sweep();}}
@@ -343,10 +344,12 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     followCamera(built.environment.skyMesh,built.camera);
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
+    clearBodies?.update();
     if(post)post.render(seconds);else renderer.render(built.scene,built.camera);
     updateLabels();
   };
   try{
+    require(transmission==='screen'||transmission==='followed','transmission','expected screen or followed');
     const made=createTrackedRenderer(canvas);
     renderer=made.renderer;tracker=made.tracker;
     // The context may have served another renderer: start from known GL state, not from what it left.
@@ -354,6 +357,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     applyClearColor();
     baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
     if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
+    // The document's own clear nodes. What a catalogue asset lets through stays with Three.
+    if(transmission==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,
+      source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0));
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',applyClearColor);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;
