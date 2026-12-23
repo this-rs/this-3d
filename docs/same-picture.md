@@ -126,7 +126,7 @@ from inside, and their shades; the shade of each solid; highlights narrower than
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |
-| Inside a face: 56 scenes, every pixel | 1 | 0.6 at most |
+| Inside a face: 57 scenes, every pixel | 1 | 0.6 at most |
 | the same under a sky with clouds, three scenes | 4 | 1.6 at most |
 | Where faces meet, on Three's surfaces | 24, one in 100 or two beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
 | Where faces meet, over a whole picture | 1 | 0.6 at most |
@@ -164,12 +164,12 @@ shader that it replaces, which had neither, took 5.7. A page on Three's surfaces
 5.0 to 7.9. Where Direct3D is not in the way it takes less than a tenth of a second. That is
 once for each set of features, when a first picture is asked for.
 
-144 controlled defects are kept with this page (`node
+204 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
 screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between
 one clear body and another, a tree of triangles deeper than a ray can remember, a host
-that is not heard.
+that is not heard, a spark over the smoke before it, a sign that does not turn in a mirror.
 
 ## What comes after
 
@@ -205,13 +205,13 @@ hides.
 ## Effects
 
 What is light and nothing else, by the law that [scene-effects.md](scene-effects.md#what-an-effect-is)
-tells, in thirty-four scenes:
+tells, in thirty-five scenes:
 
 | Scenes | What shows |
 | --- | --- |
 | `effect-sparks`, `-puffs`, `-beads`, `-budget` | particles of each emitter and mark, on a node that is turned and stretched, that hide or add, among things that stand before them and behind; four that share a budget |
 | `effect-laid`, `-signs`, `-trail` | decals of four patterns, on a floor, a wall and a node; the five icons; a ribbon behind a ball that has been in five places |
-| `effect-water`, `-water-from-below`, `-mist`, `-mist-around` | waves, foam and what is under them, from above and from under; a box of mist with its noise and shafts, with things in it, and with the eye in it |
+| `effect-water`, `-water-along`, `-water-from-below`, `-mist`, `-mist-around` | waves, foam and what is under them, from above, across the crests from just over them, and from under; a box of mist with its noise and shafts, with things in it, and with the eye in it |
 | `effect-rims`, `-shells`, `-shell-of-an-arrow` | rims of a ball, a box, a capsule, a cylinder, an arrow, a card and a mesh, turned, stretched, two on one |
 | `effect-mirrored*`, `-through-glass`, `-through-rough-glass`, `-in-glass`, `-past-a-veil` | all that where a ray was turned: in a mirror, behind clear bodies and in one, with the eye in one, past a veil and a hole |
 | `effect-in-fog`, `-by-day`, `-finished` | under a fog, a sky and tones, and before occlusion, focus and bloom |
@@ -222,11 +222,16 @@ ways like all the others, but for seven that only a ray can draw.
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- |
-| Where rays are followed, over a whole picture and on Three's surfaces | 1 | @RAYS@ | @RAYSW@ |
-| By the materials of Three | 2 | @SCREEN@ | @SCREENW@ |
-| the same, the rims of round solids | 8 | @RIMS@ | @RIMSW@ |
+| Where rays are followed, inside a face: 51,455 pixels | 1 | 0.6 at most | 0.6 |
+| where faces meet, over a whole picture: 9,025 pixels | 1 | 0.5 | 0.5 |
+| the same on Three's surfaces | 24, one in 100 or two beyond | 0.8 | 0.8, and one pixel in each of four scenes at 71 to 136 |
+| By the materials of Three, inside a face | 2 | 0.8, and 1.3 by day | 1.9 |
+| the rims of round solids | 8 | 7.3 | 6.3 |
+| where faces meet | 24, one in 100 or two beyond | 21 | the same four pixels |
 
-Where a surface, a wave or the sheet of a pool ends is an edge like another, as above.
+Where a surface, a wave or the sheet of a pool ends is an edge like another, as above. What
+is under water is seen in a light that is another one a little further: the tracer looks two
+ninths of a pixel aside there, and not one, for what a texel may show.
 
 Each is also held to its formula by itself (`crates/optics/tests/effects.rs`): a mark and one
 that adds; two signs whichever comes first; a mist by its metres, to a wall, from inside, with

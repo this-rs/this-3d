@@ -24,7 +24,7 @@ const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': 
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}, 'effect-rims-level': {strict: 12}}};
 // The law of rays is the tracer's own, whatever the version of Three: a byte of rounding. Where triangles stand for a round
 // side they stop before it, as above; a view has none, and its edges are where the tracer's are.
-const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'finish-all': STEPS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
+const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'finish-contour': STEPS, 'finish-all': STEPS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
 /** What a frame may be out by: drawn by the materials of Three, `traced`, or by the `view` that has no Three. */
 export const limitsOf = (three, name, way = 'screen') => { const {on, ...limits} = way === 'traced' ? TRACED : way === 'view' ? VIEWED : three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
 

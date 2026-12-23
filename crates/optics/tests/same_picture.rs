@@ -92,8 +92,8 @@ fn drained(scene: &Value) -> Option<[Value; 3]> {
     Some([wet, dry, waves])
 }
 
-/// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
-fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+/// The pictures of a frame one after the other, each with its moment, and how many rays a pixel of them has.
+fn pictures(frame: &Value) -> (Vec<(String, f64)>, u32) {
     let source = frame["scene"].to_string();
     assert_eq!(
         unrendered(&source).unwrap(),
@@ -101,7 +101,6 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         "{}: nothing is left out",
         frame["name"]
     );
-    let mut renderer = Renderer::default();
     let time = frame["time"].as_f64().unwrap_or(0.);
     // One of its nodes was somewhere else in the picture before, or in each of those before.
     let steps = match frame.get("before") {
@@ -120,7 +119,14 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         })
         .collect();
     scenes.push((source, time));
-    let rays = frame["rays"].as_u64().unwrap_or(1) as u32;
+    (scenes, frame["rays"].as_u64().unwrap_or(1) as u32)
+}
+
+/// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
+fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+    let (scenes, rays) = pictures(frame);
+    let time = scenes.last().unwrap().1;
+    let mut renderer = Renderer::default();
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
     let mut looks = |scenes: &[(String, f64)]| -> Vec<_> {
         steps()
@@ -134,7 +140,7 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     // its light is no longer that of the place beside it.
     let pools = drained(&frame["scene"]);
     let pools = pools.map(|all| all.map(|scene| looks(&[(scene.to_string(), time)])));
-    let count = |v: f64| (v / unit).round().max(0.) as u32;
+    let count = |v: f64| counted(v, unit);
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {
         let place = |[dx, dy]: [i64; 2]| ((dy + HALF) * PLACES + dx + HALF) as usize;
@@ -199,6 +205,16 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     }
     json!({"name": frame["name"], "ids": ids, "colour": colour, "edges": edges, "wide": wide})
 }
+/// A colour in steps of `unit`.
+fn counted(v: f64, unit: f64) -> u32 {
+    (v / unit).round().max(0.) as u32
+}
+fn same_colour(name: &Value, now: &[u32], then: &Value) {
+    let then = numbers(then);
+    assert_eq!(now.len(), then.len());
+    let far = now.iter().zip(&then).filter(|(x, y)| x.abs_diff(**y) > 1);
+    assert_eq!(far.count(), 0, "{name}: colour");
+}
 /// Numbers of three digits in base 16.
 fn numbers(text: &Value) -> Vec<u32> {
     let text = text.as_str().unwrap();
@@ -212,28 +228,40 @@ fn the_stored_pictures_are_what_the_tracer_draws() {
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let side = |key: &str| doc[key].as_u64().unwrap() as u32;
     let (width, height, unit) = (side("width"), side("height"), doc["unit"].as_f64().unwrap());
+    let frames = doc["frames"].as_array().unwrap();
+    let blessed = std::env::var_os("THIS_3D_BLESS").is_some();
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(STORED).unwrap()).unwrap();
+    let stored = stored["frames"].as_array().unwrap();
+    if !blessed {
+        assert_eq!(stored.len(), frames.len());
+        // The middle of each pixel first, by itself: what is drawn otherwise is told by that, eighty times as soon.
+        for (frame, then) in frames.iter().zip(stored) {
+            let name = &frame["name"];
+            assert_eq!(*name, then["name"]);
+            let (scenes, rays) = pictures(frame);
+            let size = [width, height];
+            let now = draw(&mut Renderer::default(), &scenes, size, [0, 0], rays);
+            let ids: String = now.ids.iter().map(|id| format!("{id:02x}")).collect();
+            assert_eq!(ids, then["ids"], "{name}: surfaces");
+            let colour = now.colour.iter().flatten().map(|v| counted(*v, unit));
+            same_colour(name, &colour.collect::<Vec<_>>(), &then["colour"]);
+        }
+    }
     let drawn: Vec<Value> = std::thread::scope(|scope| {
-        let frames = doc["frames"].as_array().unwrap();
         let works: Vec<_> = frames
             .iter()
             .map(|frame| scope.spawn(move || told(frame, width, height, unit)))
             .collect();
         works.into_iter().map(|w| w.join().unwrap()).collect()
     });
-    if std::env::var_os("THIS_3D_BLESS").is_some() {
+    if blessed {
         let text = json!({"width": width, "height": height, "unit": unit, "frames": drawn});
         std::fs::write(STORED, text.to_string() + "\n").unwrap();
         return;
     }
-    let stored: Value = serde_json::from_str(&std::fs::read_to_string(STORED).unwrap()).unwrap();
-    assert_eq!(stored["frames"].as_array().unwrap().len(), drawn.len());
-    for (now, then) in drawn.iter().zip(stored["frames"].as_array().unwrap()) {
-        assert_eq!(now["name"], then["name"]);
+    for (now, then) in drawn.iter().zip(stored) {
         assert_eq!(now["ids"], then["ids"], "{}: surfaces", now["name"]);
-        let [a, b] = [now, then].map(|frame| numbers(&frame["colour"]));
-        assert_eq!(a.len(), b.len());
-        let far = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 1);
-        assert_eq!(far.count(), 0, "{}: colour", now["name"]);
+        same_colour(&now["name"], &numbers(&now["colour"]), &then["colour"]);
         for part in ["edges", "wide"] {
             let [a, b] = [now, then].map(|frame| numbers(&frame[part]).len());
             assert_eq!(a, b, "{}: {part}", now["name"]);

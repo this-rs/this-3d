@@ -368,9 +368,16 @@ function glow(spec, {shared, target}) {
   let source = null;
   target.traverse(child => { if (!source && child.isMesh) source = child; });
   if (!source) return null;
-  const m = material(shared, 'varying vec3 vNormal, vAway; void main() { vec4 at = modelViewMatrix * vec4(position, 1.); vNormal = normalMatrix * normal; vAway = isOrthographic ? vec3(0., 0., 1.) : -at.xyz; gl_Position = projectionMatrix * at; }',
+  // The shell of something flat is where that is: it is drawn a hair before it, a part of how far it is that no depth is too
+  // coarse for, on the same place of the picture.
+  const m = material(shared, `varying vec3 vNormal, vAway;
+    void main() {
+      vec4 at = modelViewMatrix * vec4(position, 1.);
+      vNormal = normalMatrix * normal; vAway = isOrthographic ? vec3(0., 0., 1.) : -at.xyz;
+      if (isOrthographic) at.z += 2e-4 * abs(at.z); else at.xyz *= 1. - 2e-4;
+      gl_Position = projectionMatrix * at;
+    }`,
     'uniform vec3 uColor; uniform float uStrength, uPower; varying vec3 vNormal, vAway; void main() { sent = fxRim(uColor, uStrength, uPower, dot(normalize(vNormal), normalize(vAway))); adds = true; }',
-    // The shell of something flat is where that is: it is drawn a hair before it.
     {polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -4, uniforms: {uColor: {value: lightOf(spec.color ?? '#66ccff')}, uStrength: {value: spec.intensity ?? 1}, uPower: {value: spec.power ?? 2}}});
   const handle = new Object3D(); handle.scale.setScalar(spec.scale ?? 1.08);
   return {handle, mesh: new Mesh(source.geometry, m), geometries: [], materials: [m], host: source, layers(put) { const {uColor, uStrength, uPower} = m.uniforms; put.rim(handle, {color: uColor.value.toArray(), strength: uStrength.value, power: uPower.value}); }};
