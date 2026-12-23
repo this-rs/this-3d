@@ -27,3 +27,6 @@ jobs:
       - name: The time of a pass, told by the graphics processor itself
         working-directory: web
         run: node scripts/world-tools-browser.mjs blink --gpu
+      - name: An open country read from files, and what it costs the graphics processor
+        working-directory: web
+        run: node scripts/open-country-browser.mjs blink gecko webkit --gpu --long

@@ -27,27 +27,23 @@ physics feature, and an isolated numerical experiment is not a World feature.
 | Area | Available today | Not provided |
 | --- | --- | --- |
 | Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
-| Terrain | Budgeted fixed-resolution chunks for up to 16 interests; model LOD is a separate, visual-only feature. | No terrain LOD or mixed-resolution seams. |
+| Terrain | An [open country](docs/cell-publication.md) read from [files](docs/cell-tiles.md): ground laid around whoever moves, seen farther out at several levels without a crack, in [a frame that follows](docs/world-origin.md). Budgeted fixed-resolution chunks in Rust for up to 16 interests. | No caves or overhangs in a tile, no blend between two levels. |
 | Mechanics | Rapier advances rigid bodies, contacts and joints. The separate structural checks calculate load margins. | No material fracture or whole-world energy balance. A negative margin never breaks a body. |
 | Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. | No general moving free-surface solver or cross-solver energy ledger. |
 
 **Proposed order of work** (not release commitments):
 
-1. **Terrain LOD** ([#15](https://github.com/this-rs/this-3d/issues/15)): start
-   with visual levels under the existing cache and staging budgets. Prove
-   crack-free transitions, stable collision geometry across visual swaps, and
-   no visible or collidable regression when a replacement is refused.
-2. **Energy diagnostics** ([#14](https://github.com/this-rs/this-3d/issues/14)):
+1. **Energy diagnostics** ([#14](https://github.com/this-rs/this-3d/issues/14)):
    start with an opt-in, per-tick rigid-body ledger in joules. Compare changes
    in kinetic and gravitational potential energy with supported work and
    dissipation terms; report any unexplained residual, not an invented loss.
    Use conservative, driven and dissipative controls, with replay checks.
    Cross-solver accounting and fracture are separate work.
-3. **Fracture** ([#14](https://github.com/this-rs/this-3d/issues/14)): only claim
+2. **Fracture** ([#14](https://github.com/this-rs/this-3d/issues/14)): only claim
    a supported fracture model after a bounded material test checks the failure
    criterion, fragment mass and momentum, energy accounting and replay.
    The current load checks remain diagnostics.
-4. **Bevy interoperability** ([#15](https://github.com/this-rs/this-3d/issues/15)):
+3. **Bevy interoperability** ([#15](https://github.com/this-rs/this-3d/issues/15)):
    keep any adapter downstream and optional. Start with a snapshot consumer;
    prove it does not introduce a second authoritative clock or simulation.
 
@@ -392,6 +388,17 @@ mesh](docs/world-volume-queries.md), standing, on its way or turning, in some
 tens of microseconds among a thousand solids. A [native
 runner](docs/native-world-conformance.md) reads the same documents and goes the
 same way.
+
+A world may be as large as you have files for. [Cell
+streams](docs/cell-publication.md) lay its [tiles](docs/cell-tiles.md) before
+whoever moves and take them up behind, show it from farther at several levels of
+detail, hold both to budgets of bytes, and [move the frame](docs/world-origin.md)
+so that nothing loses its precision:
+
+```js
+const streams = createCellStreams({cellSize: 64, recentre: {beyond: 256}, ground, view});
+streams.follow(world, ['rover']); streams.pump(); streams.step(world, intents);   // once a tick
+```
 
 [The world tools](docs/world-tools.md) edit such a document by commands, watch
 the world it makes, say [what its contacts did](docs/world-contacts.md) and

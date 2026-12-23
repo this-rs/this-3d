@@ -32,14 +32,21 @@ export type MotorReceipt = {joint: number; torque: number; work: number};
  * counter-clockwise, and lets them through from the other. `heights` go z by z, then x by x: (cells x + 1) × (cells z + 1)
  * of them, over a grid centred on x and z.
  */
-export type WorldSurface = {id: string; kind: 'mesh'; vertices: number[]; triangles: number[]} |
-  {id: string; kind: 'heights'; heights: number[]; cells: [number, number]; size: [number, number]};
+export type WorldSurface = {id: string} & BornSurface<number[]>;
+/**
+ * The same without a name, for one birth. A grid that is one tile of a wider ground goes on for `apron` more cells on
+ * every side (at most 8): the first heights of its neighbours, by which what crosses the border finds one ground.
+ */
+export type BornSurface<Numbers = ArrayLike<number>> = {kind: 'mesh'; vertices: Numbers; triangles: Numbers} |
+  {kind: 'heights'; heights: Numbers; cells: [number, number]; size: [number, number]; apron?: number};
 /** A shape that queries see and the physics does not, in the frame of the capsule of its actor. */
 export type WorldLimb = {id: string; shape: Exclude<RigidShape, {kind: 'compound'}> | FixedConvexShape; position?: Vec3Array; rotation?: QuaternionArray};
 export type WorldDocument = {
   format: typeof WORLD_FORMAT; seed?: number; scene: SceneV2;
   simulation?: {
     gravity?: Vec3Array;
+    /** A body that moves is taken out once it is below this height of the document, −1e6..0 m (default −4). */
+    belowWorld?: number;
     terrain?: {vertices: number[]; triangles: number[]};
     /** At most 64, each named by the `surface` shapes of fixed bodies. */
     surfaces?: WorldSurface[];
@@ -62,8 +69,12 @@ export type WorldDocument = {
        * Joints link it to other reserved bodies, with which it is born and retired, or to a fixed body.
        */
       {id:string; mode:'dynamic'; activation:'host'; shape:{kind:'sphere';radius:number}|{kind:'box';halfExtents:Vec3Array}|{kind:'capsule';radius:number;halfHeight:number}} |
-      /** A cell of static collision: a fixed box the host may publish, retire and publish again at tick boundaries. */
-      {id:string; mode:'fixed'; activation:'streamed'; shape:{kind:'box';halfExtents:Vec3Array}} |
+      /**
+       * Static collision that the host may publish, retire and publish again at tick boundaries, itself or as copies: any
+       * solid that does not move, a surface included, on an unscaled scene root, and in no joint.
+       */
+      {id:string; mode:'fixed'; activation:'streamed'; shape:RigidShape | FixedConvexShape | {kind:'surface';surface:string};
+       friction?:number; restitution?:number; collisionGroups?:CollisionGroups} |
       /** Actor-free world; unscaled root primitive matches a fixed, unjointed single cuboid. */
       {id:string; mode:'fixed'; resizeBox:true; shape:{kind:'box';halfExtents:Vec3Array};
        activation?:never; sensor?:never; transit?:never; friction?:number; restitution?:number;
@@ -225,16 +236,17 @@ export type PointSpringSpec = {
   maxTorque: number;
 };
 export type Pose = {id: string; position: Vec3Array; rotation: QuaternionArray};
-export type Observation = {tick: number; self: Pose; visible: Pose[]};
+export type Observation = {tick: number; /** Where the frame of the world stands, once it was moved: everything here is told from there. */ origin?: Vec3Array; self: Pose; visible: Pose[]};
 /** Trusted-host resize for a matching fixed, unsensored, unjointed cuboid. */
 export type HostBoxResize = {body:string; atTick:number; halfExtents:Vec3Array};
 export type WorldBoxGeometry = Pose & {tick:number; halfExtents:Vec3Array};
 /**
  * Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose.
  * With `like`, `body` is an identity the document does not name: a copy of that reserved body, which
- * no joint holds. Bodies linked by joints are born in one batch, or not at all.
+ * no joint holds. Bodies linked by joints are born in one batch, or not at all. A streamed body whose
+ * shape is a surface may bring its own, for that life only.
  */
-export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray};
+export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray; surface?:BornSurface};
 export type Spawn = {id:string; tick:number; like?:string; position:Vec3Array};
 /** An identity the document does not name, while the world holds it. */
 export type AdmittedBody = {id:string; like:string; generation:number};
@@ -242,20 +254,26 @@ export type HostDespawn = {body: string; atTick: number; generation?: number};
 export type Despawn = {id: string; tick: number; reason: 'below-world'|'outside-world'|'host-request';position: Vec3Array};
 /** A sampled overlap transition, or an opt-in complete kinematic sphere passage during this tick. */
 export type SensorEvent = {sensor: string; body: string; kind: 'enter'|'exit'|'transit'};
-export type TickReceipt = {tick: number; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
-export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: {id:string;tick:number;like?:string}[]; /** Taken when the backend had moved on from the contacts of the last step: a birth or a departure ended it, or none was taken. */ contactsMoved?: true};
+export type TickReceipt = {tick: number; /** Where the frame of the world stands, when it was asked for in this tick or is not where it began. */ origin?: Vec3Array; commands: Intent[]; events: {id: string; blocked: boolean; grounded: boolean; position: Vec3Array; jump?: 'launched'|'unsupported'|'disabled'; ceilingHit?: true}[];despawned: Despawn[]; wrenches?: AppliedBodyWrench[]; motors?: MotorReceipt[]; despawns?: HostDespawn[]; spawns?: HostSpawn[]; spawned?: Spawn[]; sensorEvents?: SensorEvent[]; boxResizes?: HostBoxResize[]};
+export type WorldSnapshot = {format: 'this.world.snapshot/2'; source: string; physics: Checkpoint; actorVelocity: [string,number][];despawned: Despawn[]; spawned?: Birth[]; /** Taken when the backend had moved on from the contacts of the last step: a birth or a departure ended it, or none was taken. */ contactsMoved?: true};
+/** What a world remembers of a birth: where one that does not move by itself stands, told from the document, and the surface it brought. */
+export type Birth = {id: string; tick: number; like?: string; at?: Vec3Array; surface?: BornSurface<number[]>};
 export const VISIBLE_FORMAT: 'this.visible/1';
+/** How far the frame of a world may be put from where it began, in metres. */
+export const ORIGIN_LIMIT: 10_000_000;
 /**
  * A world as anyone can read it, in plain numbers and by ID: where everything is and how it moves, what was born and
  * what is gone. Two worlds built from it are the same to the bit; the one that told it is not quite the same, for what
  * its solver remembers of the last contacts is not told.
  */
 export type VisibleState = {format: 'this.visible/1'; tick: number;
+  /** Where the frame of the world stands, if it is not where it began: everything here is told from there. */
+  origin?: Vec3Array;
   /** `position` as `pose` gives it; `fall`, the vertical speed the actor carries, in m/s. */
   actors: {id: string; position: Vec3Array; fall: number}[];
   /** Every body that can move or was published by the host; `velocity` and `spin` for the dynamic ones. */
   bodies: {id: string; position: Vec3Array; rotation: [number, number, number, number]; velocity?: Vec3Array; spin?: Vec3Array}[];
-  born?: {id: string; tick: number; like?: string}[]; gone?: Despawn[]; boxes?: {id: string; halfExtents: Vec3Array}[]};
+  born?: Birth[]; gone?: Despawn[]; boxes?: {id: string; halfExtents: Vec3Array}[]};
 export {validateWorldDocument} from './world-document.js';
 export type {DocumentPlace} from './world-document.js';
 
@@ -330,6 +348,8 @@ export type WorldProfile = {
 };
 export function createWorld(source: WorldDocument, options?: SceneAssetOptions & {snapshot?: WorldSnapshot; /** Start from a visible state of this document, instead of a snapshot. Refused if it does not hold exactly what the document says a world holds. */ visible?: VisibleState; checkpointMigration?: CheckpointMigrationMode; journalLimit?: number; /** Keep the account of the contacts of each step, for `contacts()`. Changes nothing of the run (default false). */ contacts?: boolean; /** A clock, in milliseconds, for `profile()`: `() => performance.now()`. Changes nothing of the run. */ profile?: () => number}): Promise<{
   readonly tick: number;
+  /** Where the frame of the world stands in that of its document, in whole metres: poses, queries, events and commands are told from there. */
+  readonly origin: Vec3Array;
   readonly journalStartTick: number;
   pose(id: string): Pose | undefined;
   /** Pose and actual cuboid dimensions from one committed physics revision; detached. */
@@ -380,7 +400,11 @@ export function createWorld(source: WorldDocument, options?: SceneAssetOptions &
   contacts(query?: {of?: string; maxContacts?: number}): WorldContacts;
   /** Where the time of the last step went; null before any, or for a world created without `profile`. */
   profile(): WorldProfile | null;
-  step(commands?: Intent[], options?: {wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
+  /**
+   * `origin` moves the frame first, to whole metres at most ten million from where it began: everything stays where it is,
+   * with the same speeds, at rest what was at rest, and is told from there on, what is asked for in this tick included.
+   */
+  step(commands?: Intent[], options?: {origin?: Vec3Array; wrenches?: BodyWrench[]; despawns?: HostDespawn[]; spawns?: HostSpawn[];boxResizes?:HostBoxResize[]}): TickReceipt;
   /** Why a body of the document is gone. An admitted identity is forgotten: its removal is in the receipt only. */
   removal(id: string): Despawn | undefined;
   actor(id: string): {observe(): Observation; intent(move: [number,number], observedAt: number, options?: {jump?: boolean}): Intent};

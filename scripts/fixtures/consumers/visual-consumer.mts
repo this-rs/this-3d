@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
 import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
-import type {Object3D} from 'three';
+import {Group, MeshBasicMaterial, type Object3D} from 'three';
+import {createTileStage} from '@this-rs/3d/cell-three';
+import {tileMesh} from '@this-rs/3d/cell-tiles';
 import {buildSceneV2} from '@this-rs/3d/scene-v2';
 import {sampleCinematic} from '@this-rs/3d/cinematic';
 import {createCinematicBinding, type CinematicThreeState} from '@this-rs/3d/cinematic/three';
@@ -88,5 +90,22 @@ try {
   assert.equal(turned.report.mirror, 'x');
   assert.equal((await approve(turned.bytes)).metadata('corner')?.triangles, 1);
   await assert.rejects(expandGlb(packed, {decodedBytes: 35}), /expands to more than 35 bytes/);
+}
+{
+  // Tiles of ground on a stage: one list of triangles for all of the same cells, put where the frame of the world says.
+  const parent = new Group(), tiles = createTileStage({parent, material: (_cell, {level}) => new MeshBasicMaterial({color: level ? 0x88aa66 : 0x668844})});
+  const make = (cell: [number, number], level: number) => {
+    const tile = {cells: [2, 2] as [number, number], size: [8, 8] as [number, number], apron: 0, skirt: .5, quantum: 1 / 128, heights: new Float32Array(9)};
+    return tiles.visual(cell, {tile, mesh: tileMesh(tile)}, {level});
+  };
+  const near = make([0, 0], 0), far = make([1, 0], 0), finer = make([1, 0], 1);
+  tiles.show([0, 0], near.visual, [0, 0, 0]); tiles.show([1, 0], far.visual, [8, 0, 0]);
+  assert.equal(near.visual.geometry.index, far.visual.geometry.index);
+  tiles.swap([1, 0], finer.visual, far.visual, [8, 0, 0]); far.dispose();
+  tiles.move([0, 0], near.visual, [-8, 0, 0]);
+  assert.deepEqual(parent.children.map(child => child.position.x), [-8, 8]);
+  assert.deepEqual([near.bytes.gpu, tiles.shared()], [(9 + 8) * 20, 0]);
+  tiles.hide([0, 0], near.visual); tiles.hide([1, 0], finer.visual); near.dispose(); finer.dispose();
+  assert.equal(parent.children.length, 0);
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');

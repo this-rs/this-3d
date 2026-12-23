@@ -32,7 +32,9 @@ The code is `web/src/surfaces.js`; the native runner reads the same documents
   `(cells x + 1) × (cells z + 1)` metres: every z of the first x, then of the
   next. Each cell is two triangles, cut from its corner of least x and
   greatest z to the opposite one. That is the cut of the physics, and the one
-  the queries read.
+  the queries read. With `apron: n` they go on for `n` more cells on every side:
+  the first of its neighbours, for a grid that is [one tile of a wider
+  ground](height-fields.md).
 - **A sheet of triangles** names its corners by number. Its triangles run
   counter-clockwise seen from the side that holds things off.
 - **It has one side for the physics.** What comes from the other side goes
@@ -45,7 +47,9 @@ The code is `web/src/surfaces.js`; the native runner reads the same documents
   holds a surface that lies wholly inside it.
 - **It is a body for everything else**: `kind: 'body'`, `mode: 'fixed'`, part
   0, listed by ID among the others, in contacts, touching pairs, exclusions
-  and modes. It cannot be a sensor, be streamed, be spawned, or hold a joint.
+  and modes. It cannot be a sensor or hold a joint. With
+  `activation: 'streamed'` it is laid and taken up while the world runs, itself
+  or as copies with [their own ground](world-host-spawn.md#streamed-fixed-bodies).
 - **Bounds.** 64 surfaces; 131,072 triangles or 256 × 256 cells each; corners
   and heights within 1,000 m. A triangle without an area in single precision
   is refused, as is a body that names a surface nobody declared. A refusal
@@ -73,9 +77,7 @@ world in four stands on a grid of heights and one in four on a sheet.
 
 ## Limits
 
-- **Fixed.** A surface does not move, bend or change during a run. The physics
-  has terrain tiles that come and go ([terrain on the Web](terrain-web.md)); they are below
-  the world layer, and are not targets of its queries.
+- **Fixed.** A surface does not move or bend. To change it, lay another over it.
 - **Thin.** A body faster than its own size a step is held by the predictive
   contacts of any other body ([speed limit](physics-velocity-limit.md)), not
   by a thickness of the surface.

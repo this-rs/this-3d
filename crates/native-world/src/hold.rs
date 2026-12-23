@@ -1,8 +1,9 @@
-//! What keeps a cylinder on its side of a sheet of triangles, where Rapier's
-//! own sweep of fast bodies would leave it at every inner edge: the rule of the
-//! web world (`web/src/cylinder-hold.js`, where it is explained), statement for
-//! statement.
+//! What keeps a cylinder on its side of a sheet of triangles or of a field of
+//! heights, where Rapier's own sweep of fast bodies would leave it at every
+//! inner edge, or let it through: the rule of the web world
+//! (`web/src/cylinder-hold.js`, where it is explained), statement for statement.
 use super::convex::{Q, V, dot, minus, plus, turned};
+use super::fields::Fields;
 use super::vec3;
 use rapier3d::parry::shape::FeatureId;
 use rapier3d::prelude::*;
@@ -67,11 +68,15 @@ pub struct Hold {
 /// before its sweep: the second answer is no.
 struct Asked<'a> {
     hold: &'a Hold,
+    fields: &'a Fields,
     /// For each rolling cylinder, the sheets it was asked about, by their places in the list.
     sheets: Mutex<Vec<Vec<usize>>>,
 }
 impl PhysicsHooks for Asked<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
+        if self.fields.leaves(context.collider1, context.collider2) {
+            return None;
+        }
         let known = |collider| self.hold.colliders.get(&collider).copied();
         let pair = match (known(context.collider1), known(context.collider2)) {
             (Some(Known::Cylinder(cylinder)), Some(Known::Sheet(sheet)))
@@ -92,8 +97,39 @@ impl PhysicsHooks for Asked<'_> {
     }
 }
 
+/// Where a way first meets a sheet, in lengths of that way, and the normal
+/// there, unless it comes from behind: from there one stops nothing.
+fn look(
+    world: &PhysicsWorld,
+    fields: &Fields,
+    sheet: ColliderHandle,
+    start: V,
+    way: V,
+    most: f64,
+) -> Option<(f64, V)> {
+    if let Some(met) = fields.ray(sheet, start, way, most) {
+        let met = met?;
+        return (dot(way, met.normal) < 0.).then_some((met.distance, met.normal));
+    }
+    let (sheet, ray) = (&world.colliders[sheet], Ray::new(vec3(start), vec3(way)));
+    let hit = sheet
+        .shape()
+        .cast_ray_and_get_normal(sheet.position(), &ray, most as f32, false)?;
+    (hit.feature == FeatureId::Face(0)).then(|| {
+        (
+            f64::from(hit.time_of_impact),
+            hit.normal.to_array().map(f64::from),
+        )
+    })
+}
+
 /// The share of its way after which a cylinder is left at a sheet.
-fn share(cylinder: &Cylinder, sheet: &Collider, start: V, way: V, axis: V) -> Option<f64> {
+fn share(
+    cylinder: &Cylinder,
+    look: impl Fn(f64) -> Option<(f64, V)>,
+    way: V,
+    axis: V,
+) -> Option<f64> {
     let Cylinder {
         radius,
         half_height,
@@ -101,22 +137,12 @@ fn share(cylinder: &Cylinder, sheet: &Collider, start: V, way: V, axis: V) -> Op
         ..
     } = *cylinder;
     let cut = core / 2.;
-    let furthest = 1. + (radius + half_height) / cut;
-    let ray = Ray::new(vec3(start), vec3(way));
-    let hit =
-        sheet
-            .shape()
-            .cast_ray_and_get_normal(sheet.position(), &ray, furthest as f32, false)?;
-    // From behind a sheet stops nothing.
-    if hit.feature != FeatureId::Face(0) {
-        return None;
-    }
-    let normal = hit.normal.to_array().map(f64::from);
+    let (distance, normal) = look(1. + (radius + half_height) / cut)?;
     let closing = -dot(way, normal);
     let upright = dot(normal, axis).abs();
     let flat = (1. - upright * upright).max(0.).sqrt();
     let reach = half_height * upright + radius * flat;
-    let before = reach - f64::from(hit.time_of_impact) * closing;
+    let before = reach - distance * closing;
     let after = before + closing;
     let sunk = cut * (upright + flat);
     let most = if before < 0. && closing >= core {
@@ -140,7 +166,7 @@ impl Hold {
         else {
             return;
         };
-        if collider.shape().as_trimesh().is_some() {
+        if collider.shape().as_trimesh().is_some() || collider.shape().as_heightfield().is_some() {
             let known = Known::Sheet(self.sheets.len());
             self.colliders.insert(handle, known);
             self.sheets.push(Sheet {
@@ -172,6 +198,20 @@ impl Hold {
         }
     }
 
+    /// Of a body that is about to leave the world, and of its colliders.
+    pub fn forget(&mut self, body: RigidBodyHandle, colliders: &[ColliderHandle]) {
+        self.bodies.remove(&body);
+        for collider in colliders {
+            self.colliders.remove(collider);
+        }
+        // What is left out of the lists keeps its place in them: the numbers are places.
+        for sheet in &mut self.sheets {
+            if colliders.contains(&sheet.collider) {
+                sheet.deck = None;
+            }
+        }
+    }
+
     /// Before a step: where the cylinders of an awake body leave from.
     pub fn watch(&mut self, world: &PhysicsWorld, body: RigidBodyHandle) {
         let Some(cylinders) = self.bodies.get(&body).filter(|_| !self.sheets.is_empty()) else {
@@ -189,8 +229,8 @@ impl Hold {
 
     /// The step itself, then the cylinders are held. True when a body was left
     /// behind and the world settled again.
-    pub fn step(&mut self, world: &mut PhysicsWorld) -> bool {
-        if self.rolling.is_empty() {
+    pub fn step(&mut self, world: &mut PhysicsWorld, fields: &Fields) -> bool {
+        if self.rolling.is_empty() && !fields.refuses() {
             world.step();
             return false;
         }
@@ -203,6 +243,7 @@ impl Hold {
         }
         let asked = Asked {
             hold: self,
+            fields,
             sheets: Mutex::new(vec![Vec::new(); self.rolling.len()]),
         };
         world.step_with_events(&asked, &());
@@ -228,8 +269,8 @@ impl Hold {
             if size(way) <= cylinder.core / 2. {
                 continue;
             }
-            let sheet = &world.colliders[sheet.collider];
-            if let Some(share) = share(cylinder, sheet, start, way, axis) {
+            let look = |most| look(world, fields, sheet.collider, start, way, most);
+            if let Some(share) = share(cylinder, look, way, axis) {
                 let key = cylinder.body.into_raw_parts();
                 if held.get(&key).is_none_or(|(least, ..)| share < *least) {
                     held.insert(
@@ -256,10 +297,27 @@ impl Hold {
         }
         // Rapier's queries still have them where they would have gone. As the
         // web world settles: two steps of no duration.
-        let dt = std::mem::replace(&mut world.integration_parameters.dt, 0.);
-        world.step();
-        world.step();
-        world.integration_parameters.dt = dt;
+        settle(world, 2);
         true
     }
+}
+/// So many steps of no duration: Rapier's queries find everything where it is.
+/// One more when they would find nothing at all: now and then Rapier takes its
+/// tree of colliders apart to put it in better order, and gives it back in the
+/// second half of a step, which a step of no duration does not have.
+pub fn settle(world: &mut PhysicsWorld, steps: usize) {
+    let dt = std::mem::replace(&mut world.integration_parameters.dt, 0.);
+    for _ in 0..steps {
+        world.step();
+    }
+    let everywhere = Aabb::new(Vector::splat(-1e9), Vector::splat(1e9));
+    let found = world
+        .query_pipeline()
+        .intersect_aabb_conservative(everywhere)
+        .next()
+        .is_some();
+    if !found {
+        world.step();
+    }
+    world.integration_parameters.dt = dt;
 }

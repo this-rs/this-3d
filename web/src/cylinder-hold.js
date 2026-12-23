@@ -4,8 +4,9 @@ import {point,xyz} from './rigid-admission.js';
 // the rest of the step where they meet something. That holds what becomes fast
 // within the step. But it leaves a cylinder at every inner edge of a sheet of
 // triangles that it slides or rolls over: a third of its way and more was lost
-// (docs/physics-velocity-limit.md). So the sheets near a cylinder are taken out
-// of its sweep, and hold it here.
+// (docs/physics-velocity-limit.md); and it lets one through a field of heights.
+// So the sheets and the fields near a cylinder are taken out of its sweep, and
+// hold it here.
 //
 // Where its centre is heading, a sheet is one plane, whatever its edges. How far
 // the cylinder reaches past that plane, before and after the step, has a closed
@@ -19,7 +20,8 @@ const turned=([a,b,c],[x,y,z,w])=>{
 const placeOf=body=>{const {x,y,z,w}=body.rotation();return {at:xyz(body.translation()),turn:[x,y,z,w]};};
 const carried=(local,{at,turn})=>turned(local,turn).map((v,k)=>at[k]+v);
 
-export function createCylinderHold(world,R){
+/** `fields`: the height fields of this world (height-fields.js), which cast their rays themselves. */
+export function createCylinderHold(world,R,fields){
   // The sheets by handle, those of them that a kinematic body moves, and the
   // cylinders of the bodies awake in this step.
   const sheets=new Map(), decks=new Set(), rolling=new Map();
@@ -34,23 +36,32 @@ export function createCylinderHold(world,R){
     }
     return R.SolverFlags.COMPUTE_IMPULSE;
   },filterIntersectionPair:()=>true};
+  // Where a way first meets a sheet, in lengths of that way, unless it comes from behind: from there one stops nothing.
+  const look=({collider,field},start,way,most)=>{
+    if(field){
+      const met=fields.ray(collider.handle,start,way,most);
+      return met&&dot(way,met.normal)<0?met:null;
+    }
+    const hit=collider.castRayAndGetNormal(new R.Ray(point(start),point(way)),most,false);
+    return hit&&hit.featureId===0?{distance:hit.timeOfImpact,normal:xyz(hit.normal)}:null;
+  };
   // The share of its way after which a cylinder is left at a sheet, or null.
   const shareOf=({radius,halfHeight,core},sheet,start,way,axis)=>{
-    const cut=core/2, hit=sheet.castRayAndGetNormal(new R.Ray(point(start),point(way)),1+(radius+halfHeight)/cut,false);
-    // From behind (feature 1) a sheet stops nothing.
-    if(!hit||hit.featureId!==0)return null;
-    const normal=xyz(hit.normal), closing=-dot(way,normal), upright=Math.abs(dot(normal,axis)), flat=Math.sqrt(Math.max(0,1-upright*upright));
-    const reach=halfHeight*upright+radius*flat, before=reach-hit.timeOfImpact*closing, after=before+closing, sunk=cut*(upright+flat);
+    const cut=core/2, hit=look(sheet,start,way,1+(radius+halfHeight)/cut);
+    if(!hit)return null;
+    const {normal,distance}=hit, closing=-dot(way,normal), upright=Math.abs(dot(normal,axis)), flat=Math.sqrt(Math.max(0,1-upright*upright));
+    const reach=halfHeight*upright+radius*flat, before=reach-distance*closing, after=before+closing, sunk=cut*(upright+flat);
     // One that comes at the sheet may not enter it. One that touched it already goes along it, and may sink in it a
     // little, or its edges would stop it again; one that has turned into it goes on, but its core stays out.
     const most=before<0&&closing>=core?0:before<=sunk&&closing>=cut?sunk:reach-core;
     return after>most?Math.min(1,Math.max(0,-before/closing)):null;
   };
   return {
-    // Any collider of the world: noted if it is a sheet.
+    // Any collider of the world: noted if it is a sheet, or a field.
     note(collider){
-      if(collider.shapeType()!==R.ShapeType.TriMesh)return;
-      const body=collider.parent(), sheet={collider,body:body?.isKinematic()?body:null,before:null};
+      const field=collider.shapeType()===R.ShapeType.HeightField;
+      if(!field&&collider.shapeType()!==R.ShapeType.TriMesh)return;
+      const body=collider.parent(), sheet={collider,field,body:body?.isKinematic()?body:null,before:null};
       this.forget(collider.handle);
       sheets.set(collider.handle,sheet);
       if(sheet.body)decks.add(sheet);
@@ -88,7 +99,7 @@ export function createCylinderHold(world,R){
         const {body,collider,core,from}=cylinder, to=xyz(collider.translation());
         let axis=null;
         for(const handle of cylinder.asked){
-          const {collider:sheet,body:deck,before}=sheets.get(handle);
+          const sheet=sheets.get(handle), {body:deck,before}=sheet;
           // From where a deck has carried the point that the cylinder left.
           const start=deck?carried(turned(minus(from,before.at),before.turn.map((v,k)=>k<3?-v:v)),placeOf(deck)):from, way=minus(to,start);
           if(!(size(way)>core/2))continue;

@@ -28,8 +28,12 @@ export function frameOf(pose){
     from:p=>{const [u,v]=turn([p[0],p[2]]);return [x+u,y+p[1],z+v];},
     to:p=>{const [u,v]=unturn([p[0]-x,p[2]-z]);return [u,p[1]-y,v];}};
 }
-const frameIn=(world,id)=>{
-  if(id===undefined)return frameOf();
+/** Between the terms of a mesh, a grid or a route and those of the world: those of the document, or of the body `id` that carries them. */
+export const frameIn=(world,id)=>{
+  if(id===undefined){
+    const [x,y,z]=world.origin??[0,0,0];
+    return x||y||z?{to:p=>[p[0]+x,p[1]+y,p[2]+z],from:p=>[p[0]-x,p[1]-y,p[2]-z],turn:d=>d,unturn:d=>d}:frameOf();
+  }
   const pose=world.pose?.(id);
   if(!pose)throw new TypeError('Navigation frame '+String(id)+' is not in the world');
   return frameOf(pose);

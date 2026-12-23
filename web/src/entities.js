@@ -99,7 +99,7 @@ export function resolveNodePoses(document,world){
   need(document&&typeof document==='object'&&Array.isArray(document.scene?.nodes),'expected a world document');
   need(Number.isInteger(world?.tick)&&typeof world.pose==='function','expected a world');
   const simulated=new Set([...(document.simulation?.bodies??[]),...(document.simulation?.actors??[])].map(entry=>entry.id));
-  const {ordered}=hierarchy(document.scene);
+  const {ordered}=hierarchy(document.scene),origin=world.origin??[0,0,0];
   const nodes=[],absent=[];
   // One pass over some entries; `named` says how a copy calls each of them.
   const place=(entries,named)=>{
@@ -109,6 +109,8 @@ export function resolveNodePoses(document,world){
       let position=[...(node.position??[0,0,0])],rotation=rotationOf(node);
       const scale=scaleOf(node);
       if(parent===undefined){
+        // Everything is told from the frame of the world, as its poses are.
+        position=position.map((v,k)=>v-origin[k]);
         if(simulated.has(node.id)){
           const pose=world.pose(id);
           if(!pose){absent.push(id);continue;}

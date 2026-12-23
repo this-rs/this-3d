@@ -276,8 +276,8 @@
    "issue": 169,
    "why": "a restored world does not know which reserved bodies were born",
    "file": "web/src/world.js",
-   "find": "saved.spawned===undefined?[]:saved.spawned,reserved.size+MAX_BODIES,'snapshot births')",
-   "replace": "[],reserved.size+MAX_BODIES,'snapshot births')",
+   "find": "saved.spawned===undefined?[]:saved.spawned,reserved.size+MAX_BODIES+MAX_PUBLISHED,'snapshot births')",
+   "replace": "[],reserved.size+MAX_BODIES+MAX_PUBLISHED,'snapshot births')",
    "tests": [
     "test/entities.test.mjs"
    ],
@@ -1946,8 +1946,8 @@
    "issue": 173,
    "why": "The view is changed before the world has accepted the step.",
    "file": "web/support/cell-publication.js",
-   "find": "        receipt=world.step(commands,{...stepOptions,spawns:[...stepOptions.spawns??[],...births],despawns:[...stepOptions.despawns??[],...removals]});\n",
-   "replace": "        for(const row of change.added)if(!row.replaces)view.show(row.cell,row.resource.visual);\n        receipt=world.step(commands,{...stepOptions,spawns:[...stepOptions.spawns??[],...births],despawns:[...stepOptions.despawns??[],...removals]});\n",
+   "find": "      act(taken);\n",
+   "replace": "      for(const row of taken)if(!row.replaces)view.show(row.cell,row.resource.item.visual);\n      act(taken);\n",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -1960,8 +1960,8 @@
    "issue": 173,
    "why": "A new view of a resident cell asks the world for a new body.",
    "file": "web/support/cell-publication.js",
-   "find": "change.added.filter(row=>!row.replaces&&row.resource.body!==null)",
-   "replace": "change.added.filter(row=>row.resource.body!==null)",
+   "find": "laid=added.filter(relaid)",
+   "replace": "laid=added",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -1974,8 +1974,8 @@
    "issue": 173,
    "why": "A cell leaves the view but its body stays in the world.",
    "file": "web/support/cell-publication.js",
-   "find": "const removals=change.removed.filter(row=>row.resource.body!==null)",
-   "replace": "const removals=change.removed.filter(()=>false)",
+   "find": "[...removed.map(row=>row.resource),...laid.map(row=>row.replaces)]",
+   "replace": "laid.map(row=>row.replaces)",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -1988,8 +1988,8 @@
    "issue": 173,
    "why": "A cell leaves the world but stays on stage.",
    "file": "web/support/cell-publication.js",
-   "find": "for(const row of change.removed){shown.delete(key(row.cell));onStage('hide',row.cell,row.resource.visual);}",
-   "replace": "for(const row of change.removed){shown.delete(key(row.cell));}",
+   "find": "for(const {cell,resource:{item}} of change.removed){items.delete(keyOf(cell));hide(item);}",
+   "replace": "for(const {cell} of change.removed)items.delete(keyOf(cell));",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2002,8 +2002,8 @@
    "issue": 173,
    "why": "A replacement is put on stage beside the view it replaces.",
    "file": "web/support/cell-publication.js",
-   "find": "          if(row.replaces)onStage('swap',row.cell,row.resource.visual,row.replaces.visual);\n          else onStage('show',row.cell,row.resource.visual);",
-   "replace": "          onStage('show',row.cell,row.resource.visual);",
+   "find": "reason=call('swap',cell,item.visual,there.visual,at(cell));",
+   "replace": "reason=call('show',cell,item.visual,at(cell));",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2016,8 +2016,8 @@
    "issue": 173,
    "why": "A view that throws breaks the step after the world has advanced.",
    "file": "web/support/cell-publication.js",
-   "find": "    try{view[name](cell,...args);}\n    catch(error){faults.push({tick:lastTick,cell:[...cell],call:name,reason:String(error?.message??error)});}",
-   "replace": "    view[name](cell,...args);",
+   "find": "    try{view[name](cell,...args);return null;}\n    catch(error){const reason=said(error);faults.push({tick,cell:[...cell],call:name,reason});return reason;}",
+   "replace": "    view[name](cell,...args);return null;",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2030,8 +2030,8 @@
    "issue": 173,
    "why": "A new revision of a resident cell takes the loading slot of a cell that is arriving.",
    "file": "web/support/cell-residency.js",
-   "find": "const noSlot=!row.resident&&arriving()>=maxLoading;",
-   "replace": "const noSlot=count('loading')>=maxLoading;",
+   "find": "const noSlot=row.resident?replacing>=maxReplacing:arriving>=maxLoading;",
+   "replace": "const noSlot=loadings.size>=maxLoading;",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2044,8 +2044,8 @@
    "issue": 173,
    "why": "A new revision of a resident cell is counted as one more cell, and retires a spare one.",
    "file": "web/support/cell-residency.js",
-   "find": "const noRoom=row.resident?replacing()>=maxReplacing:occupied()>=maxResident;",
-   "replace": "const noRoom=held()>=maxResident;",
+   "find": "const noPlace=!row.resident&&occupied>=maxResident,",
+   "replace": "const noPlace=residents.size+loadings.size+readies.size>=maxResident,",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2058,8 +2058,8 @@
    "issue": 173,
    "why": "A cell that only waits for a loading slot retires a spare cell.",
    "file": "web/support/cell-residency.js",
-   "find": "          if(noRoom&&!row.resident)crowded++;\n",
-   "replace": "          crowded++;\n",
+   "find": "if(noPlace||noMemory)crowd.push({row,need,cell:noPlace?1:0});",
+   "replace": "crowd.push({row,need,cell:maxResident});",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2072,7 +2072,7 @@
    "issue": 173,
    "why": "A result that arrives after its request was cancelled is installed.",
    "file": "web/support/cell-residency.js",
-   "find": "      if(row.loading?.token!==mine){stats.discarded++;release(resource);return;}\n",
+   "find": "      if(row.loading?.token!==mine){stats.discarded++;release({resource});return;}\n",
    "replace": "",
    "tests": [
     "test/cell-residency.test.mjs"
@@ -2086,8 +2086,8 @@
    "issue": 173,
    "why": "A replacement that fails takes the resident version with it.",
    "file": "web/support/cell-residency.js",
-   "find": "      row.loading=undefined;\n      row.failed=String(error?.message??error);",
-   "replace": "      row.loading=undefined;row.resident=undefined;\n      row.failed=String(error?.message??error);",
+   "find": "      settle(row);\n      report(row,{revision,level},String(error?.message??error));",
+   "replace": "      settle(row);if(row.resident)drop(row,'resident');\n      report(row,{revision,level},String(error?.message??error));",
    "tests": [
     "test/cell-publication.test.mjs",
     "test/cell-residency.test.mjs"
@@ -2102,8 +2102,8 @@
    "issue": 173,
    "why": "What a cell held is never released.",
    "file": "web/support/cell-residency.js",
-   "find": "const release=resource=>{stats.disposed++;resource.dispose();};",
-   "replace": "const release=resource=>{stats.disposed++;};",
+   "find": "const release=({resource})=>{stats.disposed++;resource.dispose();};",
+   "replace": "const release=()=>{stats.disposed++;};",
    "tests": [
     "test/cell-publication.test.mjs"
    ],
@@ -2116,8 +2116,8 @@
    "issue": 173,
    "why": "A cell leaves the view but its body stays: in a real browser the world refuses its rebirth and the journey stops.",
    "file": "web/support/cell-publication.js",
-   "find": "const removals=change.removed.filter(row=>row.resource.body!==null)",
-   "replace": "const removals=change.removed.filter(()=>false)",
+   "find": "[...removed.map(row=>row.resource),...laid.map(row=>row.replaces)]",
+   "replace": "laid.map(row=>row.replaces)",
    "command": [
     "node",
     "scripts/cell-streaming-browser.cjs"
@@ -2131,8 +2131,8 @@
    "issue": 173,
    "why": "What a cell held is never released: in a real browser, WebGL objects are left behind.",
    "file": "web/support/cell-residency.js",
-   "find": "const release=resource=>{stats.disposed++;resource.dispose();};",
-   "replace": "const release=resource=>{stats.disposed++;};",
+   "find": "const release=({resource})=>{stats.disposed++;resource.dispose();};",
+   "replace": "const release=()=>{stats.disposed++;};",
    "command": [
     "node",
     "scripts/cell-streaming-browser.cjs"
@@ -2146,8 +2146,8 @@
    "issue": 173,
    "why": "A finer view delays the collision of a cell that is arriving: the page no longer produces the world of Node.",
    "file": "web/support/cell-residency.js",
-   "find": "const noSlot=!row.resident&&arriving()>=maxLoading;",
-   "replace": "const noSlot=count('loading')>=maxLoading;",
+   "find": "const noSlot=row.resident?replacing>=maxReplacing:arriving>=maxLoading;",
+   "replace": "const noSlot=loadings.size>=maxLoading;",
    "command": [
     "node",
     "scripts/cell-streaming-browser.cjs"
@@ -6381,8 +6381,8 @@
    "issue": 306,
    "why": "The joints of a born assembly are checked with the poses of the document instead of those of the birth.",
    "file": "web/src/world.js",
-   "find": "          joining.set(index,[adding.get(j.a)??authoredPose(j.a),adding.get(j.b)??authoredPose(j.b)]);",
-   "replace": "          joining.set(index,[authoredPose(j.a),authoredPose(j.b)]);",
+   "find": "joining.set(index,[adding.get(j.a)??standing(j.a,origin),adding.get(j.b)??standing(j.b,origin)]);",
+   "replace": "joining.set(index,[standing(j.a,origin),standing(j.b,origin)]);",
    "tests": [
     "test/entity-assemblies.test.mjs"
    ],
@@ -6580,8 +6580,8 @@
    "issue": 306,
    "why": "Any body of the document serves as a model.",
    "file": "web/src/world.js",
-   "find": "    const isModel=id=>reserved.has(id)&&!streamed.has(id)&&!assemblies.has(id);",
-   "replace": "    const isModel=id=>authoredBodies.has(id);",
+   "find": "const isModel=id=>reserved.has(id)&&!assemblies.has(id);",
+   "replace": "const isModel=id=>authoredBodies.has(id);",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -6595,8 +6595,8 @@
    "issue": 306,
    "why": "Identities are admitted beyond 256 bodies.",
    "file": "web/src/world.js",
-   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||colliderCount+copies>MAX_COLLIDERS)",
-   "replace": "      if(colliderCount+copies>MAX_COLLIDERS)",
+   "find": "if(loose>MAX_BODIES||still>MAX_PUBLISHED||",
+   "replace": "if(still>MAX_PUBLISHED||",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -6609,8 +6609,8 @@
    "issue": 306,
    "why": "The budget does not count the bodies that leave in the same tick.",
    "file": "web/src/world.js",
-   "find": "      if(world.props.size-removing.size+adding.size>MAX_BODIES||",
-   "replace": "      if(world.props.size+adding.size>MAX_BODIES||",
+   "find": "let loose=world.props.size-removing.size+adding.size,",
+   "replace": "let loose=world.props.size+adding.size,",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -6651,8 +6651,8 @@
    "issue": 306,
    "why": "The world keeps the birth of every identity it has seen.",
    "file": "web/src/world.js",
-   "find": "sceneNodes.delete(id);dynamicBodies.delete(id);births.delete(id);}",
-   "replace": "sceneNodes.delete(id);dynamicBodies.delete(id);}",
+   "find": "published.delete(id);births.delete(id);}",
+   "replace": "published.delete(id);}",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -6665,8 +6665,8 @@
    "issue": 306,
    "why": "The world keeps the removal of every identity it has seen.",
    "file": "web/src/world.js",
-   "find": "      for(const event of despawned)if(!admitted.has(event.id))tombstones.set(event.id,structuredClone(event));",
-   "replace": "      for(const event of despawned)tombstones.set(event.id,structuredClone(event));",
+   "find": "        if(admitted.has(id))continue;\n        tombstones.set(id,structuredClone(event));",
+   "replace": "        tombstones.set(id,structuredClone(event));",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -6694,8 +6694,8 @@
    "issue": 306,
    "why": "A checkpoint does not say which body an admitted identity copies.",
    "file": "web/src/world.js",
-   "find": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like})});",
-   "replace": "births.set(id,{id,tick:tickNow()});",
+   "find": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{})});",
+   "replace": "births.set(id,{id,tick:tickNow(),...(at?{at}:{})});",
    "tests": [
     "test/entity-admission.test.mjs"
    ],
@@ -7381,7 +7381,7 @@
    "issue": 308,
    "why": "A moving body is put where the document says, not where it is.",
    "file": "web/src/navmesh.js",
-   "find": "    if(world){const pose=world.pose(id);return pose&&{position:pose.position,rotation:unit(pose.rotation)};}\n",
+   "find": "    if(world){const pose=world.pose(id);return pose&&{position:frameIn(world).to(pose.position),rotation:unit(pose.rotation)};}\n",
    "replace": "",
    "tests": [
     "--test-name-pattern=^a mesh is plain data",
@@ -7750,8 +7750,8 @@
    "issue": 321,
    "why": "The native runner puts to sleep a body told never to sleep.",
    "file": "crates/native-world/src/lib.rs",
-   "find": "                .can_sleep(b.can_sleep.is_none() && !driven.contains(b.id.as_str()))",
-   "replace": "                .can_sleep(!driven.contains(b.id.as_str()))",
+   "find": ".can_sleep(b.can_sleep.is_none() && !driven)",
+   "replace": ".can_sleep(!driven)",
    "command": [
     "sh",
     "-c",
@@ -7766,8 +7766,8 @@
    "issue": 321,
    "why": "The native runner builds a large slab as a cuboid where the World builds a mesh.",
    "file": "crates/native-world/src/lib.rs",
-   "find": "                    Some(half_extents) => mesh_box(half_extents)?,",
-   "replace": "                    Some([x, y, z]) => ColliderBuilder::cuboid(x as f32, y as f32, z as f32),",
+   "find": "                Some(half_extents) => mesh_box(half_extents)?,",
+   "replace": "                Some([x, y, z]) => ColliderBuilder::cuboid(x as f32, y as f32, z as f32),",
    "command": [
     "sh",
     "-c",
@@ -11183,8 +11183,8 @@
    "issue": 328,
    "why": "A body that moves is asked for where it was at the first query.",
    "file": "web/src/world-queries.js",
-   "find": "if(was.moves)was.parts.forEach(place);",
-   "replace": "",
+   "find": "if(was.moves||everywhere)was.parts.forEach(place);",
+   "replace": "if(everywhere)was.parts.forEach(place);",
    "tests": [
     "test/world-exact-queries.test.mjs",
     "test/world-query-families.test.mjs"
@@ -11212,8 +11212,8 @@
    "issue": 328,
    "why": "A grid of heights is stretched to a square.",
    "file": "web/src/physics.js",
-   "find": "{x:shape.size[0],y:1,z:shape.size[1]}",
-   "replace": "{x:shape.size[0],y:1,z:shape.size[0]}",
+   "find": "{x:size[0]*nx/cells[0],y:1,z:size[1]*nz/cells[1]}",
+   "replace": "{x:size[0]*nx/cells[0],y:1,z:size[0]*nz/cells[1]}",
    "tests": [
     "test/world-surfaces.test.mjs"
    ],
@@ -11254,8 +11254,8 @@
    "issue": 328,
    "why": "A body turns, and the queries read its surface unturned.",
    "file": "web/src/world-queries.js",
-   "find": "const corner=plus(solid.position,turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]));",
-   "replace": "const corner=plus(solid.position,[vertices[i],vertices[i+1],vertices[i+2]]);",
+   "find": "const corner=turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]);",
+   "replace": "const corner=[vertices[i],vertices[i+1],vertices[i+2]];",
    "tests": [
     "test/world-surfaces.test.mjs"
    ],
@@ -11324,8 +11324,8 @@
    "issue": 328,
    "why": "The first walk of a native actor finds nothing around it: no step of no duration before.",
    "file": "crates/native-world/src/lib.rs",
-   "find": "    physics.integration_parameters.dt = 0.;\n    physics.step();\n",
-   "replace": "    physics.integration_parameters.dt = 0.;\n",
+   "find": "    settle(&mut physics, 1);\n    let faces: BTreeMap<_, _> = surfaces",
+   "replace": "    let faces: BTreeMap<_, _> = surfaces",
    "command": [
     "sh",
     "-c",
@@ -11382,7 +11382,7 @@
    ],
    "fails": [
     "not ok 2 - the native runner answers the same scene as written by hand",
-    "not ok 6 - queries of every kind"
+    "not ok 7 - queries of every kind"
    ]
   },
   {
@@ -11398,7 +11398,7 @@
     "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
    ],
    "fails": [
-    "not ok 6 - queries of every kind"
+    "not ok 7 - queries of every kind"
    ]
   },
   {
@@ -11414,7 +11414,7 @@
     "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap test/native-families.test.mjs"
    ],
    "fails": [
-    "not ok 6 - queries of every kind"
+    "not ok 7 - queries of every kind"
    ]
   },
   {
@@ -11525,8 +11525,8 @@
    "issue": 328,
    "why": "A cylinder that comes from under a sheet is held below it.",
    "file": "web/src/cylinder-hold.js",
-   "find": "    if(!hit||hit.featureId!==0)return null;\n",
-   "replace": "    if(!hit)return null;\n",
+   "find": "return hit&&hit.featureId===0?{distance",
+   "replace": "return hit?{distance",
    "tests": [
     "test/sheet-motion.test.mjs"
    ],
@@ -11681,6 +11681,1591 @@
    ],
    "fails": [
     "a drum that reports is asked nothing while it rests"
+   ]
+  },
+  {
+   "id": "levels-without-margin",
+   "issue": 330,
+   "why": "A cell is made coarser as soon as it is farther than its level: no margin.",
+   "file": "web/support/cell-residency.js",
+   "find": "return now===undefined||finest<=now||d>radii[now]+keepRadius-loadRadius?finest:now;",
+   "replace": "return finest;",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "a cell is as fine as it is near"
+   ]
+  },
+  {
+   "id": "levels-empty-cell-waits-for-its-own",
+   "issue": 330,
+   "why": "What comes for an empty cell at another level than wanted now is thrown away.",
+   "file": "web/support/cell-residency.js",
+   "find": "revision===row.revision&&(!row.resident||level===row.want);",
+   "replace": "revision===row.revision&&level===row.want;",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "a level that nobody wants any more is not waited for"
+   ]
+  },
+  {
+   "id": "levels-failure-of-one-is-of-all",
+   "issue": 330,
+   "why": "A level that failed is asked for again at every pump.",
+   "file": "web/support/cell-residency.js",
+   "find": "||row.withdrawn||row.failed===version({revision:row.revision,level:row.want}))continue;",
+   "replace": "||row.withdrawn)continue;",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "a level that nobody wants any more is not waited for"
+   ]
+  },
+  {
+   "id": "memory-fine-before-coarse",
+   "issue": 330,
+   "why": "Memory goes to the finest of the nearest first, and nothing is left for those farther.",
+   "file": "web/support/cell-residency.js",
+   "find": "take(need);row.finest=row.want;row.want=coarsest;",
+   "replace": "take(need);row.finest=row.want;row.want=coarsest;{const best=expected(row,row.finest), more=kind=>(best[kind]??0)-(least[kind]??0);if(fits(more)){take(more);row.want=row.finest;row.finest=coarsest;}}",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "memory has a budget"
+   ]
+  },
+  {
+   "id": "memory-one-level-or-none",
+   "issue": 330,
+   "why": "A cell whose finest level does not fit is left at its coarsest, though one between would.",
+   "file": "web/support/cell-residency.js",
+   "find": "if(fits(need)){take(need);row.want=level;break;}",
+   "replace": "if(fits(need)){take(need);row.want=level;}break;",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "memory has a budget"
+   ]
+  },
+  {
+   "id": "memory-too-big-is-loaded-again",
+   "issue": 330,
+   "why": "A cell that is bigger than all the memory there is is taken as if it fitted.",
+   "file": "web/support/cell-residency.js",
+   "find": "        for(const [kind,most] of limits)if(real[kind]>most)throw new RangeError('the cell takes '+real[kind]+' bytes of '+kind+' and all of them may take '+most);\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "one that alone is too big is told"
+   ]
+  },
+  {
+   "id": "memory-told-beforehand-ignored",
+   "issue": 330,
+   "why": "How big a cell is going to be is asked for and not used.",
+   "file": "web/support/cell-residency.js",
+   "find": "readBytes(bytesOf?.([...row.cell],{revision:row.revision,...(levels?{level}:{})})??seen[level])",
+   "replace": "readBytes(seen[level])",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "one that alone is too big is told"
+   ]
+  },
+  {
+   "id": "centres-only-the-first",
+   "issue": 330,
+   "why": "Only the first of those who move is given ground.",
+   "file": "web/support/cell-residency.js",
+   "find": "next.some((cell,k)=>cell[0]!==foci[k][0]||cell[1]!==foci[k][1])){foci=next;",
+   "replace": "next.some((cell,k)=>cell[0]!==foci[k][0]||cell[1]!==foci[k][1])){foci=next.slice(0,1);",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "several who move"
+   ]
+  },
+  {
+   "id": "publishes-all-at-once",
+   "issue": 330,
+   "why": "A commit publishes all that is ready, whatever one tick takes.",
+   "file": "web/support/cell-residency.js",
+   "find": "        if(incoming.length>=publish)break;\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "so many at a time"
+   ]
+  },
+  {
+   "id": "retires-all-at-once",
+   "issue": 330,
+   "why": "A commit takes out all that is to leave, whatever one tick takes.",
+   "file": "web/support/cell-residency.js",
+   "find": "      if(leaving.length>retire)leaving.sort((a,b)=>order(b,a)).splice(Math.max(0,retire));\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "so many at a time"
+   ]
+  },
+  {
+   "id": "publishes-the-farthest-first",
+   "issue": 330,
+   "why": "What is ready comes in the order of its cells, not nearest first.",
+   "file": "web/support/cell-residency.js",
+   "find": "waiting.sort((a,b)=>a.grows-b.grows||order(a.row,b.row))",
+   "replace": "waiting.sort((a,b)=>a.grows-b.grows||order(b.row,a.row))",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "so many at a time"
+   ]
+  },
+  {
+   "id": "refused-takes-the-old-with-it",
+   "issue": 330,
+   "why": "What the host refuses takes the version that was there with it.",
+   "file": "web/support/cell-residency.js",
+   "find": "drop(row,'ready');report(row,candidate,reason);",
+   "replace": "drop(row,'ready');if(row.resident)drop(row,'resident');report(row,candidate,reason);",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "what the host refuses is released"
+   ]
+  },
+  {
+   "id": "refused-is-asked-for-again",
+   "issue": 330,
+   "why": "A version that was refused is asked for again at once.",
+   "file": "web/support/cell-residency.js",
+   "find": "drop(row,'ready');report(row,candidate,reason);\n          failed.push(failures.pop());",
+   "replace": "drop(row,'ready');report(row,candidate,reason);row.failed=undefined;\n          failed.push(failures.pop());",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "what the host refuses is released"
+   ]
+  },
+  {
+   "id": "withdrawn-stays",
+   "issue": 330,
+   "why": "A cell that the host withdraws stays.",
+   "file": "web/support/cell-residency.js",
+   "find": "      row.evict=row.withdrawn=true;\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "what the host refuses is released"
+   ]
+  },
+  {
+   "id": "stream-asks-in-the-old-frame",
+   "issue": 330,
+   "why": "Ground is born where it would be in the frame of the document, not in that of the tick.",
+   "file": "web/support/cell-publication.js",
+   "find": "...(position?{position:position.map((v,k)=>v-origin[k])}:{})",
+   "replace": "...(position?{position}:{})",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "three kilometres at the speed of a train"
+   ]
+  },
+  {
+   "id": "stream-never-recentres",
+   "issue": 330,
+   "why": "The frame stays where it was, however far whoever moves has gone.",
+   "file": "web/support/cell-publication.js",
+   "find": "return {now,origin:[Math.round(point[0]),now[1],Math.round(point[1])]};",
+   "replace": "return {now,origin:now};",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "three kilometres at the speed of a train"
+   ]
+  },
+  {
+   "id": "stream-view-not-moved",
+   "issue": 330,
+   "why": "The view stays where it was when the frame moves.",
+   "file": "web/support/cell-publication.js",
+   "find": "if(view.move&&elsewhere(frame.now,origin))",
+   "replace": "if(false)",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "whatever is seen, from however far"
+   ]
+  },
+  {
+   "id": "stream-view-shown-in-the-old-frame",
+   "issue": 330,
+   "why": "What is shown in the tick of a recentring is put where it was in the frame before.",
+   "file": "web/support/cell-publication.js",
+   "find": "tick=now;origin=frame.origin;",
+   "replace": "tick=now;origin=frame.now;",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "whatever is seen, from however far"
+   ]
+  },
+  {
+   "id": "publisher-unseen-stays-solid",
+   "issue": 330,
+   "why": "A cell that nobody sees stays in the world.",
+   "file": "web/support/cell-publication.js",
+   "find": "for(const {cell,reason} of lost)residency.withdraw(cell,reason);",
+   "replace": "",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a cell that nobody sees is taken out of the world as well"
+   ]
+  },
+  {
+   "id": "publisher-stage-not-asked",
+   "issue": 330,
+   "why": "What a view refuses beforehand is laid all the same.",
+   "file": "web/support/cell-publication.js",
+   "find": "reason=view.stage?call('stage',",
+   "replace": "reason=view.stage?(()=>null)('stage',",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a cell that nobody sees is taken out of the world as well"
+   ]
+  },
+  {
+   "id": "publisher-swap-that-fails-hides",
+   "issue": 330,
+   "why": "A new version that cannot be shown takes the one that is there off stage.",
+   "file": "web/support/cell-publication.js",
+   "find": "else if(relaid(row))hide(there);",
+   "replace": "else if(relaid(row)||hide(there)!==null)hide(there);",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a new version that cannot be shown leaves the old one"
+   ]
+  },
+  {
+   "id": "publisher-old-view-on-new-ground",
+   "issue": 330,
+   "why": "The view of ground that has gone stays when that of the new cannot be shown.",
+   "file": "web/support/cell-publication.js",
+   "find": "else if(relaid(row))hide(there);\n          else{refused",
+   "replace": "else{refused",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a new version that cannot be shown leaves the old one"
+   ]
+  },
+  {
+   "id": "publisher-new-ground-forgets-the-old",
+   "issue": 330,
+   "why": "New ground is laid and the old stays under it.",
+   "file": "web/support/cell-publication.js",
+   "find": "[...removed.map(row=>row.resource),...laid.map(row=>row.replaces)]",
+   "replace": "removed.map(row=>row.resource)",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a new version that cannot be shown leaves the old one"
+   ]
+  },
+  {
+   "id": "publisher-same-ground-laid-again",
+   "issue": 330,
+   "why": "Another view of the same ground lays it again.",
+   "file": "web/support/cell-publication.js",
+   "find": "const relaid=row=>row.replaces?.spawn?.body!==row.resource.spawn?.body;",
+   "replace": "const relaid=()=>true;",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a new version that cannot be shown leaves the old one"
+   ]
+  },
+  {
+   "id": "view-released-on-stage",
+   "issue": 330,
+   "why": "What could not be taken off stage is released all the same.",
+   "file": "web/support/cell-publication.js",
+   "find": "release(){if(this.shown)stuck.add(this);else free();}",
+   "replace": "release(){free();}",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "what a view cannot take off, or cannot move, is not forgotten"
+   ]
+  },
+  {
+   "id": "view-hidden-once",
+   "issue": 330,
+   "why": "What could not be taken off stage is not tried again.",
+   "file": "web/support/cell-publication.js",
+   "find": "      for(const item of [...stuck])if(quietly(item)){item.shown=false;stuck.delete(item);item.free();}\n",
+   "replace": "",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "what a view cannot take off, or cannot move, is not forgotten"
+   ]
+  },
+  {
+   "id": "batch-forgets-the-host",
+   "issue": 330,
+   "why": "The births and removals of the host are not counted among those of the tick.",
+   "file": "web/support/cell-publication.js",
+   "find": "const publish=Math.max(0,Math.min(most,BATCH-spawns.length,Math.floor((BATCH-despawns.length)/2)));",
+   "replace": "const publish=Math.max(0,Math.min(most,BATCH));",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "one tick takes thirty-two births and thirty-two removals"
+   ]
+  },
+  {
+   "id": "batch-removes-without-count",
+   "issue": 330,
+   "why": "As much ground leaves as wants to, whatever one tick takes.",
+   "file": "web/support/cell-publication.js",
+   "find": "retire:Math.max(0,BATCH-despawns.length-publish)",
+   "replace": "retire:Infinity",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "one tick takes thirty-two births and thirty-two removals"
+   ]
+  },
+  {
+   "id": "follow-in-the-frame-of-now",
+   "issue": 330,
+   "why": "Who moves is followed where the frame says, not where the document does.",
+   "file": "web/support/cell-publication.js",
+   "find": "return [pose.position[0]+origin[0],pose.position[2]+origin[2]];",
+   "replace": "return [pose.position[0],pose.position[2]];",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "ground for all who need it, told by the world"
+   ]
+  },
+  {
+   "id": "ground-kept-twice",
+   "issue": 330,
+   "why": "The loader’s heights are kept once the world has its own.",
+   "file": "web/support/cell-publication.js",
+   "find": "if(resource.made.spawn)resource.made.spawn=null;}",
+   "replace": "}",
+   "tests": [
+    "test/cell-memory.test.mjs"
+   ],
+   "fails": [
+    "what 441 tiles of ground and 841 of a view take is what they say, 64 cells across"
+   ]
+  },
+  {
+   "id": "levels-late-is-kept",
+   "issue": 330,
+   "why": "A finer version that nobody wants any more is still waited for.",
+   "file": "web/support/cell-residency.js",
+   "find": "if(!suits(row,row.loading??row.ready)||row.ready?.short&&!row.planned)cancel(row);",
+   "replace": "if(row.ready?.short&&!row.planned)cancel(row);",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "a level that nobody wants any more is not waited for"
+   ]
+  },
+  {
+   "id": "memory-budget-not-held-at-commit",
+   "issue": 330,
+   "why": "A version is published although there is no memory left for it.",
+   "file": "web/support/cell-residency.js",
+   "find": "        if(limits.some(([kind])=>more(row,kind)>0&&more(row,kind)>room[kind])){row.ready.short=stale=true;continue;}\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "cells that weigh more than was thought"
+   ]
+  },
+  {
+   "id": "memory-two-wait-for-each-other",
+   "issue": 330,
+   "why": "A cell that came, found no room and has no place in the plan stays there, and another waits for it to leave.",
+   "file": "web/support/cell-residency.js",
+   "find": "if(!suits(row,row.loading??row.ready)||row.ready?.short&&!row.planned)cancel(row);",
+   "replace": "if(!suits(row,row.loading??row.ready))cancel(row);",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "cells that weigh more than was thought"
+   ]
+  },
+  {
+   "id": "memory-not-given-back",
+   "issue": 330,
+   "why": "What a cell held in memory is still counted once it is gone.",
+   "file": "web/support/cell-residency.js",
+   "find": "    tally(held,bytes,-1);\n    row[which]=undefined;",
+   "replace": "    row[which]=undefined;",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "memory has a budget"
+   ]
+  },
+  {
+   "id": "stream-view-decides-for-the-ground",
+   "issue": 330,
+   "why": "Ground is taken up where its view could not be shown.",
+   "file": "web/support/cell-publication.js",
+   "find": "for(const {cell,reason} of lost)sight.withdraw(cell,reason);",
+   "replace": "for(const {cell,reason} of lost){sight.withdraw(cell,reason);earth.withdraw(cell,reason);}",
+   "tests": [
+    "test/cell-streams.test.mjs"
+   ],
+   "fails": [
+    "a cell that nobody sees is taken out of the world as well"
+   ]
+  },
+  {
+   "id": "memory-what-it-weighed-forgotten",
+   "issue": 330,
+   "why": "What a cell weighed when it was here is not remembered: it is loaded, found too big and loaded again, without end.",
+   "file": "web/support/cell-residency.js",
+   "find": "      (row.weighs??=[])[level]=real;\n",
+   "replace": "",
+   "tests": [
+    "test/cell-levels.test.mjs"
+   ],
+   "fails": [
+    "cells that weigh more than was thought"
+   ]
+  },
+  {
+   "id": "tile-checksum-not-read",
+   "issue": 330,
+   "why": "A tile that was changed on its way is read as it is.",
+   "file": "web/support/cell-tiles.js",
+   "find": "  if(checksum(bytes)!==view.getUint32(36,true))fail('its checksum is wrong');\n",
+   "replace": "",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a file cut short, changed on its way"
+   ]
+  },
+  {
+   "id": "tile-length-not-read",
+   "issue": 330,
+   "why": "A tile that was cut short, or goes on, is read as far as it goes.",
+   "file": "web/support/cell-tiles.js",
+   "find": "  if(bytes.length!==HEADER+length)fail('it is '+bytes.length+' bytes long, not '+(HEADER+length));\n",
+   "replace": "",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a file cut short, changed on its way"
+   ]
+  },
+  {
+   "id": "tile-zero-of-its-own",
+   "issue": 330,
+   "why": "Each tile counts its quanta from its own first height: two neighbours no longer say the same number at their border.",
+   "file": "web/support/cell-tiles.js",
+   "find": "units[n]=Math.round(heights[n]/quantum);",
+   "replace": "units[n]=Math.round(heights[0]/quantum)+Math.round((heights[n]-heights[0])/quantum);",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a tile comes back as whole quanta",
+    "two tiles that share a border say the same numbers there"
+   ]
+  },
+  {
+   "id": "tile-great-residues-cut",
+   "issue": 330,
+   "why": "A height far from what its neighbours say is written on as few bits as the others.",
+   "file": "web/support/cell-tiles.js",
+   "find": "else{put(2**ESCAPE-1,ESCAPE);put(residues[n],32);}",
+   "replace": "else{put(2**ESCAPE-1,ESCAPE);put(residues[n],16);put(0,16);}",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a tile comes back as whole quanta"
+   ]
+  },
+  {
+   "id": "tile-mesh-cut-the-other-way",
+   "issue": 330,
+   "why": "A view cuts the cells along the other diagonal than the world.",
+   "file": "web/support/cell-tiles.js",
+   "find": "out.set([a,a+1,b,a+1,b+1,b],at);",
+   "replace": "out.set([a,a+1,b+1,a,b+1,b],at);",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "what is seen of the finest level is what the world collides with"
+   ]
+  },
+  {
+   "id": "tile-normals-stop-at-the-border",
+   "issue": 330,
+   "why": "Normals look at one side only at the border of a tile that has an apron: light breaks there.",
+   "file": "web/support/cell-tiles.js",
+   "find": "w=apron||i?i-1:i, e=apron||i<nx?i+1:i,",
+   "replace": "w=i?i-1:i, e=i<nx?i+1:i,",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "two tiles that share a border say the same numbers there"
+   ]
+  },
+  {
+   "id": "tile-skirt-of-the-corners",
+   "issue": 330,
+   "why": "A skirt is measured at the corners only.",
+   "file": "web/support/cell-tiles.js",
+   "find": "for(let n=0;n<=cells[1-side];n++){\n      let low",
+   "replace": "for(let n=0;n<=cells[1-side];n+=cells[1-side]){\n      let low",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a skirt closes what two levels leave open between them"
+   ]
+  },
+  {
+   "id": "tile-skirt-faces-in",
+   "issue": 330,
+   "why": "The triangles of a skirt face the inside.",
+   "file": "web/support/cell-tiles.js",
+   "find": "out.set([a,c,b,b,c,d],at);",
+   "replace": "out.set([a,b,c,b,d,c],at);",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a skirt closes what two levels leave open between them"
+   ]
+  },
+  {
+   "id": "tile-skirt-ends-where-the-other-begins",
+   "issue": 330,
+   "why": "A skirt has nothing to spare: light goes through between two roundings.",
+   "file": "web/support/cell-tiles.js",
+   "find": "const HEM=.05;",
+   "replace": "const HEM=0;",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "what is seen of the finest level is what the world collides with"
+   ]
+  },
+  {
+   "id": "tile-list-too-short",
+   "issue": 330,
+   "why": "A tile of more than 65,535 vertices is drawn with numbers of sixteen bits.",
+   "file": "web/support/cell-tiles.js",
+   "find": "(count+border>65535?Uint32Array:Uint16Array)",
+   "replace": "Uint16Array",
+   "tests": [
+    "test/cell-tiles.test.mjs"
+   ],
+   "fails": [
+    "a skirt closes what two levels leave open between them"
+   ]
+  },
+  {
+   "id": "loader-copies-what-it-hands-over",
+   "issue": 330,
+   "why": "The worker copies the heights it hands over and keeps its own.",
+   "file": "web/support/cell-work.js",
+   "find": "post(answer,[...(heights?[grid.buffer]:[]),",
+   "replace": "post(answer,[",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "every array of an answer is handed over"
+   ]
+  },
+  {
+   "id": "loader-abort-stays-on-the-wire",
+   "issue": 330,
+   "why": "A request that is given up goes on being read.",
+   "file": "web/support/cell-loader.js",
+   "find": "stats.cancelled++;worker.post({cancel:id});reject(signal.reason);",
+   "replace": "stats.cancelled++;reject(signal.reason);",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "a request that is given up is given up at once"
+   ]
+  },
+  {
+   "id": "loader-reads-twice",
+   "issue": 330,
+   "why": "A file that was read a moment ago is read again.",
+   "file": "web/support/cell-work.js",
+   "find": "if(!cache.has(url))keep(url,bytes,maxCached);",
+   "replace": "",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "the same tiles from a disk and from a network"
+   ]
+  },
+  {
+   "id": "loader-tries-a-missing-file-again",
+   "issue": 330,
+   "why": "A file that is not there is asked for three times.",
+   "file": "web/support/cell-fetch.js",
+   "find": "{again:response.status>=500||response.status===429||response.status===408}",
+   "replace": "{again:true}",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "what may pass is tried again"
+   ]
+  },
+  {
+   "id": "loader-does-not-try-again",
+   "issue": 330,
+   "why": "What may pass is told at once.",
+   "file": "web/support/cell-work.js",
+   "find": "if(signal.aborted||!error?.again||tries>=retries)throw error;",
+   "replace": "throw error;",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "what may pass is tried again"
+   ]
+  },
+  {
+   "id": "loader-tries-again-at-once",
+   "issue": 330,
+   "why": "A server that is down is asked again without waiting.",
+   "file": "web/support/cell-work.js",
+   "find": "await pause(backoff*2**tries++);",
+   "replace": "tries++;",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "what may pass is tried again"
+   ]
+  },
+  {
+   "id": "loader-tries-as-soon-each-time",
+   "issue": 330,
+   "why": "Each try waits no longer than the one before.",
+   "file": "web/support/cell-work.js",
+   "find": "await pause(backoff*2**tries++);",
+   "replace": "await pause(backoff);tries++;",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "what may pass is tried again"
+   ]
+  },
+  {
+   "id": "loader-believes-what-was-changed",
+   "issue": 330,
+   "why": "A file that was changed on its way is not asked for again.",
+   "file": "web/support/cell-work.js",
+   "find": "try{tile=decodeTile(bytes);}catch(error){throw Object.assign(error,{again:true});}",
+   "replace": "tile=decodeTile(bytes);",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "what may pass is tried again"
+   ]
+  },
+  {
+   "id": "loader-waits-for-a-dead-worker",
+   "issue": 330,
+   "why": "What a worker was doing when it died is never answered.",
+   "file": "web/support/cell-loader.js",
+   "find": "for(const [id,row] of [...pending])if(row.worker===made){finish(id,made);stats.failed++;row.reject(new Error('cell loader: '+String(error?.message??error)));}",
+   "replace": "",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "a worker that dies takes only what it was doing"
+   ]
+  },
+  {
+   "id": "loader-keeps-a-dead-worker",
+   "issue": 330,
+   "why": "A worker that died is asked again.",
+   "file": "web/support/cell-loader.js",
+   "find": "if(pool[slot]===made)pool[slot]=null;",
+   "replace": "",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "a worker that dies takes only what it was doing"
+   ]
+  },
+  {
+   "id": "loader-works-where-it-is",
+   "issue": 330,
+   "why": "Tiles are decoded on the main thread.",
+   "file": "web/support/cell-loader.js",
+   "find": "const made=(workers?worker:here(read))();",
+   "replace": "const made=here(read)();",
+   "tests": [
+    "test/cell-loader.test.mjs"
+   ],
+   "fails": [
+    "the main thread does other things meanwhile"
+   ]
+  },
+  {
+   "id": "stage-list-of-each-tile",
+   "issue": 330,
+   "why": "Each tile has its own list of triangles.",
+   "file": "web/presentation/cell-three.js",
+   "find": "if(!lists.has(key))lists.set(",
+   "replace": "lists.set(",
+   "tests": [
+    "test/cell-three.test.mjs"
+   ],
+   "fails": [
+    "one list of triangles for all the tiles of as many cells"
+   ]
+  },
+  {
+   "id": "stage-list-goes-with-the-first",
+   "issue": 330,
+   "why": "The first tile that goes frees the triangles of all the others.",
+   "file": "web/presentation/cell-three.js",
+   "find": "        if(drawn&&--list.drawn>0)geometry.setIndex(null);\n",
+   "replace": "",
+   "tests": [
+    "test/cell-three.test.mjs"
+   ],
+   "fails": [
+    "one list of triangles for all the tiles of as many cells"
+   ]
+  },
+  {
+   "id": "stage-first-shown-when-turned-to",
+   "issue": 330,
+   "why": "A tile that is behind when it is shown is sent to the processor when one turns round.",
+   "file": "web/presentation/cell-three.js",
+   "find": "matrixAutoUpdate:false,frustumCulled:false,",
+   "replace": "matrixAutoUpdate:false,",
+   "tests": [
+    "test/cell-three.test.mjs"
+   ],
+   "fails": [
+    "a tile takes what it says, is sent when it is shown"
+   ]
+  },
+  {
+   "id": "frame-wakes-what-sleeps",
+   "issue": 330,
+   "why": "A recentring wakes everything that slept.",
+   "file": "web/src/physics.js",
+   "find": "    for(const body of asleep)body.sleep();\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "asleep means asleep"
+   ]
+  },
+  {
+   "id": "frame-places-by-difference",
+   "issue": 330,
+   "why": "What stands still is moved by the difference each time, and drifts by a rounding.",
+   "file": "web/src/physics.js",
+   "find": "body.setTranslation(point(place?place.map((v,k)=>v-origin[k]):at.map((v,k)=>v-by[k])),false);",
+   "replace": "body.setTranslation(point(at.map((v,k)=>v-by[k])),false);",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what does not move is where it was, to the bit"
+   ]
+  },
+  {
+   "id": "frame-forgets-the-fields",
+   "issue": 330,
+   "why": "The borders of height fields are looked for where they were in the frame before.",
+   "file": "web/src/physics.js",
+   "find": "    this.#fields.moved();\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what happens does not depend on where the frame is"
+   ]
+  },
+  {
+   "id": "lowest-told-from-the-frame",
+   "issue": 330,
+   "why": "A body leaves the world by its height in the frame, not in the document.",
+   "file": "web/src/physics.js",
+   "find": "p.y+oy<lowest&&p.y+oy<this.groundHeight(p.x+ox,p.z+oz)+lowest",
+   "replace": "p.y<lowest&&p.y<this.groundHeight(p.x+ox,p.z+oz)+lowest",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a frame may go up and down as well"
+   ]
+  },
+  {
+   "id": "tree-put-in-order-while-one-looks",
+   "issue": 330,
+   "why": "After a birth or a removal, one time in eight, nothing is found anywhere for a tick.",
+   "file": "web/src/physics.js",
+   "find": "      if(!this.#findsAnything())this.#advance(this.tickCount);\n",
+   "replace": "",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "whatever comes and goes far away"
+   ]
+  },
+  {
+   "id": "path-in-the-old-frame",
+   "issue": 330,
+   "why": "A lift goes on where its path would be if the frame had not moved.",
+   "file": "web/src/world.js",
+   "find": "setNextKinematicTranslation(pt(from(pathPosition(p.keys,current+1))));",
+   "replace": "setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a recentring moves nothing"
+   ]
+  },
+  {
+   "id": "birth-forgets-where-it-was",
+   "issue": 330,
+   "why": "What was born away from the zero of the document does not say where: back home it stands a rounding aside.",
+   "file": "web/src/world.js",
+   "find": ",...(at?{at}:{})});tombstones.delete(id);",
+   "replace": "});tombstones.delete(id);",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what does not move is where it was, to the bit"
+   ]
+  },
+  {
+   "id": "removal-told-from-the-old-frame",
+   "issue": 330,
+   "why": "Where something was last seen is told from the frame of that day.",
+   "file": "web/src/world.js",
+   "find": "      for(const event of tombstones.values())event.position=event.position.map((v,k)=>v-(origin[k]-before[k]));\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a frame may go up and down as well"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-receipt",
+   "issue": 330,
+   "why": "A receipt does not say that the frame has moved.",
+   "file": "web/src/world.js",
+   "find": "...(options.origin!==undefined||world.origin.some(Boolean)?{origin:[...world.origin]}:{}),commands",
+   "replace": "commands",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a recentring moves nothing"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-visible-state",
+   "issue": 330,
+   "why": "A world built from what anyone can read stands at the zero of the document.",
+   "file": "web/src/world.js",
+   "find": "if(visible.origin&&world.rebase(visible.origin,",
+   "replace": "if(false&&world.rebase(visible.origin,",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what happens does not depend on where the frame is"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-checkpoint",
+   "issue": 330,
+   "why": "A checkpoint does not say where the frame was.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "    ...(physics.origin.some(Boolean) ? {origin: [...physics.origin]} : {})",
+   "replace": "    ...{}",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a run is the same from a checkpoint or from its journal"
+   ]
+  },
+  {
+   "id": "birth-farther-than-numbers-go",
+   "issue": 330,
+   "why": "A birth is only as near as the document asks, not as the frame allows.",
+   "file": "web/src/world.js",
+   "find": "if(!vec(position??authored.position,3,-reach,reach))throw",
+   "replace": "if(false)throw",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "an origin that is none is refused"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-routes",
+   "issue": 330,
+   "why": "A route is checked where its document says, in a world whose frame has moved.",
+   "file": "web/src/navigation.js",
+   "find": "    return x||y||z?{to:p=>[p[0]+x,p[1]+y,p[2]+z],from:p=>[p[0]-x,p[1]-y,p[2]-z],turn:d=>d,unturn:d=>d}:frameOf();",
+   "replace": "    return frameOf();",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "whoever reads the world with its document goes on"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-scene",
+   "issue": 330,
+   "why": "What nothing simulates is drawn where the document says, beside what the world has moved.",
+   "file": "web/src/entities.js",
+   "find": "        position=position.map((v,k)=>v-origin[k]);\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "whoever reads the world with its document goes on"
+   ]
+  },
+  {
+   "id": "frame-not-in-the-motion",
+   "issue": 330,
+   "why": "A picture between two ticks flies from one frame to the other.",
+   "file": "web/src/scene.js",
+   "find": " shift([x,y,z]){\n",
+   "replace": " shift([x,y,z]){\n  x=y=z=0;\n",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "whoever reads the world with its document goes on"
+   ]
+  },
+  {
+   "id": "frame-shown-to-viewers",
+   "issue": 330,
+   "why": "A viewer on the network sees everyone jump when the frame moves.",
+   "file": "web/src/session.js",
+   "find": "[x,y,z]=[position[0]+ox,position[1]+oy,position[2]+oz]",
+   "replace": "[x,y,z]=position",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "whoever reads the world with its document goes on"
+   ]
+  },
+  {
+   "id": "field-holds-by-its-border",
+   "issue": 330,
+   "why": "A field holds with its border what comes from beside it, and throws it.",
+   "file": "web/src/height-fields.js",
+   "find": "return within||best!==null&&Math.abs(best.points[1][0])<half[0]-EDGE&&Math.abs(best.points[1][2])<half[1]-EDGE;",
+   "replace": "return within||best!==null;",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "across the borders of tiles everything goes on as over one ground"
+   ]
+  },
+  {
+   "id": "field-lets-through-who-comes-in",
+   "issue": 330,
+   "why": "A field does not hold what comes in over its border within one step.",
+   "file": "web/src/height-fields.js",
+   "find": "    if(first(field,centre,way))return true;\n",
+   "replace": "",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "what comes down over a border is held by the tile it comes to"
+   ]
+  },
+  {
+   "id": "field-ray-between-two",
+   "issue": 330,
+   "why": "A ray on the edge of two triangles goes through neither.",
+   "file": "web/src/height-fields.js",
+   "find": "if((u<0||v<0||w<0)&&(u>0||v>0||w>0))return;",
+   "replace": "if(!(u<0&&v<0&&w<0)&&!(u>0&&v>0&&w>0))return;",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "no ray falls between two cells"
+   ]
+  },
+  {
+   "id": "field-ray-of-the-backend",
+   "issue": 330,
+   "why": "Rays at a field are those of the backend, which fall between two cells.",
+   "file": "web/src/physics.js",
+   "find": "const fields=this.#fields.size>0, leaves",
+   "replace": "const fields=false, leaves",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "no ray falls between two cells"
+   ]
+  },
+  {
+   "id": "field-turned-read-straight",
+   "issue": 330,
+   "why": "A field that is turned is looked for as if it lay straight.",
+   "file": "web/src/height-fields.js",
+   "find": "field.straight=turn[3]===1;",
+   "replace": "field.straight=true;",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "turned or tilted, a field answers a ray and carries a body"
+   ]
+  },
+  {
+   "id": "field-apron-stretched",
+   "issue": 330,
+   "why": "A tile with an apron is squeezed so that its apron lies within its size.",
+   "file": "web/src/physics.js",
+   "find": "{x:size[0]*nx/cells[0],y:1,z:size[1]*nz/cells[1]}",
+   "replace": "{x:size[0],y:1,z:size[1]}",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "across the borders of tiles everything goes on as over one ground"
+   ]
+  },
+  {
+   "id": "tile-one-less-forgotten",
+   "issue": 330,
+   "why": "A tile of terrain that was taken away is still looked at.",
+   "file": "web/src/physics.js",
+   "find": "    this.#forget(tile.collider.handle);\n    this.world.removeCollider(tile.collider,true);",
+   "replace": "    this.world.removeCollider(tile.collider,true);",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "the terrain tiles of the physics are such fields too"
+   ]
+  },
+  {
+   "id": "ground-shares-the-callers-array",
+   "issue": 330,
+   "why": "The world keeps the caller’s own cells: changed afterwards, they change the ground.",
+   "file": "web/src/surfaces.js",
+   "find": "read={id,kind:'heights',cells:[...cells],size:[...size]};",
+   "replace": "read={id,kind:'heights',cells,size};",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a tile brings its own ground"
+   ]
+  },
+  {
+   "id": "ground-not-in-the-receipt",
+   "issue": 330,
+   "why": "A receipt says that ground was laid, not which.",
+   "file": "web/src/world.js",
+   "find": ",...(surface?{surface:plain}:{})});",
+   "replace": "});",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a tile brings its own ground"
+   ]
+  },
+  {
+   "id": "ground-of-a-past-life",
+   "issue": 330,
+   "why": "A body laid again without a surface keeps the one of its life before.",
+   "file": "web/src/world.js",
+   "find": "        uncarry(id);\n        if(admitted.has(id))continue;",
+   "replace": "        if(admitted.has(id))continue;",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "one the document names may be laid with a surface for that life only"
+   ]
+  },
+  {
+   "id": "ground-counts-as-what-moves",
+   "issue": 330,
+   "why": "What stands still takes the places of what moves.",
+   "file": "web/src/world.js",
+   "find": "if(fixed){loose--;still++;laid+=more;}else parts+=more;",
+   "replace": "if(fixed){still++;laid+=more;}else parts+=more;",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "there is no end to such a map"
+   ]
+  },
+  {
+   "id": "ground-without-end",
+   "issue": 330,
+   "why": "Any number of pieces may stand there at once.",
+   "file": "web/src/world.js",
+   "find": "||still>MAX_PUBLISHED||",
+   "replace": "||",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "there is no end to such a map"
+   ]
+  },
+  {
+   "id": "ground-kept-in-two-copies",
+   "issue": 330,
+   "why": "A birth keeps a plain copy of the surface that the world already keeps.",
+   "file": "web/src/world.js",
+   "find": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{})});",
+   "replace": "births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{}),...(adding.get(id).surface?{surface:plainSurface(adding.get(id).surface)}:{})});",
+   "tests": [
+    "test/cell-memory.test.mjs"
+   ],
+   "fails": [
+    "what 441 tiles of ground and 841 of a view take is what they say, 64 cells across"
+   ]
+  },
+  {
+   "id": "frame-keeps-old-contacts",
+   "issue": 330,
+   "why": "The contacts of what hardly moves stay where they were when the frame goes.",
+   "file": "web/src/physics.js",
+   "find": "      if(body.isDynamic())for(let part=0;part<body.numColliders();part++)resettle(body.collider(part));\n    });\n    for(const tile",
+   "replace": "    });\n    for(const tile",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what stands on something still is not thrown when the frame goes aside"
+   ]
+  },
+  {
+   "id": "frame-contacts-told-before",
+   "issue": 330,
+   "why": "The contacts of the last step are told where they were in the frame before.",
+   "file": "web/src/physics.js",
+   "find": "    for(const {points} of this.#account?.held??[])for(const contact of points)contact.position=contact.position.map((v,k)=>v-by[k]);\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "what stands on something still is not thrown when the frame goes aside"
+   ]
+  },
+  {
+   "id": "frame-leaves-the-tiles",
+   "issue": 330,
+   "why": "The tiles of terrain stay where they were when the frame goes.",
+   "file": "web/src/physics.js",
+   "find": "      tile.collider.setTranslation({x:tile.origin[0]+tile.size/2,y:tile.origin[1],z:tile.origin[2]+tile.size/2});\n    }\n    this.origin",
+   "replace": "    }\n    this.origin",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "the terrain tiles of the physics are such fields too"
+   ]
+  },
+  {
+   "id": "what-is-fixed-falls-out",
+   "issue": 330,
+   "why": "Ground that lies lower than the world goes leaves it.",
+   "file": "web/src/physics.js",
+   "find": "      if(item.still)continue;\n",
+   "replace": "",
+   "tests": [
+    "test/world-origin.test.mjs"
+   ],
+   "fails": [
+    "a frame may go up and down as well"
+   ]
+  },
+  {
+   "id": "field-apron-holds",
+   "issue": 330,
+   "why": "The apron of a tile holds what goes past its last cell.",
+   "file": "web/src/height-fields.js",
+   "find": "half:[x/2,z/2],scale:y,",
+   "replace": "half:[x/2+apron*step[0],z/2+apron*step[1]],scale:y,",
+   "tests": [
+    "test/height-fields.test.mjs"
+   ],
+   "fails": [
+    "what comes down over a border is held by the tile it comes to"
+   ]
+  },
+  {
+   "id": "ground-parts-not-counted",
+   "issue": 330,
+   "why": "The parts of what stands still are not counted.",
+   "file": "web/src/world.js",
+   "find": "||laid>MAX_PUBLISHED_COLLIDERS||",
+   "replace": "||",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "there is no end to such a map"
+   ]
+  },
+  {
+   "id": "ground-believed-from-a-state",
+   "issue": 330,
+   "why": "A state that gives a surface to a crate is believed.",
+   "file": "web/src/world.js",
+   "find": "(row.surface!==undefined&&(documentBodies.get(row.like??row.id).shape.kind!=='surface'||!world.props.has(row.id)))",
+   "replace": "false",
+   "tests": [
+    "test/streamed-surfaces.test.mjs"
+   ],
+   "fails": [
+    "a surface that is none is refused with its batch"
+   ]
+  },
+  {
+   "id": "native-tile-checksum-not-read",
+   "issue": 330,
+   "why": "The native runner reads a tile that was changed on its way.",
+   "file": "crates/native-world/src/tiles.rs",
+   "find": "    if checksum(bytes) != u32::from_le_bytes(word(36)) {\n        return fail(\"its checksum is wrong\".into());\n    }\n",
+   "replace": "    let _ = checksum;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo test -q --locked -p this-3d-native-world a_file_written_by_hand"
+   ],
+   "fails": [
+    "a_file_written_by_hand_is_read"
+   ]
+  },
+  {
+   "id": "native-levels-without-margin",
+   "issue": 330,
+   "why": "The native runner makes a cell coarser as soon as it is farther than its level.",
+   "file": "crates/native-world/src/residency.rs",
+   "find": "if finest <= now || row.distance > self.radii[now] + margin {",
+   "replace": "if finest <= now || row.distance > self.radii[now] + margin - margin {",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"two residencies, two languages, one plan\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - two residencies, two languages, one plan"
+   ]
+  },
+  {
+   "id": "native-weight-forgotten",
+   "issue": 330,
+   "why": "The native runner does not remember what a cell weighed: it plans with the heaviest seen.",
+   "file": "crates/native-world/src/residency.rs",
+   "find": "row.weighs[level].unwrap_or(self.seen[level])",
+   "replace": "self.seen[level]",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"two residencies, two languages, one plan\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - two residencies, two languages, one plan"
+   ]
+  },
+  {
+   "id": "native-farthest-stays",
+   "issue": 330,
+   "why": "No room: the native runner makes the nearest of the spare cells leave.",
+   "file": "crates/native-world/src/residency.rs",
+   "find": "        // Taken from the end: the farthest.\n        leaving.sort_by_key(|cell| self.order(*cell));",
+   "replace": "        leaving.sort_by_key(|cell| std::cmp::Reverse(self.order(*cell)));",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"two residencies, two languages, one plan\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - two residencies, two languages, one plan"
+   ]
+  },
+  {
+   "id": "native-memory-not-held",
+   "issue": 330,
+   "why": "The native runner publishes a version for which there is no memory left.",
+   "file": "crates/native-world/src/residency.rs",
+   "find": "if (0..2).any(|k| limits[k].is_some() && need[k] > 0 && need[k] > room[k]) {",
+   "replace": "if false {",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"two residencies, two languages, one plan\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - two residencies, two languages, one plan"
+   ]
+  },
+  {
+   "id": "native-ground-asked-in-the-frame",
+   "issue": 330,
+   "why": "The native streams look for who moves where the frame says, not the document.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "points.push([f64::from(at.x) + origin[0], f64::from(at.z) + origin[2]]);",
+   "replace": "points.push([f64::from(at.x), f64::from(at.z)]);",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a journey over ground read from files\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a journey over ground read from files"
+   ]
+  },
+  {
+   "id": "native-frame-wakes-what-sleeps",
+   "issue": 330,
+   "why": "A native recentring wakes everything that slept.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "        physics.bodies[handle].sleep();\n",
+   "replace": "        let _ = handle;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-frame-keeps-old-contacts",
+   "issue": 330,
+   "why": "The native contacts of what hardly moves stay where they were when the frame goes.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "                collider.set_translation_wrt_parent(place);\n",
+   "replace": "                let _ = place;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-frame-places-by-difference",
+   "issue": 330,
+   "why": "A native recentring moves what stands still by the difference, and lets it drift.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "Some(home) => std::array::from_fn(|k| home[k] - to[k]),",
+   "replace": "Some(_) => std::array::from_fn(|k| at[k] - (to[k] - from[k])),",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-lowest-told-from-the-frame",
+   "issue": 330,
+   "why": "A native body leaves the world by its height in the frame.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let y = f64::from(physics.bodies[life.handle].translation().y) + origin[1];",
+   "replace": "let y = f64::from(physics.bodies[life.handle].translation().y);",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-path-in-the-old-frame",
+   "issue": 330,
+   "why": "A native lift goes on where its path would be if the frame had not moved.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let target = vec3(host::from(p.position_at(tick), origin));",
+   "replace": "let target = vec3(p.position_at(tick));",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-field-holds-by-its-border",
+   "issue": 330,
+   "why": "A native field holds with its border what comes from beside it.",
+   "file": "crates/native-world/src/fields.rs",
+   "find": "                x.abs() < self.half[0] - EDGE && z.abs() < self.half[1] - EDGE\n",
+   "replace": "                x.is_finite() && z.is_finite()\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-field-apron-not-known",
+   "issue": 330,
+   "why": "A native field with an apron does as if it had none.",
+   "file": "crates/native-world/src/fields.rs",
+   "find": "        if part.reach <= self.within {\n            return false;\n        }\n",
+   "replace": "",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a country laid while the world runs\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a country laid while the world runs"
+   ]
+  },
+  {
+   "id": "native-tree-put-in-order",
+   "issue": 330,
+   "why": "After a native birth, one time in eight, nothing is found anywhere for a tick.",
+   "file": "crates/native-world/src/hold.rs",
+   "find": "    if !found {\n        world.step();\n    }\n",
+   "replace": "    let _ = found;\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"whatever comes and goes far away\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - whatever comes and goes far away"
+   ]
+  },
+  {
+   "id": "native-ground-laid-in-the-old-frame",
+   "issue": 330,
+   "why": "The native streams lay ground where it would be in the frame before.",
+   "file": "crates/native-world/src/streams.rs",
+   "find": "position: Some(host::from(place, frame)),",
+   "replace": "position: Some(host::from(place, origin)),",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"a journey over ground read from files\" test/native-streams.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a journey over ground read from files"
    ]
   }
  ]

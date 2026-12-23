@@ -1,17 +1,20 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,PhysicsWorld} from './physics.js';
+import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin} from './physics.js';
 import {MOTION_STEP} from './motion.js';
 import {isSceneId} from './scene-schema.js';
-import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
+import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISHED_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
   validateWorldDocument,vec,zero} from './world-document.js';
 import {registerCommittedBoxWorld} from './committed-box-state.js';
 import {createWorldQueries} from './world-queries.js';
+import {plainSurface,readSurface,sizeOf} from './surfaces.js';
 
-export {WORLD_FORMAT,validateWorldDocument};
+export {ORIGIN_LIMIT,WORLD_FORMAT,validateWorldDocument};
 export const VISIBLE_FORMAT='this.visible/1';
 const MAX_CONTACTS=4096;
 const MAX_BOX_RESIZES=16;
+// The triangles of the surfaces that births brought with them, all together.
+const MAX_CARRIED_TRIANGLES=4_194_304;
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
 const wrenchVector=v=>vec(v,3,-MAX_WRENCH_MAGNITUDE,MAX_WRENCH_MAGNITUDE)&&Math.hypot(...v)<=MAX_WRENCH_MAGNITUDE;
@@ -46,7 +49,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
   const document=structuredClone(source), cfg=normalizeWorldDocument(document,assetCatalog);
-  const {sceneNodes,actors,bodies,paths,joints,gravity,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
+  const {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
   const assetIds=[...new Set(document.scene.nodes.flatMap(n=>n.asset===undefined?[]:[n.asset]))].sort();
@@ -59,7 +62,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     if(snapshot.source!==sourceKey||!Array.isArray(snapshot.actorVelocity)||!int(snapshot.physics?.tick,0,MAX_TICK))
       throw new TypeError('Snapshot does not match world document or asset catalog');
   }
-  const world=snapshot?await PhysicsWorld.restore(snapshot.physics,undefined,{checkpointMigration}):await PhysicsWorld.create({gravity:pt(gravity),terrain});
+  const world=snapshot?await PhysicsWorld.restore(snapshot.physics,{belowWorld},{checkpointMigration}):await PhysicsWorld.create({gravity:pt(gravity),terrain,belowWorld});
   try {
     let rng=(document.seed??0)||0x9e3779b9;
     const random=()=>{rng^=rng<<13;rng^=rng>>>17;rng^=rng<<5;return (rng>>>0)/4294967296};
@@ -68,10 +71,15 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     const dynamicBodies=new Set(bodies.filter(b=>b.mode==='dynamic').map(b=>b.id));
     const jointed=j=>assemblies.has(j.a)||assemblies.has(j.b);
     const jointEndpoints=new Set(joints.filter(j=>!jointed(j)).flatMap(j=>[j.a,j.b]));
-    const hostRemovable=id=>(dynamicBodies.has(id)||streamed.has(id))&&!jointEndpoints.has(id);
+    // What a host publishes and retires: the streamed bodies of the document and their copies.
+    const documentBodies=new Map(authoredBodies), published=new Set(streamed);
+    const hostRemovable=id=>(dynamicBodies.has(id)||published.has(id))&&!jointEndpoints.has(id);
+    // The document tells places from its own zero; the world takes and tells them from its frame (docs/world-origin.md).
+    const from=(position,origin=world.origin)=>position.map((v,k)=>v-origin[k]);
+    const standing=(id,origin)=>{const {position,rotation}=authoredPose(id);return {position:from(position,origin),rotation};};
     const add=(id,birth={})=>{
       const spec=authoredBodies.get(id), node=sceneNodes.get(id);
-      world.addRigidBody(id,{...spec,shape:spec.shape.kind==='surface'?surfaces.get(spec.shape.surface):spec.shape,position:birth.position??node.position??[0,0,0],rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
+      world.addRigidBody(id,{...spec,shape:spec.shape.kind==='surface'?surfaces.get(spec.shape.surface):spec.shape,position:birth.position??from(node.position??[0,0,0]),rotation:birth.rotation??quaternion(node),fixed:spec.mode==='fixed',kinematic:spec.mode==='kinematic'});
     };
     const join=(j,poses)=>{
       if(j.kind==='prismatic')world.addPrismaticJoint(j.a,j.b,j.anchorA,j.anchorB,j.axis,j.limits,poses);
@@ -84,27 +92,57 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     const admitted=new Map(), documentIds=new Set(sceneNodes.keys());
     const enroll=(id,like)=>{
       admitted.set(id,like);
-      authoredBodies.set(id,{...authoredBodies.get(like),id});
+      authoredBodies.set(id,{...documentBodies.get(like),id});
       sceneNodes.set(id,{...sceneNodes.get(like),id});
-      dynamicBodies.add(id);
+      (streamed.has(like)?published:dynamicBodies).add(id);
     };
-    const isModel=id=>reserved.has(id)&&!streamed.has(id)&&!assemblies.has(id);
+    const isModel=id=>reserved.has(id)&&!assemblies.has(id);
+    // A streamed body whose shape is a surface may be born with one of its own, for that life only.
+    const carriedBy=id=>'\u0000'+id;
+    let carried=0;
+    const carry=(id,surface)=>{
+      if(surfaces.has(carriedBy(id)))return;
+      surfaces.set(carriedBy(id),surface);carried+=sizeOf(surface);
+      authoredBodies.set(id,{...authoredBodies.get(id),shape:{kind:'surface',surface:carriedBy(id)}});
+    };
+    // A birth as it is told, with the surface it brought in plain numbers. The world keeps that surface once, as it reads it.
+    const toldBirth=id=>{const own=surfaces.get(carriedBy(id));return {...structuredClone(births.get(id)),...(own?{surface:plainSurface(own)}:{})};};
+    const uncarry=id=>{
+      const surface=surfaces.get(carriedBy(id));
+      if(!surface)return;
+      surfaces.delete(carriedBy(id));carried-=sizeOf(surface);
+      if(documentBodies.has(id))authoredBodies.set(id,documentBodies.get(id));
+    };
+    const partsOf=id=>{const {shape}=documentBodies.get(id);return shape.kind==='compound'?shape.parts.length:1;};
+    // The document counts its own colliders, present or not; here come those of the copies, and what stands still apart.
+    const assertRoom=(spawns,removing,adding)=>{
+      let loose=world.props.size-removing.size+adding.size, still=0, parts=colliderCount, laid=0, triangles=carried;
+      const count=(like,fixed)=>{
+        const more=like===undefined?0:partsOf(like);
+        if(fixed){loose--;still++;laid+=more;}else parts+=more;
+      };
+      for(const id of world.props.keys())if(!removing.has(id)&&(published.has(id)||admitted.has(id)))count(admitted.get(id),published.has(id));
+      for(const {body,like} of spawns)count(like,streamed.has(like??body));
+      for(const id of removing)triangles-=surfaces.has(carriedBy(id))?sizeOf(surfaces.get(carriedBy(id))):0;
+      for(const {surface} of adding.values())triangles+=surface?sizeOf(surface):0;
+      if(loose>MAX_BODIES||still>MAX_PUBLISHED||parts>MAX_COLLIDERS||laid>MAX_PUBLISHED_COLLIDERS||triangles>MAX_CARRIED_TRIANGLES)throw new RangeError('World body budget exceeded');
+    };
     // A world as anyone can read it: where everything is and how it moves. What
     // the solver remembers of its last contacts is not in it, so a world built
     // from it is not the one that told it, but every world built from it is the
     // same: bodies in the order of the document, then the others by ID. All of
     // them are awake: what one asleep rested on is not told either.
     const populate=()=>{
-      object(visible,['format','tick','actors','bodies','born','gone','boxes'],'visible state');
-      const placed=v=>vec(v,3,-1e6,1e6), rows=new Map(), actorRows=new Map();
-      if(visible.format!==VISIBLE_FORMAT||!int(visible.tick,0,MAX_TICK))throw new TypeError('Invalid visible state');
+      object(visible,['format','tick','origin','actors','bodies','born','gone','boxes'],'visible state');
+      const placed=v=>vec(v,3,-3*ORIGIN_LIMIT,3*ORIGIN_LIMIT), rows=new Map(), actorRows=new Map();
+      if(visible.format!==VISIBLE_FORMAT||!int(visible.tick,0,MAX_TICK)||(visible.origin!==undefined&&!isOrigin(visible.origin)))throw new TypeError('Invalid visible state');
       for(const row of list(visible.actors,actors.length,'visible actors')){
         object(row,['id','position','fall'],'visible actor');
         if(!byActor.has(row.id)||actorRows.has(row.id)||!placed(row.position)||!finite(row.fall,-1e6,1e6))throw new TypeError('Invalid visible actor');
         actorRows.set(row.id,row);
       }
       if(actorRows.size!==actors.length)throw new TypeError('Visible state lacks an actor');
-      for(const row of list(visible.bodies,MAX_BODIES,'visible bodies')){
+      for(const row of list(visible.bodies,MAX_BODIES+MAX_PUBLISHED,'visible bodies')){
         object(row,['id','position','rotation','velocity','spin'],'visible body');
         if(typeof row.id!=='string'||rows.has(row.id)||!placed(row.position)||!vec(row.rotation,4,-1.001,1.001)||Math.abs(Math.hypot(...row.rotation)-1)>1e-3)throw new TypeError('Invalid visible body');
         rows.set(row.id,row);
@@ -114,14 +152,19 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         const [x,y,z]=actorRows.get(id).position;
         world.attachPetAtFeet(id,x,y,z,radius,halfHeight).setTranslation(pt([x,y,z]),true);
       }
+      const born=list(visible.born??[],reserved.size+MAX_BODIES+MAX_PUBLISHED,'visible births').filter(row=>rows.has(row?.id));
+      for(const {id,like,surface} of born)if(like===undefined&&surface!==undefined&&published.has(id))carry(id,readSurface({id,...surface}));
       for(const {id,mode} of bodies)if(rows.has(id)||(mode==='fixed'&&!reserved.has(id)))add(id);
-      const copies=list(visible.born??[],reserved.size+MAX_BODIES,'visible births').filter(row=>row?.like!==undefined&&rows.has(row.id));
-      for(const {id,like} of copies.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)){
+      for(const {id,like,surface} of born.filter(row=>row.like!==undefined).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)){
         if(!isModel(like)||!isSceneId(id)||documentIds.has(id)||world.props.has(id))throw new TypeError('Invalid visible birth');
-        enroll(id,like);add(id);
+        enroll(id,like);
+        if(surface!==undefined&&published.has(id))carry(id,readSurface({id,...surface}));
+        add(id);
       }
       // Joints find their frames in the assembly as authored, then everything goes where it is.
       for(const j of joints)if(world.props.has(j.a)&&world.props.has(j.b))join(j,[authoredPose(j.a),authoredPose(j.b)]);
+      if(visible.origin&&world.rebase(visible.origin,id=>authoredBodies.get(id).mode==='dynamic'?undefined:authoredPose(id).position))
+        for(const {id} of actors)world.pets.get(id).body.setTranslation(pt(actorRows.get(id).position),true);
       for(const [id,{position,rotation:[x,y,z,w],velocity,spin}] of rows){
         const body=world.props.get(id)?.body, moves=body?.isDynamic()===true;
         if(!body||(moves?!placed(velocity)||!placed(spin):velocity!==undefined||spin!==undefined))throw new TypeError('Visible state does not match the document: '+id);
@@ -135,19 +178,25 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(!boxExtents(row.halfExtents))throw new TypeError('Invalid visible box');
         world.props.get(row.id).body.collider(0).setHalfExtents(pt(row.halfExtents));
       }
+      world.queriesStale=true;
       world.refreshQueries();
       return {spawned:visible.born,actorVelocity:actors.map(a=>[a.id,actorRows.get(a.id).fall]),despawned:visible.gone};
     };
     const saved=visible===undefined?snapshot:populate();
     if(saved){
-      for(const row of list(saved.spawned===undefined?[]:saved.spawned,reserved.size+MAX_BODIES,'snapshot births')){
-        object(row,['id','tick','like'],'snapshot birth');
+      for(const row of list(saved.spawned===undefined?[]:saved.spawned,reserved.size+MAX_BODIES+MAX_PUBLISHED,'snapshot births')){
+        object(row,['id','tick','like','at','surface'],'snapshot birth');
         const named=row.like===undefined?reserved.has(row.id)
           :isModel(row.like)&&isSceneId(row.id)&&!documentIds.has(row.id)&&world.props.has(row.id);
-        if(!named||births.has(row.id)||!int(row.tick,1,world.tickCount))
+        const held=world.props.get(row.id);
+        if(!named||births.has(row.id)||!int(row.tick,1,world.tickCount)||(held&&held.still!==(documentBodies.get(row.like??row.id).mode==='fixed'))||
+           (row.at!==undefined&&(documentBodies.get(row.like??row.id).mode!=='fixed'||!vec(row.at,3,-2*ORIGIN_LIMIT,2*ORIGIN_LIMIT)))||
+           (row.surface!==undefined&&(documentBodies.get(row.like??row.id).shape.kind!=='surface'||!world.props.has(row.id))))
           throw new TypeError('Invalid snapshot birth');
-        births.set(row.id,{...row});
-        if(row.like!==undefined)enroll(row.id,row.like);
+        const {surface,...birth}=row;
+        births.set(row.id,structuredClone(birth));
+        if(row.like!==undefined&&!admitted.has(row.id))enroll(row.id,row.like);
+        if(surface!==undefined)carry(row.id,readSurface({id:row.id,...surface}));
       }
       for(const row of saved.actorVelocity){
         if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
@@ -249,6 +298,22 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     for(const pair of pairs)pair.inside=world.tickCount>0&&overlaps(pair);
 
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
+    // What does not move by itself stands where the document or its birth says, to the last bit, however often the
+    // frame has gone away and come back. The rest goes by the difference.
+    const pathKeys=new Map(paths.map(p=>[p.id,p.keys]));
+    const placeOf=id=>{
+      const {mode}=authoredBodies.get(id), birth=births.get(id);
+      if(mode==='dynamic')return undefined;
+      const place=birth?.at??(pathKeys.has(id)?pathPosition(pathKeys.get(id),world.tickCount):authoredPose(id).position);
+      // A birth of an earlier format does not say where it was: it is at the place of the document, or it is not.
+      return !birth||birth.at||xyz(getBody(id).translation()).every((v,k)=>v===Math.fround(place[k]-world.origin[k]))?place:undefined;
+    };
+    const recentre=origin=>{
+      const before=world.origin;
+      if(!world.rebase(origin,placeOf))return;
+      for(const event of tombstones.values())event.position=event.position.map((v,k)=>v-(origin[k]-before[k]));
+      for(const pair of pairs)if(pair.transit)pair.transit=transitOf(pair.sensor,pair.body);
+    };
     const reports=new Array(journalLimit);
     const journalBase=world.tickCount;
     let receiptCount=0;
@@ -421,15 +486,15 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const inSight=(point,targetHandle)=>{
         const delta=point.map((v,i)=>v-origin[i]), distance=Math.hypot(...delta);
         if(distance<1e-6||distance>(a.sight??8))return false;
-        const ray=new world.R.Ray(pt(origin),pt(delta.map(v=>v/distance)));
+        const unit=delta.map(v=>v/distance), ray=new world.R.Ray(pt(origin),pt(unit));
         let hit;
         if(initialColliders){
           let nearest=Infinity;
           for(const collider of initialColliders){
-            const toi=collider.castRay(ray,distance,true);
+            const toi=collider.shapeType()===world.R.ShapeType.HeightField?world.rayAt(collider,origin,unit,distance)?.distance??-1:collider.castRay(ray,distance,true);
             if(toi>=0&&toi<nearest){hit=collider;nearest=toi;}
           }
-        }else hit=world.world.castRay(ray,distance,true,world.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,ownBody)?.collider;
+        }else hit=world.firstOnRay(origin,unit,distance,{body:ownBody,solid:true})?.collider;
         return !hit||hit.parent()?.handle===targetHandle;
       };
       // The public payload is still the target pose. Only the proxy centres are
@@ -447,7 +512,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           }
         }else if(inSight(target.position,body.handle))visible.push(target);
       }
-      return {tick:tickNow(),self:own,visible};
+      return {tick:tickNow(),...(world.origin.some(Boolean)?{origin:[...world.origin]}:{}),self:own,visible};
     };
     // Where the time of a step goes, by the host's clock, for a world created
     // with one. A clock that fails costs the measure, never the step.
@@ -467,7 +532,10 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           throw new TypeError('Invalid or stale actor command');
         input.set(c.actor,{move:c.move.slice(),...(c.jump===undefined?{}:{jump:c.jump})});
       }
-      object(options,['wrenches','despawns','spawns','boxResizes'],'step options');
+      object(options,['origin','wrenches','despawns','spawns','boxResizes'],'step options');
+      // Where the frame of the world is from this tick on: what else is asked for this tick is told in it.
+      if(options.origin!==undefined&&!isOrigin(options.origin))throw new RangeError('The origin of a world is three whole numbers of metres within ±'+ORIGIN_LIMIT);
+      const origin=options.origin===undefined?world.origin:[...options.origin];
       const boxResizes=[], resized=new Set();
       for(const command of list(options.boxResizes===undefined?[]:options.boxResizes,MAX_BOX_RESIZES,'box resizes')){
         object(command,['body','atTick','halfExtents'],'box resize');
@@ -510,7 +578,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       despawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
       const spawns=[], adding=new Map();
       for(const command of list(options.spawns===undefined?[]:options.spawns,MAX_BIRTHS,'host spawns')){
-        object(command,['body','like','atTick','position','rotation'],'host spawn');
+        object(command,['body','like','atTick','position','rotation','surface'],'host spawn');
         const {body,like,atTick,position,rotation}=command;
         // The optional birth pose is checked here with the backend's own
         // bounds, so nothing can fail after the solver interval has run.
@@ -520,16 +588,19 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         const free=like===undefined?reserved.has(body)&&!(streamed.has(body)?world.props.has(body):births.has(body))
           :isModel(like)&&isSceneId(body)&&!documentIds.has(body)&&!world.props.has(body);
         if(!free||adding.has(body)||atTick!==current||
-           (position!==undefined&&!vec(position,3,-DYNAMIC_POSITION_LIMIT,DYNAMIC_POSITION_LIMIT))||
            (rotation!==undefined&&(!vec(rotation,4,-1,1)||Math.abs(Math.hypot(...rotation)-1)>1e-4)))
           throw new TypeError('Invalid, conflicting or stale host spawn');
-        const authored=authoredPose(like??body);
-        adding.set(body,{position:position??authored.position,rotation:rotation??authored.rotation});
-        spawns.push({body,...(like===undefined?{}:{like}),atTick,...(position===undefined?{}:{position:[...position]}),...(rotation===undefined?{}:{rotation:[...rotation]})});
+        const model=documentBodies.get(like??body), fixed=model.mode==='fixed', reach=fixed?STATIC_POSITION_LIMIT:DYNAMIC_POSITION_LIMIT;
+        if(command.surface!==undefined&&model.shape.kind!=='surface')throw new TypeError('Invalid host spawn: '+body+' is not a surface');
+        const surface=command.surface===undefined?undefined:readSurface({...command.surface,id:body},{typed:true});
+        const authored=standing(like??body,origin);
+        if(!vec(position??authored.position,3,-reach,reach))throw new TypeError('Invalid host spawn: '+body+' would be born more than '+reach+' m from the origin of the world');
+        adding.set(body,{position:position??authored.position,rotation:rotation??authored.rotation,...(fixed&&position?{at:position.map((v,k)=>v+origin[k])}:{}),...(surface?{surface}:{})});
+        // The receipt says all that was asked: a surface too, in plain numbers.
+        const {id,...plain}=surface?plainSurface(surface):{};
+        spawns.push({body,...(like===undefined?{}:{like}),atTick,...(position===undefined?{}:{position:[...position]}),...(rotation===undefined?{}:{rotation:[...rotation]}),...(surface?{surface:plain}:{})});
       }
-      const copies=admitted.size-[...removing].filter(id=>admitted.has(id)).length+spawns.filter(spawn=>spawn.like!==undefined).length;
-      if(world.props.size-removing.size+adding.size>MAX_BODIES||colliderCount+copies>MAX_COLLIDERS)
-        throw new RangeError('World body budget exceeded');
+      if(spawns.length)assertRoom(spawns,removing,adding);
       // An assembly is born whole, and its joints with it: they are admitted
       // here, with the poses their ends will be given.
       const joining=new Map();
@@ -540,18 +611,19 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         for(const index of assembly?.joints??[]){
           const j=joints[index];
           if([j.a,j.b].some(id=>!adding.has(id)&&!world.props.has(id)))throw new TypeError('Invalid host spawn: a joint has lost its fixed end');
-          joining.set(index,[adding.get(j.a)??authoredPose(j.a),adding.get(j.b)??authoredPose(j.b)]);
+          joining.set(index,[adding.get(j.a)??standing(j.a,origin),adding.get(j.b)??standing(j.b,origin)]);
         }
       }
       for(const [index,poses] of joining)validateJoint(joints[index],poses);
       spawns.sort((a,b)=>a.body<b.body?-1:a.body>b.body?1:0);
+      recentre(origin);
       if(profile)lap('admit');
       const transitStarts=transitBodies.size?new Map():undefined;
       if(transitStarts)for(const id of transitBodies){
         const body=getBody(id);
         if(body)transitStarts.set(id,xyz(body.translation()));
       }
-      for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(pathPosition(p.keys,current+1)));
+      for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(from(pathPosition(p.keys,current+1))));
       const planned=ordered.map(id=>{
         const actor=byActor.get(id), command=input.get(id);
         const scale=(actor.speed??2)*MOTION_STEP, [x,z]=command?.move??[0,0];
@@ -621,23 +693,36 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const despawned=removed.map(event=>({...event,tick:tickNow()}))
         .sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
       const gone=despawned.map(event=>event.id).filter(id=>admitted.has(id));
-      for(const event of despawned)if(!admitted.has(event.id))tombstones.set(event.id,structuredClone(event));
+      for(const event of despawned){
+        const {id}=event;
+        uncarry(id);
+        if(admitted.has(id))continue;
+        tombstones.set(id,structuredClone(event));
+        // Of a life that is over, its tick is remembered.
+        if(births.has(id)){const {at,...birth}=births.get(id);births.set(id,birth);}
+      }
       // A birth is admitted into the new committed state, not the solver's
       // previous interval. Populate Rapier's queries before exposing it.
       if(spawns.length){
-        for(const {body:id,like} of spawns)if(like!==undefined)enroll(id,like);
-        for(const {body:id,position,rotation} of spawns)add(id,{position,rotation});
+        for(const {body:id,like} of spawns){
+          if(like!==undefined)enroll(id,like);
+          if(adding.get(id).surface)carry(id,adding.get(id).surface);
+          add(id,adding.get(id));
+        }
         for(const index of [...joining.keys()].sort((a,b)=>a-b)){
           const j=joints[index];
           if(world.props.has(j.a)&&world.props.has(j.b))join(j,joining.get(index));
         }
         world.refreshQueries();
-        for(const {body:id,like} of spawns){births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like})});tombstones.delete(id);}
+        for(const {body:id,like} of spawns){
+          const {at}=adding.get(id);
+          births.set(id,{id,tick:tickNow(),...(like===undefined?{}:{like}),...(at?{at}:{})});tombstones.delete(id);
+        }
         if(spawns.some(spawn=>spawn.like!==undefined)){listBodies();compilePairs();}
       }
       if(profile)lap('settle');
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
-      const receipt={tick:tickNow(),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
+      const receipt={tick:tickNow(),...(options.origin!==undefined||world.origin.some(Boolean)?{origin:[...world.origin]}:{}),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(pairs.length){
         const sensorEvents=[];
         for(const pair of pairs){
@@ -656,7 +741,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       // An admitted identity is forgotten once its last events are reported:
       // its name is free again, and its next life has another generation.
       if(gone.length){
-        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);births.delete(id);}
+        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);}
         listBodies();
         const left=new Set(gone);
         pairs=pairs.filter(pair=>!left.has(pair.body));
@@ -674,7 +759,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       if(despawns.length)receipt.despawns=despawns;
       if(spawns.length){
         receipt.spawns=spawns;
-        receipt.spawned=spawns.map(({body:id})=>({...births.get(id),position:pose(id).position}));
+        receipt.spawned=spawns.map(({body:id})=>{const {at,...birth}=births.get(id);return {...birth,position:pose(id).position};});
       }
       if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
       receiptCount++;
@@ -696,11 +781,14 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       });
       const boxes=bodies.filter(b=>b.resizeBox).map(b=>b.id).sort().map(id=>({id,halfExtents:xyz(resizableCollider(id).halfExtents())}));
       const byId=rowsOf=>[...rowsOf.values()].map(row=>structuredClone(row)).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
-      return {format:VISIBLE_FORMAT,tick:tickNow(),actors:ordered.map(id=>({id,position:told(xyz(getBody(id).translation())),fall:velocities.get(id)||0})),bodies:rows,
-        ...(births.size?{born:byId(births)}:{}),...(tombstones.size?{gone:byId(tombstones)}:{}),...(boxes.length?{boxes}:{})};
+      return {format:VISIBLE_FORMAT,tick:tickNow(),...(world.origin.some(Boolean)?{origin:[...world.origin]}:{}),actors:ordered.map(id=>({id,position:told(xyz(getBody(id).translation())),fall:velocities.get(id)||0})),bodies:rows,
+        ...(births.size?{born:[...births.keys()].sort().map(toldBirth)}:{}),...(tombstones.size?{gone:byId(tombstones)}:{}),...(boxes.length?{boxes}:{})};
     };
     const handle={
-      get tick(){return tickNow()},pose,boxGeometry,visible:tellVisible,
+      get tick(){return tickNow()},
+      // Where the frame of this world stands in that of its document: poses, queries and events are told from there.
+      get origin(){return [...world.origin]},
+      pose,boxGeometry,visible:tellVisible,
       // Identities the document does not name, by ID, while the world holds them.
       admitted(){live();return [...admitted.keys()].sort().map(id=>({id,like:admitted.get(id),generation:rigidBodyGeneration(id)}));},
       rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast:queries.raycast,overlapSphere:queries.overlapSphere,sweepSphere:queries.sweepSphere,overlapBox:queries.overlapBox,overlapCapsule:queries.overlapCapsule,
@@ -714,7 +802,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       },
       checkpoint(){
         live();return {format:WORLD_SNAPSHOT_FORMAT,source:sourceKey,physics:world.checkpoint(),actorVelocity:[...velocities],despawned:[...tombstones.values()].map(event=>structuredClone(event)),
-          ...(births.size?{spawned:[...births.values()].map(row=>({...row}))}:{}),...(world.contactsCurrent||tickNow()===0?{}:{contactsMoved:true})};
+          ...(births.size?{spawned:[...births.keys()].map(toldBirth)}:{}),...(world.contactsCurrent||tickNow()===0?{}:{contactsMoved:true})};
       },
       get journalStartTick(){return journalBase+Math.max(0,receiptCount-journalLimit)+1},
       journal(){

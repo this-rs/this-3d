@@ -6,7 +6,7 @@
 //
 // Everything is planar: x and z. A cell knows the plane it lies on, so a
 // height is always one evaluation away.
-import {frameOf} from './navigation.js';
+import {frameIn} from './navigation.js';
 
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
 const tuple=(v,n,limit=1000)=>Array.isArray(v)&&v.length===n&&v.every(x=>finite(x,-limit,limit));
@@ -135,7 +135,7 @@ function gather(document,{world,include,frame}){
   const known=new Map(bodies.map(body=>[body.id,body]));
   for(const id of [...include,...(frame===undefined?[]:[frame])])if(!known.has(id)||known.get(id).sensor)throw new TypeError('Navmesh body '+String(id)+' is not a solid body of the document');
   const poseOf=id=>{
-    if(world){const pose=world.pose(id);return pose&&{position:pose.position,rotation:unit(pose.rotation)};}
+    if(world){const pose=world.pose(id);return pose&&{position:frameIn(world).to(pose.position),rotation:unit(pose.rotation)};}
     const node=nodes.get(id);
     return {position:node.position??[0,0,0],rotation:nodeRotation(node)};
   };
@@ -707,9 +707,8 @@ export function validateRoute(world,mesh,route,options={}){
   plain(options,['excludeBodyIds','from'],'route validation options');
   const {excludeBodyIds=[],from=0}=options,trace=route?.trace;
   if(!Array.isArray(trace)||!trace.length||!Number.isInteger(from)||from<0)throw new TypeError('Expected a route with its trace');
-  const pose=mesh.frame===undefined?undefined:world.pose(mesh.frame);
-  if(mesh.frame!==undefined&&!pose)throw new TypeError('Navmesh frame '+mesh.frame+' is not in the world');
-  const frame=frameOf(pose),{maxStep}=mesh,skin=.02,radius=mesh.agent.radius-.002,height=2*(mesh.agent.radius+mesh.agent.halfHeight);
+  if(mesh.frame!==undefined&&!world.pose(mesh.frame))throw new TypeError('Navmesh frame '+mesh.frame+' is not in the world');
+  const frame=frameIn(world,mesh.frame),{maxStep}=mesh,skin=.02,radius=mesh.agent.radius-.002,height=2*(mesh.agent.radius+mesh.agent.halfHeight);
   // What can be stepped on is not in the way: the body is looked at from there up to its head.
   const halfHeight=Math.max(.01,(height-Math.max(maxStep,radius*(1/Math.cos(mesh.maxSlope)-1))-skin)/2-radius),centre=height-halfHeight-radius;
   const filter=excludeBodyIds.length?{excludeBodyIds:[...excludeBodyIds]}:{},counts={rays:0,overlaps:0,sweeps:0};

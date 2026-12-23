@@ -16,6 +16,8 @@ export class SceneMotion<T extends object = Pose> {
   capture(actors: readonly T[], time: number): void;
   sample(alpha: number): Float64Array;
   renderTime(alpha: number): number;
+  /** The frame of the simulation is now this many metres further: what was captured is told from there, so that nothing jumps. */
+  shift(by: Readonly<Vec3Array>): void;
 }
 export interface WorldOptions {
   terrain?: {vertices: Float32Array; triangles: Uint32Array};
@@ -25,6 +27,8 @@ export interface WorldOptions {
   waterAt?: (x: number, z: number) => {surface: number} | null;
   minElevation?: number;
   maxElevation?: number;
+  /** A body that moves leaves below this height, −1e6..0 m (default −4). */
+  belowWorld?: number;
 }
 export interface Command {id: ActorId; dx: number; dy: number; dz: number}
 /**
@@ -106,6 +110,11 @@ export interface TerrainTileCollider {
    * `heightOrder: 'column-major'`. `'row-major'`: index `j * (cells + 1) + i`.
    */
   heightOrder?: 'column-major' | 'row-major';
+  /**
+   * `heights` go on for so many more cells on every side, `(cells + 1 + 2 * apron) ** 2` of them, 0..=8 (default 0):
+   * the first of the neighbouring tiles, by which what crosses the border finds one ground.
+   */
+  apron?: number;
   /** 0..=1, default 0.95 (the creation-time floor). */
   friction?: number;
   collisionGroups?: [number, number];
@@ -117,6 +126,14 @@ export class PhysicsWorld {
   /** Validate only the version and producer before reading opaque or encoded bytes. */
   static assertCheckpointProducer(checkpoint: unknown): void;
   readonly tickCount: number;
+  /** Where the frame stands in that of the host, in whole metres. */
+  readonly origin: Readonly<Vec3Array>;
+  /**
+   * Move the frame: every body goes by the difference and nothing else changes, asleep what was asleep. `placeOf(id)`
+   * tells where a body stands in the host's own frame, for those that the host knows better than single precision
+   * does. Returns whether the frame did move. Before any kinematic target for the coming step.
+   */
+  rebase(origin: Vec3Array, placeOf?: (id: ActorId) => Vec3Array | undefined): boolean;
   /** Make colliders added since the last step visible to the next movement. */
   refreshQueries(): void;
   /**

@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import {strict as a} from 'node:assert';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {check, failed, validate} from './check-controlled-defects.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('controlled-defects.json', import.meta.url), 'utf8'));
@@ -29,4 +32,25 @@ test('a defect nobody notices is reported as survived, and a stale entry is an e
   a.deepEqual(result.missing, ['anything']);
   a.equal(readFileSync(new URL('../docs/scene-primitives.md', import.meta.url), 'utf8').includes('## Not covered \n'), false, 'the file is restored');
   a.throws(() => check([{...harmless, find: 'text that is not in the file'}]), /occurs 0 times/);
+});
+
+test('with a defect in place, only the tests that are to fail are run, whatever signs their names are made of', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'defects-')), witness = join(folder, 'both.test.mjs'), seen = join(folder, 'seen');
+  try {
+    // Two tests notice the same defect. One is named by the entry.
+    writeFileSync(witness, `import test from 'node:test';
+import {ok} from 'node:assert';
+import {appendFileSync, readFileSync} from 'node:fs';
+const told = () => ok(readFileSync(${JSON.stringify(fileURLToPath(new URL('../docs/scene-primitives.md', import.meta.url)))}, 'utf8').includes('## Not covered\\n'));
+test('what is not covered (a list, 1/2) is told: + [all] of it?', told);
+test('another sees it too', () => { appendFileSync(${JSON.stringify(seen)}, 'x'); told(); });
+`);
+    const defect = {...sample, file: 'docs/scene-primitives.md', find: '## Not covered', replace: '## Nothing said', tests: [witness], fails: ['what is not covered (a list, 1/2) is told: + [all]']};
+    const [result] = check([defect]);
+    a.deepEqual([result.detected, result.failures], [true, ['what is not covered (a list, 1/2) is told: + [all] of it?']]);
+    a.equal(readFileSync(seen, 'utf8'), 'x', 'run once, before the defect was there');
+    // A name that no test has is told as missing: nothing passes for want of a test.
+    const [stale] = check([{...defect, fails: ['a test of old']}]);
+    a.deepEqual([stale.detected, stale.missing], [false, ['a test of old']]);
+  } finally { rmSync(folder, {recursive: true, force: true}); }
 });

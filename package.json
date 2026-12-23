@@ -82,6 +82,22 @@
       "types": "./web/support/cell-publication.d.ts",
       "import": "./web/support/cell-publication.js"
     },
+    "./cell-tiles": {
+      "types": "./web/support/cell-tiles.d.ts",
+      "import": "./web/support/cell-tiles.js"
+    },
+    "./cell-loader": {
+      "types": "./web/support/cell-loader.d.ts",
+      "import": "./web/support/cell-loader.js"
+    },
+    "./cell-loader/node": {
+      "types": "./web/support/cell-loader.d.ts",
+      "node": "./web/support/cell-loader-node.js"
+    },
+    "./cell-three": {
+      "types": "./web/presentation/cell-three.d.ts",
+      "import": "./web/presentation/cell-three.js"
+    },
     "./scene-editor": {
       "types": "./web/src/scene-editor.d.ts",
       "import": "./web/src/scene-editor.js"

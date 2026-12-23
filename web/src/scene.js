@@ -38,6 +38,11 @@ export class SceneMotion {
   }
   this.actors.length=actors.length;
  }
+ // The frame of the simulation is now this many metres further: what was captured is told from there, so that nothing
+ // jumps between the two.
+ shift([x,y,z]){
+  for(const history of [this.previous,this.current])for(let i=0;i<this.actors.length*4;i+=4){history[i]-=x;history[i+1]-=y;history[i+2]-=z;}
+ }
  sample(alpha){
   this.engine.interpolate(this.previous,this.current,alpha,this.display,this.actors.length);
   return this.display;

@@ -3,7 +3,8 @@
 A Rust program runs the same world documents as the Web world: rigid bodies,
 joints, actors, terrain, and every query. This page says what it reads and how
 near the two are. In short, on the scenes below they are the same to the bit,
-and [actors, families and surfaces](#actors-families-and-surfaces) are too.
+[actors, families and surfaces](#actors-families-and-surfaces) are too, and so
+is [ground streamed from files](#ground-streamed-from-files).
 
 The reference is the public JavaScript `@this-rs/3d/world` world path using
 `@dimforge/rapier3d-compat` 0.21.0. The independent Rust adapter uses
@@ -169,10 +170,16 @@ ignored.
 - **Paths** of kinematic bodies, which translate. **`wrenches`**: `{body,
   atTick, force?, torque?}`. **`intents`**: `{actor, tick, ticks?, move,
   jump?}`, the command an actor is given from that tick on for `ticks` steps.
+- **What a host asks for**: `spawns`, `despawns` and `origins`, as the World
+  takes them ([births](world-host-spawn.md), [the frame](world-origin.md)), each
+  with its `atTick`: reserved and streamed bodies, copies with `like`, tiles that
+  bring their own `surface`. A frame then has `copies`, the poses of the bodies
+  that the document does not name, and `origin` once it is not where it began.
+  Reserved bodies held by a joint are refused.
+- **`streams`**: [ground read from files](#ground-streamed-from-files).
 
-What it does not have: snapshots, journals, births and departures on command,
-streamed or resizable bodies, motorized joints under the shared envelope,
-assets, hierarchies, rendering. Byte, entity and tick caps bound the trace.
+What it does not have: snapshots, journals, resizable bodies, motorized joints
+under the shared envelope, assets, hierarchies, rendering. Byte, entity and tick caps bound the trace.
 This is not a registry release, a browser or a GPU test.
 
 From the repo root, with the locked dependencies:
@@ -378,3 +385,52 @@ and was 13 mm from it at most after 120.
 24, for the pinned versions of the two backends: not a promise for every
 processor, and not a determinism contract. The tests allow 1 µm on poses and
 20 µm on travels.
+
+## What a host asks for while it runs
+
+`node --test web/test/native-families.test.mjs`: 16 countries of 150 ticks,
+drawn at random somewhere within 600 m of the origin. Tiles of hills with aprons
+of none, one or two cells, some laid anew over the old; hulls and pieces of
+several parts; crates, balls and drums dropped on them, some taken back; walkers,
+a ferry, a zone that sees who comes and goes; and a frame that moves about eleven
+times in each, now and then by ninety kilometres. 565 births, 227 removals, 165
+moves of the frame: **the 393,009 numbers are the same to the bit**, and so are
+the answers of 1,152 queries asked meanwhile. Twelve commands that the World
+refuses are refused by name.
+
+## Ground streamed from files
+
+A Rust host has the [cell streams](cell-publication.md) of the Web world: the
+residency with its levels and budgets (`crates/native-world/src/residency.rs`),
+the ground laid before whoever is followed, in a frame that follows
+(`streams.rs`), and the [file of a tile](cell-tiles.md) (`tiles.rs`), read and
+decoded in threads of its own. It has no screen: of a view it keeps the cells and
+their levels, for whoever would draw them.
+
+```json
+"streams": {"cellSize": 64, "like": "tile", "follow": ["rover", "walker"], "recentre": {"beyond": 256}, "latency": 12,
+  "ground": {"loadRadius": 2, "keepRadius": 3, "maxResident": 60, "maxLoading": 10},
+  "view": {"levels": [1, 3, 5], "maxResident": 169, "maxBytes": {"gpu": 700000}},
+  "changes": [{"atTick": 200, "cell": [1, 0]}]}
+```
+
+```sh
+target/debug/this-3d-native-world --cells country/ < journey.json
+```
+
+The files are `<i>_<j>_<level>.t3d`, and `<i>_<j>_<level>_<revision>.t3d` once a
+cell is among the `changes`. A file is used exactly `latency` ticks after it was
+asked for, and waited for if the disk is later: a run does not depend on the
+machine. Each frame says in `streamed` what was published, what left and what
+failed, and why.
+
+`node --test web/test/native-streams.test.mjs`, both hosts on the same files:
+
+- a journey of 1,500 ticks behind a ball at 32 m/s, 98 tiles laid, 35 taken up,
+  three replaced, one of them under the ball, 507 versions of a view at three
+  levels under a budget, eight frames: **every frame the same, to the bit**, and
+  every cell comes and goes in the same tick;
+- six walks of 700 ticks with levels, budgets, latencies and changes drawn at
+  random: the same;
+- files that come too late: the ball runs out of ground and falls out of the
+  world at the same tick in both; a file that is missing or damaged is told.

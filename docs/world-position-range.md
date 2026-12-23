@@ -104,30 +104,14 @@ A host can therefore lay static ground and move kinematic things out to
 32 km, and must keep everything it simulates dynamically within 1 km of the
 origin of the physics world.
 
-## The primitive that is missing
+## The frame moves instead
 
-To simulate dynamics far from the origin, the world has to be moved under
-its content rather than the bound raised: a **floating origin**. It does not
-exist; this is what it would be.
+To simulate dynamics far from the origin, the world is moved under its content
+rather than the bound raised: [a frame that moves](world-origin.md).
+`world.step(commands, {origin})` puts it near whoever moves, in whole metres, as
+an input of the tick that the journal, a replay and a checkpoint carry, in the
+Web world and in the native runner. A body at 1 cm/s then keeps its pace 64 km
+out, and [cell streams](cell-publication.md) move the frame by themselves.
 
-- `PhysicsWorld.rebase(offset)`, with `offset` a whole number of metres per
-  axis (better, a multiple of a power of two, so that `f32` subtraction is
-  exact): translate every body, every bodiless collider (the floor, terrain
-  tiles, sensors) and every kinematic target by `-offset` between two ticks,
-  keep velocities, sleeping states and joint anchors (which are local) as
-  they are, and mark queries stale.
-- An accumulated origin, in `f64` or as integers, owned by the world and
-  written in the checkpoint, with `toWorld`/`toLocal` conversions, so that
-  hosts, replays and the renderer agree on where the local frame is. Without
-  it a checkpoint taken after a rebase restores somewhere else.
-- A determinism rule: a rebase is an input of the tick it precedes, recorded
-  like a command, since rounding differs on each side of it. The native
-  world and the conformance vectors need the same operation.
-- A policy left to the host: when to rebase (for instance when the point of
-  interest leaves ±512 m), which is a host decision about what matters, not
-  an engine one.
-- Terrain tiles make this cheap on the static side: a tile is already
-  addressed by its origin, so a rebase re-adds the tiles in reach at their
-  new local origin with `replaceTerrainTile`.
-
-Until then the limit is the one measured above.
+The bounds above are bounds from that frame. The one of an authored document,
+±1000 m, is unchanged: what lies farther is published while the world runs.

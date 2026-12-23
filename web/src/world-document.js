@@ -9,6 +9,8 @@ import {MAX_SURFACES,readSurface} from './surfaces.js';
 export const WORLD_FORMAT='this.world/1';
 export const MAX_TICK=1_000_000;
 export const MAX_BODIES=256, MAX_COLLIDERS=1024, MAX_BIRTHS=32, MAX_WRENCH_MAGNITUDE=1_000_000;
+// What a host has published of the static world at once, on top of those: it costs a step next to nothing.
+export const MAX_PUBLISHED=1024, MAX_PUBLISHED_COLLIDERS=4096;
 const MAX_SENSORS=16, MAX_LIMBS=16;
 export const BODY_MODES=['fixed','dynamic','kinematic'];
 export const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
@@ -29,7 +31,10 @@ export function normalizeWorldDocument(source,assetCatalog){
   validateSceneV2(source.scene,{assetCatalog});
   const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
   const sim=source.simulation??{};
-  object(sim,['gravity','actors','bodies','joints','paths','terrain','surfaces'],'simulation');
+  object(sim,['gravity','belowWorld','actors','bodies','joints','paths','terrain','surfaces'],'simulation');
+  // A body lower than this has left the world.
+  const belowWorld=sim.belowWorld??-4;
+  if(!finite(belowWorld,-1e6,0))throw new TypeError('belowWorld is a height in metres from -1000000 to 0');
   const gravity=sim.gravity??[0,-9.81,0];
   if(!vec(gravity,3,-100,100)||gravity[0]!==0||gravity[2]!==0||gravity[1]>0)throw new TypeError('Expected downward Y gravity');
   const actors=list(sim.actors??[],128,'actors'),bodies=list(sim.bodies??[],MAX_BODIES,'bodies');
@@ -71,12 +76,16 @@ export function normalizeWorldDocument(source,assetCatalog){
         :shape.kind==='sphere'?primitive.radius===shape.radius
         :shape.kind==='box'?boxExtents(shape.halfExtents)&&[primitive.width,primitive.height,primitive.depth].every((v,i)=>v===2*shape.halfExtents[i])
         :shape.kind==='capsule'&&primitive.radius===shape.radius&&primitive.halfHeight===shape.halfHeight;
-      const plainNode=(node.scale===undefined||node.scale===1)&&Object.keys(b).every(key=>['id','mode','shape','activation'].includes(key));
+      const plain=keys=>(node.scale===undefined||node.scale===1)&&Object.keys(b).every(key=>['id','mode','shape','activation',...keys].includes(key));
+      const plainNode=plain([]);
       if(b.activation==='streamed'){
-        // A streamed body is a fixed box the host may publish, retire and
-        // publish again at tick boundaries: a cell of static collision.
-        if(b.mode!=='fixed'||shape?.kind!=='box'||!matching||!plainNode)
-          throw new TypeError('Streamed body requires a fixed box matching its unscaled scene primitive');
+        // A streamed body is a solid that does not move, which the host may
+        // publish, retire and publish again at tick boundaries: a piece of
+        // static collision. A sphere, a box or a capsule is the primitive of
+        // its node; any other fixed shape is judged as in a body of its own.
+        const drawn=['sphere','box','capsule'].includes(shape?.kind);
+        if(b.mode!=='fixed'||(drawn&&!matching)||node.instances!==undefined||!plain(['friction','restitution','collisionGroups']))
+          throw new TypeError('Streamed body requires a fixed solid on an unscaled scene root; a sphere, a box or a capsule matches its primitive');
         streamed.add(b.id);
       }else if(b.activation!=='host'||b.mode!=='dynamic'||!matching||!plainNode)
         throw new TypeError('Host spawn requires a reserved dynamic sphere, box or capsule matching its unscaled scene primitive');
@@ -103,7 +112,7 @@ export function normalizeWorldDocument(source,assetCatalog){
     const convex=b.shape?.kind==='convexHull', node=sceneNodes.get(b.id);
     if(b.shape?.kind==='surface'){
       object(b.shape,['kind','surface'],'surface shape');
-      if(b.mode!=='fixed'||b.sensor!==undefined||b.velocity!==undefined||b.resizeBox!==undefined||b.activation!==undefined||
+      if(b.mode!=='fixed'||b.sensor!==undefined||b.velocity!==undefined||b.resizeBox!==undefined||
          (node.scale!==undefined&&node.scale!==1)||node.instances!==undefined)
         throw new TypeError('A surface is the shape of a fixed solid body, on an unscaled scene root');
       if(!surfaces.has(b.shape.surface))throw new TypeError('Unknown surface '+String(b.shape.surface));
@@ -195,7 +204,7 @@ export function normalizeWorldDocument(source,assetCatalog){
        !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
     terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
   });
-  return {sceneNodes,actors,bodies,paths,joints,gravity,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount};
+  return {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount};
 }
 export const validateJoint=(j,poses)=>j.kind==='revolute'?validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,...poses)
   :j.kind==='prismatic'?validatePrismaticJoint(j.anchorA,j.anchorB,j.axis,j.limits,...poses)

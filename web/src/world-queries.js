@@ -15,7 +15,7 @@ import {indexMesh} from './mesh-index.js';
 import {boundsOf,sweepPairs} from './pair-sweep.js';
 import {FLAT_GROUND} from './physics.js';
 import {isRotation,validateCollisionGroups,validateRigidShape} from './rigid-admission.js';
-import {trianglesOf} from './surfaces.js';
+import {boxOfSurface,indexHeights,trianglesOf} from './surfaces.js';
 import {BODY_MODES,finite,int,list,object,vec} from './world-document.js';
 
 const QUERY_LIMIT=10_000, MAX_TOUCHING_MARGIN=.1, MAX_MESH_TRIANGLES=1024, MAX_TURN=2*Math.PI;
@@ -27,6 +27,7 @@ const RAY_PAD=.05;
 // furthest number of it, is what it may leave between two faces of one plane
 // (measured, for a ray up to sixty degrees off their normal).
 const RAY_TIE=2.5e-7;
+const CARRIED=1e-6;
 const FAMILIES=['bodies','actors','limbs','terrain'], NO_TURN=[0,0,0,1], EVERY=[0xffff,0xffff];
 const xyz=({x,y,z})=>[x,y,z], pt=([x,y,z])=>({x,y,z});
 const plus=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], minus=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], times=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
@@ -77,7 +78,7 @@ function windings(faces,p){
 export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bodyIds,authored,limbsOf=()=>[],tickNow,live}){
   const {R}=world, known=new Map();
   const none=()=>Object.assign([],{tree:createBoxTree([])});
-  let tick=-1, targets=[], solids=[], still=none(), moving=none(), ground;
+  let tick=-1, targets=[], solids=[], still=none(), moving=none(), ground, frame=world.origin;
 
   // --- The solids of the tick, in the one order: bodies by ID, actors by ID, the ground.
   const poseOf=collider=>{const {x,y,z,w}=collider.rotation();return {position:xyz(collider.translation()),rotation:[x,y,z,w]};};
@@ -90,16 +91,34 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     for(let k=0;k<3;k++){solid.box[0][k]=low[k];solid.box[1][k]=high[k];}
     solid.placed=null;
   };
-  // A surface stays where it was put: its triangles are carried there once, and sorted when first asked for.
+  // Triangles that stand somewhere: whoever asks what lies near is answered from there. The box asked for is widened by
+  // more than carrying it there may round.
+  const standing=(index,where)=>({near(from,to,visit){
+    const at=where();
+    index().near(from.map((v,k)=>v-at[k]-CARRIED),to.map((v,k)=>v-at[k]+CARRIED),(a,b,c)=>visit(plus(at,a),plus(at,b),plus(at,c)));
+  }});
+  // The triangles of a surface are turned once, sorted when first asked for, and stay as they are wherever it stands. A
+  // grid of heights that is not turned needs neither.
   const lay=solid=>{
-    const {vertices,triangles}=trianglesOf(surfaces.get(solid.shape.surface)), at=new Float64Array(vertices.length), [low,high]=solid.box;
-    low.fill(Infinity);high.fill(-Infinity);
-    for(let i=0;i<vertices.length;i+=3){
-      const corner=plus(solid.position,turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]));
-      for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+    if(!solid.mesh){
+      const surface=surfaces.get(solid.shape.surface), straight=NO_TURN.every((v,k)=>solid.rotation[k]===v);
+      let index, sort;
+      if(straight)solid.reaches=boxOfSurface(surface);
+      if(straight&&surface.kind==='heights')index=indexHeights(surface);
+      else{
+        const {vertices,triangles}=trianglesOf(surface), at=straight?vertices:new Float64Array(vertices.length), low=[Infinity,Infinity,Infinity], high=low.map(v=>-v);
+        if(!straight){
+          for(let i=0;i<vertices.length;i+=3){
+            const corner=turned(solid.rotation,[vertices[i],vertices[i+1],vertices[i+2]]);
+            for(let k=0;k<3;k++){at[i+k]=corner[k];low[k]=Math.min(low[k],corner[k]);high[k]=Math.max(high[k],corner[k]);}
+          }
+          solid.reaches=[low,high];
+        }
+        sort=()=>indexMesh(at,triangles);
+      }
+      solid.mesh=standing(()=>index??=sort(),()=>solid.position);
     }
-    let index;
-    solid.mesh={near(from,to,visit){(index??=indexMesh(at,triangles)).near(from,to,visit);}};
+    solid.box.forEach((corner,i)=>{for(let k=0;k<3;k++)corner[k]=solid.reaches[i][k]+solid.position[k];});
   };
   const describe=(kind,id,body)=>{
     if(kind==='actor')return {kind,id,body,moves:true,parts:[{kind,id,part:0,groups:EVERY,collider:body.collider,shape:{kind:'capsule',radius:body.collider.radius(),halfHeight:body.collider.halfHeight()}}]};
@@ -111,10 +130,13 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     live();
     if(tick===tickNow())return;
     const present=[];
-    let changed=false;
+    // Once the frame is somewhere else, so is everything in it.
+    let changed=frame!==world.origin;
+    const everywhere=changed;
+    frame=world.origin;
     const seen=(kind,id,body)=>{
       const key=kind+id, was=known.get(key);
-      if(was?.body===body){if(was.moves)was.parts.forEach(place);present.push(was);return;}
+      if(was?.body===body){if(was.moves||everywhere)was.parts.forEach(place);present.push(was);return;}
       const target=describe(kind,id,body);
       for(const solid of target.parts){solid.box=[[0,0,0],[0,0,0]];solid.target=target;place(solid);}
       known.set(key,target);present.push(target);changed=true;
@@ -135,7 +157,13 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     tick=tickNow();
   };
   const placedOf=solid=>solid.placed??=placedShape(solid.shape,solid.position,solid.rotation);
-  const groundOf=()=>ground??={kind:'terrain',id:'ground',target:{rank:Infinity},part:0,groups:EVERY,collider:world.floorCollider,mesh:terrain?indexMesh(terrain.vertices,terrain.triangles):slab()};
+  const groundOf=()=>{
+    if(!ground){
+      const index=terrain?indexMesh(terrain.vertices,terrain.triangles):slab();
+      ground={kind:'terrain',id:'ground',target:{rank:Infinity},part:0,groups:EVERY,collider:world.floorCollider,mesh:standing(()=>index,()=>world.origin.map(v=>-v||0))};
+    }
+    return ground;
+  };
 
   // --- Which solids a query reads.
   function readFilters(query){
@@ -213,7 +241,7 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
   // A limb has no collider: the ray is a point on its way. One that starts inside is told where it leaves, as any ray is.
   const rayAtLimb=(solid,origin,unit,maxDistance)=>{
     const point=at=>placedShape({kind:'sphere',radius:0},at), to=placedOf(solid), way=times(unit,maxDistance);
-    const met=castAlong(point(origin),to,way), hit=(share,normal)=>({timeOfImpact:share*maxDistance,normal:pt(normal)});
+    const met=castAlong(point(origin),to,way), hit=(share,normal)=>({distance:share*maxDistance,normal});
     if(!met?.initial)return met&&hit(met.share,met.normal);
     const back=castAlong(point(plus(origin,way)),to,times(way,-1));
     return back&&!back.initial?hit(1-back.share,back.normal):null;
@@ -226,16 +254,16 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
        !finite(maxDistance,1e-6,QUERY_LIMIT))throw new TypeError('Invalid world ray bounds');
     const length=Math.hypot(...direction);
     if(length<1e-9)throw new TypeError('Degenerate world ray direction');
-    const unit=direction.map(value=>value/length), ray=new R.Ray(pt(origin),pt(unit));
+    const unit=direction.map(value=>value/length);
     const met=[];
     let least=Infinity;
     for(const {solid} of candidates(filters,[origin.map(v=>v-RAY_PAD),origin.map(v=>v+RAY_PAD)],times(unit,maxDistance))){
-      const hit=solid.kind==='limb'?rayAtLimb(solid,origin,unit,maxDistance):solid.collider.castRayAndGetNormal(ray,maxDistance,false);
-      if(!hit||!finite(hit.timeOfImpact,0,maxDistance))continue;
-      const normal=xyz(hit.normal), norm=Math.hypot(...normal);
+      const hit=solid.kind==='limb'?rayAtLimb(solid,origin,unit,maxDistance):world.rayAt(solid.collider,origin,unit,maxDistance);
+      if(!hit||!finite(hit.distance,0,maxDistance))continue;
+      const {distance,normal}=hit, norm=Math.hypot(...normal);
       if(!Number.isFinite(norm)||norm===0)continue;
-      least=Math.min(least,hit.timeOfImpact);
-      met.push({solid,distance:hit.timeOfImpact,normal:normal.map(value=>value/norm)});
+      least=Math.min(least,distance);
+      met.push({solid,distance,normal:normal.map(value=>value/norm)});
     }
     if(!met.length)return undefined;
     // Of those met together, the first in the order of the world: by ID, then by part.

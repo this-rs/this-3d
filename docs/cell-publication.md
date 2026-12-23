@@ -1,150 +1,181 @@
-# Cells published whole: view and collision together, at a tick boundary
+# Ground and view, published at a tick boundary
 
-`@this-rs/3d/cell-publication` (`web/support/cell-publication.js`) is the
-[cell residency](cell-residency.md) with the wiring a host needs: the collision
-of a cell (a body declared `activation: 'streamed'`) and its view appear, are
-replaced and leave in the same tick boundary, or neither does.
+`@this-rs/3d/cell-publication` puts a [cell residency](cell-residency.md)
+behind a world and a view. There are two ways to hold the two together.
+
+- **`createCellStreams`**: the ground that the world needs around whoever
+  moves, and the view of it from farther and at several levels of detail, each
+  with its own reach and budgets. This is what an open country wants.
+- **`createCellPublisher`**: cells published whole. The collision of a cell and
+  its view appear, are replaced and leave in the same tick, or neither does.
 
 ```js
-import {createCellPublisher} from '@this-rs/3d/cell-publication';
+import {createCellStreams} from '@this-rs/3d/cell-publication';
 
-const publisher = createCellPublisher({cellSize: 4, loadRadius: 1, keepRadius: 2, maxResident: 15, maxLoading: 3,
-  bodyOf: ([i, j]) => `cell-${i}-${j}`,                  // or null for a cell that is only seen
-  prepare: async (cell, {signal, revision}) => ({visual: await build(cell, revision, signal), dispose() { /* free it */ }}),
-  view: {show: (cell, visual) => scene.add(visual), swap: (cell, visual, previous) => { scene.remove(previous); scene.add(visual); },
+const streams = createCellStreams({cellSize: 64, recentre: {beyond: 256},
+  ground: {loadRadius: 2, maxResident: 60,
+    prepare: async (cell, {signal, revision}) => ({spawn: {like: 'tile', surface: await heightsOf(cell, signal)}, dispose() {}})},
+  view: {levels: [1, 3, 6], maxResident: 225, maxLoading: 12, maxReplacing: 6,
+    prepare: async (cell, {signal, level}) => ({visual: await build(cell, level, signal), dispose() { /* free it */ }}),
+    show: (cell, visual, at) => { visual.position.set(...at); scene.add(visual); },
+    swap: (cell, visual, previous, at) => { visual.position.set(...at); scene.add(visual); scene.remove(previous); },
+    move: (cell, visual, at) => visual.position.set(...at),
     hide: (cell, visual) => scene.remove(visual)}});
 
 // once per tick:
-publisher.focus([x, z]);
-publisher.pump();
-const {receipt, added, removed, failed} = publisher.step(world, commands);
+streams.follow(world, ['rover', 'walker']);
+streams.pump();
+const {receipt, ground, view} = streams.step(world, commands);
 ```
+
+[Cell tiles](cell-tiles.md) has all of this ready for tiles read from files and
+drawn by Three.
 
 ## Contract
 
 - **One act.** `step(world, commands, options)` is one `world.step` carrying
-  this tick's births and removals of cell bodies, next to the caller's own.
-  If the world refuses the step, nothing is published and the view is not
-  touched; the same publication is offered again at the next step.
-- **The view follows the world.** `show`, `swap` and `hide` are called after
-  the world has accepted, inside the same call. They must not throw; if one
-  does, the fault is recorded (`takeFaults()`), the step is not undone and the
-  cell stays published, because its collision is already in the world.
-- **A new revision is a view matter.** `invalidate(cell)` asks for a new
-  revision of a cell (a finer level of detail, a changed source). When it
-  arrives, a resident cell gets `swap`; its body is neither removed nor born
-  again, and the world receives nothing. A revision that fails or is late
-  leaves the resident pair in place.
-- **What is published** is listed by `published()`: cell, revision and body.
-  `close()` takes every cell off stage and releases it; the world is left as
-  it is.
-- **Budgets** are those of the residency: `maxResident` cells, `maxLoading`
-  arrivals in flight, `maxReplacing` new revisions in flight.
+  this tick's births and removals of ground, next to the caller's own. If the
+  world refuses the step, nothing is published, neither ground nor view, and the
+  same publication is offered again at the next step.
+- **What a cell puts in the world** is `spawn`: a body that the document
+  reserves (`{body: 'cell-3-1'}`), or a copy of one with a place and a ground of
+  its own (`{like: 'tile', surface}`). A copy is named after its cell, and lies
+  at the middle of it, unless you say. `bodyOf(cell)` is the short way for a
+  publisher whose cells are all in the document.
+- **Ground that changes.** `invalidate(cell)` asks for a new revision. If it
+  comes with a body of the same name, the ground has not changed: only the view
+  is swapped, and the world hears nothing. Under another name, the new ground is
+  laid over the old in one step, and nobody on it falls.
+- **Thirty-two births and thirty-two removals** is what a world takes in a tick.
+  What the caller asks for itself comes first; the rest waits for the next.
+- **The frame follows**, with `recentre: {beyond}`: once whoever is followed is
+  farther than that from [the frame of the world](world-origin.md), the step
+  moves it to them. `focus` is told places of the document; `follow(world, ids)`
+  reads them from the world, wherever its frame is.
+- **`missing()`** lists where ground is wanted and not there yet: a host that
+  goes faster than its network can hold its walkers back from it.
+- **Budgets** are those of the residency, for each stream. `close()` takes every
+  cell off stage and releases it; the world is left as it is.
 
-## A defect found and fixed in the residency
+### The view
 
-Before this slice, asking for a new revision of one cell could change the
-collision of others, in two ways, both measured on the journey below:
+The view follows the world: `show`, `swap`, `hide` and `move` are called after
+the world has accepted, inside the same call. What throws is told by
+`takeFaults()` and does not stop the step.
 
-- the new revision took one of the loading slots, so a cell arriving at the
-  same moment was prepared twelve ticks later and its body was born twelve
-  ticks later (first difference at tick 54);
-- any wanted cell that could not start, for lack of a slot or of room, made the
-  farthest spare cells leave at the next commit, even when memory was not the
-  reason (first difference at tick 42).
+**The world is never rolled back for a view.** The tick has been told to
+others by then; a checkpoint taken at every tick would cost more than the tick;
+and a picture that fails is no reason for a server and a player to live in two
+worlds. What a view could not show is taken out again instead:
 
-New revisions now have a budget of their own, and only a new cell that finds
-no room retires a spare one. With the fix, the journey with a refresh every
-twenty ticks produces the same world, byte for byte, as the journey with none.
+| What throws | What happens |
+|---|---|
+| `stage`, asked for every cell before the world hears of it | that cell is not published, neither half; the others are |
+| `show` | the cell is taken off stage. A publisher takes its ground out at the next step: it was there for one tick. With two streams the ground stays: better to stand on what one does not see than to fall |
+| `swap` | the old version stays, with the ground it stands for. If the ground was replaced too, the whole cell leaves at the next step |
+| `move`, after the frame has moved | the cell leaves the stage |
+| `hide` | it is asked again at every step, and nothing is released while it may still be on stage |
+
+In each case the reason is in `failed`, once, and the cell is asked for again
+only when its source has changed or it has been left behind and met again.
+
+## Whatever is seen, the world is the same
+
+The two streams of `createCellStreams` share nothing but the tick. The same
+journey of 1,300 ticks, with no view, a near one, one of 169 cells at three
+levels, the same one 70 ticks late, one under a budget of 600 KB, and one whose
+calls fail one time in three: **six times the same journal and the same
+checkpoint, to the byte**. So a server without a screen and a page with one can
+follow one world.
 
 ## Measured
 
-`cd web && node --test test/cell-publication.test.mjs` (4 tests) on a strip of
-24 streamed cells of 4 m, a walker at 3 m/s, 960 ticks: east, back west before
-the cells ahead have arrived, east again, a weave, then home; the three cells
-of the last column are asked for and never arrive.
+`cd web && node --test test/cell-streams.test.mjs test/cell-publication.test.mjs`
 
-- **View, collision and queries agree.** At each of the 960 ticks the cells on
-  stage, the bodies in the world and `published()` are the same set, and the
-  walker's events equal those of a world where everything is loaded. Every ten
-  ticks, 17 rays around the walker's cell (its four edges, a centimetre either
-  side of each, its four corners): 1,632 rays, 768 of them on a seam or a
-  corner. A ray finds ground exactly where a cell is seen, the body that
-  answers is one that is seen, and where every cell sharing the point is
-  published the answer equals the whole world's.
-- **Requests that never arrive, reversals.** Cells leave and come again; the
-  three of the last column are dropped when the walker turns back, never
-  published. Peaks: 12 resident, 15 held, 3 loading, inside the budgets.
-- **Replay.** The same journey again gives the same publications tick for
-  tick and the same checkpoint; the journal alone rebuilds the world on a
-  cold one.
-- **Corrupt, late, refused.** A new revision that fails is reported and the
-  old view and the body stay; one that is late leaves them for fifty ticks,
-  then replaces the view in one step with no birth and no removal. A step the
-  world refuses publishes neither half and leaves the tick where it was; the
-  next step publishes all nine cells. A view that throws is recorded and the
-  cell is published.
-- **Only the level of detail changes.** With the walker's cell asked again
-  every twenty ticks (47 swaps), journal and checkpoint equal those of the
-  journey with none.
-- **Released once.** After `close`, the stage is empty and every view made was
-  released exactly once.
+- **As over all of it at once.** A ball driven at 32 m/s for 3.1 km, with a
+  walker who sets out with it, over tiles laid ahead twelve ticks after they are
+  asked for, in a frame that moves twelve times: at each of 6,300 ticks the ball
+  and the walker are where they are over 392 tiles laid at the start, **to the
+  last bit**. Of 1,890 rays around the ball, each finds ground exactly where a
+  cell is published, at its height to 0.2 mm, and names it. At most 60 tiles,
+  1.3 MB.
+- **On stage, in the world, in the books**: the same cells at each tick, each at
+  its place in the frame of now.
+- **Every failure of the table above**, one by one: what the world has, what is
+  on stage and what was released, tick by tick.
+- **A journey with reversals and requests that never arrive**, cell by cell and
+  across every seam, in the older witness of the publisher: 1,632 rays, 768 of
+  them on a seam or a corner.
+- **Released once.** After `close`, the stage is empty and every version made
+  was released exactly once, those still on their way included.
 
 ### In a real browser
 
-`CHROME_PATH=… node scripts/cell-streaming-browser.cjs` (part of
-`npm run test:browser`): the same journey in a page, each cell drawn by Three
-as a square seen from above, 20 pixels to the metre, finer cells in another
-colour, the world running in the page.
+`node scripts/open-country-browser.mjs [blink] [gecko] [webkit]`: 1,500 ticks,
+735 m, tiles read over HTTP from a server twelve milliseconds away, decoded in a
+worker, drawn by Three at three levels while the world runs in the page.
 
-- 18,212 probes, 15,908 of them on seams and corners, no disagreement: each
-  of the 24 cells is drawn at its centre if and only if its body is in the
-  world, in the colour of its revision; three pixels either side of every seam
-  of the walker's cell and at its corners, a pixel is drawn exactly where a ray
-  finds ground; along the edge shared by two drawn cells no pixel is bare.
-- The journal of the page, drawn and refreshed 47 times, has the SHA-256 of
-  the journal Node produces with no view and no refresh.
-- WebGL objects, counted at creation and deletion: at most 24 buffers
-  (720 bytes), 12 vertex arrays, 1 program; none left after `close`.
+- **What is seen is what is solid.** Every sixty ticks the ground around the
+  ball is drawn from above, each pixel telling its own place, and a ray of the
+  world is cast there: 31,608 rays, the two within 4 µm. A cell that is on stage
+  is seen, one that is not is not.
+- **No crack.** Sixteen views each time, low and high, all around: below the line
+  of the hills no pixel is sky. Without skirts there are 181.
+- **The same world as Node's**, to the last bit, whenever the files came.
+- **Its bytes.** At every frame what the streams say that the view takes is what
+  WebGL was given; after `close`, none is left.
+- **The page is not held.** Sixteen tiles of 128 × 128 cells come while the page
+  does nothing else: with the worker its longest standstill is 0.3 to 4 ms in
+  Chrome, 1 in Firefox and 3 to 5 in WebKitGTK; without it, 10 to 14, 4 to 7 and
+  12 to 15.
 
-Cost of one tick, Chrome 158 on `ANGLE (Mesa, llvmpipe)`, a software
-rasteriser on an unnamed virtual machine; the page clock has a resolution of
-0.1 ms. An observation, not a claim about any device:
+`node scripts/cell-streaming-browser.cjs` is the older witness of the publisher
+in Chrome: 18,212 probes of cells and seams, no disagreement.
 
-| | median | p95 | p99 | peak |
-|---|---|---|---|---|
-| CPU: preparing what is due, the world step, the view changes | 0.4 ms | 0.7 ms | 1.8 ms | 8.3 ms |
-| CPU: handing the frame to WebGL (`renderer.render`) | 0.2 ms | 0.4 ms | 1.1 ms | 16.4 ms |
-| WebGL: until the frame is drawn (`gl.finish`) | 0.0 ms | 0.1 ms | 0.5 ms | 2.8 ms |
+**On a graphics processor.** The same country, 5,400 ticks and 2,652 m of it,
+on a GitHub-hosted Mac (Apple M1, virtual, 3 cores, 7 GB, macOS 26.7) in a view
+of 640 × 360 (`open-country-browser.mjs blink gecko webkit --gpu --long`, run
+[51210973190](https://github.com/this-rs/this-3d/actions/runs/51210973190)):
 
-In Node, without a view: the publishing step has a median of 0.06 ms, a p95
-of 0.29 ms, a p99 of 4.2 ms and a peak of 8.4 ms, against 0.05 ms and 1.2 ms
-(median, p99) for the plain step of the whole world.
+| | Chrome 159 | Firefox 162 | Safari 27.2 |
+|---|---|---|---|
+| the pass, told by the processor itself (4,096 frames) | 0.55 ms, 13.4 at most | no timer | no timer |
+| drawing calls, on the main thread: median, 99th, most | 0.2, 2.5, 224 ms | under 1, 2, 342 ms | under 1, 1, 131 ms |
+| a tick that publishes: median, 95th, most | 0.6, 2.9, 39 ms | 1, 2, 83 ms | 1, 3, 31 ms |
+| a tick that does not: median, 95th, most | 0.3, 1.1, 14 ms | under 1, 1, 7 ms | under 1, 1, 17 ms |
+| main thread held while sixteen big tiles come: by a worker, by itself | 1.4, 12 ms | 4, 11 ms | 1, 12 ms |
+| memory of the processor held at most, by the ledger | 1.11 MB | 1.10 MB | 1.10 MB |
+| rays where what is seen is not what is solid | 0 of 118,530 | 0 of 118,530 | 0 of 118,530 |
+| holes, over 90 stops × 16 views | 0 (182 without skirts) | 0 (182) | 0 (182) |
+
+The longest drawing call is the first one: it compiles. A pass is timed by
+`EXT_disjoint_timer_query_webgl2`, which only Chrome gives; for the others the
+bytes and the calls are known, not the time the processor took. A country of
+flat colours over at most 196 tiles costs little to draw: these are the costs of
+publishing it, not a budget for a scene.
+
+What a tick costs, in the page (Chrome 158, software rasteriser, two cores):
+0.3 ms while nothing comes, 0.5 to 0.8 ms and 6 ms at worst in twenty when
+something is published.
+
+### Two defects found and fixed in the residency by the first slice
+
+Asking for a new revision of one cell could change the collision of others: it
+took a loading slot from a cell that was arriving, and any cell that had to wait
+made the farthest ones leave. New versions have a budget of their own since, and
+only a new cell that finds no room retires a spare one.
 
 ### Controlled defects
 
-`node scripts/check-controlled-defects.mjs --issue 173` (needs `CHROME_PATH`
-for three of them): 15 defects, each caught by a named test or by the browser
-witness. Six in the publisher (view changed before the world accepts, a
-replacement born again, a body left behind, a view left behind, a replacement
-shown beside the old view, a view fault thrown into the step), six in the
-residency (a refresh taking a loading slot, a refresh counted as a cell, a
-wait for a slot retiring a spare cell, a late result installed, a failed
-replacement dropping the resident version, a resource never released), and
-three of them again in the browser.
+`node scripts/check-controlled-defects.mjs --issue 173` and `--issue 330` (some
+need `CHROME_PATH`, some a native toolchain): each rule above has a defect that
+breaks it and a named test that notices.
 
 ## Limits
 
-- **Streamed collision is a fixed box declared in the document**, 256 bodies
-  at most. No terrain tile, no heightfield, no unbounded map.
-- **No large coordinates and no recentring.** The strip is 32 m long.
-- **The loader is a timer.** Latency is injected in ticks; no real file or
-  network was read, and no I/O cost is measured.
-- **GPU cost is the wait in `gl.finish` on a software rasteriser.** No GPU
-  memory figure beyond the bytes handed to WebGL buffers, no timer query, no
-  measurement on a named device.
-- **Memory is counted in cells and in WebGL objects**, not in bytes of RAM.
-- **The view is one square per cell.** No texture, no mesh streaming, no
-  levels of detail beyond one swap.
-- **A view fault is not rolled back**: the world has stepped. The host is told
-  and the cell stays published.
+- **Whoever outruns their files falls.** At 32 m/s over cells of 64 m with a
+  reach of two, a tile has two seconds to come. Nothing here slows anyone down:
+  `missing()` says where not to go.
+- **One frame for a world**: see [a frame that moves](world-origin.md#limits).
+- **A view changes level at once**, and light may break between two levels.
+- **A cell of the view that fails is a hole in it** until its source changes.

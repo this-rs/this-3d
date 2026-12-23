@@ -9,6 +9,8 @@ use super::convex::{
     Form, Hit as Met, Placed, Q, TOUCH, Turning, V, bounds, cast_along, cast_turning, distance,
     dot, hypot, plus, product, times, turn_of, turned,
 };
+use super::fields::Fields;
+use super::host::Bodies;
 use super::surfaces::{Face, holds, laid};
 use super::{Actor, Body, Error, Mode, Shape, collision_groups, invalid, present_value, valid_id};
 use super::{unit, vec3, within};
@@ -214,10 +216,11 @@ pub(super) struct Known<'a> {
 pub(super) struct Solids<'a> {
     pub physics: &'a PhysicsWorld,
     pub known: &'a Known<'a>,
-    pub bodies: &'a BTreeMap<&'a str, RigidBodyHandle>,
+    pub bodies: &'a Bodies<'a>,
     /// In the order of the actors.
     pub walkers: &'a [Walker],
-    pub surfaces: &'a BTreeMap<&'a str, Vec<Face>>,
+    pub surfaces: &'a BTreeMap<&'a str, &'a Vec<Face>>,
+    pub fields: &'a Fields,
     pub ground: ColliderHandle,
     pub ground_faces: &'a [Face],
 }
@@ -588,8 +591,9 @@ impl<'a> Solids<'a> {
             )
         };
         let mut solids = Vec::new();
-        for (rank, (&id, &handle)) in self.bodies.iter().enumerate() {
-            let body = self.known.bodies[id];
+        for (rank, (id, life)) in self.bodies.lives.iter().enumerate() {
+            let id: &str = id;
+            let body = life.body;
             let groups = body.collision_groups.unwrap_or(EVERY);
             if !reads(Family::Bodies)
                 || body.sensor == Some(true)
@@ -599,19 +603,21 @@ impl<'a> Solids<'a> {
             {
                 continue;
             }
-            for (part, &collider) in self.physics.bodies[handle].colliders().iter().enumerate() {
+            let colliders = self.physics.bodies[life.handle].colliders();
+            for (part, &collider) in colliders.iter().enumerate() {
                 let (position, rotation) = pose(collider);
                 let shape = match &body.shape {
                     Shape::Compound { parts } => &parts[part].shape,
                     shape => shape,
                 };
                 let geometry = match shape {
-                    Shape::Surface { surface } => Geometry::Sheet(
-                        laid(&self.surfaces[surface.as_str()], position, rotation)
-                            .into_iter()
-                            .map(Piece::triangle)
-                            .collect(),
-                    ),
+                    Shape::Surface { surface } => {
+                        // The one it was born with, or the one the document gives it.
+                        let own = life.faces.as_ref();
+                        let faces = own.unwrap_or_else(|| self.surfaces[surface.as_str()]);
+                        let laid = laid(faces, position, rotation).into_iter();
+                        Geometry::Sheet(laid.map(Piece::triangle).collect())
+                    }
                     shape => match shape.form() {
                         Some(form) => Geometry::Convex(Piece::new(&form, position, rotation)),
                         None => continue,
@@ -638,7 +644,7 @@ impl<'a> Solids<'a> {
                 .is_some_and(|ids| ids.iter().any(|other| other == id));
             (walker, excluded)
         };
-        let mut rank = self.bodies.len();
+        let mut rank = self.bodies.lives.len();
         for (index, (&id, authored)) in self.known.actors.iter().enumerate() {
             let (walker, excluded) = actor(index, id);
             if reads(Family::Actors) && !excluded && meets(EVERY) {
@@ -700,6 +706,13 @@ impl<'a> Solids<'a> {
             }
         }
         if reads(Family::Terrain) && families.is_some() && meets(EVERY) {
+            // It stands at the zero of the document, wherever the frame is.
+            let ground = self.physics.colliders[self.ground].parent();
+            let place = ground.map_or([0.; 3], |body| {
+                let at = self.physics.bodies[body].translation();
+                at.to_array().map(f64::from)
+            });
+            let faces = laid(self.ground_faces, place, NO_TURN).into_iter();
             solids.push(Solid {
                 family: Family::Terrain,
                 id: "ground",
@@ -709,12 +722,7 @@ impl<'a> Solids<'a> {
                 rank: usize::MAX,
                 groups: EVERY,
                 collider: Some(self.ground),
-                geometry: Geometry::Sheet(
-                    self.ground_faces
-                        .iter()
-                        .map(|face| Piece::triangle(*face))
-                        .collect(),
-                ),
+                geometry: Geometry::Sheet(faces.map(Piece::triangle).collect()),
             });
         }
         debug_assert!(solids.iter().all(|solid| meets(solid.groups)));
@@ -747,10 +755,19 @@ impl<'a> Solids<'a> {
         let long = norm(direction);
         let unit = direction.map(|v| v / long);
         let ray = Ray::new(vec3(origin), vec3(unit));
+        let hit = |solid, distance: f64, normal: V| {
+            let length = norm(normal);
+            (within([distance], 0., most) && length.is_finite() && length > 0.)
+                .then(|| (solid, distance, normal.map(|v| v / length)))
+        };
         let met = solids.iter().filter_map(|solid| {
             let (distance, normal) = match (solid.collider, &solid.geometry) {
-                (Some(collider), _) => {
-                    let collider = &self.physics.colliders[collider];
+                (Some(handle), _) => {
+                    let collider = &self.physics.colliders[handle];
+                    if let Some(met) = self.fields.ray(handle, origin, unit, most) {
+                        let met = met?;
+                        return hit(solid, met.distance, met.normal);
+                    }
                     collider
                         .shape()
                         .cast_ray_and_get_normal(collider.position(), &ray, most as f32, false)
@@ -764,9 +781,7 @@ impl<'a> Solids<'a> {
                 (None, Geometry::Convex(limb)) => ray_at(&limb.placed, origin, unit, most)?,
                 (None, Geometry::Sheet(_)) => return None,
             };
-            let length = norm(normal);
-            (within([distance], 0., most) && length.is_finite() && length > 0.)
-                .then(|| (solid, distance, normal.map(|v| v / length)))
+            hit(solid, distance, normal)
         });
         let met: Vec<_> = met.collect();
         let least = met.iter().map(|met| met.1).reduce(f64::min)?;

@@ -38,3 +38,6 @@ jobs:
           node scripts/world-tools-browser.mjs gecko webkit
           node scripts/module-sandbox-browser.mjs gecko webkit
           node scripts/world-studio-browser.mjs gecko webkit
+      - name: An open country read from files, seen and solid, in two more engines
+        working-directory: web
+        run: node scripts/open-country-browser.mjs gecko webkit

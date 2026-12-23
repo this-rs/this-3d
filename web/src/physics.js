@@ -5,7 +5,8 @@ import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFi
 import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
-import {reachOf,trianglesOf} from './surfaces.js';
+import {createHeightFields} from './height-fields.js';
+import {MAX_APRON,reachOf} from './surfaces.js';
 
 // The admission of plain data lives apart from the backend; it is named here
 // for the hosts that import it from this module.
@@ -76,9 +77,14 @@ const near=(a,b,limit)=>Math.abs(a[0]-b[0])<limit&&Math.abs(a[1]-b[1])<limit&&Ma
 // slides over it from catching on its inner edges: the first in the contacts, the second in the backend's own sweep of
 // fast bodies, which otherwise stops them there for the rest of a step (docs/physics-velocity-limit.md).
 const sheet=(R,vertices,triangles)=>R.ColliderDesc.trimesh(vertices,triangles,R.TriMeshFlags.FIX_INTERNAL_EDGES|R.TriMeshFlags.ORIENTED);
+// Over the apron of a tile too: it is part of the collider, and of nothing else.
+function heightField(R,heights,cells,size,apron=0){
+  const [nx,nz]=cells.map(n=>n+2*apron);
+  return R.ColliderDesc.heightfield(nz,nx,heights,{x:size[0]*nx/cells[0],y:1,z:size[1]*nz/cells[1]},R.HeightFieldFlags.FIX_INTERNAL_EDGES);
+}
 function primitiveCollider(R,shape){
   if(shape.kind==='mesh')return sheet(R,shape.vertices,shape.triangles);
-  if(shape.kind==='heights')return R.ColliderDesc.heightfield(shape.cells[1],shape.cells[0],shape.heights,{x:shape.size[0],y:1,z:shape.size[1]},R.HeightFieldFlags.FIX_INTERNAL_EDGES);
+  if(shape.kind==='heights')return heightField(R,shape.whole??shape.heights,shape.cells,shape.size,shape.apron);
   if(shape.kind==='sphere')return R.ColliderDesc.ball(shape.radius);
   if(shape.kind==='box')return R.ColliderDesc.cuboid(...shape.halfExtents);
   if(shape.kind==='cylinder')return R.ColliderDesc.cylinder(shape.halfHeight,shape.radius);
@@ -93,12 +99,14 @@ function primitiveCollider(R,shape){
 
 // A static terrain tile: a square height field of `cells` × `cells` cells,
 // `size` metres a side, whose minimum corner sits at `origin`. Heights are
-// metres above `origin[1]`. Validated whole before any Rapier object exists.
+// metres above `origin[1]`. With `apron: n` they go on for n more cells on every
+// side, the first of its neighbours: they tell how the ground goes on, and are
+// no part of the tile. Validated whole before any Rapier object exists.
 const MAX_TILE_CELLS=256, MAX_TILE_HEIGHT=1e6;
 export function validateTerrainTile(spec){
-  if(!hasFields(spec,['heights','cells','size','origin','heightOrder','friction','collisionGroups']))
-    throw new TypeError('Invalid terrain tile: expected {heights, cells, size, origin?, heightOrder?, friction?, collisionGroups?}');
-  const {heights,cells,size,origin=[0,0,0],heightOrder='column-major',friction=.95,collisionGroups}=spec;
+  if(!hasFields(spec,['heights','cells','size','origin','apron','heightOrder','friction','collisionGroups']))
+    throw new TypeError('Invalid terrain tile: expected {heights, cells, size, origin?, apron?, heightOrder?, friction?, collisionGroups?}');
+  const {heights,cells,size,origin=[0,0,0],apron=0,heightOrder='column-major',friction=.95,collisionGroups}=spec;
   if(!Number.isInteger(cells)||cells<1||cells>MAX_TILE_CELLS)
     throw new RangeError('terrain tile `cells` must be an integer in 1..=256');
   if(!tupleIn([size],1,.001,MAX_TILE_HEIGHT))throw new RangeError('terrain tile `size` must be in 0.001..=1000000 metres');
@@ -107,9 +115,10 @@ export function validateTerrainTile(spec){
   if(heightOrder!=='column-major'&&heightOrder!=='row-major')
     throw new RangeError('terrain tile `heightOrder` must be "column-major" or "row-major"');
   if(!tupleIn([friction],1,0,1))throw new RangeError('terrain tile `friction` must be in 0..=1');
-  const side=cells+1;
+  if(!Number.isInteger(apron)||apron<0||apron>MAX_APRON)throw new RangeError('terrain tile `apron` must be an integer in 0..='+MAX_APRON);
+  const side=cells+1+2*apron;
   if(!(heights instanceof Float32Array)||heights.length!==side*side)
-    throw new TypeError('terrain tile `heights` must be a Float32Array of (cells + 1)² values');
+    throw new TypeError('terrain tile `heights` must be a Float32Array of (cells + 1)² values'+(apron?', and '+apron+' more on every side':''));
   for(let n=0;n<heights.length;n++)
     if(!(Math.abs(heights[n])<=MAX_TILE_HEIGHT))throw new RangeError('terrain tile `heights` must be finite and within ±1000000 metres');
   // Rapier reads a column-major matrix: index i × side + j for the sample i
@@ -119,13 +128,20 @@ export function validateTerrainTile(spec){
     matrix=new Float32Array(heights.length);
     for(let j=0;j<side;j++)for(let i=0;i<side;i++)matrix[i*side+j]=heights[j*side+i];
   }
-  return {matrix,cells,size,origin,friction,groups:validateCollisionGroups(collisionGroups)};
+  return {matrix,cells,size,origin,apron,friction,groups:validateCollisionGroups(collisionGroups)};
 }
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const zero = () => 0;
+// A collider put where it already is on its body: the backend looks at it again.
+const resettle = collider => collider.setTranslationWrtParent(collider.translationWrtParent());
 // The answers of a host that has nothing to say about a pair: it is solved.
 const UNASKED = {filterContactPair:()=>RAPIER.SolverFlags.COMPUTE_IMPULSE,filterIntersectionPair:()=>true};
+
+// How far the frame of a world may be put from where it began, in whole metres
+// that single precision holds exactly (docs/world-origin.md).
+export const ORIGIN_LIMIT = 10_000_000;
+export const isOrigin = v => Array.isArray(v) && v.length === 3 && Array.from(v).every(n => Number.isInteger(n) && Math.abs(n) <= ORIGIN_LIMIT);
 
 // Rapier's shape cast drifts into large convex faces: a capsule moved by its
 // character controller, as movePet does, sinks through a cuboid floor. Static
@@ -180,15 +196,21 @@ export class PhysicsWorld{
   #fresh=[];
   #velocity={x:0,y:0,z:0};
   #unswept=false;
-  // The cylinders held against sheets of triangles, and a queue for the
-  // backend, which takes no hook without one.
+  // The cylinders held against sheets of triangles, the borders of height
+  // fields laid side by side, and a queue for the backend, which takes no
+  // hook without one.
   #cylinders;
+  #fields;
   #bare=null;
+  #hooks={filterContactPair:(first,second)=>this.#fields.leaves(first,second)?null:(this.#cylinders.hooks??UNASKED).filterContactPair(first,second),filterIntersectionPair:()=>true};
   // What the solver did with each contact of the last step, for a host that asks.
   #account=null;
   // Whether the backend still holds the contacts of the last step: a birth or
   // a departure after the solver has run moves it on.
   contactsCurrent=false;
+  // Where the frame of this world stands in the host's own: every position it
+  // takes or tells is from there (docs/world-origin.md). Changed by `rebase`.
+  origin=Object.freeze([0,0,0]);
   static async create(options){await initRapier();assertRapierVersion();return new PhysicsWorld(options)}
   // Also used by owners of JSON envelopes before copying encoded bytes.
   static assertCheckpointProducer(checkpoint){assertPhysicsCheckpointProducer(checkpoint)}
@@ -200,15 +222,16 @@ export class PhysicsWorld{
 
   constructor({
     terrain, groundHeight=zero, radius=Infinity, gravity={x:0,y:-9.81,z:0},
-    waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity,
+    waterAt=()=>null, minElevation=-Infinity, maxElevation=Infinity, belowWorld=-4,
   }={}, checkpoint, migration) {
-    if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) ||
+    if (typeof groundHeight !== 'function' || typeof waterAt !== 'function' || !(radius > 0) || !Number.isFinite(belowWorld) ||
         ![gravity?.x, gravity?.y, gravity?.z].every(Number.isFinite) || !(minElevation<=maxElevation)) {
       throw new TypeError('Invalid world configuration');
     }
     this.groundHeight=groundHeight;
     this.waterAt=waterAt;
     this.radius=radius;
+    this.belowWorld=belowWorld;
     this.minElevation=minElevation;
     this.maxElevation=maxElevation;
     this.R = RAPIER;
@@ -230,7 +253,8 @@ export class PhysicsWorld{
       if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
       this.world=RAPIER.World.restoreSnapshot(bytes);
     }else this.world=new RAPIER.World(gravity);
-    this.#cylinders=createCylinderHold(this.world,RAPIER);
+    this.#fields=createHeightFields(this.world,RAPIER);
+    this.#cylinders=createCylinderHold(this.world,RAPIER,this.#fields);
     try {
       if (checkpoint) bindCheckpoint(this, checkpoint);
       else {
@@ -258,6 +282,45 @@ export class PhysicsWorld{
     }
   }
 
+  /**
+   * Put the frame elsewhere, between two steps: everything the backend holds
+   * moves by the difference, and nothing else changes. What sleeps goes on
+   * sleeping, velocities and joints are as they were. `placeOf(id)` tells where
+   * a body stands in the host's own frame, for those the host knows better than
+   * single precision does. True when the frame did move. Call it before setting
+   * any kinematic target for the coming step, as refreshQueries().
+   */
+  rebase(origin,placeOf=()=>undefined){
+    if(!isOrigin(origin))throw new RangeError('The origin of a world is three whole numbers of metres within ±'+ORIGIN_LIMIT);
+    const by=origin.map((v,k)=>v-this.origin[k]);
+    if(by.every(v=>v===0))return false;
+    // The account of the last step is told where its points are now.
+    this.holdContacts();
+    for(const {points} of this.#account?.held??[])for(const contact of points)contact.position=contact.position.map((v,k)=>v-by[k]);
+    const known=new Map(), asleep=[];
+    for(const [id,{body}] of this.props){const place=placeOf(id);if(place)known.set(body.handle,place);}
+    this.world.forEachRigidBody(body=>{
+      if(body.isSleeping())asleep.push(body);
+      const place=known.get(body.handle), at=xyz(body.translation());
+      body.setTranslation(point(place?place.map((v,k)=>v-origin[k]):at.map((v,k)=>v-by[k])),false);
+      // Of two solids that hardly moved, one past the other, the backend keeps the contacts it had, and with them the
+      // place in the world of those on what does not move: a collider put again on its body has them found anew.
+      if(body.isDynamic())for(let part=0;part<body.numColliders();part++)resettle(body.collider(part));
+    });
+    for(const tile of this.terrainTiles.values()){
+      tile.origin=tile.origin.map((v,k)=>v-by[k]);
+      tile.collider.setTranslation({x:tile.origin[0]+tile.size/2,y:tile.origin[1],z:tile.origin[2]+tile.size/2});
+    }
+    this.origin=Object.freeze([...origin]);
+    this.queriesStale=true;
+    this.refreshQueries();
+    // The backend wakes what it sees moved, and all that touches it.
+    for(const body of asleep)body.sleep();
+    return true;
+  }
+  // The host's own rules are told in its own frame.
+  #ground(x,z){const [a,b,c]=this.origin;return this.groundHeight(x+a,z+c)-b;}
+
   // Pending contact events are not part of a checkpoint: drain them first.
   checkpoint() {
     assertRapierVersion();
@@ -270,16 +333,20 @@ export class PhysicsWorld{
   // terrain tiles. Colliders created without a kept ID are reported as `other`.
   #indexColliders(){
     this.#refs.clear();
-    this.world.forEachCollider(collider=>this.#cylinders.note(collider));
+    // A checkpoint says which fields have an apron: the backend knows none.
+    const aprons=new Map([...this.props.values()].filter(({apron})=>apron).map(({body,apron})=>[body.collider(0).handle,apron]));
+    for(const {collider,apron} of this.terrainTiles.values())if(apron)aprons.set(collider.handle,apron);
+    this.world.forEachCollider(collider=>this.#note(collider,aprons.get(collider.handle)));
     this.#refs.set(this.floorCollider.handle,{ref:{kind:'floor'}});
     for(const [id,pet] of this.pets)this.#refs.set(pet.collider.handle,{ref:{kind:'actor',id}});
     for(const [id,item] of this.props)this.#indexBody(id,item.body);
     for(const [id,tile] of this.terrainTiles)this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
   }
+  #note(collider,apron){this.#fields.note(collider,apron);this.#cylinders.note(collider);}
   #indexBody(id,body){
     for(let part=0;part<body.numColliders();part++){
       const collider=body.collider(part);
-      this.#cylinders.note(collider);
+      this.#note(collider,this.props.get(id).apron);
       this.#refs.set(collider.handle,{ref:{kind:'body',id,part}});
       if(collider.activeEvents()&this.R.ActiveEvents.COLLISION_EVENTS)this.#queue??=new this.R.EventQueue(true);
     }
@@ -287,14 +354,14 @@ export class PhysicsWorld{
   // A removed collider still ends its contacts at the next step: keep its
   // reference until those events have been read.
   #forget(handle){
-    this.#cylinders.forget(handle);
+    this.#cylinders.forget(handle);this.#fields.forget(handle);
     if(this.#queue)this.#departed.push(handle);
     else this.#refs.delete(handle);
   }
   #advance(tick){
     const lasts=this.world.timestep>0;
     this.contactsCurrent=lasts;
-    const hooks=lasts?this.#cylinders.hooks:undefined;
+    const hooks=!lasts?undefined:this.#fields.refuses?this.#hooks:this.#cylinders.hooks;
     if(!this.#queue){this.world.step(hooks&&(this.#bare??=new this.R.EventQueue(true)),hooks);return;}
     // With a queue the backend asks its host as soon as a collider says so, a cylinder at rest included.
     this.world.step(this.#queue,hooks??UNASKED);
@@ -460,14 +527,29 @@ export class PhysicsWorld{
     return points.length?{asleep,impulse,exact,points}:null;
   }
 
+  /** Where a ray meets one collider: how far along `direction`, and the way the solid faces there. From inside a solid, where it leaves. */
+  rayAt(collider,origin,direction,most){
+    if(this.#fields.has(collider.handle))return this.#fields.ray(collider.handle,origin,direction,most);
+    const hit=collider.castRayAndGetNormal(new this.R.Ray(point(origin),point(direction)),most,false);
+    return hit&&{collider,distance:hit.timeOfImpact,normal:xyz(hit.normal)};
+  }
+  /** What a ray meets first, but for sensors, for the collider or the body given, and for what `skips` says. */
+  firstOnRay(origin,direction,most,{collider:own,body,solid=false,skips}={}){
+    const fields=this.#fields.size>0, leaves=fields||skips?collider=>!this.#fields.has(collider.handle)&&!skips?.(collider):undefined;
+    const hit=this.world.castRayAndGetNormal(new this.R.Ray(point(origin),point(direction)),most,solid,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,own,body,leaves);
+    const met=hit&&{collider:hit.collider,distance:hit.timeOfImpact,normal:xyz(hit.normal)};
+    if(!fields)return met;
+    const ground=this.#fields.firstOnRay(origin,direction,met?.distance??most,skips);
+    return ground&&!(ground.distance>=met?.distance)?ground:met;
+  }
+
   footContact=(id,x,z,sole=0)=>{
-    const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.groundHeight(x,z);
+    const pet=this.pets.get(id),base=pet?pet.body.translation().y-pet.height:this.#ground(x,z);
     const y=base+Math.max(.5,sole+.26),length=y-base+.78;
-    const hit=this.world.castRayAndGetNormal(new this.R.Ray({x,y,z},{x:0,y:-1,z:0}),
-      length,false,this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet?.collider);
-    if(!hit||hit.normal.y<.50)return null;
-    const height=y-hit.timeOfImpact,body=hit.collider.parent();
-    return {height,relative:height-base,normal:hit.normal,body:body&&!body.isFixed()?body:null};
+    const hit=this.firstOnRay([x,y,z],[0,-1,0],length,{collider:pet?.collider});
+    if(!hit||hit.normal[1]<.50)return null;
+    const height=y-hit.distance,body=hit.collider.parent();
+    return {height,relative:height-base,normal:point(hit.normal),body:body&&!body.isFixed()?body:null};
   }
   footSurface=(id,x,z,sole)=>{
     const hit=this.footContact(id,x,z,sole);
@@ -480,12 +562,12 @@ export class PhysicsWorld{
   get terrainTileCount(){return this.terrainTiles.size}
   hasTerrainTile(id){return this.terrainTiles.has(id)}
   #terrainCollider(spec){
-    const {matrix,cells,size,origin,friction,groups}=validateTerrainTile(spec);
-    const desc=this.R.ColliderDesc.heightfield(cells,cells,matrix,{x:size,y:1,z:size})
+    const {matrix,cells,size,origin,apron,friction,groups}=validateTerrainTile(spec);
+    const desc=heightField(this.R,matrix,[cells,cells],[size,size],apron)
       .setTranslation(origin[0]+size/2,origin[1],origin[2]+size/2).setFriction(friction);
     if(groups!==undefined)desc.setCollisionGroups(groups);
     // Fixed and bodiless: a tile never moves; replace it to change it.
-    return {collider:this.world.createCollider(desc),cells,size,origin:[...origin]};
+    return {collider:this.world.createCollider(desc),cells,size,origin:[...origin],...(apron?{apron}:{})};
   }
   // Static height-field terrain that can come and go after creation, keyed by
   // a host ID. Rays, sweeps and the character controller see the change at
@@ -494,7 +576,7 @@ export class PhysicsWorld{
     if(!['string','number'].includes(typeof id)||this.terrainTiles.has(id))throw new TypeError('Invalid or duplicate terrain tile ID');
     const tile=this.#terrainCollider(spec);
     this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
-    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
+    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});this.#note(tile.collider,tile.apron);
     this.queriesStale=true;
     return tile.collider;
   }
@@ -508,7 +590,7 @@ export class PhysicsWorld{
     this.#forget(old.collider.handle);
     this.world.removeCollider(old.collider,true);
     this.terrainTiles.set(id,tile);this.terrainHandles.add(tile.collider.handle);
-    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});
+    this.#refs.set(tile.collider.handle,{ref:{kind:'terrain',id}});this.#note(tile.collider,tile.apron);
     this.queriesStale=true;
     return tile.collider;
   }
@@ -525,10 +607,10 @@ export class PhysicsWorld{
   }
   addObstacle(id,x,y,z,w,h,d){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,y,z));this.#cylinders.note(this.world.createCollider(staticBox(this.R,[w,h,d]),rb));this.queriesStale=true;return rb}
   addPet(id,x,z,radius=.72,elevation=0){
-    const highWater=elevation>this.maxElevation?this.waterAt(x,z):null;
-    const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-this.groundHeight(x,z)):this.maxElevation;
+    const [ox,oy,oz]=this.origin, highWater=elevation>this.maxElevation?this.waterAt(x+ox,z+oz):null;
+    const ceiling=highWater?Math.max(this.maxElevation,highWater.surface-oy-this.#ground(x,z)):this.maxElevation;
     const spawnHeight=clamp(Number.isFinite(elevation)?elevation:0,this.minElevation,ceiling);
-    return this.attachPetAtFeet(id,x,this.groundHeight(x,z)+spawnHeight,z,radius);
+    return this.attachPetAtFeet(id,x,this.#ground(x,z)+spawnHeight,z,radius);
   }
   attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){
     if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
@@ -550,7 +632,7 @@ export class PhysicsWorld{
     pet.height=height;
     pet.radius=radius;
   }
-  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.groundHeight(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
+  addCylinder(x,z,r,height=3){const rb=this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(x,this.#ground(x,z)+height/2,z));this.world.createCollider(this.R.ColliderDesc.cylinder(height/2,r),rb);this.queriesStale=true;return rb}
   // Whether an actor stands: on ground it could climb, no more than 9 mm above
   // its standing height (docs/actor-locomotion.md).
   hasSupport(id,position,support){
@@ -562,17 +644,16 @@ export class PhysicsWorld{
     const pet=this.pets.get(id),speed=Math.hypot(dx,dz);
     if(!pet||!speed)return 0;
     const pos=pet.body.translation(),radius=pet.collider.radius(),base=pos.y-pet.height+.02;
-    const direction={x:dx/speed,y:0,z:dz/speed},origin={x:pos.x,y:base+.09,z:pos.z};
-    const hit=this.world.castRayAndGetNormal(new this.R.Ray(origin,direction),radius+.58,false,
-      this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,pet.collider);
-    if(!hit||hit.normal.y>=Math.cos(this.controller.maxSlopeClimbAngle()))return 0;
+    const direction=[dx/speed,0,dz/speed],origin=[pos.x,base+.09,pos.z];
+    const hit=this.firstOnRay(origin,direction,radius+.58,{collider:pet.collider});
+    if(!hit||hit.normal[1]>=Math.cos(this.controller.maxSlopeClimbAngle()))return 0;
     // Start the second ray just inside the hit face. Its upwards exit is the
     // actual top of this shape, even if a different structure hangs above it.
-    const inside={x:pos.x+direction.x*(hit.timeOfImpact+.004),y:origin.y,z:pos.z+direction.z*(hit.timeOfImpact+.004)};
-    const rise=hit.collider.castRay(new this.R.Ray(inside,{x:0,y:1,z:0}),Infinity,false);
-    if(rise<0)return 0;
+    const inside=origin.map((v,k)=>v+direction[k]*(hit.distance+.004));
+    const rise=this.rayAt(hit.collider,inside,[0,1,0],1e6);
+    if(!rise)return 0;
     const support=this.footContact(id,pos.x,pos.z);
-    return Math.max(0,inside.y+rise-(support?.height??base));
+    return Math.max(0,inside[1]+rise.distance-(support?.height??base));
   }
   movePet(id,dx,dz,elevation=0,underground=false){
     this.resolvePetMovement(id,dx,dz,{elevation,underground});
@@ -582,8 +663,8 @@ export class PhysicsWorld{
   }
   resolvePetMovement(id,dx,dz,{dy,elevation,underground=false}){
     const o=this.pets.get(id);if(!o)return;
-    const p=o.body.translation(),mag=Math.hypot(p.x+dx,p.z+dz);
-    if(mag>this.radius){const m=this.radius/mag;dx=(p.x+dx)*m-p.x;dz=(p.z+dz)*m-p.z}
+    const p=o.body.translation(),[ox,,oz]=this.origin,mag=Math.hypot(p.x+ox+dx,p.z+oz+dz);
+    if(mag>this.radius){const m=this.radius/mag;dx=(p.x+ox+dx)*m-ox-p.x;dz=(p.z+oz+dz)*m-oz-p.z}
     // In soft soil only the terrain plane is permeable; rock, trunks and
     // other creatures retain their ordinary collision shapes.
     // Existing overlaps can occur on old saves or a simultaneous realm arrival.
@@ -605,7 +686,7 @@ export class PhysicsWorld{
     // The host's own height rule: to the ground it names plus an elevation, by
     // Rapier's controller. Its skin is thinner than the gap an actor stands at,
     // or every tick would start inside the skin and lose part of the walk.
-    this.controller.computeColliderMovement(o.collider,{x:dx,y:this.groundHeight(p.x+dx,p.z+dz)+o.height+elevation-p.y,z:dz},
+    this.controller.computeColliderMovement(o.collider,{x:dx,y:this.#ground(p.x+dx,p.z+dz)+o.height+elevation-p.y,z:dz},
       this.R.QueryFilterFlags.EXCLUDE_SENSORS,undefined,terrainFilter);
     const c=this.controller.computedMovement();
     o.body.setNextKinematicTranslation({x:p.x+c.x,y:p.y+c.y,z:p.z+c.z});
@@ -637,7 +718,7 @@ export class PhysicsWorld{
     const still=fixed&&!kinematic&&sensor===undefined&&authoredVelocity===undefined, R=this.R;
     // A surface comes read already (surfaces.js): typed arrays, its triangles within their vertices.
     const surface=still&&(shape?.kind==='mesh'||shape?.kind==='heights')&&(shape.vertices??shape.heights) instanceof Float32Array;
-    const {parts,radius,kind=shape.kind}=surface?{parts:[{shape}],radius:reachOf(trianglesOf(shape))}:validateRigidShape(shape,{fixedConvex:still});
+    const {parts,radius,kind=shape.kind}=surface?{parts:[{shape}],radius:reachOf(shape)}:validateRigidShape(shape,{fixedConvex:still});
     const colliders=parts.map(part=>{
       const collider=(part.shape.kind==='box'&&!sensor&&(fixed||kinematic)
         ?staticBox(R,part.shape.halfExtents):primitiveCollider(R,part.shape))
@@ -661,7 +742,7 @@ export class PhysicsWorld{
     try{
       for(const collider of colliders)this.world.createCollider(collider,body);
     }catch(error){this.world.removeRigidBody(body);throw error;}
-    this.props.set(id,{body,radius,kind});
+    this.props.set(id,{body,radius,kind,still:fixed,...(surface&&shape.apron?{apron:shape.apron}:{})});
     this.#indexBody(id,body);
     if(this.#account)this.#tellForces(body);
     if(!fixed&&!kinematic){this.#sweep(body);this.#fresh.push(body);}
@@ -681,8 +762,10 @@ export class PhysicsWorld{
     // refreshQueries() runs a step of no duration, which leaves every bound
     // unswept: the fast bodies then have theirs recomputed.
     const again=this.#unswept;this.#unswept=false;
+    this.#fields.start();
     const sweep=body=>{
       this.#sweep(body,again);
+      if(body.isDynamic())this.#fields.watch(body);
       const {cylinders}=this.#swept.get(body);
       if(cylinders)this.#cylinders.watch(cylinders);
     };
@@ -712,10 +795,7 @@ export class PhysicsWorld{
     // of its last step. One that has just become fast, or whose velocity was
     // just written, has them recomputed now: rewriting the place of a
     // collider on its body does it, and the place itself does not change.
-    if(fast)for(let part=0;part<body.numColliders();part++){
-      const collider=body.collider(part);
-      collider.setTranslationWrtParent(collider.translationWrtParent());
-    }
+    if(fast)for(let part=0;part<body.numColliders();part++)resettle(body.collider(part));
   }
   // Set the linear velocity of a dynamic body, refused beyond the limit that
   // Rapier would otherwise apply in silence at the next step.
@@ -780,6 +860,11 @@ export class PhysicsWorld{
   }
   // Fill the broad phase without advancing time, so that the first movement
   // collides. Call before setting any kinematic target for the coming step.
+  #findsAnything(){
+    let found=false;
+    this.world.collidersWithAabbIntersectingAabb({x:0,y:0,z:0},{x:1e9,y:1e9,z:1e9},()=>{found=true;return false;});
+    return found;
+  }
   refreshQueries(){
     if(!this.queriesStale)return;
     const dt=this.world.timestep;
@@ -787,14 +872,19 @@ export class PhysicsWorld{
     this.world.timestep=0;
     try{
       this.#advance(this.tickCount);
-      // Measured on the pinned backend: the first step of no duration taken
-      // after a timed one leaves scene queries finding nothing (rays, sweeps
-      // and the character controller all miss) until the next step. A second
-      // one restores them and changes no body. Before any timed step one is
-      // enough, and is kept so that first ticks are unchanged.
+      // The first settles what a timed step left under way, the second what the
+      // first did. Before any timed step one is enough, and is kept so that
+      // first ticks are unchanged.
       if(this.tickCount>0)this.#advance(this.tickCount);
+      // Now and then the backend takes its tree of colliders apart to put it in
+      // better order, and gives it back in the second half of a step: a step of
+      // no duration has none. Until the next one nothing would be found
+      // anywhere, not even the ground under an actor. Seen on every eighth step
+      // after a few removals; the one after it has nothing to put in order.
+      if(!this.#findsAnything())this.#advance(this.tickCount);
     }
     finally{this.world.timestep=dt;}
+    this.#fields.moved();
     this.#unswept=true;
     this.queriesStale=false;
   }
@@ -812,11 +902,13 @@ export class PhysicsWorld{
     this.#sweepFastBodies();
     this.#advance(this.tickCount+1);this.tickCount++;
     if(this.#cylinders.hold()){this.queriesStale=true;this.refreshQueries();}
-    const removed=[];
+    const removed=[], [ox,oy,oz]=this.origin, lowest=this.belowWorld;
     for(const [id,item] of this.props){
+      // What is fixed does not fall.
+      if(item.still)continue;
       const p=item.body.translation();
-      const reason=p.y<-4&&p.y<this.groundHeight(p.x,p.z)-4?'below-world':
-        Math.hypot(p.x,p.z)>this.radius+6?'outside-world':null;
+      const reason=p.y+oy<lowest&&p.y+oy<this.groundHeight(p.x+ox,p.z+oz)+lowest?'below-world':
+        Math.hypot(p.x+ox,p.z+oz)>this.radius+6?'outside-world':null;
       if(reason){
         removed.push({id,reason,position:this.removeProp(id)});
       }

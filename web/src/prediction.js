@@ -5,8 +5,8 @@
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const MAX_WINDOW=256;
-const replayOptions=({wrenches,despawns,spawns})=>({
-  ...(wrenches?{wrenches}:{}),...(despawns?{despawns}:{}),...(spawns?{spawns}:{}),
+const replayOptions=({origin,wrenches,despawns,spawns})=>({
+  ...(origin?{origin}:{}),...(wrenches?{wrenches}:{}),...(despawns?{despawns}:{}),...(spawns?{spawns}:{}),
 });
 function readCommand(command){
   if(command===null||typeof command!=='object'||Array.isArray(command)||

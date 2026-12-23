@@ -297,12 +297,14 @@ Three geometry; no browser page is part of the tests.
   neither. `coarseView` is the one seam-safe reduction: it halves the
   interior of a tile and keeps every border vertex, so it can be mixed freely
   with the full index buffer of the same level.
-- **No runtime terrain colliders in `@this-rs/3d/world`.** `createWorld`
-  takes one terrain at creation; it cannot add or remove a tile collider
-  while running. A host that streams tiles builds the colliders in its own
-  Rapier world, as above.
+- **Two ways to collide with it.** In a Rapier world of your own, as above; or in
+  `@this-rs/3d/world`, where a tile is laid while the world runs as
+  [a copy with its own heights](world-host-spawn.md#streamed-fixed-bodies).
+  `heights` in column-major order is what it takes.
 - **No terrain material**, texture coordinates, splat map or vegetation.
-- **No floating origin.** Positions are world-space `f32`: at 10 km from the
-  origin their resolution is about 1 mm, at 100 km about 8 mm.
+- **Positions are world-space `f32`**: at 10 km from the origin their
+  resolution is about 1 mm, at 100 km about 8 mm. A [world](world-origin.md) can
+  move its frame; a tile made here does not know of it, so make it about its own
+  middle and place it.
 - **No edits.** `terrain_edit` brushes are not reachable from this entry
   point; a tile is always the unedited relief.
