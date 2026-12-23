@@ -45,11 +45,12 @@ async function run({ticks,fine=1,check=30,draw=1}){
     const covered=new Uint8Array(WIDTH*HEIGHT);let area=0, bare=0;
     // An edge that covers a part of a pixel does not cover what is under the rest of it.
     for(let i=0;i<covered.length;i++)if(pixels[4*i]===255){covered[i]=1;area++;}
+    read();let again=0;for(let i=0;i<covered.length;i++)if(pixels[4*i]===255)again++;
     for(const id of ['table','bowl']){const mesh=solids.get(id);mesh.visible=true;mesh.material=red;}
     read();
     for(let i=0;i<covered.length;i++)if(covered[i]&&pixels[4*i+1]<255)bare++;
     others.forEach((child,i)=>{child.visible=shown[i];});scene.background=sky;[views.cloth.object.material]=own;['table','bowl'].forEach((id,i)=>{solids.get(id).material=own[i+1];});
-    return {area,bare};
+    return {area,again,bare};
   };
   const timer=createGpuTimer(gl,{keep:4096,pending:256}), parts=[];
   try{

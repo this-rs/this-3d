@@ -1,0 +1,16 @@
+name: Cloth probe
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: cd web && npm ci
+      - run: google-chrome --version; cd web && node scripts/zz-stale.mjs
+      - run: cd web && node scripts/zz-lb.mjs blink
+        if: always()
