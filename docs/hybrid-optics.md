@@ -126,7 +126,7 @@ try {
 The WebGL 2 fragment program is the law of the Rust tracer (`web/src/rays-shader.js`):
 its intersections, matters, textures, shadows, mirrors, clear bodies, skies and fogs, in
 single precision. No Rust runtime or CPU image is needed. It draws the tracer's
-picture within a byte, on every pixel of 55 scenes
+picture within a byte, on every pixel of 56 scenes
 ([same-picture.md](same-picture.md#by-the-law-of-rays)). It refuses `shadow.caustics`,
 catalogue assets and clear sheets, and uses no temporal history or hardware
 ray-tracing extensions. The same law draws the surfaces that Three rasterises, with

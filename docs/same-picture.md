@@ -14,16 +14,26 @@ a document it names, field by field: see
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
+| What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
 | A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
-| What stands around a clear body, a liquid or any clear mesh, caustics | the same within a few bytes, but for what the eye does not see: [clear-bodies.md](clear-bodies.md#limits) |
-| One clear body behind another; the shadow of one without `caustics` | not seen, black, in Three; drawn, tinted, by the tracer |
+| Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`, `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
 
-It holds from Three r186 on. Before, Three drew by [another law](render-contract.md#engines-and-machines).
+A page has four ways to draw a document with its graphics processor:
+
+| | What draws | What it cannot show |
+| --- | --- | --- |
+| `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them |
+| `{light: 'followed'}` | the same, and each pixel of a clear body followed through pictures of the scene | what those pictures do not show: [clear-bodies.md](clear-bodies.md#limits) |
+| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | effects, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
+| `mountGpuOptics(canvas)`; `Backend::RustGpu` from Rust | the same shader over the whole picture, without Three | the light that clear bodies gather, which it refuses |
+
+The first two hold from Three r186 on: before, Three drew by [another law](render-contract.md#engines-and-machines).
+The last two do not depend on it.
 
 ## Surfaces
 
-Everything that a document can say of a surface, in thirteen small scenes
+Everything that a document can say of a surface, in fourteen small scenes
 (`web/examples/same-picture/scenes.mjs`); a field added to the format without a
 place in them fails a test.
 
@@ -36,6 +46,7 @@ place in them fails a test.
 | `layered` | varnish smooth and rough, over a relief or not, cloth, and one over the other, on balls and sheets, under three kinds of lamp |
 | `painted` | colours at the corners of a sheet, with a texture and a relief, from both sides |
 | `cut`, `cut-shade` | holes that let the light of a lamp through, by coordinates and by projection, their shadows seen from above, and a veil that hides half of what is behind it |
+| `placed` | every kind of lamp over solids that are in one another, turned by angles or by a quaternion, stretched, repeated, hidden, wound the other way |
 
 Each is drawn at 48 × 36 pixels by the tracer
 (`crates/optics/tests/same_picture.rs`), and by real browsers through
@@ -48,7 +59,7 @@ bytes, for all but one edge in a hundred.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
-| Inside a face, all thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
+| Inside a face, the first thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
 | Where faces meet | 4,978 | 24, one in 100 beyond | 8 at most | 10, and two of them 44 |
 
@@ -94,11 +105,44 @@ pixels, and the grain of a rough body is the same grain, facet for facet.
 That is what following light through a body is worth when its sides are known. What it
 meets outside is another matter: [clear-bodies.md](clear-bodies.md#limits).
 
-68 controlled defects are kept with this page (`node
+## By the law of rays
+
+The tracer is written twice: in Rust for a processor (`crates/optics`), and in GLSL for
+a graphics one (`web/src/rays-shader.js`). One text of the second is drawn with by a
+page on Three's surfaces (`web/src/rays-three.js`), by a page without Three
+(`web/src/optics-gpu.js`) and by Rust in a page (`crates/leptos/src/gpu.rs`). What the
+document says is written where that text reads it by JavaScript, from what Three has of
+it at that moment, and by Rust, from the document: the two say the same numbers
+(`crates/optics/tests/fixtures/rays-reference.json`), and what a host moves, paints,
+hides or lights otherwise is so for a ray too.
+
+All the scenes above are drawn both ways as well, and thirteen more that only a ray can
+draw: metals smooth and rough, with a texture, facing each other, under a sky, in a fog;
+clear bodies in a row, one in another, of every shape, between veils and a mirror, seen
+from inside, and their shades; the shade of each solid; highlights narrower than a pixel.
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
+| --- | --- | --- |
+| Inside a face: 56 scenes, every pixel | 1 | 0.6 at most |
+| the same under a sky with clouds, three scenes | 4 | 1.6 at most |
+| Where faces meet, on Three's surfaces | 24, one in 100 beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
+| Where faces meet, over a whole picture | 1 | 0.6 at most |
+
+At 600 × 400 with four rays a pixel, a glass solid over a striped wall differs from the
+Rust tracer's bytes on 173 to 369 of 240,000 pixels, nearly all by one
+(`web/scripts/optics.cjs`).
+
+It costs what following every ray costs. Over a software rasteriser, at 320 × 180: a
+room of plain things 75 ms a frame where the materials of Three take 16, one with metals
+89 for 12, one with clear bodies 388 for 23 (82 followed), 1,200 solids and 14,000
+triangles 1,347 for 284. So it is asked for, and not the default.
+
+112 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
-screen shows it, a sun that is lit twice, a ball of glass that light enters by the flat
-pieces it is drawn with.
+screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between
+one clear body and another, a tree of triangles deeper than a ray can remember, a host
+that is not heard.
 
 ## What had to change
 
@@ -134,6 +178,8 @@ pieces it is drawn with.
   Three after five sides: a glass block lacked up to 4 bytes of what it sends. Both
   follow it for twelve. A body that lets a part of the light in takes that part once,
   where light comes in, and not again where it leaves.
+- **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
+  no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
 
 ## Limits
 
@@ -145,9 +191,10 @@ pieces it is drawn with.
   highlight is as narrow as the surface makes it.
 - The fogs `exp` and `height` are drawn as `exp2`, by both.
 - What a sky lights is not shaded by what stands around: no occlusion, in both.
-- In a mirror, or through a clear body, a fog is as thick as the whole way is long; what
-  a clear body shows from around it, and not from behind or in a flat face, is in the
-  fog as seen from its middle.
-- `Backend::RustGpu`, the tracer's shader, reads no texture: each is its mean there,
-  and what lies over a surface is left out; it has one background, no fog and no tones.
-  `unrendered()` says so.
+- In a mirror, or through a clear body, a fog is as thick as the whole way is long; where
+  the light is `followed`, what a clear body shows from around it, and not from behind or
+  in a flat face, is in the fog as seen from its middle.
+- A shader compares in single precision: what is less than two millionths of its distance
+  from the face that a ray leaves is that face.
+- A ray that is worth less than 5e-5 of what the eye sees is let go of, where the tracer
+  goes on to 1e-5; both follow light through thirteen faces, a mirror counting for two.

@@ -169,8 +169,8 @@ The wall is at 0.5 everywhere: half a byte is the rounding of a byte. The first
 two columns have a threshold of 2 on the slab and 4 on the ball (12 and 6 for the
 metals of roughness 0.3 and 0.6); the last two are declared, in the same
 script, and drift fails it. One thing separates the renderers, and nothing else:
-**a metal of the tracer mirrors the scene**, dimmed by `(1 − roughness)²`; in
-WebGL a metal mirrors only an environment the scene gives it.
+**a metal of the tracer mirrors the scene**, dimmed by `(1 − roughness)²`; by the
+materials of Three a metal mirrors only an environment the scene gives it.
 
 A curved surface is made rougher by what its normal turns within a pixel, so that a
 highlight smaller than a pixel does not flicker. Three does it, by comparing the
@@ -191,7 +191,9 @@ tracer follows the ray through both faces.
 That is Three's own way with clear bodies, and still the default. Mounted with
 `{light: 'followed'}`, WebGL follows the light through each pixel of them,
 and is held to the tracer and to the laws in its own run:
-[clear-bodies.md](clear-bodies.md).
+[clear-bodies.md](clear-bodies.md). With `{light: 'traced'}` it draws every surface by
+the law of the tracer, what metals mirror included:
+[same-picture.md](same-picture.md#by-the-law-of-rays).
 
 ### Every primitive, instances and picking
 

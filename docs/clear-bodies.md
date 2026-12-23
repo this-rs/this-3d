@@ -4,7 +4,7 @@ Light that goes through a liquid or a piece of glass is bent where it comes in,
 fades along the way it really goes, is bent again where it leaves, and is
 gathered here and missing there on what lies behind. Both renderers follow it:
 the [Rust tracer](hybrid-optics.md) for each ray, and Three for each pixel of the
-body, from pictures. This is the rendering part of
+body, from pictures, or by the law of the tracer itself. This is the rendering part of
 [#336](https://github.com/this-rs/this-3d/issues/336).
 
 ```js
@@ -16,6 +16,11 @@ const view = mountSceneV2(canvas, scene, {light: 'followed'});
 - **`light: 'followed'`**, a choice of the mount, draws every clear node of
   the document this way. Left out, Three draws them its own way: one `thickness`
   for the whole of a body, and nothing of the scene in its faces.
+- **`light: 'traced'`** follows each ray through the document instead, from every
+  surface: a body shows what no picture does, another body behind it or in its face, and
+  its shadow is tinted. It is [the tracer's law](same-picture.md#by-the-law-of-rays), and
+  costs more. Effects, catalogue assets and objects of your own are not seen by those
+  rays; for these, and for speed, there is `followed`.
 - **`shadow.caustics: true`**, in the document, tells the lamp that casts shadows
   to go through the clear nodes that cast one, in both renderers. Left out, they
   cast the black shadow of anything else in Three, and a tinted one in the tracer.
@@ -125,6 +130,11 @@ With nothing around such a body but a sky, none is beyond and the worst is 0.6 b
 off, for a box, a ball, a cylinder and a capsule, smooth or rough: see
 [same-picture.md](same-picture.md#clear-solids).
 
+The same run asks for `traced` (`--light=traced` for that alone): then none is beyond on
+the ripples, the rough films, the ball, the block nor the rod, the film is within 0.6
+byte, and the gathered light within the same figures as above, for it is looked up in the
+same picture.
+
 **Three against the map of the rays**, the light on the floor under a wavy film:
 
 | The film | Middle | At most |
@@ -158,19 +168,19 @@ document, which the tracer draws in WebAssembly, then Three.
 
 ## Limits
 
-- **Three only knows what it has seen.** What stands behind a thick body and is
+- **Followed, Three only knows what it has seen.** What stands behind a thick body and is
   hidden from the eye, or outside the picture, is looked for in the picture taken
   around the body, which is coarser and seen from its middle: a ninth of the
   pixels of a block are off the tracer's. A sheet of liquid has no such pixels.
 - The sides of a clear mesh of your own, or of instances, are found in pictures of
   them: a side that is seen aslant in a few pixels may be missed.
-- One clear body is not seen through another, nor in its face, in Three. Each casts
-  its own light: none is bent twice.
+- One clear body is not seen through another, nor in its face, unless rays are `traced`.
+  Each casts its own light: none is bent twice.
 - Caustics are those of smooth faces: a rough body gathers light as if it were
   polished. A ray leaves a body after three turns inside at most. The light that a
   face sends back falls nowhere.
-- `Backend::RustGpu`, the tracer's shader, does neither: it draws a rough body as a
-  smooth one and tints its shadow, and `unrendered()` says so.
+- `Backend::RustGpu` and `mountGpuOptics`, the tracer's shader without Three, gather no
+  light: they refuse `shadow.caustics`.
 - One lamp gathers: the directional one that casts the shadows.
 - No light that is scattered in the liquid, no foam, no colours split by a prism,
   no interference.
