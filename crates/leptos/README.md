@@ -206,7 +206,8 @@ pixels observed in one frame for each comparison.
 - CPU compares the direct Rust view against Three scene capture, a full
   Rust CPU trace and WebGL presentation.
 - The GPU rows verify pixels with the same analytic ray shader, not equivalent
-  UI latency. Rust uses the visible Step control; Three draws directly to a
+  UI latency. Each host tells it where things are by its own arithmetic: a pixel
+  in ten thousand may be on the other side of an edge. Rust uses the visible Step control; Three draws directly to a
   detached canvas. Do not rank the live UIs using those two timings. For the
   actual paired controls, use the [live optics diagnostic](../../web/examples/optics/README.md#measure-the-live-paired-gpu-controls).
   The conventional Three.js material in `?mode=raster` is a different method.

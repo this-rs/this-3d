@@ -105,7 +105,8 @@ median of the eight same-edit Leptos-minus-Three differences on each duration,
 not the difference of two medians. Keep the samples and fixed ordering visible.
 
 Untimed moves capture fresh GPU bytes for each view and independently check
-each pair for exact RGBA agreement, the displayed right image, and nontrivial
+each pair for RGBA agreement (but for one pixel in ten thousand: each host tells
+the shader where things are by its own arithmetic), the displayed right image, and nontrivial
 movement between poses. Both measurement and verification keep the normal
 page's live readbacks. No additional readback or pixel hashing is timed.
 
