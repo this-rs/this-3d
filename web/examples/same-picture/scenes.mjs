@@ -336,7 +336,7 @@ function affected() {
  */
 export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
-/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles. */
+/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {
   const plain = frames().find(({name}) => name === 'mirror-room').scene, crowded = structuredClone(plain);
   for (const material of plain.materials) if (material.metallic) Object.assign(material, {metallic: 0, roughness: .6});
@@ -345,7 +345,9 @@ export function measured() {
   crowded.nodes = [crowded.nodes[0], ...Array.from({length: 200}, (_, k) => ({id: 'n-' + String(k).padStart(3, '0'), material: names[k % 4], position: [6 * at(k) - 3, -.6 + 1.6 * at(3 * k + 1), 3 * at(7 * k + 2) - 2.2], rotation: [90 * at(k + 5), 90 * at(k + 9), 0], castsShadow: true, receivesShadow: true, primitive: kinds[k % 4]})),
     {id: 'r-gravel', material: 'white', castsShadow: true, receivesShadow: true, primitive: {kind: 'sphere', radius: .03}, instances: Array.from({length: 1000}, (_, k) => ({position: [7 * at(k) - 3.5, -.77, 5 * at(5 * k + 3) - 2.5]}))},
     {id: 's-sheet', material: 'red', position: [0, 1.5, -2.4], castsShadow: true, receivesShadow: true, mesh: sheet({n: 120, m: 60, width: 5, height: 1.6, rise: .1, uvs: false})}];
-  return {plain, crowded};
+  const smoky = frames().find(({name}) => name === 'effect-together').scene;
+  for (const effect of smoky.effects) if (effect.kind === 'particles') effect.rate = Math.round(500 / effect.lifetime);
+  return {plain, crowded, smoky, clear: {...smoky, effects: []}};
 }
 /** One of those scenes as a host changes it once it is mounted (`stage.change`), and the document that says the same from the start. */
 export function changed() {

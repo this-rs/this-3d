@@ -19,7 +19,7 @@ const view = mountSceneV2(canvas, scene, {light: 'followed'});
 - **`light: 'traced'`** follows each ray through the document instead, from every
   surface: a body shows what no picture does, another body behind it or in its face, and
   its shadow is tinted. It is [the tracer's law](same-picture.md#by-the-law-of-rays), and
-  costs more. Effects, catalogue assets and objects of your own are not seen by those
+  costs more. Catalogue assets, letters and objects of your own are not seen by those
   rays; for these, and for speed, there is `followed`.
 - **`shadow.caustics: true`**, in the document, tells the lamp that casts shadows
   to go through the clear nodes that cast one, in both renderers. Left out, they

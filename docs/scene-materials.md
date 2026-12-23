@@ -61,7 +61,8 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 | `clearcoat`, `sheen` and what they say of them | a second interface over the first, without the relief; fibres that catch light at a slant |
 | `environment.*` | the picture that Three draws, to a byte: skies, fogs, tones, the light of a sky; see [same-picture.md](same-picture.md#air) |
 | `post.*` | each finish by the law of the page, once the picture is drawn; a `grain` is of the moment that `Renderer::set_time` says; see [same-picture.md](same-picture.md#what-comes-after) |
-| `effects`, `shadow.softness`, `label` | not rendered; reported |
+| `effects` | light over what is behind it, by the law of the page, in mirrors and through glass too, at the moment that `Renderer::set_time` says; a trail is along where its node was in the pictures before; see [scene-effects.md](scene-effects.md#what-an-effect-is). The `text` of a sign is not rendered; reported |
+| `shadow.softness`, `label` | not rendered; reported |
 | `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
 The WebGL path (`Backend::RustGpu`, `mountGpuOptics`) draws all of the above by the same
@@ -159,7 +160,7 @@ show the list, or keep the Three.js path for a scene whose list is not empty.
 
 | Reported entry | When |
 | --- | --- |
-| `effects (n: kinds)` | at least one enabled effect |
+| `effects[i].text` | a sign with letters, which are a picture that only a page has |
 | `lights[i].shadow.softness` | positive: traced shadows are hard |
 | `nodes.<id>.label` | present |
 | `nodes.<id>.mesh` | triangles without area were left out |

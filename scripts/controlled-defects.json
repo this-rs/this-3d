@@ -1044,8 +1044,8 @@
    "issue": 172,
    "why": "An effect switched off is drawn all the same.",
    "file": "web/src/scene-effects.js",
-   "find": "item.object.visible=spec.enabled!==false;",
-   "replace": "item.object.visible=true;",
+   "find": "{name: spec.id, visible: spec.enabled !== false}",
+   "replace": "{name: spec.id, visible: true}",
    "command": [
     "node",
     "scripts/render-colour-browser.mjs",
@@ -8405,8 +8405,8 @@
    "issue": 315,
    "why": "The limit is shared without regard to who comes first.",
    "file": "web/src/scene-effects.js",
-   "find": "sim:normalizeParticles(e),priority:e.priority}",
-   "replace": "sim:normalizeParticles(e)}",
+   "find": "sim: normalizeParticles(e), priority: e.priority}",
+   "replace": "sim: normalizeParticles(e)}",
    "tests": [
     "test/scene-effects.test.mjs"
    ],
@@ -8419,8 +8419,8 @@
    "issue": 315,
    "why": "An emitter that is off takes its share of the limit.",
    "file": "web/src/scene-effects.js",
-   "find": "e=>e.kind==='particles'&&e.enabled!==false",
-   "replace": "e=>e.kind==='particles'",
+   "find": "e => e.kind === 'particles' && e.enabled !== false",
+   "replace": "e => e.kind === 'particles'",
    "tests": [
     "test/scene-effects.test.mjs"
    ],
@@ -16575,8 +16575,8 @@
    "issue": 364,
    "why": "A metal under a sky that lights shows it once as a mirror and once as a surface.",
    "file": "crates/optics/src/trace.rs",
-   "find": "            if back.max_element() > 0. && !open() {",
-   "replace": "            if back.max_element() > 0. {",
+   "find": "                    * if open() {",
+   "replace": "                    * if false && open() {",
    "command": [
     "cargo",
     "test",
@@ -17122,8 +17122,8 @@
    "issue": 364,
    "why": "A veil on the page is mixed with colours that are made for the screen.",
    "file": "web/src/scene-v2.js",
-   "find": "    if(!finished&&!(mixes&&veils.show()))return null;",
-   "replace": "    if(!finished)return null;",
+   "find": "    if(!finished&&!apart&&!(mixes&&veils.show()))return null;",
+   "replace": "    if(!finished&&!apart)return null;",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17270,8 +17270,8 @@
    "issue": 364,
    "why": "To the rays of a page a lamp stays as it was at first.",
    "file": "web/src/rays-scene.js",
-   "find": "      told.push(...lamps.flat(2));\n",
-   "replace": "",
+   "find": "told.push(...lamps.flat(2), ...rims",
+   "replace": "told.push(...rims",
    "tests": [
     "test/rays.test.mjs"
    ],
@@ -17510,8 +17510,8 @@
    "issue": 364,
    "why": "In the shader light that goes from one clear body to another goes through air.",
    "file": "web/src/rays-shader.js",
-   "find": "int looks = m.glass > 0. && raMany.y > 1 ? 3",
-   "replace": "int looks = m.glass > 1. && raMany.y > 1 ? 3",
+   "find": "& RA_GLASS) != 0 && raMany.y > 1 ? 3",
+   "replace": "& RA_GLASS) != 0 && raMany.y > 999 ? 3",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17833,8 +17833,8 @@
    "issue": 364,
    "why": "On the page a clear body is not there for an eye that is in it.",
    "file": "web/src/rays-three.js",
-   "find": "if (!raHolds(s, eye + along * low)) discard;",
-   "replace": "discard;",
+   "find": "if (!raHolds(s, eye + along * low)) return false;",
+   "replace": "return false;",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",

@@ -4,8 +4,9 @@ Optional root block of a scene v2 document: a list of at most 64 visual
 effects. It is validated by `web/src/scene-effects-schema.js` (called from
 `validateSceneV2`) and by `crates/optics/src/effects.rs` (so `Scene::parse`,
 used by this-game as validator, accepts it). Both run the same cases from
-`crates/optics/tests/fixtures/effects-cases.json`. The ray tracer ignores
-effects: they are a Three.js presentation layer.
+`crates/optics/tests/fixtures/effects-cases.json`. A page and the Rust tracer
+draw them by one law, [below](#what-an-effect-is), and make the same picture of
+them: [same-picture.md](same-picture.md#effects).
 
 Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 `attach` (node id; the effect then follows that node, in its local space) and
@@ -13,13 +14,56 @@ Common fields: `id` (unique lowercase id), `kind`, `enabled` (default true),
 
 | kind | main fields | notes |
 | --- | --- | --- |
-| `particles` | `emitter` point/box/sphere/cone, `position`, `extent`, `radius`, `angle`, `direction`, `rate`, `lifetime`, `speed [min,max]`, `gravity`, `sizeOverLife`, `alphaOverLife`, `colorOverLife` (2..8 evenly spaced samples), `sprite` disc/star/smoke, `blend`, `priority` (−1000..1000) | `ceil(rate*lifetime) <= 20000` per effect, 100000 per scene. One `Points` draw call, sprite drawn procedurally in the fragment shader. |
-| `decals` | `size [w,h]` (required), `position`, `normal`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat quad laid on the surface with polygon offset. It is not a projection onto curved geometry. |
-| `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | Camera-facing ribbon following the node's world position, tapering to zero over `duration`. |
-| `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | Always faces the camera. Without a DOM, text billboards draw nothing. |
-| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | Three seeded sine wave trains, Fresnel reflection of a sky gradient, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
-| `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | Ray-marched local fog box (24 steps), optional light shafts. |
-| `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Additive Fresnel rim shell around the first mesh of the node. |
+| `particles` | `emitter` point/box/sphere/cone, `position`, `extent`, `radius`, `angle`, `direction`, `rate`, `lifetime`, `speed [min,max]`, `gravity`, `sizeOverLife`, `alphaOverLife`, `colorOverLife` (2..8 evenly spaced samples), `sprite` disc/star/smoke, `blend`, `priority` (−1000..1000) | `ceil(rate*lifetime) <= 20000` per effect, 100000 per scene. A square for each, that faces the picture, `sizeOverLife` metres wide, its mark worked out where it is seen. |
+| `decals` | `size [w,h]` (required), `position`, `normal`, `rotation`, `pattern` ring/cross/splat/soft, `color`, `opacity`, `blend` | A flat square laid on a surface, seen from both sides. It is not projected onto what is round. |
+| `trails` | `attach` (required), `segments`, `duration`, `width`, `color`, `opacity`, `blend` | A ribbon along where the node has been, its flat side to the eye, thinner and fainter with age until `duration`. |
+| `billboards` | exactly one of `text` (canvas texture, needs a DOM) or `icon` disc/star/ring/cross/arrow, `size`, `position`, `color`, `opacity` | A square that faces the picture. `text` is drawn by a page alone, and by nothing without a DOM. |
+| `water` | `size`, `segments`, `waveHeight`, `waveLength`, `waveSpeed`, `windDirection`, `color`, `absorptionColor`, `depth`, `opacity`, `foam`, `skyColor`, `horizonColor` | Three seeded sine wave trains, Fresnel reflection of a sky gradient of its own, Beer-Lambert style absorption over `depth` metres, crest foam. Procedural: `shallow-water*` and `spatial-water-exchange*` are physics solvers without a render path and are not wired here. |
+| `volume` | `size`, `density`, `color`, `noise`, `shafts`, `lightDirection`, `position` | A box of fog: what of a ray is in it is cut in 24, each piece as thick as a noise says in its middle, and more so where light shafts fall. |
+| `glow` | `attach` (required), `color`, `intensity`, `power`, `scale` | Light on a shell around the first mesh of the node, where that turns away from the eye. |
+
+## What an effect is
+
+Light, and the share `a` of what is behind that it hides:
+
+- `behind × (1 − a) + light × a`, or `behind + light × a` with `blend: 'additive'` and
+  for a `glow`;
+- mixed as light, before the curve of tones and all of `post`;
+- lit by no lamp, casting no shadow, with no fog over it. A share under 0.003 is
+  nothing.
+
+What is nearer is over what is further, whatever comes first in the document and
+whatever each of them is. Of two in one place the later one is over the other. The rest
+follows from what they are:
+
+- What stands in a mist is seen through as much of it as there is before that. Of two
+  mists the one that is entered first is over the other. A mist that its node stretches
+  holds as much as it did.
+- Water is seen from above, its nearest wave alone, and what is under it through that.
+  From below there is nothing of it.
+- Particles and signs face the picture. In a mirror or behind glass they face whoever
+  looks from there.
+- A rim is light on every side of its shell that looks one's way.
+- What comes after the picture, focus or occlusion, knows the distance of the surfaces,
+  and that of water where there is some before them, not that of any other effect.
+
+That law is one text, `web/src/effects-shader.js`, for the page's materials and for the
+rays of [`light: 'traced'`, `mountGpuOptics` and `Backend::RustGpu`](same-picture.md#by-the-law-of-rays).
+The tracer has it in Rust (`crates/optics/src/layers.rs`), held to each formula by
+itself along one ray (`crates/optics/tests/effects.rs`).
+
+With the materials of Three, the default, a page draws all of the squares of a scene
+from one buffer, 48 bytes each and one call for as many as nothing else is between. Two
+things cost more than they did: mist needs a copy of the depth of the picture, and water
+under which something may be is drawn once more, apart. What that way cannot do:
+
+- a node that lets through (`opacity`, `alphaMode: 'blend'`) and an effect are one before
+  the other by how far the middle of each is, as Three has it. So are two mists, or two
+  waters, one in another;
+- a decal is taken to lie on a surface, with nothing between the two. On a node that
+  lets through it is as far as that node is;
+- no metal shows an effect, and no clear body one that is behind it: rays do;
+- the rim of something round is that of the triangles that stand for it.
 
 ## Fallback of each kind
 
@@ -29,7 +73,8 @@ Every kind has its own fixture over one small lit scene
 
 | Kind | Three scene, real WebGL | Disabled (`enabled: false`) | Rust tracer |
 | --- | --- | --- | --- |
-| `particles`, `decals`, `trails`, `billboards`, `water`, `volume`, `glow` | drawn: 58 to 1,252 of 1,536 pixels change on its fixture | the scene without it, byte for byte | not drawn, reported as `effects (1: kind)`; the image is the scene without it, exactly |
+| `particles`, `decals`, `trails`, `billboards` with an `icon`, `water`, `volume`, `glow` | drawn | the scene without it, byte for byte | drawn, by the same law |
+| `billboards` with a `text` | drawn | the scene without it | not drawn, reported as `effects[i].text`; the image is the scene without it, exactly |
 
 A kind nobody defined is refused by both validators: there is no silent
 fallback. Checked by `node scripts/render-colour-browser.mjs` in a real
@@ -43,7 +88,8 @@ spawns at `k / rate`, and its random draws come from `hash32(seed, k, channel)`.
 identical results for identical seeds and times, in any call order. Without an
 explicit `time`, `render()` uses seconds since mount. Water and volume depend
 only on `time` and `seed`. Trails depend on the sequence of node positions fed
-to `update`.
+to `update`: the tracer has the same from the pictures that it draws one after
+the other (`Renderer::set_time`, then `render`), and so has a view without Three.
 
 ## One particle budget for a scene
 
@@ -96,5 +142,5 @@ const built = buildSceneV2({version: '2', nodes: [...], effects: [
   {id: 'sparks', kind: 'particles', attach: 'ball', seed: 7, rate: 200, lifetime: 1.5,
    emitter: 'cone', angle: 20, speed: [2, 4], gravity: [0, -9.8, 0], sprite: 'star', blend: 'additive'},
 ]});
-built.effects.update(1.25, built.camera, {viewportHeight: canvas.height});
+built.effects.update(1.25, built.camera);
 ```

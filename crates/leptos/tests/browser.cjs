@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const {resolve, extname} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {execFileSync} = require('node:child_process');
+const {readFileSync} = require('node:fs');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
@@ -135,6 +136,48 @@ async function check(browser, strict) {
     assert.deepEqual(errors, []);
     console.log(strict ? 'Leptos Rust ↔ Three, exact optical RGBA at 160×120 and 200×120'
       : 'Leptos Three raster smoke passed');
+  } finally { await page.close(); }
+}
+
+// Every document of `web/examples/same-picture`, drawn from Rust by the graphics processor of this page: the picture that the
+// tracer made of it, to a byte, on every pixel.
+async function samePicture(browser) {
+  const {hold, steps, unpack} = await import('../../../web/examples/same-picture/witness.mjs');
+  const stored = name => JSON.parse(readFileSync(resolve(root, 'crates/optics/tests/fixtures/'+name), 'utf8'));
+  const {width, height, unit, frames} = stored('same-picture-scenes.json'), tracer = stored('same-picture-tracer.json').frames;
+  const page = await browser.newPage({serviceWorkers:'block'}), errors = [], rows = [];
+  try {
+    page.on('pageerror', e => errors.push(e.message));
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/scene.html');
+    await page.locator('canvas').waitFor({state:'attached'});
+    await page.evaluate(async () => {
+      const {OpticsView} = await import('/crates/leptos/target/browser/scene.js'), host = document.createElement('section');
+      host.id = 'same'; document.body.append(host);
+      let view = null;
+      window.show = async (scene, width, height, samples, time, anew) => {
+        if (anew) { view?.free(); view = null; }
+        const json = JSON.stringify(scene);
+        if (view) view.update(json, width, height, samples, time);
+        else view = new OpticsView(host, json, width, height, samples, false, () => () => {}, time);
+        // The view reads all that it was told in the next task.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (!host.querySelector('canvas')) throw Error(host.textContent || 'No view');
+      };
+      window.leave = () => { view?.free(); return host.querySelectorAll('canvas').length; };
+    });
+    for (const [k, frame] of frames.entries()) {
+      const {name, scene, rays = 1, before} = frame;
+      // A view keeps the picture before, and where the nodes that leave a trail have been.
+      const anew = !!before || !!scene.post?.motionBlur;
+      for (const [n, step] of steps(frame).entries()) await page.evaluate(told => window.show(...told), [step.scene, width, height, rays, step.time, anew && n === 0]);
+      const rgba = await pixels(page.locator('#same canvas'), true), seen = Array.from({length:3*width*height}, (_, at) => rgba[4*(at/3|0)+at%3]);
+      rows.push(hold(0, unpack(tracer[k], unit), scene, seen, 'view', {width, name}));
+    }
+    assert.equal(await page.evaluate(() => window.leave()), 0);
+    assert.deepEqual(errors, []);
+    const worst = key => rows.reduce((a, b) => b[key] > a[key] ? b : a);
+    console.log(`Leptos, Rust with a graphics processor ↔ the tracer: ${rows.length} scenes, ${rows.reduce((sum, row) => sum+row.pixels, 0)} pixels inside faces, ${worst('worst').worst} bytes at most (${worst('worst').frame}), ${worst('worstEdge').worstEdge} at an edge (${worst('worstEdge').frame})`);
   } finally { await page.close(); }
 }
 
@@ -286,6 +329,7 @@ async function main() {
   try {
     await check(browser,true);
     await check(browser,false);
+    await samePicture(browser);
     await lattice(browser);
     await liquid(browser);
     await benchmark(browser);

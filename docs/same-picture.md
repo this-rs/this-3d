@@ -18,15 +18,16 @@ a document it names, field by field: see
 | A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
-| `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
+| `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
+| `shadow.softness` | drawn by Three alone; the tracer names it |
 
 A page has four ways to draw a document with its graphics processor:
 
 | | What draws | What it cannot show |
 | --- | --- | --- |
-| `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them |
+| `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them; an effect in a mirror or behind glass |
 | `{light: 'followed'}` | the same, and each pixel of a clear body followed through pictures of the scene | what those pictures do not show: [clear-bodies.md](clear-bodies.md#limits) |
-| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | effects, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
+| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | letters, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
 | `mountGpuOptics(canvas)`; `Backend::RustGpu` from Rust | the same shader over the whole picture, without Three | the light that clear bodies gather, which it refuses |
 
 The first two hold from Three r186 on: before, Three drew by [another law](render-contract.md#engines-and-machines).
@@ -200,6 +201,40 @@ bloom keep, a spot that loses no light out of focus, a trail picture by picture,
 corner of a wall and a floor, darker than what is open and never by more than the wall
 hides.
 
+## Effects
+
+What is light and nothing else, by the law that [scene-effects.md](scene-effects.md#what-an-effect-is)
+tells, in thirty-four scenes:
+
+| Scenes | What shows |
+| --- | --- |
+| `effect-sparks`, `-puffs`, `-beads`, `-budget` | particles of each emitter and mark, on a node that is turned and stretched, that hide or add, among things that stand before them and behind; four that share a budget |
+| `effect-laid`, `-signs`, `-trail` | decals of four patterns, on a floor, a wall and a node; the five icons; a ribbon behind a ball that has been in five places |
+| `effect-water`, `-water-from-below`, `-mist`, `-mist-around` | waves, foam and what is under them, from above and from under; a box of mist with its noise and shafts, with things in it, and with the eye in it |
+| `effect-rims`, `-shells`, `-shell-of-an-arrow` | rims of a ball, a box, a capsule, a cylinder, an arrow, a card and a mesh, turned, stretched, two on one |
+| `effect-mirrored*`, `-through-glass`, `-through-rough-glass`, `-in-glass`, `-past-a-veil` | all that where a ray was turned: in a mirror, behind clear bodies and in one, with the eye in one, past a veil and a hole |
+| `effect-in-fog`, `-by-day`, `-finished` | under a fog, a sky and tones, and before occlusion, focus and bloom |
+| `effect-one-smoke-in-another`, `-in-mist`, `-under-water`, `-together`, `-about-a-pane` | one in another and one through another: sparks of three emitters, a pool, two mists, a mark, a sign, a rim, and a veil |
+
+Five of them are seen by level rays as well, each at a moment, and each is drawn the three
+ways like all the others, but for seven that only a ray can draw.
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
+| --- | --- | --- | --- |
+| Where rays are followed, over a whole picture and on Three's surfaces | 1 | @RAYS@ | @RAYSW@ |
+| By the materials of Three | 2 | @SCREEN@ | @SCREENW@ |
+| the same, the rims of round solids | 8 | @RIMS@ | @RIMSW@ |
+
+Where a surface, a wave or the sheet of a pool ends is an edge like another, as above.
+
+Each is also held to its formula by itself (`crates/optics/tests/effects.rs`): a mark and one
+that adds; two signs whichever comes first; a mist by its metres, to a wall, from inside, with
+a sign half way through it, and its shafts; still water at a third of a right angle from the
+sky and the deep; a rim by the slant of its shell; all that in a mirror, in a body that takes
+light and past a veil; a trail as wide and as seen as it is young.
+
+@COST@
+
 ## What had to change
 
 - **The tracer samples textures.** It took each for its mean, and left reliefs,
@@ -246,9 +281,30 @@ hides.
   screen, darker for every grey.
 - **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
   no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
+- **An effect has the colour it was given**, and is mixed as light. The light of a decal, a
+  sign, a trail, water, mist or a rim was taken for a colour of the screen, darker for every
+  grey, and under a finish that of a particle was brighter: two pictures of one document,
+  and none of them the colour it says.
+- **What is nearer is over what is further, for effects too.** A page drew each kind whole,
+  by where its middle was, and the sparks of one emitter in the order they were sent in: a
+  spark over the smoke before it, a pool over what stands before it. Every square is now
+  in its place, and all of them know what of a mist and of the water is before them.
+- **A mist is before what stands in it.** Where a surface was in it, there was none of it
+  at all. It now goes as far as that surface does.
+- **One sees the nearest wave.** Those behind it were seen through it.
+- **Particles are squares.** They were points, which a graphics processor makes no larger
+  than it likes, by the height of a picture that a host had to tell. The noise of a smoke, of
+  foam and of a mist is made of whole numbers now, the same on every machine.
+- **A scene that looks at one place of a pixel does so on any canvas.** A canvas keeps what
+  it was first asked for: `samples: 1` was not heard on one that had served with four.
 
 ## Limits
 
+- With the materials of Three, a veil and an effect that go through one another are in the
+  order of their middles; so are two mists, or two waters:
+  [scene-effects.md](scene-effects.md#what-an-effect-is). By rays they are where they are.
+- What is behind letters, in a page that follows rays, is all that the rays brought back,
+  effects that stand before them included.
 - A finish knows one distance for a pixel: that of what shows first there, a veil or a clear
   body included. What is behind those is shaded and focused as if it were where they are.
 - A trail belongs to a renderer: it starts again when the size of the picture changes.

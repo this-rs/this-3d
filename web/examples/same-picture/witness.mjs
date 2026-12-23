@@ -60,6 +60,15 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186, everywhere = f
     pixels: inside.length, exact: inside.filter(index => !traced.loose.has(index)).length, worst: worst(inside), middle: middle(apart), edges: at.length, worstEdge: worst(at)};
 }
 
+/** What a frame measures, drawn that `way`. Throws where it is out of its limits, `three` being the version of Three that draws. */
+export function hold(three, traced, scene, pixels, way, {width, name = traced.name}) {
+  const limits = limitsOf(three, traced.name, way), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
+  ok(row.beyond === 0 && row.stray <= (limits.stray && Math.max(2, limits.stray * row.edges)) && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
+  return row;
+}
+/** The pictures of a scene one after the other, each at its moment: those of before, where one of its nodes was somewhere else, and its own. */
+export const steps = ({scene, time = 0, before}) => [...[before ?? []].flat().map(({time: then = time, ...was}) => ({time: then, scene: {...scene, nodes: scene.nodes.map(node => node.id === was.id ? {...node, ...was} : node)}})), {time, scene}];
+
 /**
  * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`, and `changed` what `scenes.mjs` says of a scene that
  * a host changes. `only` asks for the frames whose names start so, `ways` for some of the ways: `screen`, that of the materials
@@ -72,12 +81,9 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
   const call = async (...asked) => { try { return await ask(...asked); } catch (error) { throw new Error(`${drawing}: ${error.message}`, {cause: error}); } };
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
-  const held = (traced, scene, pixels, way, name = traced.name) => {
-    const limits = limitsOf(three, traced.name, way), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
-    report.frames.push(row);
-    ok(row.beyond === 0 && row.stray <= (limits.stray && Math.max(2, limits.stray * row.edges)) && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
-  };
-  for (const [index, {name, again, light, samples, time = 0, before, rays = 1, scene}] of scenes.frames.entries()) {
+  const held = (traced, scene, pixels, way, name = traced.name) => report.frames.push(hold(three, traced, scene, pixels, way, {width, name}));
+  for (const [index, frame] of scenes.frames.entries()) {
+    const {name, again, light, samples, time = 0, before, rays = 1, scene} = frame;
     if (only && !only.some(asked => name.startsWith(asked))) continue;
     drawing = name;
     const traced = unpack(tracer.frames[index], unit), way = light === 'traced' ? 'traced' : 'screen';
@@ -90,15 +96,15 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
       if (before) {
         // It was somewhere else, and comes back.
-        const steps = [before].flat(), {position} = scene.nodes.find(node => node.id === steps[0].id);
-        for (const {id, time: then = time, ...was} of steps) { await call('change', {nodes: {[id]: was}}); await call('capture', then); }
-        await call('change', {nodes: {[steps[0].id]: {position}}}); shot = await call('capture', time);
+        const places = [before].flat(), {position} = scene.nodes.find(node => node.id === places[0].id);
+        for (const {id, time: then = time, ...was} of places) { await call('change', {nodes: {[id]: was}}); await call('capture', then); }
+        await call('change', {nodes: {[places[0].id]: {position}}}); shot = await call('capture', time);
       }
       return shot.pixels;
     };
     if (ways.includes('view')) {
-      for (const [k, {time: then = time, ...was}] of [before ?? []].flat().entries()) await call('trace', {...scene, nodes: scene.nodes.map(node => node.id === was.id ? {...node, ...was} : node)}, width, height, rays, then, k === 0);
-      const {pixels} = await call('trace', scene, width, height, rays, time, !before);
+      let pixels;
+      for (const [k, {scene, time}] of steps(frame).entries()) ({pixels} = await call('trace', scene, width, height, rays, time, k === 0));
       held(traced, scene, pixels, 'view', name + ', by the view'); if (rays > 1 || !ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels});
     }
     if (rays > 1) continue;
@@ -146,17 +152,19 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
 
 /**
  * What a frame of 1280 by 720 costs by each way of drawing it, in milliseconds, the middle one of `frames`: a room of plain
- * things, the same in metal, another in glass, a few things that a sky lights, and a crowd of 1,200 solids with a sheet of 14,400
- * triangles, `measured` of `scenes.mjs` for the first and the last. `mount` is until the first picture, its shaders compiled.
+ * things, the same in metal, another in glass, a few things that a sky lights, a crowd of 1,200 solids with a sheet of 14,400
+ * triangles, and a few things with a thousand sparks and puffs, a pool, two mists, a mark, a sign and a rim among them, or with
+ * none: `measured` of `scenes.mjs`. `mount` is until the first picture, its shaders compiled.
  */
 export async function samePictureCost(call, {scenes, measured}, {frames = 60, size = [1280, 720]} = {}) {
   const named = name => scenes.frames.find(frame => frame.name === name).scene, rows = [];
   let renderer = '';
-  for (const [what, scene, ways] of [['a room', measured.plain, ['screen', 'traced']], ['the same in metal', named('mirror-room'), ['screen', 'traced']], ['a room of glass', named('glass-row'), ['screen', 'followed', 'traced']], ['under a sky', named('lit-by-day'), ['screen', 'traced']], ['a crowd', measured.crowded, ['screen', 'traced']]]) for (const light of ways) {
-    const start = Date.now();
-    ({renderer} = await call('mount', scene, ...size, {light}));
+  for (const [what, scene, ways] of [['a room', measured.plain, ['screen', 'traced']], ['the same in metal', named('mirror-room'), ['screen', 'traced']], ['a room of glass', named('glass-row'), ['screen', 'followed', 'traced']], ['under a sky', named('lit-by-day'), ['screen', 'traced']], ['a crowd', measured.crowded, ['screen', 'traced']], ['a few things', measured.clear, ['screen', 'traced']], ['the same with effects', measured.smoky, ['screen', 'traced']]]) for (const light of ways) {
+    // A moment at which all that is sent is there.
+    const start = Date.now(), time = scene.effects?.length ? 2.6 : 0;
+    ({renderer} = await call('mount', scene, ...size, {light}, time));
     const mount = Date.now() - start;
-    rows.push({what, light, mount, ...await call('cost', {frames})});
+    rows.push({what, light, mount, ...await call('cost', {frames, time})});
   }
   await call('dispose');
   return {unit: 'ms', frames, size, renderer, rows: rows.map(row => JSON.parse(JSON.stringify(row, (key, value) => typeof value === 'number' && !Number.isInteger(value) ? Number(value.toPrecision(3)) : value)))};

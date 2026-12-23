@@ -153,6 +153,10 @@ test('what a ray goes through is told after the rest: each thing with its box, i
   near([3, 4, 5].map(k => row(k, 0)[1]).sort(), [.1, .35, .6], 1e-6); near(row(3, 3), [.2158605, .2158605, .2158605, 1]); near([row(3, 1)[3]], [.5 + 128 / 255]);
   const sea = row(6, 0)[0], mist = row(7, 0)[0];
   near([3, 4, 5].map(k => texel(sea + k)[3]), [4, 2, 8]); near(into(texel, sea, 0, [0, 3.5, 1]), [0, .5, 1]); near(texel(mist + 3), [1, 2, 3, .5]); near(texel(mist + 6), [7, 0, 0, 0]);
+  // Nothing has moved but time: they are written again, and nothing else is.
+  const solids = rays.set.raFrom.value;
+  built.effects.update(.7, built.camera); update();
+  assert.equal(rays.set.raMoment.value, .7); near([3, 4, 5].map(k => row(k, 0)[1]).sort(), [.2, .45, .7], 1e-6); assert.equal(rays.set.raFrom.value, solids);
   // What a host turns off is not there, what it turns on is, and the shaders are those of all that has been.
   built.effects.objects.get('mark').visible = false; built.effects.objects.get('off').visible = true; built.objects.get('a').position.y = 1;
   assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS');
@@ -187,6 +191,27 @@ test('the nodes of a page wear the law of rays for the time of a frame, and are 
   assert.equal(a.onBeforeRender, hook); assert.ok(!Object.hasOwn(b, 'onBeforeRender'));
   assert.throws(() => createTraced(source, objects, built.scene, camera, {facets: 3, empty: new Color(0)}), /power of two/);
   traced.dispose(); built.dispose();
+});
+
+test('what a ray goes through is drawn by the rays of a page: what draws it otherwise is hidden, and the pixels without a surface are drawn too', () => {
+  const nodes = [{id: 'a', primitive: {kind: 'box'}}], sign = {id: 'sign', kind: 'billboards', icon: 'disc'}, said = {id: 'said', kind: 'billboards', text: 'A'}, view = {getCurrentViewport: into => into.set(0, 0, 4, 4)};
+  const worn = effects => {
+    const source = {version: '2', nodes, effects}, built = buildSceneV2(source), {scene, camera, objects} = built, traced = createTraced(source, objects, scene, camera, {effects: built.effects, empty: new Color(0)}), before = [...scene.children], shown = () => built.effects.traced.map(object => object.visible);
+    built.effects.update(0, camera); traced.update();
+    assert.deepEqual(shown(), [true]);
+    traced.wear();
+    const added = scene.children.filter(object => !before.includes(object)), during = shown(), letters = built.effects.object.children.filter(object => object.isMesh && object.visible).length;
+    for (const object of added) { traced.material.uniforms.raOnly.value = 7; object.onBeforeRender(view, scene, camera, object.geometry, traced.material); }
+    const only = traced.material.uniforms.raOnly.value, own = added.every(object => object.material === traced.material && object.renderOrder === Infinity);
+    traced.bare();
+    assert.deepEqual([scene.children, shown()], [before, [true]]);
+    traced.dispose(); built.dispose();
+    return {added: added.length, own, only, during, letters, layered: traced.material.defines.RA_LAYERS};
+  };
+  assert.deepEqual(worn([sign]), {added: 1, own: true, only: -1, during: [false], letters: 0, layered: 1});
+  // Letters stay with the page, and by themselves they ask nothing of a ray.
+  assert.deepEqual(worn([sign, said]), {added: 1, own: true, only: -1, during: [false], letters: 1, layered: 1});
+  assert.deepEqual(worn([said]), {added: 0, own: true, only: 0, during: [true], letters: 1, layered: undefined});
 });
 
 test('the shaders are whole: what is told is asked, and the skies are those of the page', () => {
