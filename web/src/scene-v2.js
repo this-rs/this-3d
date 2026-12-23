@@ -305,6 +305,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null;
   const applyClearColor=()=>{
     viewport=null; // A restored context must reapply the next resize, even at the same size.
+    caustics?.forget();
     renderer.setClearColor(DEFAULT_CLEAR);
     const tone=rendererSettings(source.environment);
     renderer.toneMapping=tone.toneMapping;renderer.toneMappingExposure=tone.exposure;

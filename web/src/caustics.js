@@ -22,8 +22,8 @@ uniform vec3 cbAbsorbs, cbTint, cbDown;
 uniform vec2 cbStep;
 uniform float cbIor;
 varying vec2 cbFrom;
-varying vec3 cbHeld, cbSideOf;
-varying float cbWhole;
+varying vec3 cbHeld, cbCame, cbLeft;
+varying vec2 cbWhole;
 #define CB_LOOKS 4
 ${FACING}
 ${meeting('Ground','cbGroundDepth','cbMap','cbMapBack')}
@@ -31,8 +31,8 @@ ${SIDES}
 void main() {
   gl_Position = vec4(2., 2., 2., 1.);
   cbFrom = position.xy * cbStep;
-  cbHeld = cbSideOf = vec3(0.);
-  cbWhole = 0.;
+  cbHeld = cbCame = cbLeft = vec3(0.);
+  cbWhole = vec2(0.);
   ivec2 t = ivec2(position.xy);
   float depth = texelFetch(cbNearDepth, t, 0).r;
   if (depth >= 1.) return;
@@ -47,7 +47,7 @@ void main() {
     float far;
     cbLeave(here, along, far, face);
     float met = cbGroundMeet(here, along, at, look);
-    if (met >= 0. && met < far * (1. - 1e-4)) { here += along * met; left *= exp(-cbAbsorbs * met); cbWhole = 1.; break; }
+    if (met >= 0. && met < far * (1. - 1e-4)) { here += along * met; left *= exp(-cbAbsorbs * met); face = vec3(1., 0., 0.); cbWhole = vec2(1., turn); break; }
     here += along * far;
     left *= exp(-cbAbsorbs * far);
     float kept = cbFace(along, face, cbIor, 1., bent);
@@ -56,26 +56,27 @@ void main() {
       if (met < 0.) return;
       here += bent * met;
       left *= 1. - kept;
-      cbWhole = 1.;
+      cbWhole = vec2(1., turn);
       break;
     }
     along = reflect(along, face);
   }
-  if (cbWhole == 0.) return;
+  if (cbWhole.x == 0.) return;
   shown = cbMap * vec4(here, 1.);
   gl_Position = vec4(shown.xy / shown.w, 0., 1.);
   cbHeld = left;
-  cbSideOf = face;
+  cbCame = n;
+  cbLeft = face;
 }`;
 // The corners of a beam are in the varyings: what it covered before the body, over what it covers here.
 const HELD=`
 uniform vec2 cbTexelSize;
 varying vec2 cbFrom;
-varying vec3 cbHeld, cbSideOf;
-varying float cbWhole;
+varying vec3 cbHeld, cbCame, cbLeft;
+varying vec2 cbWhole;
 void main() {
-  // Corners that came through different faces make no beam.
-  if (cbWhole < .999 || dot(cbSideOf, cbSideOf) < .97) discard;
+  // Corners that came through different faces, or turned back inside more or less often, make no beam.
+  if (cbWhole.x < .999 || dot(cbCame, cbCame) < .97 || dot(cbLeft, cbLeft) < .97 || abs(fract(cbWhole.y + .5) - .5) > 1e-3) discard;
   vec2 a = dFdx(cbFrom), b = dFdy(cbFrom);
   gl_FragColor = vec4(cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4), 1.);
 }`;
@@ -98,7 +99,10 @@ vec3 cbFromLamp() {
     if (above) open += share;
     if (!above || depth >= 1.) gathers += share;
   }
-  return vec3(open) + gathers * texture2D(cbGathered, at.xy).rgb;
+  // Where beams are narrower than a texel some fall between two: its neighbours make up for it.
+  vec2 half_ = .5 / vec2(last + 1);
+  vec3 sum = texture2D(cbGathered, at.xy - half_).rgb + texture2D(cbGathered, at.xy + half_).rgb + texture2D(cbGathered, at.xy + vec2(half_.x, -half_.y)).rgb + texture2D(cbGathered, at.xy + vec2(-half_.x, half_.y)).rgb;
+  return vec3(open) + gathers * .25 * sum;
 }`;
 const SHADED='directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
 
@@ -177,16 +181,32 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
     camera.updateProjectionMatrix();camera.updateMatrixWorld();
     matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);back.copy(matrix).invert();
   };
+  // Where everything is that the light could have to do with. What bends as it goes is never twice the same.
+  let last=null, turns=0;
+  const state=()=>{
+    const now=[...lamp.matrixWorld.elements,...lamp.target.matrixWorld.elements];
+    scene.traverseVisible(mesh=>{
+      if(!mesh.isMesh||!(clear.has(mesh)||mesh.receiveShadow||mesh.castShadow))return;
+      const {attributes:{position},index}=mesh.geometry;
+      now.push(mesh.id,mesh.geometry.id,position.version,position.count,index?.version??0,mesh.instanceMatrix?.version??0,mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length?++turns:0,...mesh.matrixWorld.elements);
+    });
+    return now;
+  };
   let gone=false;
   return {
     /** The picture of what falls: for each unit the lamp sends, seen along its light. */
     texture:gathered.texture,
-    /** Follows the light again, from where the lamp, the bodies and what they light now are. */
+    /** The picture is no longer there: the next `update` takes it again, whether something moved or not. */
+    forget(){last=null;},
+    /** Follows the light again, if the lamp, a body or what they light has moved since. */
     update(){
       if(gone)fail('disposed');
       if(!bodies.length)return;
+      scene.updateMatrixWorld();lamp.updateMatrixWorld();lamp.target.updateMatrixWorld();
+      const now=state();
+      if(last?.length===now.length&&last.every((value,k)=>value===now[k]))return;
+      last=now;
       taker.session(()=>{
-        scene.updateMatrixWorld();lamp.updateMatrixWorld();lamp.target.updateMatrixWorld();
         down.setFromMatrixPosition(lamp.target.matrixWorld).sub(place.setFromMatrixPosition(lamp.matrixWorld)).normalize();
         // Across the light, along the axis of the world that is most so: beams that line up with what they fall on.
         const axis=[Math.abs(down.x),Math.abs(down.y),Math.abs(down.z)];
