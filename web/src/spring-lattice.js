@@ -143,15 +143,14 @@ export function createSpringLattice(source,options={}){
   };
   const strength=l=>worn[l]===0?firm[l]:stiffnessOf(l,worn[l]);
 
-  // Forces at the present positions that do not depend on speed. Returns what springs and weight have in store there.
-  function accumulate(external){
+  // Forces at the present positions that neither speed nor the caller enters. Returns what springs and weight have in store there.
+  function accumulate(){
     let store=0;
     hold[0]=hold[1]=hold[2]=0;
     for(let i=0;i<n;i++){
       const m=gone[i]?0:mass[i], fx=m*gravity[0], fy=m*gravity[1], fz=m*gravity[2];
       steady[3*i]=fx;steady[3*i+1]=fy;steady[3*i+2]=fz;store-=fx*x[3*i]+fy*x[3*i+1]+fz*x[3*i+2];
     }
-    for(const {node,force} of external){steady[3*node]+=force[0];steady[3*node+1]+=force[1];steady[3*node+2]+=force[2];}
     for(let l=0,o=0;l<A.length;l++,o+=5){
       const a=A[l], b=B[l], i=3*a, j=3*b, dx=x[j]-x[i], dy=x[j+1]-x[i+1], dz=x[j+2]-x[i+2], length=intact[l]?Math.sqrt(dx*dx+dy*dy+dz*dz):0;
       if(length===0){lines.fill(0,o,o+5);continue;}
@@ -198,9 +197,10 @@ export function createSpringLattice(source,options={}){
       +(speeds[c]-speeds[b])*turns[o+3]+(speeds[c+1]-speeds[b+1])*turns[o+4]+(speeds[c+2]-speeds[b+2])*turns[o+5];
   }
   const parting=(l,speeds)=>{const a=3*A[l], b=3*B[l], o=5*l;return (speeds[b]-speeds[a])*lines[o]+(speeds[b+1]-speeds[a+1])*lines[o+1]+(speeds[b+2]-speeds[a+2])*lines[o+2];};
-  // All the forces, with what dampers and the air do at these speeds.
-  function rub(speeds,wind){
+  // All the forces, with those of the caller, and what dampers and the air do at these speeds.
+  function rub(speeds,wind,external){
     f.set(steady);
+    for(const {node,force} of external){f[3*node]+=force[0];f[3*node+1]+=force[1];f[3*node+2]+=force[2];}
     for(let k=0;k<3;k++)pull[k]=hold[k];
     if(rubs){
       for(let l=0;l<A.length;l++){
@@ -407,20 +407,17 @@ export function createSpringLattice(source,options={}){
   };
   const bent=k=>{const by=chordOf(k)-sets[k];return .5*bends[k].stiffness*by*by;};
   const emptyBook=()=>({conservative:0,dissipated:0,external:0,wind:0,pins:0,collided:0,impulse:[0,0,0],forced:[0,0,0]});
-  // What the last forces were found for: they hold for as long as nothing they depend on has changed. And the first half
+  // The last forces hold for as long as nothing they depend on has changed. And the first half
   // of a tick that was looked at, for the tick that follows with the same input.
   let laid=null, looked=null;
   const alike=(p,q,name)=>p.length===q.length&&p.every((row,i)=>row.node===q[i].node&&row[name].every((value,k)=>Object.is(value,q[i][name][k])));
-  function lay(forces){
-    if(!laid||!alike(laid.forces,forces,'force'))laid={forces,store:accumulate(forces)};
-    return laid.store;
-  }
+  const lay=()=>(laid??={store:accumulate()}).store;
   // The first half of a tick, up to where the nodes set out: the forces, their kick, and who keeps off whom.
   function setOut({forces,pins,wind},booked){
     // A pin that moves does so at a steady speed over the tick, and the dampers of its links feel it.
     for(const {node,position} of pins)for(let k=0;k<3;k++)v[3*node+k]=(position[k]-x[3*node+k])/dt;
-    const store=lay(forces);
-    rub(rubs?felt(0):v,wind);
+    const store=lay();
+    rub(rubs?felt(0):v,wind,forces);
     kick(integrator==='verlet'?dt/2:dt,forces,booked);
     held.fill(0);
     if(contact)collide(booked);
@@ -471,11 +468,11 @@ export function createSpringLattice(source,options={}){
       // The links that entered the tick carry it to its end: their force at the new positions closes the step.
       let kept;
       if(integrator==='verlet'){
-        kept=lay(forces);
-        rub(v,wind);
+        kept=lay();
+        rub(v,wind,forces);
         // Dampers and the air answer to the speeds at the end of the tick, which their own forces make: found once
         // roughly, then again with that.
-        if(rubs)rub(felt(dt/2),wind);
+        if(rubs)rub(felt(dt/2),wind,forces);
         kick(dt/2,forces,booked);
       }
       // A lattice that leaves its bounds (a step too long for its stiffest link, a force too great) is not
@@ -556,8 +553,8 @@ export function createSpringLattice(source,options={}){
     reaction(node,{wind}={}){
       alive();
       if(!int(node,0,n-1))fail('unknown node');
-      lay([]);
-      rub(felt(0),readStep(wind===undefined?{}:{wind}).wind);
+      lay();
+      rub(felt(0),readStep(wind===undefined?{}:{wind}).wind,[]);
       return nodes[node].pinned?[reaction[3*node],reaction[3*node+1],reaction[3*node+2]]:[0,0,0];
     },
     /** For each node, the index of the piece it belongs to: pieces are numbered by their lowest node. Minus one once it has left. */

@@ -49,9 +49,10 @@ export interface NetworkSide<State = unknown, View = unknown, Given = unknown, E
   decode(saved: Encoded, checkpointMigration?: CheckpointMigrationMode): State;
   /**
    * What `view` would show `since` seconds after its last step, given all it has been given since. In a `foreseen`
-   * network it is asked at each fine tick in turn; without it, the side is read as it was.
+   * network it is asked at each fine tick in turn, and again in the same one when a link before has given it something:
+   * each law sees what those before it have done. Without it, the side is read as it was.
    */
-  foresee?(state: State, received: NetworkBanks, since: number): View;
+  foresee?(state: State, received: NetworkBanks, since: number, given?: Given): View;
   /** What the side holds of each quantity it accounts for. Given together with `supplied`, or not at all. */
   amount?(state: State): NetworkFigures;
   /** What it has taken so far from elsewhere than the network. */

@@ -273,6 +273,10 @@
       "types": "./src/coupling-port.d.ts",
       "import": "./src/coupling-port.js"
     },
+    "./water-sides": {
+      "types": "./src/water-sides.d.ts",
+      "import": "./src/water-sides.js"
+    },
     "./lattice-world": {
       "types": "./src/lattice-world.d.ts",
       "import": "./src/lattice-world.js"

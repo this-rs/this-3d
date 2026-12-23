@@ -281,6 +281,6 @@ test('what is kept goes on to the bit, a step that is refused moves nobody, and 
   ok(gap()>.3||world.pose('load').position[1]<.2,'let go: '+gap());
   // Somebody else steps the World: that is seen.
   world.step();throws(()=>host.step(),/stepped by someone else/);
-  for(const [bad,why] of [[{lattices:[]},/lattices/],[{steps:0,lattices:config.lattices},/steps/],[{steps:4,lattices:config.lattices},/steps every/],[{steps:8,lattices:[config.lattices[0],config.lattices[0]]},/two lattices/],
+  for(const [bad,why] of [[{lattices:[]},/lattices/],[{steps:0,lattices:config.lattices},/steps/],[{steps:4,lattices:config.lattices},/steps every/],[{steps:8,lattices:[config.lattices[0],config.lattices[0]]},/two of them/],
     [{steps:8,lattices:[{...config.lattices[1],spec:{...config.lattices[1].spec,links:config.lattices[1].spec.links.map(link=>({...link,stiffness:60000}))}}]},/it needs \d+/],[{steps:8,lattices:[{...config.lattices[1],radius:-1}]},/contact/],[{steps:8,lattices:[{...config.lattices[1],attach:[{node:0,body:'load'}]}]},/attachment/]])throws(()=>createLatticeWorld(world,bad),why,JSON.stringify(why.source));
 });

@@ -84,9 +84,12 @@ export function createShallowWater2D(options){
   }
   const state=()=>({time,depth:h.slice(),dischargeX:qx.slice(),dischargeZ:qz.slice()});
   const checkpoint=()=>({format:FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(FORMAT),config,drainedVolume:total(drained),outletVolumes:Array.from(drained),...state()});
+  let given={walls:[0,0],bed:[0,0],film:[0,0]};
   function advance(seconds){
     need(bounded(seconds,1e-9,60)&&time+seconds>time&&time+seconds<=Number.MAX_SAFE_INTEGER,'duration');
     let H=h,X=qx,Z=qz,elapsed=0,substeps=0;
+    // What walls, outlets included, a bed that is not level and films brought to rest give the water in momentum, over density.
+    const walls=[0,0],ground=[0,0],film=[0,0];
     const volume=drained.slice();
     let hn=new Float64Array(n),xn=new Float64Array(n),zn=new Float64Array(n);
     let ho=new Float64Array(n),xo=new Float64Array(n),zo=new Float64Array(n);
@@ -163,26 +166,36 @@ export function createShallowWater2D(options){
         }
       }
       const rx=dt/dx,rz=dt/dz;
+      let wallX=0,wallZ=0,bedX=0,bedZ=0,restX=0,restZ=0;
+      if(bed)for(let i=0;i<n;i++){
+        if(!(reflect&&i%nx===nx-1))bedX+=fxxRight[i]-fxx[i];
+        if(!(reflect&&i>=n-nx))bedZ+=fzzRight[i]-fzz[i];
+      }
+      if(reflect){
+        for(let z=0;z<nz;z++){const i=z*nx+nx-1;wallX-=dz*fxx[i];wallZ-=dz*fxz[i];}
+        for(let x=0;x<nx;x++){const i=n-nx+x;wallZ-=dx*fzz[i];wallX-=dx*fzx[i];}
+      }
       for(let z=0;z<nz;z++)for(let x=0;x<nx;x++){
         const i=z*nx+x,j=z*nx+(x+nx-1)%nx,k=((z+nz-1)%nz)*nx+x;
         let leftH=fxh[j],leftX=fxxRight[j],leftZ=fxz[j];
         let bottomH=fzh[k],bottomZ=fzzRight[k],bottomX=fzx[k];
         if(reflect&&x===0){
           wallFace(bySide['-x'].get(z),i,-1,X[i],v[i],u[i],dz,dt);
-          leftH=wallMass;leftX=wallNormal;leftZ=wallTangent;
+          leftH=wallMass;leftX=wallNormal;leftZ=wallTangent;wallX+=dz*leftX;wallZ+=dz*leftZ;
         }
         if(reflect&&z===0){
           wallFace(bySide['-z'].get(x),i,-1,Z[i],u[i],v[i],dx,dt);
-          bottomH=wallMass;bottomZ=wallNormal;bottomX=wallTangent;
+          bottomH=wallMass;bottomZ=wallNormal;bottomX=wallTangent;wallZ+=dx*bottomZ;wallX+=dx*bottomX;
         }
         hn[i]=H[i]-rx*(fxh[i]-leftH)-rz*(fzh[i]-bottomH);
         xn[i]=X[i]-rx*(fxx[i]-leftX)-rz*(fzx[i]-bottomX);
         zn[i]=Z[i]-rx*(fxz[i]-leftZ)-rz*(fzz[i]-bottomZ);
         // Keep all water depth (including sub-cutoff film) as updated by shared
         // fluxes. This explicit dissipation is restricted to film momentum.
-        if(allowDry&&hn[i]<=FILM_DEPTH){xn[i]=0;zn[i]=0;}
+        if(allowDry&&hn[i]<=FILM_DEPTH){restX-=xn[i];restZ-=zn[i];xn[i]=0;zn[i]=0;}
         validate(hn[i],xn[i],zn[i]);
       }
+      walls[0]+=dt*wallX;walls[1]+=dt*wallZ;ground[0]+=dt*dz*bedX;ground[1]+=dt*dx*bedZ;film[0]+=dx*dz*restX;film[1]+=dx*dz*restZ;
       H=hn;X=xn;Z=zn;
       [hn,ho]=[ho,hn];[xn,xo]=[xo,xn];[zn,zo]=[zo,zn];
       const next=dt===remaining?seconds:elapsed+dt;
@@ -191,7 +204,9 @@ export function createShallowWater2D(options){
     }
     need(Number.isFinite(total(volume)),'total outlet volume');
     h=H;qx=X;qz=Z;time+=seconds;drained=volume;
+    given={walls,bed:ground,film};
     return {time,substeps};
   }
-  return Object.freeze({state,checkpoint,advance,drainedVolume:()=>total(drained),outletLedger:()=>ports.map(({side,index},i)=>({side,index,volume:drained[i]})),bedElevation:()=>authoredBed?.slice()??new Float64Array(n)});
+  // Of the last advance: the momentum along x and z that walls, bed and films gave the water, over its density, in m⁴/s.
+  return Object.freeze({state,checkpoint,advance,momentumGiven:()=>structuredClone(given),drainedVolume:()=>total(drained),outletLedger:()=>ports.map(({side,index},i)=>({side,index,volume:drained[i]})),bedElevation:()=>authoredBed?.slice()??new Float64Array(n)});
 }

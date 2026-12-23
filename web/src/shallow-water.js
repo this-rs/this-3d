@@ -8,7 +8,6 @@ const MAX_DEPTH = 1e4;
 const MAX_SPEED = 1e3;
 const MAX_BED_ELEVATION = 1e4;
 const CFL = 0.45;
-const MAX_CELL_IMPULSES = 256;
 const MAX_CELL_IMPULSE = 1e9;
 const CHECKPOINT_FORMAT = 'this-3d.shallow-water/1';
 
@@ -152,7 +151,7 @@ export function createShallowWater1D(options) {
     requireRange(bounded(density,1,25_000), 'impulse density');
     requireRange(Array.isArray(impulses), 'cell impulse count');
     const count=impulses.length;
-    requireRange(Number.isInteger(count)&&count>=1&&count<=Math.min(n,MAX_CELL_IMPULSES),
+    requireRange(Number.isInteger(count)&&count>=1&&count<=n,
       'cell impulse count');
     const staged=discharge.slice(), seen=new Set(), massFactor=density*cellWidth;
     // Inspect exactly the declared slots, never an overridable iterator or a
@@ -173,6 +172,7 @@ export function createShallowWater1D(options) {
     return staged;
   }
 
+  let given = { walls: 0, bed: 0 };
   function advance(seconds,source) {
     requireRange(!advancing,'reentrant advance');
     advancing=true;
@@ -194,7 +194,8 @@ export function createShallowWater1D(options) {
     const velocity = bed ? new Float64Array(n) : undefined;
     // The momentum flux has one pressure correction for each adjacent cell.
     const qfRight = bed ? new Float64Array(n) : qf;
-    let elapsed = 0, substeps = 0, stagedWork = workOnWater;
+    // What walls and a bed that is not level give the water in momentum, over density, for a metre of width.
+    let elapsed = 0, substeps = 0, stagedWork = workOnWater, fromWalls = 0, fromBed = 0;
     while (elapsed < seconds) {
       requireRange(substeps < MAX_SUBSTEPS, 'CFL substep budget');
       let fastest = 0;
@@ -244,6 +245,12 @@ export function createShallowWater1D(options) {
         hf[n - 1] = 0;
         qf[n - 1] = f[n - 1] + c[n - 1] * q[n - 1];
       }
+      if (reflecting) fromWalls += dt * (leftWallMomentum - qf[n - 1]);
+      if (bed) {
+        let push = 0;
+        for (let i = 0; i < (reflecting ? n - 1 : n); i++) push += qfRight[i] - qf[i];
+        fromBed += dt * push;
+      }
       for (let i = 0; i < n; i++) {
         const left = (i + n - 1) % n;
         const wallOnLeft = reflecting && i === 0;
@@ -266,10 +273,13 @@ export function createShallowWater1D(options) {
     discharge = q;
     workOnWater = stagedWork;
     time = end;
+    given = { walls: fromWalls, bed: fromBed };
     return { time, substeps };
   }
 
   return Object.freeze({ state, advance, checkpoint,
+    // Of the last advance: the momentum that walls and the bed gave the water, over its density, in m³/s for a metre of width.
+    momentumGiven: () => ({ ...given }),
     bedElevation: () => fillElevation(new Float64Array(n), time),
     bedHydrostatics: () => trackHydrostatics ? hydrostaticState() : undefined });
 }

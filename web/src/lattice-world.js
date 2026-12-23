@@ -8,6 +8,7 @@ import {placedShape,shapeDistance} from './convex-distance.js';
 import {indexMesh} from './mesh-index.js';
 import {MOTION_STEP} from './motion.js';
 import {digest} from './digest.js';
+import {basinSide,waterOnLattice} from './water-sides.js';
 
 const fail=message=>{throw new RangeError('lattice world: '+message);};
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
@@ -38,17 +39,17 @@ export const LATTICE_QUANTITIES=Object.freeze([Object.freeze({name:'momentum',un
  * and shows where its nodes are and how fast they are about to set out. `pace` is how many of its ticks a window has: a
  * pin named in `given.pins` gets there at a steady speed by the end of it. `given` may also hold `wind`, `forces`;
  * `retire`, for the first tick of the window; `attach`, what is tied to what in this window; and `frame`, where the zero
- * of places now stands: the lattice is told from there first.
+ * of places now stands: the lattice is told from there first. With `turns: false` it exchanges momentum alone.
  */
 export function latticeSide(spec,options={}){
-  only(options,['id','pace'],'lattice side options');
-  const {id='lattice',pace=1}=options;
-  if(typeof id!=='string'||!int(pace,1,64))fail('invalid lattice side options');
+  only(options,['id','pace','turns'],'lattice side options');
+  const {id='lattice',pace=1,turns=true}=options;
+  if(typeof id!=='string'||!int(pace,1,64)||typeof turns!=='boolean')fail('invalid lattice side options');
   const working=createSpringLattice(spec), scratch=createSpringLattice(spec), n=spec.nodes.length, period=spec.dt, first={frame:[0,0,0],...working.checkpoint()};
   const mass=Float64Array.from(spec.nodes,node=>node.mass), pinned=Uint8Array.from(spec.nodes,node=>node.pinned===true?1:0);
   const long=({a,b,rest})=>rest??size(minus(spec.nodes[a].position,spec.nodes[b].position)), inside=spec.links.reduce((sum,link)=>sum+.01*link.stiffness*long(link)*period,0);
   const put=(lattice,{frame,...saved},how)=>{lattice.restore(saved,how);return lattice;};
-  let latest=first;
+  let latest=first, shown=null;
   const hold=state=>{if(state!==latest){put(working,state);latest=state;}return working;};
   // The same state told from another zero, made once.
   const told=new WeakMap();
@@ -68,12 +69,20 @@ export function latticeSide(spec,options={}){
     return {at,leaving:retire&&left===pace?retire:[],input:{...rest,...(pins?{pins:pins.map(({node,position})=>({node,position:position.map((v,k)=>at.positions[3*node+k]+(v-at.positions[3*node+k])/left)}))}:{})}};
   };
   return {
-    id,observes:'lattice',period,exchanges:{momentum:n,'angular momentum':1},resolution:{period,nodes:n,links:spec.links.length},identity:working.signature+':'+pace,
+    id,observes:'lattice',period,exchanges:{momentum:n,...(turns?{'angular momentum':1}:{})},resolution:{period,nodes:n,links:spec.links.length},identity:working.signature+':'+pace,
     initial:()=>first,
     view(state,given){
+      if(shown?.state===state&&shown.given===given)return shown.view;
       const {at,leaving,input}=start(state,given), gone=new Uint8Array(n);
       for(const node of [...at.gone??[],...leaving])gone[node]=1;
-      return {nodes:n,mass,pinned,gone,attach:given?.attach,position:at.positions,velocity:at.velocities,ahead:hold(at).ahead(input)};
+      shown={state,given,view:{tick:at.tick,nodes:n,mass,pinned,gone,attach:given?.attach,position:at.positions,velocity:at.velocities,ahead:hold(at).ahead(input)}};
+      return shown.view;
+    },
+    // What it has been given in this tick already changes how it is about to set out.
+    foresee(state,{momentum},_,given){
+      const view=this.view(state,given), ahead=Float64Array.from(view.ahead);
+      for(let i=0;i<n;i++)if(!pinned[i])for(let k=0;k<3;k++)ahead[3*i+k]+=momentum[3*i+k]/mass[i];
+      return {...view,ahead};
     },
     // The momentum of its free nodes; what they took from pins, weight, wind and `forces`, less what left with those who left.
     amount(state){const sum=[0,0,0], left=new Set(state.gone??[]);for(let i=0;i<n;i++)if(!pinned[i]&&!left.has(i))for(let k=0;k<3;k++)sum[k]+=mass[i]*state.velocities[3*i+k];return {momentum:sum};},
@@ -132,7 +141,7 @@ export function worldSide(world,options={}){
     if(seen?.state!==state)seen={state,since:0,index:new Map(),bodies:[],shown:[],near:new Map(),areas:new Map(),known:new Map(state.moving.map(row=>[row.id,row]))};
     return seen;
   };
-  const NOTHING=[0,0,0];
+  const NOTHING=[0,0,0], given6=({momentum,'angular momentum':angular=momentum},k)=>[momentum[3*k],momentum[3*k+1],momentum[3*k+2],angular[3*k],angular[3*k+1],angular[3*k+2]];
   // One tick of the others: what a body was given in it, as a push and as a turn about the origin.
   function go(body,push,angular){
     const twist=turns?minus(angular,cross(body.now.center,push)):NOTHING, {center,velocity,spin,rotation}=body.now;
@@ -162,12 +171,19 @@ export function worldSide(world,options={}){
     if(!now.near.has(key))now.near.set(key,world.around({center,halfExtents,within:period,targets,...(excludeBodyIds?.length?{excludeBodyIds}:{})}).solids);
     return now.near.get(key);
   };
-  const view=(now,given)=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),
+  const view=(now,given,bank)=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),
     // Where anybody was when the World last stepped, and whom the host pushes himself in this step.
     place:who=>world.pose(who),pushed:body=>given?.options?.wrenches?.some(row=>row?.body===body)===true,around:(...place)=>around(now,...place),areas:now.areas,home:k=>now.bodies[k],
     // As it is about to set out, and as light as the way it goes under a push makes it.
     body:k=>now.shown[k]??=(()=>{
-      const body=now.bodies[k], {center,velocity,spin,rotation}=body.now;
+      const body=now.bodies[k], {center,rotation}=body.now;
+      let {velocity,spin}=body.now;
+      // And what it has been given in this very tick.
+      const more=bank&&given6(bank,k).map((v,c)=>v-body.had[c]);
+      if(more?.some(v=>v!==0)){
+        const push=more.slice(0,3), twist=turns?minus(more.slice(3),cross(center,push)):NOTHING, whirl=apply(body.inverse,twist);
+        velocity=velocity.map((v,c)=>v+reach*push[c]/body.mass);spin=spin.map((v,c)=>v+reach*whirl[c]);
+      }
       return {id:body.id,mass:body.mass/reach,inverse:body.inverse.map(row=>row.map(v=>v*reach)),center,rotation,velocity:velocity.map((v,c)=>v+reach*body.drift[c]*fine),spin:spin.map((v,c)=>v+reach*body.twist[c]*fine),
         // Its origin stands where it did about its centre of mass.
         position:now.since===0?body.position:plus(center,turned(rotation,back(body.rotation,minus(body.position,body.center))))};
@@ -177,14 +193,15 @@ export function worldSide(world,options={}){
     initial:()=>({tick:world.tick,moving:[]}),
     // A window that is tried again starts again.
     view(state,given){if(seen?.since>0)seen=null;return view(at(state),given);},
-    foresee(state,{momentum,'angular momentum':angular=momentum}){
-      const now=at(state);
-      now.bodies.forEach((body,k)=>{
-        const {had}=body, all=[momentum[3*k],momentum[3*k+1],momentum[3*k+2],angular[3*k],angular[3*k+1],angular[3*k+2]], more=all.map((v,c)=>v-had[c]);
-        go(body,more.slice(0,3),more.slice(3));body.had=all;
-      });
-      now.since++;now.shown=[];
-      return view(now);
+    foresee(state,bank,since,given){
+      const now=at(state), tick=Math.round(since/fine);
+      if(tick!==now.since){
+        if(tick!==now.since+1)fail('the ticks of a step are asked for in turn');
+        now.bodies.forEach((body,k)=>{const {had}=body, all=given6(bank,k), more=all.map((v,c)=>v-had[c]);go(body,more.slice(0,3),more.slice(3));body.had=all;});
+        now.since++;
+      }
+      now.shown=[];
+      return view(now,given,bank);
     },
     advance(state,{momentum,'angular momentum':angular=momentum},given={}){
       only(given,['commands','options'],'what is given to '+id);
@@ -506,25 +523,37 @@ export function rigidPiece(beads,{radius=.01,after=0,gravity=STILL}={}){
 /**
  * Lattices in a World, stepped with it: `steps` of theirs to one of its own. Each has an `id`, a `spec` whose `dt` is that
  * share of a sixtieth of a second, and what `bodiesOnLattice` takes: the `radius` of its beads, their `friction`, and
- * what is attached where. Nothing else must step the World meanwhile.
+ * what is attached where. `basins` hold water, each an `id`, a `basin`, a `density`, an `origin` in the place of the
+ * document, and how many ticks of the lattices it takes in one of its own (`every`); a lattice that is to feel one says
+ * how in `water[id]`, with what `waterOnLattice` takes. Nothing else must step the World meanwhile.
  */
 export function createLatticeWorld(world,config,options={}){
-  only(config,['steps','lattices'],'lattice world');
+  only(config,['steps','lattices','basins'],'lattice world');
   only(options,['checkpoint','checkpointMigration'],'options');
-  const {steps=8,lattices}=config;
-  if(!int(steps,1,64)||!Array.isArray(lattices)||!int(lattices.length,1,15))fail('expected 1 to 64 steps, and 1 to 15 lattices');
+  const {steps=8,lattices,basins=[]}=config;
+  if(!int(steps,1,64)||!Array.isArray(lattices)||!Array.isArray(basins)||!int(lattices.length,1,15-basins.length))fail('expected 1 to 64 steps, and 1 to 15 lattices and basins');
   const dt=MOTION_STEP/steps, sides=new Map(), authored=new Map(lattices.map(row=>[row?.id,row]));
-  const links=lattices.map(row=>{
-    only(row,['id','spec','radius','friction','attach','targets','excludeBodyIds'],'lattice');
-    const {id,spec,...contact}=row;
+  const waters=new Map(basins.map(row=>{
+    only(row,['id','basin','density','origin','every'],'basin');
+    const {id,basin,density,origin,every=1}=row;
+    if(typeof id!=='string'||id==='world'||!int(every,1,64)||steps%every!==0)fail('a basin takes a whole share of the steps, and has a name of its own');
+    return [id,basinSide(basin,{id,period:dt*every,...(density===undefined?{}:{density}),...(origin===undefined?{}:{origin})})];
+  }));
+  const links=lattices.flatMap(row=>{
+    only(row,['id','spec','radius','friction','attach','targets','excludeBodyIds','water'],'lattice');
+    const {id,spec,water={},...contact}=row;
     if(!plain(spec)||Math.abs(spec.dt-dt)>1e-12*dt)fail('the lattice '+id+' steps every '+spec?.dt+' s, not '+dt);
-    if(sides.has(id))fail('two lattices are called '+id);
+    if(sides.has(id)||waters.has(id)||id==='world')fail('two of them are called '+id);
     const longest=stableStep(spec);
     if(longest<dt)fail('the lattice '+id+' is too stiff or too light for '+steps+' steps: it needs '+Math.ceil(MOTION_STEP/longest));
     sides.set(id,latticeSide({...spec,dt},{id,pace:steps}));
-    return {between:[id,'world'],quantities:LATTICE_QUANTITIES.map(({name})=>name),law:bodiesOnLattice(contact)};
+    const quantities=LATTICE_QUANTITIES.map(({name})=>name);
+    only(water,[...waters.keys()],'water of '+id);
+    // The water first: what it does decides how hard the lattice meets the rest.
+    return [...Object.entries(water).map(([basin,how])=>({between:[id,basin],quantities,law:waterOnLattice(how)})),{between:[id,'world'],quantities,law:bodiesOnLattice(contact)}];
   });
-  const network=createCouplingNetwork({dt,quantities:LATTICE_QUANTITIES,sides:[...sides.values(),worldSide(world,{pace:steps})],links,scheme:'foreseen'},options);
+  if([...waters.keys()].some(id=>!links.some(({between})=>between[1]===id)))fail('no lattice is in the water of a basin');
+  const network=createCouplingNetwork({dt,quantities:LATTICE_QUANTITIES,sides:[...sides.values(),...waters.values(),worldSide(world,{pace:steps})],links,scheme:'foreseen'},options);
   const sideOf=id=>sides.get(id)??fail('no lattice is called '+id), stands=id=>sideOf(id).from(network.peek(id),world.origin);
   return {
     manifest:network.manifest,
@@ -537,18 +566,23 @@ export function createLatticeWorld(world,config,options={}){
       for(const id of Object.keys(given))sideOf(id);
       // All that is said in a step that moves the zero of the World is told from the new one; the lattices get there after it.
       const frame=world.origin, by=options.origin?minus(options.origin,frame):[0,0,0], hands={world:{commands,options}};
+      for(const id of waters.keys())hands[id]={frame};
       for(const id of sides.keys())hands[id]={...given[id],frame,...(given[id]?.pins?{pins:given[id].pins.map(({node,position})=>({node,position:plus(position,by)}))}:{})};
       const before=[...sides.keys()].map(id=>network.peek(id).intact), {told,passed}=network.advance(network.tick,{given:hands});
+      const share=(id,to)=>passed[links.findIndex(({between})=>between[0]===id&&between[1]===to)].momentum;
       return {tick:network.tick,receipt:told.world,lattices:Object.fromEntries([...sides.keys()].map((id,i)=>{
         const {intact}=network.peek(id);
-        // What it gave the World, all together.
-        return [id,{broken:intact.flatMap((flag,l)=>!flag&&before[i][l]?[l]:[]),given:passed[i].momentum}];
+        // What it gave the World, all together; and each water.
+        return [id,{broken:intact.flatMap((flag,l)=>!flag&&before[i][l]?[l]:[]),given:share(id,'world'),
+          ...(waters.size?{water:Object.fromEntries(Object.keys(authored.get(id).water??{}).map(basin=>[basin,share(id,basin)]))}:{})}];
       }))};
     },
     /** A lattice as it stands, told from the zero of the World, to be read: `state()`, `energy()`, `components()`… */
     lattice:id=>sideOf(id).at(stands(id)),
     /** Where the nodes of a lattice are, three numbers each, and which of its links are whole: not to be written to. */
     peek(id){const {positions,velocities,intact,gone}=stands(id);return {positions,velocities,intact,gone:gone??[]};},
+    /** The water of a basin as it stands: `depth`, `dischargeX` and `dischargeZ`, cell by cell: not to be written to. */
+    basin(id){if(!waters.has(id))fail('no basin is called '+id);const {time,depth,dischargeX,dischargeZ}=network.peek(id);return {time,depth,dischargeX,dischargeZ};},
     /**
      * A piece that hangs by nothing any more, ready to be a rigid body of the World: give `nodes` to `retire` and `spawn`,
      * with a name, to `spawns`, both in the next step. Pieces are numbered as `components()` numbers them.

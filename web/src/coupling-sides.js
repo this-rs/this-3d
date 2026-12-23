@@ -89,8 +89,8 @@ export function springLatticeSide(spec,options={}){
 }
 
 /**
- * A one-metre-wide shallow-water reach as one side of a momentum port. A state is `{time, depth, discharge}`.
- * Its account is checked only where the reach itself conserves momentum: both ends wrapping, over a level bed.
+ * A one-metre-wide shallow-water reach as one side of a momentum port. A state is `{time, depth, discharge, outside}`,
+ * the last being what its walls and its bed have given it: its account is checked whatever they are.
  * `limits.maxImpulse` refuses a step that would hand one cell more than that many N·s.
  */
 export function shallowWaterSide(water,options={}){
@@ -99,9 +99,8 @@ export function shallowWaterSide(water,options={}){
   if(typeof id!=='string'||!finite(period,1e-6,60)||!finite(density,1,25000))fail('invalid water side options');
   if(!plain(water)||water.snapshot!==undefined||water.bedMotion!==undefined)fail('the water side takes plain reach options, without snapshot or bed motion');
   let solver=createShallowWater1D(water);
-  const template=solver.checkpoint(), first=solver.state(), n=first.depth.length, dx=water.cellWidth;
+  const template=solver.checkpoint(), first={...solver.state(),outside:0}, n=first.depth.length, dx=water.cellWidth;
   const periodic=(water.boundary??'periodic')==='periodic', gravity=water.gravity??9.81;
-  const level=!water.bedElevation||Array.from(water.bedElevation).every(z=>z===water.bedElevation[0]);
   // A reach state carries no build of its own: the port that holds it has already admitted the checkpoint.
   const open=state=>createShallowWater1D({...water,snapshot:{...template,time:state.time,depth:state.depth,discharge:state.discharge}});
   let latest=first;
@@ -131,13 +130,16 @@ export function shallowWaterSide(water,options={}){
       if(state!==latest){solver=open(state);latest=state;}
       if(impulses.length)solver.advance(period,{atTime:state.time,density,impulses});
       else solver.advance(period);
-      latest=solver.state();
+      const {walls,bed}=solver.momentumGiven();
+      latest={...solver.state(),outside:state.outside+density*(walls+bed)};
       return latest;
     },
-    encode:state=>({time:state.time,depth:Array.from(state.depth),discharge:Array.from(state.discharge)}),
+    amount:momentum,supplied:({outside})=>outside,
+    encode:state=>({time:state.time,depth:Array.from(state.depth),discharge:Array.from(state.discharge),outside:state.outside}),
     decode(saved){
-      only(saved,['time','depth','discharge'],'water state');
-      return open(saved).state();
+      only(saved,['time','depth','discharge','outside'],'water state');
+      if(!finite(saved.outside,-1e18,1e18))fail('invalid water state');
+      return {...open(saved).state(),outside:saved.outside};
     },
     /** Volume in m³, streamwise momentum in kg·m/s and energies in J, for the one-metre width. */
     measure(state){
@@ -149,7 +151,6 @@ export function shallowWaterSide(water,options={}){
       return {volume:dx*volume,momentum:momentum(state),kinetic:.5*density*dx*kinetic,potential:density*gravity*dx*potential};
     },
   };
-  if(periodic&&level){side.amount=momentum;side.supplied=()=>0;}
   return side;
 }
 

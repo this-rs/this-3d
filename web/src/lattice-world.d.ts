@@ -2,6 +2,7 @@ import type {CheckpointMigrationMode, QuaternionArray, Vec3Array} from './index.
 import type {NetworkCheckpoint, NetworkLaw, NetworkManifest, NetworkQuantity, NetworkReport, NetworkSide} from './coupling-network.js';
 import type {LatticeCheckpoint, LatticeSpec, LatticeStep, LatticeVector, SpringLattice} from './spring-lattice.js';
 import type {BornSolid, createWorld, Intent, TickReceipt, WorldTargetFamily} from './world.js';
+import type {Basin, WaterOnLattice} from './water-sides.js';
 
 type World = Awaited<ReturnType<typeof createWorld>>;
 
@@ -40,8 +41,22 @@ export interface LatticeSide extends NetworkSide<LatticeSideState, unknown, Latt
   from(state: LatticeSideState, frame?: Vec3Array): LatticeSideState;
   at(state: LatticeSideState): SpringLattice;
 }
-export function latticeSide(spec: LatticeSpec, options?: {id?: string; /** Of its ticks, how many a window of the network has. */ pace?: number}): LatticeSide;
-export function worldSide(world: World, options?: {id?: string; /** How many fine ticks a step of the World has. */ pace?: number}): NetworkSide;
+export function latticeSide(spec: LatticeSpec, options?: {
+  id?: string;
+  /** Of its ticks, how many a window of the network has. */
+  pace?: number;
+  /** Whether the network passes angular momentum too; true by default. */
+  turns?: boolean;
+}): LatticeSide;
+export function worldSide(world: World, options?: {
+  id?: string;
+  /** How many fine ticks a step of the World has. */
+  pace?: number;
+  /** Without it, momentum alone is passed, and every push is at a centre of mass. */
+  turns?: boolean;
+  /** Other quantities that its bodies give off or take in, and that it keeps no account of. */
+  gives?: readonly string[];
+}): NetworkSide;
 export function bodiesOnLattice(options?: LatticeContact): NetworkLaw;
 
 /** A rigid body made of beads, ready to be given to `World.step` as a birth, but for its name. */
@@ -66,13 +81,15 @@ export interface LatticeWorld {
   step(commands?: Intent[], options?: Parameters<World['step']>[1], given?: Readonly<Record<string, LatticeGiven>>): {
     tick: number;
     receipt: TickReceipt;
-    /** Of each lattice: the links that broke, in link order, and the momentum it gave the World. */
-    lattices: Record<string, {broken: number[]; given: [number, number, number]}>;
+    /** Of each lattice: the links that broke, in link order, and the momentum it gave the World and each water. */
+    lattices: Record<string, {broken: number[]; given: [number, number, number]; water?: Record<string, [number, number, number]>}>;
   };
   /** A lattice as it stands, told from the zero of the World, to be read: not to be stepped. */
   lattice(id: string): SpringLattice;
   /** Three numbers a node, and which links are whole: not to be written to. */
   peek(id: string): {positions: readonly number[]; velocities: readonly number[]; intact: readonly boolean[]; gone: readonly number[]};
+  /** The water of a basin, cell by cell: not to be written to. */
+  basin(id: string): {time: number; depth: Float64Array; dischargeX: Float64Array; dischargeZ: Float64Array};
   /**
    * A piece that hangs by nothing any more, as a rigid body: give `nodes` to `retire` and `{body, like, ...spawn}` to
    * `spawns`, both in the next step.
@@ -87,6 +104,8 @@ export interface LatticeWorld {
 export function createLatticeWorld(world: World, config: {
   /** Ticks of the lattices in one step of the World, 1 to 64; 8 by default. */
   steps?: number;
-  /** 1 to 15. Their `dt` is a sixtieth of a second over `steps`. */
-  lattices: readonly ({id: string; spec: LatticeSpec} & LatticeContact)[];
+  /** Their `dt` is a sixtieth of a second over `steps`. `water` names the basins that one feels, and how. */
+  lattices: readonly ({id: string; spec: LatticeSpec; water?: Readonly<Record<string, WaterOnLattice>>} & LatticeContact)[];
+  /** `origin` is in the place of the document, wherever the zero of the World moves; `every`, how many ticks one of its steps takes. With the lattices, 15 at most. */
+  basins?: readonly {id: string; basin: Basin; density?: number; origin?: Vec3Array; every?: number}[];
 }, options?: {checkpoint?: NetworkCheckpoint; checkpointMigration?: CheckpointMigrationMode}): LatticeWorld;

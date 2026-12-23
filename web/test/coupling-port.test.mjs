@@ -49,12 +49,13 @@ test('the manifest names units, periods and resolution; the port admits only wha
   assert.throws(()=>shallowWaterSide({cellWidth:.25,depth:[1,1,1],snapshot:{}},{period:dt}),/plain reach options/);
   assert.throws(()=>nodeCellDrag({coefficient:-1}),/drag coefficient/);
   assert.throws(()=>nodeCellDrag({coefficient:1,scheme:'implicit'}),/scheme/);
-  // A reach with walls or a sloping bed exchanges momentum it does not count: it gives no account, and says so.
-  const walled=shallowWaterSide({cellWidth:.25,boundary:'reflecting',depth:Array(16).fill(.5)},{period:dt});
-  assert.equal(walled.amount,undefined);
-  const open=createCouplingPort({dt,quantity:MOMENTUM,sides:[springLatticeSide(plain.lattice,{id:'net'}),walled],law:nodeCellDrag({coefficient:50})});
-  assert.deepEqual(open.advance(0).residual.map(value=>value===null),[false,true]);
-  assert.deepEqual(open.report().sides.map(side=>side.verified),[true,false]);
+  // A reach with walls counts what they give it: it has an account as any other; a side that has none says so.
+  const walled=shallowWaterSide({cellWidth:.25,boundary:'reflecting',depth:Array(16).fill(.5)},{period:dt}), {amount,supplied,...silent}=walled;
+  for(const [side,verified] of [[walled,true],[silent,false]]){
+    const open=createCouplingPort({dt,quantity:MOMENTUM,sides:[springLatticeSide(plain.lattice,{id:'net'}),side],law:nodeCellDrag({coefficient:50})});
+    assert.deepEqual(open.advance(0).residual.map(value=>value===null),[false,!verified]);
+    assert.deepEqual(open.report().sides.map(side=>side.verified),[true,verified]);
+  }
   void net;void water;void law;
 });
 
@@ -117,7 +118,7 @@ test('a cut coupling and a reversed one are told apart',()=>{
   const alone=createShallowWater1D({cellWidth:cut.cellWidth,depth:Array(16).fill(cut.depth),discharge:Array(16).fill(cut.depth*cut.stream)});
   for(let i=0;i<60;i++)alone.advance(1/120);
   const lonely=alone.state(), {net,water}=speeds(cut);
-  assert.deepEqual(water,{time:lonely.time,depth:[...lonely.depth],discharge:[...lonely.discharge]});
+  assert.deepEqual(water,{time:lonely.time,depth:[...lonely.depth],discharge:[...lonely.discharge],outside:0});
   assert.ok(net.velocities.every(value=>value===0));
   assert.equal(cut.port.report().transferred,0);
   // The same run with drag is not that: the witness sees the coupling.

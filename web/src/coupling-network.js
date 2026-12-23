@@ -206,23 +206,32 @@ export function createCouplingNetwork(config,options={}){
   // Step by step: each law sees each side where it is, or, foreseen, where it has got to since its last step.
   const final=rows.findIndex(row=>row.last);
   function run(from,books,given,start){
-    // A view is made when a law asks for it, and lasts until its side has moved on.
-    const staged=[...from], made=rows.map(()=>null), views=s=>made[s]??=rows[s].side.view(staged[s],given[rows[s].id]);
+    // A view is made when a law asks for it, and lasts until its side has moved on, or, foreseen, until it has been given
+    // something: the next law then sees that too.
+    const staged=[...from], made=rows.map(()=>null), touched=rows.map(()=>false);
+    let fine=0;
+    const views=s=>made[s]??=(()=>{
+      const row=rows[s], since=fine%row.stride, {side}=row;
+      return scheme.kind==='foreseen'&&side.foresee&&(since>0||touched[s])?side.foresee(staged[s],row.single===null?pending[s]:pending[s][row.single],since*dt,given[row.id]):side.view(staged[s],given[row.id]);
+    })();
     pending.forEach(clear);
     const pass=(link,index,time)=>{
       book(books,index,ask(link,index,views,time));
       // A side that has already gone gives what it gave: it is booked, and nothing more happens to it.
-      link.ends.forEach((s,k)=>{if(link.after!==k)for(const quantity of link.names){const bank=pending[s][quantity], more=into[index][k][quantity];for(let i=0;i<bank.length;i++)bank[i]+=more[i];}});
+      link.ends.forEach((s,k)=>{if(link.after!==k){
+        for(const quantity of link.names){const bank=pending[s][quantity], more=into[index][k][quantity];for(let i=0;i<bank.length;i++)bank[i]+=more[i];}
+        if(scheme.kind==='foreseen'&&rows[s].side.foresee){touched[s]=true;made[s]=null;}
+      }});
     };
-    for(let fine=0;fine<window;fine++){
+    for(;fine<window;fine++){
       const time=start+fine*dt;
       // A slower side is asked at each tick in turn, with all that it has been given since its last step.
-      if(scheme.kind==='foreseen')rows.forEach((row,s)=>{const since=fine%row.stride;if(since&&row.side.foresee)made[s]=row.side.foresee(staged[s],row.single===null?pending[s]:pending[s][row.single],since*dt);});
+      if(scheme.kind==='foreseen')rows.forEach((row,s)=>{if(row.side.foresee)made[s]=null;});
       links.forEach((link,index)=>{if(link.after<0)pass(link,index,time);});
       for(const [s,row] of rows.entries()){
         if((fine+1)%row.stride!==0||row.last)continue;
         staged[s]=step(row,staged[s],pending[s],given[row.id]);
-        made[s]=null;clear(pending[s]);
+        made[s]=null;touched[s]=false;clear(pending[s]);
         links.forEach((link,index)=>{if(link.after>=0&&link.ends[link.after]===s)pass(link,index,time);});
       }
     }
