@@ -199,8 +199,8 @@ impl Scene {
         let primary = |px, py| self.primary(px, py, view);
         for y in 0..height {
             for x in 0..width {
-                let px = f64::from(x) + 0.5 - cx;
-                let py = cy - (f64::from(y) + 0.5);
+                let px = f64::from(x) + 0.5 - cx + self.aside[0];
+                let py = cy - (f64::from(y) + 0.5) + self.aside[1];
                 let i = (y * width + x) as usize;
                 let (ray, cosine, hit) = primary(px, py);
                 let mut uniform = true;
@@ -229,9 +229,7 @@ impl Scene {
                 }
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
-                let surface = self.objects[hit.object].surface;
-                if uniform && surface.transmit == 0. && surface.metal == 0. && surface.opacity == 1.
-                {
+                if uniform && !self.relies(hit.object) {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -309,8 +307,16 @@ pub struct Renderer {
     last_samples: u32,
     meshes: scene::MeshCache,
     facets: Option<u32>,
+    aside: [f64; 2],
 }
 impl Renderer {
+    /// Look at another place of each pixel than its centre, this far from it to
+    /// the right and up: what shows within reach of it.
+    #[doc(hidden)]
+    pub fn look_aside(&mut self, by: [f64; 2]) {
+        self.aside = by;
+    }
+
     /// How many facets of a rough clear body each sample looks through: a
     /// power of two up to 1024, 16 unless told otherwise. More of them, less
     /// grain, and as much more time on the pixels that show such a body.
@@ -371,6 +377,7 @@ impl Renderer {
         }
         let mut scene = Scene::parse_with(source, &mut self.meshes)?;
         scene.facets = self.facets.unwrap_or(scene.facets);
+        scene.aside = self.aside;
         let same_size = self
             .last
             .as_ref()

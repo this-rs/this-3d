@@ -6,7 +6,7 @@ import test from 'node:test';
 import {ShaderLib} from 'three';
 import {scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
 import {PATTERNS, UNIT, frames} from '../examples/same-picture/scenes.mjs';
-import {judge, limitsOf, unpack} from '../examples/same-picture/witness.mjs';
+import {judge, leastAside, limitsOf, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 
@@ -30,12 +30,13 @@ test('the stored scenes are the ones the generator writes, and they say everythi
 });
 
 test('the measure of a picture against another: what the tracer drew passes, a pixel aside or a byte too many does not', () => {
+  const slack = Object.fromEntries(frames().map(frame => [frame.name, frame.slack]));
   for (const stored of tracer.frames) {
     const traced = unpack(stored, UNIT), limits = limitsOf(187, stored.name), told = judge(traced, traced.colour, limits);
     assert.deepEqual([told.beyond.length, told.stray.length, told.middle], [0, 0, 0], stored.name);
     assert.equal(told.pixels + told.edges, traced.ids.length);
     const aside = traced.colour.map((_, at) => traced.colour[at + 3] ?? 0), brighter = traced.colour.map(value => value + limits.strict + 1), seen = traced.ids.filter(id => id).length;
-    assert.ok(judge(traced, aside, limits).beyond.length > seen / 20, stored.name + ', a pixel aside');
+    assert.ok(judge(traced, aside, limits).beyond.length > seen * leastAside(slack[stored.name]), stored.name + ', a pixel aside');
     // Where a step to the side shows the same thing, a byte beyond the limit is one too many.
     assert.ok(judge(traced, brighter, limits).beyond.length >= told.exact, stored.name + ', too bright');
   }

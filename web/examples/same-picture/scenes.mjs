@@ -129,7 +129,11 @@ function cut() {
       {id: 'b-grid', material: 'grid', position: [-1.1, -.1, 0], rotation: [-20, 15, 0], castsShadow: true, receivesShadow: false, primitive: {kind: 'quad', width: 1.3, height: 1.3}},
       {id: 'c-crate', material: 'crate', position: [.35, -.35, .1], rotation: [0, 30, 0], castsShadow: true, receivesShadow: false, primitive: {kind: 'box', width: .8, height: .8, depth: .8}},
       {id: 'd-veil', material: 'veil', position: [1.45, -.1, .2], rotation: [0, -25, 0], castsShadow: false, receivesShadow: false, primitive: {kind: 'quad', width: 1, height: 1.2}}]};
-  return [{name: 'cut', slack: .5, scene}];
+  // The same grid and crate out of sight, under a lamp that sends what goes through them to where one looks, from above.
+  const shade = {...structuredClone(scene), camera: {kind: 'orthographic', left: -1.6, right: 1.6, bottom: -1.2, top: 1.2, near: .1, far: 8, position: [1, 4, 0], target: [1, 0, 0], up: [0, 0, -1]}, lights: [even(.7), sun([1, -1, 0], 3, [1, .95, .85], {castsShadow: true, shadowExtent: 1.6})]};
+  shade.materials = shade.materials.slice(0, 3); shade.textures = shade.textures.slice(0, 2);
+  shade.nodes = [{...shade.nodes[0], position: [0, 0, 0]}, {...shade.nodes[1], position: [-1.5, 1.7, -.55], rotation: [-90, 0, 0], primitive: {kind: 'quad', width: 1.1, height: 1}}, {...shade.nodes[2], position: [-1.6, 1.75, .62], rotation: [0, 0, 0], primitive: {kind: 'box', width: .9, height: .4, depth: .9}}];
+  return [{name: 'cut', slack: .5, scene}, {name: 'cut-shade', slack: .5, scene: shade}];
 }
 
 /** Every frame: its name, its document, and how far in pixels what it shows may be from its place. */

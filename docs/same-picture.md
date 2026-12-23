@@ -22,7 +22,7 @@ It holds from Three r186 on. Before, Three drew by [another law](render-contract
 
 ## Surfaces
 
-Everything that a document can say of a surface, in twelve small scenes
+Everything that a document can say of a surface, in thirteen small scenes
 (`web/examples/same-picture/scenes.mjs`); a field added to the format without a
 place in them fails a test.
 
@@ -34,7 +34,7 @@ place in them fails a test.
 | `projected` | `mapping: 'triplanar'` with a colour, a relief and a roughness, on solids that are turned and stretched, on instances and on a mesh without coordinates |
 | `layered` | varnish smooth and rough, over a relief or not, cloth, and one over the other, on balls and sheets, under three kinds of lamp |
 | `painted` | colours at the corners of a sheet, with a texture and a relief, from both sides |
-| `cut` | holes that let the light of a lamp through, by coordinates and by projection, and a veil that hides half of what is behind it |
+| `cut`, `cut-shade` | holes that let the light of a lamp through, by coordinates and by projection, their shadows seen from above, and a veil that hides half of what is behind it |
 
 Each is drawn at 48 × 36 pixels by the tracer
 (`crates/optics/tests/same_picture.rs`), and by real browsers through
@@ -47,9 +47,9 @@ bytes, for all but one edge in a hundred.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
-| Inside a face, all scenes | 15,758 | 2 | 1.7 at most | 1.4 at most |
+| Inside a face, all scenes | 17,496 | 2 | 1.1 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
-| Where faces meet | 4,978 | 24, one in 100 beyond | 10 at most | 10, and two of them 44 |
+| Where faces meet | 4,968 | 24, one in 100 beyond | 8 at most | 8, and two of them 44 |
 
 Half a byte is the rounding of a byte.
 

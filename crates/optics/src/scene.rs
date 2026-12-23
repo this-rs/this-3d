@@ -652,6 +652,8 @@ pub(crate) struct Scene {
     pub unsampled: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
+    /// Where in each pixel the centre ray goes, from its middle.
+    pub aside: [f64; 2],
     /// The light that clear bodies bend, followed once it is asked for.
     pub beams: OnceLock<Beams>,
     pub beams_across: f64,
@@ -762,6 +764,7 @@ impl Scene {
             unrendered: unrendered::list(&doc, &objects),
             unsampled: unrendered::unsampled(&doc),
             facets: crate::facets::FACETS,
+            aside: [0.; 2],
             beams: OnceLock::new(),
             beams_across: crate::caustics::ACROSS,
             bvh: accel::Bvh::build(&objects),

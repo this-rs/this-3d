@@ -16,8 +16,9 @@ const STORED: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/same-picture-tracer.json"
 );
-/// Pixels of the closer look for each of the picture, one of them at its centre.
-const CLOSER: u32 = 9;
+/// Places looked at in each pixel, along and across: one of them is its centre.
+const PLACES: i64 = 9;
+const HALF: i64 = PLACES / 2;
 
 struct Image {
     ids: Vec<u32>,
@@ -26,8 +27,8 @@ struct Image {
     /// In bytes of sRGB.
     colour: Vec<[f64; 3]>,
 }
-fn draw(scene: &str, width: u32, height: u32) -> Image {
-    let mut renderer = Renderer::default();
+fn draw(renderer: &mut Renderer, scene: &str, width: u32, height: u32, aside: [i64; 2]) -> Image {
+    renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
     renderer
         .render(scene, width, height, 0., true)
         .unwrap_or_else(|error| panic!("{error}"));
@@ -61,50 +62,47 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         "{}: nothing is left out",
         frame["name"]
     );
-    let here = draw(&source, width, height);
-    let near = draw(&source, width * CLOSER, height * CLOSER);
+    let mut renderer = Renderer::default();
+    let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
+    let looks: Vec<_> = steps()
+        .map(|aside| draw(&mut renderer, &source, width, height, aside))
+        .collect();
     let count = |v: f64| (v / unit).round().max(0.) as u32;
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
-    for y in 0..height {
-        for x in 0..width {
-            let index = (y * width + x) as usize;
-            let at = |dx: i64, dy: i64| {
-                let place = |k: u32, d: i64| (i64::from(k * CLOSER + CLOSER / 2) + d) as usize;
-                place(y, dy) * (width * CLOSER) as usize + place(x, dx)
-            };
-            let window = |reach: i64| {
-                (-reach..=reach).flat_map(move |dy| (-reach..=reach).map(move |dx| (dx, dy)))
-            };
-            // Where two surfaces meet, or two faces of one: a browser blends them there.
-            let (id, middle) = (near.ids[at(0, 0)], near.nearness[at(0, 0)]);
-            let rises = [(1, 0), (0, 1)].map(|(dx, dy)| near.nearness[at(dx, dy)] - middle);
-            let edge = window(4).any(|(dx, dy)| {
-                let flat = middle + rises[0] * dx as f64 + rises[1] * dy as f64;
-                near.ids[at(dx, dy)] != id
-                    || id > 0 && (near.nearness[at(dx, dy)] / flat - 1.).abs() > 6e-4
-            });
-            let reach = if edge || frame["slack"] == 0.5 { 4 } else { 1 };
-            let (mut low, mut high) = ([0f64; 3], [0f64; 3]);
-            for (dx, dy) in window(reach) {
-                for k in 0..3 {
-                    let step = near.colour[at(dx, dy)][k] - near.colour[at(0, 0)][k];
-                    (low[k], high[k]) = (low[k].min(step), high[k].max(step));
-                }
-            }
-            ids += &format!("{:02x}", here.ids[index]);
+    for index in 0..(width * height) as usize {
+        let at = |[dx, dy]: [i64; 2]| &looks[((dy + HALF) * PLACES + dx + HALF) as usize];
+        // Where two surfaces meet, or two faces of one: a browser blends them there.
+        let (id, middle) = (at([0, 0]).ids[index], at([0, 0]).nearness[index]);
+        let rises = [[1, 0], [0, 1]].map(|step| at(step).nearness[index] - middle);
+        let edge = steps().any(|[dx, dy]| {
+            let flat = middle + rises[0] * dx as f64 + rises[1] * dy as f64;
+            let look = at([dx, dy]);
+            look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
+        });
+        let reach = if edge || frame["slack"] == 0.5 {
+            HALF
+        } else {
+            1
+        };
+        let here = at([0, 0]).colour[index];
+        let (mut low, mut high) = (here, here);
+        for step in steps().filter(|step| step.iter().all(|k| k.abs() <= reach)) {
+            let seen = at(step).colour[index];
             for k in 0..3 {
-                colour += &format!("{:03x}", count(here.colour[index][k]));
+                (low[k], high[k]) = (low[k].min(seen[k]), high[k].max(seen[k]));
             }
-            if edge {
-                edges += &format!("{index:03x}");
-            }
-            if (0..3).any(|k| high[k] - low[k] > 0.5) {
-                wide += &format!("{index:03x}");
-                for k in 0..3 {
-                    let middle = here.colour[index][k];
-                    wide += &format!("{:03x}", count(middle + low[k]));
-                    wide += &format!("{:03x}", count((middle + high[k]).min(255.)));
-                }
+        }
+        ids += &format!("{id:02x}");
+        for v in here {
+            colour += &format!("{:03x}", count(v));
+        }
+        if edge {
+            edges += &format!("{index:03x}");
+        }
+        if (0..3).any(|k| high[k] - low[k] > 0.5) {
+            wide += &format!("{index:03x}");
+            for k in 0..3 {
+                wide += &format!("{:03x}{:03x}", count(low[k]), count(high[k]));
             }
         }
     }

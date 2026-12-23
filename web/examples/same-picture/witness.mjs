@@ -14,6 +14,9 @@ const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {}};
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}}};
 export const limitsOf = (three, name) => { const {on, ...limits} = three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
 
+/** The share of a picture that is another one a pixel aside, at least: less where half of that pixel is allowed. */
+export const leastAside = slack => slack < .5 ? .05 : .01;
+
 function ok(condition, message) { if (!condition) throw new Error(message); }
 const numbers = text => Array.from({length: text.length / 3}, (_, k) => Number.parseInt(text.slice(3 * k, 3 * k + 3), 16));
 /** A stored frame of the tracer: surfaces, colours in bytes, the bounds of each pixel, and where faces meet. */
@@ -42,21 +45,21 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186) {
 export async function samePictureWitness(call, {scenes, tracer}, {only, gpu = false} = {}) {
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
-  for (const [index, {name, scene}] of scenes.frames.entries()) {
+  for (const [index, {name, slack, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
     const traced = unpack(tracer.frames[index], unit), limits = limitsOf(three, name), {pixels, renderer, lost} = await call('mount', scene, width, height, {});
     ok(traced.name === name && !lost, name + ' is drawn by both');
     report.renderer = renderer;
     if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
     const {beyond, stray, out: _, ...told} = judge(traced, pixels, limits), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
-    drawn.push({traced, pixels}); report.frames.push(row);
+    drawn.push({traced, pixels, slack}); report.frames.push(row);
     ok(row.beyond === 0 && row.stray <= limits.stray * row.edges && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
   }
   // The measure tells one picture from another, and one that is a pixel aside.
-  for (const [k, {traced, pixels}] of drawn.entries()) {
-    const aside = pixels.map((_, at) => pixels[at + 3] ?? 0), most = traced.ids.filter(id => id).length / 20;
-    ok(judge(traced, aside).beyond.length > most, traced.name + ', a pixel aside, is another picture');
-    if (drawn.length > 1) ok(judge(traced, drawn[(k + 1) % drawn.length].pixels).beyond.length > most, traced.name + ' is not the next one');
+  for (const [k, {traced, pixels, slack}] of drawn.entries()) {
+    const aside = pixels.map((_, at) => pixels[at + 3] ?? 0), seen = traced.ids.filter(id => id).length;
+    ok(judge(traced, aside).beyond.length > seen * leastAside(slack), traced.name + ', a pixel aside, is another picture');
+    if (drawn.length > 1) ok(judge(traced, drawn[(k + 1) % drawn.length].pixels).beyond.length > seen / 20, traced.name + ' is not the next one');
   }
   await call('dispose');
   const left = await call('live');
