@@ -76,6 +76,7 @@ fall; a point that is lit asks which of them pass through it.
 node web/examples/liquid-light/generate.mjs --check          # twelve frames, and what the laws say of them
 cargo test --locked -p this-3d-optics --test liquid_light    # the tracer against the laws, on finer ones too
 cd web && node --test test/clear-bodies.test.mjs             # the laws against closed forms
+cd web && node --test test/film-optics-wasm.test.mjs         # the tracer in WebAssembly against the native one
 cd web && node scripts/liquid-light-browser.mjs blink gecko webkit   # three browsers against both
 ```
 
