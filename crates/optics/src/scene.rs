@@ -1,8 +1,8 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
 use crate::air::Air;
-use crate::finish::Post;
 use crate::around::Around;
 use crate::caustics::Beams;
+use crate::finish::Post;
 use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};

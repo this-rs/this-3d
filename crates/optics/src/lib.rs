@@ -156,7 +156,9 @@ impl Scene {
     /// How a pixel of that viewport sees.
     pub(crate) fn eye(&self, width: u32, height: u32) -> finish::Eye {
         let c = &self.camera;
-        let tall = c.ortho.map_or(c.tan, |[_, half]| half * c.fit(width, height));
+        let tall = c
+            .ortho
+            .map_or(c.tan, |[_, half]| half * c.fit(width, height));
         finish::Eye {
             near: c.near,
             far: c.far,
@@ -419,7 +421,11 @@ impl Renderer {
         }
         let look = scene.air.look;
         let shown = |light: &[f32; 3]| look.show(light.map(f64::from).into()).to_array();
-        frame.color.iter().map(|c| shown(c).map(finish::transfer)).collect()
+        frame
+            .color
+            .iter()
+            .map(|c| shown(c).map(finish::transfer))
+            .collect()
     }
 
     /// Fields of the last rendered scene that this path did not draw. See

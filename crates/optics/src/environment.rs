@@ -425,12 +425,27 @@ mod tests {
         assert!(plain.post == Post::default() && !plain.post.draws());
         let post = full.post;
         let last = post.last.unwrap();
-        assert_eq!(post.occlusion.map(|o| (o.radius, o.samples)), Some((0.25, 8)));
-        assert_eq!(post.focus.map(|f| (f.far, f.aperture, f.most)), Some((5., 0.0002, 0.01)));
-        assert_eq!(post.bloom.map(|b| (b.strength, b.radius, b.threshold)), Some((1., 0.4, 0.85)));
+        assert_eq!(
+            post.occlusion.map(|o| (o.radius, o.samples)),
+            Some((0.25, 8))
+        );
+        assert_eq!(
+            post.focus.map(|f| (f.far, f.aperture, f.most)),
+            Some((5., 0.0002, 0.01))
+        );
+        assert_eq!(
+            post.bloom.map(|b| (b.strength, b.radius, b.threshold)),
+            Some((1., 0.4, 0.85))
+        );
         assert_eq!(post.trail, Some(0.27));
-        assert_eq!((last.outline, last.dim, last.grain), ((V::ZERO, 2.), 0., 0.));
-        assert_eq!((last.shift, last.contrast), (V::new(0.2 * 0.1, 0., -0.2 * 0.1), 1.));
+        assert_eq!(
+            (last.outline, last.dim, last.grain),
+            ((V::ZERO, 2.), 0., 0.)
+        );
+        assert_eq!(
+            (last.shift, last.contrast),
+            (V::new(0.2 * 0.1, 0., -0.2 * 0.1), 1.)
+        );
         let empty = Scene::parse(&doc(json!({"post":{"vignette":{},"grain":{}}}))).unwrap();
         let last = empty.post.last.unwrap();
         assert_eq!((last.dim, last.grain, last.outline.1), (0.4, 0.08, 0.));

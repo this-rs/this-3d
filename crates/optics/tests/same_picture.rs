@@ -28,7 +28,12 @@ struct Image {
     colour: Vec<[f64; 3]>,
 }
 /// The pictures of a scene one after the other, the last one looked at.
-fn draw(renderer: &mut Renderer, scenes: &[String], [width, height]: [u32; 2], aside: [i64; 2]) -> Image {
+fn draw(
+    renderer: &mut Renderer,
+    scenes: &[String],
+    [width, height]: [u32; 2],
+    aside: [i64; 2],
+) -> Image {
     renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
     for (k, scene) in scenes.iter().enumerate() {
         renderer
@@ -71,7 +76,9 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         frame["name"]
     );
     let mut renderer = Renderer::default();
-    renderer.set_time(frame["time"].as_f64().unwrap_or(0.)).unwrap();
+    renderer
+        .set_time(frame["time"].as_f64().unwrap_or(0.))
+        .unwrap();
     // One of its nodes was somewhere else in the picture before.
     let mut scenes = vec![source];
     if let Some(before) = frame.get("before") {

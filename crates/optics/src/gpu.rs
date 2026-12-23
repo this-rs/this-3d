@@ -428,7 +428,14 @@ impl GpuScene {
                 ("fnRadius", radius),
                 ("fnSamples", Int(o.samples)),
             ];
-            let open = add("occluded", &light, vec![deep()], told, Some("occluded"), whole);
+            let open = add(
+                "occluded",
+                &light,
+                vec![deep()],
+                told,
+                Some("occluded"),
+                whole,
+            );
             let told = vec![
                 ("fnEye", Vec4(seen)),
                 ("fnRadius", radius),
@@ -440,7 +447,14 @@ impl GpuScene {
         if let Some(f) = &post.focus {
             let focus = [f.far, f.aperture, f.most].map(|v| v as f32);
             let told = vec![("fnEye", Vec4(seen)), ("fnFocus", Vec3(focus))];
-            light = add("focused", &light, vec![deep()], told, Some("focused"), whole);
+            light = add(
+                "focused",
+                &light,
+                vec![deep()],
+                told,
+                Some("focused"),
+                whole,
+            );
         }
         if let Some(b) = &post.bloom {
             let halved = |size: [u32; 2]| size.map(|side| side.div_ceil(2).max(1));
@@ -886,7 +900,12 @@ mod tests {
                 let reads = json!(ours.reads);
                 assert_eq!(
                     json!([ours.program, reads, ours.writes, ours.size]),
-                    json!([theirs["program"], theirs["reads"], theirs["writes"], theirs["size"]])
+                    json!([
+                        theirs["program"],
+                        theirs["reads"],
+                        theirs["writes"],
+                        theirs["size"]
+                    ])
                 );
                 let told: Vec<(String, Vec<f64>)> =
                     serde_json::from_value(theirs["told"].clone()).unwrap();
