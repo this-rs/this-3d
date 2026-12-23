@@ -1,9 +1,10 @@
 // Liquids in an installed package: a film that runs down a tray round a porous disc and into a hole, a basin at its foot
-// with a porous floor, every drop somewhere, kept and brought back.
+// with a porous floor, or a tank resolved in every direction, every drop somewhere, kept and brought back.
 import assert from 'node:assert/strict';
 import {createCouplingNetwork, type CouplingNetwork} from '@this-rs/3d/coupling-network';
 import {createFilm, FILM_FORMAT, type Film, type FilmLedger, type FilmReceipt, type FilmSpec} from '@this-rs/3d/film';
-import {alongEdge, filmSide, LIQUID, mediumSide, shore, soaking} from '@this-rs/3d/liquid-sides';
+import {createFreeSurface, FREE_SURFACE_FORMAT, type FreePiece, type FreeReceipt, type FreeSurfaceSpec} from '@this-rs/3d/free-surface';
+import {alongEdge, alongWall, filmSide, LIQUID, mediumSide, shore, soaking, tankSide} from '@this-rs/3d/liquid-sides';
 import {createPorousMedium, MEDIUM_FORMAT, type MediumLedger, type MediumReceipt, type MediumSpec} from '@this-rs/3d/porous-medium';
 import {basinSide, type Basin} from '@this-rs/3d/water-sides';
 
@@ -43,4 +44,25 @@ assert.ok(on.fallen > 1e-6 && inDisc.held > 1e-7 && inPool.volume + inGround.hel
 const again = build(JSON.parse(JSON.stringify(net.checkpoint())) as ReturnType<CouplingNetwork['checkpoint']>);
 for (let tick = 0; tick < 5; tick++) { net.advance(net.tick); again.advance(again.tick); }
 assert.deepEqual(again.report(), net.report());
-console.log(`Installed liquids: ${(1e6 * inDisc.held).toFixed(2)} mL in the disc, ${(1e6 * on.fallen).toFixed(1)} mL through the hole, ${(1e6 * (inPool.volume + inGround.held)).toFixed(1)} mL at the foot; unaccounted for: ${drops.toExponential(1)} m³.`);
+
+// A drop over a pool, by itself; and the tray over a tank, that sinks into its floor.
+const pool3: FreeSurfaceSpec = {format: FREE_SURFACE_FORMAT, nx: 12, ny: 12, nz: 12, cell: .005, open: ['+y'], liquid: {density: 1000, viscosity: 1e-3}, tension: .072,
+  fill: Array.from({length: 1728}, (_, c) => { const x = c % 12, y = Math.floor(c / 12) % 12, z = Math.floor(c / 144); return y < 4 || (y > 5 && y < 9 && Math.abs(x - 5.5) < 2 && Math.abs(z - 5.5) < 2) ? 1 : 0; })};
+const splash = createFreeSurface(pool3), apart: FreePiece[] = splash.pieces(), fell: FreeReceipt = splash.advance(.06);
+assert.ok(apart.length === 2 && splash.pieces().filter(piece => !piece.fine).length === 1 && Math.abs(fell.residual) < 1e-18 && splash.surface({closed: true}).indices.length > 0);
+// @ts-expect-error A side of the box is named by its axis and its end.
+assert.throws(() => createFreeSurface({...pool3, open: ['top']}), RangeError);
+const tank: FreeSurfaceSpec = {format: FREE_SURFACE_FORMAT, nx: 4, ny: 4, nz: 6, cell: .05, open: ['+y'], liquid: {density, viscosity: viscosity * density}, fill: Array.from({length: 96}, (_, c) => Math.floor(c / 4) % 4 < 1 ? 1 : 0)};
+const bottom: MediumSpec = {...ground, nx: 4, ny: 6, dx: .05, dy: .05};
+const over = createCouplingNetwork({dt: period, quantities: [{name: LIQUID, unit: 'm³'}],
+  sides: [filmSide({...tray, islands: [], holes: []}, {id: 'tray', period, density}), tankSide(tank, {id: 'tank', period}), mediumSide(bottom, {id: 'floor', period})],
+  links: [
+    {between: ['tray', 'tank'], quantity: LIQUID, law: shore({side: '-x', pairs: alongWall({ny, width}, {nx: 4, ny: 4, nz: 6, cell: .05}, {side: '-x', high: .16})})},
+    {between: ['tank', 'floor'], quantity: LIQUID, law: soaking({from: 'tank'})},
+  ]});
+const all = (): number => { const at = measured(over); return (at['tray'] as FilmLedger).volume - (at['tray'] as FilmLedger).entered + (at['tank'] as FreeReceipt).volume + (at['floor'] as MediumLedger).held; };
+const before = all();
+for (let tick = 0; tick < 20; tick++) over.advance(over.tick, {given: {tray: {inflow: 2e-5}}});
+const sunk = (measured(over)['floor'] as MediumLedger).held;
+assert.ok(sunk > 1e-6 && Math.abs(all() - before) < 1e-15, `${sunk} ${all() - before}`);
+console.log(`Installed liquids: ${(1e6 * inDisc.held).toFixed(2)} mL in the disc, ${(1e6 * on.fallen).toFixed(1)} mL through the hole, ${(1e6 * (inPool.volume + inGround.held)).toFixed(1)} mL at the foot; ${(1e6 * sunk).toFixed(1)} mL out of a tank into its floor; unaccounted for: ${drops.toExponential(1)} m³.`);

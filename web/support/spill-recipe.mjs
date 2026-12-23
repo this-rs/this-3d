@@ -2,7 +2,8 @@
 // floor. The film goes round the disc, which drinks through its rim, and runs off into the basin, which rises, sinks into
 // its floor and comes back over the foot of the tray. Four solvers, one network, every drop somewhere.
 import {createCouplingNetwork} from '../src/coupling-network.js';
-import {LIQUID,alongEdge,filmSide,mediumSide,shore,soaking} from '../src/liquid-sides.js';
+import {FREE_SURFACE_FORMAT} from '../src/free-surface.js';
+import {LIQUID,alongEdge,alongWall,filmSide,mediumSide,shore,soaking,tankSide} from '../src/liquid-sides.js';
 import {MEDIUM_FORMAT} from '../src/porous-medium.js';
 import {basinSide} from '../src/water-sides.js';
 
@@ -39,4 +40,32 @@ export function trayRecipe({nx=24,layers=nx/3,dt=.1,body={},film={},checkpoint}=
 export function spillBalance(net){
   const [tray,disc,basin,floor]=net.report().sides.map(({measure})=>measure), held=[tray.volume,disc.held,basin.volume,floor.held];
   return {tray:held[0],disc:held[1],basin:held[2],floor:held[3],came:tray.entered,dried:disc.dried+floor.dried,left:tray.entered-disc.dried-floor.dried-held.reduce((a,b)=>a+b,0)};
+}
+
+/**
+ * A tray half as long and steeper, over a tank that is resolved in every direction: the film goes over the edge `high` above
+ * its floor and falls into what stands there, `level` deep at first. The floor is porous; the wall at the far end has a round
+ * hole through it, that lets what stands over its foot out into the room.
+ */
+export const TANK={length:.3,width:.3,slope:.35,nu:1e-4,density:1200,deep:.125,wall:.025,tall:.15,high:.11,level:.05,cell:.025,hole:{high:.05,radius:.025}};
+/** `cells` cells of the tank for each 25 mm. */
+export function tankRecipe({cells=1,dt=.1,layers=4,tray={},tank={},floor={},checkpoint}={}){
+  const {length,width,slope,nu,density,deep,wall,tall,high,level,hole}=TANK, cell=TANK.cell/cells, mu=nu*density, end=Math.round(deep/cell), nx=end+Math.round(wall/cell), ny=Math.round(tall/cell), nz=Math.round(width/cell), period=dt;
+  const sides=[
+    filmSide({format:'this.film/1',nx:12,ny:12,length,width,slope,viscosity:nu,...tray},{id:'tray',period,density}),
+    tankSide({format:FREE_SURFACE_FORMAT,nx,ny,nz,cell,open:['+x','+y'],liquid:{density,viscosity:mu},tension:.05,
+      solids:[{from:[end,0,0],to:[nx,ny,nz],through:{axis:'x',openings:[{x:hole.high,y:width/2,radius:hole.radius}]}}],
+      fill:Array.from({length:nx*ny*nz},(_,c)=>c%nx<end?Math.max(0,Math.min(1,level/cell-Math.floor(c/nx)%ny)):0),...tank},{id:'tank',period}),
+    mediumSide({format:MEDIUM_FORMAT,nx,ny:nz,dx:cell,dy:cell,thickness:.02,layers,porosity:.4,permeability:4e-10,viscosity:mu,density,gravity:[0,0,-SPILL.gravity],closure:{kind:'brooks-corey',entry:400,lambda:2},
+      footprint:{points:[[0,0],[deep,0],[deep,width],[0,width]]},...floor},{id:'floor',period}),
+  ];
+  return createCouplingNetwork({dt,quantities:[{name:LIQUID,unit:'m³'}],sides,links:[
+    {between:['tray','tank'],quantity:LIQUID,law:shore({side:'-x',pairs:alongWall({ny:12,width},{nx,ny,nz,cell},{side:'-x',high})})},
+    {between:['tank','floor'],quantity:LIQUID,law:soaking({from:'tank'})},
+  ]},{checkpoint});
+}
+/** m³ on the tray, in the tank and in its floor; come in, gone through the hole, and what is left over: round-off. */
+export function tankBalance(net){
+  const [tray,tank,floor]=net.report().sides.map(({measure})=>measure);
+  return {tray:tray.volume,tank:tank.volume,floor:floor.held,came:tray.entered,gone:tank.left,dried:floor.dried,left:tray.entered-tank.left-floor.dried-tray.volume-tank.volume-floor.held};
 }

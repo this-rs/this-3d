@@ -301,6 +301,10 @@
       "types": "./src/thin-film.d.ts",
       "import": "./src/thin-film.js"
     },
+    "./free-surface": {
+      "types": "./src/free-surface.d.ts",
+      "import": "./src/free-surface.js"
+    },
     "./film": {
       "types": "./src/film.d.ts",
       "import": "./src/film.js"

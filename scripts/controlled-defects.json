@@ -14770,8 +14770,8 @@
    "issue": 336,
    "why": "What stands on a body does not press on it.",
    "file": "web/src/liquid-sides.js",
-   "find": "return stands(c)>0?weight*depth[c]:NaN;}),open:true};",
-   "replace": "return stands(c)>0?0*depth[c]:NaN;}),open:true};",
+   "find": "presses:c=>weight*depth[c],has",
+   "replace": "presses:c=>0*weight*depth[c],has",
    "command": [
     "node",
     "--test",
@@ -14788,8 +14788,8 @@
    "issue": 336,
    "why": "A body takes from a thin film all that it asks for.",
    "file": "web/src/liquid-sides.js",
-   "find": "least=v>0?Math.min(1,has/wanted.get(c)):1",
-   "replace": "least=v>0?Math.min(1,Infinity*has/wanted.get(c)):1",
+   "find": "least=v>0?Math.min(1,has(c)/wanted.get(c)):1",
+   "replace": "least=1",
    "command": [
     "node",
     "--test",
@@ -14925,6 +14925,492 @@
    ],
    "fails": [
     "not ok 1 - a small wave comes back"
+   ]
+  },
+  {
+   "id": "plane-cuts-no-corner",
+   "issue": 336,
+   "why": "What of the corner that a plane cuts is out of the cube is counted all the same.",
+   "file": "web/src/cell-planes.js",
+   "find": "  if(x>mid){const y=x-mid;v-=y*y*y/(6*low*mid*top);}\n",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a plane in a cube",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a plane in a cube"
+   ]
+  },
+  {
+   "id": "liquid-moved-as-a-mixture",
+   "issue": 336,
+   "why": "What goes through a face is its share of the cell it comes from, and not what lies there.",
+   "file": "web/src/free-surface.js",
+   "find": "    return w*behindPlane(",
+   "replace": "    return w*share+0*behindPlane(",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop thrown in still air",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop thrown in still air"
+   ]
+  },
+  {
+   "id": "momentum-without-its-mass",
+   "issue": 336,
+   "why": "The speeds go with the mass that there is after, and not with the one that carried them.",
+   "file": "web/src/free-surface.js",
+   "find": "const c=own[q], was=airy+heavy*(f[c]+f[c-z])/2,",
+   "replace": "const c=own[q], was=airy+heavy*(next[c]+next[c-z])/2,",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop thrown in still air",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop thrown in still air"
+   ]
+  },
+  {
+   "id": "carried-as-it-was",
+   "issue": 336,
+   "why": "All is carried by the speeds that the step begins with, and not by those of its middle.",
+   "file": "web/src/free-surface.js",
+   "find": "    carry(V,dt,W,W);\n",
+   "replace": "    carry(V,dt,U,null);for(const feed of feeds)feed.left=0;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what turns keeps turning",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what turns keeps turning"
+   ]
+  },
+  {
+   "id": "pushed-for-the-wrong-time",
+   "issue": 336,
+   "why": "When a step is longer than the last, what pulls has been given for the last.",
+   "file": "web/src/free-surface.js",
+   "find": "const more=(dt-pace)/2;",
+   "replace": "const more=pace===0?dt/2:0;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what turns keeps turning",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what turns keeps turning"
+   ]
+  },
+  {
+   "id": "all-the-mass-goes-as-fast",
+   "issue": 336,
+   "why": "Where most of what weighs in a cell goes, the little that stays makes up for its slope.",
+   "file": "web/src/free-surface.js",
+   "find": "part=stays<goes?(stays>0?stays/goes:0):1;",
+   "replace": "part=1;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what turns keeps turning",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what turns keeps turning"
+   ]
+  },
+  {
+   "id": "surface-in-the-middle-of-its-cell",
+   "issue": 336,
+   "why": "The surface stands in the middle of the cell that it goes through.",
+   "file": "web/src/free-surface.js",
+   "find": "high=up>0?here:1-here;upright=d;",
+   "replace": "high=.5+0*here;upright=d;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a standing wave beats",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a standing wave beats"
+   ]
+  },
+  {
+   "id": "tension-bends-a-ball-once",
+   "issue": 336,
+   "why": "A ball is bent along one of its two directions.",
+   "file": "web/src/free-surface.js",
+   "find": "      return -(xx*(1+y*y)+yy*(1+x*x)-2*xy*x*y)/(k*Math.sqrt(k))/h;\n",
+   "replace": "      return -(xx*(1+y*y)+0*yy*(1+x*x)-2*xy*x*y)/(k*Math.sqrt(k))/h;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop at rest is as hard",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop at rest is as hard"
+   ]
+  },
+  {
+   "id": "no-bowl-is-fitted",
+   "issue": 336,
+   "why": "Where there are no heights, how the surface bends is guessed from the corners of one cell.",
+   "file": "web/src/free-surface.js",
+   "find": "    if(many<terms)return NaN;\n",
+   "replace": "    return NaN;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop at rest is as hard",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop at rest is as hard"
+   ]
+  },
+  {
+   "id": "pressure-of-one-density",
+   "issue": 336,
+   "why": "The pressure pushes gas and liquid as if both weighed what the liquid does.",
+   "file": "web/src/free-surface.js",
+   "find": "e[c]=1/(airy+heavy*(f[c]+f[c-s])/2);}",
+   "replace": "e[c]=1/(airy+heavy);}",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a bubble rises",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a bubble rises"
+   ]
+  },
+  {
+   "id": "walls-hold-nothing-back",
+   "issue": 336,
+   "why": "What runs along a wall does not rub on it.",
+   "file": "web/src/free-surface.js",
+   "find": "else if(low===WALL||low===BOTH)push-=(mu[c]+mu[c-se])*v[c];",
+   "replace": "else if(low===WALL||low===BOTH)push-=0*(mu[c]+mu[c-se])*v[c];",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a film that runs down a wall",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a film that runs down a wall"
+   ]
+  },
+  {
+   "id": "little-hangs-from-the-ceiling",
+   "issue": 336,
+   "why": "What is little under a ceiling is held there by its mirror image.",
+   "file": "web/src/free-surface.js",
+   "find": "if(values[c]<.5)for(let t=1;t<=EDGE;t++)values[c+t*s]=0;}",
+   "replace": "if(values[c]<0)for(let t=1;t<=EDGE;t++)values[c+t*s]=0;}",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a trickle thinner than a cell",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a trickle thinner than a cell"
+   ]
+  },
+  {
+   "id": "slot-lets-all-through",
+   "issue": 336,
+   "why": "A slot is as wide as the wall it is in.",
+   "file": "web/src/free-surface.js",
+   "find": "const c=at(i,j,k), place=[i,j,k], share=left?left[place[holes.p]+size[holes.p]*place[holes.q]]:0;",
+   "replace": "const c=at(i,j,k), place=[i,j,k], share=left?1:0;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a jet that is pushed",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a jet that is pushed"
+   ]
+  },
+  {
+   "id": "skin-half-way-between",
+   "issue": 336,
+   "why": "The surface is drawn half-way between a cell that is liquid and one that is not.",
+   "file": "web/src/liquid-skin.js",
+   "find": "    return far<0?0:far>1?1:far;\n",
+   "replace": "    return .5;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^its skin is a body",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - its skin is a body"
+   ]
+  },
+  {
+   "id": "skin-inside-its-ball",
+   "issue": 336,
+   "why": "A round surface is drawn through the middle of its points, inside itself.",
+   "file": "web/src/liquid-skin.js",
+   "find": "positions[3*v+e]+=.75*out[v]/many[v]*normals[3*v+e];",
+   "replace": "positions[3*v+e]+=0*out[v]/many[v]*normals[3*v+e];",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^its skin is a body",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - its skin is a body"
+   ]
+  },
+  {
+   "id": "tank-does-not-press",
+   "issue": 336,
+   "why": "What stands in a tank does not press on its floor.",
+   "file": "web/src/liquid-sides.js",
+   "find": "presses:c=>Math.max(0,pressure[c])",
+   "replace": "presses:c=>0*Math.max(0,pressure[c])",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a tank goes down into its floor",
+    "test/tank-side.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a tank goes down into its floor"
+   ]
+  },
+  {
+   "id": "tank-never-comes-back",
+   "issue": 336,
+   "why": "A tank never comes back over the foot of a plane.",
+   "file": "web/src/liquid-sides.js",
+   "find": "wall.wet[c]>.5?Math.max(0,v)/film.weight:0",
+   "replace": "wall.wet[c]>2?Math.max(0,v)/film.weight:0",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a tank rises over the foot",
+    "test/tank-side.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a tank rises over the foot"
+   ]
+  },
+  {
+   "id": "surface-makes-up-for-nothing",
+   "issue": 336,
+   "why": "What the pressure did not find to the last digit is liquid made or lost.",
+   "file": "web/src/free-surface.js",
+   "find": "f[c]-=own.owed*(f[c]*(1-f[c])/own.width);}",
+   "replace": "f[c]-=0*own.owed*(f[c]*(1-f[c])/own.width);}",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "thin-liquid-hovers",
+   "issue": 336,
+   "why": "Weight acts on the one surface that a cell is told by: what is thinner than a cell has two, and hovers.",
+   "file": "web/src/free-surface.js",
+   "find": "    return deep?reach(",
+   "replace": "    return deep||weighs?reach(",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a trickle thinner than a cell",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a trickle thinner than a cell"
+   ]
+  },
+  {
+   "id": "rubs-as-it-was",
+   "issue": 336,
+   "why": "What rubs is what fell in the step without what pulled it, and not what moves.",
+   "file": "web/src/free-surface.js",
+   "find": "    for(const d of axes){const list=faces[d], v=V[d], g=drawn[d];for(let q=0;q<list.length;q++){const c=list[q];v[c]+=dt*g[c];}}\n    last.rubs+=rub(V,dt);\n    for(const d of axes){const list=faces[d], v=V[d], g=drawn[d], b=bare[d];for(let q=0;q<list.length;q++){const c=list[q];b[c]=v[c]-dt*g[c];v[c]=b[c];}}\n",
+   "replace": "    last.rubs+=rub(V,dt);\n    for(const d of axes){const list=faces[d], v=V[d], b=bare[d];for(let q=0;q<list.length;q++){const c=list[q];b[c]=v[c];}}\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a film that runs down a wall",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a film that runs down a wall"
+   ]
+  },
+  {
+   "id": "wall-goes-on-giving",
+   "issue": 336,
+   "why": "A wall that is given nothing any more still passes what it did.",
+   "file": "web/src/free-surface.js",
+   "find": "B[d][face]=U[d][face]=a[d][face]=F[d][face]=M[d][face]=0;",
+   "replace": "B[d][face]=U[d][face]=0;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "last-step-forgotten",
+   "issue": 336,
+   "why": "A checkpoint does not say how long the last step was.",
+   "file": "web/src/free-surface.js",
+   "find": "surface:key,tick,time,pace,turn,",
+   "replace": "surface:key,tick,time,pace:0,turn,",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "shut-room-takes-more",
+   "issue": 336,
+   "why": "A room without a way out takes more than it gives.",
+   "file": "web/src/free-surface.js",
+   "find": "    rooms.forEach(({vented,cells:many},n)=>{if(!vented&&",
+   "replace": "    rooms.forEach(({vented,cells:many},n)=>{if(!many&&",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "wall-drinks-from-nowhere",
+   "issue": 336,
+   "why": "What a wall was promised and did not find comes to it all the same, and is still in the tank.",
+   "file": "web/src/free-surface.js",
+   "find": "if(some>0){f[c]-=some/volume;wanted[own]-=some;}};",
+   "replace": "if(some>0){f[c]-=0*some/volume;wanted[own]-=some;}};",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what lay against a wall",
+    "test/tank-side.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what lay against a wall"
+   ]
+  },
+  {
+   "id": "walls-promised-the-same",
+   "issue": 336,
+   "why": "What lies in a corner is told in full to each of the walls that reach it.",
+   "file": "web/src/free-surface.js",
+   "find": "holds[q]+=clear(f[o])*volume/reaches()[o];",
+   "replace": "holds[q]+=clear(f[o])*volume;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "blocks-hold-their-mirror-image",
+   "issue": 336,
+   "why": "A block is said to hold what stands beside it.",
+   "file": "web/src/free-surface.js",
+   "find": "if(solid[c])out[i+nx*(j+ny*k)]=0;});return out;},",
+   "replace": "if(solid[c]&&!spec)out[i+nx*(j+ny*k)]=0;});return out;},",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "more-than-there-is-is-let-out",
+   "issue": 336,
+   "why": "Walls that ask for more than there is have it.",
+   "file": "web/src/free-surface.js",
+   "find": "    if(wanted.some(v=>v>1e-12*volume))fail('walls are to let out more than there is');\n",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^every litre is somewhere",
+    "test/free-surface.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - every litre is somewhere"
    ]
   }
  ]

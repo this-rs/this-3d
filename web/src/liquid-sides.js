@@ -1,8 +1,10 @@
-// A film, a basin and a porous body as sides of a network that pass liquid to
-// each other, and the laws that join them: what lies on a body or beside it
-// soaks in, and comes back out where it is held no longer; a film runs off its
-// plane into a basin, and the basin rises over the foot of the plane.
+// A film, a basin, a tank and a porous body as sides of a network that pass
+// liquid to each other, and the laws that join them: what lies on a body or
+// beside it soaks in, and comes back out where it is held no longer; a film runs
+// off its plane into a basin or a tank, and what is there rises over the foot of
+// the plane.
 import {createFilm} from './film.js';
+import {createFreeSurface,FREE_SIDES} from './free-surface.js';
 import {createPorousMedium} from './porous-medium.js';
 import {cosine,exponential,sine} from './portable-math.js';
 import {digest} from './digest.js';
@@ -125,28 +127,83 @@ export function mediumSide(spec,options={}){
   };
 }
 
-// What a law sees of a basin or of a film, as liquid that lies on cells.
-const sheetOf=(view,from)=>from==='sheet'?view:{...view,cells:view.nx*view.nz,area:null,weight:view.density*view.gravity,wet:null,period:view.period};
+/**
+ * A tank as one side: m³ for each face of its six walls, `FREE_SIDES` after each other, each in the order of `given` of a
+ * free surface. What goes out of a side that is open to the room it gives outside.
+ */
+export function tankSide(spec,options={}){
+  only(options,['id','period','quantity'],'tank side options');
+  const {id='tank',period,quantity=LIQUID}=options;
+  if(typeof id!=='string'||typeof quantity!=='string'||!finite(period,1e-6,60))fail('invalid tank side options');
+  const working=createFreeSurface(spec), {nx,ny,nz,cell}=working, spans=FREE_SIDES.map((_,side)=>side<2?ny*nz:side<4?nx*nz:nx*ny), start={};
+  let channels=0;
+  FREE_SIDES.forEach((name,side)=>{start[name]=channels;channels+=nz===1&&side>3?0:spans[side];});
+  const first={tank:working.checkpoint()};
+  let latest=first;
+  const at=state=>{if(state!==latest){working.restore(state.tank);latest=state;}return working;}, views=new WeakMap();
+  return {
+    id,observes:'tank',period,exchanges:{[quantity]:channels},resolution:{period,nx,ny,nz,cell},identity:digest(JSON.stringify([working.signature,period])),
+    initial:()=>first,
+    view(state){
+      let view=views.get(state);
+      if(!view){
+        const walls={};
+        // Told when asked: what stands against a wall, how hard, and how much of it can be asked for.
+        view={nx,ny,nz,cell,period,channels,start,wall:name=>walls[name]??=at(state).wall(name)};views.set(state,view);
+      }
+      return view;
+    },
+    advance(state,bank){
+      const received=bank[quantity], given={};
+      FREE_SIDES.forEach((name,side)=>{const own=start[name];if((nz>1||side<4)&&received.subarray(own,own+spans[side]).some(v=>v!==0))given[name]=received.slice(own,own+spans[side]);});
+      // What lay against a wall when it was promised, and has gone elsewhere since, is taken from where it is.
+      at(state).advance(period,{given,nearby:true});
+      latest={tank:working.checkpoint()};
+      return latest;
+    },
+    amount:state=>({[quantity]:at(state).ledger().volume}),
+    supplied:({tank})=>({[quantity]:-tank.gone}),
+    encode:({tank})=>({tank:structuredClone(tank)}),
+    decode(saved,checkpointMigration){
+      only(saved,['tank'],'tank state');
+      working.restore(saved.tank,{checkpointMigration});
+      latest={tank:working.checkpoint()};
+      return latest;
+    },
+    /** m³ held, come in through walls and gone out of open sides; J. */
+    measure:state=>({...at(state).ledger(),...at(state).energy()}),
+  };
+}
+
+// What a law sees of a film, of a basin or of the floor of a tank, as liquid that lies on cells: whether it does, how high,
+// how hard it presses, and how much there is.
+const sheetOf=(view,from)=>{
+  if(from==='tank'){
+    const {pressure,wet,holds}=view.wall('-y');
+    return {nx:view.nx,cells:view.nx*view.nz,dx:view.cell,deep:view.cell,first:view.start['-y'],stands:c=>c>=0&&wet[c]>.5?1:0,presses:c=>Math.max(0,pressure[c]),has:c=>holds[c]};
+  }
+  const {depth,area,wet}=view, film=from==='sheet', deep=film?view.dy:view.dz, weight=film?view.weight:view.density*view.gravity, each=view.dx*deep;
+  return {nx:view.nx,cells:film?view.cells:view.nx*view.nz,dx:view.dx,deep,first:0,stands:c=>c>=0&&(film?wet[c]===1:depth[c]>1e-6)?depth[c]:0,presses:c=>weight*depth[c],has:c=>depth[c]*(film?area[c]:each),weight};
+};
 
 /**
- * Between liquid that lies on a grid (`from`: a film, 'sheet', or a 'basin') and a body cut out of the same grid, or of
- * one that has each of its cells in the same number of parts. Over
- * each of its columns the liquid stands on its `top`; beside it, against its `rim`, as high as it is deep. The body takes
- * what it draws in under that, or what there is; where nothing is wet, it lets out what it cannot hold.
+ * Between liquid that lies on a grid (`from`: a film, 'sheet', a 'basin', or the floor of a 'tank') and a body cut out of
+ * the same grid, or of one that has each of its cells in the same number of parts. Over each of its columns the liquid
+ * stands on its `top`; beside it, against its `rim`, as high as it is deep. The body takes what it draws in under that, or
+ * what there is; where nothing is wet, it lets out what it cannot hold.
  */
 export function soaking(options={}){
   only(options,['from','top','rim','quantity'],'soaking options');
   const {from='sheet',top=true,rim=false,quantity=LIQUID}=options;
-  if(!['sheet','basin'].includes(from)||typeof top!=='boolean'||typeof rim!=='boolean'||typeof quantity!=='string'||!(top||rim))fail('invalid soaking options');
+  if(!['sheet','basin','tank'].includes(from)||typeof top!=='boolean'||typeof rim!=='boolean'||typeof quantity!=='string'||!(top||rim)||(rim&&from==='tank'))fail('invalid soaking options');
   return {
     id:'soaking/1/'+[from,top,rim].join('/'),reads:[from,'body'],
     exchange(liquid,body,dt,intoLiquid,intoBody){
-      const {depth,area,wet,weight,cells}=sheetOf(liquid,from), {faces,start,dz,period}=body, said={}, each=liquid.dx*(liquid.dy??liquid.dz);
-      const {nx}=liquid, deep=liquid.dy??liquid.dz, fine=Math.round(body.nx/nx);
-      if(!int(fine,1,64)||body.nx!==fine*nx||body.ny*nx!==fine*cells||Math.abs(body.dx*fine/liquid.dx-1)>1e-9||Math.abs(body.dy*fine/deep-1)>1e-9)fail('the body is cut out of another grid');
+      const {nx,cells,dx,deep,first,stands,presses,has,weight}=sheetOf(liquid,from), {faces,start,dz,period}=body, said={};
+      const fine=Math.round(body.nx/nx);
+      if(!int(fine,1,64)||body.nx!==fine*nx||body.ny*nx!==fine*cells||Math.abs(body.dx*fine/dx-1)>1e-9||Math.abs(body.dy*fine/deep-1)>1e-9)fail('the body is cut out of another grid');
       const cellOf=fine===1?c=>c:c=>c<0?-1:Math.floor(c%body.nx/fine)+nx*Math.floor(Math.floor(c/body.nx)/fine);
-      const stands=c=>c>=0&&(wet?wet[c]===1:depth[c]>1e-6)?depth[c]:0;
-      if(top)said.top={pressure:faces.top.map(({column})=>{const c=cellOf(column);return stands(c)>0?weight*depth[c]:NaN;}),open:true};
+      if(top)said.top={pressure:faces.top.map(({column})=>{const c=cellOf(column);return stands(c)>0?presses(c):NaN;}),open:true};
       if(rim){
         const share=new Float64Array(faces.rim.length), pressure=new Float64Array(faces.rim.length).fill(NaN);
         faces.rim.forEach(({over,layer},i)=>{
@@ -166,8 +223,8 @@ export function soaking(options={}){
       const part=dt/period, into=intoLiquid[quantity]??intoLiquid, to=intoBody[quantity]??intoBody;
       for(const [face,c,v] of rows){
         // No more than there is over the cell; of what several faces want of it, each its share.
-        const has=depth[c]*(area?area[c]:each), least=v>0?Math.min(1,has/wanted.get(c)):1, gone=v*least*part;
-        to[face]+=gone;into[c]-=gone;
+        const least=v>0?Math.min(1,has(c)/wanted.get(c)):1, gone=v*least*part;
+        to[face]+=gone;into[first+c]-=gone;
       }
     },
   };
@@ -185,20 +242,33 @@ export function alongEdge(film,basin,side='-x'){
   }
   return pairs;
 }
+/** Which faces of a wall of a tank, `high` above its floor, face which rows of a film's downhill edge. */
+export function alongWall(film,tank,{side='-x',high}={}){
+  only(film,['ny','width'],'film edge');only(tank,['nx','ny','nz','cell'],'tank');
+  const {nx,ny,nz,cell}=tank, across=side==='-x'||side==='+x', j=Math.floor(high/cell);
+  if(!['-x','+x','-z','+z'].includes(side)||!int(j,0,ny-1))fail('a wall, -x, +x, -z or +z, and how high on it');
+  return alongEdge(film,{nx,nz,dx:cell,dz:cell},side).map(({row,cell:c,width})=>({row,cell:across?j+ny*Math.floor(c/nx):c%nx+nx*j,width}));
+}
 /**
- * Between the downhill edge of a film (first) and a basin at its foot. `height` is that of the edge, from where the
- * basin tells its bed; `pairs` say which row of the film faces which cell. Below the edge the film runs off freely.
- * Above it the basin stands over the foot of the plane: it holds the film back, and climbs once it is higher. What
- * passes in a tick is what would if the two were left alone for it: no depth makes that too stiff.
+ * Between the downhill edge of a film (first) and a basin at its foot, or a tank beside it. For a basin `height` is that of
+ * the edge, from where it tells its bed; `pairs` say which row of the film faces which cell. For a tank they say which
+ * face of the wall `side`. Below the edge the film runs off freely. Above it what stands there stands over the foot of the
+ * plane: it holds the film back, and climbs once it is higher. What passes in a tick is what would if the two were left
+ * alone for it: no depth makes that too stiff.
  */
 export function shore(options={}){
-  only(options,['height','pairs','quantity'],'shore options');
-  const {height,pairs,quantity=LIQUID}=options;
+  only(options,['height','side','pairs','quantity'],'shore options');
+  const {height=0,side,pairs,quantity=LIQUID}=options;
+  if((side!==undefined&&(!FREE_SIDES.includes(side)||options.height!==undefined))||(side===undefined&&options.height===undefined))fail('the height of the edge over a basin, or the wall of a tank');
   if(!finite(height,-1e4,1e4)||!Array.isArray(pairs)||!pairs.length||!pairs.every(pair=>plain(pair)&&int(pair.row,0,1e6)&&int(pair.cell,0,1e6)&&finite(pair.width,0,1e4)))fail('invalid shore options');
   return {
-    id:'shore/1/'+digest(JSON.stringify([height,pairs])),reads:['sheet','basin'],
-    exchange(film,basin,dt,intoFilm,intoBasin){
-      const {down,across,viscosity,slip,upright}=film.plane, far=film.dx/2, into=intoFilm[quantity]??intoFilm, to=intoBasin[quantity]??intoBasin;
+    id:'shore/1/'+digest(JSON.stringify(side===undefined?[height,pairs]:[side,pairs])),reads:['sheet',side===undefined?'basin':'tank'],
+    exchange(film,beside,dt,intoFilm,intoBasin){
+      const {down,across,viscosity,slip,upright}=film.plane, far=film.dx/2, into=intoFilm[quantity]??intoFilm, all=intoBasin[quantity]??intoBasin;
+      // A tank stands over the edge as high as it presses on its wall there; and has there what is against it.
+      const wall=side===undefined?null:beside.wall(side), tall=wall?.pressure.map((v,c)=>wall.wet[c]>.5?Math.max(0,v)/film.weight:0);
+      const basin=wall?{depth:tall,bed:new Float64Array(tall.length),area:beside.cell*beside.cell,period:beside.period}:beside, to=wall?all.subarray(beside.start[side],beside.start[side]+tall.length):all;
+      const has=wall?c=>wall.holds[c]:c=>basin.depth[c]*basin.area;
       const mobile=h=>h*h*(h/3+slip)/viscosity, integral=h=>h*h*h*(h/12+slip/3)/viscosity;
       const gone=new Float64Array(pairs.length), eases=new Float64Array(pairs.length), fromFilm=new Float64Array(film.cells), fromBasin=new Float64Array(basin.depth.length), byFilm=new Float64Array(film.cells), byBasin=new Float64Array(basin.depth.length);
       pairs.forEach(({row,cell,width},i)=>{
@@ -217,7 +287,7 @@ export function shore(options={}){
       });
       // No more than there is, of what goes to several.
       pairs.forEach(({row,cell},i)=>{
-        const c=(row+1)*film.nx-1, v=gone[i]>0?gone[i]*Math.min(1,film.depth[c]*film.area[c]*dt/(film.period*fromFilm[c])):gone[i]<0?gone[i]*Math.min(1,basin.depth[cell]*basin.area*dt/(basin.period*fromBasin[cell])):0;
+        const c=(row+1)*film.nx-1, v=gone[i]>0?gone[i]*Math.min(1,film.depth[c]*film.area[c]*dt/(film.period*fromFilm[c])):gone[i]<0?gone[i]*Math.min(1,has(cell)*dt/(basin.period*fromBasin[cell])):0;
         into[c]-=v;to[cell]+=v;
       });
     },

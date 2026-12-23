@@ -1,7 +1,8 @@
 # Liquids that pass from film to basin to body
 
 `@this-rs/3d/liquid-sides` puts a [film](film.md), a basin of
-[shallow water](shallow-water-2d.md) and a [porous body](porous-medium.md) in one
+[shallow water](shallow-water-2d.md), a tank [resolved in every
+direction](free-surface.md) and a [porous body](porous-medium.md) in one
 [coupling network](coupling-network.md), and gives the laws that join them. What
 one gives the other receives, or nothing is published. It is part of
 [#336](https://github.com/this-rs/this-3d/issues/336).
@@ -26,8 +27,19 @@ const net = createCouplingNetwork({dt: .1, quantities: [{name: LIQUID, unit: 'm�
 net.advance(net.tick, {given: {tray: {inflow: 1e-6}, disc: {top: {drying: 1e-7}}}});
 ```
 
-`web/support/spill-recipe.mjs` builds exactly that (`spillRecipe`), and the
-[tray](tray-recipe.md) with these solvers (`trayRecipe`).
+`web/support/spill-recipe.mjs` builds exactly that (`spillRecipe`), the
+[tray](tray-recipe.md) with these solvers (`trayRecipe`), and a tray over a tank
+that is resolved in every direction (`tankRecipe`):
+
+```js
+const {nx, ny, nz, cell} = tank;
+createCouplingNetwork({dt: .1, quantities: [{name: LIQUID, unit: 'm³'}],
+  sides: [filmSide(tray, {id: 'tray', period: .1, density: 1200}), tankSide(tank, {id: 'tank', period: .1}), mediumSide(ground, {id: 'floor', period: .1})],
+  links: [
+    {between: ['tray', 'tank'], quantity: LIQUID, law: shore({side: '-x', pairs: alongWall({ny: 12, width: .3}, {nx, ny, nz, cell}, {side: '-x', high: .11})})},
+    {between: ['tank', 'floor'], quantity: LIQUID, law: soaking({from: 'tank'})},
+  ]});
+```
 
 ## The laws
 
@@ -38,22 +50,27 @@ net.advance(net.tick, {given: {tray: {inflow: 1e-6}, disc: {top: {drying: 1e-7}}
   it lets out what it cannot hold. A body that lies *in* the way is told to the
   film too, as an island (its rim cut out of the cells) or as a step in the
   ground (whole cells, which the film may go over).
-- **`shore`**: the downhill edge of a film and a basin at its foot. Below the
-  edge the film runs off freely. Once the basin has come up to the edge it stands
-  over the foot of the plane: it holds the film back, and climbs. What passes in a
-  tick is what would if the two were left alone for it, so that no depth makes it
-  too stiff.
+- **`shore`**: the downhill edge of a film and a basin at its foot, or a wall of a
+  tank. Below the edge the film runs off freely, and into a tank it falls. Once
+  what is there has come up to the edge it stands over the foot of the plane: it
+  holds the film back, and climbs. What passes in a tick is what would if the two
+  were left alone for it, so that no depth makes it too stiff.
 - `basinSide(…, {volume})` takes and gives water by volume, one number a cell,
   beside or instead of momentum; what comes brings no speed with it, what goes
   takes its own along.
+- `tankSide` takes and gives liquid through each face of its walls. What presses
+  on a wall is what the tank finds there, with what moves in it. What several walls
+  reach they share, so that no two are promised the same; and what lay against a
+  wall when it was promised, and has splashed away since, is taken from where it
+  went.
 - What no law passes is told as it is: `given.tray.inflow`, what the air takes
   from a body or lets drip from it (`given.disc`), the openings and holes of the
-  film.
+  film, the open sides of a tank.
 
 ## What is verified
 
-`cd web && node --test test/liquid-sides.test.mjs` (6 tests, about eight
-seconds).
+`cd web && node --test test/liquid-sides.test.mjs test/tank-side.test.mjs` (11
+tests, about half a minute).
 
 | Property | Reference | Measured |
 | --- | --- | --- |
@@ -64,6 +81,10 @@ seconds).
 | A full block on a dry slope | — | gives back through its rim; what the air took is told apart |
 | The spill: four solvers | — | every drop within 5e-18 m³; goes on to the bit from JSON |
 | A film too thin for what lies on it | — | gives all it has, and no more |
+| A tank that goes down into its floor | Green and Ampt, as above | 2.5e-4 of what went in with ticks of 1 s |
+| A tank that comes up over a dry plane | at rest, one level for both; the whole volume under it | the same level all over the plane within 1e-9 m; 12 µm from the closed one |
+| A tray over a tank with a hole and a porous floor | — | every drop within 2e-18 m³; goes on to the bit from JSON |
+| Water that slides off the face it is to fall through | what is asked of it, tick after tick | within 1e-18 m³ |
 
 **The tray, converged.** The recipe of [tray-recipe.md](tray-recipe.md) with
 these solvers and a body that lies flush (`brooks-corey`, 3 kPa, λ = 2), ticks of
@@ -99,10 +120,28 @@ front has gone in by a centimetre after a minute.
 It is not converged: a disc that drinks through a rim of 3 mm asks for cells of a
 millimetre there.
 
+**The tank** (`node support/spill-study.mjs tank`): 5 cm of a liquid a hundred
+times as thick as water, a hole of 5 cm in the far wall whose foot is 25 mm over
+the floor, 40 mL/s from the tray for eight seconds. After ten:
+
+| Cells of the tank, tick | In the tank | In its floor | Through the hole | A tick |
+| --- | --- | --- | --- | --- |
+| 25 mm, 0.1 s | 1496 mL | 192.6 mL | 377 mL | 0.07 s |
+| 25 mm, 0.05 s | 1506 mL | 192.6 mL | 367 mL | 0.05 s |
+| 12.5 mm, 0.1 s | 1293 mL | 187.7 mL | 585 mL | 0.5 s |
+| 8.3 mm, 0.1 s | 1265 mL | 187.4 mL | 614 mL | 2.4 s |
+| 6.25 mm, 0.1 s | 1271 mL | 187.4 mL | 607 mL | 8.6 s |
+
+Both hold within 1 % from cells of 8.3 mm on, six across the hole. With two
+across it, it lets a third less through.
+
 ## Limits
 
 - Each law reads each side as it last was: first order in the tick.
-- A film falls into a basin without a splash, and brings it no momentum.
+- A film falls into a basin without a splash, and brings it no momentum. Into a
+  tank it comes as slowly as one face lets it through, and falls from there.
+- A tank does not see the film's thickness: what comes over an edge comes through
+  whole faces of its wall.
 - A basin that sinks into a body leaves its waves unmoved by the ground below:
   the friction is that of the basin.
 - The liquid is one liquid: same density, same viscosity, told to each side.

@@ -1,7 +1,7 @@
-// How the tray and the spill converge, and what they cost: the tables of docs/liquid-sides.md.
-//   node support/spill-study.mjs [grid] [step] [spill] [cost]
+// How the tray, the spill and the tank converge, and what they cost: the tables of docs/liquid-sides.md.
+//   node support/spill-study.mjs [grid] [step] [spill] [tank]
 import {machine} from './machine.mjs';
-import {SPILL,spillBalance,spillRecipe,trayRecipe} from './spill-recipe.mjs';
+import {SPILL,spillBalance,spillRecipe,tankBalance,tankRecipe,trayRecipe} from './spill-recipe.mjs';
 
 const wanted=process.argv.slice(2), asked=name=>!wanted.length||wanted.includes(name), mL=v=>(v*1e6).toFixed(3);
 const run=(net,until,given)=>{const start=performance.now(), before=net.tick;while(net.time<until-1e-9)net.advance(net.tick,given?.(net.time));return (performance.now()-start)/Math.max(1,net.tick-before);};
@@ -15,5 +15,13 @@ if(asked('spill')){
     const net=spillRecipe({fine,parts}), told=[];let cost=0;
     for(const t of [120,200]){cost=run(net,t,time=>({given:{tray:{inflow:time<120-1e-9?SPILL.feed:0}}}));const b=spillBalance(net);told.push(mL(b.disc)+', '+mL(b.floor));}
     console.log(fine+', '+parts,'|',told.join(' | '),'|',spillBalance(net).left.toExponential(1),'|',cost.toFixed(1)+' ms a tick');
+  }
+}
+if(asked('tank')){
+  console.log('tank: cells of, tick | in the tank, in its floor, through the hole at 10 s, mL | left over, m³');
+  // The last alone takes a quarter of an hour.
+  for(const [cells,dt] of [[1,.1],[1,.05],[2,.1],[3,.1],[4,.1]]){
+    const net=tankRecipe({cells,dt}), first=tankBalance(net).left, cost=run(net,10,time=>({given:{tray:{inflow:time<8-1e-9?4e-5:0}}})), b=tankBalance(net);
+    console.log((25/cells).toFixed(1)+' mm, '+dt+' s |',[b.tank,b.floor,b.gone].map(v=>(1e6*v).toFixed(1)).join(', '),'|',(b.left-first).toExponential(1),'|',cost.toFixed(0)+' ms a tick');
   }
 }

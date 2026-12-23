@@ -112,6 +112,9 @@ left out. Done so far, each on its own page with its references:
 | Left out here | Now | Measured |
 | --- | --- | --- |
 | Shallow water joined to the film and to the porous body | [liquid-sides.md](liquid-sides.md): four solvers in one network, volume passed both ways | every drop within 5e-18 m³; a pond that goes down into its floor within 4e-5 of Green and Ampt |
+| A free surface that is not one height above each point: a wave that turns over, a roller, air that is caught, spray | [free-surface.md](free-surface.md): liquid and gas resolved in two directions or three, no litre made or lost | a wave that turns over within 1.2 mm of the surface alone with cells of 8 mm; a bore 1.8 % over Bélanger's, with its roller and its air; a bubble within 0.05 % of the speed that three codes agree on |
+| A 3D free surface in the recipe | [liquid-sides.md](liquid-sides.md): a film falls over its edge into a tank that sinks into its floor and runs out of a hole | every drop within 2e-18 m³; one level from the tank to the plane, 12 µm from the closed one |
+| An orifice under head resolved by a grid; a hole in the floor of a basin | slots and holes anywhere on the grid through the walls and the floor of the tank | the jet of a slot goes at first order to von Mises: 0.669 for 0.644 on 32 cells; the discharge of a round hole to 0.61 |
 | Second-order accuracy, damping | [`order: 2`](shallow-water-2d.md#the-second-order) for the reach and the basin; the [film](film.md) and the [porous body](porous-medium.md) in space and in time | the standing wave keeps 99.98 % of its height after a period on 50 cells |
 | Bed friction, contact lines and angles, surface tension | friction in the basin; the [film](film.md) ends at an angle of its own and spreads by Tanner's law | a rough slope at its normal depth within 5e-7; a large drop as thick as `θ √(σ/ρg)` within 3 %; Tanner's exponent within 0.008 |
 | A hole in the floor, cut cells in the film | holes and islands anywhere on the grid, polygons and discs | round an island, second order, 3e-4 of what it changes on 81 cells; into a round hole, 0.4 % short |
@@ -121,10 +124,9 @@ left out. Done so far, each on its own page with its references:
 
 ## What is not qualified
 
-- **A free surface that is not one height above each point**: a wave that turns
-  over, a roller, air that is caught, spray. The shallow-water solvers make a
-  bore of it, at either order; there is no 3D free surface in the recipe.
-- An orifice under head resolved by a grid; a hole in the floor of a basin.
+- What is smaller than a cell of the [free surface](free-surface.md#limits): how
+  many drops and bubbles a wave that breaks makes, and how large; turbulence. The
+  surface of a tank has no contact angle.
 - The same colour in the two renderers; rough or wavy surfaces below the grid;
   caustics.
 - A Leptos page showing this scene. "Useful Three/Leptos parity" is read here
