@@ -123,7 +123,7 @@ a slope far less will do.
 | A piece | The surface before the World took it over | the same vertices, within a micrometre; it goes where its body goes |
 | Between two ticks, and when the zero moves | By hand | within 2e-5 m |
 | Buffers | Counted in WebGL: 630,080 bytes held, then freed | the same |
-| A cloth on a table, a curtain that a ball tears, a weight on a rope, in Chrome 158, Firefox 162, WebKitGTK 2.52 | The run of Node | the same bits after 240 steps: 630 links torn, three shreds |
+| A cloth on a table, a curtain that a ball tears, a weight on a rope, in Chrome 158, Firefox 162, WebKitGTK 2.52; 900 steps in Chrome 159, Firefox 162 and Safari 27.2 on an Apple M1 | The run of Node | the same bits: 630 links torn, three shreds |
 | Rust | `node scripts/check-lattice-parity.mjs`: 160 skins in a few poses each, 179,188 triangles | the same bits |
 | WebGL from Rust, Three.js, and the tracer of `crates/optics` | Which pixels each covers | the same ones: 22,776, 8,459 and 10,415 at three moments of the flag |
 

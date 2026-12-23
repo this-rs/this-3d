@@ -129,35 +129,42 @@ Controlled defects: `node scripts/check-controlled-defects.mjs --issue 177` and
 ## What it costs
 
 `node web/scripts/lattice-cost.mjs` and `cargo run --release -p this-3d-lattice
---example lattice_cost`: milliseconds, median, on two virtual cores of an Intel
-Xeon at 2.10 GHz with Node 22. No tick here uses more than one core.
+--example lattice_cost`: milliseconds, median, on two named machines. **Xeon**:
+two virtual cores of an Intel Xeon at 2.10 GHz, Node 22. **M1**: an Apple M1 lent
+by GitHub (virtual, macOS 26), Node 24, run
+[51239373562](https://github.com/this-rs/this-3d/actions/runs/51239373562).
+Nothing here uses more than one core.
 
-| One tick of a sheet | JavaScript | Rust |
+| One tick of a sheet | JavaScript, Xeon | JavaScript, M1 | Rust, Xeon | Rust, M1 |
+| --- | --- | --- | --- | --- |
+| 8 × 8 nodes, links alone | 0.017 | 0.017 | 0.015 | 0.010 |
+| 16 × 16 | 0.12 | 0.12 | 0.066 | 0.046 |
+| 32 × 32 | 0.49 | 0.53 | 0.27 | 0.21 |
+| 64 × 64 | 2.0 | 1.9 | | |
+| 32 × 32 that bends | 0.95 | 0.82 | 0.57 | 0.39 |
+| 32 × 32 in the wind | 1.04 | 0.88 | 0.58 | 0.45 |
+| 32 × 32 with beads | 0.76 | 0.71 | 0.56 | 0.44 |
+| 32 × 32, all of it | 1.79 | 1.66 | 1.17 | 0.91 |
+
+| One frame of the sheet of 32 × 32 | Xeon | M1 |
 | --- | --- | --- |
-| 8 × 8 nodes, links alone | 0.017 | 0.015 |
-| 16 × 16 | 0.12 | 0.066 |
-| 32 × 32 | 0.49 | 0.27 |
-| 64 × 64 | 2.0 | |
-| 32 × 32 that bends | 0.95 | 0.57 |
-| 32 × 32 in the wind | 1.04 | 0.58 |
-| 32 × 32 with beads | 0.76 | 0.56 |
-| 32 × 32, all of it | 1.79 | 1.17 |
+| Whole: 4,092 triangles | 0.20 | 0.15 |
+| One link in ten broken: 27,364 triangles | 0.75 | 0.71 |
+| The same, others broken in each frame | 4.05 | 4.03 |
 
-| One frame of the sheet of 32 × 32 | JavaScript |
-| --- | --- |
-| Whole: 4,092 triangles | 0.20 |
-| One link in ten broken: 27,364 triangles | 0.75 |
-| The same, others broken in each frame | 4.05 |
+| One step of a World, 60 to the second | Xeon | M1 |
+| --- | --- | --- |
+| The World alone, with its ball | 0.014 | 0.016 |
+| With a sheet of 17 × 17 on the ball, 8 ticks | 5.4 | 4.6 |
+| 33 × 33, 8 ticks | 20 | 22 |
+| 33 × 33, 4 ticks | 8.9 | 8.8 |
+| A cloth, a curtain that a ball tears, a weight on a rope: 1,079 nodes, 8 ticks | 36 | 42 |
+| A net of 16 × 16 in water of 32 × 32 cells, one tick | 1.4 | 1.4 |
+| A rope of 33 nodes that holds a weight harder than its step allows, one tick: 7.1 tries | 0.36 | 0.37 |
 
-| One step of a World, 60 to the second | JavaScript |
-| --- | --- |
-| The World alone, with its ball | 0.014 |
-| With a sheet of 17 × 17 on the ball, 8 ticks | 5.4 |
-| 33 × 33, 8 ticks | 20 |
-| 33 × 33, 4 ticks | 8.9 |
-| A cloth, a curtain that a ball tears, a weight on a rope: 1,079 nodes, 8 ticks | 36 |
-| A net of 16 × 16 in water of 32 × 32 cells, one tick | 1.4 |
-| A rope of 33 nodes that holds a weight harder than its step allows, one tick: 7.1 tries | 0.36 |
+The same story in three browsers on that M1, 900 steps of it: 40, 34 and 39 ms a
+step in Chrome 159, Firefox 162 and Safari 27.2, under a millisecond to send what
+is drawn, and 2.1 ms of its graphics processor (told by Chrome alone).
 
 A cloth of 289 nodes on what a World holds is a third of a frame here, one of
 1,089 a frame and more: this is for a few cloths near the eye, not for a town of
