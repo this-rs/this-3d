@@ -25,14 +25,16 @@ uniform samplerCube cbAround;
 uniform mat4 cbEye, cbEyeBack, cbGlass, cbGlassBack;
 uniform vec4 cbPlane, cbBall;
 uniform vec3 cbAbsorbs, cbEmpty;
-uniform float cbIor, cbShare;
+uniform float cbIor, cbShare, cbPixel;
 
 ${FACING}
 ${meeting('Scene', 'cbSceneDepth', 'cbEye', 'cbEyeBack')}
 #ifdef CB_MIRROR
 ${meeting('Mirror', 'cbMirrorDepth', 'cbGlass', 'cbGlassBack')}
 #endif
-${SIDES}// The light that comes to a face of the body from outside, along a ray followed backwards.
+${SIDES}// How large a pixel is where 'p' is.
+float cbPixelAt(vec3 p) { return cbPixel * (cbEye * vec4(p, 1.)).w; }
+// The light that comes to a face of the body from outside, along a ray followed backwards.
 vec3 cbSentFrom(vec3 from, vec3 along) {
   #ifdef CB_MIRROR
     if (dot(cbPlane.xyz, along) > 0.) {
@@ -120,7 +122,7 @@ void cbFacets(vec3 d, vec3 n, vec3 tint, out vec3 through, out vec3 back) {
     bool near = cbLeave(here, along, far, face);
     float met = cbSceneMeet(here, along, at, look);
     count++;
-    if (met >= 0. && met < far * (1. - 1e-4)) {
+    if (cbStands(met, far, cbPixelAt(here))) {
       legs[leg] = CbLeg(here + along * met, look, CbFlat(here + along * met, look, true), at, CB_STANDS);
       break;
     }
@@ -183,7 +185,7 @@ void cbLight(vec3 normal, vec3 tint, out vec3 through, out vec3 back) {
     bool near = cbLeave(here, along, far, face);
     // Something that stands in the liquid is met before its side.
     float met = cbSceneMeet(here, along, at, look);
-    if (met >= 0. && met < far * (1. - 1e-4)) {
+    if (cbStands(met, far, cbPixelAt(here))) {
       through += left * exp(-cbAbsorbs * met) * texture2D(cbScene, at).rgb;
       return;
     }
@@ -264,7 +266,7 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
   for(const mesh of meshes)if(!mesh?.isMesh||!mesh.material?.isMeshPhysicalMaterial||!(mesh.material.transmission>0))fail('a clear mesh has one physical material that lets light through');
   const taker=photographer(renderer,scene), seen=taker.picture(), near=taker.picture({exact:true}), far=taker.picture({exact:true}), size=new Vector2(), mirrors=[];
   const shared={cbScene:{value:seen.texture},cbSceneDepth:{value:seen.depthTexture},cbNear:{value:near.texture},cbNearDepth:{value:near.depthTexture},cbFar:{value:far.texture},cbFarDepth:{value:far.depthTexture},
-    cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbEmpty:{value:new Color()}};
+    cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbPixel:{value:0},cbEmpty:{value:new Color()}};
   const bodies=meshes.map(mesh=>{
     const given=mesh.material, clear=clearOf(given), own=given.clone();
     // Drawn with the opaque things: Three takes no picture of its own for it.
@@ -317,6 +319,7 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
         renderer.getDrawingBufferSize(size);
         scene.updateMatrixWorld();if(camera.parent===null)camera.updateMatrixWorld();
         shared.cbEye.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);shared.cbEyeBack.value.copy(shared.cbEye.value).invert();
+        shared.cbPixel.value=2/(size.y*camera.projectionMatrix.elements[5]);
         shared.cbEmpty.value.copy(scene.background?.isColor?scene.background:renderer.getClearColor(taker.clear));
         const cuts=renderer.clippingPlanes;
         try{

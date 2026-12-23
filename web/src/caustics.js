@@ -19,7 +19,7 @@ uniform sampler2D cbNear, cbNearDepth, cbFar, cbFarDepth, cbGroundDepth;
 uniform mat4 cbEye, cbEyeBack, cbMap, cbMapBack;
 uniform vec4 cbBall;
 uniform vec3 cbAbsorbs, cbTint, cbDown;
-uniform vec2 cbStep;
+uniform vec2 cbStep, cbTexelSize;
 uniform float cbIor;
 varying vec2 cbFrom;
 varying vec3 cbHeld, cbCame, cbLeft;
@@ -36,8 +36,10 @@ void main() {
   ivec2 t = ivec2(position.xy);
   float depth = texelFetch(cbNearDepth, t, 0).r;
   if (depth >= 1.) return;
-  vec3 here = cbPlaceOf(cbEyeBack, t, vec2(textureSize(cbNearDepth, 0)), depth), n = normalize(texelFetch(cbNear, t, 0).xyz), along, bent, face, look;
+  vec4 side = texelFetch(cbNear, t, 0);
+  vec3 here = cbPlaceOf(cbEyeBack, t, vec2(textureSize(cbNearDepth, 0)), depth), n = normalize(side.xyz), along, bent, face, look;
   if (dot(n, cbDown) > -1e-3) return;
+  here += cbDown * side.w / dot(n, cbDown);
   vec2 at;
   vec3 left = cbTint * (1. - cbFace(cbDown, n, 1., cbIor, along));
   // In the shade of something that lets nothing through, there is no light to bend.
@@ -47,7 +49,7 @@ void main() {
     float far;
     cbLeave(here, along, far, face);
     float met = cbGroundMeet(here, along, at, look);
-    if (met >= 0. && met < far * (1. - 1e-4)) { here += along * met; left *= exp(-cbAbsorbs * met); face = vec3(1., 0., 0.); cbWhole = vec2(1., turn); break; }
+    if (cbStands(met, far, max(cbTexelSize.x, cbTexelSize.y))) { here += along * met; left *= exp(-cbAbsorbs * met); face = vec3(1., 0., 0.); cbWhole = vec2(1., turn); break; }
     here += along * far;
     left *= exp(-cbAbsorbs * far);
     float kept = cbFace(along, face, cbIor, 1., bent);

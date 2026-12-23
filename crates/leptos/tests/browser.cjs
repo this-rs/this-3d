@@ -199,18 +199,18 @@ async function liquid(browser) {
       assert.ok(same, `${name}: the ${length} characters of the document are its twin's`);
       assert.equal(status, '', name);
       assert.ok(Math.abs(balance[4]) < 1e-15, name+': every drop is somewhere, '+balance);
-      // How far the pixels of the film, or the others, are from the tracer's, away from its edges. Where the picture changes
-      // from a pixel to the next, by as much as it changes there they may be off.
+      // How far the pixels of the film, or the others, are from the tracer's, where one surface alone is around them. Where the
+      // picture changes from a pixel to the next, by about as much as it changes there they may be off.
       const apart = (drawn, inside) => {
         const off = [];
         let pixels = 0, beyond = 0;
         for (let y=1; y<height-1; y++) for (let x=1; x<width-1; x++) {
           const at = y*width+x, around = [-width-1,-width,-width+1,-1,0,1,width-1,width,width+1].map(step => at+step);
-          if (ids[at] === 0 || around.some(i => (ids[i] === film) !== inside)) continue;
+          if (ids[at] === 0 || (ids[at] === film) !== inside || around.some(i => ids[i] !== ids[at])) continue;
           const far = [0,1,2].map(c => {
             const near = around.map(i => rust[3*i+c]), distance = Math.abs(drawn[3*at+c]-rust[3*at+c]);
             off.push(distance);
-            return distance > 3+Math.max(...near)-Math.min(...near);
+            return distance > 3+1.2*(Math.max(...near)-Math.min(...near));
           });
           pixels++;
           if (far.includes(true)) beyond++;

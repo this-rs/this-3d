@@ -1,7 +1,7 @@
 // What the drawing of clear bodies and of their caustics have in common: how light goes through a face, how far it goes in
 // a body, where it meets the scene in a picture of it, and how those pictures are taken.
 import {
-  BackSide, Color, DepthTexture, DoubleSide, FloatType, FrontSide, HalfFloatType, LinearFilter, MeshBasicMaterial, NearestFilter, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget,
+  BackSide, Color, DepthTexture, DoubleSide, FloatType, FrontSide, HalfFloatType, LinearFilter, Matrix4, MeshBasicMaterial, NearestFilter, ShaderMaterial, UnsignedByteType, Vector2, Vector3, WebGLRenderTarget,
 } from 'three';
 
 /** The layer that shows some meshes alone, for the time of one picture. */
@@ -81,10 +81,11 @@ bool cbSide(sampler2D faces, sampler2D depths, vec3 from, vec3 along, float wher
   ivec2 last = textureSize(depths, 0) - 1, t = cbTexel(cbEye, from + along * where, last);
   float depth = texelFetch(depths, t, 0).r;
   if (depth >= 1.) return false;
-  vec3 n = normalize(texelFetch(faces, t, 0).xyz);
+  vec4 side = texelFetch(faces, t, 0);
+  vec3 n = normalize(side.xyz);
   float falls = dot(along, n);
   if (falls < 1e-4) return false;
-  float next = max(0., dot(cbPlaceOf(cbEyeBack, t, vec2(last + 1), depth) - from, n) / falls);
+  float next = max(0., (dot(cbPlaceOf(cbEyeBack, t, vec2(last + 1), depth) - from, n) + side.w) / falls);
   if (far >= 0. && next >= far) return false;
   far = next;
   face = -n;
@@ -113,6 +114,9 @@ bool cbLeave(vec3 from, vec3 along, out float far, out vec3 face) {
   far = max(far, 0.);
   return near;
 }
+// Whether what the ray meets at 'met' stands in the body, whose side is at 'far', or lies against it: closer to it than a
+// rasteriser puts a face where it is. 'pixel' is the size of one there.
+bool cbStands(float met, float far, float pixel) { return met >= 0. && met < far + .1 * pixel; }
 `;
 /** Puts a piece of ours in the place of one of Three's. */
 export const swap=(shader,stage,from,to)=>{
@@ -120,17 +124,28 @@ export const swap=(shader,stage,from,to)=>{
   shader[stage]=shader[stage].replace(from,to);
 };
 
-const faces=side=>new ShaderMaterial({side,
-  vertexShader:`varying vec3 face;
+// The way a side looks, and how far its plane is from the depth that is drawn of it. A rasteriser puts the corners of a face on a
+// grid a little finer than its pixels, some on a sixteenth of one, and the depths go with them; what is told of the corners does not.
+const faces=side=>new ShaderMaterial({side,uniforms:{back:{value:new Matrix4()},size:{value:new Vector2()}},
+  vertexShader:`varying vec3 face, place;
 void main() {
   mat4 placed = modelMatrix;
   #ifdef USE_INSTANCING
     placed = placed * instanceMatrix;
   #endif
+  vec4 world = placed * vec4(position, 1.);
+  place = world.xyz;
   face = transpose(inverse(mat3(placed))) * normal;
-  gl_Position = projectionMatrix * viewMatrix * placed * vec4(position, 1.);
+  gl_Position = projectionMatrix * viewMatrix * world;
 }`,
-  fragmentShader:'varying vec3 face;\nvoid main() { gl_FragColor = vec4(normalize(face), 1.); }'});
+  fragmentShader:`uniform mat4 back;
+uniform vec2 size;
+varying vec3 face, place;
+void main() {
+  vec3 n = normalize(face);
+  vec4 drawn = back * vec4(gl_FragCoord.xy / size * 2. - 1., gl_FragCoord.z * 2. - 1., 1.);
+  gl_FragColor = vec4(n, dot(n, place - drawn.xyz / drawn.w));
+}`});
 
 /** Points spread evenly in four dimensions (Sobol), in parts of 2³²: the facets that a pixel looks through, two numbers for each of two faces. */
 export function evenly(count){
@@ -175,6 +190,8 @@ export function photographer(renderer,scene){
     alone(target,eye,meshes,which){
       const mask=eye.layers.mask, background=scene.background, over=scene.overrideMaterial;
       try{
+        const {uniforms}=sides[which];
+        if(uniforms){uniforms.back.value.multiplyMatrices(eye.matrixWorld,eye.projectionMatrixInverse);uniforms.size.value.set(target.width,target.height);}
         for(const mesh of meshes)mesh.layers.enable(LAYER);
         eye.layers.set(LAYER);scene.background=null;scene.overrideMaterial=sides[which];
         this.shoot(target,eye);

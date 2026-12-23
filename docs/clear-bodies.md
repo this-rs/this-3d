@@ -50,10 +50,18 @@ pixel of a body then follows its own ray:
 2. The rest is bent (Snell) and led to the side it leaves by: the nearest of the
    planes that the pictures of the sides hold along the way. Beer and Lambert's law
    takes what the liquid keeps over that distance. Something that stands in the
-   liquid is met first.
+   liquid, or lies against it, is met first.
 3. There it is split and bent again, and goes on to what the picture of the scene
    shows, taken for flat there: exact on flat things after one look, looked at again
    up to eight times. What is turned back goes on inside, five times at most.
+
+A rasteriser puts the corners of a triangle on a grid a little finer than its
+pixels, some on a sixteenth of one, and the depths it draws are off by as much: a
+tenth of the thickness of a film that is seen at a slant in a small picture. So the
+pictures of the sides hold, beside the way each looks, how far its plane is from
+that depth, and what lies within a tenth of a pixel of a side is against it. Two
+faces of your own scene that lie closer than that are still told apart by nobody:
+lay plates side by side, not one on another by a hair.
 
 A rough face shows a pixel its facets by the distribution of those that it can see
 (GGX; Dupuy and Benyoub, 2023), spread evenly over the pixel's own (Sobol, 1967)
@@ -97,7 +105,10 @@ and works out how much closer they are where they land than where they came in.
 **Three against the tracer**, in sRGB bytes, on the pixels of one surface that have
 only it around them. `beyond` counts those further off than 2, and than what the
 tracer's picture changes by from a pixel to the next. The figures are the same to
-the third digit in Chrome 158, Firefox 162 and WebKitGTK 2.52.6.
+the third digit in Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over one software
+rasteriser (llvmpipe). SwiftShader, whose grid is sixteen times coarser, keeps them
+but for the film, 3.5 at most, the block, 220 beyond, and the gathered light below,
+0.6 to 0.9 % and 4.6 % at most.
 
 | | Pixels | Middle | Beyond | With one thickness: middle, beyond |
 | --- | --- | --- | --- | --- |

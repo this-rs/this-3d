@@ -43,15 +43,19 @@ const world = ([x, y, z]) => [x*Math.cos(slope)+y*Math.sin(slope), y*Math.cos(sl
 /** A striped tray under a lamp, and the coupon that drinks flush with it, seen `degrees` off the vertical. The film is put in it by Rust. */
 function stage(degrees) {
   const turn = degrees*Math.PI/180, from = [.25, .97], target = [.29, -.05, .15], far = .72;
-  // Flush: what lies on the tray stands out of it by a hundredth of a millimetre.
-  const plate = (id, material, high, [x, z], [width, depth]) => ({id, position:world([x, high-.005, z]), rotation:[0, 0, -10], primitive:{kind:'box', width, height:.01, depth}, material, receivesShadow:true});
+  // Side by side and never one on another, a fiftieth of a millimetre into the film: a page cannot tell two faces that lie closer than that.
+  const plate = (id, material, [x, z], [width, depth]) => ({id, position:world([x, 2e-5-.005, z]), rotation:[0, 0, -10], primitive:{kind:'box', width, height:.01, depth}, material, receivesShadow:true});
+  const stripes = Array.from({length:31}, (_, k) => {
+    const id = 'a-tray-'+String(k).padStart(2, '0'), material = k%2 ? 'slate' : 'chalk', x = .02*k;
+    // The coupon is 10 cm wide and as deep, in the middle of the tray.
+    return k < 13 || k > 17 ? [plate(id, material, [x, .15], [.02, .34])] : [plate(id+'-far', material, [x, .04], [.02, .12]), plate(id+'-near', material, [x, .26], [.02, .12])];
+  });
   const matte = (id, baseColor) => ({id, baseColor, roughness:1, ior:1});
   return {version:'2',
     camera:{kind:'perspective', position:[target[0]+far*Math.sin(turn)*from[0], target[1]+far*Math.cos(turn), target[2]+far*Math.sin(turn)*from[1]], target, up:[0, Math.sin(turn), -Math.cos(turn)], fov:40, near:.05, far:5},
     lights:[{kind:'ambient', intensity:.5}, {kind:'directional', direction:[.35, -1, -.3], intensity:2.4, castsShadow:true, shadowExtent:1, shadow:{mapSize:2048, caustics:true}}],
     materials:[matte('slate', [.12, .17, .24]), matte('chalk', [.8, .77, .7]), matte('clay', [.6, .27, .15])],
-    nodes:[plate('a-tray', 'slate', 2e-5, [.3, .15], [.64, .34]), ...Array.from({length:16}, (_, k) => plate('a-tray-'+String(k).padStart(2, '0'), 'chalk', 3e-5, [.04*k, .15], [.02, .336])),
-      plate('b-coupon', 'clay', 4e-5, [.3, .15], [.1, .1])]};
+    nodes:[...stripes.flat(), plate('b-coupon', 'clay', [.3, .15], [.1, .1])]};
 }
 const frame = () => new Promise(requestAnimationFrame);
 await init();

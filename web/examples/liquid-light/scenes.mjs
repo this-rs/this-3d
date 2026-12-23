@@ -34,7 +34,8 @@ function ripples() {
   return {name: 'ripples', kind: 'through', width: 120, height: 80, film: 'c-film', scene: {version: '2',
     camera: {kind: 'perspective', position: [target[0] - far * Math.sin(pitch), far * Math.cos(pitch), target[2]], target, fov: 32, near: .01, far: 5}, lights: [dark],
     materials: [glow('light', [.9, .9, .85]), glow('dark', [.1, .15, .3]), glow('panel', [1, .5, .2]), liquid()],
-    nodes: [box('a-bed', [.12, -.00551, .06], [.24, .01, .12], 'dark'), ...Array.from({length: 12}, (_, k) => box('a-bed-' + String(k).padStart(2, '0'), [.005 + .02 * k, -.0055, .06], [.01, .01, .12], 'light')),
+    // Side by side: of two faces that lie closer than a rasteriser can tell, either is seen.
+    nodes: [...Array.from({length: 24}, (_, k) => box('a-bed-' + String(k).padStart(2, '0'), [.005 + .01 * k, -.0055, .06], [.01, .01, .12], k % 2 ? 'dark' : 'light')),
       box('b-panel', [.42, .2, .06], [.02, .4, .8], 'panel'), {id: 'c-film', mesh: 'ripples', material: 'liquid'}]}};
 }
 

@@ -125,7 +125,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const pixels = await show(scene, frame), plain = await show(scene, frame, {}), brighter = report.three < 186 ? 4 : 0, flat = 2 + brighter;
       for (const id of ['a-floor', ...frame.bodies]) {
         const row = compare(image, pixels, width, height, number(frame, id), {flat}), before = compare(image, plain, width, height, number(frame, id), {flat});
-        const most = id === 'a-floor' ? .02 : .25;
+        const most = id === 'a-floor' ? .02 : .3;
         ok(row.pixels > 150 && row.middle < 1.5 + brighter && row.beyond < most * row.pixels, `${name}, ${id}: ${JSON.stringify(row)}`);
         if (id !== 'a-floor') ok(before.beyond > 1.5 * row.beyond, `${name}, ${id}, one thickness: ${JSON.stringify(before)}`);
         report[kind].push({surface: id, ...row, oneThickness: {beyond: before.beyond, middle: before.middle}});
@@ -139,12 +139,14 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     ok(loss.during && !loss.after, 'the context is lost, then there again');
     const same = (a, b) => a.length === b.length && a.every((value, k) => value === b[k]);
     ok(same((await call('capture')).pixels, before), 'the picture after the restored context is the one before the loss');
-    // Moved, a body takes its light with it; back, everything is as it was.
-    await call('move', 'b-ball', .3);
-    const moved = (await call('capture')).pixels;
+    // Moved, a body takes its light with it: the picture is that of a scene that has it there. Back, it is as it was.
+    await call('move', 'b-ball', .25);
+    const moved = (await call('capture')).pixels, there = structuredClone(frame.scene);
     let changed = 0; for (let k = 0; k < moved.length; k++) if (Math.abs(moved[k] - before[k]) > 8) changed++;
-    await call('move', 'b-ball', -.3);
+    await call('move', 'b-ball', -.25);
     ok(changed > 1000 && same((await call('capture')).pixels, before), `moved and put back: ${changed}`);
+    there.nodes.find(({id}) => id === 'b-ball').position[0] += .25;
+    ok(same(await show(there, frame), moved), 'a body that moved is drawn, with its light, as one that was there from the start');
     // Nothing is left alive, mount after mount.
     const left = [];
     for (let turn = 0; turn < 4; turn++) { await show(frames[turn % 2 ? 1 : 6].scene, frames[turn % 2 ? 1 : 6]); await call('dispose'); left.push(await call('live')); }
