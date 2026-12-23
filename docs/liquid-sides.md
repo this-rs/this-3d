@@ -69,17 +69,35 @@ seconds).
 these solvers and a body that lies flush (`brooks-corey`, 3 kPa, λ = 2), ticks of
 0.1 s (`node support/spill-study.mjs grid step`):
 
-GRIDTABLE
+| Cells × layers | Drunk at 100 s | Gone at 200 s | A tick, from 100 to 200 s |
+| --- | --- | --- | --- |
+| 12 × 6 × 4 | 6.404 mL | 20.85 mL | 0.2 ms |
+| 24 × 12 × 8 | 6.220 mL | 27.74 mL | 0.7 ms |
+| 48 × 24 × 16 | 6.379 mL | 31.27 mL | 5.2 ms |
+| 72 × 36 × 24 | 6.368 mL | 31.89 mL | 22 ms |
+| 96 × 48 × 32 | 6.348 mL | 32.14 mL | 61 ms |
 
-With ticks of 0.4, 0.2, 0.1 and 0.05 s on 24 × 12 × 8 it has drunk STEPS mL at
-100 s. The first-order solvers differed by 7 % between two grids there.
+What the coupon has drunk is within 0.5 % from 48 cells on; what has gone through
+the opening closes at first order, by 0.8 % between the last two.
+
+With ticks of 0.4, 0.2, 0.1 and 0.05 s on 24 × 12 × 8 it has drunk 6.189,
+6.217, 6.220 and 6.221 mL at 100 s. The first-order solvers differed by 7 % between two grids there.
 
 **The spill** (`node support/spill-study.mjs spill`): a disc of 10 cm that the
 film goes round, a basin at the foot, a porous floor. What the disc drinks
 through its rim depends on how fine the disc and the film beside it are: the
 front has gone in by a centimetre after a minute.
 
-SPILLTABLE
+| Cells of the tray for 5 cm, parts of each for the disc | In the disc, in the floor at 120 s | At 200 s | Left over |
+| --- | --- | --- | --- |
+| 2, 1 | 1.14, 0 mL | 2.58, 42.3 mL | 2e-18 m³ |
+| 2, 2 | 1.92, 0 mL | 3.81, 41.4 mL | 2e-18 m³ |
+| 2, 4 | 2.38, 0 mL | 4.05, 41.1 mL | 2e-18 m³ |
+| 4, 2 | 2.75, 0 mL | 4.56, 38.9 mL | 5e-18 m³ |
+| 4, 4 | 3.02, 0 mL | 4.87, 38.6 mL | 5e-18 m³ |
+
+It is not converged: a disc that drinks through a rim of 3 mm asks for cells of a
+millimetre there.
 
 ## Limits
 

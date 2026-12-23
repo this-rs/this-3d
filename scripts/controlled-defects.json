@@ -13865,8 +13865,8 @@
    "issue": 332,
    "why": "What the walls of a basin give the water is left out of its account.",
    "file": "web/src/water-sides.js",
-   "find": "outside:[ox+density*(walls[0]+ground[0]+film[0])",
-   "replace": "outside:[ox+density*(ground[0]+film[0])",
+   "find": "by=k=>density*(had.walls[k]+had.bed[k]",
+   "replace": "by=k=>density*(had.bed[k]",
    "tests": [
     "test/water-lattice.test.mjs"
    ],
@@ -14277,6 +14277,654 @@
    ],
    "fails": [
     "not ok 1 - bodies whose parts are turned"
+   ]
+  },
+  {
+   "id": "water-lines-lie-flat",
+   "issue": 336,
+   "why": "The second order has no slopes: a wave wears down as it does at first order.",
+   "file": "web/src/water-scheme.js",
+   "find": "      uLow[i]=U[c]-to*du;uHigh[i]=U[c]+from*du;",
+   "replace": "      uLow[i]=U[c];uHigh[i]=U[c];",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a small wave comes back",
+    "test/shallow-water-second-order.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a small wave comes back"
+   ]
+  },
+  {
+   "id": "water-meets-at-the-lower-bed",
+   "issue": 336,
+   "why": "At a face the lower of two beds counts: a lake over a step moves.",
+   "file": "web/src/water-scheme.js",
+   "find": "const top=Math.max(bHigh[a],bLow[b]);",
+   "replace": "const top=Math.min(bHigh[a],bLow[b]);",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a lake is at rest",
+    "test/shallow-water-second-order.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a lake is at rest"
+   ]
+  },
+  {
+   "id": "water-rubs-by-its-depth-alone",
+   "issue": 336,
+   "why": "Manning with the depth to the first power and not to four thirds.",
+   "file": "web/src/water-scheme.js",
+   "find": "gravity*k*k/(h*cubeRoot(h))",
+   "replace": "gravity*k*k/h",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a stream that rubs",
+    "test/shallow-water-second-order.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a stream that rubs"
+   ]
+  },
+  {
+   "id": "water-gone-leaves-its-speed",
+   "issue": 336,
+   "why": "Water that is taken leaves its momentum behind.",
+   "file": "web/src/water-scheme.js",
+   "find": "      const left=h[cell]>FILM_DEPTH?h[cell]/had:0;\n",
+   "replace": "      const left=1;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^all the momentum is somewhere",
+    "test/shallow-water-second-order.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - all the momentum is somewhere"
+   ]
+  },
+  {
+   "id": "film-lines-lie-flat",
+   "issue": 336,
+   "why": "A face is as mobile as the mean of the cell upstream: first order.",
+   "file": "web/src/film.js",
+   "find": "      slopeX[c]=limited(west,east)/2;\n",
+   "replace": "      slopeX[c]=0*limited(west,east);\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what a wall drinks of it",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what a wall drinks of it"
+   ]
+  },
+  {
+   "id": "film-forgets-its-ground",
+   "issue": 336,
+   "why": "The pressure of a film does not know of the steps in the ground.",
+   "file": "web/src/film.js",
+   "find": "P[c]=across*(h[c]+(bed?bed[c]:0))",
+   "replace": "P[c]=across*(h[c]+(bed?0*bed[c]:0))",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what is level does not move",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is level does not move"
+   ]
+  },
+  {
+   "id": "film-falls-as-it-stands",
+   "issue": 336,
+   "why": "Over the rim of a hole a film is as thick as in the middle of its cell.",
+   "file": "web/src/film.js",
+   "find": "q=length*(across*draining(at)/far+",
+   "replace": "q=length*(across*mobile(at)*at/far+",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^into a round hole",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - into a round hole"
+   ]
+  },
+  {
+   "id": "film-rim-at-the-middle",
+   "issue": 336,
+   "why": "The rim of a hole is told from the middle of the cell, and not from where a film that thins to nothing has its mean.",
+   "file": "web/src/film.js",
+   "find": ".map(rim=>({...rim,far:thinning(rim,{nx,dx,dy})}));",
+   "replace": ";",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^into a round hole",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - into a round hole"
+   ]
+  },
+  {
+   "id": "film-through-the-side-that-is-gone",
+   "issue": 336,
+   "why": "A side that an island takes a part of passes as much as a whole one.",
+   "file": "web/src/film.js",
+   "find": "m=mobile(at), q=sideX[f]*dy*m*d;\n",
+   "replace": "m=mobile(at), q=dy*m*d;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^round a disc anywhere",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - round a disc anywhere"
+   ]
+  },
+  {
+   "id": "film-ends-at-any-angle",
+   "issue": 336,
+   "why": "What the ground holds a film with does not depend on the angle.",
+   "file": "web/src/film.js",
+   "find": "const steep=contact?tension*contact.angle*contact.angle/contact.precursor:0",
+   "replace": "const steep=contact?tension*contact.angle*.1/contact.precursor:0",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop stands at the angle",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop stands at the angle"
+   ]
+  },
+  {
+   "id": "film-surface-without-tension-across",
+   "issue": 336,
+   "why": "The surface tension bends a film along the plane and not across it.",
+   "file": "web/src/film.js",
+   "find": "const f=j*nx+i, a=f-nx, q=sideY[f]*wideY*(s[f]-s[a]);out[a]+=q;out[f]-=q;",
+   "replace": "const f=j*nx+i, a=f-nx, q=0*sideY[f]*wideY*(s[f]-s[a]);out[a]+=q;out[f]-=q;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a drop that wets spreads",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a drop that wets spreads"
+   ]
+  },
+  {
+   "id": "film-last-word-to-newton",
+   "issue": 336,
+   "why": "What Newton leaves is what a film is: some liquid is made.",
+   "file": "web/src/film.js",
+   "find": "for(let c=0;c<n;c++){Y2[c]=base[c]+GAMMA*dt*k2[c];gap=",
+   "replace": "for(let c=0;c<n;c++){gap=",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^an island parts it",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - an island parts it"
+   ]
+  },
+  {
+   "id": "film-reaches-with-its-first-digits",
+   "issue": 336,
+   "why": "A cell is reached as soon as it holds anything.",
+   "file": "web/src/film.js",
+   "find": "        if(h[c]>=.5*behind){out[c]=1;continue;}\n",
+   "replace": "        out[c]=1;continue;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what a wall drinks of it",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what a wall drinks of it"
+   ]
+  },
+  {
+   "id": "film-forgets-its-pace",
+   "issue": 336,
+   "why": "A checkpoint does not say how long the next step is.",
+   "file": "web/src/film.js",
+   "find": "film:key,tick,time,pace,...books(),initial,thickness",
+   "replace": "film:key,tick,time,pace:0,...books(),initial,thickness",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what is kept goes on",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is kept goes on"
+   ]
+  },
+  {
+   "id": "film-feeds-as-authored",
+   "issue": 336,
+   "why": "What a step says of the inflow is not heard.",
+   "file": "web/src/film.js",
+   "find": "    feed=inflow;\n",
+   "replace": "    feed=spec.inflow;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a spill goes round",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a spill goes round"
+   ]
+  },
+  {
+   "id": "shapes-lose-a-sliver",
+   "issue": 336,
+   "why": "A cell that a disc covers in part keeps all of its surface.",
+   "file": "web/src/plane-shapes.js",
+   "find": "      if(part){open[c]-=part.area/cell;",
+   "replace": "      if(part){open[c]-=part.area/cell>.5?part.area/cell:0;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^into a round hole",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - into a round hole"
+   ]
+  },
+  {
+   "id": "math-stops-early",
+   "issue": 336,
+   "why": "An exponential is summed to nine terms and not fourteen.",
+   "file": "web/src/portable-math.js",
+   "find": "  for(let k=14;k>0;k--)y=1+r*y/k;\n",
+   "replace": "  for(let k=9;k>0;k--)y=1+r*y/k;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^exponentials, logarithms",
+    "test/film.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - exponentials, logarithms"
+   ]
+  },
+  {
+   "id": "body-face-a-cell-away",
+   "issue": 336,
+   "why": "A face is a whole layer from the middle of its cell.",
+   "file": "web/src/porous-medium.js",
+   "find": "outer.push({side:'top',column:at[m],cell:m*nz+nz-1,layer:nz-1,area:ground[m],through:2*upward[m]",
+   "replace": "outer.push({side:'top',column:at[m],cell:m*nz+nz-1,layer:nz-1,area:ground[m],through:upward[m]",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^dry, against liquid",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - dry, against liquid"
+   ]
+  },
+  {
+   "id": "body-carries-weight-by-the-mean",
+   "issue": 336,
+   "why": "The weight of the liquid is carried by the mean of k and not by its mean over the pressure: nothing is quite at rest.",
+   "file": "web/src/porous-medium.js",
+   "find": "      m=drive/apart;\n",
+   "replace": "      m=(C[i]+C[j])/2;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^over a water table",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - over a water table"
+   ]
+  },
+  {
+   "id": "body-lets-go-as-it-drew-in",
+   "issue": 336,
+   "why": "A body empties along the curve by which it filled.",
+   "file": "web/src/porous-medium.js",
+   "find": "  const table=tabulate(closure,drying), ",
+   "replace": "  const table=tabulate(closure,drying&&{...drying,entry:closure.entry,suction:closure.suction}), ",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^of two halves side by side",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - of two halves side by side"
+   ]
+  },
+  {
+   "id": "body-from-the-middle-of-the-grid",
+   "issue": 336,
+   "why": "A cell that is covered in part passes liquid from the middle of the grid, and not from its own.",
+   "file": "web/src/porous-medium.js",
+   "find": "const far=Math.max(Math.abs(middle[2*near+way]-middle[2*c+way]),.02*(way===0?dx:dy));",
+   "replace": "const far=way===0?dx:dy;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a disc anywhere on the grid",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a disc anywhere on the grid"
+   ]
+  },
+  {
+   "id": "body-open-face-drinks",
+   "issue": 336,
+   "why": "A face that is open to the air lets in as well as out.",
+   "file": "web/src/porous-medium.js",
+   "find": "        if(gone<0){q+=t*gone;qc+=t*byJ;}\n",
+   "replace": "        q+=t*gone;qc+=t*byJ;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^starved it takes",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - starved it takes"
+   ]
+  },
+  {
+   "id": "air-takes-what-is-not-there",
+   "issue": 336,
+   "why": "The air takes as much from a dry face as from a wet one.",
+   "file": "web/src/porous-medium.js",
+   "find": "        if(lost>most)lost=most;else qc-=t*dF[c];\n",
+   "replace": "        lost=F[c]>0?most:0;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^it dries at the pace",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - it dries at the pace"
+   ]
+  },
+  {
+   "id": "body-weight-only-down",
+   "issue": 336,
+   "why": "The weight of the liquid does not draw it along the slab.",
+   "file": "web/src/porous-medium.js",
+   "find": "falls[side][m]=density*gravity[way]*far;",
+   "replace": "falls[side][m]=0;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^starved it takes",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - starved it takes"
+   ]
+  },
+  {
+   "id": "body-old-proposal-stands",
+   "issue": 336,
+   "why": "What was proposed before the body moved can still be done.",
+   "file": "web/src/porous-medium.js",
+   "find": "        if(done||tick!==start)fail('this is no longer what is proposed');\n",
+   "replace": "        if(done)fail('this is no longer what is proposed');\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what is kept goes on",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what is kept goes on"
+   ]
+  },
+  {
+   "id": "closure-conducts-one-power-less",
+   "issue": 336,
+   "why": "Haverkamp conducts with one power less.",
+   "file": "web/src/porous-closures.js",
+   "find": "conducts:(S,d=1-S)=>1/(1+power(x(S,d)/conduction,gamma)),",
+   "replace": "conducts:(S,d=1-S)=>1/(1+power(x(S,d)/conduction,gamma-1)),",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^in a sand whose curves",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - in a sand whose curves"
+   ]
+  },
+  {
+   "id": "closure-forgets-its-threshold",
+   "issue": 336,
+   "why": "What drives a liquid from full pores into dry ones leaves out the threshold at which they fill.",
+   "file": "web/src/porous-medium.js",
+   "find": "    if(p>=-entry){F[i]=full+p+entry;",
+   "replace": "    if(p>=-entry){F[i]=full+Math.max(0,p);",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^dry, against liquid",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - dry, against liquid"
+   ]
+  },
+  {
+   "id": "pond-stands-without-weight",
+   "issue": 336,
+   "why": "What stands on a body does not press on it.",
+   "file": "web/src/liquid-sides.js",
+   "find": "return stands(c)>0?weight*depth[c]:NaN;}),open:true};",
+   "replace": "return stands(c)>0?0*depth[c]:NaN;}),open:true};",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a pond goes down",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a pond goes down"
+   ]
+  },
+  {
+   "id": "soaking-takes-what-is-not-there",
+   "issue": 336,
+   "why": "A body takes from a thin film all that it asks for.",
+   "file": "web/src/liquid-sides.js",
+   "find": "least=v>0?Math.min(1,has/wanted.get(c)):1",
+   "replace": "least=v>0?Math.min(1,Infinity*has/wanted.get(c)):1",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^what does not fit together",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - what does not fit together"
+   ]
+  },
+  {
+   "id": "body-keeps-what-it-cannot-hold",
+   "issue": 336,
+   "why": "What comes out of a body is not given to the film.",
+   "file": "web/src/liquid-sides.js",
+   "find": "        if(v===0||c<0)return;\n",
+   "replace": "        if(v<=0||c<0)return;\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a full block on a dry slope",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a full block on a dry slope"
+   ]
+  },
+  {
+   "id": "shore-in-one-go",
+   "issue": 336,
+   "why": "What passes over a shore in a tick is what would at the pace it begins with.",
+   "file": "web/src/liquid-sides.js",
+   "find": "gone[i]*=pace*dt>1e-8?(1-exponential(-pace*dt))/pace:dt;",
+   "replace": "gone[i]*=dt;",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a basin rises over the foot",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a basin rises over the foot"
+   ]
+  },
+  {
+   "id": "shore-one-way",
+   "issue": 336,
+   "why": "A basin never comes back over the foot of a plane.",
+   "file": "web/src/liquid-sides.js",
+   "find": "stands=basin.depth[cell]>1e-6?Math.max(0,",
+   "replace": "stands=basin.depth[cell]>1e-6?0*Math.max(0,",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a basin rises over the foot",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a basin rises over the foot"
+   ]
+  },
+  {
+   "id": "body-air-unaccounted",
+   "issue": 336,
+   "why": "What the air takes from a body is told to nobody.",
+   "file": "web/src/liquid-sides.js",
+   "find": "outside:state.outside+(came.top+came.bottom+came.rim-told-air)};",
+   "replace": "outside:state.outside+(came.top+came.bottom+came.rim-told)};",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a full block on a dry slope",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a full block on a dry slope"
+   ]
+  },
+  {
+   "id": "basin-deaf-to-volumes",
+   "issue": 336,
+   "why": "A basin does not take the water that it is given.",
+   "file": "web/src/water-sides.js",
+   "find": "      if(volume)for(let cell=0;cell<n;cell++)if(bank[volume][cell]!==0)",
+   "replace": "      if(volume)for(let cell=0;cell<n;cell++)if(bank[volume][cell]<0)",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a spill goes round",
+    "test/liquid-sides.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a spill goes round"
+   ]
+  },
+  {
+   "id": "body-never-sinks-alone",
+   "issue": 336,
+   "why": "What the material cannot hold a column of still hangs from it.",
+   "file": "web/src/porous-medium.js",
+   "find": "    if(Math.abs(fall*(m-C[up]))>Math.abs(drive)){\n",
+   "replace": "    if(false){\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^through a block under a head",
+    "test/porous-medium.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - through a block under a head"
+   ]
+  },
+  {
+   "id": "water-one-stage",
+   "issue": 336,
+   "why": "A step ends where the first of its two stages does.",
+   "file": "web/src/water-scheme.js",
+   "find": "          nextH[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;nextX[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;nextZ[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;\n",
+   "replace": "          nextH[i]=h1[i];nextX[i]=x1[i];nextZ[i]=z1[i];\n",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "--test-name-pattern=^a small wave comes back",
+    "test/shallow-water-second-order.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - a small wave comes back"
    ]
   }
  ]
