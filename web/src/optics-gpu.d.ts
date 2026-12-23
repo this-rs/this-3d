@@ -12,8 +12,11 @@ export function validateGpuOpticsScene(source:unknown): SceneV2;
 export function unrenderedByGpuOptics(scene:SceneV2): string[];
 
 export type GpuOpticsRenderer = {
-  /** Dimensions are physical pixels, limited to 4096 per side and 1,048,576 total. */
-  render(scene:SceneV2, width:number, height:number, options?:{samples?:1|4}):void;
+  /**
+   * Dimensions are physical pixels, limited to 4096 per side and 1,048,576 total. `time`, in seconds, is the moment that the
+   * picture is of: a `grain` changes with it. A `motionBlur` keeps something of the picture before, unless `reset` is asked for.
+   */
+  render(scene:SceneV2, width:number, height:number, options?:{samples?:1|4;time?:number;reset?:boolean}):void;
   /** Synchronous, top-left first RGBA8 copy of the last WebGL frame. */
   readPixels():Uint8Array;
   dispose():void;

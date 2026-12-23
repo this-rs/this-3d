@@ -72,18 +72,29 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
     report.frames.push(row);
     ok(row.beyond === 0 && row.stray <= (limits.stray && Math.max(2, limits.stray * row.edges)) && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
   };
-  for (const [index, {name, again, light, scene}] of scenes.frames.entries()) {
+  for (const [index, {name, again, light, samples, time = 0, before, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
     const traced = unpack(tracer.frames[index], unit), way = light === 'traced' ? 'traced' : 'screen';
     ok(traced.name === name, name + ' is drawn by both');
     const mount = async (way, more = {}) => {
-      const {pixels, renderer, lost} = await call('mount', {...scene, ...more}, width, height, {light: way === 'traced' ? way : light});
+      let shot = await call('mount', {...scene, ...more}, width, height, {light: way === 'traced' ? way : light, samples}, time);
+      const {renderer, lost} = shot;
       ok(!lost, name + ' has its context');
       report.renderer = renderer;
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
-      return pixels;
+      if (before) {
+        // It was somewhere else, and comes back.
+        const {id, ...was} = before, {position} = scene.nodes.find(node => node.id === id);
+        await call('change', {nodes: {[id]: was}}); await call('capture', time);
+        await call('change', {nodes: {[id]: {position}}}); shot = await call('capture', time);
+      }
+      return shot.pixels;
     };
-    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels}); }
+    if (ways.includes('view')) {
+      if (before) await call('trace', {...scene, nodes: scene.nodes.map(node => node.id === before.id ? {...node, ...before} : node)}, width, height, 1, time, true);
+      const {pixels} = await call('trace', scene, width, height, 1, time, !before);
+      held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels});
+    }
     if (way !== 'traced' && ways.includes('traced')) {
       const pixels = await mount('traced');
       held(traced, scene, pixels, 'traced', name + ', traced');

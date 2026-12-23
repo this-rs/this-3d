@@ -20,6 +20,7 @@ import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {residencyAdmission} from './assembled-residency.js';
 import {applyEnvironment,bakeSkyEnvironment,rendererSettings,extraLight,applyDirectionalShadow,shownBackground,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
+import {needsDepth} from './finish.js';
 import {createClearBodies} from './clear-bodies.js';
 import {createCaustics} from './caustics.js';
 import {createTraced} from './rays-three.js';
@@ -237,8 +238,8 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,light,facets}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,light,facets});
+export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,light,facets,samples}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,light,facets,samples});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
@@ -279,7 +280,7 @@ function trackContext(gl){
   };
 }
 /** Build the renderer with its context watched from the first object on. */
-function createTrackedRenderer(canvas){
+function createTrackedRenderer(canvas,antialias){
   const own=Object.hasOwn(canvas,'getContext'),previous=canvas.getContext;
   let tracker=null,seen=false;
   canvas.getContext=function(...args){
@@ -287,7 +288,7 @@ function createTrackedRenderer(canvas){
     if(gl&&!seen){seen=true;tracker=trackContext(gl);}
     return gl;
   };
-  try{return {renderer:new WebGLRenderer({canvas,antialias:true,alpha:false}),tracker};}
+  try{return {renderer:new WebGLRenderer({canvas,antialias,alpha:false}),tracker};}
   catch(error){tracker?.sweep();throw error;}
   finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
 }
@@ -307,7 +308,7 @@ function createVeils(scene){
   return {show:()=>veils.some(shown)};
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16,samples=4}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
@@ -326,7 +327,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     if(!finished&&!(mixes&&veils.show()))return null;
     if(!post){
       const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
-      post=createPost(renderer,built.scene,built.camera,source.post);
+      post=createPost(renderer,built.scene,built.camera,source.post,{samples});
       post.resize(size.x,size.y,ratio);
     }
     return post;
@@ -398,7 +399,8 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   };
   try{
     require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');
-    const made=createTrackedRenderer(canvas);
+    require(samples===1||samples===4,'samples','expected 1 or 4');
+    const made=createTrackedRenderer(canvas,samples>1);
     renderer=made.renderer;tracker=made.tracker;
     // The context may have served another renderer: start from known GL state, not from what it left.
     renderer.resetState();
@@ -408,7 +410,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
-    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR)});
+    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

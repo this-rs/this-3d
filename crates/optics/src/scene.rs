@@ -1,5 +1,6 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
 use crate::air::Air;
+use crate::finish::Post;
 use crate::around::Around;
 use crate::caustics::Beams;
 use crate::trace::{HEAD, NECK};
@@ -645,6 +646,8 @@ pub(crate) struct Scene {
     pub camera: Camera,
     pub lights: Vec<Light>,
     pub air: Air,
+    /// What comes after the picture.
+    pub post: Post,
     /// The light of the sky from all around, and how much of it, for a scene that it lights.
     pub around: Option<(Arc<Around>, f64)>,
     pub objects: Vec<Object>,
@@ -697,7 +700,7 @@ impl Scene {
             "version title caption camera lights materials textures nodes environment post effects effectLimits",
         )?;
         let air = environment::environment(&doc)?;
-        environment::post(&doc)?;
+        let post = environment::post(&doc)?;
         let textures = material::parse_textures(&doc)?;
         check(doc["version"] == "2", "expected scene v2")?;
         for (key, n) in [("title", 120), ("caption", 300)] {
@@ -780,6 +783,7 @@ impl Scene {
         });
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            post,
             facets: crate::facets::FACETS,
             aside: [0.; 2],
             beams: OnceLock::new(),

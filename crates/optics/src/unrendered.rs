@@ -14,11 +14,6 @@ const SKIPPED: &str = "accepted by the format, not rendered by this path";
 fn items<'a>(doc: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     doc.get(key).and_then(Value::as_array).into_iter().flatten()
 }
-fn present(v: &Value) -> impl Iterator<Item = &str> {
-    v.as_object()
-        .into_iter()
-        .flat_map(|m| m.keys().map(String::as_str))
-}
 fn positive(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_f64).is_some_and(|x| x > 0.)
 }
@@ -27,9 +22,6 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = |path: String| out.push(format!("{path}: {SKIPPED}"));
 
-    for key in doc.get("post").map(present).into_iter().flatten() {
-        skip(format!("post.{key}"));
-    }
     let mut kinds: Vec<&str> = items(doc, "effects")
         .filter(|e| e["enabled"] != false)
         .filter_map(|e| e["kind"].as_str())

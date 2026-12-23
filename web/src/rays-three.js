@@ -93,8 +93,13 @@ void main() {
   RaBeside beside;
   raLook(at + vec2(side.x, 0.), beside.eyeX, beside.x);
   raLook(at + vec2(0., side.y), beside.eyeY, beside.y);
+  #ifdef RA_DEEPENS
+    // How far it is, and not the triangle that stands for it: what comes after the picture asks.
+    float near = raClip.x, wide_ = raClip.y - near, z = clamp(dot(h.point - eye, raFront), near, raClip.y);
+    gl_FragDepth = isOrthographic ? (z - near) / wide_ : raClip.y * (z - near) / (z * wide_);
+  #endif
   bool hole;
-  gl_FragColor = vec4(raSee(eye, along, low, RA_FAR, beside, true, h, raMoved(ivec2(at.x, raPort.w - at.y), 0), hole), 1.);
+  gl_FragColor = vec4(raSee(eye, along, low, RA_FAR, beside, true, false, h, raMoved(ivec2(at.x, raPort.w - at.y), 0), hole), 1.);
   if (hole) discard;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -104,10 +109,10 @@ void main() {
  * Draws the nodes of an admitted document, `objects` by their IDs, by following the light through all of them. `facets` is
  * how many a pixel looks through a rough clear body by, a power of two up to 256, `sky` the mesh of its sky, if it has one of
  * more than one colour, and `caustics` what gathers the light of its lamp, if anything does; the `renderer` draws the light of
- * the sky, where one lights. Before each frame `update()`, then `wear()`; and `bare()` after it, that gives the meshes back
- * what they wore.
+ * the sky, where one lights. `deep` has it say how far each surface is, for the passes that come after the picture. Before each
+ * frame `update()`, then `wear()`; and `bare()` after it, that gives the meshes back what they wore.
  */
-export function createTraced(source, objects, scene, camera, {facets = 16, sky = null, caustics = null, empty, renderer} = {}) {
+export function createTraced(source, objects, scene, camera, {facets = 16, sky = null, caustics = null, empty, renderer, deep = false} = {}) {
   if (!Number.isInteger(facets) || facets < 1 || facets > 256 || facets & (facets - 1)) fail('facets is a power of two up to 256');
   const rays = createRays(source, objects, scene, {gathers: caustics !== null}), visuals = source.nodes.map(node => objects.get(node.id)).filter(visual => visual?.isMesh), worn = new Map();
   const uniforms = {...rays.set, ...sky?.material.uniforms, ...caustics?.set, raOnly: {value: 0}, raEmpty: {value: empty.clone()}, raEven: {value: evenly(facets)}, raEye: {value: new Vector3()}, raRight: {value: new Vector3()}, raUp: {value: new Vector3()}, raFront: {value: new Vector3()},
@@ -144,6 +149,7 @@ export function createTraced(source, objects, scene, camera, {facets = 16, sky =
       for (const name of features.split(' ').filter(Boolean)) defines[name] = 1;
       if (sky) defines.RA_SKY = 1;
       if (caustics) defines.RA_GATHERED = 1;
+      if (deep) defines.RA_DEEPENS = 1;
       uniforms.raEmpty.value.copy(background?.isColor ? background : empty);
       if (fog) { defines.RA_FOG = 1; uniforms.raFogColour.value = fog.color; uniforms.raFogBy.value.set(...(fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far])); }
       if (environment) { const {texture, last} = around(environment); defines.RA_AROUND = 1; uniforms.raSky.value = texture; uniforms.raSkyLast.value = last; uniforms.raLit.value = scene.environmentIntensity; }

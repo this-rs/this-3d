@@ -26,3 +26,5 @@ export function tell(gl, {at}, values) {
     else gl[`uniform${list.length}fv`](place, list);
   }
 }
+/** Refuses where no target may hold light, four numbers of half precision a texel. */
+export function holdsLight(gl) { if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('GPU optics cannot draw light here: no target holds it'); }

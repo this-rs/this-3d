@@ -10,6 +10,8 @@ export type OpticsOptions = {
   reset?: boolean;
   /** 1 centre sample (default) or 4 stratified samples in linear space. Changes reset history. */
   samples?: 1 | 4;
+  /** The moment that the picture is of, in seconds. A `grain` changes with it. Default 0. */
+  time?: number;
 };
 
 export type OpticsGuides = {
@@ -36,7 +38,7 @@ export type OpticsRenderer = {
   /**
    * What the last rendered scene asked for that this path did not draw: one
    * `path: reason` string per authored field, for example
-   * `post.bloom: accepted by the format, not rendered by this path`.
+   * `lights[0].shadow.softness: accepted by the format, not rendered by this path`.
    * Empty when the traced image misses nothing it was asked.
    */
   unrendered(): string[];

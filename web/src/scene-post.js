@@ -1,108 +1,73 @@
-// Three realisation of scene v2 `post`, on the EffectComposer of three/addons.
-// Order: scene, ssao, dof, bloom, motion blur, tone mapping (OutputPass), then
-// one display-space finishing pass for grading, vignette, grain and outline.
-import {HalfFloatType, Vector2, WebGLRenderTarget} from 'three';
-import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
-import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
-import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
-import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
-import {BokehPass} from 'three/addons/postprocessing/BokehPass.js';
-import {AfterimagePass} from 'three/addons/postprocessing/AfterimagePass.js';
-import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
-import {ShaderPass} from 'three/addons/postprocessing/ShaderPass.js';
-import {Color} from 'three';
-import {POST_EFFECTS} from './scene-environment-schema.js';
+// Three realisation of scene v2 `post`: the picture of a scene as light, in a target of its own, then the passes of `finish.js`
+// over it, the last one on the canvas. None of them comes from three/addons: they are the same whatever the version of Three.
+import {ACESFilmicToneMapping, AgXToneMapping, BufferAttribute, BufferGeometry, Color, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearToneMapping, Mesh, NeutralToneMapping, NoBlending, OrthographicCamera, RawShaderMaterial, ReinhardToneMapping, Vector2, WebGLRenderTarget} from 'three';
+import {FINISH_PROGRAMS, finishSteps, needsDepth, postPlan} from './finish.js';
 
-// Pure: the effects a document turns on, in execution order. A block that is
-// present (even `{}`) enables the effect with default values.
-export function postPlan(post) {
-  return post ? POST_EFFECTS.filter(name => post[name] !== undefined) : [];
-}
-const FINISH = ['grading', 'vignette', 'grain', 'outline'];
+export {postPlan};
 export const postNeedsComposer = post => postPlan(post).length > 0;
+const CURVES = new Map([[LinearToneMapping, 'linear'], [ReinhardToneMapping, 'reinhard'], [ACESFilmicToneMapping, 'aces'], [NeutralToneMapping, 'neutral'], [AgXToneMapping, 'agx']]);
 
-const FinishShader = {
-  name: 'SceneFinish',
-  uniforms: {
-    tDiffuse: {value: null}, texel: {value: new Vector2(1, 1)}, time: {value: 0},
-    saturation: {value: 1}, contrast: {value: 1}, brightness: {value: 0}, temperature: {value: 0}, tint: {value: 0},
-    vignette: {value: 0}, grain: {value: 0}, outlineWidth: {value: 0}, outlineColor: {value: new Color(0, 0, 0)},
-  },
-  vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `
-    uniform sampler2D tDiffuse;uniform vec2 texel;uniform float time,saturation,contrast,brightness,temperature,tint,vignette,grain,outlineWidth;
-    uniform vec3 outlineColor;varying vec2 vUv;
-    float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
-    void main(){
-      vec4 s=texture2D(tDiffuse,vUv);vec3 c=s.rgb;
-      if(outlineWidth>0.){
-        vec2 o=texel*outlineWidth;
-        float tl=luma(texture2D(tDiffuse,vUv+vec2(-o.x,o.y)).rgb),t=luma(texture2D(tDiffuse,vUv+vec2(0.,o.y)).rgb),tr=luma(texture2D(tDiffuse,vUv+o).rgb);
-        float l=luma(texture2D(tDiffuse,vUv+vec2(-o.x,0.)).rgb),r=luma(texture2D(tDiffuse,vUv+vec2(o.x,0.)).rgb);
-        float bl=luma(texture2D(tDiffuse,vUv-o).rgb),b=luma(texture2D(tDiffuse,vUv+vec2(0.,-o.y)).rgb),br=luma(texture2D(tDiffuse,vUv+vec2(o.x,-o.y)).rgb);
-        float gx=-tl-2.*l-bl+tr+2.*r+br,gy=-tl-2.*t-tr+bl+2.*b+br;
-        c=mix(c,outlineColor,smoothstep(.15,.45,length(vec2(gx,gy))));
+/**
+ * Builds what draws a mounted scene and its finishes. The caller owns disposal. `samples` is how many places of a pixel are
+ * looked at: four, as the canvas has, or one.
+ */
+export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
+  const deep = needsDepth(post), light = {type: HalfFloatType, depthBuffer: false}, picture = new WebGLRenderTarget(1, 1, {type: HalfFloatType, samples: samples > 1 ? samples : 0});
+  if (deep) picture.depthTexture = new DepthTexture(1, 1, FloatType);
+  const targets = new Map(), materials = new Map(), size = new Vector2(1, 1), clear = new Color(), eye = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // One triangle over everything.
+  const over = new Mesh(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)));
+  over.frustumCulled = false;
+  const target = (name, [width, height]) => {
+    if (!targets.has(name)) targets.set(name, new WebGLRenderTarget(width, height, light));
+    const one = targets.get(name);
+    one.setSize(width, height);
+    return one;
+  };
+  const texture = name => name === 'light' ? picture.texture : name === 'deep' ? picture.depthTexture : targets.get(name).texture;
+  /** Each pass has its own material: what it is told changes from a pass to the next, and hardly from a frame to the next. */
+  const material = ({program, writes}) => {
+    const key = program + '>' + writes;
+    if (!materials.has(key)) materials.set(key, new RawShaderMaterial({name: 'SceneFinish ' + key, glslVersion: GLSL3, vertexShader: 'in vec3 position;\nvoid main() { gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: FINISH_PROGRAMS[program],
+      uniforms: {}, blending: NoBlending, depthTest: false, depthWrite: false, toneMapped: false}));
+    return materials.get(key);
+  };
+  return {
+    /** The size of the canvas, in its own pixels and how many of the screen each of them is. */
+    resize(width, height, ratio = 1) {
+      size.set(Math.max(1, Math.floor(width * ratio)), Math.max(1, Math.floor(height * ratio)));
+      picture.setSize(size.x, size.y);
+      // What was there is of another size.
+      for (const name of ['trail', 'was']) { targets.get(name)?.dispose(); targets.delete(name); }
+    },
+    render(seconds = 0) {
+      const shown = renderer.getRenderTarget(), auto = renderer.autoClear, whole = [size.x, size.y];
+      renderer.setRenderTarget(picture);
+      // An empty background is cleared with a colour as it was last told, which is ready for the screen. Told again before a
+      // target that holds light, it is light too.
+      renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
+      renderer.autoClear = true;
+      renderer.render(scene, camera);
+      const steps = finishSteps(post, {width: size.x, height: size.y, eye: [camera.near, camera.far, 2 / (camera.projectionMatrix.elements[5] * size.y), camera.isOrthographicCamera ? 1 : 0], tone: CURVES.get(renderer.toneMapping), exposure: renderer.toneMappingExposure, seconds});
+      renderer.autoClear = false;
+      if (steps.some(step => step.writes === 'trail')) target('was', whole);
+      for (const step of steps) {
+        const drawn = over.material = material(step), {uniforms} = drawn;
+        for (const [name, from] of Object.entries(step.reads)) (uniforms[name] ??= {value: null}).value = texture(from);
+        for (const [name, value] of step.told) (uniforms[name] ??= {value: null}).value = value;
+        drawn.uniformsNeedUpdate = true;
+        renderer.setRenderTarget(step.writes === null ? shown : target(step.writes, step.size));
+        renderer.render(over, eye);
       }
-      c+=vec3(temperature*.1,tint*.05,-temperature*.1)+brightness;
-      c=(c-.5)*contrast+.5;
-      c=mix(vec3(luma(c)),c,saturation);
-      vec2 d=vUv-.5;c*=1.-vignette*smoothstep(.25,.85,length(d)*1.2);
-      c+=(fract(sin(dot(vUv*1000.+time,vec2(12.9898,78.233)))*43758.5453)-.5)*grain;
-      gl_FragColor=vec4(max(c,0.),s.a);
-    }`,
-};
-
-const hex = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#') ? v : '#' + (v ?? '000000'));
-
-// Builds the composer for a mounted scene. The caller owns disposal.
-export function createPost(renderer, scene, camera, post, width = 1, height = 1) {
-  // Four samples a pixel, as the canvas has: without them a scene loses its smooth edges as soon as a pass follows.
-  const composer = new EffectComposer(renderer, new WebGLRenderTarget(width, height, {type: HalfFloatType, samples: 4}));
-  composer.setSize(width, height);
-  composer.addPass(new RenderPass(scene, camera));
-  const plan = postPlan(post), passes = {};
-  const add = (name, pass) => {passes[name] = pass;composer.addPass(pass);};
-  if (plan.includes('ssao')) {
-    const b = post.ssao, pass = new GTAOPass(scene, camera, width, height);
-    pass.updateGtaoMaterial({radius: b.radius ?? .25, samples: b.samples ?? 16});
-    pass.blendIntensity = b.intensity ?? 1;
-    add('ssao', pass);
-  }
-  if (plan.includes('dof')) {
-    const b = post.dof;
-    add('dof', new BokehPass(scene, camera, {focus: b.focus ?? 10, aperture: b.aperture ?? .0002, maxblur: b.maxBlur ?? .01}));
-  }
-  if (plan.includes('bloom')) {
-    const b = post.bloom;
-    add('bloom', new UnrealBloomPass(new Vector2(width, height), b.strength ?? .6, b.radius ?? .4, b.threshold ?? .85));
-  }
-  if (plan.includes('motionBlur')) add('motionBlur', new AfterimagePass(Math.min(.98, (post.motionBlur.strength ?? .5) * .9)));
-  add('output', new OutputPass());
-  if (FINISH.some(n => plan.includes(n))) {
-    const pass = new ShaderPass(FinishShader), u = pass.uniforms;
-    const g = post.grading ?? {};
-    u.saturation.value = g.saturation ?? 1;u.contrast.value = g.contrast ?? 1;u.brightness.value = g.brightness ?? 0;
-    u.temperature.value = g.temperature ?? 0;u.tint.value = g.tint ?? 0;
-    u.vignette.value = post.vignette ? (post.vignette.strength ?? .4) : 0;
-    u.grain.value = post.grain ? (post.grain.strength ?? .08) : 0;
-    if (post.outline) {u.outlineWidth.value = post.outline.width ?? 1;u.outlineColor.value.copy(hex(post.outline.color));}
-    add('finish', pass);
-  }
-  const resize = (w, h, ratio = 1) => {
-    composer.setPixelRatio(ratio);composer.setSize(w, h);
-    if (passes.finish) passes.finish.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio));
+      if (targets.has('trail')) { const trail = targets.get('trail'); targets.set('trail', targets.get('was')); targets.set('was', trail); }
+      renderer.autoClear = auto;
+      renderer.setRenderTarget(shown);
+      renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
+    },
+    dispose() {
+      picture.depthTexture?.dispose(); picture.dispose(); over.geometry.dispose();
+      for (const one of [...targets.values(), ...materials.values()]) one.dispose();
+      targets.clear(); materials.clear();
+    },
   };
-  const clear = new Color();
-  const render = (seconds = 0) => {
-    // Match the explicit scene clock even when seeking back or replaying the same frame.
-    if (passes.finish) passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;
-    // The empty background is cleared with the colour as it was last told, which is ready for the screen: the output
-    // pass would encode it a second time. Told again before a target that holds light, it is light too.
-    const shown = renderer.getRenderTarget();
-    renderer.setRenderTarget(composer.readBuffer);
-    renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
-    renderer.setRenderTarget(shown);
-    composer.render();
-  };
-  return {composer, passes, plan, resize, render, dispose() {composer.dispose();}};
 }

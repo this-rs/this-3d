@@ -39,6 +39,7 @@ struct View {
     driver: Driver,
     json: String,
     size: (u32, u32, u32),
+    time: f64,
 }
 
 impl View {
@@ -82,6 +83,7 @@ impl View {
             driver,
             json: String::new(),
             size: (0, 0, 0),
+            time: 0.,
         })
     }
 
@@ -91,6 +93,7 @@ impl View {
         width: u32,
         height: u32,
         samples: u32,
+        time: f64,
         three: Option<&ThreeMount>,
     ) -> Result<bool, String> {
         let changed = source.with(|json| {
@@ -102,7 +105,10 @@ impl View {
             self.json.clone_from(json);
             true
         });
-        if !changed && self.size == (width, height, samples) {
+        if !time.is_finite() {
+            return Err("Le temps de la vue n'est pas un nombre.".into());
+        }
+        if !changed && self.size == (width, height, samples) && self.time == time {
             return Ok(false);
         }
         self.driver.release_adapter();
@@ -114,10 +120,12 @@ impl View {
             self.canvas.set_height(height);
         }
         self.size = (width, height, samples);
+        self.time = time;
         match &mut self.driver {
             #[cfg(feature = "gpu")]
-            Driver::RustGpu(gpu) => gpu.render(&self.json, width, height, samples)?,
+            Driver::RustGpu(gpu) => gpu.render(&self.json, width, height, samples, time)?,
             Driver::Rust(ctx, renderer) => {
+                renderer.set_time(time)?;
                 let pixels = renderer.render_with_samples(&self.json, width, height, samples)?;
                 // Borrow the current WASM buffer only through putImageData.
                 // A cached view would become detached on WASM memory growth.
@@ -134,6 +142,7 @@ impl View {
                     width,
                     height,
                     samples,
+                    time,
                 )?);
             }
         }
@@ -153,7 +162,7 @@ pub(crate) fn bind(
     status: RwSignal<Option<String>>,
     source: Signal<String>,
     (width, height): (Signal<u32>, Signal<u32>),
-    samples: Signal<u32>,
+    (samples, time): (Signal<u32>, Signal<f64>),
     backend: Signal<Backend>,
     three: Option<ThreeMount>,
 ) {
@@ -187,7 +196,7 @@ pub(crate) fn bind(
         let result = current
             .map_or_else(|| View::new(&host, mode, status), Ok)
             .and_then(|mut view| {
-                let changed = view.update(source, w, h, n, three.as_ref())?;
+                let changed = view.update(source, w, h, n, time.get(), three.as_ref())?;
                 Ok((view, changed))
             });
         match result {
@@ -209,28 +218,20 @@ fn mount_three(
     width: u32,
     height: u32,
     samples: u32,
+    time: f64,
 ) -> Result<js_sys::Function, String> {
     let mount = three.ok_or("Adaptateur Three.js manquant.")?;
     let json = JsValue::from_str(json);
-    let result = if samples == 1 {
-        mount.call4(
-            &JsValue::UNDEFINED,
-            canvas,
-            &json,
-            &width.into(),
-            &height.into(),
-        )
-    } else {
-        mount.call5(
-            &JsValue::UNDEFINED,
-            canvas,
-            &json,
-            &width.into(),
-            &height.into(),
-            &samples.into(),
-        )
-    };
-    result
+    // What is left at its default is left out.
+    let told = js_sys::Array::of4(canvas, &json, &width.into(), &height.into());
+    if samples != 1 || time != 0. {
+        told.push(&samples.into());
+    }
+    if time != 0. {
+        told.push(&time.into());
+    }
+    mount
+        .apply(&JsValue::UNDEFINED, &told)
         .map_err(message)?
         .dyn_into::<js_sys::Function>()
         .map_err(|_| "Three.js doit fournir une fonction de libération.".into())

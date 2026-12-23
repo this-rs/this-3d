@@ -13,6 +13,7 @@ mod around;
 mod caustics;
 mod chart;
 mod facets;
+mod finish;
 mod interface;
 mod scene;
 pub mod temporal;
@@ -39,6 +40,21 @@ pub struct Frame {
     pub ids: Vec<u32>,
     pub motion: Vec<[f32; 2]>,
     pub previous_depth: Vec<f32>,
+}
+
+impl Frame {
+    fn empty(width: u32, height: u32) -> Self {
+        let n = (width * height) as usize;
+        Self {
+            width,
+            height,
+            color: vec![[0.; 3]; n],
+            depth: vec![0.; n],
+            ids: vec![0; n],
+            motion: vec![[0.; 2]; n],
+            previous_depth: vec![0.; n],
+        }
+    }
 }
 
 // Each threshold is the first linear f32 rounding to the next sRGB byte.
@@ -99,6 +115,13 @@ fn validate_canvas(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Colours of the screen, from zero to one, as bytes.
+fn screen_bytes(shown: &[[f64; 3]]) -> Vec<u8> {
+    let byte = |v: f64| (v * 255.).round() as u8;
+    let pixel = |[r, g, b]: &[f64; 3]| [byte(*r), byte(*g), byte(*b), 255];
+    shown.iter().flat_map(pixel).collect()
+}
+
 /// Where the four samples of a pixel are, from its centre.
 const QUARTERS: [[f64; 2]; 4] = [[-0.25, 0.25], [0.25, 0.25], [-0.25, -0.25], [0.25, -0.25]];
 
@@ -112,6 +135,35 @@ pub(crate) struct View {
 }
 
 impl Scene {
+    /// The colours of the screen once every finish is on: `light` is what the pixels of `frame` send.
+    fn finish(
+        &self,
+        frame: &Frame,
+        light: &[[f32; 3]],
+        seconds: f64,
+        trail: &mut Vec<glam::DVec3>,
+    ) -> Vec<[f64; 3]> {
+        let picture = finish::Picture {
+            width: frame.width,
+            height: frame.height,
+            light,
+            deep: &frame.depth,
+            eye: self.eye(frame.width, frame.height),
+        };
+        let look = &self.air.look;
+        self.post.finish(&picture, look, seconds, trail)
+    }
+    /// How a pixel of that viewport sees.
+    pub(crate) fn eye(&self, width: u32, height: u32) -> finish::Eye {
+        let c = &self.camera;
+        let tall = c.ortho.map_or(c.tan, |[_, half]| half * c.fit(width, height));
+        finish::Eye {
+            near: c.near,
+            far: c.far,
+            unit: tall / (f64::from(height) * 0.5),
+            level: c.ortho.is_some(),
+        }
+    }
     pub(crate) fn view(&self, width: u32, height: u32) -> View {
         View {
             cy: f64::from(height) * 0.5,
@@ -194,15 +246,7 @@ impl Scene {
         samples: u32,
     ) -> (Frame, Vec<f32>) {
         let n = (width * height) as usize;
-        let mut frame = Frame {
-            width,
-            height,
-            color: vec![[0.; 3]; n],
-            depth: vec![0.; n],
-            ids: vec![0; n],
-            motion: vec![[0.; 2]; n],
-            previous_depth: vec![0.; n],
-        };
+        let mut frame = Frame::empty(width, height);
         let mut history_mask = vec![0.; n];
         let cx = f64::from(width) * 0.5;
         let cy = f64::from(height) * 0.5;
@@ -324,8 +368,22 @@ pub struct Renderer {
     meshes: scene::MeshCache,
     facets: Option<u32>,
     aside: [f64; 2],
+    seconds: f64,
+    /// What a `motionBlur` leaves from a picture to the next.
+    trail: Vec<glam::DVec3>,
+    /// The colours of the screen, once its finishes are on, for a scene that asks for some.
+    finished: Vec<[f64; 3]>,
 }
 impl Renderer {
+    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it.
+    pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() {
+            return Err("expected a time in seconds".into());
+        }
+        self.seconds = seconds;
+        Ok(())
+    }
+
     /// Look at another place of each pixel than its centre, this far from it to
     /// the right and up: what shows within reach of it.
     #[doc(hidden)]
@@ -353,20 +411,15 @@ impl Renderer {
     /// rounded to bytes.
     #[doc(hidden)]
     pub fn shown(&self) -> Vec<[f64; 3]> {
-        let transfer = |v: f64| {
-            let v = v.clamp(0., 1.);
-            if v <= 0.003_130_8 {
-                v * 12.92
-            } else {
-                1.055 * v.powf(1. / 2.4) - 0.055
-            }
-        };
         let (Some(scene), Some(frame)) = (&self.scene, &self.last) else {
             return Vec::new();
         };
+        if scene.post.draws() {
+            return self.finished.clone();
+        }
         let look = scene.air.look;
         let shown = |light: &[f32; 3]| look.show(light.map(f64::from).into()).to_array();
-        frame.color.iter().map(|c| shown(c).map(transfer)).collect()
+        frame.color.iter().map(|c| shown(c).map(finish::transfer)).collect()
     }
 
     /// Fields of the last rendered scene that this path did not draw. See
@@ -426,9 +479,18 @@ impl Renderer {
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
         self.last_samples = samples;
         let look = scene.air.look;
+        let bytes = if scene.post.draws() {
+            if reset || !same_size {
+                self.trail.clear();
+            }
+            self.finished = scene.finish(&frame, &resolved, self.seconds, &mut self.trail);
+            screen_bytes(&self.finished)
+        } else {
+            let bytes = |light: [f32; 3]| look.bytes(light.map(f64::from).into());
+            resolved.into_iter().flat_map(bytes).collect()
+        };
         self.scene = Some(scene);
         self.last = Some(frame);
-        let bytes = |light: [f32; 3]| look.bytes(light.map(f64::from).into());
-        Ok(resolved.into_iter().flat_map(bytes).collect())
+        Ok(bytes)
     }
 }

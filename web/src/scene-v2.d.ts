@@ -54,7 +54,9 @@ export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?
    */
   light?:'screen'|'followed'|'traced';
   /** With `followed` and `traced`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
-  facets?:number};
+  facets?:number;
+  /** How many places of a pixel are looked at: 4, the default, for smooth edges, or 1. The Rust tracer is asked for the same. */
+  samples?:1|4};
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;
