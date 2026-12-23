@@ -104,19 +104,27 @@ conservation error, reference errors, convergence in space and time, budgets,
 replay; negative controls — opening closed, permeability zero, gravity off, a
 transfer convention inverted — each with its own outcome.
 
+## What has been added since
+
+[#336](https://github.com/this-rs/this-3d/issues/336) takes up what this page
+left out. Done so far, each on its own page with its references:
+
+| Left out here | Now | Measured |
+| --- | --- | --- |
+| Shallow water joined to the film and to the porous body | [liquid-sides.md](liquid-sides.md): four solvers in one network, volume passed both ways | every drop within 5e-18 m³; a pond that goes down into its floor within 4e-5 of Green and Ampt |
+| Second-order accuracy, damping | [`order: 2`](shallow-water-2d.md#the-second-order) for the reach and the basin; the [film](film.md) and the [porous body](porous-medium.md) in space and in time | the standing wave keeps 99.98 % of its height after a period on 50 cells |
+| Bed friction, contact lines and angles, surface tension | friction in the basin; the [film](film.md) ends at an angle of its own and spreads by Tanner's law | a rough slope at its normal depth within 5e-7; a large drop as thick as `θ √(σ/ρg)` within 3 %; Tanner's exponent within 0.008 |
+| A hole in the floor, cut cells in the film | holes and islands anywhere on the grid, polygons and discs | round an island, second order, 3e-4 of what it changes on 81 cells; into a round hole, 0.4 % short |
+| A porous medium with lateral flow, weight, drainage, drying, hysteresis | [porous-medium.md](porous-medium.md) in three directions; it stands in the way of the film | the closed forms on that page |
+| A closure calibrated on a material | the sand of Vauclin, Khanji and Vachaud (1979), by the curves its authors measured, nothing fitted | fifteen measured points of the water table within 1.8 cm on average |
+| Convergence of the recipe | the same tray with these solvers | what the coupon drinks within 0.5 % from 48 cells on |
+
 ## What is not qualified
 
-- **Any free surface.** The recipe is a lubrication film on one rectangle.
-  The shallow-water solvers are verified on their own; they are not coupled to
-  the coupon or to the film, and there is no 3D free surface in the recipe.
-- Breaking beyond a bore; contact lines and contact angles; surface tension;
-  bed friction; second-order accuracy.
-- An orifice under head resolved by a grid; a hole in the floor; cut cells in
-  the film itself.
-- A porous medium with lateral flow, gravity, drainage, drying or hysteresis;
-  any closure calibrated on a material.
-- Convergence of the recipe: it is first order in space and time and not
-  converged at the grids tested.
+- **A free surface that is not one height above each point**: a wave that turns
+  over, a roller, air that is caught, spray. The shallow-water solvers make a
+  bore of it, at either order; there is no 3D free surface in the recipe.
+- An orifice under head resolved by a grid; a hole in the floor of a basin.
 - The same colour in the two renderers; rough or wavy surfaces below the grid;
   caustics.
 - A Leptos page showing this scene. "Useful Three/Leptos parity" is read here
