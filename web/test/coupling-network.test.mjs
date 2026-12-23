@@ -166,6 +166,11 @@ test('one that cannot be undone is asked last, once, and only if all the others 
   throws(()=>network.advance(1,{given:{b:{refuse:true}}}),/b refuses/);deepEqual(calls,['a','a','b'],'the world was not asked');
   throws(()=>network.advance(1,{given:{world:{refuse:true}}}),/world refuses/);
   equal(JSON.stringify(network.checkpoint()),state);
+  // Nor is it asked when the account of another does not close.
+  calls.length=0;
+  const {amount,...rest}=pointSide({id:'b',mass:1,velocity:[2],period:dt,calls}), lying={...rest,amount:state=>({momentum:1.5*amount(state).momentum})};
+  throws(()=>createCouplingNetwork({dt,quantities:[push],sides:[pointSide({id:'world',mass:4,velocity:[0],period:dt,last:true,calls}),lying],links:[{between:['b','world'],quantity:'momentum',law:strut({damping:1})}]}).advance(0),/the account of b does not close/);
+  deepEqual(calls,['b']);
   // And the next is the one that would have been.
   network.advance(1);const twin=make();twin.advance(0);twin.advance(1);deepEqual(network.checkpoint(),twin.checkpoint());
   const base={dt,quantities:[push]}, point=(id,more={})=>pointSide({id,mass:1,period:dt,...more}), link=(a,b,more={})=>({between:[a,b],quantity:'momentum',law:strut({damping:1}),...more});
@@ -176,12 +181,12 @@ test('one that cannot be undone is asked last, once, and only if all the others 
 
 test('what a side has just done is passed on in the same step, and booked on both sides',()=>{
   // One moves by itself and tells the other how far it went.
-  const mover={id:'mover',observes:'place',period:.1,exchanges:{swept:1},resolution:{},identity:'mover',initial:()=>({x:0,from:0}),view:state=>state,advance:state=>({x:state.x+1+state.x*.5,from:state.x}),encode:state=>state,decode:state=>state,amount:({x})=>({swept:-x}),supplied:()=>({swept:0})};
-  const bed={id:'bed',observes:'level',period:.1,exchanges:{swept:2},resolution:{},identity:'bed',initial:()=>({level:[0,0]}),view:state=>state,advance:({level},{swept})=>({level:level.map((v,i)=>v+swept[i])}),encode:state=>state,decode:state=>state,amount:({level})=>({swept:level[0]+level[1]}),supplied:()=>({swept:0})};
+  const mover={id:'mover',observes:'place',period:.1,exchanges:{swept:1},resolution:{},identity:'mover',initial:()=>({x:0,from:0,felt:0}),view:state=>state,advance:({x,felt},{swept})=>({x:x+1+x*.5,from:x,felt:felt+Math.abs(swept[0])}),encode:state=>state,decode:state=>state,amount:({x})=>({swept:-x}),supplied:()=>({swept:0})};
+  const bed=period=>({id:'bed',observes:'level',period,exchanges:{swept:2},resolution:{},identity:'bed',initial:()=>({level:[0,0]}),view:state=>state,advance:({level},{swept})=>({level:level.map((v,i)=>v+swept[i])}),encode:state=>state,decode:state=>state,amount:({level})=>({swept:level[0]+level[1]}),supplied:()=>({swept:0})});
   const law={id:'stroke',reads:['place','level'],exchange({x,from},_,dt,intoMover,intoBed){const by=x-from;intoBed[0]+=.25*by;intoBed[1]+=.75*by;intoMover[0]-=by;}};
-  const make=after=>createCouplingNetwork({dt:.1,quantities:[{name:'swept',unit:'m³'}],sides:[mover,bed],links:[{between:['mover','bed'],quantity:'swept',law,...(after?{after}:{})}]});
-  const network=make('mover');
-  for(let n=1;n<=6;n++){network.advance(n-1);const {x}=network.peek('mover');deepEqual(network.peek('bed').level.map(v=>+v.toFixed(12)),[.25*x,.75*x].map(v=>+v.toFixed(12)));}
+  const make=(after,period=.1)=>createCouplingNetwork({dt:.1,quantities:[{name:'swept',unit:'m³'}],sides:[mover,bed(period)],links:[{between:['mover','bed'],quantity:'swept',law,...(after?{after}:{})}]});
+  // And so with one that steps half as often: it gets what the first did in two of its steps.
+  for(const network of [make('mover'),make('mover',.2)])for(let n=1;n<=6;n++){network.advance(n-1);const {x,felt}=network.peek('mover');equal(felt,0,'what it gave is booked, and changes nothing more for it');deepEqual(network.peek('bed').level.map(v=>+v.toFixed(12)),[.25*x,.75*x].map(v=>+v.toFixed(12)));}
   // Read before the step instead, the bed is a step behind; and the mover, told so, does not balance.
   throws(()=>make().advance(0)&&make().advance(1),/does not close|stale/);
 });

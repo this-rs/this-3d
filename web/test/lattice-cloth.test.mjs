@@ -346,11 +346,14 @@ test('a piece that has come loose leaves whole with all it has, and the rest doe
   const again=createSpringLattice(spec,{checkpoint:JSON.parse(JSON.stringify(parted.checkpoint()))});
   run(again,50,{wind:[1,0,2]});run(parted,50,{wind:[1,0,2]});deepEqual(again.state(),parted.state());
   for(const retire of [[16],[0],[1,2],[99],[4,4]])throws(()=>again.step({retire}),/leaves/);
+  // A rope has nothing but links to hold it: they are looked at too.
+  const rope=createSpringLattice(ropeLattice({dt:1/500,segments:3,spacing:.1,mass:.05,stiffness:400}));
+  throws(()=>rope.step({retire:[2,3]}),/leaves whole: link 1 would be cut/);rope.step({retire:[0,1,2,3]});
   throws(()=>again.step({forces:[{node:20,force:[0,1,0]}]}),/free node/);
 });
 
 test('what is about to happen can be read before it does: an impulse in the middle of the tick stops a node on the spot',()=>{
-  const spec=ropeLattice({dt:1/500,gravity:[0,-g,0],segments:6,spacing:.1,mass:.05,stiffness:400,damping:.4,bend:.01,contact:{radius:.02},pinned:[0]}), lattice=run(createSpringLattice(spec),180), input={forces:[{node:4,force:[0,1,2]}]};
+  const spec=ropeLattice({dt:1/500,gravity:[0,-g,0],segments:6,spacing:.1,mass:.05,stiffness:400,damping:.4,bend:.01,contact:{radius:.02},pinned:[0]}), lattice=run(createSpringLattice(spec),180), input={forces:[{node:4,force:[0,1,2]},{node:5,force:[1,0,-3]}]};
   const saved=lattice.checkpoint(), ahead=lattice.ahead(input);
   deepEqual(lattice.checkpoint(),saved,'nothing has changed');
   const at=lattice.state().positions[5], impulse=[0,1,2].map(k=>-.05*ahead[15+k]);

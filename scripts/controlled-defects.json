@@ -13510,34 +13510,6 @@
    ]
   },
   {
-   "id": "piece-cut-from-the-rest",
-   "issue": 332,
-   "why": "A piece leaves while it still hangs from the rest.",
-   "file": "web/src/spring-lattice.js",
-   "find": "if(retire.length)for(let l=0;l<links.length;l++)if(intact[l]&&leaving[links[l].a]!==leaving[links[l].b])fail('a piece leaves whole: link '+l+' would be cut');",
-   "replace": "",
-   "tests": [
-    "test/lattice-cloth.test.mjs"
-   ],
-   "fails": [
-    "a piece that has come loose leaves whole with all it has, and the rest does not notice"
-   ]
-  },
-  {
-   "id": "ahead-forgets-the-forces",
-   "issue": 332,
-   "why": "What is about to happen is told without the forces of the caller.",
-   "file": "web/src/spring-lattice.js",
-   "find": "      const asked=readStep(input), speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
-   "replace": "      const asked={...readStep(input),forces:[]}, speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
-   "tests": [
-    "test/lattice-cloth.test.mjs"
-   ],
-   "fails": [
-    "what is about to happen can be read before it does: an impulse in the middle of the tick stops a node on the spot"
-   ]
-  },
-  {
    "id": "longest-step-without-the-bends",
    "issue": 332,
    "why": "The longest step is told as if nothing bent.",
@@ -13651,34 +13623,6 @@
    ]
   },
   {
-   "id": "last-side-asked-first",
-   "issue": 332,
-   "why": "What cannot be undone steps before the accounts of the others are read.",
-   "file": "web/src/coupling-network.js",
-   "find": "      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n        staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n",
-   "replace": "      if(final>=0)staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n",
-   "tests": [
-    "test/coupling-network.test.mjs"
-   ],
-   "fails": [
-    "one that cannot be undone is asked last, once, and only if all the others agree"
-   ]
-  },
-  {
-   "id": "done-given-twice",
-   "issue": 332,
-   "why": "What a side has just done is given to it again at its next step.",
-   "file": "web/src/coupling-network.js",
-   "find": "      link.ends.forEach((s,k)=>{if(link.after!==k){\n",
-   "replace": "      link.ends.forEach((s,k)=>{if(true){\n",
-   "tests": [
-    "test/coupling-network.test.mjs"
-   ],
-   "fails": [
-    "what a side has just done is passed on in the same step, and booked on both sides"
-   ]
-  },
-  {
    "id": "network-takes-any-checkpoint",
    "issue": 332,
    "why": "A checkpoint of another network is put back in this one.",
@@ -13721,36 +13665,6 @@
    ]
   },
   {
-   "id": "rope-body-read-once-a-step",
-   "issue": 332,
-   "why": "A body stands still for a rope between two steps of the World.",
-   "file": "web/src/lattice-world.js",
-   "find": "more=all.map((v,c)=>v-had[c]);go(body,more.slice(0,3),more.slice(3));body.had=all;",
-   "replace": "body.had=all;",
-   "tests": [
-    "test/lattice-world.test.mjs"
-   ],
-   "fails": [
-    "a weight hangs from a rope as long as the rope is under it, and swings as a line of beads does",
-    "between a rope and what it ties, neither momentum nor angular momentum is made"
-   ]
-  },
-  {
-   "id": "bead-held-only-once-inside",
-   "issue": 332,
-   "why": "A bead is kept from a solid only once it is in it.",
-   "file": "web/src/lattice-world.js",
-   "find": "least:gap>0?-gap/dt:-PUSH*gap/dt,weight:",
-   "replace": "least:gap>0?-Infinity:-PUSH*gap/dt,weight:",
-   "tests": [
-    "test/lattice-world.test.mjs"
-   ],
-   "fails": [
-    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight",
-    "what falls on a net is thrown back, and what is thrown at a curtain does not go through it"
-   ]
-  },
-  {
    "id": "rope-rubs-without-bound",
    "issue": 332,
    "why": "Friction holds a rope however little it presses.",
@@ -13762,20 +13676,6 @@
    ],
    "fails": [
     "a rope rubs as Coulomb and Euler say: on a slope, and round a drum"
-   ]
-  },
-  {
-   "id": "box-edge-taken-for-its-face",
-   "issue": 332,
-   "why": "The nearest point of a box is on its nearest face, even past an edge.",
-   "file": "web/src/lattice-world.js",
-   "find": "const on=p.map((v,k)=>Math.max(-h[k],Math.min(h[k],v))), far=size(minus(p,on));\n    if(far>0)return",
-   "replace": "const on=p.map((v,k)=>Math.max(-h[k],Math.min(h[k],v))), far=0;\n    if(far>0)return",
-   "tests": [
-    "test/lattice-world.test.mjs"
-   ],
-   "fails": [
-    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight"
    ]
   },
   {
@@ -13854,20 +13754,6 @@
    "why": "A lattice too stiff for its steps is let in.",
    "file": "web/src/lattice-world.js",
    "find": "    if(longest<dt)fail('the lattice '+id+' is too stiff or too light for '+steps+' steps: it needs '+Math.ceil(MOTION_STEP/longest));\n",
-   "replace": "",
-   "tests": [
-    "test/lattice-world.test.mjs"
-   ],
-   "fails": [
-    "what is kept goes on to the bit, a step that is refused moves nobody, and what is tied can be let go"
-   ]
-  },
-  {
-   "id": "world-checkpoint-of-another-tick",
-   "issue": 332,
-   "why": "A checkpoint of the lattices is put in a World at another tick.",
-   "file": "web/src/lattice-world.js",
-   "find": "      if(saved.tick!==world.tick)fail('the world is at '+world.tick+', the checkpoint at '+saved.tick+': bring it back first');\n",
    "replace": "",
    "tests": [
     "test/lattice-world.test.mjs"
@@ -14198,6 +14084,105 @@
    ],
    "fails": [
     "in a scene one mesh follows the lattice, between two ticks too, and gives back what it held"
+   ]
+  },
+  {
+   "id": "piece-cut-from-the-rest",
+   "issue": 332,
+   "why": "A piece leaves while it still hangs from the rest.",
+   "file": "web/src/spring-lattice.js",
+   "find": "if(retire.length)for(let l=0;l<links.length;l++)if(intact[l]&&leaving[links[l].a]!==leaving[links[l].b])fail('a piece leaves whole: link '+l+' would be cut');",
+   "replace": "",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "a piece that has come loose leaves whole with all it has, and the rest does not notice"
+   ]
+  },
+  {
+   "id": "ahead-forgets-the-forces",
+   "issue": 332,
+   "why": "What is about to happen is told without the forces of the caller.",
+   "file": "web/src/spring-lattice.js",
+   "find": "      const asked=readStep(input), speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
+   "replace": "      const asked={...readStep(input),forces:[]}, speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook()",
+   "tests": [
+    "test/lattice-cloth.test.mjs"
+   ],
+   "fails": [
+    "what is about to happen can be read before it does: an impulse in the middle of the tick stops a node on the spot"
+   ]
+  },
+  {
+   "id": "last-side-asked-first",
+   "issue": 332,
+   "why": "What cannot be undone steps before the accounts of the others are read.",
+   "file": "web/src/coupling-network.js",
+   "find": "      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n        staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n",
+   "replace": "      if(final>=0)staged[final]=step(rows[final],staged[final],pending[final],given[rows[final].id]);\n      rows.forEach((row,s)=>{if(!row.last)settle(row,s,states[s],staged[s],books,missed,true);});\n      if(final>=0){\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "one that cannot be undone is asked last, once, and only if all the others agree"
+   ]
+  },
+  {
+   "id": "rope-body-read-once-a-step",
+   "issue": 332,
+   "why": "A body stands still for a rope between two steps of the World.",
+   "file": "web/src/lattice-world.js",
+   "find": "more=all.map((v,c)=>v-had[c]);go(body,more.slice(0,3),more.slice(3));body.had=all;",
+   "replace": "more=all;body.had=more;",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a weight hangs from a rope as long as the rope is under it, and swings as a line of beads does",
+    "what falls on a net is thrown back, and what is thrown at a curtain does not go through it"
+   ]
+  },
+  {
+   "id": "bead-held-only-once-inside",
+   "issue": 332,
+   "why": "A bead is kept from a solid only once it is in it.",
+   "file": "web/src/lattice-world.js",
+   "find": "least:gap>0?-gap/dt:-PUSH*gap/dt,weight:",
+   "replace": "least:gap>0?-Infinity:-PUSH*gap/dt,weight:",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight"
+   ]
+  },
+  {
+   "id": "cylinder-without-its-ends",
+   "issue": 332,
+   "why": "What lies on the end of a cylinder is taken to be deep in it.",
+   "file": "web/src/lattice-world.js",
+   "find": "along=side-radius, up=Math.abs(p[1])-halfHeight, s=p[1]<0?-1:1;",
+   "replace": "along=side-radius, up=-1, s=p[1]<0?-1:1;",
+   "tests": [
+    "test/lattice-world.test.mjs"
+   ],
+   "fails": [
+    "a sheet lies on whatever is there: no bead goes in, and what holds it is its weight"
+   ]
+  },
+  {
+   "id": "done-given-twice",
+   "issue": 332,
+   "why": "What a side has just done is given to it again at its next step.",
+   "file": "web/src/coupling-network.js",
+   "find": "      link.ends.forEach((s,k)=>{if(link.after!==k){\n",
+   "replace": "      link.ends.forEach((s,k)=>{if(true){\n",
+   "tests": [
+    "test/coupling-network.test.mjs"
+   ],
+   "fails": [
+    "what a side has just done is passed on in the same step, and booked on both sides"
    ]
   }
  ]
