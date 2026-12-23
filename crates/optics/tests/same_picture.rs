@@ -68,15 +68,28 @@ fn unveiled(scene: &Value) -> Option<Value> {
     (!veils.is_empty()).then_some(left)
 }
 
-/// The scene with its water and without it, if it has any, before what comes after a picture.
-fn drained(scene: &Value) -> Option<[Value; 2]> {
+/// The scene with its water and without it, if it has any, before what comes after a picture; and its waves by themselves, whose
+/// light is even but where one of them ends before another.
+fn drained(scene: &Value) -> Option<[Value; 3]> {
     let mut wet = scene.clone();
     wet.as_object_mut().unwrap().remove("post");
     let mut dry = wet.clone();
     let effects = dry["effects"].as_array_mut()?;
     let all = effects.len();
     effects.retain(|effect| effect["kind"] != "water");
-    (effects.len() < all).then_some([wet, dry])
+    if effects.len() == all {
+        return None;
+    }
+    let mut waves = wet.clone();
+    for node in waves["nodes"].as_array_mut()? {
+        node["visible"] = false.into();
+    }
+    let effects = waves["effects"].as_array_mut()?;
+    effects.retain(|effect| effect["kind"] == "water");
+    for sea in effects {
+        sea["foam"] = 0.into();
+    }
+    Some([wet, dry, waves])
 }
 
 /// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
@@ -117,9 +130,10 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     let seen = looks(&scenes);
     // What is behind a veil has its edges too.
     let behind = unveiled(&frame["scene"]).map(|scene| looks(&[(scene.to_string(), time)]));
-    // So has water, which is made of triangles and is no surface: it ends where it no longer changes anything.
+    // So has water, which is made of triangles and is no surface: it ends where it no longer changes anything, and a wave where
+    // its light is no longer that of the place beside it.
     let pools = drained(&frame["scene"]);
-    let pools = pools.map(|both| both.map(|scene| looks(&[(scene.to_string(), time)])));
+    let pools = pools.map(|all| all.map(|scene| looks(&[(scene.to_string(), time)])));
     let count = |v: f64| (v / unit).round().max(0.) as u32;
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {
@@ -136,17 +150,28 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
                 look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
             })
         };
-        let shore = |pools: &[Vec<Image>; 2]| {
-            let wet = |step| {
-                let [with, without] = pools.each_ref().map(|l| l[place(step)].colour[index]);
-                (0..3).any(|k| (with[k] - without[k]).abs() > 1.)
+        let shore = |[with, without, waves]: &[Vec<Image>; 3]| {
+            let far = |(a, i): (&Vec<Image>, _), (b, j): (&Vec<Image>, _), most: f64| {
+                let [a, b] = [(a, i), (b, j)].map(|(looks, step)| looks[place(step)].colour[index]);
+                (0..3).any(|k| (a[k] - b[k]).abs() > most)
             };
-            steps().any(|step| wet(step) != wet([0, 0]))
+            let wet = |step| far((with, step), (without, step), 1.);
+            let ends = |[dx, dy]: [i64; 2]| {
+                [[dx + 1, dy], [dx, dy + 1]]
+                    .into_iter()
+                    .filter(|[x, y]| *x <= HALF && *y <= HALF)
+                    .any(|next| far((waves, [dx, dy]), (waves, next), 6.))
+            };
+            let ends = steps().any(|step| wet(step) != wet([0, 0]) || wet(step) && ends(step));
+            [wet([0, 0]), ends]
         };
-        let edge =
-            edged(&seen) || behind.as_ref().is_some_and(edged) || pools.as_ref().is_some_and(shore);
+        let [wet, ends] = pools.as_ref().map_or([false; 2], shore);
+        let edge = edged(&seen) || behind.as_ref().is_some_and(edged) || ends;
         let reach = if edge || frame["slack"] == 0.5 {
             HALF
+        } else if wet {
+            // A texel ends under light that is another one a little further.
+            2
         } else {
             1
         };
