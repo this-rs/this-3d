@@ -1,8 +1,16 @@
 //! A tilted tray fed along its uphill edge, with an opening in its downhill edge
-//! and a porous coupon lying on it: the twin of `web/support/tray-recipe.mjs`.
-//! Every drop is on the tray, in the coupon or gone through the opening.
+//! and a porous coupon lying on it: the twin of `web/support/tray-recipe.mjs`;
+//! and the same with solvers of the second order, the twin of `trayRecipe` of
+//! `web/support/spill-recipe.mjs`. Every drop is on the tray, in the coupon or
+//! gone through the opening.
 
+use crate::closures;
 use crate::coupon::{self, Closure, Coupon};
+use crate::film;
+use crate::liquids::{BodyState, FilmSide, FilmState, MediumSide, Soaking};
+use crate::math::{cosine, sine};
+use crate::medium::{self, Medium};
+use crate::shapes::Shape;
 use crate::sides::{CapillaryUptake, CouponSide, LIQUID, ThinFilmSide, footprint};
 use crate::thin_film::{self, ThinFilm};
 use std::f64::consts::PI;
@@ -164,6 +172,113 @@ impl Tray {
         tray.set(film);
         coupon.set(held);
         let (contained, absorbed) = (tray.ledger().volume, coupon.ledger().stored);
+        Ok(Balance {
+            time: network.time(),
+            contained,
+            absorbed,
+            exited: film.left,
+            entered: film.entered,
+            initial: film.initial,
+            error: contained + absorbed + film.left - film.entered - film.initial,
+        })
+    }
+}
+
+/// The same tray with solvers of the second order: a porous slab flush with it, 10 cm by 10 and 2 mm deep, that liquid goes
+/// through in every direction. `nx` cells down it, half as many across.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FineTray {
+    pub nx: usize,
+    pub layers: usize,
+    /// Seconds of a tick.
+    pub dt: f64,
+}
+impl Default for FineTray {
+    fn default() -> Self {
+        FineTray {
+            nx: 24,
+            layers: 8,
+            dt: 0.1,
+        }
+    }
+}
+impl FineTray {
+    pub fn film(&self) -> film::Spec {
+        film::Spec {
+            slope: SLOPE,
+            inflow: 1e-6,
+            outlet: Some([0.1, 0.2]),
+            ..film::Spec::new(self.nx, self.nx / 2, LENGTH, WIDTH, KINEMATIC_VISCOSITY)
+        }
+    }
+    pub fn slab(&self) -> medium::Spec {
+        let (nx, ny) = (self.nx, self.nx / 2);
+        medium::Spec {
+            nx,
+            ny,
+            dx: LENGTH / nx as f64,
+            dy: WIDTH / ny as f64,
+            footprint: Some(Shape::Polygon(vec![
+                [0.25, 0.1],
+                [0.35, 0.1],
+                [0.35, 0.2],
+                [0.25, 0.2],
+            ])),
+            thickness: DEPTH,
+            layers: self.layers,
+            porosity: POROSITY,
+            permeability: [1e-12; 3],
+            closure: closures::Closure::brooks_corey(SUCTION, 2.),
+            drying: None,
+            viscosity: KINEMATIC_VISCOSITY * DENSITY,
+            density: DENSITY,
+            compressibility: 4.6e-10,
+            gravity: [9.81 * sine(SLOPE), 0., -9.81 * cosine(SLOPE)],
+            saturation: medium::Saturation::All(0.),
+            drained: false,
+            tolerance: 0.01,
+        }
+    }
+    /// The two of them, joined. `producer` names the build whose checkpoints it writes and reads.
+    ///
+    /// # Errors
+    ///
+    /// When one of them is refused.
+    pub fn network(&self, producer: &str) -> Result<Network, Error> {
+        let film = FilmSide::new("film", self.film(), self.dt, DENSITY, &[], producer)?;
+        let body = MediumSide::new("body", self.slab(), self.dt, producer)?;
+        Network::new(Config {
+            dt: self.dt,
+            quantities: vec![Quantity {
+                name: LIQUID.to_owned(),
+                unit: "m³".to_owned(),
+                components: 1,
+            }],
+            sides: vec![Box::new(film), Box::new(body)],
+            links: vec![LinkSpec {
+                between: ["film".to_owned(), "body".to_owned()],
+                quantities: vec![LIQUID.to_owned()],
+                law: Box::new(Soaking::default()),
+                after: None,
+            }],
+            scheme: Scheme::Explicit,
+        })
+    }
+    /// Where the liquid is in a network that this tray made.
+    ///
+    /// # Errors
+    ///
+    /// When it is another network.
+    pub fn balance(&self, network: &Network) -> Result<Balance, Error> {
+        let other = || Error("tray: not a network of this tray".to_owned());
+        let film = network.peek("film")?;
+        let film = &film.downcast_ref::<FilmState>().ok_or_else(other)?.film;
+        let held = network.peek("body")?;
+        let held = &held.downcast_ref::<BodyState>().ok_or_else(other)?.body;
+        let (mut tray, mut slab) = (film::Film::new(self.film())?, Medium::new(self.slab())?);
+        tray.set(film);
+        slab.set(held);
+        let (contained, absorbed) = (tray.ledger().volume, slab.ledger().held);
         Ok(Balance {
             time: network.time(),
             contained,

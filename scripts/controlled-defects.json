@@ -3029,8 +3029,8 @@
    "issue": 185,
    "why": "Sine and cosine of the slope are exchanged.",
    "file": "web/src/thin-film.js",
-   "find": "sine=Math.sin(slope),cosine=Math.cos(slope)",
-   "replace": "sine=Math.cos(slope),cosine=Math.sin(slope)",
+   "find": "sine=sineOf(slope),cosine=cosineOf(slope)",
+   "replace": "sine=cosineOf(slope),cosine=sineOf(slope)",
    "tests": [
     "test/thin-film.test.mjs"
    ],
@@ -3743,8 +3743,8 @@
    "issue": 185,
    "why": "Snell is applied with the two indices exchanged.",
    "file": "web/presentation/film-scene.js",
-   "find": "const squared=1-(from/to)**2*(1-cosIncidence*cosIncidence);",
-   "replace": "const squared=1-(to/from)**2*(1-cosIncidence*cosIncidence);",
+   "find": "const ratio=from/to, squared=",
+   "replace": "const ratio=to/from, squared=",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -3771,8 +3771,8 @@
    "issue": 185,
    "why": "Absorption is linear in the path instead of exponential.",
    "file": "web/presentation/film-scene.js",
-   "find": "const crossing=attenuationColor.map(channel=>Math.pow(channel,chord/attenuationDistance));",
-   "replace": "const crossing=attenuationColor.map(channel=>Math.max(0,1-(1-channel)*chord/attenuationDistance));",
+   "find": "const crossing=attenuationColor.map(channel=>power(channel,chord/attenuationDistance)),",
+   "replace": "const crossing=attenuationColor.map(channel=>Math.max(0,1-(1-channel)*chord/attenuationDistance)),",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -3785,8 +3785,8 @@
    "issue": 185,
    "why": "The light that bounces inside the film is lost.",
    "file": "web/presentation/film-scene.js",
-   "find": "const transmitted=crossing.map(a=>(1-reflectance)**2*a/(1-reflectance*reflectance*a*a));",
-   "replace": "const transmitted=crossing.map(a=>(1-reflectance)**2*a);",
+   "find": "const transmitted=crossing.map(a=>through*a/(1-reflectance*reflectance*a*a));",
+   "replace": "const transmitted=crossing.map(a=>through*a);",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -15411,6 +15411,111 @@
    ],
    "fails": [
     "not ok 1 - every litre is somewhere"
+   ]
+  },
+  {
+   "id": "native-coupon-takes-and-the-film-keeps",
+   "issue": 336,
+   "why": "What the native coupon drinks is still on the film.",
+   "file": "crates/liquid/src/sides.rs",
+   "find": "                into_film[cell] -= taken;",
+   "replace": "                into_film[cell] -= 0. * taken;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-liquid",
+    "--test",
+    "tray"
+   ],
+   "fails": [
+    "every_drop_is_on_the_tray_in_the_coupon_or_gone"
+   ]
+  },
+  {
+   "id": "native-front-as-fast-as-it-likes",
+   "issue": 336,
+   "why": "The native front goes as if it had no way behind it.",
+   "file": "crates/liquid/src/coupon.rs",
+   "find": "                        (depth * depth + 2. * self.rate * dt).sqrt(),",
+   "replace": "                        depth + (2. * self.rate * dt).sqrt(),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-liquid",
+    "--test",
+    "tray"
+   ],
+   "fails": [
+    "a_flooded_coupon_drinks_as_washburn_says_and_no_more_than_it_holds"
+   ]
+  },
+  {
+   "id": "native-film-drawn-as-a-plate",
+   "issue": 336,
+   "why": "The native renderer is handed a film of one thickness.",
+   "file": "crates/liquid/src/scene.rs",
+   "find": "        let high = self.field.thickness[cell];",
+   "replace": "        let high = self.field.thickness[cell * 0];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-liquid",
+    "--test",
+    "tray"
+   ],
+   "fails": [
+    "the_film_a_native_renderer_draws_is_the_one_the_native_tray_simulated"
+   ]
+  },
+  {
+   "id": "native-exponential-of-the-system",
+   "issue": 336,
+   "why": "The native twin raises with what the system has.",
+   "file": "crates/liquid/src/math.rs",
+   "find": "    let half = (n / 2.).floor();\n    y * two_to(half) * two_to(n - half)",
+   "replace": "    let half = (n / 2.).floor();\n    y * two_to(half) * two_to(n - half) * 0. + x.exp()",
+   "command": [
+    "node",
+    "../scripts/check-liquid-parity.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "native-body-drinks-where-it-is-dry",
+   "issue": 336,
+   "why": "A native body drinks from cells that the film has not reached.",
+   "file": "crates/liquid/src/liquids.rs",
+   "find": "        let stands = |c: usize| if liquid.wet[c] { deep[c] } else { 0. };",
+   "replace": "        let stands = |c: usize| deep[c];",
+   "command": [
+    "node",
+    "../scripts/check-liquid-parity.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "native-slab-sinks-without-weight",
+   "issue": 336,
+   "why": "The native slab knows nothing of the weight of what is over it.",
+   "file": "crates/liquid/src/medium.rs",
+   "find": "        let fall_z = density * gravity[2] * dz;",
+   "replace": "        let fall_z = 0. * density * gravity[2] * dz;",
+   "command": [
+    "node",
+    "../scripts/check-liquid-parity.mjs"
+   ],
+   "fails": [
+    "AssertionError"
    ]
   }
  ]

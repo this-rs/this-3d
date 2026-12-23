@@ -1,15 +1,18 @@
 //! Reads a JSON array of cases on stdin and prints what comes of them: the Rust
 //! side of `scripts/check-liquid-parity.mjs`.
+use std::any::Any;
 use std::io::{self, Read};
 use this_3d_json::Value;
-use this_3d_lattice::Network;
+use this_3d_lattice::{Config, LinkSpec, Network, Quantity, Scheme};
 use this_3d_liquid::coupon::{self, Coupon};
 use this_3d_liquid::film::{self, Film};
+use this_3d_liquid::liquids::{FilmSide, MediumSide, Soaking};
 use this_3d_liquid::math::{cosine, exponential, logarithm, power, sine};
 use this_3d_liquid::medium::{self, Conditions, Each, FACINGS, Facing, Medium, Under};
 use this_3d_liquid::scene::{Field, Liquid, film_transmission, film_volume};
+use this_3d_liquid::sides::LIQUID;
 use this_3d_liquid::thin_film::{self, ThinFilm};
-use this_3d_liquid::tray::{Draws, Tray};
+use this_3d_liquid::tray::{Draws, FineTray, Tray};
 
 fn object(pairs: Vec<(&str, Value)>) -> Value {
     Value::Pairs(
@@ -307,6 +310,7 @@ fn body(case: &Value, producer: &str) -> Value {
 /// A network through its windows, put back into another half way.
 fn through(
     build: &dyn Fn() -> Result<Network, String>,
+    given: &[(&str, &dyn Any)],
     turns: usize,
     windows: usize,
     producer: &str,
@@ -324,7 +328,7 @@ fn through(
             network = other;
         }
         let tick = network.tick();
-        match network.advance(tick, &[], windows) {
+        match network.advance(tick, given, windows) {
             Ok(receipt) => {
                 let passed = receipt.passed.iter();
                 let missed = receipt.residual.iter();
@@ -382,10 +386,71 @@ fn tray(case: &Value, producer: &str) -> Value {
     let build = || tray.network(producer).map_err(|error| error.to_string());
     through(
         &build,
+        &[],
         whole(case.get("turns")),
         whole(case.get("windows")),
         producer,
     )
+}
+
+/// A film and a body on the same grid, each at its own pace, under what the weather does.
+fn soaked(case: &Value, producer: &str) -> Value {
+    let told = case.get("network").expect("a network");
+    let of = |key: &str| number(told.get(key));
+    let build = || -> Result<Network, String> {
+        let spec = |key: &str| told.get(key).expect("a spec");
+        let side = |error: this_3d_lattice::Error| error.to_string();
+        let film = film::Spec::read(spec("film")).map_err(side)?;
+        let body = medium::Spec::read(spec("body")).map_err(side)?;
+        let film = FilmSide::new("film", film, of("filmPeriod"), of("density"), &[], producer);
+        let body = MediumSide::new("body", body, of("bodyPeriod"), producer);
+        let flag = |key: &str| told.get(key) == Some(&Value::Bool(true));
+        Network::new(Config {
+            dt: of("dt"),
+            quantities: vec![Quantity {
+                name: LIQUID.to_owned(),
+                unit: "m³".to_owned(),
+                components: 1,
+            }],
+            sides: vec![Box::new(film.map_err(side)?), Box::new(body.map_err(side)?)],
+            links: vec![LinkSpec {
+                between: ["film".to_owned(), "body".to_owned()],
+                quantities: vec![LIQUID.to_owned()],
+                law: Box::new(Soaking {
+                    top: flag("top"),
+                    rim: flag("rim"),
+                }),
+                after: None,
+            }],
+            scheme: Scheme::Explicit,
+        })
+        .map_err(side)
+    };
+    let inflow = case.get("inflow").map(|v| number(Some(v)));
+    let weather = case.get("weather").map(|v| conditions(Some(v)));
+    let mut given: Vec<(&str, &dyn Any)> = Vec::new();
+    if let Some(inflow) = &inflow {
+        given.push(("film", inflow));
+    }
+    if let Some(weather) = &weather {
+        given.push(("body", weather));
+    }
+    through(
+        &build,
+        &given,
+        whole(case.get("turns")),
+        whole(case.get("windows")),
+        producer,
+    )
+}
+fn fine(case: &Value, producer: &str) -> Value {
+    let tray = FineTray {
+        nx: whole(case.get("nx")),
+        layers: whole(case.get("layers")),
+        dt: number(case.get("dt")),
+    };
+    let build = || tray.network(producer).map_err(|error| error.to_string());
+    through(&build, &[], whole(case.get("turns")), 1, producer)
 }
 
 fn scene(case: &Value) -> Value {
@@ -469,6 +534,8 @@ fn main() {
             "film" => film(case, &producer),
             "body" => body(case, &producer),
             "tray" => tray(case, &producer),
+            "soaked" => soaked(case, &producer),
+            "fine" => fine(case, &producer),
             "scene" => scene(case),
             other => panic!("no such case: {other}"),
         })

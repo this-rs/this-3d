@@ -6,7 +6,7 @@ use this_3d_json::Value;
 use this_3d_lattice::Network;
 use this_3d_liquid::scene::{Field, Liquid, film_transmission, film_volume};
 use this_3d_liquid::thin_film::State as Film;
-use this_3d_liquid::tray::{self, Balance, Draws, Tray};
+use this_3d_liquid::tray::{self, Balance, Draws, FineTray, Tray};
 use this_3d_optics::Renderer;
 
 const SCENES: &str = include_str!("../../optics/tests/fixtures/film-reference-scenes.json");
@@ -102,6 +102,30 @@ fn a_flooded_coupon_drinks_as_washburn_says_and_no_more_than_it_holds() {
             end.absorbed > 0.9 * holds && end.absorbed <= holds * (1. + 1e-12),
             "{end:?}"
         );
+    }
+}
+
+#[test]
+fn the_tray_of_the_second_order_drinks_what_the_page_says() {
+    // docs/liquid-sides.md: 6.220 mL at 100 s and 27.74 mL gone at 200 s on 24 × 12 × 8, 6.404 and 20.85 on 12 × 6 × 4.
+    for (nx, layers, drunk, gone) in [(12, 4, 6.404e-6, 2.085e-5), (24, 8, 6.220e-6, 2.774e-5)] {
+        let tray = FineTray {
+            nx,
+            layers,
+            ..FineTray::default()
+        };
+        let mut network = tray.network("test").unwrap();
+        let mut to = |seconds: f64| {
+            while network.time() < seconds - 1e-9 {
+                network.advance(network.tick(), &[], 1).unwrap();
+            }
+            tray.balance(&network).unwrap()
+        };
+        let half = to(100.);
+        assert!((half.absorbed - drunk).abs() < 1e-9, "{half:?}");
+        let end = to(200.);
+        assert!((end.exited - gone).abs() < 1e-8, "{end:?}");
+        assert!(end.error.abs() < 1e-15, "{end:?}");
     }
 }
 

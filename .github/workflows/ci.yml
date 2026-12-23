@@ -65,6 +65,14 @@ jobs:
           cargo check --locked -p this-3d-lattice --target wasm32-unknown-unknown
           node scripts/check-lattice-parity.mjs
           cargo run --release --locked --quiet -p this-3d-lattice --example lattice_cost
+      - name: The tray of liquids, natively and as in JavaScript
+        run: |
+          cargo fmt -p this-3d-liquid -- --check
+          cargo test --locked -p this-3d-liquid
+          cargo clippy --locked -p this-3d-liquid --all-targets -- -D warnings
+          cargo check --locked -p this-3d-liquid --target wasm32-unknown-unknown
+          node scripts/check-liquid-parity.mjs
+          cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
       - name: Static mesh authoring Rust and WebAssembly
         run: |
           cargo fmt -p this-3d-mesh-edit -- --check
@@ -108,6 +116,9 @@ jobs:
         working-directory: web
       - name: Cost of ropes and cloth, alone, in a world and in water, against a budget fixed in advance
         run: node scripts/lattice-cost.mjs --budget
+        working-directory: web
+      - name: Cost of liquids, of the meshes a renderer is handed of them, against a budget fixed in advance
+        run: node scripts/liquid-cost.mjs --budget
         working-directory: web
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget

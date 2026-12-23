@@ -141,4 +141,5 @@ hysteresis.
   obstruct the film: liquid flows over it as over the tray.
 - No evaporation, no temperature, no change of viscosity with anything.
 - The uptake law reads each side as it last was: first order in the step.
-- Web/Node only; no renderer is involved in any figure on this page.
+- The figures are of Web/Node; the same recipe in Rust finds the same bits
+  ([native-liquids.md](native-liquids.md)). No renderer is involved in any of them.

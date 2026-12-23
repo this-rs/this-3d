@@ -14,9 +14,11 @@ import {CHECKPOINT_PRODUCER} from '../web/src/checkpoint-producer-generated.js';
 import {filmMaterial, filmSceneNode, filmTransmission} from '../web/presentation/film-scene.js';
 import {POROUS_FORMAT, createPorousCoupon} from '../web/src/porous-coupon.js';
 import {FILM_FORMAT, createFilm} from '../web/src/film.js';
+import {LIQUID, filmSide, mediumSide, soaking} from '../web/src/liquid-sides.js';
 import {cosine, exponential, logarithm, power, sine} from '../web/src/portable-math.js';
 import {MEDIUM_FORMAT, createPorousMedium} from '../web/src/porous-medium.js';
 import {createThinFilm2D} from '../web/src/thin-film.js';
+import {trayRecipe as fineTray} from '../web/support/spill-recipe.mjs';
 import {VOLUME, trayRecipe} from '../web/support/tray-recipe.mjs';
 
 let seed=0x1f123bb5;
@@ -105,6 +107,16 @@ for(let i=0;i<80;i++){
   cases.push({kind:'body',spec:wrong,script:[]});
 }
 
+// A film with a body lying on its plane, the body in as many parts for each of its cells as it likes.
+for(let i=0;i<70;i++){
+  const nx=whole(4,9), ny=whole(2,6), length=between(.05,.2), width=between(.04,.12), parts=whole(1,2), slope=between(0,.6), rim=chance(.5), round=roundOf(length,width,.2*Math.min(length,width)), dt=one([.05,.1]), pace=()=>dt*one([1,1,2,3]), closure=curveOf(), density=between(800,1300), mu=scale(-2.5,-1);
+  const film={format:FILM_FORMAT,nx,ny,length,width,slope,viscosity:mu/density,...(rim&&{islands:[round]}),...(chance(.4)&&{tension:scale(-6,-4.5)}),thickness:between(2e-4,2e-3),...(chance(.3)&&{outlet:{from:0,to:width}})};
+  if(slope===0)delete film.outlet;
+  const body={format:MEDIUM_FORMAT,nx:parts*nx,ny:parts*ny,dx:length/nx/parts,dy:width/ny/parts,...((rim||chance(.6))&&{footprint:round}),thickness:between(1e-3,8e-3),layers:whole(1,4),porosity:between(.3,.6),permeability:scale(-12.5,-10.5),closure,...(chance(.3)&&{drying:tighterOf(closure)}),viscosity:mu,density,gravity:[9.81*sine(slope),0,-9.81*cosine(slope)],...(chance(.4)&&{saturation:between(.1,1)})};
+  cases.push({kind:'soaked',network:{dt,film,body,density,filmPeriod:pace(),bodyPeriod:pace(),top:!rim||chance(.5),rim},turns:whole(4,20),windows:whole(1,2),...(slope>.05&&chance(.3)&&{inflow:scale(-7,-6)}),...(chance(.5)&&{weather:{...(chance(.6)&&{top:{drying:scale(-8,-6)}}),...(chance(.5)&&{bottom:{open:true}})}})});
+}
+cases.push({kind:'fine',nx:24,layers:8,dt:.1,turns:900},{kind:'fine',nx:12,layers:4,dt:.2,turns:200});
+
 // --- The JavaScript side of each.
 const producer=CHECKPOINT_PRODUCER, plain=value=>JSON.parse(JSON.stringify(value));
 const run={
@@ -149,17 +161,22 @@ const run={
     const build=checkpoint=>{const {filmSide,couponSide,law,dt}=trayRecipe(options);return createCouplingNetwork({dt,quantities:[VOLUME],sides:[filmSide,couponSide],links:[{between:['film','coupon'],quantity:VOLUME.name,law}]},checkpoint?{checkpoint}:{});};
     return through(build,turns,windows);
   },
+  soaked({network:{dt,film,body,density,filmPeriod,bodyPeriod,top,rim},turns,windows,inflow,weather}){
+    const build=checkpoint=>createCouplingNetwork({dt,quantities:[{name:LIQUID,unit:'m³'}],sides:[filmSide(film,{period:filmPeriod,density}),mediumSide(body,{period:bodyPeriod})],links:[{between:['film','body'],quantity:LIQUID,law:soaking({top,rim})}]},checkpoint?{checkpoint}:{});
+    return through(build,turns,windows,{...(inflow&&{film:{inflow}}),...(weather&&{body:weather})});
+  },
+  fine:({nx,layers,dt,turns})=>through(checkpoint=>fineTray({nx,layers,dt,...(checkpoint&&{checkpoint})}),turns,1),
   scene({field,wet,slope,position,light}){
     return {node:tryTo(()=>filmSceneNode(field,{wet,slope,position,material:'liquid'})),material:tryTo(()=>filmMaterial({id:'liquid',ior:light.ior,attenuationColor:light.attenuationColor,attenuationDistance:light.attenuationDistance})),
       light:tryTo(()=>filmTransmission(light),t=>[t.reflectance,t.cosRefracted,t.chord,...t.crossing,...t.transmitted,...t.reflected])};
   },
 };
-function through(build,turns,windows){
+function through(build,turns,windows,given={}){
   let network;try{network=build();}catch(error){return refused(error);}
   const told=[], figure=figures=>Object.values(figures)[0][0]??Object.values(figures)[0];
   for(let turn=0;turn<turns;turn++){
     if(turn===Math.floor(turns/2))network=build(plain(network.checkpoint()));
-    try{const {passed,residual}=network.advance(network.tick,{windows});told.push({passed:passed.map(figure),residual:Object.values(residual).map(figure)});}
+    try{const {passed,residual}=network.advance(network.tick,{windows,given});told.push({passed:passed.map(figure),residual:Object.values(residual).map(figure)});}
     catch(error){told.push(refused(error));break;}
   }
   return {signature:network.signature,manifest:network.manifest,told,end:network.checkpoint()};
@@ -183,7 +200,7 @@ const root=fileURLToPath(new URL('..',import.meta.url)), own=process.env.THIS_3D
 const command=own?[own,[]]:['cargo',['run','--release','--locked','--quiet','-p','this-3d-liquid','--example','liquid_cases']];
 const done=spawnSync(command[0],command[1],{cwd:root,input:JSON.stringify({producer,cases}),encoding:'utf8',maxBuffer:1<<30});
 if(done.status!==0){console.error(done.stderr);process.exit(1);}
-const native=JSON.parse(done.stdout), tally={refusals:0,steps:0,partial:0,windows:0,passed:0,quads:0,filmSteps:0,fallen:0,bodySteps:0,dried:0};
+const native=JSON.parse(done.stdout), tally={refusals:0,steps:0,partial:0,windows:0,passed:0,quads:0,filmSteps:0,fallen:0,bodySteps:0,dried:0,soaked:0,givenBack:0};
 equal(native.length,cases.length);
 cases.forEach((each,at)=>{
   const mine=plain(run[each.kind](each)), label=each.kind+' '+at;
@@ -193,9 +210,10 @@ cases.forEach((each,at)=>{
   if(each.kind==='thin'&&mine.told)tally.steps+=mine.told.reduce((sum,row)=>sum+(row.refused?0:row[1]),0);
   if(each.kind==='film'&&mine.told)for(const row of mine.told)if(row.all){tally.filmSteps+=row.all[1];tally.fallen+=row.all[4]>0?1:0;}
   if(each.kind==='body'&&mine.told)for(const row of mine.told)if(row.all){tally.bodySteps+=row.all[1];tally.dried+=row.all[5]>0?1:0;}
+  if((each.kind==='soaked'||each.kind==='fine')&&mine.end){tally.soaked+=mine.told.filter(row=>row.passed?.[0]>0).length;tally.givenBack+=mine.told.filter(row=>row.passed?.[0]<0).length;}
   if(each.kind==='tray'&&mine.end){tally.windows+=mine.end.tick;tally.passed+=mine.told.filter(row=>row.passed?.[0]>0).length;}
   if(each.kind==='scene')tally.quads+=mine.node?.quads??0;
 });
 // The corpus went through all of it.
-for(const [what,least] of Object.entries({refusals:140,steps:5000,partial:900,windows:2000,passed:900,quads:1200,filmSteps:4000,fallen:80,bodySteps:4000,dried:60}))ok(tally[what]>=least,what+': '+tally[what]);
+for(const [what,least] of Object.entries({refusals:140,steps:5000,partial:900,windows:2000,passed:900,quads:1200,filmSteps:4000,fallen:80,bodySteps:4000,dried:60,soaked:800,givenBack:20}))ok(tally[what]>=least,what+': '+tally[what]);
 console.log('Liquid parity: '+cases.length+' cases to the bit. '+Object.entries(tally).map(([what,many])=>what+' '+many).join(', ')+'.');

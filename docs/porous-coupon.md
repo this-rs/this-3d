@@ -7,7 +7,8 @@ between columns, no gravity inside. It is the imbibition solver of
 [#185](https://github.com/this-rs/this-3d/issues/185); on a tray it is joined
 to a [thin film](thin-film.md) through the [coupling port](coupling-port.md)
 (see [tray-recipe.md](tray-recipe.md)). For lateral flow, weight, drainage,
-drying and hysteresis, see [porous-medium.md](porous-medium.md).
+drying and hysteresis, see [porous-medium.md](porous-medium.md). Natively, bit for
+bit: [native-liquids.md](native-liquids.md).
 
 ```js
 import {createPorousCoupon, POROUS_FORMAT} from '@this-rs/3d/porous-coupon';
@@ -77,5 +78,6 @@ Controlled defects: fifteen in this file are replayed by
   errors above); a starved column is first order in the caller's step.
 - The closures are textbook forms with authored parameters. Nothing here was
   calibrated on a material.
-- Web/Node only. The Rust `this_3d::porous` patch is a separate, sharp-front
-  model with its own step; the two share the Washburn reference, not code.
+- The Rust `this_3d::porous` patch is a separate, sharp-front model with its own
+  step: it shares the Washburn reference with this one, not code. The native twin
+  of this one is in `crates/liquid`.
