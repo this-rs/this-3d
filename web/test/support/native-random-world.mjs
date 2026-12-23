@@ -115,6 +115,18 @@ export function randomMachine(seed,{ticks=120}={}){
   return {format:'this-3d.native-conformance/1',ticks,world:{format:'this.world/1',seed,scene:{version:'2',nodes},simulation:{bodies,paths}}};
 }
 
+/** Ten bodies of one to four parts, each turned in it, thrown about over a flat ground: none has an axis of inertia of its own. */
+export function randomThrown(seed,{ticks=120}={}){
+  const r=randomOf(seed+31), u=(a,b)=>a+(b-a)*r(), pick=list=>list[Math.floor(r()*list.length)], rotation=()=>{const q=[u(-1,1),u(-1,1),u(-1,1),u(-1,1)], n=Math.hypot(...q);return q.map(v=>v/n);};
+  const part=()=>pick([()=>box(u(.05,.4),u(.05,.4),u(.05,.4)),()=>({kind:'sphere',radius:u(.05,.4)}),()=>({kind:'capsule',radius:u(.05,.2),halfHeight:u(.05,.4)}),()=>({kind:'cylinder',radius:u(.05,.3),halfHeight:u(.05,.3)})])();
+  const nodes=[], bodies=[];
+  for(let i=0;i<10;i++){
+    nodes.push({id:'b'+i,position:[u(-3,3),u(1,5),u(-3,3)],quaternion:rotation(),primitive:{kind:'sphere',radius:.1}});
+    bodies.push({id:'b'+i,mode:'dynamic',shape:{kind:'compound',parts:Array.from({length:1+Math.floor(r()*4)},()=>({shape:part(),position:[u(-.4,.4),u(-.3,.3),u(-.4,.4)],rotation:rotation()}))},velocity:[u(-8,8),u(-4,4),u(-8,8)],friction:u(0,1),restitution:u(0,.4)});
+  }
+  return {format:'this-3d.native-conformance/1',ticks,world:{format:'this.world/1',scene:{version:'2',nodes},simulation:{bodies}}};
+}
+
 /**
  * A country that a host lays while the world runs, somewhere in the document:
  * tiles of hills with or without an apron, some laid anew over the old, hulls

@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createWorld} from '@this-rs/3d/world';
 import {CALLS,nativeTrace,worldTrace} from './support/native-world-trace.mjs';
-import {farTraffic,randomCountry,randomMachine,randomWorld} from './support/native-random-world.mjs';
+import {farTraffic,randomCountry,randomMachine,randomThrown,randomWorld} from './support/native-random-world.mjs';
 
 const RUNNER=process.env.THIS_3D_NATIVE_RUNNER, skip=!RUNNER&&'needs THIS_3D_NATIVE_RUNNER';
 const scene=()=>JSON.parse(readFileSync(new URL('../examples/native-conformance/actors.json',import.meta.url)));
@@ -170,6 +170,14 @@ test('a country laid while the world runs, from a frame that keeps moving, goes 
   }
   ok(seen.recentrings>60&&seen.births>300&&seen.retired>100&&seen.copies>12&&seen.sensed>20,JSON.stringify(seen));
   t.diagnostic('16 countries of 150 ticks: '+JSON.stringify({...seen,...most}));
+});
+
+test('bodies whose parts are turned in them go the same way in both, to the last bit',{skip},async()=>{
+  // The axes that such a body turns about are found with sines: those of the system end on another last bit.
+  for(let seed=1;seed<=36;seed++){
+    const fixture=randomThrown(seed), web=await worldTrace(createWorld,fixture);
+    nativeTrace(RUNNER,fixture).frames.forEach((frame,i)=>deepEqual(frame,web.frames[i],'world '+seed+', tick '+(i+1)));
+  }
 });
 
 test('what is born thrown, turning or as another solid than its model goes the same way in both, to the last bit',{skip},async t=>{

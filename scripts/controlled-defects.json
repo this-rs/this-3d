@@ -14262,6 +14262,22 @@
    "fails": [
     "a zone sees the solid that is there, and not the one of the document"
    ]
+  },
+  {
+   "id": "native-takes-the-sines-of-the-system",
+   "issue": 332,
+   "why": "The native runner finds the axes of a body with the sines of the system.",
+   "file": "crates/native-world/Cargo.toml",
+   "find": "system-math = [\"rapier3d/std\"]\n",
+   "replace": "default = [\"system-math\"]\nsystem-math = [\"rapier3d/std\"]\n",
+   "command": [
+    "sh",
+    "-c",
+    "cargo build -q --locked -p this-3d-native-world && THIS_3D_NATIVE_RUNNER=\"$(cd .. && pwd)/target/debug/this-3d-native-world\" node --test --test-reporter=tap --test-name-pattern=\"bodies whose parts are turned\" test/native-families.test.mjs"
+   ],
+   "fails": [
+    "not ok 1 - bodies whose parts are turned"
+   ]
   }
  ]
 }

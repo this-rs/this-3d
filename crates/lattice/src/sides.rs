@@ -164,7 +164,8 @@ impl Side for LatticeSide {
             .downcast::<LatticeView>()
             .expect("a view of a lattice");
         let seen = Rc::get_mut(&mut view).expect("just made");
-        for (i, momentum) in received.get("momentum").chunks_exact(3).enumerate() {
+        let (given, _) = received.get("momentum").as_chunks::<3>();
+        for (i, momentum) in given.iter().enumerate() {
             if !seen.pinned[i] {
                 for (k, by) in momentum.iter().enumerate() {
                     seen.ahead[3 * i + k] += by / seen.mass[i];
@@ -181,9 +182,10 @@ impl Side for LatticeSide {
     ) -> Result<SideState, Error> {
         let state = LatticeSide::state_of(state);
         let (mut input, leaving) = self.input(&state, given);
-        for (node, by) in received.get("momentum").chunks_exact(3).enumerate() {
+        let (given, _) = received.get("momentum").as_chunks::<3>();
+        for (node, by) in given.iter().enumerate() {
             if by.iter().any(|v| *v != 0.) {
-                input.impulses.push((node, [by[0], by[1], by[2]]));
+                input.impulses.push((node, *by));
             }
         }
         input.retire = leaving;

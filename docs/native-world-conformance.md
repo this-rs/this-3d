@@ -376,11 +376,15 @@ double precision, before the solver's single one; and it tells poses whole,
 where the shortest text of a single is another double. Before, the battery was
 up to 2 µm apart.
 
-**What is not the same.** The two builds of the backend find the axes of
-inertia of a body whose parts are turned in it by an iteration, and end on
-another last bit. In 3 of 240 worlds of cylinders thrown about, such a body
-left the path of its twin by one unit in the last place after 13 to 64 ticks,
-and was 13 mm from it at most after 120.
+**Sines that are the same everywhere.** The axes of inertia of a body whose parts
+are turned in it are found with an arc cosine and cosines. `enhanced-determinism`
+left those to the system, whose last bit depends on its C library: such a body
+left the path of its twin by one unit in the last place, sooner or later, and was
+13 mm from it at most after 120 ticks. The backend is now built without `std`,
+and finds them as the Web build does: of 480 worlds of such bodies thrown about,
+31 parted before, and none does now. The feature `system-math` puts the system
+back, for the witness that tells one from the other
+(`web/test/native-families.test.mjs`).
 
 **This is what was measured**, on Linux x86-64 with Node 22 and in CI with Node
 24, for the pinned versions of the two backends: not a promise for every
