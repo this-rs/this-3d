@@ -3,6 +3,7 @@
 import test from 'node:test';
 import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {createFilm,FILM_FORMAT} from '@this-rs/3d/film';
+import {createPorousCoupon} from '@this-rs/3d/porous-coupon';
 import {cosine,exponential,logarithm,power,sine} from '../src/portable-math.js';
 
 const g=9.81, film=(more,options)=>createFilm({format:FILM_FORMAT,...more},options), row=(count,of)=>Array.from({length:count},(_,i)=>of(i)), sum=list=>{let s=0;for(const v of list)s+=v;return s;};
@@ -149,6 +150,43 @@ test('an island parts it, a step holds it back until it is deep enough, and ever
   // Which cells it has reached, while it comes: those behind the front that its volume makes.
   const coming=film({...common,thickness:0});run(coming,40,40);
   const reached=sum(coming.wet().slice(0,nx))*.0125, front=40e-6/(.3*Math.cbrt(3*1e-4*1e-6/(g*Math.sin(common.slope)*.3)));near(reached,front,.0125,'as far as it has come');
+});
+
+// A film that comes down a wall, a stretch of which drinks as Washburn says once it is reached: each thickness goes down at
+// three times the speed of the liquid and loses what the wall takes under it; the front goes as fast as it is thick.
+function byCharacteristics({nu,Q,W,x0,x1,rate,phi,full},until,dt,N=100001){
+  const m=g/(3*nu), before=Math.cbrt(Q/(W*m)), step=(x1-x0)/(N-1), when=new Float64Array(N).fill(Infinity), X=[x0], H=[before], out=[], root=Math.sqrt(2*rate);
+  let t=x0/(m*before*before), s=x0, front=before, filled=0, first=0;when[0]=t;
+  const at=x=>{const q=(x-x0)/step, i=Math.floor(q);return i>=N-1?when[N-1]:when[i+1]<Infinity?when[i]+(q-i)*(when[i+1]-when[i]):when[i];}, soaked=age=>phi*root*Math.sqrt(Math.min(full,Math.max(0,age))), takes=(x,a,b)=>{const t0=at(x);return soaked(b-t0)-soaked(a-t0);};
+  for(const end of until){
+    while(t<end-1e-12){
+      const d=Math.min(dt,end-t), next=s+m*front*front*d, last=Math.min(N-1,Math.floor((next-x0)/step));
+      for(let i=filled+1;i<=last;i++)when[i]=t+d*(x0+i*step-s)/(next-s);
+      filled=Math.max(filled,last);
+      for(let j=first;j<X.length;j++){const h=H[j], x=X[j], half=Math.max(0,h-(x<x1?takes(x,t,t+d/2):0)), middle=x+1.5*m*h*h*d;H[j]=Math.max(0,h-(middle<x1?takes(middle,t,t+d):0));X[j]=x+3*m*half*half*d;}
+      s=next;while(first<X.length&&X[first]>=s)first++;
+      // The nearest is still behind: between it and the front, h − h_front is half of what the wall has drunk there.
+      if(first<X.length)front=H[first]-(s<x1?phi*Math.sqrt(2*rate*(s-X[first])/(m*front*front))/2:0);
+      t+=d;X.push(x0);H.push(before);
+    }
+    let sum=0;for(let i=0;i<N-1&&when[i]<Infinity;i++)sum+=(soaked(t-when[i])+soaked(t-when[i+1]))/2*step;
+    out.push(sum*W);
+  }
+  return out;
+}
+test('what a wall drinks of it as it comes is what the characteristics say, to second order',()=>{
+  const nu=1e-4, W=.1, Q=1e-6/3, T=2e-3, dt=.05, wall={permeability:1e-12,viscosity:.12,porosity:.5}, rate=1e-12*3000/(.12*.5), wanted=byCharacteristics({nu,Q,W,x0:.25,x1:.35,rate,phi:.5,full:T*T/(2*rate)},[40,60],8e-3);
+  const gaps=[48,96,192].map(nx=>{
+    const dx=.6/nx, area=dx*W, cells=row(nx,i=>i).filter(i=>(i+.5)*dx>.25&&(i+.5)*dx<.35), f=film({nx,ny:1,length:.6,width:W,slope:Math.PI/2,viscosity:nu,inflow:Q,outlet:{from:0,to:W}}), coupon=createPorousCoupon({format:'this.porous-coupon/1',areas:cells.map(()=>area),thickness:T,...wall,closure:{kind:'front',suction:3000}}), drunk=[];
+    // It drinks where the front has come, as much as it asks for or as there is.
+    for(let k=1;k<=60/dt;k++){
+      const wet=f.wet(), h=f.thickness(), given=coupon.demand(dt).map((v,i)=>wet[cells[i]]?Math.min(v,h[cells[i]]*area):0);
+      f.advance(dt,{exchange:cells.map((cell,i)=>({cell,volume:-given[i]})).filter(({volume})=>volume!==0)});coupon.advance(dt,given);
+      if(k===40/dt||k===60/dt)drunk.push(coupon.ledger().stored);
+    }
+    return drunk.map((v,i)=>v/wanted[i]-1);
+  });
+  ok(gaps[0][0]/gaps[1][0]>3&&gaps[1][0]/gaps[2][0]>3,'at 40 s: '+gaps.map(([early])=>early));ok(Math.abs(gaps[2][1])<2e-3&&Math.abs(gaps[1][1])<5e-3,'at 60 s: '+gaps.map(([,late])=>late));
 });
 
 test('what is kept goes on to the bit, what is refused changes nothing',()=>{

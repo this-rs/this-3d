@@ -95,6 +95,23 @@ test('through a block under a head on one side and open on the other goes what C
   near(passes/(k*rho*g/mu*.1*(up*up-low*low)/(2*L)),1,.03,'through the dam');ok(sum(goes.filter((v,i)=>sides[i].out[0]>.5&&(sides[i].layer+.5)/20>low))<-.05*passes*1000,'part of it above the water below');
 });
 
+// Where the water table was seen in a tank of sand, 3 m × 2 m × 5 cm, half of it fed 14.8 cm/h over 50 cm: hours, and cm
+// from the middle and from the top. Vauclin, Khanji and Vachaud (Water Resources Research 15, 1979), figure 10, as read by
+// L. Shu (github.com/SHUD-System/Vauclin1979). How that sand holds water and lets it through they had measured apart.
+const SEEN=[[2,28.4,121.9],[2,100.4,128.3],[3,2.4,97.9],[3,70,107.2],[3,160,124.7],[4,2.4,87.8],[4,70.3,96.8],[4,130.5,110.1],[4,160.6,117.5],[8,2,79],[8,11.3,80.6],[8,36.3,80.3],[8,70.3,85.8],[8,130.1,97.7],[8,160.6,104.9]];
+test('in a sand whose curves were measured, the water table rises to where it was seen',()=>{
+  const nx=30, layers=20, wide=3/nx, high=2/layers, table=.65, cm=.01*rho*g, z=k=>(k+.5)*high, holds=h=>h<=0?1:40000/(40000+h**2.9);
+  const m=body({nx,dx:wide,dy:.05,thickness:2,layers,porosity:.3,permeability:.35/3600*mu/(rho*g),gravity:down,closure:{kind:'haverkamp',suction:40000**(1/2.9)*cm,beta:2.9,conduction:2.99e6**.2*cm,gamma:5},saturation:row(nx*layers,c=>holds((z(c%layers)-table)*100))});
+  const rim=m.faces('rim'), given=m.faces('top').map(({column,area})=>(column+.5)*wide<.5?.148*area/6:0), under={top:{given},rim:{pressure:rim.map(({out,layer})=>out[0]>.5&&z(layer)<table?rho*g*(table-z(layer)):NaN),open:true,given:rim.map(({out})=>out[0]>.5?NaN:0)}};
+  const gaps=[];let hour=0;
+  for(const [t,x,y] of SEEN){
+    for(;hour<t-1e-9;hour+=1/6)m.advance(600,under);
+    const p=m.pressure(), level=i=>{const c=Math.max(0,i)*layers;for(let k=layers-1;;k--)if(p[c+k]>=0)return z(k)+p[c+k]/(p[c+k]-p[c+k+1])*high;}, u=x/100/wide-.5, i=Math.floor(u);
+    gaps.push(200-100*(level(i)+(u-i)*(level(i+1)-level(i)))-y);
+  }
+  ok(sum(gaps.map(Math.abs))/15<2&&gaps.every(gap=>Math.abs(gap)<3.5),'centimetres, nothing fitted: '+gaps.map(gap=>gap.toFixed(1)));closes(m);
+});
+
 test('it dries at the pace of the air until its face is dry, then at its own',()=>{
   // A slab sealed at its back: S at the face is 1 − B(τ + 1/3 − 2Σ e^(−n²π²τ)/(n²π²)), and then goes as e^(−π²τ/4).
   const T=.02, D=2e-12*1000/(mu*.4), e=1.2*D*.4/T, face=t=>{const tau=D*t/(T*T);let s=tau+1/3;for(let n=1;n<400;n++)s-=2/(n*n*Math.PI**2)*Math.exp(-n*n*Math.PI**2*tau);return 1-1.2*s;}, dry=halve(0,1e4,t=>face(t)<=0);
