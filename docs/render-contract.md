@@ -217,18 +217,17 @@ its formula where there is one, 3 bytes allowed at each pixel:
 | fog, linear and dense; with a pass after it | mixed with light by the distance along the camera axis | 0.9, 0.6; 0.9 |
 | sky, one colour; gradient | the background from the direction one looks in | 1.1; 1.1 |
 | light from a sky of one colour | the body's share and the interface's | 0.5 |
-| grading; vignette | their formulas, on display colours | 1.3; 1.4 |
+| grading; vignette | their formulas, on display colours | 1.1; 0.8 |
 | a pass that does nothing | the same picture within a byte, its edges still smooth | |
 | AgX | brighter stays brighter, nothing is burnt out | |
-| grain | mean 0.07, spread 14.7 bytes for 14.7; the same at the same moment only | |
+| grain | mean −0.2, spread 14.8 bytes for 14.7; the same at the same moment only | |
 | outline; bloom; occlusion | on the edges; adds light and takes none; −9 bytes beside the ball, 0 away from it | |
 | depth of field; motion blur | as bright as before, a far edge five times softer; nothing at rest, a ghost of what moved | |
 
 The tracer draws `environment`, held to the same formulas in
 `crates/optics/tests/lit_reference.rs` and to the page in
-[same-picture.md](same-picture.md#air). For `post` the fallback is the same for all:
-the tracer draws the scene without the finish, byte for byte, and names it in
-`unrendered()`. What the format does not have —
+[same-picture.md](same-picture.md#air). It draws `post` too, by the same law as the page:
+[same-picture.md](same-picture.md#what-comes-after). What the format does not have —
 global illumination, probes, virtual shadows, clusters, area lamps, a material
 graph — is refused by both validators, never drawn without a word.
 

@@ -17,7 +17,8 @@ a document it names, field by field: see
 | What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
 | A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
-| `post`, `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
+| `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
+| `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
 
 A page has four ways to draw a document with its graphics processor:
 
@@ -167,6 +168,37 @@ screen shows it, a sun that is lit twice, a mirror that ends too soon, light los
 one clear body and another, a tree of triangles deeper than a ray can remember, a host
 that is not heard.
 
+## What comes after
+
+`post` is a list of finishes over a picture that is drawn. Each is a pass of ours
+(`web/src/finish-shader.js`), run by Three (`scene-post.js`), by the view that has no
+Three (`optics-gpu.js`) and by Rust in a page (`crates/leptos/src/gpu.rs`), and worked
+out by the tracer with a processor (`crates/optics/src/finish.rs`). All of them know the
+light that a pixel sends and how far what it shows is, and nothing else.
+
+Eleven scenes, one for each finish or two, one with all of them at once:
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
+| --- | --- | --- |
+| grading and vignette, under the curve of ACES | 1, 2 by the materials of Three | 0.6; 0.9 |
+| grain | the same | 0.6; 0.8 |
+| outline | the same | 0.7; 1.4 |
+| bloom | the same | 0.6; 0.9 |
+| occlusion, seen in perspective and by level rays | the same | 0.8; 0.9 |
+| focus, the same two ways | the same | 0.6; 0.8 |
+| what a thing that moves leaves behind | the same | 0.6; 0.8 |
+| all of them | 2 | 1.3; 1.1 |
+
+The page looks at one place of each pixel there (`samples: 1`), as the tracer does. With
+the four that it has otherwise, edges are as smooth as four make them. The view and the
+tracer have four rays a pixel for the asking: how far things are stays that of the middle.
+
+Each is also held to its formula by itself (`crates/optics/tests/finishes.rs`): a picture
+of one colour through a grade, a step of brightness under an outline, what the bells of a
+bloom keep, a spot that loses no light out of focus, a trail picture by picture, the
+corner of a wall and a floor, darker than what is open and never by more than the wall
+hides.
+
 ## What had to change
 
 - **The tracer samples textures.** It took each for its mean, and left reliefs,
@@ -204,11 +236,21 @@ that is not heard.
 - **The light of a sky is the tracer's whatever draws.** Before its version 187 Three
   lays it out on a sheet that is coarser: up to 2.5 bytes on what is rough. Where rays are
   followed the page draws its own maps then, by the shader that a view has for them.
+- **Finishes are ours.** They were those of `three/addons`, another one with each version,
+  and the tracer had none. On a picture of 480 × 320, grading, vignette, outline, bloom and
+  trails are what they were within a byte. Occlusion is another on 0.8 % of the pixels, by
+  31 bytes at most, and focus on 0.2 %, by 28: at the edges of things, where the depth of
+  the pixel itself is now looked at. A grain is another draw, by whole numbers.
+- **An outline has the colour it was given.** It was drawn with that colour as light on a
+  screen, darker for every grey.
 - **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
   no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
 
 ## Limits
 
+- A finish knows one distance for a pixel: that of what shows first there, a veil or a clear
+  body included. What is behind those is shaded and focused as if it were where they are.
+- A trail belongs to a renderer: it starts again when the size of the picture changes.
 - `quality: 'standard'`, whose textures are read at the nearest texel. `high` filters
   them, and draws rounder solids; the tracer does not filter.
 - Round solids are polyhedra in Three. Patterns on them are wide here: a fine one is

@@ -60,7 +60,8 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 | `cutout`, `alphaMode`, `alphaCutoff` | a hole is not there for any ray, those to a lamp included; `blend` shows what is straight behind |
 | `clearcoat`, `sheen` and what they say of them | a second interface over the first, without the relief; fibres that catch light at a slant |
 | `environment.*` | the picture that Three draws, to a byte: skies, fogs, tones, the light of a sky; see [same-picture.md](same-picture.md#air) |
-| `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported |
+| `post.*` | each finish by the law of the page, once the picture is drawn; a `grain` is of the moment that `Renderer::set_time` says; see [same-picture.md](same-picture.md#what-comes-after) |
+| `effects`, `shadow.softness`, `label` | not rendered; reported |
 | `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
 The WebGL path (`Backend::RustGpu`, `mountGpuOptics`) draws all of the above by the same
@@ -151,14 +152,13 @@ one is named in a report the host can read:
   and `unrenderedByGpuOptics(scene)` from `@this-rs/3d/optics/gpu`.
 
 Each entry is one `path: reason` string, for example
-`post.bloom: accepted by the format, not rendered by this path` or
+`lights[0].shadow.softness: accepted by the format, not rendered by this path` or
 `nodes.pill.label: accepted by the format, not rendered by this path`. An empty
 list means the traced image misses nothing the document asked for. A host can
 show the list, or keep the Three.js path for a scene whose list is not empty.
 
 | Reported entry | When |
 | --- | --- |
-| `post.<key>` | any of `bloom`, `ssao`, `vignette`, `grading`, `grain`, `outline`, `dof`, `motionBlur` is present |
 | `effects (n: kinds)` | at least one enabled effect |
 | `lights[i].shadow.softness` | positive: traced shadows are hard |
 | `nodes.<id>.label` | present |
