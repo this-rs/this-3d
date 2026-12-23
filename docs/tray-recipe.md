@@ -77,7 +77,9 @@ node support/tray-bench.mjs              # costs
 | 48 × 24 | 6.646 mL | 31.33 mL |
 
 Successive differences shrink by 1.6 and 2.0: first order, **not converged** at
-these grids. **Convergence in time** (24 × 12): absorbed at 100 s is 7.0405,
+these grids. The same tray with the [film](film.md) and the
+[porous body](porous-medium.md) of the second order is: within 0.5 % from 48
+cells on, in [liquid-sides.md](liquid-sides.md#what-is-verified). **Convergence in time** (24 × 12): absorbed at 100 s is 7.0405,
 7.0908, 7.1158, 7.1282 mL at 0.4, 0.2, 0.1, 0.05 s — first order, ratio 2.0;
 what has gone through the opening does not depend on the port step (the film
 sub-steps on its own bound).
@@ -122,6 +124,11 @@ are met, and the remaining errors are first order in the grid and in the step.
 [fluid-qualified-domain.md](fluid-qualified-domain.md) for the whole lot.
 
 ## Limits
+
+These are the limits of this recipe, kept as it was measured. What
+[liquid-sides.md](liquid-sides.md) joins has fewer: holes and islands anywhere,
+a contact line, a body that stands in the way, with weight, drying and
+hysteresis.
 
 - The film is the [thin film](thin-film.md): no inertia, no waves, no surface
   tension, no contact line. A pool against a closed edge is outside its

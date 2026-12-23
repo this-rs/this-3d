@@ -87,5 +87,5 @@ thickness alone, at first.
   at its rim is for a film that thins to nothing there.
 - At most 65 536 cells; holes and islands may not overlap, nor lie over a
   stretch of edge that is fed or open.
-- Costs: 0.7 ms a second of film on 48×24 cells, 20 to 60 ms on 96×48 once a
-  pool stands against the edge (two-core Xeon at 2.1 GHz, Node 22).
+- Costs, for a second of a film that is fed 1 mL/s: 3.5 ms on 48×24 cells, 38 ms
+  on 96×48, 58 ms with an island in it (two-core Xeon at 2.1 GHz, Node 22).

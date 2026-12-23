@@ -20,7 +20,9 @@ channel.advance(1 / 60);
 const { time, depth, discharge } = channel.state();
 ```
 
-The host supplies time increments. First-order finite volumes use local
+The host supplies time increments. With `order: 2` the reach keeps its waves, and
+rubs on its bed if told to: [the second order](shallow-water-2d.md#the-second-order).
+By default, first-order finite volumes use local
 Lax–Friedrichs (Rusanov) face fluxes and substep at global CFL ≤ 0.45
 using the local wave speeds `|u| + sqrt(g h)`. Each face shares one
 flux between its two neighboring cells, so periodic volume and integrated
