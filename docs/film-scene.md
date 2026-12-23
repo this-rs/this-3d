@@ -125,7 +125,9 @@ the Three mount (real browser).
   `surface()` does.
 - A document holds 512 KiB at most for the tracer: a film of 64 × 32 cells with its
   normals takes 315 KB, one of 96 × 48 is refused.
-- The figures above are from software rasterisers (llvmpipe, SwiftShader).
+- The figures above are from software rasterisers (llvmpipe, SwiftShader); the film
+  with its light followed was also drawn by the processor of an Apple M1, in three
+  browsers, to the [same figures](clear-bodies.md#what-is-verified).
 - In a Leptos page the film is stepped by Rust and drawn by both renderers
   ([native-liquids.md](native-liquids.md)). The opt-in `Backend::RustGpu` draws
   primitives only and cannot draw this mesh.

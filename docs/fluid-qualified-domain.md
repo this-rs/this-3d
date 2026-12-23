@@ -132,5 +132,5 @@ left out. Done so far, each on its own page with its references:
   surface of a tank has no contact angle.
 - What is seen through a thick body of glass in Three where the eye does not see
   behind it; waves below the grid; foam; light scattered in the liquid.
-- Native (Rust) versions of shallow water and of the tank; any cost on named
-  hardware.
+- Native (Rust) versions of shallow water and of the tank; what liquids cost on
+  other machines than [the two that are named](liquid-costs.md).

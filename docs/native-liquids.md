@@ -59,5 +59,5 @@ Exponentials, logarithms, powers and sines are worked out by the package itself
 
 - Water with waves, a tank resolved in every direction and what joins them to a
   film are in the web package alone.
-- `cargo run --release -p this-3d-liquid --example liquid_cost` tells what a tick
-  costs; `node web/scripts/liquid-cost.mjs` the same in JavaScript.
+- [What it costs](liquid-costs.md) is measured on two machines, an Apple M1 and a
+  server's Xeon.
