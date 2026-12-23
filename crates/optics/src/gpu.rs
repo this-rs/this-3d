@@ -56,6 +56,21 @@ impl GpuScene {
                 .unrendered
                 .push("materials: opacity is not rendered by WebGL optics".into());
         }
+        let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
+        if scene.lights.iter().any(gathers) {
+            scene
+                .unrendered
+                .push("lights: caustics are not rendered by WebGL optics".into());
+        }
+        if scene
+            .media
+            .iter()
+            .any(|&i| scene.objects[i].surface.rough())
+        {
+            scene.unrendered.push(
+                "materials: a rough clear body is rendered as a smooth one by WebGL optics".into(),
+            );
+        }
         if scene.objects.iter().any(|o| o.shape == Shape::Mesh) {
             // The shader has analytic kernels only. A bounding box in place
             // of the triangles would be a wrong image, not an approximation.
@@ -190,6 +205,7 @@ impl GpuScene {
                     toward,
                     power,
                     shadow,
+                    ..
                 } => {
                     lights[0][i] = row(toward, 1.);
                     lights[1][i] = row(power, f64::from(shadow));
@@ -310,5 +326,33 @@ mod tests {
         assert!(notes[0].starts_with("lights: spot and hemisphere"));
         assert!(notes[1].starts_with("materials: opacity"));
         assert!(crate::unrendered(lit).unwrap().is_empty());
+    }
+
+    #[test]
+    fn gathered_light_and_the_facets_of_a_clear_body_are_reported() {
+        let doc = |caustics: bool, roughness: f64| {
+            format!(
+                r#"{{"version":"2","lights":[{{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{{"caustics":{caustics}}}}}],
+                "materials":[{{"id":"g","transmission":1,"roughness":{roughness}}}],
+                "nodes":[{{"id":"a","primitive":{{"kind":"box"}},"material":"g","castsShadow":true}}]}}"#
+            )
+        };
+        let notes = |caustics, roughness| {
+            GpuScene::parse(&doc(caustics, roughness), 64, 48, 1)
+                .unwrap()
+                .unrendered()
+                .to_vec()
+        };
+        assert_eq!(notes(false, 0.03), [""; 0]);
+        let [light] = &notes(true, 0.03)[..] else {
+            panic!("one note")
+        };
+        assert!(light.starts_with("lights: caustics"), "{light}");
+        let [body] = &notes(false, 0.5)[..] else {
+            panic!("one note")
+        };
+        assert!(body.starts_with("materials: a rough clear body"), "{body}");
+        // The tracer on the processor does both.
+        assert!(crate::unrendered(&doc(true, 0.5)).unwrap().is_empty());
     }
 }

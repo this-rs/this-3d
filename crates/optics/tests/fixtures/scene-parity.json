@@ -120,5 +120,8 @@
 {"name":"orthographic bound out of range","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"orthographic","right":1001}}},
 {"name":"perspective camera with orthographic bounds","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"left":-1}}},
 {"name":"perspective camera with a zoom","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"perspective","zoom":2}}},
-{"name":"unknown camera kind","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"fisheye"}}}
+{"name":"unknown camera kind","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"box"}}],"camera":{"kind":"fisheye"}}},
+{"name":"a lamp that gathers its light behind clear bodies","web":true,"optics":true,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"sphere"},"material":"m","castsShadow":true}],"materials":[{"id":"m","transmission":1}],"lights":[{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{"caustics":true,"mapSize":2048}}]}},
+{"name":"caustics neither true nor false","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"sphere"},"material":"m","castsShadow":true}],"materials":[{"id":"m","transmission":1}],"lights":[{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{"caustics":1}}]}},
+{"name":"caustics of a lamp without shadows","web":false,"optics":false,"doc":{"version":"2","nodes":[{"id":"a","primitive":{"kind":"sphere"},"material":"m","castsShadow":true}],"materials":[{"id":"m","transmission":1}],"lights":[{"kind":"directional","direction":[0,-1,0],"shadow":{"caustics":true}}]}}
 ]

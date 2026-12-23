@@ -126,5 +126,29 @@ export function createStage(view, second) {
     live() { return {...counts(view.getContext('webgl2'))}; },
     /** Move a node of the mounted scene, as a host animating it would. */
     move(id, dx) { mounted.objects.get(id).position.x += dx; },
+    /**
+     * What a frame of the mounted scene costs, over `frames` of them after `warm` others, in milliseconds: until the page has
+     * told all of it, until it is drawn, and what the graphics processor says of itself, where it does. `moving` goes to and fro.
+     */
+    async cost({frames = 60, warm = 10, moving} = {}) {
+      const {createGpuTimer} = await import('../../authoring/world-profile.js');
+      const gl = view.getContext('webgl2'), timer = createGpuTimer(gl, {keep: frames, pending: frames + warm}), told = [], drawn = [], pixel = new Uint8Array(4);
+      const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1], turn = () => new Promise(resolve => setTimeout(resolve, 0));
+      try {
+        for (let k = 0; k < warm + frames; k++) {
+          await turn(); timer.poll();
+          if (moving) this.move(moving, k % 2 ? -.01 : .01);
+          const start = performance.now();
+          if (k < warm) mounted.render(0); else timer.time('frame', () => mounted.render(0));
+          const mid = performance.now();
+          // One pixel read back: the page waits for the whole frame.
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+          if (k >= warm) { told.push(mid - start); drawn.push(performance.now() - start); }
+        }
+        for (let n = 0; n < 200 && timer.report().pending; n++) { await new Promise(resolve => setTimeout(resolve, 5)); timer.poll(); }
+        const {status, passes} = timer.report();
+        return {told: middle(told), drawn: middle(drawn), graphics: passes.frame?.median ?? status};
+      } finally { timer.dispose(); }
+    },
   };
 }

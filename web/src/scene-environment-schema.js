@@ -93,7 +93,8 @@ export function validatePost(post) {
 // Directional soft-shadow settings. cascades beyond 1 are accepted by the
 // document; the Three host currently renders a single shadow map.
 export function validateShadow(shadow, p = 'light.shadow') {
-  record(shadow, keys('mapSize softness bias cascades'), p);
+  record(shadow, keys('mapSize softness bias cascades caustics'), p);
+  field(shadow.caustics, v => typeof v === 'boolean', p + '.caustics');
   field(shadow.mapSize, v => Number.isInteger(v) && v >= 256 && v <= 4096 && (v & (v - 1)) === 0, p + '.mapSize');
   field(shadow.softness, range(0, 16), p + '.softness');
   field(shadow.bias, range(-0.05, 0.05), p + '.bias');

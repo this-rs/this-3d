@@ -1,8 +1,10 @@
 //! Admission of the ray-traceable subset of scene v2, independent of JS.
+use crate::caustics::Beams;
 use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 #[path = "accel.rs"]
 mod accel;
@@ -135,7 +137,12 @@ pub(crate) struct Surface {
     pub triplanar: bool,
     pub vertex_colors: bool,
 }
-impl Surface {}
+impl Surface {
+    /// Whether the facets of a clear body are told apart.
+    pub fn rough(&self) -> bool {
+        self.roughness > crate::facets::SMOOTHEST
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Shape {
@@ -415,6 +422,8 @@ pub(crate) enum Light {
         toward: V,
         power: V,
         shadow: bool,
+        /// Clear bodies bend its light instead of tinting it on the way.
+        caustics: bool,
     },
     Point {
         position: V,
@@ -447,6 +456,7 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
                 toward: V::new(3., 5., 3.).normalize(),
                 power: V::splat(2.),
                 shadow: false,
+                caustics: false,
             },
         ]);
     }
@@ -507,6 +517,7 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
                     toward,
                     power,
                     shadow,
+                    caustics: flag(&l["shadow"], "caustics", false)?,
                 }
             }
             Some("point") => {
@@ -624,6 +635,11 @@ pub(crate) struct Scene {
     pub primary: accel::Primary,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
+    /// Facets of a rough clear body that each sample looks through.
+    pub facets: u32,
+    /// The light that clear bodies bend, followed once it is asked for.
+    pub beams: OnceLock<Beams>,
+    pub beams_across: f64,
 }
 impl Scene {
     pub fn parse(source: &str) -> Result<Self> {
@@ -724,6 +740,9 @@ impl Scene {
         media.sort_by(|&a, &b| objects[a].volume().total_cmp(&objects[b].volume()));
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            facets: crate::facets::FACETS,
+            beams: OnceLock::new(),
+            beams_across: crate::caustics::ACROSS,
             bvh: accel::Bvh::build(&objects),
             primary: accel::Primary::build(&objects, &camera),
             media,

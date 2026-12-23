@@ -5,8 +5,8 @@ const {execFileSync} = require('node:child_process');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
-const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|presentation|node_modules\/three\/build)\/[\w.-]+\.js|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:(?:scene|lattice)\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
-const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm'};
+const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|presentation|node_modules\/three\/build)\/[\w.-]+\.js|web\/(?:support\/tray-recipe|examples\/film-optics\/film)\.mjs|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:(?:scene|lattice|liquid)\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
+const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.wasm':'application/wasm'};
 
 // Compare the pixels stored by each graphics context after presentation.
 async function pixels(canvas, webgl) {
@@ -184,6 +184,70 @@ async function lattice(browser) {
   } finally { await page.close(); }
 }
 
+// A film that Rust runs down a tray and hands to its view: the document its JavaScript twin writes, and one picture by the
+// tracer and by Three.
+async function liquid(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  try {
+    const errors = [], rows = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/liquid.html?witness');
+    await page.waitForFunction(() => window.witness);
+    for (const [k, name] of (await page.evaluate(() => window.witness.names)).entries()) {
+      const {width, height, same, length, balance, status, film, ids, rust, followed, screen} = await page.evaluate(k => window.witness.run(k), k);
+      assert.ok(same, `${name}: the ${length} characters of the document are its twin's`);
+      assert.equal(status, '', name);
+      assert.ok(Math.abs(balance[4]) < 1e-15, name+': every drop is somewhere, '+balance);
+      // How far the pixels of the film, or the others, are from the tracer's, where one surface alone is around them. Where the
+      // picture changes from a pixel to the next, by about as much as it changes there they may be off.
+      const apart = (drawn, inside) => {
+        const off = [];
+        let pixels = 0, beyond = 0;
+        for (let y=1; y<height-1; y++) for (let x=1; x<width-1; x++) {
+          const at = y*width+x, around = [-width-1,-width,-width+1,-1,0,1,width-1,width,width+1].map(step => at+step);
+          if (ids[at] === 0 || (ids[at] === film) !== inside || around.some(i => ids[i] !== ids[at])) continue;
+          const far = [0,1,2].map(c => {
+            const near = around.map(i => rust[3*i+c]), distance = Math.abs(drawn[3*at+c]-rust[3*at+c]);
+            off.push(distance);
+            return distance > 3+1.2*(Math.max(...near)-Math.min(...near));
+          });
+          pixels++;
+          if (far.includes(true)) beyond++;
+        }
+        off.sort((a, b) => a-b);
+        return {pixels, beyond, middle:off[off.length>>1], worst:off.at(-1)};
+      };
+      const row = {name, film:apart(followed, true), around:apart(followed, false), oneThickness:apart(screen, true)}, shown = JSON.stringify(row);
+      assert.ok(row.film.pixels > 4000 && row.film.middle <= 1 && row.film.beyond <= row.film.pixels/500, 'The film, Rust ↔ Three: '+shown);
+      assert.ok(row.around.beyond <= row.around.pixels/500, 'What is around it, Rust ↔ Three: '+shown);
+      // Three's own way with clear bodies is another picture, and this tells it.
+      assert.ok(row.oneThickness.beyond > row.film.pixels/2 && row.oneThickness.middle > 6, 'With one thickness: '+shown);
+      rows.push(row);
+    }
+    const left = await page.evaluate(() => window.witness.left());
+    assert.deepEqual(left, {canvases:0, mounts:2*rows.length, disposals:2*rows.length});
+
+    // The page as it is given to people: its sliders and its buttons.
+    await page.goto('https://scene.test/crates/leptos/examples/liquid.html');
+    const told = page.locator('#told'), canvas = page.locator('main canvas'), settled = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const picture = async () => { await settled(); return canvas.evaluate(c => c.toDataURL()); };
+    await told.filter({hasText:'mL'}).waitFor();
+    const early = [await told.textContent(), await picture()];
+    await page.locator('#time').fill('160');
+    const late = [await told.textContent(), await picture()];
+    await page.locator('#time').fill('40');
+    assert.deepEqual([await told.textContent(), await picture()], early, 'Back at the same time, the same film');
+    assert.ok(late[0] !== early[0] && late[1] !== early[1], 'The film has run: '+late[0]);
+    await page.locator('#three').click();
+    await settled();
+    assert.ok(await canvas.evaluate(c => !!c.getContext('webgl2')), 'Three draws in the same view');
+    assert.equal(await page.locator('main [role=status]').textContent(), '');
+    assert.deepEqual(errors, []);
+    console.log('Leptos film, stepped in Rust, ↔ its twin\'s documents, to the character; Rust ↔ Three:', JSON.stringify(rows));
+  } finally { await page.close(); }
+}
+
 async function benchmark(browser) {
   execFileSync(process.execPath,['web/scripts/leptos-offline.mjs'],{cwd:root,stdio:'inherit'});
   const page=await browser.newPage({offline:true,serviceWorkers:'block'});
@@ -222,6 +286,7 @@ async function main() {
     await check(browser,true);
     await check(browser,false);
     await lattice(browser);
+    await liquid(browser);
     await benchmark(browser);
   } finally { await browser.close(); }
 }

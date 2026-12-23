@@ -393,7 +393,7 @@ mod tests {
                 };
                 let sample = |s: &Scene| {
                     let h = s.hit(ray, c.near, c.far)?;
-                    Some((h.object, h.t, s.shade(ray, h)))
+                    Some((h.object, h.t, s.shade(ray, h, [0; 3])))
                 };
                 let expected = sample(&direct);
                 hits += usize::from(expected.is_some());

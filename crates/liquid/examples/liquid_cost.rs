@@ -102,7 +102,9 @@ fn main() {
             "mesh of the film",
             &size,
             took(count, || {
-                film_volume(field, 1e-6).expect("a field").expect("a film");
+                film_volume(field, 1e-6, true)
+                    .expect("a field")
+                    .expect("a film");
             }),
         );
     }

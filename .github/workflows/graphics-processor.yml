@@ -8,7 +8,7 @@ jobs:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,22 +22,31 @@ jobs:
           system_profiler SPHardwareDataType SPDisplaysDataType | grep -v 'Serial\|UUID\|UDID'
           sudo safaridriver --enable
       - name: The render contract on a graphics processor, in three engines
+        if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/render-colour-browser.mjs blink gecko webkit --gpu
       - name: The time of a pass, told by the graphics processor itself
+        if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/world-tools-browser.mjs blink --gpu
       - name: An open country read from files, and what it costs the graphics processor
+        if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/open-country-browser.mjs blink gecko webkit --gpu --long
       - name: Ropes and cloth, and what they cost its processor and its graphics
+        if: ${{ !cancelled() }}
         run: |
           cargo run --release --locked --quiet -p this-3d-lattice --example lattice_cost
           cd web
           node scripts/lattice-cost.mjs
           node scripts/lattice-browser.mjs blink gecko webkit --gpu --long
       - name: Liquids, natively and in JavaScript, and what they cost its processor
+        if: ${{ !cancelled() }}
         run: |
           cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
           cd web
           node scripts/liquid-cost.mjs
+      - name: The light of a liquid on a graphics processor, in three engines, and what a frame of it costs
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: node scripts/liquid-light-browser.mjs blink gecko webkit --gpu --cost

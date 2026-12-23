@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
 import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
-import {Group, MeshBasicMaterial, type Object3D} from 'three';
+import {BoxGeometry, Group, MeshBasicMaterial, type DirectionalLight, type Object3D, type WebGLRenderer} from 'three';
 import {createTileStage} from '@this-rs/3d/cell-three';
 import {createLatticeView, type LatticeView} from '@this-rs/3d/lattice-three';
 import {createSpringLattice, ropeLattice} from '@this-rs/3d/spring-lattice';
 import {tileMesh} from '@this-rs/3d/cell-tiles';
-import {buildSceneV2} from '@this-rs/3d/scene-v2';
+import {buildSceneV2, type MountedSceneOptions} from '@this-rs/3d/scene-v2';
+import {createClearBodies, flatFaces, type ClearBodies, type ClearMesh} from '@this-rs/3d/clear-bodies';
+import {createCaustics, type Caustics} from '@this-rs/3d/caustics';
 import {sampleCinematic} from '@this-rs/3d/cinematic';
 import {createCinematicBinding, type CinematicThreeState} from '@this-rs/3d/cinematic/three';
 import {createAssetCatalog} from '@this-rs/3d/assets';
@@ -122,5 +124,20 @@ try {
   assert.deepEqual([near.bytes.gpu, tiles.shared()], [(9 + 8) * 20, 0]);
   tiles.hide([0, 0], near.visual); tiles.hide([1, 0], finer.visual); near.dispose(); finer.dispose();
   assert.equal(parent.children.length, 0);
+}
+{
+  // A block of glass under a lamp that is told to gather its light; what follows that light needs a page, and has its types.
+  const faces = flatFaces(new BoxGeometry(2, 1, .5));
+  assert.equal(faces.length, 6);
+  assert.ok(Math.abs(faces.whole - 7) < 1e-6 && faces.every(({strays}) => strays < 1e-6));
+  const built = buildSceneV2({version: '2', nodes: [{id: 'block', primitive: {kind: 'box'}, material: 'glass', castsShadow: true}], materials: [{id: 'glass', transmission: 1, ior: 1.5}],
+    lights: [{kind: 'directional', direction: [0, -1, 0], castsShadow: true, shadow: {caustics: true}}]});
+  const follow = (renderer: WebGLRenderer, lamp: DirectionalLight, meshes: ClearMesh[]): [Caustics, ClearBodies] =>
+    [createCaustics(renderer, built.scene, lamp, meshes, {size: 512}), createClearBodies(renderer, built.scene, built.camera, meshes, {facets: 32})];
+  const way: MountedSceneOptions = {light: 'followed', facets: 32};
+  assert.deepEqual([typeof follow, way.light], ['function', 'followed']);
+  // @ts-expect-error there are two ways of drawing them
+  const other: MountedSceneOptions = {light: 'traced'};
+  assert.ok(other); built.dispose();
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');

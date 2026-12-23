@@ -44,7 +44,14 @@ export function createAssembledSceneResidency(limits?:Partial<AssembledSceneFoot
 export type SceneQualityOptions={quality?:'standard'|'high'};
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
 export type AssetSceneBuildOptions=SceneAssetOptions&SceneQualityOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
-export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean};
+export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean;
+  /**
+   * How far light is followed. `screen`, the default, is Three's own: a clear node has one thickness for the whole of it, and
+   * shows nothing of the scene in its faces. `followed` leads the light through each clear node, as the tracer does.
+   */
+  light?:'screen'|'followed';
+  /** With `followed`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
+  facets?:number};
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;

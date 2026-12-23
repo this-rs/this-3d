@@ -39,7 +39,7 @@ for (const nx of [24, 48]) {
   const slab = createPorousMedium({format: 'this.porous-medium/1', nx, ny: nx / 2, dx: SPILL.length / nx, dy: 2 * SPILL.width / nx, footprint: {points: [[.25, .1], [.35, .1], [.35, .2], [.25, .2]]}, thickness: 2e-3, layers: nx / 3, porosity: .5, permeability: 1e-12,
     viscosity: SPILL.nu * SPILL.density, density: SPILL.density, gravity: [1.7034887, 0, -9.6609637], closure: {kind: 'brooks-corey', entry: 3000, lambda: 2}});
   row('porous slab ' + size, 200, 20, () => slab.advance(.1, {top: {pressure: 10}}));
-  row(`mesh of the film ${nx}x${nx / 2}`, 300, 100, () => filmVolumeMesh(film));
+  row(`mesh of the film ${nx}x${nx / 2}`, 300, 100, () => filmVolumeMesh(film, {normals: true}));
 }
 {
   const nx = 64, depth = Array.from({length: nx * nx}, (_, c) => .2 + .02 * Math.cos(c % nx / 8) * Math.cos(Math.floor(c / nx) / 8));

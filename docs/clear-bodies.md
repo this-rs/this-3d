@@ -1,0 +1,169 @@
+# Clear bodies, and the light they gather
+
+Light that goes through a liquid or a piece of glass is bent where it comes in,
+fades along the way it really goes, is bent again where it leaves, and is
+gathered here and missing there on what lies behind. Both renderers follow it:
+the [Rust tracer](hybrid-optics.md) for each ray, and Three for each pixel of the
+body, from pictures. This is the rendering part of
+[#336](https://github.com/this-rs/this-3d/issues/336).
+
+```js
+const scene = {version: '2', nodes: [floor, {...film, castsShadow: true}], materials: [stone, liquid],
+  lights: [{kind: 'directional', direction: [.3, -1, 0], castsShadow: true, shadow: {caustics: true}}]};
+const view = mountSceneV2(canvas, scene, {light: 'followed'});
+```
+
+- **`light: 'followed'`**, a choice of the mount, draws every clear node of
+  the document this way. Left out, Three draws them its own way: one `thickness`
+  for the whole of a body, and nothing of the scene in its faces.
+- **`shadow.caustics: true`**, in the document, tells the lamp that casts shadows
+  to go through the clear nodes that cast one, in both renderers. Left out, they
+  cast the black shadow of anything else in Three, and a tinted one in the tracer.
+- **Roughness** above 0.045 makes a clear body rough: it is looked through facet by
+  facet, sixteen of them for each pixel. `{facets: 64}` for the mount and
+  `Renderer::set_facets(64)` for the tracer ask for more: a power of two, the same
+  facets in both.
+
+In a scene that you made yourself with Three:
+
+```js
+import {createClearBodies} from '@this-rs/3d/clear-bodies';
+import {createCaustics} from '@this-rs/3d/caustics';
+
+const caustics = createCaustics(renderer, scene, lamp, meshes), bodies = createClearBodies(renderer, scene, camera, meshes);
+// Before each frame, in this order:
+caustics.update(); bodies.update(); renderer.render(scene, camera);
+```
+
+The meshes are closed, with one `MeshPhysicalMaterial` that has some
+`transmission`. Both put everything back on `dispose()`.
+
+## How Three does it
+
+A rasteriser can only look at pictures. Before a frame, some are taken without the
+clear bodies: the scene from the eye, with its depth; the same from behind the
+mirror that a flat face makes; all around a body that is not a flat sheet; and of
+the bodies alone, the sides that look at the eye and those that look away. Each
+pixel of a body then follows its own ray:
+
+1. Fresnel's share is sent back, and looked for in the mirror's picture or around.
+2. The rest is bent (Snell) and led to the side it leaves by: the nearest of the
+   planes that the pictures of the sides hold along the way. Beer and Lambert's law
+   takes what the liquid keeps over that distance. Something that stands in the
+   liquid, or lies against it, is met first.
+3. There it is split and bent again, and goes on to what the picture of the scene
+   shows, taken for flat there: exact on flat things after one look, looked at again
+   up to eight times. What is turned back goes on inside, five times at most.
+
+A rasteriser puts the corners of a triangle on a grid a little finer than its
+pixels, some on a sixteenth of one, and the depths it draws are off by as much: a
+tenth of the thickness of a film that is seen at a slant in a small picture. So the
+pictures of the sides hold, beside the way each looks, how far its plane is from
+that depth, and what lies within a tenth of a pixel of a side is against it. Two
+faces of your own scene that lie closer than that are still told apart by nobody:
+lay plates side by side, not one on another by a hair.
+
+A rough face shows a pixel its facets by the distribution of those that it can see
+(GGX; Dupuy and Benyoub, 2023), spread evenly over the pixel's own (Sobol, 1967)
+and moved from one pixel to the next. The tracer takes the same facets in the same
+pixels, so the grain itself is one.
+
+Caustics: the lamp's light is cut into thin beams, a grid of up to 512 × 512 for
+each body, and each corner is followed the same way to what it falls on. A beam is
+drawn where it falls, with the light it holds over the surface it covers there, and
+all of them are added up. A lit material asks that picture what comes from the lamp.
+It is made again only when the lamp, a body or what they light has moved.
+
+In the tracer (`crates/optics/src/caustics.rs`) the beams are quartered where they
+bend much, down to a 256th of the body, and kept with how wide they are where they
+fall; a point that is lit asks which of them pass through it.
+
+## What is verified
+
+```sh
+node web/examples/liquid-light/generate.mjs --check          # twelve frames, and what the laws say of them
+cargo test --locked -p this-3d-optics --test liquid_light    # the tracer against the laws, on finer ones too
+cd web && node --test test/clear-bodies.test.mjs             # the laws against closed forms
+cd web && node --test test/film-optics-wasm.test.mjs         # the tracer in WebAssembly against the native one
+cd web && node scripts/liquid-light-browser.mjs blink gecko webkit   # three browsers against both
+```
+
+**The laws** (`web/examples/liquid-light/laws.mjs`) are written apart from both
+renderers, for films. `roughFace` sums over the facets of a face what light comes
+through it from each side of an edge. `gathered` follows rays down through a wave
+and works out how much closer they are where they land than where they came in.
+
+| The tracer | Against | Measured |
+| --- | --- | --- |
+| Light under a wavy film: 10 cm over the floor; 30 cm; at 25°; on the floor | the map of the rays, at every pixel | 0.1; 0.4; 0.2; 0.01 % on average; 0.3; 1.5; 0.5; 0.06 % at most, on peaks of up to twice the light |
+| Past the focus, where the light folds | the same, where it is less than three times as strong | 0.8 % on average, 2.7 % at most |
+| A ball of glass over a floor | as much light around its foot as came in, less what its two faces send back | within 1 % of its disc |
+| The shadow of a plate over a film, and under it | Snell's law | its edge within 3 mm |
+| Rough faces, 16 facets | the sum over the facets, down a column of the picture | 0.011 at most, of a light side of 0.9; 0.003 with 128 |
+| Even light all around a rough body that keeps nothing | nothing is lost, nothing is made | 99.5 % at least |
+
+**Three against the tracer**, in sRGB bytes, on the pixels of one surface that have
+only it around them. `beyond` counts those further off than 2, and than what the
+tracer's picture changes by from a pixel to the next. The figures are the same to
+the third digit in Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over one software
+rasteriser (llvmpipe). SwiftShader, whose grid is sixteen times coarser, keeps them
+but for the film, 3.5 at most, the block, 220 beyond, and the gathered light below,
+0.6 to 0.9 % and 4.6 % at most.
+
+| | Pixels | Middle | Beyond | With one thickness: middle, beyond |
+| --- | --- | --- | --- | --- |
+| The film of the [reference](film-scene.md), 0°; 50°; 75° | 4,324; 4,002; 1,564 | 0.14; 0.11; 0.31 | none, 2.5 at most | 10.7; 17.1; 24.3, nearly all |
+| Ripples of 1 mm over stripes, a panel in their face | 5,452 | 0.36 | 27 | 27.9; 3,289 |
+| A rough film on two plates, or held over them | 1,316 each | 0.24 to 0.32 | 2 at most | |
+| Glass: a ball; a block; a rod | 657; 821; 869 | 0.6; 0.5; 0.4 | 31; 198; 88 | 3.0; 14.3; 12.4 and 401; 580; 683 |
+| The floor they stand on, with the light they gather | 8,296 | 0.35 | 48 | |
+
+**Three against the map of the rays**, the light on the floor under a wavy film:
+
+| The film | Middle | At most |
+| --- | --- | --- |
+| 10 cm over the floor; 30 cm | 0.4 %; 0.5 % | 1.3 %; 2.5 % |
+| 10 cm over it, the lamp at 25° | 0.5 % | 2.5 % |
+| Twice as steep: the floor is past the focus | 0.9 % | 3.6 % |
+| On the floor, which is in the liquid | 0.4 % | 1.0 % |
+
+In the same run a context is lost and restored, a body moves and comes back, and
+scenes are mounted and taken down: the picture is the same, and nothing is left
+alive.
+
+**On a graphics processor**, that of an Apple M1 through Metal, all of it passed on
+2026-12-23 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and
+one engine's figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle
+and 2.9 at most; 26 pixels of the ripples beyond; 32, 205 and 91 of the ball, the
+block and the rod; the gathered light 0.4 to 0.9 % in the middle, 4.2 % at most.
+[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 4; 15 for three bodies of glass, for
+4.5.
+
+37 controlled defects are kept with this page
+(`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends
+nothing, a grain upside down, a beam as bright however wide it falls, a light that
+stays behind when its body moves.
+
+**In a Leptos page**, a film that Rust [runs down its tray](native-liquids.md) is
+handed to a [`SceneView`](../crates/leptos/README.md#a-film-as-it-runs) as a
+document, which the tracer draws in WebAssembly, then Three.
+
+## Limits
+
+- **Three only knows what it has seen.** What stands behind a thick body and is
+  hidden from the eye, or outside the picture, is looked for in the picture taken
+  around the body, which is coarser and seen from its middle: a quarter of the
+  pixels of a block are off the tracer's. A sheet of liquid has no such pixels.
+- One clear body is not seen through another, nor in its face, in Three. Each casts
+  its own light: none is bent twice.
+- Caustics are those of smooth faces: a rough body gathers light as if it were
+  polished. A ray leaves a body after three turns inside at most. The light that a
+  face sends back falls nowhere.
+- `Backend::RustGpu`, the tracer's shader, does neither: it draws a rough body as a
+  smooth one and tints its shadow, and `unrendered()` says so.
+- One lamp gathers: the directional one that casts the shadows.
+- No light that is scattered in the liquid, no foam, no colours split by a prism,
+  no interference.
+- With Three before r186, a lit floor is about 3 bytes brighter: see the
+  [render contract](render-contract.md#engines-and-machines).

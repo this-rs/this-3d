@@ -4,12 +4,11 @@
 //! lets through (Lambert). What the facets send to one another comes out in
 //! the end, so a white metal loses nothing. The two are mixed as glTF does,
 //! which is right head-on and gives too much light at a slant (see the tests).
+use crate::facets::SMOOTHEST;
 use crate::scene::Surface;
 use glam::{DVec3 as V, DVec4};
 use std::f64::consts::PI;
 
-/// Punctual lights would have no highlight on a perfect mirror.
-const SMOOTHEST: f64 = 0.045;
 /// Domain of the two fits below: Three's own table stops there.
 const EDGE: f64 = 1. / 32.;
 /// Rows: powers of alpha; columns: powers of `t = cos / (cos + alpha)`.
@@ -89,6 +88,7 @@ impl Interface {
                 V::ONE + tinted * (lost / kept)
             },
             ambient: body * (V::ONE - once - more),
+            // Punctual lights would have no highlight on a perfect mirror.
             alpha: m.roughness.clamp(SMOOTHEST, 1.).powi(2),
             normal,
             view,

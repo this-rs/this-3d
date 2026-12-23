@@ -5,6 +5,7 @@ use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "lattice")]
 mod lattice;
+mod liquid;
 #[cfg(feature = "gpu")]
 mod terrain;
 

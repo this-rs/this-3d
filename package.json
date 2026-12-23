@@ -186,6 +186,14 @@
       "types": "./web/src/scene-v2.d.ts",
       "import": "./web/src/scene-v2.js"
     },
+    "./clear-bodies": {
+      "types": "./web/src/clear-bodies.d.ts",
+      "import": "./web/src/clear-bodies.js"
+    },
+    "./caustics": {
+      "types": "./web/src/caustics.d.ts",
+      "import": "./web/src/caustics.js"
+    },
     "./simulation": {
       "types": "./web/src/simulation.d.ts",
       "import": "./web/src/simulation.js"
