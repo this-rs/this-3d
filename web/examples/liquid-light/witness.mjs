@@ -38,12 +38,13 @@ export function compare(image, pixels, width, height, id, {flat = 2, slope = 1} 
 
 /**
  * `films` and `filmTracer` are the flat film seen at three incidences and the tracer's image of it; `scenes` and `tracer` the
- * frames of `scenes.mjs`. `only` asks for some parts: film, through, rough, gathered, bodies, life. Throws at the first measure
- * beyond its threshold; returns every measure.
+ * frames of `scenes.mjs`. `only` asks for some parts: film, through, rough, gathered, bodies, life. `light` is how a page follows
+ * the light: `followed`, through pictures of the scene, or `traced`, through the scene itself, as the tracer does: then a body
+ * is the tracer's to a byte, whatever stands behind it. Throws at the first measure beyond its threshold; returns every measure.
  */
-export async function liquidLightWitness(call, {films, filmTracer, scenes, tracer}, {only} = {}) {
-  const wants = part => !only || only.includes(part), report = {three: await call('three')};
-  const idle = await call('live'), followed = {light: 'followed'};
+export async function liquidLightWitness(call, {films, filmTracer, scenes, tracer}, {only, light = 'followed'} = {}) {
+  const wants = part => !only || only.includes(part), report = {three: await call('three'), light}, exact = light === 'traced';
+  const idle = await call('live'), followed = {light};
   const traced = Object.fromEntries(tracer.frames.map(({name, ids, colour}) => [name, {ids: unpack(ids, 2), colour: unpack(colour, 4, tracer.colourUnit)}]));
   const frames = whole(scenes), number = (frame, id) => 1 + frame.scene.nodes.map(node => node.id).sort().indexOf(id);
   const show = async (scene, {width, height}, options = followed) => {
@@ -61,7 +62,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const image = {ids: filmTracer.frames[k].ids, colour: filmTracer.frames[k].colour.map(value => value * colourUnit)};
       const row = compare(image, await show(frame.scene, {width, height}), width, height, 3, {slope: .25});
       const plain = compare(image, await show(frame.scene, {width, height}, {}), width, height, 3, {slope: .25});
-      ok(row.pixels > 1200 && row.beyond === 0 && row.worst < 4, `${frame.name}: ${JSON.stringify(row)}`);
+      ok(row.pixels > 1200 && row.beyond === 0 && row.worst < (exact ? 1 : 4), `${frame.name}: ${JSON.stringify(row)}`);
       // Three's own way, one thickness for the whole film and nothing in its face, is what this measure tells apart.
       ok(plain.beyond > .9 * plain.pixels && plain.middle > 8, `${frame.name}, one thickness: ${JSON.stringify(plain)}`);
       report.film.push({frame: frame.name, ...row, oneThickness: {worst: plain.worst, middle: plain.middle}});
@@ -74,7 +75,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     if (kind === 'through') {
       // 2. Ripples over stripes: bent, faded by its own depth, and with the panel in its face.
       const row = compare(image, await show(scene, frame), width, height, own), plain = compare(image, await show(scene, frame, {}), width, height, own);
-      ok(row.pixels > 4000 && row.middle < .6 && row.beyond < .01 * row.pixels, `${name}: ${JSON.stringify(row)}`);
+      ok(row.pixels > 4000 && row.middle < .6 && row.beyond <= (exact ? 0 : .01 * row.pixels), `${name}: ${JSON.stringify(row)}`);
       ok(plain.beyond > .5 * plain.pixels, `${name}, one thickness: ${JSON.stringify(plain)}`);
       report[kind].push({frame: name, ...row, oneThickness: {beyond: plain.beyond, middle: plain.middle}});
     }
@@ -83,7 +84,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const pixels = await show(scene, frame), row = compare(image, pixels, width, height, own), smooth = structuredClone(scene);
       smooth.materials.find(({id}) => id === 'liquid').roughness = 0;
       const clean = compare(image, await show(smooth, frame), width, height, own);
-      ok(row.pixels > 1200 && row.middle < 1 && row.mean < 1.5 && row.beyond < .02 * row.pixels, `${name}: ${JSON.stringify(row)}`);
+      ok(row.pixels > 1200 && row.middle < (exact ? .5 : 1) && row.mean < (exact ? .5 : 1.5) && row.beyond <= (exact ? 0 : .02 * row.pixels), `${name}: ${JSON.stringify(row)}`);
       ok(clean.mean > (name.startsWith('finer') ? 1.3 : 2) * row.mean, `${name}, smooth: ${JSON.stringify(clean)} for ${JSON.stringify(row)}`);
       if (frame.columns) {
         // And down a column, what the sum over the facets says. What is seen through a face is read in a picture of the scene,
@@ -107,16 +108,18 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const shade = await show(black, frame);
       frame.columns.forEach((told, x) => {
         if (Math.max(...told) > .97) return;
+        // An eye in the liquid sees the floor through what is left of it: a ray does, and a picture of the floor does not.
         for (let y = 0; y < height; y++) told.forEach((value, c) => {
-          off.push(Math.abs(linear(pixels[3 * (y * width + x) + c]) / value - 1));
+          off.push(Math.abs(linear(pixels[3 * (y * width + x) + c]) / (exact ? value * frame.veil[c] : value) - 1));
           if (shade[3 * (y * width + x) + c] < 3) dark++;
         });
       });
       const row = {frame: name, places: off.length, middle: middle(off), worst: Math.max(...off)}, limit = name === 'gathered-past' ? .12 : .05;
       ok(off.length > 600 && row.middle < .012 && row.worst < limit, `${name}: ${JSON.stringify(row)}`);
       // A clear body that casts was a black shadow, and still is for a lamp that is not told to gather. On a floor that the
-      // liquid stands on, Three shifts the shadow of so thin a film off it: there, what is missing is the dimming.
-      ok(name === 'gathered-under' ? dark === 0 : dark > .95 * off.length, `${name}: the shadow without it, ${dark} of ${off.length}`);
+      // liquid stands on, Three shifts the shadow of so thin a film off it: there, what is missing is the dimming. A ray to the
+      // lamp goes through it, and brings its tint.
+      ok(name === 'gathered-under' || exact ? dark === 0 : dark > .95 * off.length, `${name}: the shadow without it, ${dark} of ${off.length}`);
       report[kind].push(row);
     }
     if (kind === 'bodies') {
@@ -125,9 +128,9 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const pixels = await show(scene, frame), plain = await show(scene, frame, {}), brighter = report.three < 186 ? 4 : 0, flat = 2 + brighter;
       for (const id of ['a-floor', ...frame.bodies]) {
         const row = compare(image, pixels, width, height, number(frame, id), {flat}), before = compare(image, plain, width, height, number(frame, id), {flat});
-        const most = id === 'a-floor' ? .02 : .3;
-        ok(row.pixels > 150 && row.middle < 1.5 + brighter && row.beyond < most * row.pixels, `${name}, ${id}: ${JSON.stringify(row)}`);
-        if (id !== 'a-floor') ok(before.beyond > 1.5 * row.beyond, `${name}, ${id}, one thickness: ${JSON.stringify(before)}`);
+        const most = id === 'a-floor' ? .02 : exact ? 0 : .3;
+        ok(row.pixels > 150 && row.middle < (exact ? .5 : 1.5 + brighter) && row.beyond <= most * row.pixels, `${name}, ${id}: ${JSON.stringify(row)}`);
+        if (id !== 'a-floor') ok(before.beyond > Math.max(100, 1.5 * row.beyond), `${name}, ${id}, one thickness: ${JSON.stringify(before)}`);
         report[kind].push({surface: id, ...row, oneThickness: {beyond: before.beyond, middle: before.middle}});
       }
     }
@@ -162,16 +165,18 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
 /**
  * What a frame costs, by the way its clear bodies are drawn: ripples that fill a picture of 1080 × 720, smooth and rough, and
  * three bodies of glass in one of 1440 × 720, whose light on the floor is followed once, or again in each frame as one of them
- * moves. Milliseconds, the middle one of `frames`.
+ * moves. Milliseconds, the middle one of `frames`. Without a graphics processor, `small` is by how much each side is shorter.
  */
-export async function liquidLightCost(call, scenes, {frames = 60} = {}) {
+export async function liquidLightCost(call, scenes, {frames = 60, small = 1} = {}) {
   const [ripples, glass] = ['ripples', 'glass'].map(name => whole(scenes).find(frame => frame.name === name).scene), rows = [];
   const without = scene => { const plain = structuredClone(scene); for (const light of plain.lights) delete light.shadow?.caustics; return plain; };
   const rough = structuredClone(ripples); rough.materials.find(({id}) => id === 'liquid').roughness = .5;
   for (const [what, scene, size, options, more] of [
-    ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {light: 'followed'}], ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}],
-    ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {light: 'followed'}],
-    ['glass, followed, its light gathered', glass, [1440, 720], {light: 'followed'}], ['the same, a body moves', glass, [1440, 720], {light: 'followed'}, {moving: 'b-ball'}]]) {
+    ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {light: 'followed'}], ['ripples, traced', ripples, [1080, 720], {light: 'traced'}],
+    ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}], ['rough ripples, traced, 16 facets', rough, [1080, 720], {light: 'traced'}],
+    ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {light: 'followed'}], ['glass, traced', without(glass), [1440, 720], {light: 'traced'}],
+    ['glass, followed, its light gathered', glass, [1440, 720], {light: 'followed'}], ['the same, a body moves', glass, [1440, 720], {light: 'followed'}, {moving: 'b-ball'}],
+    ['glass, traced, its light gathered', glass, [1440, 720], {light: 'traced'}], ['traced, a body moves', glass, [1440, 720], {light: 'traced'}, {moving: 'b-ball'}]].map(([what, scene, size, ...rest]) => [what, scene, size.map(side => Math.round(side * small)), ...rest])) {
     const {renderer} = await call('mount', scene, ...size, options);
     rows.push({what, size, ...await call('cost', {frames, ...more}), renderer});
   }

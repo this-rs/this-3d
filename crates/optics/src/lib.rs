@@ -18,6 +18,7 @@ mod scene;
 pub mod temporal;
 mod texture;
 mod trace;
+mod tree;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod wasm;
 

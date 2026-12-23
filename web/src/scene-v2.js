@@ -22,6 +22,7 @@ import {applyEnvironment,bakeSkyEnvironment,rendererSettings,extraLight,applyDir
 import {createPost,postNeedsComposer} from './scene-post.js';
 import {createClearBodies} from './clear-bodies.js';
 import {createCaustics} from './caustics.js';
+import {createTraced} from './rays-three.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2,orthographicFrustum};
@@ -312,16 +313,17 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const forgetContext=()=>tracker?.forget();
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
-  let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null;
+  let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null,traced=null;
   // The document's own clear nodes. What a catalogue asset lets through stays with Three.
   const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
   const veils=createVeils(built.scene),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
   // Under a finish, light is mixed as light. On the canvas a fog, and what lets through, would be mixed as the screen shows
   // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an
   // empty background seen through a clear body, when there are tones to give it.
-  const finished=postNeedsComposer(source.post)||built.scene.fog!==null||toned&&clear.length>0;
+  // A ray sees all of that by itself, and what it brings back is light already.
+  const mixes=light!=='traced', finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
   const composed=()=>{
-    if(!finished&&!veils.show())return null;
+    if(!finished&&!(mixes&&veils.show()))return null;
     if(!post){
       const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
       post=createPost(renderer,built.scene,built.camera,source.post);
@@ -354,7 +356,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       }
       for(const [,element] of labels)element.remove();
       labels.length=0;
-      clearBodies?.dispose();caustics?.dispose();post?.dispose();baked.dispose();
+      traced?.dispose();clearBodies?.dispose();caustics?.dispose();post?.dispose();baked.dispose();
     }finally{
       // Scene first: its programs, buffers and textures are deleted by a renderer that still listens.
       try{built.dispose();}finally{try{renderer?.dispose();}finally{tracker?.sweep();}}
@@ -381,18 +383,21 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     require(!stopped,'renderer','disposed');
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
-    caustics?.update();clearBodies?.update();
+    caustics?.update();clearBodies?.update();traced?.update();
     const through=composed(),{background}=built.scene;
-    if(through)through.render(seconds);
-    else if(!toned||background?.isTexture)renderer.render(built.scene,built.camera);
-    else{
-      built.scene.background=shownBackground(source.environment,background??new Color(DEFAULT_CLEAR));
-      try{renderer.render(built.scene,built.camera);}finally{built.scene.background=background;}
-    }
+    traced?.wear();
+    try{
+      if(through)through.render(seconds);
+      else if(!toned||background?.isTexture)renderer.render(built.scene,built.camera);
+      else{
+        built.scene.background=shownBackground(source.environment,background??new Color(DEFAULT_CLEAR));
+        try{renderer.render(built.scene,built.camera);}finally{built.scene.background=background;}
+      }
+    }finally{traced?.bare();}
     updateLabels();
   };
   try{
-    require(light==='screen'||light==='followed','light','expected screen or followed');
+    require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');
     const made=createTrackedRenderer(canvas);
     renderer=made.renderer;tracker=made.tracker;
     // The context may have served another renderer: start from known GL state, not from what it left.
@@ -403,6 +408,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
+    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR)});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

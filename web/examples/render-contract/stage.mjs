@@ -2,6 +2,7 @@
 // canvas and read back, surfaces drawn with their numbers, picking, a context
 // lost for real, and every WebGL object counted. It judges nothing.
 import {FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {mountGpuOptics} from '../../src/optics-gpu.js';
 import {buildSceneV2, mountSceneV2} from '../../src/scene-v2.js';
 import {pickSceneObject} from '../../src/three.js';
 
@@ -31,7 +32,9 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
-  let mounted = null, size = null;
+  let mounted = null, size = null, traced = null;
+  // The canvas of the view that has no Three, once it is asked for.
+  const own = document.createElement('canvas');
   // Rows from the top, as the tracer stores them.
   function read(gl, width, height) {
     const raw = new Uint8Array(width * height * 4), out = new Array(width * height * 3);
@@ -62,7 +65,22 @@ export function createStage(view, second) {
       const gl = view.getContext('webgl2');
       return {pixels: read(gl, ...size), lost: gl.isContextLost(), ...info(gl)};
     },
-    dispose() { mounted?.dispose(); mounted = null; },
+    dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
+    /** The same document by the view that has no Three, `samples` rays for each pixel. */
+    trace(scene, width, height, samples = 1) {
+      traced ??= mountGpuOptics(own);
+      traced.render(scene, width, height, {samples});
+      const seen = traced.readPixels();
+      return {pixels: Array.from({length: 3 * width * height}, (_, k) => seen[4 * (k / 3 | 0) + k % 3])};
+    },
+    /** What a host may change of the scene that is mounted: where its nodes are and what they are made of, by their IDs, and its lamps, by their place in the document. */
+    change({nodes = {}, lamps = {}}) {
+      const put = (object, fields) => { for (const [name, value] of Object.entries(fields)) if (object[name]?.isColor) object[name].setRGB(...value); else if (object[name]?.fromArray) object[name].fromArray(value); else object[name] = value; };
+      for (const [id, {material = {}, ...fields}] of Object.entries(nodes)) { const object = mounted.objects.get(id); put(object, fields); put(object.material, material); }
+      const lights = [];
+      mounted.scene.traverse(object => { if (object.isLight) lights.push(object); });
+      for (const [index, fields] of Object.entries(lamps)) put(lights[index], fields);
+    },
     /** Leave the context as another renderer may: what is drawn is added to what is there, from the other side, and tells no depth. */
     leave() {
       const gl = view.getContext('webgl2');
@@ -135,8 +153,8 @@ export function createStage(view, second) {
         return {ids, depth, ...(picks ? {picks: found} : {})};
       } finally { for (const material of owned) material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
     },
-    /** WebGL objects of the view's context that were created and not deleted. */
-    live() { return {...counts(view.getContext('webgl2'))}; },
+    /** WebGL objects of the contexts drawn on that were created and not deleted. */
+    live() { const all = {...counts(view.getContext('webgl2'))}; for (const [kind, count] of Object.entries(counts(own.getContext('webgl2')))) all[kind] += count; return all; },
     /** Move a node of the mounted scene, as a host animating it would. */
     move(id, dx) { mounted.objects.get(id).position.x += dx; },
     /**

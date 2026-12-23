@@ -205,20 +205,25 @@ fn webgl_uniforms_carry_parallel_rays_and_dirty_rectangles_cover_the_change() {
     let (w, h) = (60, 100);
     let scene = |d: &Value| GpuScene::parse(&d.to_string(), w, h, 1).unwrap();
     let before = scene(&doc);
-    before.uniforms(|name, value| match name {
-        // Frustum centre (-1,0) folded into the origin of the central ray.
-        "uEye" => assert_eq!(value, Uniform::Vec3([-1., 0., 10.])),
-        "uFront" => assert_eq!(value, Uniform::Vec3([0., 0., -1.])),
-        // Half width 3/2 over 30 pixels: 0.05 world units per pixel.
-        "uView" => {
-            let Uniform::Vec4(v) = value else {
-                panic!("uView")
-            };
-            assert_eq!((v[0], v[1]), (30., 50.));
-            assert!((v[3] - 0.05).abs() < 1e-7, "{}", v[3]);
+    let mut told = 0;
+    before.uniforms(|name, value| {
+        match name {
+            // Frustum centre (-1,0) folded into the origin of the central ray.
+            "raEye" => assert_eq!(value, Uniform::Vec3([-1., 0., 10.])),
+            "raFront" => assert_eq!(value, Uniform::Vec3([0., 0., -1.])),
+            // Half width 3/2 over 30 pixels: 0.05 world units per pixel.
+            "raView" => {
+                let Uniform::Vec4(v) = value else {
+                    panic!("raView")
+                };
+                assert_eq!((v[0], v[1]), (30., 50.));
+                assert!((v[3] - 0.05).abs() < 1e-7, "{}", v[3]);
+            }
+            _ => return,
         }
-        _ => {}
+        told += 1;
     });
+    assert_eq!(told, 3);
     doc["nodes"][0]["position"][0] = json!(-1.2);
     let after = scene(&doc);
     let redraw = after.regions(Some(&before));
@@ -239,9 +244,12 @@ fn webgl_uniforms_carry_parallel_rays_and_dirty_rectangles_cover_the_change() {
     }
     // A perspective scene still sends 0: the shader keeps its original path.
     let plain = GpuScene::parse(&pair(json!({})).to_string(), w, h, 1).unwrap();
+    let mut told = 0;
     plain.uniforms(|name, value| {
-        if name == "uView" {
+        if name == "raView" {
             assert!(matches!(value, Uniform::Vec4([30., 50., _, 0.])));
+            told += 1;
         }
     });
+    assert_eq!(told, 1);
 }

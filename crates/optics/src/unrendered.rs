@@ -67,34 +67,3 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     }
     out
 }
-
-/// What the shader of the page leaves out besides. It samples no image, and takes each texture for its mean; it has one
-/// background, no fog and no curve of tones.
-#[cfg(feature = "gpu")]
-pub(super) fn unsampled(doc: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for key in doc.get("environment").map(present).into_iter().flatten() {
-        out.push(format!("environment.{key}: {SKIPPED}"));
-    }
-    for t in items(doc, "textures") {
-        if t["procedural"]["cutout"] == true {
-            let id = t["id"].as_str().unwrap_or_default();
-            out.push(format!("textures.{id}.procedural.cutout: {SKIPPED}"));
-        }
-    }
-    for m in items(doc, "materials") {
-        let id = m["id"].as_str().unwrap_or_default();
-        for key in present(m) {
-            let why = match key {
-                "normalTexture" | "vertexColors" => SKIPPED,
-                "clearcoat" | "sheen" if positive(m, key) => SKIPPED,
-                "mapping" if m[key] == "triplanar" => SKIPPED,
-                "baseColorTexture" | "emissiveTexture" => "reduced to its mean colour",
-                "roughnessTexture" | "metallicTexture" => "reduced to its mean value",
-                _ => continue,
-            };
-            out.push(format!("materials.{id}.{key}: {why}"));
-        }
-    }
-    out
-}

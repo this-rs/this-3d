@@ -41,7 +41,7 @@ assuming parity across all backends.
   change rotates the checkpoint producer; previous web checkpoints remain
   intentionally incompatible even when numerical payloads match.
 - **Optics.** Rust is CPU/WASM tracer; the JS GPU path and Rust GPU host already
-  share [the shader](../web/src/optics-shader.js). Three scene adaptation,
+  share [the shader](../web/src/rays-shader.js). Three scene adaptation,
   raster depth and ray tracing are distinct responsibilities. First unify
   compatible input and evidence reports, not the physical methods.
 - **Fixtures.** Unit/runtime tests should not import runnable example

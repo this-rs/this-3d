@@ -977,21 +977,27 @@ mod tests {
         );
         #[cfg(feature = "gpu")]
         {
+            // The way to its own frame, and its size: the first texels of the solid.
             let packed = |source| {
                 let mut values = Vec::new();
                 crate::gpu::GpuScene::parse(source, 64, 48, 1)
                     .unwrap()
-                    .uniforms(|key, value| {
-                        if matches!(key, "uCenter" | "uSize" | "uRotation")
-                            && let crate::gpu::Uniform::Vec4(row) = value
+                    .textures(|key, texture| {
+                        if let ("raData", crate::gpu::Texture::Numbers { data, .. }) =
+                            (key, texture)
                         {
-                            values.push((key, row[..4].to_vec()));
+                            values.extend_from_slice(&data[..12]);
+                            values.extend_from_slice(&data[16..19]);
                         }
                     });
-                assert_eq!(values.len(), 3);
+                assert_eq!(values.len(), 15);
                 values
             };
-            assert_eq!(packed(&a), packed(&b));
+            let (a, b) = (packed(&a), packed(&b));
+            assert!(
+                a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-6),
+                "{a:?} {b:?}"
+            );
         }
     }
 

@@ -2,6 +2,9 @@
 // drew of them, on every pixel. No pixel is set aside: where a small step to the side shows something else (the edge of a
 // surface, of a texel, of a shadow) the tracer says how far that goes, and WebGL has to be within it.
 //
+// Three ways are held to it: the materials of Three, the same surfaces `traced` (`rays-three.js`), and the view that has no
+// Three (`optics-gpu.js`), which is what Rust draws with a graphics processor.
+//
 // It draws nothing itself: `call(name, ...args)` asks a stage (`../render-contract/stage.mjs`).
 //
 // Bytes of sRGB. `strict` is the most that a pixel may be out by and pass, `edge` the same where two faces meet: a browser
@@ -17,14 +20,18 @@ const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': 
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}}};
-export const limitsOf = (three, name) => { const {on, ...limits} = three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
+// The law of rays is the tracer's own, whatever the version of Three: a byte of rounding. Where triangles stand for a round
+// side they stop before it, as above; a view has none, and its edges are where the tracer's are.
+const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
+/** What a frame may be out by: drawn by the materials of Three, `traced`, or by the `view` that has no Three. */
+export const limitsOf = (three, name, way = 'screen') => { const {on, ...limits} = way === 'traced' ? TRACED : way === 'view' ? VIEWED : three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
 
 /** The share of a picture that is another one a column and a row aside, at least. */
 export const ASIDE = .05;
 /** Finishes that change nothing: a scene that is drawn `again` goes through the passes that come after a picture, and stays the same. */
 const NOTHING = {grading: {}, vignette: {strength: 0}};
-/** The scene whose context is lost, with the light of its sky, and the skies by formula that Three has a dome of its own for. */
-const LOST = 'lit-by-slope', THEIRS = ['sky-day', 'sky-day-away', 'sky-evening'];
+/** The scenes whose context is lost, with the light of their skies, and the skies by formula that Three has a dome of its own for. */
+const LOST = ['lit-by-slope', 'mirror-by-day'], THEIRS = ['sky-day', 'sky-day-away', 'sky-evening'];
 
 function ok(condition, message) { if (!condition) throw new Error(message); }
 const numbers = text => Array.from({length: text.length / 3}, (_, k) => Number.parseInt(text.slice(3 * k, 3 * k + 3), 16));
@@ -52,28 +59,51 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186, everywhere = f
 }
 
 /**
- * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`. `only` asks for the frames whose names start so.
- * `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what each measured.
+ * `scenes` and `tracer` are the two files of `crates/optics/tests/fixtures`, and `changed` what `scenes.mjs` says of a scene that
+ * a host changes. `only` asks for the frames whose names start so, `ways` for some of the ways: `screen`, that of the materials
+ * of Three, `traced` and `view`. `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what
+ * each measured.
  */
-export async function samePictureWitness(call, {scenes, tracer}, {only, gpu = false} = {}) {
+export async function samePictureWitness(call, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
-  const held = (traced, scene, pixels, name = traced.name) => {
-    const limits = limitsOf(three, traced.name), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
+  const held = (traced, scene, pixels, way, name = traced.name) => {
+    const limits = limitsOf(three, traced.name, way), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
     report.frames.push(row);
     ok(row.beyond === 0 && row.stray <= limits.stray * row.edges && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
   };
   for (const [index, {name, again, light, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
-    const traced = unpack(tracer.frames[index], unit), {pixels, renderer, lost} = await call('mount', scene, width, height, {light});
-    ok(traced.name === name && !lost, name + ' is drawn by both');
-    report.renderer = renderer;
-    if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
-    drawn.push({traced, pixels}); held(traced, scene, pixels);
-    if (name === LOST) {
+    const traced = unpack(tracer.frames[index], unit), way = light === 'traced' ? 'traced' : 'screen';
+    ok(traced.name === name, name + ' is drawn by both');
+    const mount = async (way, more = {}) => {
+      const {pixels, renderer, lost} = await call('mount', {...scene, ...more}, width, height, {light: way === 'traced' ? way : light});
+      ok(!lost, name + ' has its context');
+      report.renderer = renderer;
+      if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
+      return pixels;
+    };
+    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way)) drawn.push({traced, pixels}); }
+    if (way !== 'traced' && ways.includes('traced')) {
+      const pixels = await mount('traced');
+      held(traced, scene, pixels, 'traced', name + ', traced');
+      if (!ways.includes(way)) drawn.push({traced, pixels});
+      if (again) held(traced, scene, await mount('traced', {post: NOTHING}), 'traced', name + ', traced and finished');
+    }
+    if (!ways.includes(way)) continue;
+    const pixels = await mount(way);
+    drawn.push({traced, pixels}); held(traced, scene, pixels, way);
+    if (LOST.includes(name)) {
       await call('loseAndRestore');
       ok((await call('capture')).pixels.every((value, at) => value === pixels[at]), name + ' is the same once its context is lost and given back');
-      report.restored = true;
+      report.restored = (report.restored ?? 0) + 1;
+    }
+    if (changed?.of === name) {
+      // What a host moves, paints, hides or lights otherwise is so for a ray too: the picture is that of the document that says it.
+      await call('change', changed.edits);
+      const now = (await call('capture')).pixels, {pixels: said} = await call('mount', changed.scene, width, height, {light}), off = list => list.filter((value, at) => Math.abs(value - said[at]) > 1).length;
+      report.changed = {off: off(now), before: off(pixels)};
+      ok(report.changed.off === 0 && report.changed.before > .2 * said.length, `${name}, changed: ${JSON.stringify(report.changed)}`);
     }
     // Three's own dome in the place of ours: the clouds of the two are the same since its version 187.
     if (three >= 187 && THEIRS.includes(name)) {
@@ -82,7 +112,7 @@ export async function samePictureWitness(call, {scenes, tracer}, {only, gpu = fa
       report.theirs = {worst: Math.max(report.theirs?.worst ?? 0, ...apart), beyondOne: Math.max(report.theirs?.beyondOne ?? 0, far)};
       ok(far <= .02 && report.theirs.worst <= 16, `${name} is the sky of Three: ${JSON.stringify(report.theirs)}`);
     }
-    if (again) held(traced, scene, (await call('mount', {...scene, post: NOTHING}, width, height, {})).pixels, name + ', finished');
+    if (again) held(traced, scene, await mount(way, {post: NOTHING}), way, name + ', finished');
   }
   // The measure tells one picture from another, and one that is a pixel aside.
   for (const [k, {traced, pixels}] of drawn.entries()) {
@@ -94,4 +124,22 @@ export async function samePictureWitness(call, {scenes, tracer}, {only, gpu = fa
   const left = await call('live');
   ok(Object.values(left).every(value => value === 0), 'nothing is left alive: ' + JSON.stringify(left));
   return JSON.parse(JSON.stringify(report, (key, item) => typeof item === 'number' && !Number.isInteger(item) ? Number(item.toPrecision(3)) : item));
+}
+
+/**
+ * What a frame of 1280 by 720 costs by each way of drawing it, in milliseconds, the middle one of `frames`: a room of plain
+ * things, the same in metal, another in glass, a few things that a sky lights, and a crowd of 1,200 solids with a sheet of 14,400
+ * triangles, `measured` of `scenes.mjs` for the first and the last. `mount` is until the first picture, its shaders compiled.
+ */
+export async function samePictureCost(call, {scenes, measured}, {frames = 60, size = [1280, 720]} = {}) {
+  const named = name => scenes.frames.find(frame => frame.name === name).scene, rows = [];
+  let renderer = '';
+  for (const [what, scene, ways] of [['a room', measured.plain, ['screen', 'traced']], ['the same in metal', named('mirror-room'), ['screen', 'traced']], ['a room of glass', named('glass-row'), ['screen', 'followed', 'traced']], ['under a sky', named('lit-by-day'), ['screen', 'traced']], ['a crowd', measured.crowded, ['screen', 'traced']]]) for (const light of ways) {
+    const start = Date.now();
+    ({renderer} = await call('mount', scene, ...size, {light}));
+    const mount = Date.now() - start;
+    rows.push({what, light, mount, ...await call('cost', {frames})});
+  }
+  await call('dispose');
+  return {unit: 'ms', frames, size, renderer, rows: rows.map(row => JSON.parse(JSON.stringify(row, (key, value) => typeof value === 'number' && !Number.isInteger(value) ? Number(value.toPrecision(3)) : value)))};
 }

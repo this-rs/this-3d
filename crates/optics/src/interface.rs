@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn the_shader_of_a_page_reads_the_same_table() {
-        let source = include_str!("../../../web/src/optics-shader.js");
+        let source = include_str!("../../../web/src/rays-shader.js");
         let (_, rows) = source.split_once("= vec2[256](").expect("a table");
         let (rows, _) = rows.split_once(");").expect("its end");
         let told: Vec<f64> = rows

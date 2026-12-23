@@ -1,0 +1,167 @@
+// The surfaces of a document drawn by Three with the law of the Rust tracer (`rays-shader.js`): where a triangle covers a
+// pixel, the ray of the eye is followed from the exact shape that it stands for, and from there on through the document.
+import {DoubleSide, ShaderChunk, ShaderMaterial, Vector2, Vector3, Vector4} from 'three';
+import {FROM_LAMP} from './caustics.js';
+import {evenly} from './clear-light.js';
+import {createRays} from './rays-scene.js';
+import {RAYS} from './rays-shader.js';
+import {skyGlsl} from './sky.js';
+
+const fail = message => { throw new TypeError('rays: ' + message); };
+
+/** What light comes from all around, by the map that Three makes of a sky: a cube since its version 187, a sheet before. */
+const AROUND = ShaderChunk.cube_uv_reflection_fragment ? `
+uniform sampler2D raSky;
+#include <common>
+#include <cube_uv_reflection_fragment>
+vec3 raAround(vec3 way, float roughness) { return textureCubeUV(raSky, way, roughness).rgb; }` : `
+uniform samplerCube raSky;
+uniform float raSkyLast;
+vec3 raAround(vec3 way, float roughness) { return textureLod(raSky, way, raSkyLast * roughness * (2. - roughness)).rgb; }`;
+/** Its uniforms and defines, for the light of a sky as `bakeSkyEnvironment` leaves it in a scene. */
+export function aroundOf(texture) {
+  if (texture.isPMREMTexture) return {defines: {RA_AROUND: 1}, last: texture.mipmaps.length - 1};
+  if (!texture.isRenderTargetTexture || !(texture.image?.height > 0)) fail('the light from all around is that of the sky of a document');
+  const tall = texture.image.height, most = Math.log2(tall) - 2;
+  return {defines: {RA_AROUND: 1, ENVMAP_TYPE_CUBE_UV: 1, CUBEUV_TEXEL_WIDTH: 1 / (3 * Math.max(2 ** most, 112)), CUBEUV_TEXEL_HEIGHT: 1 / tall, CUBEUV_MAX_MIP: most.toFixed(1)}, last: 0};
+}
+/** What the lamp sends to a face past the clear bodies that gather its light, by the picture that is made of it (`caustics.js`). */
+const GATHERED = `${FROM_LAMP}
+vec3 raGathered(vec3 point, vec3 n, vec3 light, RaRay r) { return dot(n, light) * raClears(r) * cbFromLamp(point); }`;
+/** The law, with that of its sky before it, and after it what the light of that sky and of its lamp are looked up in. */
+export const raysGlsl = sky => (sky ? skyGlsl(sky) : '') + RAYS + `\n#ifdef RA_AROUND${AROUND}\n#endif\n#ifdef RA_GATHERED${GATHERED}\n#endif\n`;
+
+const VERTEX = `
+uniform int raOnly;
+flat varying int raNumber;
+centroid varying vec3 raPlace;
+void main() {
+  vec4 place = vec4(position, 1.);
+  raNumber = raOnly;
+  #ifdef USE_INSTANCING
+    place = instanceMatrix * place;
+    raNumber += gl_InstanceID;
+  #endif
+  raPlace = (modelMatrix * place).xyz;
+  gl_Position = projectionMatrix * modelViewMatrix * place;
+}`;
+const FRAGMENT = `
+uniform vec4 raPort, raLens;
+uniform vec2 raClip;
+uniform vec3 raEye;
+flat varying int raNumber;
+centroid varying vec3 raPlace;
+// The ray that looks through a place of the picture, in pixels.
+void raLook(vec2 at, out vec3 eye, out vec3 along) {
+  vec2 p = (at / raPort.zw * 2. - 1.) * raLens.xy + raLens.zw;
+  vec3 aside = raRight * p.x + raUp * p.y;
+  eye = isOrthographic ? raEye + aside : raEye;
+  along = isOrthographic ? raFront : raFront + aside;
+}
+// Where it meets the side of a solid that is drawn here, seen from the front or from behind. A pixel is as wide as 'wide' there.
+bool raShown(RaSolid s, vec3 eye, vec3 along, float low, bool back, float wide, out RaHit h) {
+  if (s.shape < RA_ARROW) return raMeet(s, RaRay(eye, along, back && s.shape != RA_SHEET ? s.id : -1, 1, -1), low, RA_FAR, h);
+  // Of an arrow and of a mesh a ray may meet several: the one whose plane the place that is drawn is in.
+  float least = RA_FAR;
+  for (int look = 0; look < 8 && least > .1 * wide; look++) {
+    RaHit next;
+    if (!raMeet(s, RaRay(eye, along, -1, 0, -1), low, RA_FAR, next)) break;
+    float aside = abs(dot(raPlace - next.point, next.outward));
+    if (dot(along, next.outward) > 0. == back && aside < least) { least = aside; h = next; }
+    low = next.t + max(raStep(next.point), 1e-6 * next.t);
+  }
+  return least < (s.shape == RA_MESH ? wide : RA_FAR);
+}
+void main() {
+  RaSolid s = raSolid(raNumber);
+  vec3 eye, along;
+  vec2 at = gl_FragCoord.xy - raPort.xy, side = 1. - 2. * mod(floor(gl_FragCoord.xy), 2.);
+  raLook(at, eye, along);
+  along = normalize(along);
+  float slant = dot(along, raFront), low = raClip.x / slant, deep = dot(raPlace - raEye, raFront), wide = 2. * raLens.y / raPort.w * (isOrthographic ? 1. : deep);
+  bool back = !gl_FrontFacing;
+  // The far side of a clear body is for the ray that is in it: it is drawn for an eye that is.
+  if (back) {
+    if ((s.flags & RA_GLASS) != 0) {
+      #ifdef RA_CLEAR
+        if (!raHolds(s, eye + along * low)) discard;
+      #endif
+    } else if ((s.flags & RA_BOTH) == 0) discard;
+  }
+  RaHit h;
+  if (!raShown(s, eye, along, low, back, wide, h)) {
+    // The middle of the pixel is beside it: what of it is in the pixel stands for the rest.
+    if (isOrthographic) eye = raPlace - raFront * deep; else along = normalize(raPlace - eye);
+    slant = dot(along, raFront); low = raClip.x / slant;
+    if (!raShown(s, eye, along, low, back, wide, h)) {
+      vec3 n = normalize(cross(dFdx(raPlace), dFdy(raPlace)));
+      n = dot(n, along) > 0. == back ? n : -n;
+      h = RaHit(s.id, -1, deep / slant, raPlace, n, n, vec3(0.));
+    }
+  }
+  if ((s.flags & RA_HOLED) != 0) { RaMatter m; vec3 looks; if (!raSeen(s, h, along, m, looks)) discard; }
+  RaBeside beside;
+  raLook(at + vec2(side.x, 0.), beside.eyeX, beside.x);
+  raLook(at + vec2(0., side.y), beside.eyeY, beside.y);
+  gl_FragColor = vec4(raSee(eye, along, low, beside, true, h, raMoved(ivec2(at.x, raPort.w - at.y), 0)), 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+/**
+ * Draws the nodes of an admitted document, `objects` by their IDs, by following the light through all of them. `facets` is
+ * how many a pixel looks through a rough clear body by, a power of two up to 256, `sky` the mesh of its sky, if it has one of
+ * more than one colour, and `caustics` what gathers the light of its lamp, if anything does. Before each frame `update()`, then
+ * `wear()`; and `bare()` after it, that gives the meshes back what they wore.
+ */
+export function createTraced(source, objects, scene, camera, {facets = 16, sky = null, caustics = null, empty} = {}) {
+  if (!Number.isInteger(facets) || facets < 1 || facets > 256 || facets & (facets - 1)) fail('facets is a power of two up to 256');
+  const rays = createRays(source, objects, scene, {gathers: caustics !== null}), visuals = source.nodes.map(node => objects.get(node.id)).filter(visual => visual?.isMesh), worn = new Map();
+  const uniforms = {...rays.set, ...sky?.material.uniforms, ...caustics?.set, raOnly: {value: 0}, raEmpty: {value: empty.clone()}, raEven: {value: evenly(facets)}, raEye: {value: new Vector3()}, raRight: {value: new Vector3()}, raUp: {value: new Vector3()}, raFront: {value: new Vector3()},
+    raPort: {value: new Vector4()}, raLens: {value: new Vector4()}, raClip: {value: new Vector2()}, raFogColour: {value: null}, raFogBy: {value: new Vector2()}, raSky: {value: null}, raSkyLast: {value: 0}, raLit: {value: 1}};
+  // Both sides of everything are drawn, and the shader drops those that do not show: one program for all.
+  const material = new ShaderMaterial({name: 'SceneRays', uniforms, vertexShader: VERTEX, fragmentShader: raysGlsl(sky) + FRAGMENT, side: DoubleSide, forceSinglePass: true});
+  let compiled = null;
+  const before = first => (renderer, _scene, seen, _geometry, drawn) => {
+    if (drawn !== material) return;
+    const e = seen.matrixWorld.elements, p = seen.projectionMatrix.elements;
+    uniforms.raOnly.value = first;
+    uniforms.raEye.value.setFromMatrixPosition(seen.matrixWorld);
+    uniforms.raRight.value.set(e[0], e[1], e[2]).normalize(); uniforms.raUp.value.set(e[4], e[5], e[6]).normalize(); uniforms.raFront.value.set(-e[8], -e[9], -e[10]).normalize();
+    if (seen.isOrthographicCamera) uniforms.raLens.value.set(1 / p[0], 1 / p[5], -p[12] / p[0], -p[13] / p[5]);
+    else uniforms.raLens.value.set(1 / p[0], 1 / p[5], p[8] / p[0], p[9] / p[5]);
+    uniforms.raClip.value.set(seen.near, seen.far);
+    renderer.getCurrentViewport(uniforms.raPort.value);
+    material.uniformsNeedUpdate = true;
+  };
+  return {
+    material,
+    update() {
+      scene.updateMatrixWorld();
+      if (camera.parent === null) camera.updateMatrixWorld();
+      const features = rays.update(), {background, environment, fog} = scene, defines = {RA_FACETS: facets};
+      for (const name of features.split(' ').filter(Boolean)) defines[name] = 1;
+      if (sky) defines.RA_SKY = 1;
+      if (caustics) defines.RA_GATHERED = 1;
+      uniforms.raEmpty.value.copy(background?.isColor ? background : empty);
+      if (fog) { defines.RA_FOG = 1; uniforms.raFogColour.value = fog.color; uniforms.raFogBy.value.set(...(fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far])); }
+      if (environment) { const {defines: more, last} = aroundOf(environment); Object.assign(defines, more); uniforms.raSky.value = environment; uniforms.raSkyLast.value = last; uniforms.raLit.value = scene.environmentIntensity; }
+      const key = JSON.stringify(defines);
+      if (key !== compiled) { compiled = key; material.defines = defines; material.needsUpdate = true; }
+    },
+    wear() {
+      for (const visual of visuals) {
+        const first = rays.first(visual);
+        // One that does not show, or lets everything by, is not drawn whatever it wears.
+        if (first < 0) continue;
+        worn.set(visual, [visual.material, Object.hasOwn(visual, 'onBeforeRender') ? visual.onBeforeRender : null]);
+        visual.material = material; visual.onBeforeRender = before(first);
+      }
+    },
+    bare() {
+      for (const [visual, [own, hook]] of worn) { visual.material = own; if (hook) visual.onBeforeRender = hook; else delete visual.onBeforeRender; }
+      worn.clear();
+    },
+    dispose() { this.bare(); material.dispose(); rays.dispose(); },
+  };
+}

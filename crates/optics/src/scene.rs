@@ -21,6 +21,8 @@ mod graph;
 mod material;
 #[path = "mesh.rs"]
 mod mesh;
+#[cfg(feature = "gpu")]
+pub(crate) use material::Skin;
 pub(crate) use material::{Layers, Seen};
 pub(crate) use mesh::{Geometry, MeshCache, Patch};
 #[path = "static_assets.rs"]
@@ -653,9 +655,6 @@ pub(crate) struct Scene {
     pub primary: accel::Primary,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
-    /// And those of the materials that a path without images leaves out besides.
-    #[cfg(feature = "gpu")]
-    pub unsampled: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
     /// Where in each pixel the centre ray goes, from its middle.
@@ -781,8 +780,6 @@ impl Scene {
         });
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
-            #[cfg(feature = "gpu")]
-            unsampled: unrendered::unsampled(&doc),
             facets: crate::facets::FACETS,
             aside: [0.; 2],
             beams: OnceLock::new(),

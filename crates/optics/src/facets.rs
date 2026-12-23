@@ -43,7 +43,7 @@ const DIRECTIONS: [[u32; 32]; 4] = {
     v
 };
 /// Point `i` of a set spread evenly in four dimensions, in parts of 2³².
-fn even(i: u32) -> [u32; 4] {
+pub(crate) fn even(i: u32) -> [u32; 4] {
     DIRECTIONS.map(|v| {
         (0..32)
             .filter(|bit| i >> bit & 1 == 1)

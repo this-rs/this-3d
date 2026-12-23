@@ -1,14 +1,17 @@
 // Writes the scenes of the same-picture witness where the Rust tracer reads them, the sums of the textures that a page hands
-// to its graphics processor, and what the page works out by itself of skies and tones. `--check` fails when a file is stale. The tracer's own pictures are written by
+// to its graphics processor, what the page works out by itself of skies and tones, and what it writes of a scene for the law of
+// rays. `--check` fails when a file is stale. The tracer's own pictures are written by
 // `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test same_picture`.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {proceduralPixels} from '../../src/procedural-texture.js';
+import {createRays} from '../../src/rays-scene.js';
+import {buildSceneV2} from '../../src/scene-v2.js';
 import {skyLight, skyOf, sunLamp} from '../../src/sky.js';
 import {toneCurve} from '../../src/tone-curve.js';
 import {HEIGHT, PATTERNS, UNIT, USAGES, WIDTH, frames, sum} from './scenes.mjs';
 
 const fixture = name => new URL('../../../crates/optics/tests/fixtures/' + name, import.meta.url);
-export const scenesUrl = fixture('same-picture-scenes.json'), airUrl = fixture('air-reference.json');
+export const scenesUrl = fixture('same-picture-scenes.json'), airUrl = fixture('air-reference.json'), raysUrl = fixture('rays-reference.json');
 export const scenesText = () => JSON.stringify({width: WIDTH, height: HEIGHT, unit: UNIT, frames: frames(),
   textures: PATTERNS.map(procedural => ({procedural, sums: Object.fromEntries(USAGES.map(usage => [usage, sum(proceduralPixels(procedural, usage))]))}))}) + '\n';
 
@@ -25,9 +28,24 @@ export function airText() {
   return JSON.stringify({skies: said('sky').filter(skyOf).map(sky), tones: said('toneMapping').map(tone)}) + '\n';
 }
 
+/** Some of those scenes as `rays-shader.js` reads them: every solid, every matter and every lamp, four numbers a row. */
+const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough'];
+export function raysText() {
+  const written = ({name, scene}) => {
+    const built = buildSceneV2(scene);
+    built.scene.updateMatrixWorld(true);
+    const rays = createRays(scene, built.objects, built.scene), features = rays.update(), {raData, raFrom, raMany, raClear} = rays.set, {data} = raData.value.image;
+    const [solids, , matters, lamps] = raFrom.value, [count, clear, lit] = raMany.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), value => Number(value.toPrecision(8))));
+    const told = {name, features, solids: rows(solids, 7 * count), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear)};
+    rays.dispose(); built.dispose();
+    return told;
+  };
+  return JSON.stringify({scenes: frames().filter(({name}) => WRITTEN.includes(name)).map(written)}) + '\n';
+}
+
 if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
   const check = process.argv.includes('--check');
-  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()]]) {
+  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, raysText()]]) {
     if (!check) writeFileSync(url, text);
     else if (readFileSync(url, 'utf8') !== text) { console.error(url.pathname + ' is stale'); process.exit(1); }
   }

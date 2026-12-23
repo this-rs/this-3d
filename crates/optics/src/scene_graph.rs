@@ -410,22 +410,4 @@ mod tests {
         );
         near(s.objects[0].position, V::new(9., -2., 5.));
     }
-
-    #[test]
-    fn a_path_without_images_takes_a_texture_for_its_mean() {
-        let s = parse(
-            json!([{"id":"a","primitive":{"kind":"box"},"material":"m"}]),
-            json!({"textures":[
-                {"id":"red","kind":"procedural","procedural":{"type":"solid","color":"#ff0000"}},
-                {"id":"grain","kind":"procedural","procedural":{"type":"noise","colorA":"#000","colorB":"#fff"}}],
-              "materials":[{"id":"m","baseColorTexture":"red","roughnessTexture":"grain","roughness":1,
-                "opacity":0.5,"clearcoat":1,"normalTexture":"grain","mapping":"triplanar"}]}),
-        );
-        let surface = s.objects[0].surface;
-        assert!(surface.triplanar && surface.textured);
-        near(surface.color, V::ONE);
-        let flat = s.skins[usize::from(surface.skin.unwrap())].flat(&surface);
-        near(flat.color, V::new(1., 0., 0.));
-        assert!((flat.roughness - 0.5).abs() < 1e-9);
-    }
 }

@@ -109,7 +109,7 @@ The tracer had another one before: Lambert's for the body and a highlight of its
 own, so that the same metal was not the same in both, and even a matte wall
 differed by 3 bytes. It has it twice, on the processor
 (`crates/optics/src/interface.rs`) and in its shader
-(`web/src/optics-shader.js`). Both read the integrals that `E` needs in a table of 16
+(`web/src/rays-shader.js`). Both read the integrals that `E` needs in a table of 16
 steps of roughness by 16 of the cosine of the view, as Three does; it stops half a
 step short of its ends, so that a rough metal seen head-on lacks a hundredth.
 

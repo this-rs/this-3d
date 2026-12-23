@@ -181,11 +181,96 @@ function clear() {
     scene('block-by-day', DAY, {ior: 1.5}, block), scene('ball-by-day', DAY, ice, ball), scene('block-in-fog', SLOPE, ice, block, {fog})];
 }
 
+/** Every kind of lamp over a few solids, and every way to say where these are: one in another, turned by angles or by a quaternion, stretched, repeated, hidden, wound the other way. */
+function placed() {
+  const wide = {kind: 'perspective', fov: 40, near: .5, far: 20, position: [.4, 1.5, 5], target: [0, -.1, 0], up: [.08, 1, 0]};
+  const nodes = [{id: 'a-floor', material: 'floor', position: [0, -.85, 0], receivesShadow: true, primitive: {kind: 'plane', width: 7, depth: 6}},
+    {id: 'b-base', material: 'red', position: [-1.1, -.45, .2], rotation: [0, 25, 0], castsShadow: true, receivesShadow: true, primitive: {kind: 'box', width: .9, height: .8, depth: .9}}, {id: 'c-top', parent: 'b-base', material: 'plain', position: [.1, .65, 0], rotation: [0, 0, 20], scale: [1, .7, 1.2], castsShadow: true, primitive: {kind: 'sphere', radius: .4}},
+    {id: 'd-row', material: 'blue', position: [.2, -.6, .3], rotation: [0, -15, 0], instances: [{position: [0, 0, 0]}, {position: [.55, .1, -.2], rotation: [20, 0, 30], scale: .8}, {position: [1.05, .15, 0], scale: [.7, 1.4, .7]}], primitive: {kind: 'cylinder', radius: .2, height: .5}},
+    {id: 'e-arrow', material: 'gold', position: [.3, .55, -.2], quaternion: [0, 0, -.5, .8660254037844386], primitive: {kind: 'arrow', length: 1.6, radius: .06}}, {id: 'f-hidden', material: 'red', visible: false, castsShadow: true, primitive: {kind: 'box', width: 3, height: 3, depth: 3}},
+    {id: 'g-fan', position: [1.5, .35, -.4], rotation: [0, -30, 0], mesh: {positions: [-.4, -.4, 0, .4, -.4, .1, .5, .4, 0, -.3, .5, .2], indices: [0, 2, 1, 0, 3, 2], winding: 'cw', material: 'green'}}];
+  const materials = [{id: 'floor', baseColor: [.7, .68, .6], roughness: .9}, {id: 'red', baseColor: '#b03020', roughness: .5}, {id: 'plain', baseColor: '#ccd', roughness: .35}, {id: 'blue', baseColor: '#2050a0', roughness: .6, alphaMode: 'opaque'}, {id: 'gold', baseColor: '#d0a040', roughness: .4}, {id: 'green', baseColor: '#30a050', roughness: .8}];
+  const spot = {kind: 'spot', color: '#ffe0b0', intensity: 30, position: [-1.5, 2.6, 2], direction: [.6, -1, -.7], angle: 26, penumbra: .4, distance: 9, decay: 1.6}, dome = {kind: 'hemisphere', skyColor: '#a0c0ff', groundColor: '#604020', intensity: .9};
+  return [{name: 'placed', scene: {version: '2', title: 'Placed', caption: 'Every lamp, every place', camera: wide, lights: [dome, spot, {...lamp([1.8, 1.1, 1.4], 5, '#c0ffd0'), distance: 5, decay: 2.2}], materials, nodes}}];
+}
+
+// What follows is only seen by a ray: the page draws it as the tracer does when it is `traced`.
+const traced = (name, scene, more = {}) => ({name, light: 'traced', scene, ...more}), CHECKS = texture('checks', 'checker', {scale: 8, colorA: '#e8e0d0', colorB: '#40506a'});
+/** A floor of tiles a metre wide under a lamp that casts shadows, and some colours to be seen in something else. */
+function room(nodes, materials, more = {}, textures = []) {
+  return {version: '2', camera: seen([.5, 1.2, 5], 38), lights: [even(.5), sun([.5, -1, -.7], 2.2, [1, .95, .85], {castsShadow: true, shadowExtent: 4}), lamp([-1.6, 1.8, 2], 5)], textures: [CHECKS, ...textures],
+    materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, {id: 'red', baseColor: [.7, .1, .06], roughness: .5}, {id: 'blue', baseColor: [.06, .15, .6], roughness: .4}, {id: 'white', baseColor: [.8, .8, .8], roughness: 1}, ...materials],
+    nodes: [{id: 'a-floor', material: 'floor', position: [0, -.8, 0], receivesShadow: true, primitive: {kind: 'plane', width: 8, depth: 8}}, ...nodes.map(node => ({castsShadow: true, receivesShadow: true, ...node}))], ...more};
+}
+/** What metals show of the scene: smooth and less so, all or half of one, one in another, wherever it is seen from. */
+function mirrors() {
+  const metal = (id, roughness, baseColor = [.95, .93, .9], more = {}) => ({id, baseColor, metallic: 1, roughness, ...more}), props = [{id: 'p-red', material: 'red', position: [-.5, -.5, 1.3], primitive: {kind: 'box', width: .5, height: .6, depth: .5}}, {id: 'q-blue', material: 'blue', position: [.75, -.45, 1.1], primitive: {kind: 'sphere', radius: .35}}];
+  const shapes = [{id: 'b-ball', material: 'smooth', position: [-1.35, .1, -.3], primitive: {kind: 'sphere', radius: .8}}, {id: 'c-block', material: 'gold', position: [.2, 0, -.6], rotation: [0, 35, 0], primitive: {kind: 'box', width: .9, height: 1.5, depth: .7}}, {id: 'd-rod', material: 'dull', position: [1.35, -.1, -.2], rotation: [10, 0, -15], primitive: {kind: 'cylinder', radius: .35, height: 1.3}},
+    {id: 'e-pill', material: 'half', position: [.2, 1, .2], rotation: [0, 0, 70], primitive: {kind: 'capsule', radius: .2, halfHeight: .35}}, {id: 'f-arrow', material: 'smooth', position: [-.35, -.35, .5], rotation: [0, 0, -40], primitive: {kind: 'arrow', length: 1, radius: .06}}];
+  const kinds = [metal('smooth', 0), metal('gold', .12, [1, .75, .35]), metal('dull', .5), {id: 'half', baseColor: [.5, .6, .4], metallic: .6, roughness: .2}];
+  // Two that face each other a little askew, and a thing between them: it comes again and again.
+  const facing = room([{id: 'b-left', material: 'smooth', position: [-1.3, .2, -.3], rotation: [0, 78, 0], primitive: {kind: 'quad', width: 3, height: 2}}, {id: 'c-right', material: 'smooth', position: [1.3, .2, -.3], rotation: [0, -84, 0], primitive: {kind: 'quad', width: 3, height: 2}}, {id: 'p-red', material: 'red', position: [.1, -.3, .2], rotation: [0, 20, 0], primitive: {kind: 'box', width: .45, height: 1, depth: .3}}], [metal('smooth', 0, [.9, .95, .92])]);
+  const worn = room([{id: 'b-sheet', material: 'worn', position: [-.85, .3, -.4], rotation: [-8, 18, 0], mesh: sheet({n: 10, m: 8, width: 1.7, height: 1.6, rise: .12, colors: (s, t) => [1, .6 + .4 * s, .4 + .6 * t]})}, {id: 'c-tiles', material: 'tiles', position: [1, .3, -.5], rotation: [0, -25, 0], primitive: {kind: 'quad', width: 1.5, height: 1.6}}, {id: 'd-veil', material: 'veil', position: [.3, .1, .9], primitive: {kind: 'quad', width: .8, height: 1}}, ...props],
+    [{id: 'worn', metallic: 1, roughness: .1, vertexColors: true, doubleSided: true, normalTexture: 'relief', normalScale: .5}, {id: 'tiles', baseColor: [.9, .8, .7], metallic: 1, roughness: .05, metallicTexture: 'bands', clearcoat: .5}, {id: 'veil', baseColor: [.2, .9, .5], opacity: .4, roughness: 1, doubleSided: true}], {}, [RELIEF, texture('bands', 'stripes', {scale: 4, angle: 0, colorA: '#0000ff', colorB: '#000000'})]);
+  const sky = {lights: [], environment: {sky: DAY, environmentLighting: {source: 'sky', intensity: .5}, toneMapping: 'aces', exposure: .35}}, fog = {environment: {sky: SLOPE, fog: {mode: 'linear', near: 3, far: 11, color: '#c8c0b0'}}};
+  return [traced('mirror-room', room([...shapes, ...props], kinds)), traced('mirror-facing', facing), traced('mirror-worn', worn), traced('mirror-by-day', room([...shapes.slice(0, 3), ...props], kinds.slice(0, 3), sky)), traced('mirror-in-fog', room([...shapes.slice(0, 2), ...props], kinds.slice(0, 2), fog))];
+}
+/** The faces of a body of eight, wound outwards, each with corners of its own. */
+function eight(size) {
+  const ends = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], positions = [];
+  for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) { const corners = [ends[0].map(v => v * x), ends[1].map(v => v * y), ends[2].map(v => v * z)]; positions.push(...(x * y * z > 0 ? corners : [corners[0], corners[2], corners[1]]).flat().map(v => v * size)); }
+  return {positions, indices: Array.from({length: 24}, (_, k) => k)};
+}
+/** Clear bodies with a scene around them: one behind another, one in another, what only they show, their shade without a gathered light, a veil before and behind. */
+function glasses() {
+  const glass = (id, more = {}) => ({id, baseColor: [1, 1, 1], roughness: 0, transmission: 1, thickness: 1, ior: 1.5, ...more}), ice = glass('ice', {attenuationColor: [.5, .85, .8], attenuationDistance: .8}), rose = glass('rose', {ior: 1.4, attenuationColor: [.95, .4, .45], attenuationDistance: .6}), plain = glass('plain');
+  // The red one stands behind the wall for the eye, not for the ball.
+  const row = room([{id: 'b-ball', material: 'plain', position: [-.5, -.05, 1.2], primitive: {kind: 'sphere', radius: .6}}, {id: 'c-block', material: 'ice', position: [-.1, 0, -.2], rotation: [0, 25, 0], primitive: {kind: 'box', width: 1, height: 1.5, depth: .5}}, {id: 'd-rod', material: 'rose', position: [.75, 0, .5], primitive: {kind: 'cylinder', radius: .4, height: 1.5}}, {id: 'p-wall', material: 'white', position: [.6, .3, -1.4], primitive: {kind: 'box', width: 3.4, height: 2.2, depth: .1}}, {id: 'q-red', material: 'red', position: [-1.7, -.2, -.6], primitive: {kind: 'sphere', radius: .5}}, {id: 'r-blue', material: 'blue', position: [.2, .5, -1.1], primitive: {kind: 'box', width: .5, height: .5, depth: .3}}], [plain, ice, rose]);
+  const within = room([{id: 'b-water', material: 'water', position: [0, 0, 0], rotation: [0, 20, 0], primitive: {kind: 'box', width: 2.2, height: 1.5, depth: 1.2}}, {id: 'c-ball', material: 'plain', position: [-.5, .1, .1], primitive: {kind: 'sphere', radius: .4}}, {id: 'd-air', material: 'air', position: [.55, .25, .05], primitive: {kind: 'sphere', radius: .3}}, {id: 'e-stone', material: 'red', position: [.15, -.45, .1], rotation: [0, 40, 0], primitive: {kind: 'box', width: .4, height: .4, depth: .4}}, {id: 'f-seed', material: 'air', position: [-.5, .1, .1], primitive: {kind: 'capsule', radius: .1, halfHeight: .1}}, {id: 'p-blue', material: 'blue', position: [.9, -.3, -1.4], primitive: {kind: 'sphere', radius: .5}}], [glass('water', {ior: 1.33, attenuationColor: [.7, .9, .95], attenuationDistance: 1.5}), plain, glass('air', {ior: 1})]);
+  const shade = room([{id: 'b-ball', material: 'ice', position: [-1, .2, .2], primitive: {kind: 'sphere', radius: .5}}, {id: 'c-block', material: 'rose', position: [.1, .3, -.3], rotation: [10, 30, 0], primitive: {kind: 'box', width: .7, height: .7, depth: .7}}, {id: 'd-sheet', material: 'leaf', position: [.8, .9, .3], rotation: [0, 0, 12], primitive: {kind: 'box', width: 1.2, height: .05, depth: .9}}, {id: 'e-post', material: 'white', position: [1.1, -.3, .2], primitive: {kind: 'cylinder', radius: .15, height: 1}}], [ice, rose, glass('leaf', {baseColor: [.4, .9, .3], transmission: .8, ior: 1.2})], {camera: seen([.4, 3, 4], 40)});
+  const shapes = room([{id: 'b-gem', material: 'ice', position: [-1.1, 0, .1], rotation: [10, 25, 5], mesh: eight(.75)}, {id: 'c-arrow', material: 'rose', position: [.1, .1, .2], rotation: [0, 20, -25], primitive: {kind: 'arrow', length: 1.7, radius: .16}}, {id: 'd-pill', material: 'frost', position: [1.2, 0, 0], rotation: [15, 0, 20], primitive: {kind: 'capsule', radius: .35, halfHeight: .4}}, {id: 'p-blue', material: 'blue', position: [.3, -.3, -1.2], primitive: {kind: 'box', width: 2.4, height: .5, depth: .3}}], [ice, rose, glass('frost', {roughness: .4, ior: 1.45})]);
+  const veils = room([{id: 'b-pane', material: 'veil', position: [-.6, .1, 1.1], rotation: [0, 15, 0], primitive: {kind: 'quad', width: 1, height: 1.2}}, {id: 'c-ball', material: 'plain', position: [-.4, 0, .2], primitive: {kind: 'sphere', radius: .65}}, {id: 'd-pane', material: 'veil', position: [.4, .2, -.7], primitive: {kind: 'quad', width: 1.6, height: 1.4}}, {id: 'e-mirror', material: 'smooth', position: [1.2, .2, -.4], rotation: [0, -35, 0], primitive: {kind: 'quad', width: 1.2, height: 1.6}}, {id: 'f-block', material: 'ice', position: [.75, -.35, .8], rotation: [0, 30, 0], primitive: {kind: 'box', width: .6, height: .8, depth: .6}}], [plain, ice, {id: 'veil', baseColor: [.9, .5, .1], opacity: .35, roughness: .8, doubleSided: true}, {id: 'smooth', baseColor: [.92, .92, .95], metallic: 1, roughness: 0}]);
+  return [traced('glass-row', row), traced('glass-within', within), traced('glass-shade', shade), traced('glass-shapes', shapes), traced('glass-and-veils', veils)];
+}
+/** The shade of each solid on a floor, straight from above: its edge is where the lamp's is, whatever the page would draw it on. And solids seen by level rays, whose highlights are as narrow as a pixel. */
+function edged() {
+  const level = (half, more) => ({kind: 'orthographic', left: -half * 4 / 3, right: half * 4 / 3, bottom: -half, top: half, near: .1, far: 12, ...more}), high = {position: [1.6, 5, 0], target: [1.6, 0, 0], up: [0, 0, -1]};
+  const shapes = [{primitive: {kind: 'box', width: .6, height: .5, depth: .4}, rotation: [20, 30, 0]}, {primitive: {kind: 'sphere', radius: .33}}, {primitive: {kind: 'cylinder', radius: .22, height: .7}, rotation: [60, 0, 35]}, {primitive: {kind: 'capsule', radius: .16, halfHeight: .25}, rotation: [0, 0, 50]}, {primitive: {kind: 'arrow', length: .9, radius: .06}, rotation: [70, 20, 0]}, {mesh: eight(.36), rotation: [10, 25, 0]}, {primitive: {kind: 'quad', width: .6, height: .6}, rotation: [-60, 10, 0]}, {mesh: sheet({n: 6, m: 6, width: .7, height: .6, rise: .1, uvs: false}), rotation: [-80, 0, 0]}];
+  const shade = {version: '2', camera: level(1.15, high), lights: [even(.4), sun([1, -1, .1], 2.5, [1, .95, .85], {castsShadow: true, shadowExtent: 4})], materials: [{id: 'floor', baseColor: [.8, .8, .8], roughness: 1}, {id: 'thing', baseColor: [.5, .5, .5], roughness: 1, doubleSided: true}],
+    nodes: [{id: 'a-floor', material: 'floor', position: [1.6, 0, 0], receivesShadow: true, primitive: {kind: 'plane', width: 4, depth: 3}}, ...shapes.map((shape, k) => ({id: 'b-' + k, material: 'thing', position: [-2.9 + .78 * (k % 4) + (k < 4 ? 0 : .1), 3.4, k < 4 ? -.95 : .25], castsShadow: true, ...shape}))]};
+  const [{scene}] = solids('level', {baseColor: [.5, .45, .4], roughness: .06, doubleSided: true}, [], [even(.3), sun([.4, -.6, -1], 2.4), lamp([.5, .8, 2.5], 6)]);
+  scene.nodes.push({id: 'g-dart', material: 'worn', position: [0, 0, .7], rotation: [30, 20, -60], primitive: {kind: 'arrow', length: 1.5, radius: .12}});
+  return [traced('shade-edges', shade), traced('level-solids', {...scene, camera: level(1.5, {position: [.6, .9, 5], target: [0, .05, 0]})})];
+}
+
 /**
  * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
- * with a finish that changes nothing; `light` is how the page draws clear bodies.
+ * with a finish that changes nothing; `light` is how the page draws it first, by its own materials unless that is said. Then it
+ * is `traced`, and drawn by the view that has no Three.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+
+/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles. */
+export function measured() {
+  const plain = frames().find(({name}) => name === 'mirror-room').scene, crowded = structuredClone(plain);
+  for (const material of plain.materials) if (material.metallic) Object.assign(material, {metallic: 0, roughness: .6});
+  const at = k => (k * .6180339887498949) % 1, kinds = [{kind: 'box', width: .22, height: .3, depth: .2}, {kind: 'sphere', radius: .14}, {kind: 'cylinder', radius: .1, height: .3}, {kind: 'capsule', radius: .08, halfHeight: .1}], names = ['red', 'blue', 'white', 'gold'];
+  crowded.materials = crowded.materials.map(material => material.id === 'gold' ? {...material, metallic: 0, roughness: .4} : material);
+  crowded.nodes = [crowded.nodes[0], ...Array.from({length: 200}, (_, k) => ({id: 'n-' + String(k).padStart(3, '0'), material: names[k % 4], position: [6 * at(k) - 3, -.6 + 1.6 * at(3 * k + 1), 3 * at(7 * k + 2) - 2.2], rotation: [90 * at(k + 5), 90 * at(k + 9), 0], castsShadow: true, receivesShadow: true, primitive: kinds[k % 4]})),
+    {id: 'r-gravel', material: 'white', castsShadow: true, receivesShadow: true, primitive: {kind: 'sphere', radius: .03}, instances: Array.from({length: 1000}, (_, k) => ({position: [7 * at(k) - 3.5, -.77, 5 * at(5 * k + 3) - 2.5]}))},
+    {id: 's-sheet', material: 'red', position: [0, 1.5, -2.4], castsShadow: true, receivesShadow: true, mesh: sheet({n: 120, m: 60, width: 5, height: 1.6, rise: .1, uvs: false})}];
+  return {plain, crowded};
+}
+/** One of those scenes as a host changes it once it is mounted (`stage.change`), and the document that says the same from the start. */
+export function changed() {
+  const {scene} = frames().find(({name}) => name === 'mirror-room'), material = (id, more) => Object.assign(scene.materials.find(m => m.id === id), more), node = (id, more) => Object.assign(scene.nodes.find(n => n.id === id), more);
+  material('red', {baseColor: [.1, .6, .2], roughness: .2}); material('dull', {metallic: 0, clearcoat: .8}); material('blue', {transmission: 1, thickness: 1, ior: 1.4, attenuationColor: [.4, .6, .95], attenuationDistance: .5});
+  node('p-red', {position: [-.2, -.4, 1.5], scale: [1, 1.4, 1]}); node('e-pill', {visible: false}); node('c-block', {castsShadow: false});
+  Object.assign(scene.lights[1], {intensity: 1.4, direction: [-.4, -1, -.3]}); scene.lights[2].intensity = 9;
+  const toward = scene.lights[1].direction.map(value => -5 * value / Math.hypot(...scene.lights[1].direction));
+  return {of: 'mirror-room', scene, edits: {nodes: {'p-red': {position: [-.2, -.4, 1.5], scale: [1, 1.4, 1], material: {color: [.1, .6, .2], roughness: .2}}, 'e-pill': {visible: false}, 'c-block': {castShadow: false}, 'd-rod': {material: {metalness: 0, clearcoat: .8}}, 'q-blue': {material: {transmission: 1, ior: 1.4, attenuationColor: [.4, .6, .95], attenuationDistance: .5}}},
+    lamps: {1: {intensity: 1.4, position: toward}, 2: {intensity: 9}}}};
+}
 
 // What the graphics processor is given of a texture, for every pattern and every use, told by a sum over its bytes.
 export const USAGES = ['color', 'data', 'normal'];

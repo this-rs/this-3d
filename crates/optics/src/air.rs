@@ -116,6 +116,12 @@ impl Day {
         }
     }
 
+    /// What a shader is told of it: the way to the sun, what the air scatters by its molecules and by its haze, how bright it is.
+    #[cfg(feature = "gpu")]
+    pub fn told(&self) -> (V, V, V, f64) {
+        (self.sun, self.molecules, self.haze, self.bright)
+    }
+
     fn light(&self, d: V, disc: bool) -> V {
         // The way through the air: longer towards the horizon.
         let zenith = d.y.clamp(0., 1.).acos();
