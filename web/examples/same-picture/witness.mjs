@@ -65,7 +65,10 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186, everywhere = f
  * of Three, `traced` and `view`. `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what
  * each measured.
  */
-export async function samePictureWitness(call, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
+export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
+  // What goes wrong in a page is told by the scene that was drawn.
+  let drawing = 'before any scene';
+  const call = async (...asked) => { try { return await ask(...asked); } catch (error) { throw new Error(`${drawing}: ${error.message}`, {cause: error}); } };
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
   const held = (traced, scene, pixels, way, name = traced.name) => {
@@ -75,6 +78,7 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
   };
   for (const [index, {name, again, light, samples, time = 0, before, rays = 1, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
+    drawing = name;
     const traced = unpack(tracer.frames[index], unit), way = light === 'traced' ? 'traced' : 'screen';
     ok(traced.name === name, name + ' is drawn by both');
     const mount = async (way, more = {}) => {
