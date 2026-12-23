@@ -33,6 +33,23 @@ export function sheet() {
   };
 }
 
+/** Which of `count` numbers comes first, then next, the equal ones as they are: the bits of a number of single precision go up with it. */
+export function sorter(count) {
+  const keys = new Float32Array(count), bits = new Uint32Array(keys.buffer), ranks = new Uint32Array(count);
+  let order = new Uint32Array(count), other = new Uint32Array(count);
+  return {keys, sort(live) {
+    for (let k = 0; k < live; k++) { const b = bits[k]; ranks[k] = b & 0x80000000 ? ~b : b | 0x80000000; order[k] = k; }
+    for (const shift of [0, 11, 22]) {
+      const starts = new Uint32Array(2049);
+      for (let k = 0; k < live; k++) starts[(ranks[k] >>> shift & 2047) + 1]++;
+      for (let k = 0; k < 2047; k++) starts[k + 1] += starts[k];
+      for (let k = 0; k < live; k++) other[starts[ranks[order[k]] >>> shift & 2047]++] = order[k];
+      [order, other] = [other, order];
+    }
+    return order;
+  }};
+}
+
 /** A tree over boxes, told by their corners in `low` and `high`, with `most` of them in a leaf: `leaf(items)` says where these start. */
 export function tree(out, low, high, most, leaf) {
   const count = low.length / 3, order = Uint32Array.from({length: count}, (_, k) => k), middle = new Float32Array(3 * count), BINS = 16;

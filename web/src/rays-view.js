@@ -49,6 +49,9 @@ void main() {
     float slant = dot(along, raFront);
     RaHit h;
     bool hole;
+    #ifdef RA_SQUARES
+      raSpot = .5 * p / raView.xy + .5;
+    #endif
     sum += raSee(eye, along, raClip.x / slant, raClip.y / slant, beside, false, only, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0), hole);
     #ifdef RA_LIGHT
       float away = h.solid >= 0 ? h.t : RA_FAR;
@@ -139,8 +142,8 @@ export function toldOf(source, built, rays, {width, height, samples = 1, facets 
     for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
     view[3] = (f.top - f.bottom) / (zoom * height);
   } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
-  const {raFrom, raMany, raClear, raShade, raOver, raMoment} = rays.set, sky = skyOf(environment.sky), layered = built.effects?.kinds.size > 0;
-  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []), ...(layered ? [['raOver', raOver.value, 'i'], ['raMoment', raMoment.value]] : []),
+  const {raFrom, raMany, raClear, raShade, raOver, raMoment, raPlaces} = rays.set, sky = skyOf(environment.sky), {kinds} = built.effects ?? {}, layered = kinds?.size > 0, squared = kinds?.has('particles') || kinds?.has('billboards');
+  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []), ...(layered ? [['raOver', raOver.value, 'i'], ['raMoment', raMoment.value]] : []), ...(squared ? [['raPlaces', raPlaces.value, 'i']] : []),
     ['raRight', right], ['raUp', up], ['raFront', back.map(v => -v)], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ...(sky ? toldOfSky(sky) : [['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()]]),
     ['raSamples', samples, 'i'], ...(finished ? [] : [['fnTone', TONES.indexOf(environment.toneMapping ?? 'none'), 'i'], ['fnExposure', environment.exposure ?? 1]]),
     ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : []), ...(environment.environmentLighting?.source === 'sky' && environment.sky ? [['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]] : [])];

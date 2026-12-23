@@ -105,6 +105,9 @@ void main() {
     if (raNumber >= 0)
   #endif
   if (!raDrawn(eye, along, low, h)) discard;
+  #ifdef RA_SQUARES
+    raSpot = at / raPort.zw;
+  #endif
   RaBeside beside;
   raLook(at + vec2(side.x, 0.), beside.eyeX, beside.x);
   raLook(at + vec2(0., side.y), beside.eyeY, beside.y);

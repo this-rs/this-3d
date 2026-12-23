@@ -134,13 +134,13 @@ test('what a ray goes through is told after the rest: each thing with its box, i
     {id: 'rim', kind: 'glow', attach: 'a', scale: 1.5, intensity: 3, power: 4, color: '#00ff00'}, {id: 'sparks', kind: 'particles', rate: 4, lifetime: 1, speed: [1, 1], colorOverLife: ['#808080', '#808080'], sizeOverLife: [.2, .2], alphaOverLife: [1, 1], sprite: 'smoke', seed: 512}, {id: 'sea', kind: 'water', size: [4, 2], segments: 8, position: [0, 3, 0]}, {id: 'mist', kind: 'volume', size: [2, 4, 6], position: [0, 0, 5], seed: 7}, {id: 'off', kind: 'glow', attach: 'b', enabled: false}];
   const {texel, rays, update, built, close} = written({nodes, effects});
   built.effects.update(.6, built.camera);
-  assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS');
-  const [first, root, many] = rays.set.raOver.value, row = (k, r) => texel(first + 4 * k + r), code = k => row(k, 0)[3];
+  assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS RA_SQUARES');
+  const [first, root, many, others] = rays.set.raOver.value, row = (k, r) => texel(first + 4 * k + r), code = k => row(k, 0)[3];
   assert.equal(rays.set.raMoment.value, .6);
   // Two solids and a shell, that is none of them; three particles were sent; letters are the page's, and the last is turned off.
   assert.deepEqual([rays.set.raMany.value[0], many], [2, 8]);
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(code), [1 + 8 + 16 * 6, 16 * 5, 5 + 8, 16 * 2, 16 * 2, 16 * 2, 3, 4]);
-  assert.deepEqual(under(texel, root).items.sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual([root, others].map(at => under(texel, at).items.sort((a, b) => a - b)), [[0, 1, 2, 3, 4, 5, 6, 7], [0, 2, 6, 7]]);
   // Twice as large as it says, turned with what it is on and then by itself: two metres from its middle along x, and one along z,
   // its sides are.
   near(row(0, 0).slice(0, 3), [2, 1.006, 0]); near([row(0, 1)[3], ...row(0, 3)], [.25, 1, 0, 0, .5]);
@@ -159,12 +159,40 @@ test('what a ray goes through is told after the rest: each thing with its box, i
   assert.equal(rays.set.raMoment.value, .7); near([3, 4, 5].map(k => row(k, 0)[1]).sort(), [.2, .45, .7], 1e-6); assert.equal(rays.set.raFrom.value, solids);
   // What a host turns off is not there, what it turns on is, and the shaders are those of all that has been.
   built.effects.objects.get('mark').visible = false; built.effects.objects.get('off').visible = true; built.objects.get('a').position.y = 1;
-  assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS');
+  assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS RA_SQUARES');
   assert.equal(rays.set.raOver.value[2], 8); near(texel(rays.set.raOver.value[0]).slice(0, 3), [2, 3, 0]); assert.equal(texel(rays.set.raOver.value[0] + 4 * 7 + 3)[3], 1);
   close();
   const plain = written({nodes, effects: [effects[2]]});
-  assert.equal(plain.update(), ''); assert.deepEqual(plain.rays.set.raOver.value, [0, 0, 0]);
+  assert.equal(plain.update(), ''); assert.deepEqual([plain.rays.set.raOver.value, plain.rays.set.raPlaces.value], [[0, 0, 0, 0], [0, 1, 1]]);
   plain.close();
+});
+
+test('every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far', () => {
+  const random = (seed => () => (seed = (seed * 48271) % 2147483647) / 2147483647)(7), between = (a, b) => a + (b - a) * random();
+  // Some before the eye and behind it, some as far as others, some at the edges of the picture and some all over it.
+  const some = () => Array.from({length: 64}, (_, k) => ({id: 's' + k, kind: 'billboards', icon: 'star', size: k % 32 ? between(.02, 1) : 6, position: [between(-5, 5), between(-4, 4), k % 3 ? between(-6, 6) : Math.round(between(-6, 2))]}));
+  const cameras = [{position: [0, 0, 5], target: [0, 0, 0], fov: 50, near: .5}, {position: [3, 2, 4], target: [0, .5, 0], fov: 75}, {kind: 'orthographic', position: [0, 0, 5], target: [0, 0, 0], left: -4, right: 4, top: 3, bottom: -3}, {kind: 'orthographic', position: [2, 3, 4], target: [0, 0, 0], left: -1, right: 4, top: 3, bottom: 0}];
+  for (const [camera, signs] of cameras.flatMap(camera => Array.from({length: 5}, () => [camera, some()]))) {
+    const {texel, rays, update, built, close} = written({camera, nodes: [{id: 'a', primitive: {kind: 'box'}}], effects: signs}), {camera: eye} = built;
+    if (eye.isPerspectiveCamera) { eye.aspect = 1.6; eye.updateProjectionMatrix(); }
+    built.effects.update(0, eye); update();
+    const [first] = rays.set.raOver.value, [from, across, up] = rays.set.raPlaces.value, number = at => texel(at >> 2)[at & 3], [right, over, back] = [0, 1, 2].map(k => new Vector3().setFromMatrixColumn(eye.matrixWorld, k));
+    const squares = signs.map((_, k) => ({k, at: new Vector3(...texel(first + 4 * k)), half: texel(first + 4 * k + 1)}));
+    let met = 0, listed = 0;
+    for (let n = 0; n < 1000; n++) {
+      // Some of them where two places meet.
+      const [x, y] = [across, up].map(count => n % 4 ? random() : Math.min(Math.floor(random() * count) + (n % 8 ? 1e-7 : 1 - 1e-7), count - 1e-7) / count), start = new Vector3(2 * x - 1, 2 * y - 1, -1).unproject(eye), way = new Vector3(2 * x - 1, 2 * y - 1, 1).unproject(eye).sub(start);
+      const through = squares.map(({k, at, half}) => { const q = at.clone().sub(start), t = q.dot(back) / way.dot(back); return {k, t, on: way.clone().multiplyScalar(t).sub(q), half, far: at.dot(back)}; }).filter(({t, on, half: [w, h]}) => t >= 0 && Math.abs(on.dot(right)) <= w && Math.abs(on.dot(over)) <= h);
+      through.sort((a, b) => Math.abs(a.far - b.far) < 1e-6 ? b.k - a.k : b.far - a.far);
+      const place = across * Math.floor(y * up) + Math.floor(x * across), told = 4 * from + 2 * place, list = Array.from({length: number(told + 1)}, (_, i) => number(number(told) + i));
+      met += through.length; listed += list.length;
+      let at = -1;
+      for (const {k} of through) { const next = list.indexOf(k, at + 1); assert.ok(next > at, `${k} of ${through.map(s => s.k)} in ${list}`); at = next; }
+    }
+    // And hardly any more than those are in it.
+    assert.ok(met > 300 && listed < 2 * met, `${listed} for ${met}`);
+    close();
+  }
 });
 
 test('the nodes of a page wear the law of rays for the time of a frame, and are told which solid they are and where the eye is', () => {
@@ -220,7 +248,7 @@ test('the shaders are whole: what is told is asked, and the skies are those of t
     const balance = (open, close) => text.split(open).length - text.split(close).length;
     assert.deepEqual([balance('{', '}'), balance('(', ')')], [0, 0], name);
   }
-  const asked = [...(RAYS + SCREEN + VIEW + AROUND).matchAll(/uniform (?:highp )?\w+ ([^;]+);/g)].flatMap(([, names]) => names.split(',').map(name => name.trim().replace(/\[.*$/, ''))), told = ['raData', 'raMeshes', 'raPatterns', 'raFrom', 'raClear', 'raMany', 'raShade', 'raEmpty', 'raRight', 'raUp', 'raFront', 'raEven', 'raLit', 'raFogColour', 'raFogBy', 'raView', 'raClip', 'raEye', 'raSamples', 'fnTone', 'fnExposure', 'raSky', 'raSkyLast', 'raOver', 'raMoment'];
+  const asked = [...(RAYS + SCREEN + VIEW + AROUND).matchAll(/uniform (?:highp )?\w+ ([^;]+);/g)].flatMap(([, names]) => names.split(',').map(name => name.trim().replace(/\[.*$/, ''))), told = ['raData', 'raMeshes', 'raPatterns', 'raFrom', 'raClear', 'raMany', 'raShade', 'raPlaces', 'raEmpty', 'raRight', 'raUp', 'raFront', 'raEven', 'raLit', 'raFogColour', 'raFogBy', 'raView', 'raClip', 'raEye', 'raSamples', 'fnTone', 'fnExposure', 'raSky', 'raSkyLast', 'raOver', 'raMoment'];
   assert.deepEqual([...asked].sort(), [...told].sort());
   for (const sky of [{mode: 'gradient', zenith: '#fff'}, {mode: 'procedural'}]) { const mesh = createSky(skyOf(sky)), text = sky.mode === 'gradient' ? SLOPE : DAY; assert.ok(mesh.material.fragmentShader.includes(text)); for (const name of Object.keys(mesh.material.uniforms).filter(name => name.startsWith('sky'))) assert.ok(text.includes(name), name); mesh.geometry.dispose(); mesh.material.dispose(); }
 });

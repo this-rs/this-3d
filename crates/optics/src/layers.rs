@@ -129,8 +129,9 @@ fn noise(p: DVec2) -> f64 {
     let f = f * f * (3. - 2. * f);
     let i = low.as_ivec2();
     let at = |x: i32, y: i32| {
-        let at = i.wrapping_add(IVec2::new(x, y));
-        f64::from(mixed(at.x as u32 ^ mixed(at.y as u32)) >> 8) / 16_777_216.
+        // Bytes, again every 256 each way: a page has them in a picture.
+        let at = i.wrapping_add(IVec2::new(x, y)) & 255;
+        f64::from(mixed(at.x as u32 ^ mixed(at.y as u32)) >> 24) / 255.
     };
     let row = |y| at(0, y) + (at(1, y) - at(0, y)) * f.x;
     row(0) + (row(1) - row(0)) * f.y

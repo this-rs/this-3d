@@ -7,14 +7,20 @@
 // it as there is before that.
 export const EFFECTS = String.raw`
 uint fxMixed(uint h) { h = (h ^ (h >> 16)) * 0x7feb352du; h = (h ^ (h >> 15)) * 0x846ca68bu; return h ^ (h >> 16); }
-// From zero to one, by whole numbers: the same on every graphics processor.
-float fxAt(ivec2 i) { return float(fxMixed(uint(i.x) ^ fxMixed(uint(i.y))) >> 8) / 16777216.; }
-float fxNoise(vec2 p) {
-  vec2 low = floor(p), f = p - low;
-  ivec2 i = ivec2(low);
-  f *= f * (3. - 2. * f);
-  return mix(mix(fxAt(i), fxAt(i + ivec2(1, 0)), f.x), mix(fxAt(i + ivec2(0, 1)), fxAt(i + 1), f.x), f.y);
-}
+// From zero to one by steps of a 255th, again every 256 each way: by whole numbers, the same on every graphics processor.
+#ifdef FX_LATTICE
+  // Those numbers in a picture: a graphics processor goes from one to the next by itself.
+  uniform sampler2D fxLattice;
+  float fxNoise(vec2 p) { vec2 low = floor(p), f = p - low; return textureLod(fxLattice, (mod(low, 256.) + .5 + f * f * (3. - 2. * f)) / 256., 0.).r; }
+#else
+  float fxAt(ivec2 i) { return float(fxMixed(uint(i.x & 255) ^ fxMixed(uint(i.y & 255))) >> 24) / 255.; }
+  float fxNoise(vec2 p) {
+    vec2 low = floor(p), f = p - low;
+    ivec2 i = ivec2(low);
+    f *= f * (3. - 2. * f);
+    return mix(mix(fxAt(i), fxAt(i + ivec2(1, 0)), f.x), mix(fxAt(i + ivec2(0, 1)), fxAt(i + 1), f.x), f.y);
+  }
+#endif
 float fxCloud(vec2 p) {
   float sum = 0., share = .5;
   for (int k = 0; k < 4; k++) { sum += share * fxNoise(p); p *= 2.03; share *= .5; }
@@ -46,21 +52,30 @@ vec4 fxSea(FxSea s, vec3 n, vec3 v, vec3 place, float high) {
   return vec4(mix(mix(s.deep, s.color, left), sky, f) + foam, clamp(mix(s.opacity * (1. - .6 * left.g), 1., f) + foam, 0., 1.));
 }
 struct FxMist { vec3 half_, light; float dense, noise, shafts, seed, time; };
-// The share that a box of mist hides on a 'piece' of a ray of its own frame, 'along' of length one, which goes from one end of
-// 'whole' to the other. What of the whole is in the box is cut in 24, each as thick as it is in its middle.
-float fxMist(FxMist m, vec3 from, vec3 along, vec2 whole, vec2 piece) {
+// The way of a ray through a box of mist, one at a time: what of it is in the box is cut in 24. Where the first of them starts,
+// how long each is, and how thick those before each are together, each told by its middle.
+float fxNear, fxPart, fxBefore[25];
+// The ray is told in the frame of the box, 'along' of length one, and goes from one end of 'whole' to the other; what is further
+// than 'until' is not asked for.
+void fxEnter(FxMist m, vec3 from, vec3 along, vec2 whole, float until) {
   vec3 by = 1. / mix(along, vec3(1e-20), vec3(equal(along, vec3(0.)))), a = (-m.half_ - from) * by, b = (m.half_ - from) * by, low = min(a, b), high = max(a, b);
-  float near = max(max(low.x, low.y), max(low.z, whole.x)), far = min(min(high.x, high.y), min(high.z, whole.y)), sum = 0., part = (far - near) / 24., facing = max(-dot(along, m.light), 0.);
+  float far = min(min(high.x, high.y), min(high.z, whole.y)), facing = max(-dot(along, m.light), 0.);
+  fxNear = max(max(low.x, low.y), max(low.z, whole.x)); fxPart = max(far - fxNear, 0.) / 24.;
   vec3 across = cross(m.light, vec3(0., 0., 1.)), over = cross(m.light, vec3(1., 0., 0.));
-  for (int k = 0; k < 24 && far > near; k++) {
-    float start = near + float(k) * part, there = min(piece.y, start + part) - max(piece.x, start);
-    if (there <= 0.) continue;
-    vec3 p = from + along * (start + .5 * part);
-    float thick = 1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.);
-    sum += max(thick, 0.) * (1. + m.shafts * 3. * facing * facing * facing * fxNoise(vec2(dot(p, across), dot(p, over)) * 2.5)) * m.dense * there;
+  fxBefore[0] = 0.;
+  for (int k = 0; k < 24; k++) {
+    float start = fxNear + float(k) * fxPart, thick = 0.;
+    if (fxPart > 0. && start < until) {
+      vec3 p = from + along * (start + .5 * fxPart);
+      thick = max(1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.), 0.) * m.dense;
+      if (m.shafts > 0.) thick *= 1. + m.shafts * 3. * facing * facing * facing * fxNoise(vec2(dot(p, across), dot(p, over)) * 2.5);
+    }
+    fxBefore[k + 1] = fxBefore[k] + thick;
   }
-  return 1. - exp(-sum);
 }
+float fxUntil(float place) { float at = clamp((place - fxNear) / fxPart, 0., 24.); int k = min(int(at), 23); return mix(fxBefore[k], fxBefore[k + 1], at - float(k)) * fxPart; }
+// The share that it hides on a piece of that ray.
+float fxHides(vec2 piece) { return fxPart > 0. ? 1. - exp(fxUntil(piece.x) - fxUntil(piece.y)) : 0.; }
 // The rim of something, by the cosine that it is seen under: what it adds.
 vec4 fxRim(vec3 color, float strength, float power, float cosine) { float f = pow(1. - min(abs(cosine), 1.), power) * strength; return vec4(color * f, min(f, 1.)); }
 `;
@@ -68,3 +83,9 @@ vec4 fxRim(vec3 color, float strength, float power, float cosine) { float f = po
 export const MARKS = {disc: 0, star: 1, smoke: 2, ring: 3, cross: 4, arrow: 5, splat: 6, soft: 7};
 /** What is fainter than this is not there. */
 export const FAINT = .003;
+/** The numbers of the noise as the picture that `FX_LATTICE` reads, a byte each: 256 rows of 256. */
+export function lattice() {
+  const bytes = new Uint8Array(65536), mixed = h => { h = Math.imul(h ^ h >>> 16, 0x7feb352d); h = Math.imul(h ^ h >>> 15, 0x846ca68b); return (h ^ h >>> 16) >>> 0; };
+  for (let y = 0; y < 256; y++) for (let x = 0, row = mixed(y); x < 256; x++) bytes[256 * y + x] = mixed(x ^ row) >>> 24;
+  return bytes;
+}

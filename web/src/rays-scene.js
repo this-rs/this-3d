@@ -106,7 +106,7 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
     layers.forEach((bytes, k) => patterns.image.data.set(bytes, bytes.length * k));
     Object.assign(patterns, {format: RGBAFormat, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, needsUpdate: true});
   }
-  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}, raShade: {value: -1}, raOver: {value: [0, 0, 0]}, raMoment: {value: 0}};
+  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}, raShade: {value: -1}, raOver: {value: [0, 0, 0, 0]}, raPlaces: {value: [0, 1, 1]}, raMoment: {value: 0}};
   // What a material says, as the shader reads it.
   const matter = (m, {id, kind, slots: [base, emissive, rough, metal, relief], across, scale}) => {
     const glass = m.transmission ?? 0, cutoff = m.alphaTest, holed = cutoff > 0 && base >= 0, textured = [base, emissive, rough, metal, relief].some(k => k >= 0);
@@ -127,7 +127,7 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
   const crossed = () => {
     if (!kinds.size) return;
     moving.cut(base);
-    set.raOver.value = writeLayers(moving, effects, object => shells.get(object)); set.raMoment.value = effects.moment;
+    ({over: set.raOver.value, places: set.raPlaces.value} = writeLayers(moving, effects, object => shells.get(object))); set.raMoment.value = effects.moment;
     moving.send();
   };
   return {
@@ -199,7 +199,7 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
       base = moving.length;
       if (kinds.size) crossed(); else moving.send();
       const has = (name, any) => any ? [name] : [];
-      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow'))].join(' ');
+      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow')), ...has('RA_SQUARES', kinds.has('particles') || kinds.has('billboards'))].join(' ');
     },
     dispose() { moving.texture.dispose(); still.texture.dispose(); patterns?.dispose(); },
   };

@@ -227,8 +227,11 @@ pub struct GpuScene {
     from: [i32; 4],
     clear: i32,
     many: [i32; 3],
-    /// Where what a ray goes through starts, the tree over it, and how much of it there is.
-    over: [i32; 3],
+    /// Where what a ray goes through starts, the tree over it, how much of it there is, and the tree over what of it is no
+    /// square that faces the picture.
+    over: [i32; 4],
+    /// Where the places of the picture start that say which of these squares are there, and how many places there are.
+    places: [i32; 3],
 }
 /// Where the nodes that leave a trail have been, from a picture to the next.
 #[derive(Default)]
@@ -356,6 +359,7 @@ impl GpuScene {
             list(scene.lights.iter().flat_map(lamp).collect()),
         );
         let through = layers(&mut solids, &scene);
+        let places = placed(&mut solids, &scene, [width, height]);
         let mut defines = format!("#define RA_FACETS {}\n", scene.facets);
         let has = |shape: Shape| scene.objects.iter().any(|o| o.shape == shape);
         for (name, on) in [
@@ -371,6 +375,7 @@ impl GpuScene {
             ("RA_WATERS", scene.kinds.contains("water")),
             ("RA_MISTS", scene.kinds.contains("volume")),
             ("RA_SHELLS", scene.kinds.contains("glow")),
+            ("RA_SQUARES", squared(&scene)),
         ] {
             if on {
                 writeln!(defines, "#define {name}").expect("a string");
@@ -385,6 +390,7 @@ impl GpuScene {
             clear: clear as i32,
             many: [count, scene.media.len(), scene.lights.len()].map(|n| n as i32),
             over: through.map(|n| n as i32),
+            places: places.map(|n| n as i32),
             solids: solids.whole(),
             meshes: meshes.whole(),
             patterns,
@@ -631,6 +637,9 @@ impl GpuScene {
             send("raOver", Ints(&self.over));
             send("raMoment", Float(s.crossed.time as f32));
         }
+        if squared(s) {
+            send("raPlaces", Ints(&self.places));
+        }
         for (name, axis) in [
             ("raEye", c.eye),
             ("raFront", c.forward),
@@ -806,9 +815,75 @@ fn matter(
     (rows, flags)
 }
 
-/// What a ray goes through, four texels each, then what of water and of mist does not fit there, and the tree over it all: where
-/// that starts, where the tree does, and how much of it there is.
-fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 3] {
+/// Whether some of what a ray may go through are squares that face the picture.
+fn squared(scene: &Scene) -> bool {
+    ["particles", "billboards"].map(|kind| scene.kinds.contains(kind)) != [false; 2]
+}
+/// In how many places a picture is parted, across and up, and how much wider a square is taken for than it is, in them.
+const PARTS: [usize; 2] = [32, 18];
+const AROUND: f64 = 0.02;
+/// The squares that a ray may go through on its way from the eye, by where it is in the picture, as a page writes them: for each
+/// place, two in a texel, where its list starts and how long that is; then the lists, four numbers in a texel, each from the
+/// nearest on. Of two that are as far the later one comes first.
+fn placed(out: &mut Sheet, scene: &Scene, [width, height]: [u32; 2]) -> [usize; 3] {
+    let camera = &scene.camera;
+    let square = |(k, (_, item)): (usize, &(usize, Item))| match item {
+        Item::Square { at, half, .. } => {
+            let from = *at - camera.eye;
+            let axes = [camera.right, camera.up, camera.forward];
+            Some((k, axes.map(|axis| from.dot(axis)), *half))
+        }
+        _ => None,
+    };
+    let all = scene.crossed.items.iter().enumerate();
+    let mut squares: Vec<_> = all.filter_map(square).collect();
+    if squares.is_empty() {
+        return [0, 1, 1];
+    }
+    squares.sort_by(|(a, p, _), (b, q, _)| (p[2] as f32).total_cmp(&(q[2] as f32)).then(b.cmp(a)));
+    let [across, up] = PARTS;
+    let mut lists = vec![Vec::new(); across * up];
+    let wide = f64::from(width) / f64::from(height);
+    let spread = |middle: f64, half: f64, count: usize| {
+        let at = |place: f64| (place + 1.) / 2. * count as f64;
+        let low = (at(middle - half) - AROUND).floor().max(0.) as usize;
+        let high = (at(middle + half) + AROUND).floor();
+        low..((high + 1.).clamp(0., count as f64) as usize)
+    };
+    for (k, [x, y, depth], [w, h]) in squares {
+        if depth < camera.near {
+            continue;
+        }
+        // Half of what is seen from side to side there, in metres.
+        let tall = camera.ortho.map_or(depth * camera.tan, |[_, tall]| {
+            tall * camera.fit(width, height)
+        });
+        for j in spread(y / tall, h / tall, up) {
+            for i in spread(x / (tall * wide), w / (tall * wide), across) {
+                lists[across * j + i].push(k as f64);
+            }
+        }
+    }
+    let first = out.take(lists.len() / 2);
+    let from = out.take(lists.iter().map(Vec::len).sum::<usize>().div_ceil(4));
+    let mut start = 4 * from;
+    for (k, pair) in lists.chunks(2).enumerate() {
+        let [a, b] = [pair[0].len(), pair[1].len()];
+        let told = [start, a, start + a, b];
+        out.put(first + k, told.map(|n| n as f64));
+        start += a + b;
+    }
+    for (k, some) in lists.concat().chunks(4).enumerate() {
+        let number = |c: usize| some.get(c).copied().unwrap_or(0.);
+        out.put(from + k, [0, 1, 2, 3].map(number));
+    }
+    [first, across, up]
+}
+
+/// What a ray goes through, four texels each, then what of water and of mist does not fit there, the tree over it all, and that
+/// over all but the squares that face the picture: where that starts, where the first tree does, how much of it there is, and
+/// where the other tree does.
+fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 4] {
     const ADDS: u32 = 8;
     let row = |v: V, w: f64| [v.x, v.y, v.z, w];
     let crossed = &scene.crossed;
@@ -930,12 +1005,19 @@ fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 3] {
             out.put(part + k, texel);
         }
     }
-    if crossed.none() {
-        return [first, 0, 0];
-    }
-    let (nodes, order) = tree::shallow(&crossed.bounds, 1, DEEP);
-    let root = out.tree(&nodes, |_, items| items[0] as usize, &order);
-    [first, root, crossed.items.len()]
+    let square = |k: &usize| matches!(crossed.items[*k].1, Item::Square { .. });
+    let mut over = |some: Vec<usize>| {
+        if some.is_empty() {
+            return 0;
+        }
+        let bounds: Vec<_> = some.iter().map(|k| crossed.bounds[*k]).collect();
+        let (nodes, order) = tree::shallow(&bounds, 1, DEEP);
+        out.tree(&nodes, |_, items| some[items[0] as usize], &order)
+    };
+    let count = crossed.items.len();
+    let root = over((0..count).collect());
+    let others = over((0..count).filter(|k| !square(k)).collect());
+    [first, root, count, others]
 }
 
 /// A lamp: its kind and its shadow, where it is, its light, where it looks.
@@ -1034,6 +1116,76 @@ mod tests {
         std::array::from_fn(|k| data[4 * at + k])
     }
 
+    /// By trying them all, against those that a page of a graphics processor would be told.
+    #[test]
+    fn a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on() {
+        let mut seed = 7_u64;
+        let mut between = |a: f64, b: f64| {
+            seed = seed * 48271 % 2147483647;
+            a + (b - a) * seed as f64 / 2147483647.
+        };
+        let level = |[left, right, bottom, top]: [i32; 4]| {
+            json!({"kind": "orthographic", "position": [0, 0, 5], "target": [0, 0, 0],
+                "left": left, "right": right, "bottom": bottom, "top": top})
+        };
+        for camera in [
+            json!({"position": [0, 0, 5], "target": [0, 0, 0], "fov": 50, "near": 0.5}),
+            json!({"position": [3, 2, 4], "target": [0, 0.5, 0], "fov": 75}),
+            // One that is as wide as it says and higher, and one that is as high as it says and wider.
+            level([-1, 4, 0, 1]),
+            level([-1, 2, -1, 3]),
+        ] {
+            // Some before the eye and behind it, and some as far as others.
+            let mut sign = |k: usize| {
+                let size = if k % 32 == 0 { 6. } else { between(0.02, 1.) };
+                let far = between(-6., 6.);
+                let far = if k % 3 == 0 { far.round() } else { far };
+                let at = [between(-5., 5.), between(-4., 4.), far];
+                json!({"id": format!("s{k}"), "kind": "billboards", "icon": "star", "size": size, "position": at})
+            };
+            let signs: Vec<_> = (0..64).map(&mut sign).collect();
+            let doc = json!({"version": "2", "camera": camera, "effects": signs,
+                "nodes": [{"id": "a", "primitive": {"kind": "box"}}]});
+            let scene = GpuScene::parse(&doc.to_string(), 160, 100, 1).unwrap();
+            let (camera, items) = (&scene.scene.camera, &scene.scene.crossed.items);
+            let [first, across, up] = scene.places.map(|at| at as usize);
+            let number = |at: usize| scene.solids.0[at] as usize;
+            let tall = camera
+                .ortho
+                .map_or(camera.tan, |[_, tall]| tall * camera.fit(160, 100));
+            let mut met = 0;
+            for _ in 0..1000 {
+                let [x, y] = [0; 2].map(|_| between(-1., 1.));
+                let aside = camera.right * (x * tall * 1.6) + camera.up * (y * tall);
+                let (from, along) = match camera.ortho {
+                    Some(_) => (camera.eye + aside, camera.forward),
+                    None => (camera.eye, camera.forward + aside),
+                };
+                let mut through = Vec::new();
+                for (k, (_, item)) in items.iter().enumerate() {
+                    let Item::Square { at, half, .. } = item else {
+                        unreachable!("only signs are there")
+                    };
+                    let far = (*at - from).dot(camera.forward);
+                    let on = from + along * far - *at;
+                    let within = [on.dot(camera.right), on.dot(camera.up)];
+                    if far >= camera.near && (0..2).all(|c| within[c].abs() <= half[c]) {
+                        through.push((k, far as f32));
+                    }
+                }
+                through.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+                let place = |along: f64, count: usize| ((along + 1.) / 2. * count as f64) as usize;
+                let told = 4 * first + 2 * (across * place(y, up) + place(x, across));
+                let mut list = (0..number(told + 1)).map(|k| number(number(told) + k));
+                for (k, _) in &through {
+                    assert!(list.any(|other| other == *k), "{k} of {through:?}");
+                }
+                met += through.len();
+            }
+            assert!(met > 300, "{met}");
+        }
+    }
+
     #[test]
     fn a_scene_is_written_as_a_page_writes_it() {
         let page: Value = serde_json::from_str(PAGE).unwrap();
@@ -1042,7 +1194,7 @@ mod tests {
             let scene = at(name);
             let row = |v: &Value| -> [f64; 4] { std::array::from_fn(|k| v[k].as_f64().unwrap()) };
             let [solids, _, matters, lamps] = scene.from.map(|at| at as usize);
-            let [through, tree, count] = scene.over.map(|at| at as usize);
+            let [through, tree, count, _] = scene.over.map(|at| at as usize);
             let parts = through + LAYER * count;
             let lists = [
                 ("solids", solids, scene.clear as usize - solids),
@@ -1076,6 +1228,24 @@ mod tests {
             let theirs = told["clear"].as_array().unwrap();
             let theirs: Vec<_> = theirs.iter().map(|k| k.as_f64().unwrap()).collect();
             assert_eq!(clear, theirs, "{name}");
+            // Which squares are in each place of the picture.
+            let [first, across, up] = scene.places.map(|at| at as usize);
+            let numbers_at = |at: usize| scene.solids.0[at] as usize;
+            let list = |k: usize| {
+                let [from, many] = [0, 1].map(|c| numbers_at(4 * first + 2 * k + c));
+                (from..from + many).map(numbers_at).collect::<Vec<_>>()
+            };
+            let ours: Vec<_> = (0..if first > 0 { across * up } else { 0 })
+                .map(list)
+                .collect();
+            let runs = told["places"].as_array().unwrap().iter();
+            let theirs: Vec<_> = runs
+                .flat_map(|run| {
+                    let run: Vec<usize> = serde_json::from_value(run.clone()).unwrap();
+                    vec![run[1..].to_vec(); run[0]]
+                })
+                .collect();
+            assert_eq!(ours, theirs, "{name}: places");
             let has = |name: &str| scene.defines.contains(&format!("#define {name}\n"));
             let features = told["features"].as_str().unwrap();
             let features: BTreeSet<_> = features.split_whitespace().collect();
@@ -1088,6 +1258,7 @@ mod tests {
                 "RA_WATERS",
                 "RA_MISTS",
                 "RA_SHELLS",
+                "RA_SQUARES",
             ] {
                 assert_eq!(has(name), features.contains(name), "{name}");
             }
@@ -1096,7 +1267,8 @@ mod tests {
             scene.uniforms(|name, value| {
                 ours.insert(name.to_owned(), numbers(value));
             });
-            ours.retain(|name, _| !["raFrom", "raClear", "raOver"].contains(&name.as_str()));
+            let apart = ["raFrom", "raClear", "raOver", "raPlaces"];
+            ours.retain(|name, _| !apart.contains(&name.as_str()));
             let theirs: Vec<(String, Vec<f64>)> =
                 serde_json::from_value(told["uniforms"].clone()).unwrap();
             let names: BTreeSet<_> = theirs.iter().map(|(name, _)| name).collect();

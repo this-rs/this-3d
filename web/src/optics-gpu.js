@@ -2,6 +2,7 @@
 // rays (`rays-view.js`) for each pixel. crates/leptos/src/gpu.rs does the same from Rust, with the same shaders. Three draws
 // nothing here: it says where the nodes of a document are.
 import {holdsLight, programOf, tell} from './gl-draw.js';
+import {orthographicFrustum} from './camera.js';
 import {EFFECTS} from './effects-shader.js';
 import {createRays} from './rays-scene.js';
 import {RAYS} from './rays-shader.js';
@@ -127,7 +128,11 @@ export function mountGpuOptics(canvas) {
     const scene = validateGpuOpticsScene(source), built = buildSceneV2(scene);
     let rays = null;
     try {
-      built.scene.updateMatrixWorld(true); built.camera.updateMatrixWorld(true);
+      // Its camera has the shape of the picture: where an effect is in that is told by it.
+      const {camera} = built;
+      if (camera.isPerspectiveCamera) camera.aspect = width / height; else Object.assign(camera, orthographicFrustum(scene.camera, width, height));
+      camera.updateProjectionMatrix();
+      built.scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
       if (reset || !built.effects) places.clear();
       built.effects?.remember(places); built.effects?.update(time, built.camera);
       built.scene.updateMatrixWorld(true);

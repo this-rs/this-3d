@@ -166,7 +166,7 @@ fn mist_hides_by_how_much_of_it_there_is_on_the_way() {
     near(shafts(-1), hides(3.), "it falls away from it");
 }
 /// The noise of the effects at the place (0, 1).
-const STEP: f64 = 0.347_492_754_459_381_1;
+const STEP: f64 = 88. / 255.;
 
 #[test]
 fn still_water_mirrors_the_sky_and_shows_its_deep() {

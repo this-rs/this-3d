@@ -1,8 +1,9 @@
 import {
-  BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group, HalfFloatType, InstancedBufferGeometry, InstancedInterleavedBuffer,
-  InterleavedBufferAttribute, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, DataTexture, DepthTexture, DoubleSide, DynamicDrawUsage, FloatType, Group, HalfFloatType, InstancedBufferGeometry, InstancedInterleavedBuffer,
+  InterleavedBufferAttribute, LinearFilter, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, RedFormat, RepeatWrapping, Scene, ShaderMaterial, SRGBColorSpace, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
-import {EFFECTS, FAINT, MARKS} from './effects-shader.js';
+import {EFFECTS, FAINT, MARKS, lattice} from './effects-shader.js';
+import {sorter} from './rays-sheet.js';
 import {TrailHistory, allocateParticleQuota, fillParticles, normalizeParticles, parseColor, rand} from './scene-effects-sim.js';
 
 // Draws the root `effects` list of a scene v2 document with Three, by the law of `effects-shader.js`. Everything is procedural (no
@@ -37,7 +38,8 @@ float fxAway(float depth, FxEye eye) { return (isOrthographic ? mix(uClip.x, uCl
   vec4 fxVeil(int k, FxEye eye, float end, vec2 piece) {
     vec3 from = (uInto[k] * vec4(eye.from, 1.)).xyz, along = mat3(uInto[k]) * eye.along;
     float unit = length(along);
-    return vec4(uTint[k].rgb, fxMist(FxMist(uHalf[k].xyz, uFalls[k].xyz, uHalf[k].w, uFalls[k].w, uTint[k].w, uWhen[k].x, uWhen[k].y), from, along / unit, vec2(uClip.x / eye.slant, end) * unit, piece * unit));
+    fxEnter(FxMist(uHalf[k].xyz, uFalls[k].xyz, uHalf[k].w, uFalls[k].w, uTint[k].w, uWhen[k].x, uWhen[k].y), from, along / unit, vec2(uClip.x / eye.slant, end) * unit, piece.y * unit);
+    return vec4(uTint[k].rgb, fxHides(piece * unit));
   }
 #endif
 #ifdef WATER
@@ -72,7 +74,7 @@ vec4 fxFront(float z) {
 }
 `;
 /** `body` sets `sent`, light and the share of it that is seen, and `adds` where that hides nothing. `veiled` is whether what is before it is over it. */
-const material = (shared, vertexShader, body, {veiled = true, faint = true, uniforms, ...rest}) => new ShaderMaterial({transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader, ...rest, defines: {MISTS: shared.mists, ...(shared.wet ? {WATER: 1} : {}), ...rest.defines}, uniforms: {...shared.uniforms, uOver: {value: [0, 0]}, ...uniforms},
+const material = (shared, vertexShader, body, {veiled = true, faint = true, uniforms, ...rest}) => new ShaderMaterial({transparent: true, depthWrite: false, premultipliedAlpha: true, vertexShader, ...rest, defines: {FX_LATTICE: 1, MISTS: shared.mists, ...(shared.wet ? {WATER: 1} : {}), ...rest.defines}, uniforms: {...shared.uniforms, uOver: {value: [0, 0]}, ...uniforms},
   fragmentShader: EFFECTS + FRONT + body.replace('void main() {', 'void main() {\n  vec4 sent; bool adds = false;').replace(/\}\s*$/, `${faint ? `  if (sent.a < ${FAINT}) discard;` : ''}
   ${veiled ? 'vec4 front = fxFront(gl_FragCoord.z);' : 'const vec4 front = vec4(0., 0., 0., 1.);'}
   gl_FragColor = vec4(front.a * sent.rgb + (adds ? vec3(0.) : front.rgb), 1.);
@@ -80,23 +82,6 @@ const material = (shared, vertexShader, body, {veiled = true, faint = true, unif
   #include <colorspace_fragment>
   gl_FragColor = vec4(gl_FragColor.rgb * sent.a, adds ? 0. : sent.a);
 }`)});
-
-/** Which of `count` numbers comes first, then next, the equal ones as they are: the bits of a number of single precision go up with it. */
-function sorter(count) {
-  const keys = new Float32Array(count), bits = new Uint32Array(keys.buffer), ranks = new Uint32Array(count);
-  let order = new Uint32Array(count), other = new Uint32Array(count);
-  return {keys, sort(live) {
-    for (let k = 0; k < live; k++) { const b = bits[k]; ranks[k] = b & 0x80000000 ? ~b : b | 0x80000000; order[k] = k; }
-    for (const shift of [0, 11, 22]) {
-      const starts = new Uint32Array(2049);
-      for (let k = 0; k < live; k++) starts[(ranks[k] >>> shift & 2047) + 1]++;
-      for (let k = 0; k < 2047; k++) starts[k + 1] += starts[k];
-      for (let k = 0; k < live; k++) other[starts[ranks[order[k]] >>> shift & 2047]++] = order[k];
-      [order, other] = [other, order];
-    }
-    return order;
-  }};
-}
 
 /** The numbers of a square: where it is, half its sides, its light and the share of it that is seen, its mark and what that is told, and whether it adds. */
 const SQUARE = 12;
@@ -400,7 +385,9 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
   const emitters = effects.filter(e => e.kind === 'particles' && e.enabled !== false).map(e => ({id: e.id, sim: normalizeParticles(e), priority: e.priority}));
   const shares = maxParticles === undefined ? undefined : new Map(allocateParticleQuota(emitters, {maxParticles}).map(row => [row.id, row]));
   const count = kind => effects.filter(e => e.kind === kind).length, mists = count('volume'), root = new Group(), drawn = new Group(), glance = createGlance(), list = of => Array.from({length: mists}, of);
-  const shared = {mists, wet: count('water') > 0, uniforms: {uPort: {value: new Vector4()}, uClip: {value: new Vector2(0, 1)}, uInto: {value: list(() => new Matrix4())}, uHalf: {value: list(() => new Vector4())}, uFalls: {value: list(() => new Vector4())}, uTint: {value: list(() => new Vector4())}, uWhen: {value: list(() => new Vector2())},
+  // Only what is uneven asks for the noise.
+  const noise = mists > 0 || effects.some(e => e.kind === 'water' || [e.sprite, e.pattern].some(mark => mark === 'smoke' || mark === 'splat')) ? Object.assign(new DataTexture(lattice(), 256, 256, RedFormat), {wrapS: RepeatWrapping, wrapT: RepeatWrapping, magFilter: LinearFilter, minFilter: LinearFilter, needsUpdate: true}) : null;
+  const shared = {mists, wet: count('water') > 0, uniforms: {fxLattice: {value: noise}, uPort: {value: new Vector4()}, uClip: {value: new Vector2(0, 1)}, uInto: {value: list(() => new Matrix4())}, uHalf: {value: list(() => new Vector4())}, uFalls: {value: list(() => new Vector4())}, uTint: {value: list(() => new Vector4())}, uWhen: {value: list(() => new Vector2())},
     uTold: {value: false}, uDeep: {value: null}, uWet: {value: false}, uWater: {value: null}, uWaterDeep: {value: null}},
   /** Has a mesh told of the picture that it is drawn in, and of what was drawn before it. */
   told(mesh, before) {
@@ -467,6 +454,8 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     traced: [drawn],
     shells: items.filter(item => item.host).map(item => item.handle),
     get moment() { return moment; },
+    /** Who looked at the last `update`. */
+    get eye() { return seen; },
     /** Whether any of them does. */
     get shows() { return items.some(item => item.shows); },
     layers(put) { for (const item of items) if (item.layers && shown(item.handle)) item.layers(put); },
@@ -500,6 +489,6 @@ export function createSceneEffects(effects, objects, scene, {maxParticles} = {})
     dispose() {
       if (disposed) return; disposed = true;
       for (const {handle, geometries = [], materials = [], textures = []} of items) { handle.removeFromParent(); for (const one of [...geometries, ...materials, ...textures]) one.dispose(); }
-      squares?.dispose(); pool?.dispose(); glance.dispose(); root.removeFromParent(); items.length = 0; byId.clear();
+      squares?.dispose(); pool?.dispose(); glance.dispose(); noise?.dispose(); root.removeFromParent(); items.length = 0; byId.clear();
     }};
 }
