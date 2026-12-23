@@ -408,7 +408,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
-    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR)});
+    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR)});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

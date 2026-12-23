@@ -1,17 +1,16 @@
 // The picture of the Rust tracer drawn by a graphics processor, in a canvas of its own: one triangle over it, and the law of
 // rays (`rays-view.js`) for each pixel. crates/leptos/src/gpu.rs does the same from Rust, with the same shaders. Three draws
 // nothing here: it says where the nodes of a document are.
+import {programOf, tell} from './gl-draw.js';
 import {createRays} from './rays-scene.js';
 import {RAYS} from './rays-shader.js';
-import {AROUND, HEAD, LAST, MAPS, VIEW, toldOf, toldOfSky} from './rays-view.js';
+import {AROUND, HEAD, VIEW, toldOf} from './rays-view.js';
 import {validateSceneV2} from './scene-schema.js';
 import {buildSceneV2} from './scene-v2.js';
-import {DAY, SLOPE} from './sky-shader.js';
+import {lawOf, mapsOf} from './sky-maps.js';
 import {skyOf} from './sky.js';
 
 const FACETS = 16;
-/** How wide the map of the light of a sky is. */
-const WIDE = 256;
 
 /** Admits what this path draws, which is what the tracer draws but for the light that clear bodies gather, and detaches it. */
 export function validateGpuOpticsScene(source) {
@@ -32,69 +31,6 @@ export function unrenderedByGpuOptics(scene) {
   for (const [k, light] of (scene.lights ?? []).entries()) if (light.shadow?.softness > 0) out.push(`lights[${k}].shadow.softness: ${skipped}`);
   for (const node of scene.nodes) if (node.label !== undefined) out.push(`nodes.${node.id}.label: ${skipped}`);
   return out;
-}
-
-function programOf(gl, fragment, vertex = 'void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }') {
-  const program = gl.createProgram(), problems = [];
-  for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
-    const shader = gl.createShader(kind);
-    gl.shaderSource(shader, '#version 300 es\n' + text);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) problems.push(gl.getShaderInfoLog(shader));
-    gl.attachShader(program, shader);
-    // It goes with the program that holds it.
-    gl.deleteShader(shader);
-  }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) problems.push(gl.getProgramInfoLog(program));
-  if (problems.length) { gl.deleteProgram(program); throw new Error('GPU optics shader compilation failed: ' + problems.filter(Boolean).join('\n')); }
-  const places = new Map();
-  return {program, at: name => { if (!places.has(name)) places.set(name, gl.getUniformLocation(program, name)); return places.get(name); }};
-}
-/** Hands a program the numbers that its uniforms are told by: a triple or a single one of floats, unless `kind` says otherwise. */
-function tell(gl, {at}, values) {
-  for (const [name, value, kind] of values) {
-    const place = at(name), list = [value].flat();
-    if (kind === 'i') gl[`uniform${list.length}iv`](place, list);
-    else if (kind === 'u') gl.uniform4uiv(place, value);
-    else gl[`uniform${list.length}fv`](place, list);
-  }
-}
-const lawOf = sky => sky ? sky.day ? DAY : SLOPE : '';
-
-/** The light of a sky from all around, for each degree of roughness: a cube, drawn once. */
-function mapsOf(gl, sky, plain) {
-  if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('GPU optics cannot draw the light of a sky here: no target holds light');
-  const law = sky ? lawOf(sky) : 'uniform vec3 skyPlain;\nvec3 skyLight(vec3 way, float disc) { return skyPlain; }\n', drawn = programOf(gl, HEAD + law + MAPS), frame = gl.createFramebuffer();
-  const cube = levels => {
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture);
-    gl.texStorage2D(gl.TEXTURE_CUBE_MAP, levels, gl.RGBA16F, WIDE, WIDE);
-    for (const [name, value] of [['MIN', gl.LINEAR_MIPMAP_LINEAR], ['MAG', gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl[`TEXTURE_${name}_FILTER`], value);
-    return texture;
-  };
-  const source = cube(9), maps = cube(LAST + 1), draw = (texture, level, on) => {
-    tell(gl, drawn, [['mpLevel', level, 'i'], ['mpSide', WIDE >> on]]);
-    gl.viewport(0, 0, WIDE >> on, WIDE >> on);
-    for (let face = 0; face < 6; face++) {
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + face, texture, on);
-      tell(gl, drawn, [['mpFace', face, 'i']]);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
-  };
-  gl.disable(gl.SCISSOR_TEST);
-  gl.useProgram(drawn.program);
-  tell(gl, drawn, [...(sky ? toldOfSky(sky) : [['skyPlain', plain]]), ['mpSource', 0, 'i']]);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
-  draw(source, -1, 0);
-  gl.bindTexture(gl.TEXTURE_CUBE_MAP, source);
-  gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
-  for (let level = 0; level <= LAST; level++) draw(maps, level, level);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.deleteFramebuffer(frame); gl.deleteTexture(source); gl.deleteProgram(drawn.program);
-  return maps;
 }
 
 /**

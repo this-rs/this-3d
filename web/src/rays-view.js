@@ -67,8 +67,8 @@ void main() {
     if (level) beside = RaBeside(eye + across * raView.w, raFront, eye + over * raView.w, raFront);
     float slant = dot(along, raFront);
     RaHit h;
-    bool met = raFirst(RaRay(eye, along, -1, 0, -1), raClip.x / slant, raClip.y / slant, h);
-    sum += raSee(eye, along, raClip.x / slant, beside, met, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0));
+    bool hole;
+    sum += raSee(eye, along, raClip.x / slant, raClip.y / slant, beside, false, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0), hole);
   }
   raPixel = vec4(raScreen(sum / float(raSamples)), 1.);
 }
@@ -100,7 +100,8 @@ float mpTurned(uint k) {
 void main() {
   vec3 n = normalize(mpWay(mpFace, 2. * gl_FragCoord.xy / mpSide - 1.)), sum = vec3(0.);
   if (mpLevel <= 0) { mpLight = vec4(skyLight(n, 0.), 1.); return; }
-  float r = 1. - sqrt(1. - float(mpLevel) / MP_LAST), a2 = r * r * r * r, whole = 0.;
+  // Not below nothing: what multiplies and subtracts at once finds a little less than one minus one, which has no root.
+  float r = 1. - sqrt(max(0., 1. - float(mpLevel) / MP_LAST)), a2 = r * r * r * r, whole = 0.;
   if (mpLevel < MP_ROUGH) {
     // Through the facets that a smooth face has, each in the halving whose texels are as large as what it shows.
     vec3 across = normalize(cross(abs(n.z) < .999 ? vec3(0., 0., 1.) : vec3(1., 0., 0.), n)), along = cross(n, across);
@@ -142,8 +143,8 @@ export function toldOf(source, built, rays, {width, height, samples = 1, facets 
     for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
     view[3] = (f.top - f.bottom) / (zoom * height);
   } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
-  const {raFrom, raMany, raClear} = rays.set, sky = skyOf(environment.sky);
-  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
+  const {raFrom, raMany, raClear, raShade} = rays.set, sky = skyOf(environment.sky);
+  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
     ['raRight', right], ['raUp', up], ['raFront', back.map(v => -v)], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ...(sky ? toldOfSky(sky) : [['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()]]),
     ['raSamples', samples, 'i'], ['raTone', TONES.indexOf(environment.toneMapping ?? 'none'), 'i'], ['raExposure', environment.exposure ?? 1],
     ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : []), ...(environment.environmentLighting?.source === 'sky' && environment.sky ? [['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]] : [])];

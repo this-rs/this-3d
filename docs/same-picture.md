@@ -55,13 +55,13 @@ pixel is set aside.** Where a small step to the side shows something else, the e
 of a texel or of a shadow, the tracer says how far that goes within an eighth of a
 pixel, half a pixel for a shadow, and WebGL has to be within it. Where two faces meet,
 a browser blends what each of them is at the centre of the pixel: there it has 24
-bytes, for all but one edge in a hundred.
+bytes, for all but one edge in a hundred, or two in a small scene.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
 | Inside a face, the first thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
-| Where faces meet | 4,978 | 24, one in 100 beyond | 8 at most | 10, and two of them 44 |
+| Where faces meet | 4,978 | 24, one in 100 or two beyond | 8 at most | 10, and two of them 44 |
 
 Half a byte is the rounding of a byte.
 
@@ -125,7 +125,7 @@ from inside, and their shades; the shade of each solid; highlights narrower than
 | --- | --- | --- |
 | Inside a face: 56 scenes, every pixel | 1 | 0.6 at most |
 | the same under a sky with clouds, three scenes | 4 | 1.6 at most |
-| Where faces meet, on Three's surfaces | 24, one in 100 beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
+| Where faces meet, on Three's surfaces | 24, one in 100 or two beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
 | Where faces meet, over a whole picture | 1 | 0.6 at most |
 
 At 600 × 400 with four rays a pixel, a glass solid over a striped wall differs from the
@@ -136,6 +136,16 @@ It costs what following every ray costs. Over a software rasteriser, at 320 × 1
 room of plain things 75 ms a frame where the materials of Three take 16, one with metals
 89 for 12, one with clear bodies 388 for 23 (82 followed), 1,200 solids and 14,000
 triangles 1,347 for 284. So it is asked for, and not the default.
+
+**What its compiler makes of it.** Chrome and Firefox hand their shaders to Direct3D on
+Windows, whose compiler puts every call in line and is lost in a loop that stands in
+another: with one loop too many it was still at it after ten minutes. So each search
+is written once, is one loop, and is called from one place. On a hosted Windows machine,
+through Direct3D 11, a view of plain solids then takes 3.4 s to compile, 5.1 with clear
+bodies, 6.3 with textures, 10.4 with clear meshes and 18.6 with everything at once; the
+shader that it replaces, which had neither, took 5.7. A page on Three's surfaces takes
+5.0 to 7.9. Where Direct3D is not in the way it takes less than a tenth of a second. That is
+once for each set of features, when a first picture is asked for.
 
 112 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,

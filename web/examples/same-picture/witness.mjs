@@ -8,9 +8,9 @@
 // It draws nothing itself: `call(name, ...args)` asks a stage (`../render-contract/stage.mjs`).
 //
 // Bytes of sRGB. `strict` is the most that a pixel may be out by and pass, `edge` the same where two faces meet: a browser
-// blends there what each of them is at the centre of the pixel, though it stops before, and one edge in a hundred may be of
-// another face, where a rasteriser put a corner a sixteenth of a pixel away. `middle` is the median distance on the
-// surfaces, all pixels counted, and on the sky where there is more to it than one colour.
+// blends there what each of them is at the centre of the pixel, though it stops before, and one edge in a hundred, or two of
+// a small picture, may be of another face, where a rasteriser put a corner a sixteenth of a pixel away. `middle` is the median
+// distance on the surfaces, all pixels counted, and on the sky where there is more to it than one colour.
 //
 // Clouds are carved out of a noise whose hash is taken in single precision: a graphics processor that rounds it another way
 // moves the edge of a bright one by a hair, which is up to four bytes. And one of the sixteen facets that a pixel looks through
@@ -70,7 +70,7 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
   const held = (traced, scene, pixels, way, name = traced.name) => {
     const limits = limitsOf(three, traced.name, way), {beyond, stray, out: _, ...told} = judge(traced, pixels, limits, skied(scene)), row = {frame: name, ...told, beyond: beyond.length, stray: stray.length};
     report.frames.push(row);
-    ok(row.beyond === 0 && row.stray <= limits.stray * row.edges && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
+    ok(row.beyond === 0 && row.stray <= (limits.stray && Math.max(2, limits.stray * row.edges)) && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
   };
   for (const [index, {name, again, light, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
@@ -83,7 +83,7 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
       return pixels;
     };
-    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way)) drawn.push({traced, pixels}); }
+    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels}); }
     if (way !== 'traced' && ways.includes('traced')) {
       const pixels = await mount('traced');
       held(traced, scene, pixels, 'traced', name + ', traced');

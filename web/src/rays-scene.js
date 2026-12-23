@@ -177,7 +177,7 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
     layers.forEach((bytes, k) => patterns.image.data.set(bytes, bytes.length * k));
     Object.assign(patterns, {format: RGBAFormat, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, needsUpdate: true});
   }
-  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}};
+  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}, raShade: {value: -1}};
   // What a material says, as the shader reads it.
   const matter = (m, {id, kind, slots: [base, emissive, rough, metal, relief], across, scale}) => {
     const glass = m.transmission ?? 0, cutoff = m.alphaTest, holed = cutoff > 0 && base >= 0, textured = [base, emissive, rough, metal, relief].some(k => k >= 0);
@@ -250,6 +250,8 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
       const said = rows([...matters.values()].flatMap(m => m.rows)), lit = rows(lamps.flat());
       set.raFrom.value = [first, count ? tree(moving, low, high, 1, ([item]) => item) : 0, said, lit];
       set.raClear.value = listed; set.raMany.value = [count, clear.length, lamps.length];
+      // The format has one lamp that casts shadows, at most.
+      set.raShade.value = lamps.findIndex(([[, shades]]) => shades > 0);
       moving.send();
       const has = (name, any) => any ? [name] : [];
       return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length)].join(' ');
