@@ -171,7 +171,7 @@ fn the_film_a_native_renderer_draws_is_the_one_the_native_tray_simulated() {
         thickness: &film.thickness,
         tick: Some(film.tick),
     };
-    let volume = film_volume(field, 1e-6).unwrap().unwrap();
+    let volume = film_volume(field, 1e-6, true).unwrap().unwrap();
     let node = volume.node("c-film", tray::SLOPE, [0.; 3], Some("liquid"));
     let node = node.unwrap().json(false);
     let colour = [0.25, 0.55, 0.9];

@@ -86,11 +86,13 @@ test('the volume handed to the renderers is the simulated field of the same tick
   const built=filmSceneNode(film,{slope:.3,position:[1,2,3],material:'liquid'});
   assert.equal(built.tick,1);
   assert.deepEqual([built.node.id,built.node.position,built.node.rotation,built.node.material],['film',[1,2,3],[0,0,-.3*180/Math.PI],'liquid']);
-  assert.deepEqual(built.node.mesh,{positions:filmVolumeMesh(film).positions,indices:filmVolumeMesh(film).indices});
+  const {positions,normals,indices}=filmVolumeMesh(film,{normals:true});
+  assert.deepEqual(built.node.mesh,{positions,normals,indices});
   validateSceneV2({version:'2',materials:[filmMaterial({id:'liquid',attenuationColor:[.2,.5,.9],attenuationDistance:2e-3})],nodes:[built.node]});
   for(const bad of [{nx:1,ny:4,dx:.1,dy:.1,thickness:[0,0,0,0]},{nx:2,ny:2,dx:.1,dy:.1,thickness:[0,0,0]},{nx:2,ny:2,dx:.1,dy:.1,thickness:[0,0,0,NaN]},{nx:2,ny:2,dx:0,dy:.1,thickness:[0,0,0,0]},null])
     assert.throws(()=>filmVolumeMesh(bad),RangeError);
   assert.throws(()=>filmVolumeMesh(film,{wet:0}),RangeError);
+  assert.throws(()=>filmVolumeMesh(film,{normals:1}),RangeError);
   assert.throws(()=>filmSceneNode(film,{slope:2}),RangeError);
   assert.throws(()=>filmSceneNode(film,{colour:'blue'}),RangeError);
   assert.throws(()=>filmMaterial({ior:.9}),RangeError);
@@ -119,6 +121,46 @@ test('diagonally wet quads share coordinates but not the vertical edge indices',
   assert.equal(mesh.indices.length,60,'no wall on the shared side');
   assert.ok(closed(mesh));
   near(enclosed(mesh),prisms(adjacent).volume,1e-16);
+});
+
+test('with its normals the film bends light by the slope of its surface, up to where it ends',()=>{
+  // A ripple whose slope is known, cut by a dry corner: the same body, its walls on points of their own.
+  const ripple=n=>({nx:2*n,ny:n,dx:.2/(2*n),dy:.1/n,thickness:Array.from({length:2*n*n},(_,c)=>{
+    const x=(c%(2*n)+.5)*.2/(2*n), z=(Math.floor(c/(2*n))+.5)*.1/n;
+    return x<.03&&z<.03?0:3e-3+5e-4*Math.sin(60*x)*Math.cos(40*z);
+  })});
+  const worst=[16,32].map(n=>{
+    const field=ripple(n), shared=filmVolumeMesh(field), mesh=filmVolumeMesh(field,{normals:true});
+    assert.deepEqual(mesh.positions.slice(0,shared.positions.length),shared.positions,'the points of the top and of the bottom are where they were');
+    assert.equal(mesh.normals.length,mesh.positions.length);
+    assert.equal(mesh.indices.length,shared.indices.length);
+    near(enclosed(mesh),enclosed(shared),1e-15,'the same volume');
+    // Closed once the points of one place are taken for one.
+    const place=new Map(), weld=[];
+    for(let v=0;v<mesh.positions.length/3;v++){const key=mesh.positions.slice(3*v,3*v+3).join();if(!place.has(key))place.set(key,v);weld.push(place.get(key));}
+    assert.ok(closed({indices:mesh.indices.map(v=>weld[v])}));
+    let far=0, walls=0, tops=0;
+    for(let k=0;k<mesh.indices.length;k+=3){
+      const at=mesh.indices.slice(k,k+3), [a,b,c]=at.map(v=>mesh.positions.slice(3*v,3*v+3)), u=b.map((v,i)=>v-a[i]), w=c.map((v,i)=>v-a[i]);
+      const face=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]], size=Math.hypot(...face);
+      for(const v of at){
+        const normal=mesh.normals.slice(3*v,3*v+3), [x,,z]=mesh.positions.slice(3*v,3*v+3);
+        near(Math.hypot(...normal),1,1e-12);
+        const along=normal.reduce((sum,value,i)=>sum+value*face[i],0)/size;
+        if(face[1]>.5*size){
+          // On top: the slope of the ripple, one step or more away from where the film ends.
+          tops++;
+          assert.ok(along>.99);
+          if(x<.05||x>.19||z<.02||z>.08)continue;
+          far=Math.max(far,Math.abs(-normal[0]/normal[1]-5e-4*60*Math.cos(60*x)*Math.cos(40*z)),Math.abs(-normal[2]/normal[1]+5e-4*40*Math.sin(60*x)*Math.sin(40*z)));
+        }else{near(along,1,1e-9,'a flat face looks its own way');if(Math.abs(face[1])<.5*size)walls++;}
+      }
+    }
+    assert.ok(tops>1000&&walls>300);
+    return far;
+  });
+  // Twice as fine, four times as near.
+  assert.ok(worst[0]<2e-3&&worst[0]/worst[1]>3.4&&worst[0]/worst[1]<4.6,'slopes off by '+worst);
 });
 
 test('handing the surface to a renderer changes nothing mechanical, and neither do the optical parameters',()=>{
@@ -199,7 +241,8 @@ test('the stored tracer image is of the simulated field, and reads the closed fo
   assert.equal(readFileSync(scenesUrl,'utf8'),scenesText(),'film-reference-scenes.json is stale: node web/examples/film-optics/generate.mjs');
   const reference=filmReference(), field=simulatedFilm();
   assert.equal(reference.tick,450);
-  assert.deepEqual(reference.frames[0].scene.nodes[2].mesh,{positions:filmVolumeMesh(field).positions,indices:filmVolumeMesh(field).indices});
+  const {positions,normals,indices}=filmVolumeMesh(field,{normals:true});
+  assert.deepEqual(reference.frames[0].scene.nodes[2].mesh,{positions,normals,indices});
   // The field: 2 mm everywhere but over the coupon, which drank exactly its pore depth.
   const over=field.thickness.filter(h=>Math.abs(h-1e-3)<1e-12).length, beside=field.thickness.filter(h=>h===2e-3).length;
   assert.deepEqual([over,beside],[16,24*12-16]);

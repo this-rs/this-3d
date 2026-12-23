@@ -17,10 +17,17 @@ export interface FilmVolume {
   /** x along the plane, y the thickness, z across; vertices at cell centres. */
   positions: number[];
   indices: number[];
+  /** With `normals`: the way each point looks. A wall then has points of its own. */
+  normals?: number[];
 }
 
 /** The film as a closed mesh: simulated thickness on top, the plane underneath, walls where it ends. `null` when dry. */
-export function filmVolumeMesh(source: FilmField, options?: {/** Metres under which a cell holds no film; 1e-6 by default. */ wet?: number}): FilmVolume | null;
+export function filmVolumeMesh(source: FilmField, options?: {
+  /** Metres under which a cell holds no film; 1e-6 by default. */
+  wet?: number;
+  /** The way each point looks, by the slope of the surface up to where the film ends. Default false. */
+  normals?: boolean;
+}): FilmVolume | null;
 
 export interface FilmMaterial {
   id: string;
@@ -52,7 +59,7 @@ export interface FilmSceneNode {
     id: string;
     position: [number, number, number];
     rotation: [number, number, number];
-    mesh: {positions: number[]; indices: number[]};
+    mesh: {positions: number[]; normals: number[]; indices: number[]};
     material?: string;
   };
 }

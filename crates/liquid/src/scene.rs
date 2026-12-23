@@ -34,6 +34,8 @@ pub struct Volume {
     pub tick: Option<u32>,
     pub quads: usize,
     pub positions: Vec<f64>,
+    /// The way each point looks. Empty when it was not asked for: the points are then shared by the faces that meet there.
+    pub normals: Vec<f64>,
     pub indices: Vec<usize>,
 }
 
@@ -60,13 +62,78 @@ impl Builder<'_> {
         index
     }
 }
+/// What a point of the top rises by to the next one and from the last one: along x, then along z.
+type Rises = [Option<f64>; 4];
+fn mean(p: Option<f64>, q: Option<f64>) -> f64 {
+    match (p, q) {
+        (Some(p), Some(q)) => 0.5 * (p + q),
+        (one, other) => one.or(other).expect("a point of the top has neighbours"),
+    }
+}
+/// The way each point looks. On top, across the slope of the surface there: from the neighbours on both sides, or the one
+/// there is where the film ends. Underneath, straight down. The points of a wall are its own, added to the mesh.
+fn ways(
+    positions: &mut Vec<f64>,
+    indices: &mut [usize],
+    faces: &[(usize, [f64; 3])],
+    dx: f64,
+    dy: f64,
+) -> Vec<f64> {
+    let count = positions.len() / 3;
+    let mut normals: Vec<f64> = (0..count)
+        .flat_map(|k| if k % 2 == 1 { [0., -1., 0.] } else { [0.; 3] })
+        .collect();
+    let mut rises: Vec<Option<Rises>> = vec![None; count];
+    let mut rise = |from: usize, to: usize, axis: usize, step: f64| {
+        let slope = (positions[3 * to + 1] - positions[3 * from + 1]) / step;
+        for (point, side) in [(from, 0), (to, 1)] {
+            rises[point].get_or_insert_default()[2 * axis + side] = Some(slope);
+        }
+    };
+    for &(start, [_, y, _]) in faces {
+        if y != 0. {
+            let [a, c, b] = [0, 1, 2].map(|k| indices[start + k]);
+            let d = indices[start + 5];
+            rise(a, b, 0, dx);
+            rise(c, d, 0, dx);
+            rise(a, c, 1, dy);
+            rise(b, d, 1, dy);
+        }
+    }
+    for &(start, looks) in faces.iter().filter(|(_, way)| way[1] == 0.) {
+        let mut own: Vec<(usize, usize)> = Vec::with_capacity(4);
+        for index in &mut indices[start..start + 6] {
+            let shared = *index;
+            *index = if let Some(&(_, mine)) = own.iter().find(|(old, _)| *old == shared) {
+                mine
+            } else {
+                let mine = positions.len() / 3;
+                positions.extend_from_within(3 * shared..3 * shared + 3);
+                normals.extend(looks);
+                own.push((shared, mine));
+                mine
+            };
+        }
+    }
+    for (point, rises) in rises.into_iter().enumerate() {
+        let Some([next, last, far, near]) = rises else {
+            continue;
+        };
+        let (x, z) = (0. - mean(next, last), 0. - mean(far, near));
+        let length = (x * x + 1. + z * z).sqrt();
+        normals[3 * point..3 * point + 3].copy_from_slice(&[x / length, 1. / length, z / length]);
+    }
+    normals
+}
+
 /// The film as a volume: a quad of four neighbouring cells is part of it when all four hold at least `wet` metres.
-/// Nothing when none does.
+/// Nothing when none does. With `normals`, it comes with the way each face looks, and a wall has points of its own: light
+/// is then bent by the slope of the surface, up to where the film ends.
 ///
 /// # Errors
 ///
 /// When the field is not one.
-pub fn film_volume(field: Field<'_>, wet: f64) -> Result<Option<Volume>, Error> {
+pub fn film_volume(field: Field<'_>, wet: f64, normals: bool) -> Result<Option<Volume>, Error> {
     if !finite(wet, 1e-12, 1.) {
         return refuse("wet must be 1e-12 to 1 m");
     }
@@ -107,6 +174,8 @@ pub fn film_volume(field: Field<'_>, wet: f64) -> Result<Option<Volume>, Error> 
         top: vec![None; nx * ny],
     };
     let mut indices = Vec::new();
+    // Of each face, where its triangles start and the way it looks. The top looks its own way.
+    let mut faces: Vec<(usize, [f64; 3])> = Vec::new();
     let mut quads = 0;
     for j in 0..ny - 1 {
         for i in 0..nx - 1 {
@@ -123,26 +192,38 @@ pub fn film_volume(field: Field<'_>, wet: f64) -> Result<Option<Volume>, Error> 
             let c = made.vertex((j + 1) * nx + i, false);
             let d = made.vertex((j + 1) * nx + i + 1, false);
             // The top, counter-clockwise seen from +y; the bottom the other way.
+            faces.push((indices.len(), [0., 1., 0.]));
             indices.extend([a, c, b, b, c, d, a + 1, b + 1, c + 1, b + 1, d + 1, c + 1]);
             // A wall on every side where the film ends, facing out.
             if !north {
+                faces.push((indices.len(), [0., 0., -1.]));
                 indices.extend([a, b, b + 1, a, b + 1, a + 1]);
             }
             if !south {
+                faces.push((indices.len(), [0., 0., 1.]));
                 indices.extend([c, d + 1, d, c, c + 1, d + 1]);
             }
             if !west {
+                faces.push((indices.len(), [-1., 0., 0.]));
                 indices.extend([a, c + 1, c, a, a + 1, c + 1]);
             }
             if !east {
+                faces.push((indices.len(), [1., 0., 0.]));
                 indices.extend([b, d, d + 1, b, d + 1, b + 1]);
             }
         }
     }
+    let mut positions = made.positions;
+    let normals = if normals {
+        ways(&mut positions, &mut indices, &faces, dx, dy)
+    } else {
+        Vec::new()
+    };
     Ok((quads > 0).then_some(Volume {
         tick,
         quads,
-        positions: made.positions,
+        positions,
+        normals,
         indices,
     }))
 }
@@ -225,20 +306,17 @@ impl Volume {
         {
             return refuse("invalid node options");
         }
+        let mut mesh = vec![("positions", list(self.positions.iter().copied()))];
+        if !self.normals.is_empty() {
+            mesh.push(("normals", list(self.normals.iter().copied())));
+        }
+        let indices = self.indices.iter().map(|&i| count(i)).collect();
+        mesh.push(("indices", Value::List(indices)));
         let mut node = vec![
             ("id", text(id)),
             ("position", list(position)),
             ("rotation", list([0., 0., -slope * 180. / PI])),
-            (
-                "mesh",
-                object(vec![
-                    ("positions", list(self.positions.iter().copied())),
-                    (
-                        "indices",
-                        Value::List(self.indices.iter().map(|&i| count(i)).collect()),
-                    ),
-                ]),
-            ),
+            ("mesh", object(mesh)),
         ];
         if let Some(material) = material {
             node.push(("material", text(material)));

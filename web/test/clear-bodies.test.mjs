@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {BoxGeometry, BufferGeometry, Float32BufferAttribute, MeshPhysicalMaterial, ShaderChunk, ShaderLib, SphereGeometry} from 'three';
+import {gathered, keeps, LIQUID, roughFace} from '../examples/liquid-light/laws.mjs';
+import {scenesText, scenesUrl, tracerUrl} from '../examples/liquid-light/generate.mjs';
+import {whole} from '../examples/liquid-light/scenes.mjs';
+import {filmTransmission, filmVolumeMesh, fresnelReflectance} from '../presentation/film-scene.js';
+import {createCaustics} from '../src/caustics.js';
+import {createClearBodies, flatFaces} from '../src/clear-bodies.js';
+import {clearOf, evenly} from '../src/clear-light.js';
+import {validateSceneV2} from '../src/scene-schema.js';
+import {mountSceneV2} from '../src/scene-v2.js';
+
+const near = (actual, expected, tolerance, label = 'value') => assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not within ${tolerance} of ${expected}`);
+const cosine = degrees => Math.cos(degrees * Math.PI / 180);
+
+test('the facets that a pixel looks through are spread evenly, and are the ones the tracer takes', () => {
+  // The first points of the set in crates/optics/src/facets.rs, in parts of 2³².
+  assert.deepEqual([...evenly(4)].map(v => v / 2 ** 32), [0, 0, 0, 0, .5, .5, .5, .5, .25, .75, .75, .75, .75, .25, .25, .25]);
+  for (const [count, side] of [[16, 4], [64, 8]]) {
+    const points = evenly(count), face = new Set(), other = new Set(), halves = new Array(16).fill(0);
+    for (let k = 0; k < count; k++) {
+      const [a, b, c, d] = [0, 1, 2, 3].map(at => points[4 * k + at] / 2 ** 32);
+      face.add(Math.floor(a * side) * side + Math.floor(b * side));
+      other.add(Math.floor(c * side) * side + Math.floor(d * side));
+      halves[[a, b, c, d].reduce((sum, v) => 2 * sum + (v >= .5), 0)]++;
+    }
+    assert.deepEqual([face.size, other.size], [count, count], 'one in each square of either face');
+    assert.ok(halves.every(n => n === count / 16), 'and as many for each way to take half of both: ' + halves);
+  }
+});
+
+test('a flat face is found where there is one: the two of a film, the six of a box, none of a ball', () => {
+  const film = filmVolumeMesh({nx: 12, ny: 8, dx: .01, dy: .01, thickness: Array.from({length: 96}, (_, c) => 2e-3 + 2e-4 * Math.sin(c))}, {normals: true});
+  const geometry = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(film.positions, 3)).setIndex(film.indices);
+  const sheet = flatFaces(geometry), up = sheet.find(({normal}) => normal.y > .9), down = sheet.find(({normal}) => normal.y < -.9);
+  for (const face of [up, down]) near(face.area, .11 * .07, 1e-5, 'area');
+  near(up.centre.y, 2e-3, 1e-4, 'height of the top'); near(down.centre.y, 0, 1e-9, 'height of the bottom');
+  assert.ok(up.area + down.area > .9 * sheet.whole, 'they hold nearly all of it');
+  const box = flatFaces(new BoxGeometry(2, 1, .5));
+  assert.equal(box.length, 6);
+  near(box.whole, 2 * (2 + 1 + .5), 1e-6, 'whole area');
+  for (const {normal, centre, strays} of box) { near(normal.length(), 1, 1e-6); near(centre.dot(normal), [1, .5, .25][[normal.x, normal.y, normal.z].findIndex(v => Math.abs(v) > .9)], 1e-6, 'its place'); assert.ok(strays < 1e-6); }
+  assert.equal(flatFaces(new SphereGeometry(1, 48, 32)).length, 0, 'a ball strays from any plane');
+  assert.throws(() => flatFaces({}), TypeError);
+});
+
+test('the law of a rough face is that of a smooth one when it is smooth, and loses nothing when it is not', () => {
+  const clear = {...LIQUID, attenuationColor: [1, 1, 1]};
+  for (const incidence of [0, 50]) {
+    const depth = 4e-3, one = filmTransmission({thickness: depth, cosIncidence: cosine(incidence), ...LIQUID, attenuationColor: [...LIQUID.attenuationColor]});
+    const smooth = roughFace({roughness: .04, incidence, depth, steps: 600});
+    smooth.all.forEach((value, c) => near(value, (1 - one.reflectance) * one.crossing[c], 2e-4, `channel ${c} at ${incidence}°`));
+    // The light comes from where Snell's law says, and nowhere else.
+    const shift = depth * Math.sqrt(1 / one.cosRefracted ** 2 - 1);
+    near(smooth.before(shift - 4e-5)[1], 0, .02 * smooth.all[1]); near(smooth.before(shift + 4e-5)[1], smooth.all[1], .02 * smooth.all[1]);
+    // Rough, what comes up is what the facets do not send back: their own Fresnel terms, summed apart.
+    const rough = roughFace({roughness: .5, incidence, depth, liquid: clear, steps: 600});
+    assert.ok(rough.all[0] < 1 && rough.all[0] > .9, String(rough.all));
+    assert.ok(rough.before(shift)[0] > .3 * rough.all[0] && rough.before(shift)[0] < .7 * rough.all[0], 'spread on both sides');
+  }
+});
+
+test('the law of a wavy film gathers no more light than there is, and is that of a flat one when it is flat', () => {
+  const wave = {deep: 6e-3, amplitude: 5e-4, length: .06}, takes = keeps(LIQUID);
+  for (const slant of [0, 25]) {
+    const flat = gathered({...wave, amplitude: 0, high: .1, slant}), reflectance = fresnelReflectance(cosine(slant), 1, LIQUID.ior), way = wave.deep / Math.sqrt(1 - (Math.sin(slant * Math.PI / 180) / LIQUID.ior) ** 2);
+    flat(.12).forEach((value, c) => near(value, (1 - reflectance) ** 2 * Math.exp(-takes[c] * way) * cosine(slant), 1e-9, `flat, channel ${c} at ${slant}°`));
+  }
+  for (const high of [null, .1, .3]) {
+    // Over one wave of the floor, as much light as one wave of the film lets through.
+    const law = gathered({...wave, high}), steps = 1200;
+    let floor = 0, film = 0;
+    for (let k = 0; k < steps; k++) {
+      const x = .06 + (k + .5) / steps * wave.length, turn = 2 * Math.PI / wave.length, thick = wave.deep + wave.amplitude * Math.cos(turn * x), slope = -wave.amplitude * turn * Math.sin(turn * x);
+      floor += law(x)[1] / steps;
+      const lean = 1 / Math.hypot(slope, 1), bent = Math.sqrt(1 - (1 - lean * lean) / LIQUID.ior ** 2), turned = Math.acos(lean) - Math.acos(bent);
+      const kept = (1 - fresnelReflectance(lean, 1, LIQUID.ior)) * (high === null ? 1 : 1 - fresnelReflectance(Math.cos(turned), LIQUID.ior, 1));
+      film += kept * Math.exp(-takes[1] * thick / Math.cos(turned)) / steps;
+    }
+    near(floor / film, 1, 2e-3, `at ${high} m`);
+  }
+});
+
+test('the stored frames are what the generator writes, and the tracer drew them as the laws say', () => {
+  const text = readFileSync(scenesUrl, 'utf8');
+  assert.ok(text === scenesText(), 'liquid-light-scenes.json is stale: node web/examples/liquid-light/generate.mjs');
+  const doc = JSON.parse(text), tracer = JSON.parse(readFileSync(tracerUrl, 'utf8')), frames = whole(doc);
+  assert.deepEqual(tracer.frames.map(({name}) => name), frames.map(({name}) => name));
+  assert.equal(tracer.colourUnit, doc.colourUnit);
+  let held = 0;
+  for (const [k, frame] of frames.entries()) {
+    validateSceneV2(frame.scene);
+    const {ids, colour} = tracer.frames[k], count = frame.width * frame.height;
+    assert.deepEqual([ids.length, colour.length], [2 * count, 12 * count], frame.name);
+    if (frame.kind !== 'gathered') continue;
+    const level = frame.columns.reduce((sum, told) => sum + told[1], 0) / frame.width;
+    frame.columns.forEach((told, x) => told.forEach((value, c) => {
+      if (told[1] > 3 * level) return;
+      near(parseInt(colour.slice(4 * (3 * x + c), 4 * (3 * x + c) + 4), 16) * tracer.colourUnit / frame.veil[c] / value, 1, frame.name === 'gathered-past' ? .06 : .02, `${frame.name}, column ${x}`);
+      held++;
+    }));
+  }
+  assert.ok(held > 1500);
+});
+
+test('a lamp is told to gather, true or not, and only one that casts shadows', () => {
+  const scene = (shadow, more = {}) => ({version: '2', nodes: [{id: 'a', primitive: {kind: 'sphere'}}], lights: [{kind: 'directional', direction: [0, -1, 0], castsShadow: true, ...more, shadow}]});
+  validateSceneV2(scene({caustics: true})); validateSceneV2(scene({caustics: false, mapSize: 2048}));
+  assert.throws(() => validateSceneV2(scene({caustics: 1})), /caustics/);
+  assert.throws(() => validateSceneV2(scene({caustics: true}, {castsShadow: false})), /shadow/);
+});
+
+test('what is asked of a mount or of a body that is not clear is refused, and Three still has the pieces that are replaced', () => {
+  const canvas = {addEventListener() {}, removeEventListener() {}}, scene = {version: '2', nodes: [{id: 'a', primitive: {kind: 'sphere'}}]};
+  assert.throws(() => mountSceneV2(canvas, scene, {transmission: 'traced'}), /transmission/);
+  assert.throws(() => createClearBodies({}, {}, {}, []), TypeError);
+  assert.throws(() => createCaustics({}, {}, {}, []), TypeError);
+  const physical = ShaderLib.physical;
+  for (const piece of ['#include <common>', '#include <project_vertex>']) assert.ok(physical.vertexShader.includes(piece), piece);
+  for (const piece of ['#include <common>', '#include <lights_physical_pars_fragment>', '#include <transmission_fragment>', '#include <lights_fragment_begin>']) assert.ok(physical.fragmentShader.includes(piece), piece);
+  assert.ok(ShaderChunk.lights_fragment_begin.includes('directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]'));
+  // Beer-Lambert as an exponent for each metre; a body that takes nothing has none.
+  const glass = new MeshPhysicalMaterial({transmission: 1, ior: 1.4, attenuationDistance: .5});
+  glass.attenuationColor.setRGB(.5, .25, 1);
+  const {keeps: taken, ior} = clearOf(glass);
+  assert.deepEqual([ior, ...taken.toArray().map(v => Number(v.toFixed(12)))], [1.4, ...[2 * Math.LN2, 4 * Math.LN2, 0].map(v => Number(v.toFixed(12)))]);
+  assert.deepEqual(clearOf(new MeshPhysicalMaterial({transmission: 1})).keeps.toArray(), [0, 0, 0]);
+});

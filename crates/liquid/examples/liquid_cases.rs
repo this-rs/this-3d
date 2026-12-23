@@ -466,6 +466,7 @@ fn scene(case: &Value) -> Value {
             tick: Some(whole(field.get("tick")) as u32),
         },
         number(case.get("wet")),
+        true,
     );
     let node = match volume {
         Err(error) => refused(error),

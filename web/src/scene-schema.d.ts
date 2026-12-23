@@ -98,7 +98,9 @@ export type ScenePost={
   outline?:{color?:SceneColor;width?:number};
   dof?:{focus?:number;aperture?:number;maxBlur?:number};
   motionBlur?:{strength?:number}};
-export type SceneShadow={mapSize?:number;softness?:number;bias?:number;cascades?:1|2|3|4};
+export type SceneShadow={mapSize?:number;softness?:number;bias?:number;cascades?:1|2|3|4;
+  /** Clear nodes that cast bend this light and gather it behind them, instead of casting a shadow. */
+  caustics?:boolean};
 export type SceneLight=
   | {kind:'ambient';color?:SceneColor;intensity?:number}
   | {kind:'directional';direction:SceneVec3;color?:SceneColor;intensity?:number;castsShadow?:boolean;shadowExtent?:number;shadow?:SceneShadow}
