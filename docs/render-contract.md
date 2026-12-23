@@ -334,8 +334,7 @@ node scripts/render-colour-browser.mjs gecko webkit --only=matter:spot,finishes 
 
 29 controlled defects under #318 (`scripts/check-controlled-defects.mjs --issue
 318`), five more under #172: a term of the law left out, a material or a lamp
-handed over wrong, a finish that ignores what it is asked, instances and picking,
-the double encoding above.
+handed over wrong, a finish that ignores what it is asked, instances and picking.
 
 ## Limits
 

@@ -130,7 +130,8 @@ from inside, and their shades; the shade of each solid; highlights narrower than
 | Where faces meet, over a whole picture | 1 | 0.6 at most |
 
 The same run passes with the same limits on an Apple M1, a hosted machine, through Metal,
-in Chrome 159, Firefox 162 and Safari 27.2 (`--gpu`). It had shown there what no software
+in Chrome 159, Firefox 162 and Safari 27.2 (`--gpu`), and on Windows in Chrome 159 through
+Direct3D 11, in software there. The first had shown what no software
 rasteriser did: a graphics processor that multiplies and adds at once finds less than
 nothing under a root that is of nothing, and what is quite rough was black under a sky.
 
