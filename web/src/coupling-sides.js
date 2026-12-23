@@ -6,6 +6,7 @@ import {createPorousCoupon} from './porous-coupon.js';
 import {createShallowWater1D} from './shallow-water.js';
 import {createSpringLattice} from './spring-lattice.js';
 import {createThinFilm2D} from './thin-film.js';
+import {digest} from './digest.js';
 
 const fail=message=>{throw new RangeError('coupling side: '+message);};
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
@@ -14,11 +15,6 @@ const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const only=(value,keys,label)=>{
   if(!plain(value))fail('expected '+label);
   for(const key of Object.keys(value))if(!keys.includes(key))fail('unknown field '+label+'.'+key);
-};
-const digest=text=>{
-  let a=0x811c9dc5, b=0x9747b28c;
-  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13;}
-  return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
 };
 
 /**

@@ -5,6 +5,7 @@
 // states together or not at all. It knows nothing of water, cloth or bodies.
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+import {digest} from './digest.js';
 
 export const PORT_FORMAT='this.coupling-port/1';
 /** Exchanged quantities the port admits. Tags are compared, never converted. */
@@ -23,12 +24,6 @@ const only=(value,keys,label)=>{
 };
 const name=(value,label)=>{if(typeof value!=='string'||value.length<1||value.length>96)fail('invalid '+label);return value;};
 const gcd=(a,b)=>{while(b!==0)[a,b]=[b,a%b];return a;};
-// An identity for a checkpoint to name its port; not a security digest.
-const digest=text=>{
-  let a=0x811c9dc5, b=0x9747b28c;
-  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13;}
-  return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
-};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
 function readSide(side,dt,unit,reads,index){

@@ -14,6 +14,7 @@
 // `advance(dt, supplied)` takes exactly what it is given, never more than that.
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+import {digest} from './digest.js';
 
 export const POROUS_FORMAT='this.porous-coupon/1';
 export const MAX_COLUMNS=4096, MAX_LAYERS=256, MAX_POROUS_SUBSTEPS=20000, MAX_POROUS_TICK=0x7fffffff;
@@ -25,11 +26,6 @@ const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const only=(value,keys,label)=>{
   if(!plain(value))fail('expected '+label);
   for(const key of Object.keys(value))if(!keys.includes(key))fail('unknown field '+label+'.'+key);
-};
-const digest=text=>{
-  let a=0x811c9dc5, b=0x9747b28c;
-  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13;}
-  return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
 };
 
 function readSpec(spec){

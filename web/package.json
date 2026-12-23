@@ -273,6 +273,10 @@
       "types": "./src/coupling-port.d.ts",
       "import": "./src/coupling-port.js"
     },
+    "./lattice-world": {
+      "types": "./src/lattice-world.d.ts",
+      "import": "./src/lattice-world.js"
+    },
     "./coupling-network": {
       "types": "./src/coupling-network.d.ts",
       "import": "./src/coupling-network.js"

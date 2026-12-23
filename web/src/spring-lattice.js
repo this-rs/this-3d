@@ -9,6 +9,7 @@
 // (`crates/lattice`) finds the same bits.
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
+import {digest} from './digest.js';
 
 export const LATTICE_FORMAT='this.spring-lattice/1';
 /** Positions (m) and speeds (m/s) stay within ±LATTICE_LIMIT, or the step is refused. */
@@ -26,12 +27,6 @@ const only=(value,keys,label)=>{
   for(const key of Object.keys(value))if(!keys.includes(key))fail('unknown field '+label+'.'+key);
 };
 const optional=(value,min,max)=>value===undefined||finite(value,min,max);
-// An identity for a checkpoint to name its lattice; not a security digest.
-const digest=text=>{
-  let a=0x811c9dc5, b=0x9747b28c;
-  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13;}
-  return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
-};
 const pairOf=(a,b)=>a<b?a+':'+b:b+':'+a;
 const apart=(p,q)=>{const x=q[0]-p[0], y=q[1]-p[1], z=q[2]-p[2];return Math.sqrt(x*x+y*y+z*z);};
 
@@ -116,6 +111,10 @@ export function createSpringLattice(source,options={}){
   const steady=new Float64Array(3*n), lines=new Float64Array(5*links.length), turns=new Float64Array(8*bends.length), gusts=new Float64Array(3*faces.length);
   const rubs=air!==null||links.some(link=>link.damping>0)||bends.some(bend=>bend.damping>0);
   const intact=links.map(()=>true), gone=new Uint8Array(n);
+  // What each node was given in the middle of the last tick, by whoever touched or held it. The next is likely to be the
+  // same: at the end of a tick, where the forces are found, half of it is still to come. Dampers and the air feel the
+  // speed with that half; without it, a node that is held still between two kicks would seem to move.
+  const held=new Float64Array(3*n), halves=Float64Array.from(nodes,node=>node.pinned?0:.5/node.mass);
   // How far a link that softens has been stretched, and where a bend that yields is at rest.
   const worn=new Float64Array(links.length), sets=Float64Array.from(bends,bend=>bend.rest);
   const softens=links.some(link=>link.toughness!==null), yields=bends.some(bend=>bend.yield!==null);
@@ -235,6 +234,11 @@ export function createSpringLattice(source,options={}){
     }
   }
   const mean=new Float64Array(3*n);
+  // The speeds that dampers and the air feel, `h` seconds of the last forces on.
+  function felt(h){
+    for(let i=0;i<n;i++){const w=fixed[i]||gone[i]?0:h/mass[i], half=halves[i];for(let k=3*i;k<3*i+3;k++)mean[k]=h===0?v[k]+held[k]*half:v[k]+f[k]*w+held[k]*half;}
+    return mean;
+  }
   // The forces act for `h` seconds, and what each kind of them does is counted: the work of a force over a kick is that
   // force times the mean of the velocities before and after it, to the last digit.
   function kick(h,external,booked){
@@ -341,14 +345,14 @@ export function createSpringLattice(source,options={}){
     // Between two free nodes nothing is made or lost but motion; against a pinned one, momentum comes from the pin.
     for(let i=0;i<n;i++){
       if(nodes[i].pinned||gone[i])continue;
-      for(let k=0;k<3;k++){const o=3*i+k, by=v[o]-before[o];if(by!==0){booked.collided-=nodes[i].mass*by*(v[o]+before[o])/2;booked.impulse[k]+=nodes[i].mass*by;}}
+      for(let k=0;k<3;k++){const o=3*i+k, by=v[o]-before[o];if(by!==0){booked.collided-=nodes[i].mass*by*(v[o]+before[o])/2;booked.impulse[k]+=nodes[i].mass*by;held[o]+=nodes[i].mass*by;}}
     }
   }
   // Momentum handed over in the middle of the tick, before the nodes move.
   function push(impulses,booked){
     for(const {node,impulse} of impulses){
       const w=1/nodes[node].mass;
-      for(let k=0;k<3;k++){const o=3*node+k, by=impulse[k]*w;booked.external+=impulse[k]*(v[o]+by/2);v[o]+=by;}
+      for(let k=0;k<3;k++){const o=3*node+k, by=impulse[k]*w;booked.external+=impulse[k]*(v[o]+by/2);v[o]+=by;held[o]+=impulse[k];}
     }
   }
   function readStep(input){
@@ -403,13 +407,22 @@ export function createSpringLattice(source,options={}){
   };
   const bent=k=>{const by=chordOf(k)-sets[k];return .5*bends[k].stiffness*by*by;};
   const emptyBook=()=>({conservative:0,dissipated:0,external:0,wind:0,pins:0,collided:0,impulse:[0,0,0]});
+  // What the last forces were found for: they hold for as long as nothing they depend on has changed. And the first half
+  // of a tick that was looked at, for the tick that follows with the same input.
+  let laid=null, looked=null;
+  const alike=(p,q,name)=>p.length===q.length&&p.every((row,i)=>row.node===q[i].node&&row[name].every((value,k)=>Object.is(value,q[i][name][k])));
+  function lay(forces){
+    if(!laid||!alike(laid.forces,forces,'force'))laid={forces,store:accumulate(forces)};
+    return laid.store;
+  }
   // The first half of a tick, up to where the nodes set out: the forces, their kick, and who keeps off whom.
   function setOut({forces,pins,wind},booked){
     // A pin that moves does so at a steady speed over the tick, and the dampers of its links feel it.
     for(const {node,position} of pins)for(let k=0;k<3;k++)v[3*node+k]=(position[k]-x[3*node+k])/dt;
-    const store=accumulate(forces);
-    rub(v,wind);
+    const store=lay(forces);
+    rub(rubs?felt(0):v,wind);
     kick(integrator==='verlet'?dt/2:dt,forces,booked);
+    held.fill(0);
     if(contact)collide(booked);
     return store;
   }
@@ -424,46 +437,49 @@ export function createSpringLattice(source,options={}){
     ahead(input={}){
       alive();
       if(input?.retire?.length)fail('nobody leaves in a tick that is only looked at');
-      const asked=readStep(input);
-      const speed=Float64Array.from(v);
-      try{setOut(asked,emptyBook());return Float64Array.from(v);}finally{v.set(speed);}
+      const asked=readStep(input), speed=Float64Array.from(v), given=Float64Array.from(held), booked=emptyBook(), store=setOut(asked,booked), speeds=Float64Array.from(v);
+      looked={asked,booked,store,speeds,held:Float64Array.from(held)};
+      v.set(speed);held.set(given);
+      return Float64Array.from(speeds);
     },
     step(input={}){
       alive();
       if(tick>=MAX_LATTICE_TICK)fail('the clock is exhausted');
       const asked=readStep(input), {forces,impulses,pins,wind,retire}=asked;
-      const before=Float64Array.from(x), speed=Float64Array.from(v), booked=emptyBook();
+      const before=Float64Array.from(x), speed=Float64Array.from(v), given=Float64Array.from(held), known=looked, same=known&&!retire.length&&alike(known.asked.forces,forces,'force')&&alike(known.asked.pins,pins,'position')&&
+        known.asked.wind.length===wind.length&&wind.every((value,k)=>Object.is(value,known.asked.wind[k]));
+      const booked=same?known.booked:emptyBook();
+      looked=null;
       const whole=retire.length?{intact:[...intact],gone:Uint8Array.from(gone)}:null;
       let handed=0;
       if(whole){
         const all=energy();
-        for(const node of retire)gone[node]=1;
+        for(const node of retire){gone[node]=1;held.fill(0,3*node,3*node+3);}
         for(let l=0;l<links.length;l++)if(intact[l]&&gone[links[l].a])intact[l]=false;
-        free=undefined;
+        free=undefined;laid=null;
         const left=energy();
         handed=all.kinetic+all.elastic+all.potential-left.kinetic-left.elastic-left.potential;
       }
-      const lay=setOut(asked,booked);
+      if(same){v.set(known.speeds);held.set(known.held);}
+      const begun=same?known.store:setOut(asked,booked);
       push(impulses,booked);
       for(let i=0;i<n;i++){if(fixed[i]||gone[i])continue;x[3*i]+=v[3*i]*dt;x[3*i+1]+=v[3*i+1]*dt;x[3*i+2]+=v[3*i+2]*dt;}
       for(const {node,position} of pins)x.set(position,3*node);
+      laid=null;
       // The links that entered the tick carry it to its end: their force at the new positions closes the step.
       let kept;
       if(integrator==='verlet'){
-        kept=accumulate(forces);
+        kept=lay(forces);
         rub(v,wind);
         // Dampers and the air answer to the speeds at the end of the tick, which their own forces make: found once
         // roughly, then again with that.
-        if(rubs){
-          for(let i=0;i<n;i++){const w=fixed[i]||gone[i]?0:dt/2/mass[i];for(let k=3*i;k<3*i+3;k++)mean[k]=v[k]+f[k]*w;}
-          rub(mean,wind);
-        }
+        if(rubs)rub(felt(dt/2),wind);
         kick(dt/2,forces,booked);
       }
       // A lattice that leaves its bounds (a step too long for its stiffest link, a force too great) is not
       // published: it goes back to where the tick found it, and the step is refused.
       for(let i=0;i<3*n;i++)if(!(Math.abs(x[i])<=LATTICE_LIMIT)||!(Math.abs(v[i])<=LATTICE_LIMIT)){
-        x.set(before);v.set(speed);
+        x.set(before);v.set(speed);held.set(given);laid=null;
         if(whole){gone.set(whole.gone);whole.intact.forEach((flag,l)=>{intact[l]=flag;});free=undefined;}
         fail('the lattice left its bounds; the step is refused');
       }
@@ -471,7 +487,7 @@ export function createSpringLattice(source,options={}){
       ledger.handed+=handed;
       // What springs and weight did, and what they have in store, part by the error of the scheme, which is told apart.
       if(kept===undefined){const {elastic,potential}=energy();kept=elastic+potential;}
-      ledger.scheme+=booked.conservative+kept-lay;
+      ledger.scheme+=booked.conservative+kept-begun;
       for(let k=0;k<3;k++)ledger.impulse[k]+=booked.impulse[k];
       for(const {node} of pins)v[3*node]=v[3*node+1]=v[3*node+2]=0;
       // Rupture, judged where the tick ends, in link order. What the link held there leaves the model, and is counted;
@@ -481,6 +497,7 @@ export function createSpringLattice(source,options={}){
         const {rest,breakStrain,toughness}=links[l];
         if(!intact[l]||breakStrain===null)continue;
         const stretch=stretchOf(l);
+        if(stretch/rest>breakStrain)laid=null;
         if(toughness===null){
           if(stretch/rest>breakStrain){ledger.released+=stored(l);intact[l]=false;broken.push(l);}
         }else if(stretch>worn[l]&&stretch/rest>breakStrain){
@@ -497,7 +514,7 @@ export function createSpringLattice(source,options={}){
         const chord=chordOf(k), by=chord-sets[k];
         if(!(Math.abs(by)>limit))continue;
         ledger.folded+=.5*bends[k].stiffness*(by*by-limit*limit);
-        sets[k]=by>0?chord-limit:chord+limit;
+        sets[k]=by>0?chord-limit:chord+limit;laid=null;
       }
       tick++;
       return {tick,broken};
@@ -537,8 +554,8 @@ export function createSpringLattice(source,options={}){
     reaction(node,{wind}={}){
       alive();
       if(!int(node,0,n-1))fail('unknown node');
-      accumulate([]);
-      rub(v,readStep(wind===undefined?{}:{wind}).wind);
+      lay([]);
+      rub(felt(0),readStep(wind===undefined?{}:{wind}).wind);
       return nodes[node].pinned?[reaction[3*node],reaction[3*node+1],reaction[3*node+2]]:[0,0,0];
     },
     /** For each node, the index of the piece it belongs to: pieces are numbered by their lowest node. Minus one once it has left. */
@@ -553,7 +570,7 @@ export function createSpringLattice(source,options={}){
     checkpoint(){
       alive();
       return {format:LATTICE_FORMAT,producer:CHECKPOINT_PRODUCER,stateCodec:numericStateCodec(LATTICE_FORMAT),lattice:key,tick,positions:Array.from(x),velocities:Array.from(v),intact:[...intact],
-        ...(gone.some(Boolean)?{gone:leavers()}:{}),...(softens?{worn:Array.from(worn)}:{}),...(yields?{sets:Array.from(sets)}:{}),ledger:copyLedger()};
+        ...(gone.some(Boolean)?{gone:leavers()}:{}),...(softens?{worn:Array.from(worn)}:{}),...(yields?{sets:Array.from(sets)}:{}),...(held.some(value=>value!==0)?{held:Array.from(held)}:{}),ledger:copyLedger()};
     },
     /** Put a checkpoint of this same lattice back in place, or refuse and change nothing. */
     restore(saved,restoreOptions={}){
@@ -565,13 +582,13 @@ export function createSpringLattice(source,options={}){
   };
   const leavers=()=>{const out=[];for(let i=0;i<n;i++)if(gone[i])out.push(i);return out;};
   function restore(saved,mode){
-    only(saved,['format','producer','stateCodec','lattice','tick','positions','velocities','intact','gone','worn','sets','ledger'],'checkpoint');
+    only(saved,['format','producer','stateCodec','lattice','tick','positions','velocities','intact','gone','worn','sets','held','ledger'],'checkpoint');
     // Same build, or a migration the caller asked for by name: a continuation across builds is not promised.
     admitNumericCheckpoint(saved,LATTICE_FORMAT,mode);
     if(saved.lattice!==key)fail('this checkpoint belongs to another lattice');
     const numbers=(list,length,min=-1e12,max=1e12)=>Array.isArray(list)&&list.length===length&&list.every(value=>finite(value,min,max));
     if(!int(saved.tick,0,MAX_LATTICE_TICK)||!numbers(saved.positions,3*n)||!numbers(saved.velocities,3*n)||!Array.isArray(saved.intact)||saved.intact.length!==links.length||
-       saved.intact.some(flag=>typeof flag!=='boolean')||(softens?!numbers(saved.worn,links.length,0):saved.worn!==undefined)||(yields?!numbers(saved.sets,bends.length,0,4):saved.sets!==undefined))fail('invalid checkpoint');
+       saved.intact.some(flag=>typeof flag!=='boolean')||(softens?!numbers(saved.worn,links.length,0):saved.worn!==undefined)||(yields?!numbers(saved.sets,bends.length,0,4):saved.sets!==undefined)||(saved.held!==undefined&&!numbers(saved.held,3*n)))fail('invalid checkpoint');
     const left=saved.gone??[];
     if(!Array.isArray(left)||left.some((node,k)=>!int(node,0,n-1)||nodes[node].pinned||(k&&node<=left[k-1]))||links.some((link,l)=>saved.intact[l]&&(left.includes(link.a)||left.includes(link.b))))fail('invalid checkpoint');
     // The first builds counted fewer things: what they did not count was not there.
@@ -581,12 +598,13 @@ export function createSpringLattice(source,options={}){
        !impulse.every(value=>finite(value,-1e18,1e18)))fail('invalid checkpoint ledger');
     // A pinned node has no velocity of its own: a checkpoint that gives it one was not written here.
     for(let i=0;i<n;i++)if(nodes[i].pinned&&(saved.velocities[3*i]!==0||saved.velocities[3*i+1]!==0||saved.velocities[3*i+2]!==0))fail('invalid checkpoint');
-    x.set(saved.positions);v.set(saved.velocities);
+    x.set(saved.positions);v.set(saved.velocities);laid=looked=null;
     saved.intact.forEach((flag,l)=>{intact[l]=flag;});
     gone.fill(0);for(const node of left)gone[node]=1;
     free=undefined;
     if(softens)worn.set(saved.worn);
     if(yields)sets.set(saved.sets);
+    held.fill(0);if(saved.held)held.set(saved.held);
     for(const name of SUMS)ledger[name]=sums[name]??0;
     ledger.impulse=[...impulse];
     tick=saved.tick;
@@ -622,7 +640,9 @@ const count=(value,max,label)=>{if(!int(value,1,max))fail('invalid '+label);retu
  * `bend` (N·m²) is what a rod of that section resists bending with, `E I`: without it a squeezed rope does not stay
  * straight, with it it holds up to Euler's load.
  */
-export function ropeLattice({dt,gravity,integrator,segments,from=[0,0,0],direction=[1,0,0],spacing,mass,stiffness,damping,breakStrain,toughness,bend=0,contact,pinned=[]}){
+export function ropeLattice(options){
+  only(options,['dt','gravity','integrator','segments','from','direction','spacing','mass','stiffness','damping','breakStrain','toughness','bend','contact','pinned'],'rope');
+  const {dt,gravity,integrator,segments,from=[0,0,0],direction=[1,0,0],spacing,mass,stiffness,damping,breakStrain,toughness,bend=0,contact,pinned=[]}=options;
   count(segments,MAX_NODES-1,'segments');
   if(!vec3(from)||!vec3(direction)||!finite(spacing,1e-9,LATTICE_LIMIT)||!finite(bend,0,1e12)||!Array.isArray(pinned))fail('invalid rope');
   const length=Math.sqrt(direction[0]*direction[0]+direction[1]*direction[1]+direction[2]*direction[2]);
@@ -639,7 +659,9 @@ export function ropeLattice({dt,gravity,integrator,segments,from=[0,0,0],directi
  * neighbours; `shear` (a stiffness) adds both diagonals of every square so the sheet resists skewing. `bend` (N·m) is
  * what a plate resists bending with, the same in every direction. With `air`, two faces to a square.
  */
-export function sheetLattice({dt,gravity,integrator,columns,rows,origin=[0,0,0],across=[1,0,0],along=[0,0,1],spacing,mass,stiffness,shear=0,damping,breakStrain,toughness,bend=0,air,contact,pinned=[]}){
+export function sheetLattice(options){
+  only(options,['dt','gravity','integrator','columns','rows','origin','across','along','spacing','mass','stiffness','shear','damping','breakStrain','toughness','bend','air','contact','pinned'],'sheet');
+  const {dt,gravity,integrator,columns,rows,origin=[0,0,0],across=[1,0,0],along=[0,0,1],spacing,mass,stiffness,shear=0,damping,breakStrain,toughness,bend=0,air,contact,pinned=[]}=options;
   count(columns,MAX_NODES,'columns');count(rows,MAX_NODES,'rows');
   if(columns*rows>MAX_NODES||!vec3(origin)||!vec3(across)||!vec3(along)||!finite(spacing,1e-9,LATTICE_LIMIT)||!finite(shear,0,1e12)||!finite(bend,0,1e12)||!Array.isArray(pinned))fail('invalid sheet');
   const nodes=[], links=[], extra={...(damping?{damping}:{}),...(breakStrain?{breakStrain}:{}),...(toughness?{toughness}:{})};

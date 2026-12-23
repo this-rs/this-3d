@@ -788,11 +788,12 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       get tick(){return tickNow()},
       // Where the frame of this world stands in that of its document: poses, queries and events are told from there.
       get origin(){return [...world.origin]},
+      gravity:Object.freeze([...gravity]),
       pose,boxGeometry,visible:tellVisible,
       // Identities the document does not name, by ID, while the world holds them.
       admitted(){live();return [...admitted.keys()].sort().map(id=>({id,like:admitted.get(id),generation:rigidBodyGeneration(id)}));},
       rigidBodyReference,rigidBodyKinematics,jointState,pointSpring,raycast:queries.raycast,overlapSphere:queries.overlapSphere,sweepSphere:queries.sweepSphere,overlapBox:queries.overlapBox,overlapCapsule:queries.overlapCapsule,
-      sweepBox:queries.sweepBox,sweepCapsule:queries.sweepCapsule,overlap:queries.overlap,sweep:queries.sweep,sweepAll:queries.sweepAll,touching:queries.touching,contacts:contactsOf,step,
+      sweepBox:queries.sweepBox,sweepCapsule:queries.sweepCapsule,overlap:queries.overlap,sweep:queries.sweep,sweepAll:queries.sweepAll,touching:queries.touching,around:queries.around,contacts:contactsOf,step,
       // The breakdown of the last step, in milliseconds; null before any, or without a clock.
       profile(){live();return lastProfile&&structuredClone(lastProfile);},
       removal(id){live();const event=tombstones.get(id);return event&&structuredClone(event);},

@@ -8,8 +8,11 @@
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {PORT_UNITS} from './coupling-port.js';
+import {digest} from './digest.js';
 
 export const NETWORK_FORMAT='this.coupling-network/1';
+// Those of a port, and angular momentum: all told about the origin, whoever holds it.
+export const NETWORK_UNITS=Object.freeze([...PORT_UNITS,'kg·m²/s']);
 export const MAX_NETWORK_SIDES=16, MAX_NETWORK_LINKS=64, MAX_NETWORK_QUANTITIES=8;
 const MAX_STRIDE=64, MAX_WINDOW=256, MAX_CHANNELS=65536, MAX_TICK=0x7fffffff;
 // How far a sum may sit from what the account says, as a share of the amounts that entered it.
@@ -28,12 +31,6 @@ const only=(value,keys,label)=>{
 };
 const name=(value,label)=>{if(typeof value!=='string'||value.length<1||value.length>96)fail('invalid '+label);return value;};
 const gcd=(a,b)=>{while(b!==0)[a,b]=[b,a%b];return a;};
-// An identity for a checkpoint to name its network; not a security digest.
-const digest=text=>{
-  let a=0x811c9dc5, b=0x9747b28c;
-  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,0x01000193);b=Math.imul(b^c,0x5bd1e995);b^=b>>>13;}
-  return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
-};
 const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
 
 function readSide(side,dt,quantities,index){
@@ -58,7 +55,7 @@ function readSide(side,dt,quantities,index){
   if(!plain(side.resolution)||Object.keys(side.resolution).length>16||!Object.values(side.resolution).every(value=>finite(value,-1e12,1e12)))fail('invalid '+label+'.resolution');
   name(side.identity,label+'.identity');
   for(const method of ['initial','view','advance','encode','decode'])if(typeof side[method]!=='function')fail(id+' lacks '+method+'()');
-  for(const method of ['amount','supplied','measure','foresee','told'])if(side[method]!==undefined&&typeof side[method]!=='function')fail('invalid '+id+'.'+method);
+  for(const method of ['amount','supplied','scale','measure','foresee','told'])if(side[method]!==undefined&&typeof side[method]!=='function')fail('invalid '+id+'.'+method);
   if((side.amount===undefined)!==(side.supplied===undefined))fail(id+' must give amount() and supplied() together');
   if(side.last!==undefined&&typeof side.last!=='boolean')fail('invalid '+id+'.last');
   return {side,id,stride,single:side.exchanges===undefined?Object.keys(channels)[0]:null,channels,last:side.last===true,verified:side.amount!==undefined,
@@ -107,7 +104,7 @@ export function createCouplingNetwork(config,options={}){
   for(const quantity of config.quantities){
     only(quantity,['name','unit','components'],'quantity');
     name(quantity.name,'quantity.name');
-    if(!PORT_UNITS.includes(quantity.unit))fail('unknown exchange unit '+String(quantity.unit));
+    if(!NETWORK_UNITS.includes(quantity.unit))fail('unknown exchange unit '+String(quantity.unit));
     const components=quantity.components??1;
     if(!int(components,1,6)||quantities.has(quantity.name))fail('invalid quantity '+quantity.name);
     quantities.set(quantity.name,{name:quantity.name,unit:quantity.unit,components});
@@ -144,7 +141,7 @@ export function createCouplingNetwork(config,options={}){
   function ask(link,index,views,time){
     const [a,b]=into[index], {ends,single,names,law}=link;
     clear(a);clear(b);
-    law.exchange(views[ends[0]],views[ends[1]],dt,single?a[names[0]]:a,single?b[names[0]]:b,time);
+    law.exchange(views(ends[0]),views(ends[1]),dt,single?a[names[0]]:a,single?b[names[0]]:b,time);
     const sums=tally(index);
     for(const quantity of names)sums[0][quantity].sum.forEach((sum,c)=>{
       const other=sums[1][quantity];
@@ -190,17 +187,20 @@ export function createCouplingNetwork(config,options={}){
   function settle(row,s,state,books,residual,strict){
     if(!row.verified)return;
     const before=figures(row,committed[s],'amount'), after=figures(row,state,'amount'), had=figures(row,committed[s],'supplied'), has=figures(row,state,'supplied');
+    // Rounding is told against what the sums were made of, which may cancel: a sheet that spreads has no momentum.
+    const [was,is]=row.side.scale?[figures(row,committed[s],'scale'),figures(row,state,'scale')]:[before,after];
     for(const quantity in before)for(let c=0;c<before[quantity].length;c++){
       const outside=has[quantity][c]-had[quantity][c], left=after[quantity][c]-before[quantity][c]-books.received[s][quantity][c]-outside;
       residual[s][quantity][c]=left;
-      if(strict&&Math.abs(left)>LEDGER_SHARE*(Math.abs(before[quantity][c])+Math.abs(after[quantity][c])+books.gross[s][quantity][c]+Math.abs(outside)))fail('the account of '+row.id+' does not close: '+quantity);
+      if(strict&&Math.abs(left)>LEDGER_SHARE*(Math.abs(was[quantity][c])+Math.abs(is[quantity][c])+books.gross[s][quantity][c]+Math.abs(outside)))fail('the account of '+row.id+' does not close: '+quantity);
     }
   }
 
   // Step by step: each law sees each side where it is, or, foreseen, where it has got to since its last step.
   const final=rows.findIndex(row=>row.last);
   function run(books,given,start){
-    const staged=[...committed], views=rows.map((row,s)=>row.side.view(staged[s]));
+    // A view is made when a law asks for it, and lasts until its side has moved on.
+    const staged=[...committed], made=rows.map(()=>null), views=s=>made[s]??=rows[s].side.view(staged[s],given[rows[s].id]);
     pending.forEach(clear);
     const pass=(link,index,time)=>{
       book(books,index,ask(link,index,views,time));
@@ -209,12 +209,13 @@ export function createCouplingNetwork(config,options={}){
     };
     for(let fine=0;fine<window;fine++){
       const time=start+fine*dt;
-      if(scheme.kind==='foreseen')rows.forEach((row,s)=>{const since=fine%row.stride;if(since&&row.side.foresee)views[s]=row.side.foresee(staged[s],row.single===null?pending[s]:pending[s][row.single],since*dt);});
+      // A slower side is asked at each tick in turn, with all that it has been given since its last step.
+      if(scheme.kind==='foreseen')rows.forEach((row,s)=>{const since=fine%row.stride;if(since&&row.side.foresee)made[s]=row.side.foresee(staged[s],row.single===null?pending[s]:pending[s][row.single],since*dt);});
       links.forEach((link,index)=>{if(link.after<0)pass(link,index,time);});
       for(const [s,row] of rows.entries()){
         if((fine+1)%row.stride!==0||row.last)continue;
         staged[s]=step(row,staged[s],pending[s],given[row.id]);
-        views[s]=row.side.view(staged[s]);clear(pending[s]);
+        made[s]=null;clear(pending[s]);
         links.forEach((link,index)=>{if(link.after>=0&&link.ends[link.after]===s)pass(link,index,time);});
       }
     }
@@ -228,9 +229,9 @@ export function createCouplingNetwork(config,options={}){
     const flat=()=>{let size=0;for(const banks of into)for(const bank of banks)for(const quantity in bank)size+=bank[quantity].length;return new Float64Array(size);};
     const pour=(target,share)=>{let at=0;for(const banks of into)for(const bank of banks)for(const quantity in bank){const list=bank[quantity];for(let i=0;i<list.length;i++)target[at++]+=share*list[i];}};
     const feel=(source,visit)=>{let at=0;links.forEach((link,index)=>into[index].forEach((bank,k)=>{for(const quantity of link.names){const list=bank[quantity];visit(index,k,quantity,source.subarray(at,at+=list.length));}}));};
-    const evaluate=(views,time)=>links.forEach((link,index)=>ask(link,index,views,time));
+    const evaluate=(states,time)=>{const made=[], views=s=>made[s]??=rows[s].side.view(states[s],given[rows[s].id]);links.forEach((link,index)=>ask(link,index,views,time));};
     const first=flat();
-    evaluate(rows.map((row,s)=>row.side.view(committed[s])),start);
+    evaluate(committed,start);
     pour(first,1);
     let guess=first.slice(), staged=null, tries=0, miss=0, best=Infinity, idle=0;
     const guesses=[], misses=[];
@@ -239,7 +240,7 @@ export function createCouplingNetwork(config,options={}){
       feel(guess,(index,k,quantity,part)=>{const bank=pending[links[index].ends[k]][quantity];for(let i=0;i<bank.length;i++)bank[i]+=part[i];});
       staged=rows.map((row,s)=>step(row,committed[s],pending[s],given[row.id]));
       const found=new Float64Array(first.length);
-      evaluate(rows.map((row,s)=>row.side.view(staged[s])),start+dt);
+      evaluate(staged,start+dt);
       pour(found,weight);
       // Measured by what the laws say before and after, which may cancel: two pushes against each other are not nothing.
       let off=0, size=0;

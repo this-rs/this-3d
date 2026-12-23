@@ -435,7 +435,34 @@ export function createWorldQueries({world,terrain,surfaces=new Map(),actorIds,bo
     return {tick:tickNow(),margin,pairs:sweepPairs(all,surface?sheets:[...sheets,{rank:under,near:floor.mesh.near}],depth).map(([a,b,distance])=>({a:who(a),b:who(b),distance}))};
   };
 
-  return {raycast,touching,
+  // --- What there is around a place, as numbers: for whoever measures it all himself, many times in a tick.
+  // How a solid moves: at so much a second, turning about its centre. What never moves has none.
+  const motionOf=({target:{moves,mode,body},kind})=>{
+    const own=kind==='actor'?body.body:body;
+    if(!moves||mode==='fixed')return {};
+    return {velocity:xyz(own.linvel()),spin:xyz(own.angvel()),center:xyz(mode==='dynamic'?own.worldCom():own.translation())};
+  };
+  const around=query=>{
+    live();
+    object(query,['center','halfExtents','maxTriangles',...FILTERS],'world surroundings');
+    const {center,halfExtents,maxTriangles=65_536}=query, filters=readFilters(query);
+    if(!vec(center,3,-QUERY_LIMIT,QUERY_LIMIT)||!vec(halfExtents,3,0,QUERY_LIMIT)||!int(maxTriangles,1,1_048_576))throw new TypeError('Invalid world surroundings');
+    const low=center.map((v,k)=>v-halfExtents[k]), high=center.map((v,k)=>v+halfExtents[k]), solids=[];
+    let left=maxTriangles;
+    for(const solid of candidates(filters,[low,high]).sort(inOrder)){
+      const told={kind:solid.kind,id:solid.id,...(solid.limb?{limb:solid.limb}:{}),part:solid.part};
+      if(!solid.mesh){solids.push({...told,shape:structuredClone(solid.shape),position:[...solid.position],rotation:[...solid.rotation],...motionOf(solid)});continue;}
+      const corners=[];
+      solid.mesh.near(low,high,(a,b,c)=>{if(!apart([low,high],boxOf([a,b,c])))corners.push(...a,...b,...c);});
+      if(!corners.length)continue;
+      left-=corners.length/9;
+      if(left<0)throw new RangeError('More than '+maxTriangles+' triangles around there');
+      solids.push({...told,triangles:Float64Array.from(corners)});
+    }
+    return {tick:tickNow(),solids};
+  };
+
+  return {raycast,touching,around,
     overlapSphere:named6('sphere',overlap,['maxHits']),overlapBox:named6('box',overlap,['maxHits']),overlapCapsule:named6('capsule',overlap,['maxHits']),
     sweepSphere:named6('sphere',sweep,PATH),sweepBox:named6('box',sweep,PATH),sweepCapsule:named6('capsule',sweep,PATH),
     overlap:general('overlap',overlap,['maxHits']),
