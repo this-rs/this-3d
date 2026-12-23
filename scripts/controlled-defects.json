@@ -7053,195 +7053,6 @@
    ]
   },
   {
-   "id": "gpu-scene-takes-a-glass-arrow",
-   "issue": 304,
-   "why": "The Rust side of the WebGL path hands its shader a glass volume that is not convex.",
-   "file": "crates/optics/src/gpu.rs",
-   "find": "            .any(|&i| scene.objects[i].shape == Shape::Arrow)",
-   "replace": "            .any(|&i| scene.objects[i].shape == Shape::Plane)",
-   "command": [
-    "cargo",
-    "--config",
-    "profile.dev.package.this-3d-optics.opt-level=1",
-    "test",
-    "-q",
-    "-p",
-    "this-3d-optics",
-    "--features",
-    "gpu",
-    "--lib",
-    "gpu::"
-   ],
-   "fails": [
-    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
-   ]
-  },
-  {
-   "id": "gpu-scene-forgets-the-caps",
-   "issue": 304,
-   "why": "The Rust side of the WebGL path does not say how high the caps of a capsule are.",
-   "file": "crates/optics/src/gpu.rs",
-   "find": "                cap as f32,",
-   "replace": "                0. * cap as f32,",
-   "command": [
-    "cargo",
-    "--config",
-    "profile.dev.package.this-3d-optics.opt-level=1",
-    "test",
-    "-q",
-    "-p",
-    "this-3d-optics",
-    "--features",
-    "gpu",
-    "--lib",
-    "gpu::"
-   ],
-   "fails": [
-    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
-   ]
-  },
-  {
-   "id": "shader-capsule-with-flat-ends",
-   "issue": 304,
-   "why": "The WebGL shader draws a capsule as the cylinder of its full height.",
-   "file": "web/src/optics-gpu.js",
-   "find": "cylinder:3, capsule:4, arrow:5};",
-   "replace": "cylinder:3, capsule:3, arrow:5};",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader"
-   ]
-  },
-  {
-   "id": "shader-capsule-without-caps",
-   "issue": 304,
-   "why": "The WebGL shader is given a capsule without its caps.",
-   "file": "web/src/optics-gpu.js",
-   "find": "const tall = (p.halfHeight ?? 0.5)+r;",
-   "replace": "const tall = (p.halfHeight ?? 0.5)+1e-6*r;",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader: drawn"
-   ]
-  },
-  {
-   "id": "shader-arrow-without-head",
-   "issue": 304,
-   "why": "The WebGL shader draws an arrow without its head.",
-   "file": "web/src/optics-shader.js",
-   "find": "  bool inHead = cone(o,d,head) && between(NECK,1.0,o,d,head);",
-   "replace": "  bool inHead = false && cone(o,d,head) && between(NECK,1.0,o,d,head);",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "arrow by the shader: drawn"
-   ]
-  },
-  {
-   "id": "shader-cap-normal",
-   "issue": 304,
-   "why": "The normal of a cap in the WebGL shader forgets that the unit frame stretches it.",
-   "file": "web/src/optics-shader.js",
-   "find": "  end = vec4(p.x,p.y/cap,p.z,t);",
-   "replace": "  end = vec4(p.x,p.y,p.z,t);",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader"
-   ]
-  },
-  {
-   "id": "shader-cone-normal",
-   "issue": 304,
-   "why": "The head of an arrow is lit by the WebGL shader as if it were a cylinder.",
-   "file": "web/src/optics-shader.js",
-   "find": "  vec4 near = vec4(p.x,slope*slope*(1.0-p.y),p.z,first+shift);",
-   "replace": "  vec4 near = vec4(p.x,0.0,p.z,first+shift);",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "arrow by the shader"
-   ]
-  },
-  {
-   "id": "gpu-takes-a-glass-arrow",
-   "issue": 304,
-   "why": "The JavaScript side of the WebGL path hands its shader a glass volume that is not convex.",
-   "file": "web/src/optics-gpu.js",
-   "find": "if (n.primitive.kind === 'arrow') throw",
-   "replace": "if (n.primitive.kind === 'none') throw",
-   "tests": [
-    "test/optics-gpu.test.mjs"
-   ],
-   "fails": [
-    "unsupported GPU inputs fail explicitly rather than losing scene content"
-   ]
-  },
-  {
-   "id": "shader-kernels-not-compiled",
-   "issue": 304,
-   "why": "The WebGL shader is compiled without the kernels a scene needs.",
-   "file": "web/src/optics-gpu.js",
-   "find": "const round = checked.nodes.some(n=>",
-   "replace": "const round = false && checked.nodes.some(n=>",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader"
-   ]
-  },
-  {
-   "id": "shader-kernels-kept",
-   "issue": 304,
-   "why": "The WebGL shader is not compiled again when a scene gains a capsule.",
-   "file": "web/src/optics-gpu.js",
-   "find": "      material.needsUpdate = true;\n    }",
-   "replace": "    }",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader"
-   ]
-  },
-  {
-   "id": "gpu-scene-asks-for-nothing",
-   "issue": 304,
-   "why": "The Rust side of the WebGL path never asks for the kernels of capsules and arrows.",
-   "file": "crates/optics/src/gpu.rs",
-   "find": "        if self.scene.objects.iter().any(round) {",
-   "replace": "        if self.scene.objects.iter().all(|o| round(o) && false) && !self.scene.objects.is_empty() {",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "-p",
-    "this-3d-optics",
-    "--features",
-    "gpu",
-    "--lib",
-    "gpu::"
-   ],
-   "fails": [
-    "a_capsule_carries_its_caps_and_a_glass_arrow_is_refused"
-   ]
-  },
-  {
    "id": "mesh-body-without-width",
    "issue": 308,
    "why": "The surface goes up to the walls: the body of the agent has no width.",
@@ -9105,22 +8916,6 @@
    ],
    "fails": [
     "fog against its formula"
-   ]
-  },
-  {
-   "id": "sky-gradient-straight",
-   "issue": 318,
-   "why": "The sky goes from horizon to zenith in a straight line.",
-   "file": "web/src/sky.js",
-   "find": "mix(skyHorizon, skyZenith, pow(height, .6))",
-   "replace": "mix(skyHorizon, skyZenith, height)",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:sky-gradient"
-   ],
-   "fails": [
-    "sky-gradient against its formula"
    ]
   },
   {
@@ -15740,28 +15535,6 @@
    ]
   },
   {
-   "id": "shader-tracer-silent-on-what-it-omits",
-   "issue": 336,
-   "why": "The WebGL tracer draws no caustics and does not say so.",
-   "file": "crates/optics/src/gpu.rs",
-   "find": "        if scene.lights.iter().any(gathers) {",
-   "replace": "        if scene.lights.iter().any(gathers) && scene.lights.is_empty() {",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "-p",
-    "this-3d-optics",
-    "--features",
-    "gpu",
-    "--lib",
-    "gpu"
-   ],
-   "fails": [
-    "gathered_light_and_the_facets_of_a_clear_body_are_reported"
-   ]
-  },
-  {
    "id": "native-slope-from-one-side",
    "issue": 336,
    "why": "The native film slopes as its next cell says, whatever the one before.",
@@ -15859,20 +15632,6 @@
    ],
    "fails": [
     "a lamp is told to gather"
-   ]
-  },
-  {
-   "id": "mount-takes-any-word-for-its-way",
-   "issue": 336,
-   "why": "A mount is asked for a way of drawing that there is not, and says nothing.",
-   "file": "web/src/scene-v2.js",
-   "find": "    require(light==='screen'||light==='followed','light','expected screen or followed');",
-   "replace": "",
-   "tests": [
-    "test/clear-bodies.test.mjs"
-   ],
-   "fails": [
-    "what is asked of a mount"
    ]
   },
   {
@@ -16648,42 +16407,6 @@
    ]
   },
   {
-   "id": "shader-with-a-table-of-its-own",
-   "issue": 364,
-   "why": "The shader of the tracer reads another table than the processor.",
-   "file": "web/src/optics-shader.js",
-   "find": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.0035571,",
-   "replace": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.1035571,",
-   "command": [
-    "cargo",
-    "test",
-    "-q",
-    "-p",
-    "this-3d-optics",
-    "--lib",
-    "the_shader_of_a_page"
-   ],
-   "fails": [
-    "the_shader_of_a_page_reads_the_same_table"
-   ]
-  },
-  {
-   "id": "veil-mixed-as-the-screen-shows-it",
-   "issue": 364,
-   "why": "A veil on the page is mixed with colours that are made for the screen.",
-   "file": "web/src/scene-v2.js",
-   "find": "    if(!finished&&!veils.show())return null;",
-   "replace": "    if(!finished)return null;",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=cut"
-   ],
-   "fails": [
-    "{\"frame\":\"cut"
-   ]
-  },
-  {
    "id": "projected-holes-stop-the-light",
    "issue": 364,
    "why": "On the page the shadow of a projected material is that of other holes.",
@@ -17208,38 +16931,6 @@
    ]
   },
   {
-   "id": "page-clouds-of-another-noise",
-   "issue": 364,
-   "why": "The clouds of the page are not those of Three, nor of the tracer.",
-   "file": "web/src/sky.js",
-   "find": "  p += dot(p, p.yzx + 33.33);",
-   "replace": "  p += dot(p, p.yzx + 19.19);",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=sky-day"
-   ],
-   "fails": [
-    "{\"frame\":\"sky-day"
-   ]
-  },
-  {
-   "id": "page-sky-under-the-horizon-as-over-it",
-   "issue": 364,
-   "why": "On the page the ground of a sky is its zenith.",
-   "file": "web/src/sky.js",
-   "find": ": mix(skyHorizon, skyGround, pow(-height, .4));",
-   "replace": ": mix(skyHorizon, skyZenith, pow(-height, .4));",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=sky-slope-under"
-   ],
-   "fails": [
-    "{\"frame\":\"sky-slope-under"
-   ]
-  },
-  {
    "id": "clear-body-shows-the-sky-where-the-eye-looks",
    "issue": 364,
    "why": "A clear body shows the sky that is behind it, and not the one that its rays go to.",
@@ -17366,12 +17057,12 @@
    ]
   },
   {
-   "id": "rust-gpu-lit-by-a-sun-it-does-not-say",
-   "issue": 364,
-   "why": "The shader of the tracer is lit by the sun of a sky that it says it leaves out.",
+   "id": "gpu-scene-forgets-the-caps",
+   "issue": 304,
+   "why": "The Rust side of the WebGL path does not say how high the caps of a capsule are.",
    "file": "crates/optics/src/gpu.rs",
-   "find": "            scene.lights.pop();\n        }\n",
-   "replace": "        }\n",
+   "find": "solids.put(at + 3, [shape, f64::from(flags), cap, root as f64]);",
+   "replace": "solids.put(at + 3, [shape, f64::from(flags), 0. * cap, root as f64]);",
    "command": [
     "cargo",
     "test",
@@ -17384,7 +17075,222 @@
     "gpu::"
    ],
    "fails": [
-    "a_sky_a_fog_and_a_tone_are_reported_and_the_sun_of_a_sky_is_no_lamp_here"
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "shader-capsule-with-flat-ends",
+   "issue": 304,
+   "why": "The WebGL shader draws a capsule as the cylinder of its full height.",
+   "file": "web/src/rays-scene.js",
+   "find": "cylinder: 3, capsule: 4, arrow: 5}",
+   "replace": "cylinder: 3, capsule: 3, arrow: 5}",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "shader-capsule-without-caps",
+   "issue": 304,
+   "why": "The WebGL shader is given a capsule without its caps.",
+   "file": "web/src/rays-scene.js",
+   "find": "cap = shape === CAPSULE ? half[0] / half[1] : 0",
+   "replace": "cap = shape === CAPSULE ? 1e-6 * half[0] / half[1] : 0",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader: drawn"
+   ]
+  },
+  {
+   "id": "shader-arrow-without-head",
+   "issue": 304,
+   "why": "The WebGL shader draws an arrow without its head.",
+   "file": "web/src/rays-shader.js",
+   "find": "b = raCone(o, d, head) && raBetween(RA_NECK, 1., o, d, head);",
+   "replace": "b = false && raCone(o, d, head) && raBetween(RA_NECK, 1., o, d, head);",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader: drawn"
+   ]
+  },
+  {
+   "id": "shader-cap-normal",
+   "issue": 304,
+   "why": "The normal of a cap in the WebGL shader forgets that the unit frame stretches it.",
+   "file": "web/src/rays-shader.js",
+   "find": "  end = vec4(p.x, p.y / cap, p.z, t);",
+   "replace": "  end = vec4(p.x, p.y, p.z, t);",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader"
+   ]
+  },
+  {
+   "id": "shader-cone-normal",
+   "issue": 304,
+   "why": "The head of an arrow is lit by the WebGL shader as if it were a cylinder.",
+   "file": "web/src/rays-shader.js",
+   "find": "vec4 near = vec4(p.x, slope * slope * (1. - p.y), p.z, first + shift)",
+   "replace": "vec4 near = vec4(p.x, 0., p.z, first + shift)",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader"
+   ]
+  },
+  {
+   "id": "shader-kernels-not-compiled",
+   "issue": 304,
+   "why": "The WebGL shader is compiled without what the arrows of a scene need.",
+   "file": "web/src/rays-scene.js",
+   "find": "...has('RA_ARROWS', solids.some(s => s.shape === ARROW))",
+   "replace": "...has('RA_ARROWS', false)",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader"
+   ]
+  },
+  {
+   "id": "shader-kernels-kept",
+   "issue": 304,
+   "why": "The WebGL shader is not compiled again when a scene gains an arrow.",
+   "file": "web/src/optics-gpu.js",
+   "find": "      if (compiled !== defines + law) {",
+   "replace": "      if (!compiled) {",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "arrow by the shader"
+   ]
+  },
+  {
+   "id": "gpu-scene-asks-for-nothing",
+   "issue": 304,
+   "why": "The Rust side of the WebGL path never asks for what arrows need.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "(\"RA_ARROWS\", has(Shape::Arrow)),",
+   "replace": "(\"RA_ARROWS\", false && has(Shape::Arrow)),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "sky-gradient-straight",
+   "issue": 318,
+   "why": "The sky goes from horizon to zenith in a straight line.",
+   "file": "web/src/sky-shader.js",
+   "find": "mix(skyHorizon, skyZenith, pow(height, .6))",
+   "replace": "mix(skyHorizon, skyZenith, height)",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:sky-gradient"
+   ],
+   "fails": [
+    "sky-gradient against its formula"
+   ]
+  },
+  {
+   "id": "mount-takes-any-word-for-its-way",
+   "issue": 336,
+   "why": "A mount is asked for a way of drawing that there is not, and says nothing.",
+   "file": "web/src/scene-v2.js",
+   "find": "    require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');\n",
+   "replace": "",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what is asked of a mount"
+   ]
+  },
+  {
+   "id": "shader-tracer-silent-on-what-it-omits",
+   "issue": 336,
+   "why": "The WebGL tracer gathers no light through clear bodies, and does not say so.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "        if scene.lights.iter().any(gathers) {",
+   "replace": "        if scene.lights.iter().any(gathers) && scene.lights.is_empty() {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "the_light_that_clear_bodies_gather_is_refused"
+   ]
+  },
+  {
+   "id": "shader-with-a-table-of-its-own",
+   "issue": 364,
+   "why": "The shader of the tracer reads another table than the processor.",
+   "file": "web/src/rays-shader.js",
+   "find": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.0035571,",
+   "replace": "const vec2 BOUNCED[256] = vec2[256](\nvec2(.1035571,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "the_shader_of_a_page"
+   ],
+   "fails": [
+    "the_shader_of_a_page_reads_the_same_table"
+   ]
+  },
+  {
+   "id": "veil-mixed-as-the-screen-shows-it",
+   "issue": 364,
+   "why": "A veil on the page is mixed with colours that are made for the screen.",
+   "file": "web/src/scene-v2.js",
+   "find": "    if(!finished&&!(mixes&&veils.show()))return null;",
+   "replace": "    if(!finished)return null;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=cut"
+   ],
+   "fails": [
+    "{\"frame\":\"cut"
    ]
   },
   {
@@ -17392,8 +17298,8 @@
    "issue": 364,
    "why": "On the page a fog is mixed with colours that are made for the screen.",
    "file": "web/src/scene-v2.js",
-   "find": "||built.scene.fog!==null||",
-   "replace": "||",
+   "find": "mixes&&(built.scene.fog!==null||toned&&clear.length>0)",
+   "replace": "mixes&&(toned&&clear.length>0)",
    "command": [
     "node",
     "scripts/render-colour-browser.mjs",
@@ -17401,6 +17307,804 @@
    ],
    "fails": [
     "fog against its formula"
+   ]
+  },
+  {
+   "id": "page-clouds-of-another-noise",
+   "issue": 364,
+   "why": "The clouds of the page are not those of Three, nor of the tracer.",
+   "file": "web/src/sky-shader.js",
+   "find": "  p += dot(p, p.yzx + 33.33);",
+   "replace": "  p += dot(p, p.yzx + 19.19);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=sky-day"
+   ],
+   "fails": [
+    "{\"frame\":\"sky-day"
+   ]
+  },
+  {
+   "id": "page-sky-under-the-horizon-as-over-it",
+   "issue": 364,
+   "why": "On the page the ground of a sky is its zenith.",
+   "file": "web/src/sky-shader.js",
+   "find": ": mix(skyHorizon, skyGround, pow(-height, .4));",
+   "replace": ": mix(skyHorizon, skyZenith, pow(-height, .4));",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=sky-slope-under"
+   ],
+   "fails": [
+    "{\"frame\":\"sky-slope-under"
+   ]
+  },
+  {
+   "id": "rays-frame-turned-the-other-way",
+   "issue": 364,
+   "why": "A solid is told by the way from its frame to the world, and not back.",
+   "file": "web/src/rays-scene.js",
+   "find": "moving.put(row + r, b[r], b[4 + r], b[8 + r], e[12 + r]);",
+   "replace": "moving.put(row + r, b[4 * r], b[4 * r + 1], b[4 * r + 2], e[12 + r]);",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "each solid is told by the way from the world"
+   ]
+  },
+  {
+   "id": "rays-quad-left-on-the-floor",
+   "issue": 364,
+   "why": "A quad is a floor for the rays of a page.",
+   "file": "web/src/rays-scene.js",
+   "find": "        if (turned) local.multiply(upright);\n",
+   "replace": "",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "each solid is told by the way from the world"
+   ]
+  },
+  {
+   "id": "rays-repeats-in-one-place",
+   "issue": 364,
+   "why": "To the rays of a page all the instances of a node are where the first one is.",
+   "file": "web/src/rays-scene.js",
+   "find": "visual.getMatrixAt(k, whole)",
+   "replace": "visual.getMatrixAt(0, whole)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "each solid is told by the way from the world"
+   ]
+  },
+  {
+   "id": "rays-tree-without-a-bottom",
+   "issue": 364,
+   "why": "A tree of the page goes deeper than what a ray keeps in mind.",
+   "file": "web/src/rays-scene.js",
+   "find": "if (many <= most * 2 ** (DEEP - 1 - deep)) for",
+   "replace": "for",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "a mesh is told by its triangles"
+   ]
+  },
+  {
+   "id": "rays-triangles-left-where-they-were",
+   "issue": 364,
+   "why": "The triangles of a mesh whose points have moved are not cut again.",
+   "file": "web/src/rays-scene.js",
+   "find": "...Object.values(attributes).map(a => a.version)",
+   "replace": "0",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "a mesh is told by its triangles"
+   ]
+  },
+  {
+   "id": "rays-shading-stretched-with-the-mesh",
+   "issue": 364,
+   "why": "A normal goes to the frame of its mesh as a point does.",
+   "file": "web/src/rays-scene.js",
+   "find": "get(normal, i, c) * wide)",
+   "replace": "get(normal, i, c) / wide)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "a mesh is told by its triangles"
+   ]
+  },
+  {
+   "id": "rays-lamp-as-it-was",
+   "issue": 364,
+   "why": "To the rays of a page a lamp stays as it was at first.",
+   "file": "web/src/rays-scene.js",
+   "find": "      told.push(...lamps.flat(2));\n",
+   "replace": "",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "it is written again when something has changed"
+   ]
+  },
+  {
+   "id": "rays-hidden-node-in-the-way",
+   "issue": 364,
+   "why": "A node that a host has hidden is still met by the rays of a page.",
+   "file": "web/src/rays-scene.js",
+   "find": "nodes.filter(node => shown(node.visual))",
+   "replace": "nodes.filter(node => node.visual)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "it is written again when something has changed"
+   ]
+  },
+  {
+   "id": "rays-faint-surface-in-the-way",
+   "issue": 364,
+   "why": "A surface fainter than its cutoff still shows to the rays of a page.",
+   "file": "web/src/rays-scene.js",
+   "find": "const gone = !holed && cutoff > 0 && m.opacity < cutoff,",
+   "replace": "const gone = false,",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "a surface that lets everything by"
+   ]
+  },
+  {
+   "id": "rays-into-a-sheet-that-holds-nothing",
+   "issue": 364,
+   "why": "A page lets light into a clear sheet, that has no inside.",
+   "file": "web/src/rays-scene.js",
+   "find": "if (glass > 0 && kind === SHEET) fail(",
+   "replace": "if (false) fail(",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "a surface that lets everything by"
+   ]
+  },
+  {
+   "id": "rays-worn-after-their-frame",
+   "issue": 364,
+   "why": "The nodes of a page keep the material of the rays once a frame is drawn.",
+   "file": "web/src/rays-three.js",
+   "find": "{ visual.material = own; if (hook)",
+   "replace": "{ if (hook)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "the nodes of a page wear the law of rays"
+   ]
+  },
+  {
+   "id": "gpu-takes-a-clear-sheet",
+   "issue": 364,
+   "why": "The JavaScript side of the WebGL path hands its shader a clear body that is not closed.",
+   "file": "web/src/optics-gpu.js",
+   "find": "['plane', 'quad'].includes(primitive?.kind)",
+   "replace": "['none'].includes(primitive?.kind)",
+   "tests": [
+    "test/optics-gpu.test.mjs"
+   ],
+   "fails": [
+    "what it would draw otherwise is refused"
+   ]
+  },
+  {
+   "id": "rust-gpu-forgets-the-two-sides",
+   "issue": 364,
+   "why": "A surface that is seen from both sides is told to the shader as seen from one.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "(BOTH, m.two_sided),",
+   "replace": "(BOTH, false && m.two_sided),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-another-lens",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path tells its shader of a wider view.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "let view = [f64::from(self.width) * 0.5, half, half / c.tan, unit];",
+   "replace": "let view = [f64::from(self.width) * 0.5, half, half * c.tan, unit];",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-another-sun",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path tells its shader of a sun on the other side of the sky.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "triple(\"skySun\", sun);",
+   "replace": "triple(\"skySun\", -sun);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-tree-without-a-bottom",
+   "issue": 364,
+   "why": "A tree of the Rust side goes deeper than what a ray keeps in mind.",
+   "file": "crates/optics/src/tree.rs",
+   "find": "    build(bounds, leaf, deep.saturating_sub(halvings))",
+   "replace": "    build(bounds, leaf, deep + 0 * halvings)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_tree_holds_everything_once_and_no_deeper_than_a_ray_remembers"
+   ]
+  },
+  {
+   "id": "ray-metal-without-a-mirror",
+   "issue": 364,
+   "why": "In the shader a metal shows nothing of the scene.",
+   "file": "web/src/rays-shader.js",
+   "find": "worth * m.color * (m.metal * dim * dim)",
+   "replace": "worth * m.color * (0. * m.metal * dim * dim)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=mirror-room",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"mirror-room, by the view"
+   ]
+  },
+  {
+   "id": "ray-metal-shows-its-sky-twice",
+   "issue": 364,
+   "why": "In the shader a metal under a sky that lights shows it once as a mirror and once as a surface.",
+   "file": "web/src/rays-shader.js",
+   "find": "p.point, p.faces, 0, skylit ? 0 : 2));\n    }\n  }",
+   "replace": "p.point, p.faces, 0, 2));\n    }\n  }",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=mirror-by-day",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"mirror-by-day, by the view"
+   ]
+  },
+  {
+   "id": "ray-mirrors-end-too-soon",
+   "issue": 364,
+   "why": "In the shader two mirrors that face each other show each other once.",
+   "file": "web/src/rays-shader.js",
+   "find": "p.body, p.left - 2, p.point, p.faces, 0, skylit ? 0 : 2));",
+   "replace": "p.body, p.left - 12, p.point, p.faces, 0, skylit ? 0 : 2));",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=mirror-facing",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"mirror-facing, by the view"
+   ]
+  },
+  {
+   "id": "ray-clear-body-that-dims-nothing",
+   "issue": 364,
+   "why": "In the shader light goes through a coloured body as through a clear one.",
+   "file": "web/src/rays-shader.js",
+   "find": "worth *= exp(-(seen ? h.t - low : h.t) * absorbs);",
+   "replace": "worth *= exp(-0. * absorbs);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-row",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-row, by the view"
+   ]
+  },
+  {
+   "id": "ray-lost-between-two-bodies",
+   "issue": 364,
+   "why": "In the shader light that goes from one clear body to another goes through air.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (raMany.y > 1) { a = raWithin(",
+   "replace": "if (false) { a = raWithin(",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-within",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-within, by the view"
+   ]
+  },
+  {
+   "id": "ray-shade-of-a-clear-body-is-black",
+   "issue": 364,
+   "why": "In the shader a clear body lets no light of a lamp through.",
+   "file": "web/src/rays-shader.js",
+   "find": "    left *= m.color * m.glass * exp(-far * m.absorbs);",
+   "replace": "    left *= 0.;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-shade",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-shade, by the view"
+   ]
+  },
+  {
+   "id": "ray-shade-as-thick-as-nothing",
+   "issue": 364,
+   "why": "In the shader the shade of a coloured body is that of a thin one.",
+   "file": "web/src/rays-shader.js",
+   "find": "      far = -back.t - h.t;",
+   "replace": "      far = 0.;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-shade",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-shade, by the view"
+   ]
+  },
+  {
+   "id": "ray-out-of-a-clear-arrow",
+   "issue": 364,
+   "why": "In the shader a place in a clear arrow is in no body.",
+   "file": "web/src/rays-shader.js",
+   "find": "return abs(q.y) < 1. && dot(q.xz, q.xz) < r * r; }",
+   "replace": "return false; }",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-shapes",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-shapes, by the view"
+   ]
+  },
+  {
+   "id": "ray-out-of-a-clear-mesh",
+   "issue": 364,
+   "why": "In the shader a place in a clear mesh is in no body.",
+   "file": "web/src/rays-shader.js",
+   "find": "raPiece(h.piece + 2).xyz - a)) > 0.;\n    }",
+   "replace": "raPiece(h.piece + 2).xyz - a)) > 1e9;\n    }",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-shapes",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-shapes, by the view"
+   ]
+  },
+  {
+   "id": "ray-facets-all-the-same",
+   "issue": 364,
+   "why": "In the shader the facets of a rough body all bend light one way.",
+   "file": "web/src/rays-shader.js",
+   "find": "point = p.fan; left = RA_LEFT;",
+   "replace": "point = 0; left = RA_LEFT;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-rough",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-rough, by the view"
+   ]
+  },
+  {
+   "id": "ray-veil-that-hides-what-is-behind",
+   "issue": 364,
+   "why": "In the shader nothing shows through a veil.",
+   "file": "web/src/rays-shader.js",
+   "find": "worth * (1. - m.opacity), far, p.body",
+   "replace": "worth * 0., far, p.body",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-and-veils",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-and-veils, by the view"
+   ]
+  },
+  {
+   "id": "ray-fog-by-the-length-of-a-ray",
+   "issue": 364,
+   "why": "In the shader a fog is as thick as a ray is long, and not as the surface is far along the axis of the camera.",
+   "file": "web/src/rays-shader.js",
+   "find": "raFog(far * slant)",
+   "replace": "raFog(far)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=fog-between",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"fog-between, by the view"
+   ]
+  },
+  {
+   "id": "ray-shade-from-behind-its-lamp",
+   "issue": 364,
+   "why": "In the shader what is behind a lamp that casts shadows does.",
+   "file": "web/src/rays-shader.js",
+   "find": "if ((s.flags & RA_CASTS) == 0 || !raMeets(s, r, 0., RA_FAR, h)) continue;",
+   "replace": "if ((s.flags & RA_CASTS) == 0 || !raMeets(s, r, -RA_FAR, RA_FAR, h)) continue;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-edges",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-edges, by the view"
+   ]
+  },
+  {
+   "id": "ray-shade-of-what-casts-none",
+   "issue": 364,
+   "why": "In the shader everything casts a shadow.",
+   "file": "web/src/rays-shader.js",
+   "find": "if ((s.flags & RA_CASTS) == 0 || !raMeets(s, r, 0., RA_FAR, h)) continue;",
+   "replace": "if (!raMeets(s, r, 0., RA_FAR, h)) continue;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=cut",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"cut, by the view"
+   ]
+  },
+  {
+   "id": "ray-through-the-holes-of-nothing",
+   "issue": 364,
+   "why": "In the shader a ray goes through no hole of a texture.",
+   "file": "web/src/rays-shader.js",
+   "find": "if ((s.flags & RA_HOLED) == 0) return true;",
+   "replace": "return true;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=cut",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"cut, by the view"
+   ]
+  },
+  {
+   "id": "ray-highlight-as-narrow-as-a-pixel",
+   "issue": 364,
+   "why": "In the shader a highlight on something round is narrower than a pixel.",
+   "file": "web/src/rays-shader.js",
+   "find": "  return most;\n}\n\n#ifdef RA_FOG",
+   "replace": "  return 0.;\n}\n\n#ifdef RA_FOG",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=level-solids",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"level-solids, by the view"
+   ]
+  },
+  {
+   "id": "ray-between-two-triangles",
+   "issue": 364,
+   "why": "In the shader a ray slips between two triangles that share an edge.",
+   "file": "web/src/rays-shader.js",
+   "find": "const float RA_SEAM = 1e-5;",
+   "replace": "const float RA_SEAM = -2e-2;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=painted-front",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"painted-front, by the view"
+   ]
+  },
+  {
+   "id": "ray-patterns-one-texel-aside",
+   "issue": 364,
+   "why": "In the shader a texture is a texel aside.",
+   "file": "web/src/rays-shader.js",
+   "find": "ivec2(fract(uv) * 128.)",
+   "replace": "ivec2(fract(uv) * 128. + 1.)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=patterns",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"patterns, by the view"
+   ]
+  },
+  {
+   "id": "ray-colours-read-as-light",
+   "issue": 364,
+   "why": "In the shader the colours of a texture are light already.",
+   "file": "web/src/rays-shader.js",
+   "find": "  return vec4(mix(c.rgb / 12.92, pow((c.rgb + .055) / 1.055, vec3(2.4)), step(.04045, c.rgb)), c.a);",
+   "replace": "  return c;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=patterns",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"patterns, by the view"
+   ]
+  },
+  {
+   "id": "view-exposure-forgotten",
+   "issue": 364,
+   "why": "A view is as bright whatever the exposure of its scene.",
+   "file": "web/src/rays-view.js",
+   "find": "  vec3 c = light * raExposure;",
+   "replace": "  vec3 c = light;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=tones-linear",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"tones-linear, by the view"
+   ]
+  },
+  {
+   "id": "view-tones-of-another-curve",
+   "issue": 364,
+   "why": "A view shows light by the curve of Reinhard for that of ACES.",
+   "file": "web/src/rays-view.js",
+   "find": "raTone == 3 ? raAces(c)",
+   "replace": "raTone == 3 ? c / (1. + c)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=tones-aces",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"tones-aces, by the view"
+   ]
+  },
+  {
+   "id": "view-light-of-the-sky-with-its-sun",
+   "issue": 364,
+   "why": "The map of what a sky sends holds the sun, that is a lamp as well.",
+   "file": "web/src/rays-view.js",
+   "find": "mpLight = vec4(skyLight(n, 0.), 1.); return; }",
+   "replace": "mpLight = vec4(skyLight(n, 1.), 1.); return; }",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by-day",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"lit-by-day, by the view"
+   ]
+  },
+  {
+   "id": "view-rough-as-smooth",
+   "issue": 364,
+   "why": "In a view a rough surface gathers the sky as a smooth one.",
+   "file": "web/src/rays-view.js",
+   "find": "raSkyLast * roughness * (2. - roughness)",
+   "replace": ".2 * raSkyLast * roughness * (2. - roughness)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by-slope",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"lit-by-slope, by the view"
+   ]
+  },
+  {
+   "id": "view-light-of-the-sky-before",
+   "issue": 364,
+   "why": "A view keeps the light of the sky of the document before.",
+   "file": "web/src/optics-gpu.js",
+   "find": "      if (around && lit !== JSON.stringify(environment.sky)) {",
+   "replace": "      if (around && !lit) {",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=lit-by",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"lit-by-day, by the view"
+   ]
+  },
+  {
+   "id": "traced-pixels-of-another-eye",
+   "issue": 364,
+   "why": "On the page a pixel is looked through from a place beside its own.",
+   "file": "web/src/rays-three.js",
+   "find": "vec2 p = (at / raPort.zw * 2. - 1.) * raLens.xy + raLens.zw;",
+   "replace": "vec2 p = (at / raPort.zw * 2. - .95) * raLens.xy + raLens.zw;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=embossed-ahead",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"embossed-ahead, traced"
+   ]
+  },
+  {
+   "id": "traced-instances-as-the-first-one",
+   "issue": 364,
+   "why": "On the page every instance of a node is drawn as the first one.",
+   "file": "web/src/rays-three.js",
+   "find": "    raNumber += gl_InstanceID;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=placed",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"placed\""
+   ]
+  },
+  {
+   "id": "traced-far-side-of-an-arrow",
+   "issue": 364,
+   "why": "On the page the shaft of an arrow is drawn over its head.",
+   "file": "web/src/rays-three.js",
+   "find": "if (dot(along, next.outward) > 0. == back && aside < least)",
+   "replace": "if (dot(along, next.outward) > 0. == back && look > 0)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=placed",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"placed\""
+   ]
+  },
+  {
+   "id": "traced-far-side-of-a-body",
+   "issue": 364,
+   "why": "On the page the far side of a clear body is drawn from outside.",
+   "file": "web/src/rays-three.js",
+   "find": "if (!raHolds(s, eye + along * low)) discard;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-and-veils",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-and-veils\""
+   ]
+  },
+  {
+   "id": "traced-host-that-is-not-heard",
+   "issue": 364,
+   "why": "On the page what a host moves, paints or lights stays as it was for the rays.",
+   "file": "web/src/scene-v2.js",
+   "find": "clearBodies?.update();traced?.update();",
+   "replace": "clearBodies?.update();if(!built.scene.userData.once){built.scene.userData.once=true;traced?.update();}",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=mirror-room",
+    "--ways=traced"
+   ],
+   "fails": [
+    "mirror-room, changed"
+   ]
+  },
+  {
+   "id": "traced-light-of-the-lamp-not-gathered",
+   "issue": 364,
+   "why": "On the page a floor under a clear body is lit as if the light had come straight.",
+   "file": "web/src/rays-three.js",
+   "find": "raClears(r) * cbFromLamp(point)",
+   "replace": "raClears(r)",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--light=traced",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered"
    ]
   }
  ]
