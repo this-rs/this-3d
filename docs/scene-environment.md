@@ -65,4 +65,4 @@ The tracer renders `environment`, every kind of light and the `caustics` of the
 `shadow` block. It validates `post` and the rest of that block without rendering
 them, and reports each one present in a scene through `unrendered()`; see
 [scene-materials.md](scene-materials.md#accepted-but-not-rendered). Its WebGL path
-(`Backend::RustGpu`) has one background, no fog and no tones, and reports those too.
+(`Backend::RustGpu`) renders the same, but for the `caustics`, which it refuses.

@@ -40,7 +40,7 @@ indépendants de la même méthode, sans transfert d’image entre eux.
 | Mode | À gauche | À droite |
 | --- | --- | --- |
 | Parité stricte | Capture des objets Three.js, puis traceur Rust et présentation WebGL 2 | Document JSON et traceur Rust dans une autre instance WASM |
-| Rayons GPU | Three.js envoie les paramètres du shader WebGL 2 | Leptos utilise RustGpu, qui prépare les paramètres et pilote WebGL 2 en Rust avec le même shader |
+| Rayons GPU | La page écrit le document pour le shader WebGL 2, dont la loi est celle du traceur | Leptos utilise RustGpu, qui écrit le document et pilote WebGL 2 en Rust avec le même shader |
 | Rastérisation | Matériau physique du graphe Three.js | Leptos monte son propre rendu Three.js avec le même matériau, le même éclairage et une autre carte d’ombres |
 
 **Comparer au CPU Rust** remplace seulement la vue de droite par la référence

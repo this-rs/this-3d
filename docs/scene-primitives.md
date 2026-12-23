@@ -92,11 +92,10 @@ collider. Every renderer is measured against it.
 - **WebGL shader** (`@this-rs/3d/optics/gpu` and the Leptos WebGL path): the
   same 28 silhouettes within one pixel, in a real browser; 27,036 pixels of a
   lit white capsule and arrow, straight and turned, within half a byte of the
-  light computed from the contract's normals. In the optics demo, at 600 × 400
-  with four samples, the shader and the Rust tracer differ on 9 of 240,000
-  pixels for a glass capsule and on 4 for an arrow. The kernels of these two
-  shapes are compiled only for the scenes that hold one: others run the same
-  program as before.
+  light computed from the contract's normals. Of plain matter, of metal or of glass,
+  the seven are the tracer's to a byte, each pixel of them, their edges and their
+  shadows included ([same-picture.md](same-picture.md#by-the-law-of-rays)). What an
+  arrow needs is compiled only for the scenes that hold one.
 - **Collider**: rays along each rotated local axis reach the contract extent
   within 0.1 mm for the four solids.
 

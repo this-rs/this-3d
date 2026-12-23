@@ -64,7 +64,7 @@ colour buffer, skips unchanged inputs and avoids computing motion and depth
 guides. On local edits it retraces the old and new projected bounds and
 all pixels with secondary rays. Camera, light and shadow caster changes
 force a full update. The optional `gpu` feature adds `Backend::RustGpu`,
-which drives the same WebGL 2 shader as the Three GPU path directly from
+which drives the same WebGL 2 shader as `mountGpuOptics` directly from
 Rust. It limits work to up to four disjoint bands for local edits and
 repaints the complete frame on context restoration. The optional Three
 adapter owns a separate WebGL context. A backend switch replaces the canvas.
@@ -123,16 +123,17 @@ try {
 }
 ```
 
-The WebGL 2 fragment program computes its own intersections, transmission,
-reflection and shadows in floating point. No Rust runtime or CPU image is
-needed. The GPU subset admits up to 24 analytic primitives, 8 lights and one
-visible closed transmitting solid. It does not trace triangle meshes: a scene
-with a `mesh` node is refused there and belongs to the CPU tracer. It uses no temporal history or hardware
-ray-tracing extensions. Its shader precision and surface offsets differ from
-the CPU implementation. Silhouettes and secondary paths may disagree.
+The WebGL 2 fragment program is the law of the Rust tracer (`web/src/rays-shader.js`):
+its intersections, matters, textures, shadows, mirrors, clear bodies, skies and fogs, in
+single precision. No Rust runtime or CPU image is needed. It draws the tracer's
+picture within a byte, on every pixel of 55 scenes
+([same-picture.md](same-picture.md#by-the-law-of-rays)). It refuses `shadow.caustics`,
+catalogue assets and clear sheets, and uses no temporal history or hardware
+ray-tracing extensions. The same law draws the surfaces that Three rasterises, with
+`mountSceneV2(canvas, scene, {light: 'traced'})`.
 The GPU comparison runs the common ray shader in two WebGL 2 contexts.
-Three.js prepares the left uniforms. Leptos and Rust prepare the right uniforms
-from JSON. Both raster views use Three.js, with the right one hosted by Leptos.
+The page writes the document for the left one, Leptos and Rust for the right one.
+Both raster views use Three.js, with the right one hosted by Leptos.
 Select **Comparer au CPU Rust** to compare either method with the CPU trace
 at the same resolution. The demo never patches GPU output.
 For interactive rasterization pass `{quality:'high'}` to `mountSceneV2` to
@@ -148,19 +149,17 @@ be missing. Its rasterized shadows and layering differ from the CPU path.
 
 Rust intersects the seven SceneV2 primitives as analytic surfaces (see
 [scene-primitives.md](scene-primitives.md)), planes and quads being finite and
-opaque, and the triangles of inline `mesh` nodes (see
+never clear, and the triangles of inline `mesh` nodes (see
 [scene-materials.md](scene-materials.md#triangle-meshes) for the rules, bounds
 and measured budgets; `renderer.unrendered()` lists what a scene asks for that
 the tracer does not draw). A quad is centered in local XY, front normal +Z,
 width on X and height on Y; a plane is XZ/+Y. Positions and distances are metres. Local XYZ rotations are degrees,
 quaternions are XYZW, and nonuniform scales transform both rays and normals.
-Use root-level primitives, a perspective or orthographic camera
-([scene-camera.md](scene-camera.md)) and ambient, directional or
-point lights. Use hex sRGB or linear RGB triples. Only one directional light
-can cast shadows. Labels are metadata. Unsupported forms such as inline
-meshes, parents, catalog assets, textures, alpha cutouts, alpha blending or
-transmitting planes return errors. The same document can be richer when
-used only with Three.js.
+The camera is in perspective or orthographic ([scene-camera.md](scene-camera.md)).
+Colours are hex sRGB or linear RGB triples. Only one directional light
+can cast shadows. Labels are metadata. Catalogue assets, custom geometry and clear
+planes return errors. What the tracer draws of each field, and what it leaves to
+Three, is in [scene-materials.md](scene-materials.md).
 
 * The default casts a ray through the centre. Set `samples:4` in JavaScript
   or use Rust `Renderer::render_with_samples` with a final argument of 4 for
@@ -184,12 +183,13 @@ used only with Three.js.
   `shadow.caustics` has its light followed through clear bodies instead, and
   gathered where it falls. A clear body rougher than 0.045 is looked through
   facet by facet. See [clear bodies](clear-bodies.md). The WebGL 2 ray shader
-  does neither and says so. There is no spectral dispersion, diffuse global
+  does the same, but for `shadow.caustics`. There is no spectral dispersion, diffuse global
   illumination, volumetric scattering or RTX dispatch. Above three primitives the CPU uses
   a stackless bounding volume hierarchy (BVH) with exact shape intersections.
   Candidate hits remain in lexical order to preserve equal-distance ties.
-* The recursion limit is six secondary bounces and paths below a relative
-  weight of 0.00001 are dropped. Use this for small previews and comparisons.
+* Light is followed through thirteen faces of clear bodies at most, a mirror
+  counting for two, and a path worth less than 0.00001 is dropped. Use this for
+  small previews and comparisons.
   Work scales with pixels, primitives, lights and ray branches. The synchronous
   call can block the UI. Prefer a worker for expensive scenes and Three.js
   for continuous interaction. The hard limits of 512 KiB per scene, 256 nodes,

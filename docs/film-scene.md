@@ -58,9 +58,9 @@ The same SceneV2 document goes to both renderers the engine has:
 | Renderer | How it draws the film | Where |
 | --- | --- | --- |
 | Rust tracer (`this-3d-optics`): native, or WebAssembly — what a Leptos `SceneView` draws in its Rust mode | follows each ray: Fresnel at each face, Snell, absorption along the true chord, until a hundred-thousandth of it is left or thirteen faces have been met | `crates/optics` |
-| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{light: 'followed'}`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js` |
+| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{light: 'followed'}` or `'traced'`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js`, `web/src/rays-three.js` |
 
-They agree on **where the surface is**. With `followed` they draw the same colour
+They agree on **where the surface is**. With either they draw the same colour
 as well, and gather the same light behind the film: see
 [clear-bodies.md](clear-bodies.md).
 
@@ -111,7 +111,7 @@ the Three mount (real browser).
 
 ## Limits
 
-- Without `light: 'followed'`, Three still draws one `thickness` for the
+- Without `light: 'followed'` or `'traced'`, Three still draws one `thickness` for the
   whole mesh and a refraction in screen space: the thickness-dependent colour is
   then the tracer's alone.
 - The tracer lets go of a ray that is worth a hundred-thousandth of what the eye
@@ -129,5 +129,5 @@ the Three mount (real browser).
   with its light followed was also drawn by the processor of an Apple M1, in three
   browsers, to the [same figures](clear-bodies.md#what-is-verified).
 - In a Leptos page the film is stepped by Rust and drawn by both renderers
-  ([native-liquids.md](native-liquids.md)). The opt-in `Backend::RustGpu` draws
-  primitives only and cannot draw this mesh.
+  ([native-liquids.md](native-liquids.md)). The opt-in `Backend::RustGpu` draws it too,
+  but for the light that it gathers: it refuses `shadow.caustics`.

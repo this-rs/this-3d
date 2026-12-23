@@ -63,18 +63,13 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 | `post.*`, `effects`, `shadow.softness`, `label` | not rendered; reported |
 | `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
-The WebGL optics path still accepts at most 24 visible objects and refuses
-larger scenes with an explicit error. It has the same analytic kernels for the
-seven primitives, and no other: a scene with a mesh node is refused (`WebGL
-optics does not trace triangle meshes; use the CPU tracer`) instead of being
-drawn as boxes. Its one glass volume must be convex, so a transmissive arrow is
-refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
-It reads no image: a
-texture is its mean there. It leaves reliefs, projections, colours of a mesh, holes,
-varnish and cloth out, spot and hemisphere
-lights, `opacity`, caustics, the facets of a rough clear body and all of
-`environment` too, and says so
-in `GpuScene::unrendered()`.
+The WebGL path (`Backend::RustGpu`, `mountGpuOptics`) draws all of the above by the same
+law, written in a shader: any number of solids, meshes, textures, clear bodies one in
+another, skies and fogs, to a byte ([same-picture.md](same-picture.md#by-the-law-of-rays)).
+It refuses one thing that the tracer draws, rather than drawing it otherwise:
+`shadow.caustics` (`WebGL optics does not gather the light of clear bodies
+(shadow.caustics); use the CPU tracer`). From JavaScript it refuses catalogue assets
+too. `GpuScene::unrendered()` is the tracer's list.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
 back from a live Three scene; it refuses arrows, textures, parents and instanced
 meshes.
@@ -152,7 +147,8 @@ one is named in a report the host can read:
   `ColorRenderer::unrendered()`, and `gpu::GpuScene::unrendered()` for the
   WebGL path;
 - WebAssembly: `optics_unrendered()` / `optics_unrendered_len()`;
-- JavaScript: `renderer.unrendered()` on the object `createOpticsRenderer` returns.
+- JavaScript: `renderer.unrendered()` on the object `createOpticsRenderer` returns,
+  and `unrenderedByGpuOptics(scene)` from `@this-rs/3d/optics/gpu`.
 
 Each entry is one `path: reason` string, for example
 `post.bloom: accepted by the format, not rendered by this path` or
@@ -162,15 +158,11 @@ show the list, or keep the Three.js path for a scene whose list is not empty.
 
 | Reported entry | When |
 | --- | --- |
-| `environment.<key>` | any of `sky`, `fog`, `exposure`, `toneMapping`, `environmentLighting` is present, by the WebGL path alone |
 | `post.<key>` | any of `bloom`, `ssao`, `vignette`, `grading`, `grain`, `outline`, `dof`, `motionBlur` is present |
 | `effects (n: kinds)` | at least one enabled effect |
 | `lights[i].shadow.softness` | positive: traced shadows are hard |
 | `nodes.<id>.label` | present |
 | `nodes.<id>.mesh` | triangles without area were left out |
-| `textures.<id>.procedural.cutout` | `true`, by the WebGL path alone |
-| `materials.<id>.<slot>Texture` | the same: reduced to its mean colour or value; `normalTexture` not rendered |
-| `materials.<id>.clearcoat`, `.sheen`; `.mapping`, `.vertexColors` | the same: positive; `triplanar`, present |
 
 ## Materials
 
