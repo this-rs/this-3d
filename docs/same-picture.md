@@ -161,7 +161,7 @@ shader that it replaces, which had neither, took 5.7. A page on Three's surfaces
 5.0 to 7.9. Where Direct3D is not in the way it takes less than a tenth of a second. That is
 once for each set of features, when a first picture is asked for.
 
-112 controlled defects are kept with this page (`node
+144 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
 screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between

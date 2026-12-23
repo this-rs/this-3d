@@ -1,6 +1,6 @@
 // Three realisation of scene v2 `post`: the picture of a scene as light, in a target of its own, then the passes of `finish.js`
 // over it, the last one on the canvas. None of them comes from three/addons: they are the same whatever the version of Three.
-import {ACESFilmicToneMapping, AgXToneMapping, BufferAttribute, BufferGeometry, Color, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearToneMapping, Mesh, NeutralToneMapping, NoBlending, OrthographicCamera, RawShaderMaterial, ReinhardToneMapping, Vector2, WebGLRenderTarget} from 'three';
+import {ACESFilmicToneMapping, AgXToneMapping, BufferAttribute, BufferGeometry, DepthTexture, FloatType, GLSL3, HalfFloatType, LinearToneMapping, Mesh, NeutralToneMapping, NoBlending, OrthographicCamera, RawShaderMaterial, ReinhardToneMapping, Vector2, WebGLRenderTarget} from 'three';
 import {FINISH_PROGRAMS, finishSteps, needsDepth, postPlan} from './finish.js';
 
 export {postPlan};
@@ -14,7 +14,7 @@ const CURVES = new Map([[LinearToneMapping, 'linear'], [ReinhardToneMapping, 're
 export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
   const deep = needsDepth(post), light = {type: HalfFloatType, depthBuffer: false}, picture = new WebGLRenderTarget(1, 1, {type: HalfFloatType, samples: samples > 1 ? samples : 0});
   if (deep) picture.depthTexture = new DepthTexture(1, 1, FloatType);
-  const targets = new Map(), materials = new Map(), size = new Vector2(1, 1), clear = new Color(), eye = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const targets = new Map(), materials = new Map(), size = new Vector2(1, 1), eye = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   // One triangle over everything.
   const over = new Mesh(new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)));
   over.frustumCulled = false;
@@ -43,9 +43,6 @@ export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
     render(seconds = 0) {
       const shown = renderer.getRenderTarget(), auto = renderer.autoClear, whole = [size.x, size.y];
       renderer.setRenderTarget(picture);
-      // An empty background is cleared with a colour as it was last told, which is ready for the screen. Told again before a
-      // target that holds light, it is light too.
-      renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
       renderer.autoClear = true;
       renderer.render(scene, camera);
       const steps = finishSteps(post, {width: size.x, height: size.y, eye: [camera.near, camera.far, 2 / (camera.projectionMatrix.elements[5] * size.y), camera.isOrthographicCamera ? 1 : 0], tone: CURVES.get(renderer.toneMapping), exposure: renderer.toneMappingExposure, seconds});
@@ -62,7 +59,6 @@ export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
       if (targets.has('trail')) { const trail = targets.get('trail'); targets.set('trail', targets.get('was')); targets.set('was', trail); }
       renderer.autoClear = auto;
       renderer.setRenderTarget(shown);
-      renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());
     },
     dispose() {
       picture.depthTexture?.dispose(); picture.dispose(); over.geometry.dispose();
