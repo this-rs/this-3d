@@ -27,17 +27,18 @@ struct Image {
     /// In bytes of sRGB.
     colour: Vec<[f64; 3]>,
 }
-/// The pictures of a scene one after the other, the last one looked at.
+/// The pictures of a scene one after the other, by `rays` a pixel, the last one looked at.
 fn draw(
     renderer: &mut Renderer,
     scenes: &[String],
     [width, height]: [u32; 2],
     aside: [i64; 2],
+    rays: u32,
 ) -> Image {
     renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
     for (k, scene) in scenes.iter().enumerate() {
         renderer
-            .render(scene, width, height, 0., k == 0)
+            .render_with_samples(scene, width, height, 0., k == 0, rays)
             .unwrap_or_else(|error| panic!("{error}"));
     }
     let colour = renderer.shown().into_iter().map(|c| c.map(|v| 255. * v));
@@ -88,10 +89,11 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         moved["position"] = before["position"].clone();
         scenes.insert(0, was.to_string());
     }
+    let rays = frame["rays"].as_u64().unwrap_or(1) as u32;
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
     let mut looks = |scenes: &[String]| -> Vec<_> {
         steps()
-            .map(|aside| draw(&mut renderer, scenes, [width, height], aside))
+            .map(|aside| draw(&mut renderer, scenes, [width, height], aside, rays))
             .collect()
     };
     let seen = looks(&scenes);

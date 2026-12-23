@@ -247,23 +247,26 @@ function edged() {
   return [traced('shade-edges', shade), traced('level-solids', {...scene, camera: level(1.5, {position: [.6, .9, 5], target: [0, .05, 0]})})];
 }
 
-/** What comes after a picture, each by itself and all at once, over things of plain matter that lean on one another and cast no shadow. The page looks at one place of each pixel, as the tracer does. */
+/** What comes after a picture, each by itself and all at once, over things of plain matter that lean on one another and cast no shadow. The page looks at one place of each pixel, as the tracer does. What glows has flat sides: a pixel more or less of it, where triangles stand for something round, is seen over the whole picture. */
 function finished() {
-  const props = [{id: 'b-block', material: 'white', position: [-.7, -.3, -.6], rotation: [0, 30, 0], primitive: {kind: 'box', width: 1, height: 1, depth: 1}}, {id: 'c-ball', material: 'red', position: [.35, -.4, .1], primitive: {kind: 'sphere', radius: .4}}, {id: 'd-wall', material: 'white', position: [.6, .1, -1.6], primitive: {kind: 'box', width: 3.6, height: 1.8, depth: .3}}, {id: 'e-lamp', material: 'glow', position: [1.1, .15, -.7], primitive: {kind: 'sphere', radius: .3}}, {id: 'f-post', material: 'blue', position: [-.1, -.4, 1.6], rotation: [0, 20, 0], primitive: {kind: 'box', width: .25, height: .8, depth: .25}}];
+  const props = [{id: 'b-block', material: 'white', position: [-.7, -.3, -.6], rotation: [0, 30, 0], primitive: {kind: 'box', width: 1, height: 1, depth: 1}}, {id: 'c-ball', material: 'red', position: [.35, -.4, .1], primitive: {kind: 'sphere', radius: .4}}, {id: 'd-wall', material: 'white', position: [.6, .1, -1.6], primitive: {kind: 'box', width: 3.6, height: 1.8, depth: .3}}, {id: 'e-lamp', material: 'glow', position: [1.1, .15, -.7], rotation: [15, 35, 0], primitive: {kind: 'box', width: .45, height: .5, depth: .45}}, {id: 'f-post', material: 'blue', position: [-.1, -.4, 1.6], rotation: [0, 20, 0], primitive: {kind: 'box', width: .25, height: .8, depth: .25}}];
   const scene = room(props, [{id: 'glow', baseColor: [.2, .2, .2], emissive: '#ffb060', emissiveIntensity: 3}], {lights: [even(.5), sun([.5, -1, -.7], 2.2, [1, .95, .85]), lamp([-1.6, 1.8, 2], 5)]}), level = {...scene, camera: {kind: 'orthographic', left: -2.4, right: 2.4, bottom: -1.5, top: 2.1, near: .1, far: 14, position: [2.2, 2.4, 6], target: [0, -.2, 0]}};
   const frame = (name, post, more = {}, seen = scene) => ({name: 'finish-' + name, samples: 1, scene: {...seen, ...more, post}});
   const colours = {grading: {saturation: .6, contrast: 1.25, brightness: .04, temperature: .5, tint: -.4}, vignette: {strength: .7}}, bloom = {strength: .35, radius: .6, threshold: .7}, tones = {environment: {toneMapping: 'aces', exposure: 1.1}};
   return [frame('colours', colours, tones), {...frame('grain', {grain: {strength: .3}}), time: 12.35}, frame('contour', {outline: {width: 1.4, color: '#3080a0'}}), frame('bloom', {bloom}, tones), frame('occlusion', {ssao: {radius: .8, intensity: 1.2, samples: 18}}), frame('occlusion-level', {ssao: {radius: .5, samples: 40}}, {}, level),
     frame('focus', {dof: {focus: 4.6, aperture: .01, maxBlur: .04}}), frame('focus-level', {dof: {focus: 5.5, aperture: .008, maxBlur: .05}}, {}, level),
     // The picture before showed one of them elsewhere: what was bright there is still seen.
-    {...frame('trail', {motionBlur: {strength: .8}}), before: {id: 'e-lamp', position: [-.2, .9, -.7]}}, {...frame('all', {ssao: {radius: .6}, dof: {focus: 5, aperture: .006, maxBlur: .02}, bloom, motionBlur: {}, outline: {width: 1, color: [.02, .02, .05]}, ...colours, grain: {}}, tones), time: .7}];
+    {...frame('trail', {motionBlur: {strength: .8}}), before: {id: 'e-lamp', position: [-.2, .9, -.7]}}, {...frame('all', {ssao: {radius: .6}, dof: {focus: 5, aperture: .006, maxBlur: .02}, bloom, motionBlur: {}, outline: {width: 1, color: [.02, .02, .05]}, ...colours, grain: {}}, tones), time: .7},
+    // How far things are is that of the middle of a pixel, whatever the colours are of.
+    {...frame('by-four', {ssao: {radius: .7}, dof: {focus: 5, aperture: .008, maxBlur: .03}}), rays: 4}];
 }
 
 /**
  * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
  * with a finish that changes nothing; `light` is how the page draws it first, by its own materials unless that is said. Then it
  * is `traced`, and drawn by the view that has no Three. `samples` is how many places of a pixel the page looks at, four unless
- * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before.
+ * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before. `rays` is how many
+ * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
 export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
