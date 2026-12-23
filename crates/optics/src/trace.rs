@@ -1,11 +1,12 @@
 //! Primary, shadow, reflected and transmitted rays in world metres, against
 //! analytic solids and triangle meshes.
+use crate::caustics::Beams;
 use crate::facets::{Way, facet};
 use crate::interface::Interface;
 use crate::scene::{Candidates, Light, Object, Scene, Shape, Surface};
 use glam::DVec3 as V;
 
-const BIAS: f64 = 1e-8;
+pub(crate) const BIAS: f64 = 1e-8;
 const BOUNCES: usize = 6;
 const SKY: V = V::new(0.005182, 0.009134, 0.020289); // sRGB #101827
 /// Proportions of an arrow: radius of the head over that of the shaft, and
@@ -31,13 +32,13 @@ pub(crate) struct Hit {
 }
 
 /// One surface crossing: parameter, geometric normal, shading normal.
-type Contact = (f64, V, V);
+pub(crate) type Contact = (f64, V, V);
 
 // Transform the parametric ray without renormalizing it. The parameter stays
 // in world metres even when nonuniform scale turns a sphere into an ellipsoid.
 impl Object {
     #[inline(always)]
-    fn contains(&self, point: V) -> bool {
+    pub(crate) fn contains(&self, point: V) -> bool {
         let p = self.local(point);
         match self.shape {
             Shape::Sphere => p.length_squared() < 1.,
@@ -80,7 +81,7 @@ impl Object {
     }
 
     #[inline(always)]
-    fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<Contact> {
+    pub(crate) fn intersect(&self, ray: Ray, min: f64, max: f64) -> Option<Contact> {
         let o = self.local(ray.origin);
         let d = self.to_local(ray.direction);
         let inside = |t: f64| t >= min && t < max;
@@ -348,7 +349,7 @@ fn cone(o: V, d: V) -> Option<Chord> {
 /// Unpolarized power reflectance and transmission direction at a smooth
 /// interface. The normal points into the incident medium. Internal units
 /// are normalized directions, with the index of the exterior set to 1.
-fn dielectric(i: V, normal: V, from: f64, to: f64) -> (f64, Option<V>) {
+pub(crate) fn dielectric(i: V, normal: V, from: f64, to: f64) -> (f64, Option<V>) {
     if from == to {
         return (0., Some(i));
     }
@@ -467,6 +468,37 @@ impl Scene {
         factor
     }
 
+    /// Whether something opaque that casts stands within `far` of `p`, that way.
+    pub(crate) fn hidden(&self, p: V, direction: V, far: f64) -> bool {
+        let ray = Ray {
+            origin: p,
+            direction,
+        };
+        self.bvh.shadows(ray, BIAS).indices().any(|index| {
+            let object = &self.objects[index];
+            object.surface.transmit == 0. && object.intersect(ray, BIAS, far).is_some()
+        })
+    }
+
+    /// The light of the lamp that casts shadows on a face of normal `n`, for
+    /// each unit it sends: straight, through clear bodies, or bent by them.
+    fn arrives(&self, ray: Ray, n: V, beams: bool) -> V {
+        let cos = n.dot(ray.direction);
+        if !beams {
+            return self.visibility(ray) * cos;
+        }
+        let beams = self
+            .beams
+            .get_or_init(|| Beams::cast(self, ray.direction, self.beams_across));
+        let straight =
+            if beams.shades(self, ray) || self.hidden(ray.origin, ray.direction, f64::INFINITY) {
+                0.
+            } else {
+                cos
+            };
+        beams.bring(self, ray.origin, n) + straight
+    }
+
     /// `n` shades; `face` is the geometric normal on the same side, from
     /// which shadow rays leave.
     fn direct(&self, h: Hit, n: V, face: V, view: V, inside: bool) -> V {
@@ -474,6 +506,7 @@ impl Scene {
         let interface = Interface::new(&object.surface, n, view, inside);
         let mut sum = V::ZERO;
         for light in &self.lights {
+            let mut gathers = false;
             let (l, power, shadow) = match *light {
                 Light::Ambient(power) => {
                     sum += power * interface.ambient;
@@ -483,7 +516,11 @@ impl Scene {
                     toward,
                     power,
                     shadow,
-                } => (toward, power, shadow),
+                    caustics,
+                } => {
+                    gathers = caustics;
+                    (toward, power, shadow)
+                }
                 Light::Point {
                     position,
                     power,
@@ -551,15 +588,16 @@ impl Scene {
             if cos <= 0. {
                 continue;
             }
-            let shadow = if shadow && object.receives {
-                self.visibility(Ray {
+            let falls = if shadow && object.receives {
+                let ray = Ray {
                     origin: h.point + face * BIAS,
                     direction: l,
-                })
+                };
+                self.arrives(ray, n, gathers)
             } else {
-                V::ONE
+                V::splat(cos)
             };
-            sum += interface.reflect(l) * cos * power * shadow;
+            sum += interface.reflect(l) * power * falls;
         }
         sum
     }

@@ -21,6 +21,7 @@ import {residencyAdmission} from './assembled-residency.js';
 import {applyEnvironment,bakeSkyEnvironment,followCamera,rendererSettings,extraLight,applyDirectionalShadow,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
 import {createClearBodies} from './clear-bodies.js';
+import {createCaustics} from './caustics.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {validateSceneV2,orthographicFrustum};
@@ -288,13 +289,20 @@ function createTrackedRenderer(canvas){
   finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
 }
 
+/** The one lamp that casts shadows. */
+function lampOf(scene){
+  let lamp=null;
+  scene.traverse(object=>{if(object.isDirectionalLight&&object.castShadow)lamp=object;});
+  return lamp;
+}
+
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,transmission='screen',facets=16}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
-  let post=null,baked={dispose(){}},viewport=null,clearBodies=null;
+  let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null;
   const applyClearColor=()=>{
     viewport=null; // A restored context must reapply the next resize, even at the same size.
     renderer.setClearColor(DEFAULT_CLEAR);
@@ -316,7 +324,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
       }
       for(const [,element] of labels)element.remove();
       labels.length=0;
-      clearBodies?.dispose();post?.dispose();baked.dispose();
+      clearBodies?.dispose();caustics?.dispose();post?.dispose();baked.dispose();
     }finally{
       // Scene first: its programs, buffers and textures are deleted by a renderer that still listens.
       try{built.dispose();}finally{try{renderer?.dispose();}finally{tracker?.sweep();}}
@@ -344,7 +352,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     followCamera(built.environment.skyMesh,built.camera);
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
-    clearBodies?.update();
+    caustics?.update();clearBodies?.update();
     if(post)post.render(seconds);else renderer.render(built.scene,built.camera);
     updateLabels();
   };
@@ -358,8 +366,10 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     baked=bakeSkyEnvironment(renderer,built.scene,source.environment,built.environment.skyMesh);
     if(postNeedsComposer(source.post))post=createPost(renderer,built.scene,built.camera,source.post);
     // The document's own clear nodes. What a catalogue asset lets through stays with Three.
-    if(transmission==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,
-      source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0),{facets});
+    const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
+    const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
+    if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
+    if(transmission==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',applyClearColor);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

@@ -243,8 +243,10 @@ pub(crate) fn shadow(l: &Value) -> Result<()> {
         l["kind"] == "directional" && l["castsShadow"] == true,
         "light.shadow: requires a directional shadow light",
     )?;
-    object(s, "mapSize softness bias cascades").map_err(|why| format!("light.shadow: {why}"))?;
+    object(s, "mapSize softness bias cascades caustics")
+        .map_err(|why| format!("light.shadow: {why}"))?;
     let p = "light.shadow";
+    super::flag(s, "caustics", false).map_err(|why| format!("{p}: {why}"))?;
     bounded(s, "softness", p, 0., 16.)?;
     bounded(s, "bias", p, -0.05, 0.05)?;
     integer(s, "cascades", p, 1., 4.)?;

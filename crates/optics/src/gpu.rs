@@ -190,6 +190,7 @@ impl GpuScene {
                     toward,
                     power,
                     shadow,
+                    ..
                 } => {
                     lights[0][i] = row(toward, 1.);
                     lights[1][i] = row(power, f64::from(shadow));

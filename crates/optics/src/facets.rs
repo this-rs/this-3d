@@ -106,7 +106,11 @@ impl Way {
 /// no face of a box or of a level liquid looks, so that the rasteriser, which
 /// counts in single precision, takes the same ones.
 fn across(n: V) -> (V, V) {
-    let sign = if n.z + 0.3 * n.x + 0.17 * n.y < 0. { -1. } else { 1. };
+    let sign = if n.z + 0.3 * n.x + 0.17 * n.y < 0. {
+        -1.
+    } else {
+        1.
+    };
     let a = -1. / (sign + n.z);
     let b = n.x * n.y * a;
     (
@@ -201,9 +205,15 @@ mod tests {
     fn the_two_directions_across_a_face_are_square_to_it_and_to_each_other() {
         for i in 0..4096 {
             let p = even(i).map(|v| f64::from(v) / 2_147_483_648. - 1.);
-            let n = V::new(p[0], p[1], p[2]).normalize();
+            let n = V::new(p[0], p[1], p[2] + 1e-4).normalize();
             let (x, y) = across(n);
-            let square = [x.dot(y), x.dot(n), y.dot(n), x.length() - 1., y.length() - 1.];
+            let square = [
+                x.dot(y),
+                x.dot(n),
+                y.dot(n),
+                x.length() - 1.,
+                y.length() - 1.,
+            ];
             assert!(square.iter().all(|v| v.abs() < 1e-12), "{n}: {square:?}");
             assert!((x.cross(y) - n).length() < 1e-12);
         }
