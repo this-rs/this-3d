@@ -239,6 +239,8 @@ export async function renderWitness(call, {scenes, tracer, matters, motion}, {on
     // What one scene leaves on the context must not show in the next: a trail ends on blended, depth-less draws.
     if (wants('effects', 'trails')) await view({...base, effects: [cases.find(item => item.kind === 'trails').effect]});
     equal(await view(base), plain, 'a scene mounted after a scene with a trail is drawn the same');
+    await call('leave');
+    equal(await view(base), plain, 'a scene mounted where another renderer left the context blending is drawn the same');
     for (const {kind, effect} of cases.filter(item => wants('effects', item.kind))) {
       const on = changed(await view({...base, effects: [effect]}), plain);
       const off = await view({...base, effects: [{...effect, enabled: false}]});

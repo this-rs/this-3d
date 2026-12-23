@@ -63,6 +63,11 @@ export function createStage(view, second) {
       return {pixels: read(gl, ...size), lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); mounted = null; },
+    /** Leave the context as another renderer may: what is drawn is added to what is there, from the other side, and tells no depth. */
+    leave() {
+      const gl = view.getContext('webgl2');
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.cullFace(gl.FRONT);
+    },
     /** Lose the context for real, and get it back. Resolves once the engine has been told. */
     async loseAndRestore() {
       const gl = view.getContext('webgl2'), extension = gl.getExtension('WEBGL_lose_context');

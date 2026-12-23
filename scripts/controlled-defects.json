@@ -1068,7 +1068,7 @@
     "--only=effects:trails"
    ],
    "fails": [
-    "a scene mounted after a scene with a trail is drawn the same"
+    "a scene mounted where another renderer left the context blending is drawn the same"
    ]
   },
   {

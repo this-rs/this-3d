@@ -293,7 +293,9 @@ In the same browser run:
   twelve mounts and disposals on one canvas, and after the lost context,
   nothing is alive: no buffer, vertex array, program, shader, renderbuffer,
   texture or framebuffer;
-- the same scene mounted right after a scene with a trail is the same frame.
+- the same scene mounted right after a scene with a trail is the same frame, and so
+  is one mounted on a context that another renderer left blending, writing no depth
+  and showing the far sides.
 
 That run found three defects of `mountSceneV2`, all fixed here:
 
