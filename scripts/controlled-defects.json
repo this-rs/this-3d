@@ -17094,6 +17094,21 @@
    ]
   },
   {
+   "id": "shader-capsule-without-caps",
+   "issue": 304,
+   "why": "The WebGL shader is given a capsule without its caps.",
+   "file": "web/src/rays-scene.js",
+   "find": "return [r, halfHeight + r, r];",
+   "replace": "return [r, halfHeight + 1e-6 * r, r];",
+   "command": [
+    "node",
+    "scripts/primitive-display-browser.cjs"
+   ],
+   "fails": [
+    "capsule by the shader: drawn"
+   ]
+  },
+  {
    "id": "shader-arrow-without-head",
    "issue": 304,
    "why": "The WebGL shader draws an arrow without its head.",
@@ -17204,6 +17219,20 @@
    ],
    "fails": [
     "sky-gradient against its formula"
+   ]
+  },
+  {
+   "id": "mount-takes-any-word-for-its-way",
+   "issue": 336,
+   "why": "A mount is asked for a way of drawing that there is not, and says nothing.",
+   "file": "web/src/scene-v2.js",
+   "find": "    require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');\n",
+   "replace": "",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what is asked of a mount"
    ]
   },
   {
@@ -17607,8 +17636,8 @@
    "issue": 364,
    "why": "In the shader two mirrors that face each other show each other once.",
    "file": "web/src/rays-shader.js",
-   "find": "p.body, p.left - 2, p.point, p.faces, 0, skylit ? 0 : 2));",
-   "replace": "p.body, p.left - 12, p.point, p.faces, 0, skylit ? 0 : 2));",
+   "find": "far, body, p.left - 2, p.point, p.faces, 0, skylit ? 0 : 2));",
+   "replace": "far, body, p.left - 12, p.point, p.faces, 0, skylit ? 0 : 2));",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17641,8 +17670,8 @@
    "issue": 364,
    "why": "In the shader light that goes from one clear body to another goes through air.",
    "file": "web/src/rays-shader.js",
-   "find": "if (raMany.y > 1) { a = raWithin(",
-   "replace": "if (false) { a = raWithin(",
+   "find": "int looks = m.glass > 0. && raMany.y > 1 ? 3",
+   "replace": "int looks = m.glass > 1. && raMany.y > 1 ? 3",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17658,8 +17687,8 @@
    "issue": 364,
    "why": "In the shader a clear body lets no light of a lamp through.",
    "file": "web/src/rays-shader.js",
-   "find": "    left *= m.color * m.glass * exp(-far * m.absorbs);",
-   "replace": "    left *= 0.;",
+   "find": "if (tints) { left *= m.color * m.glass * exp(",
+   "replace": "if (tints) { left *= 0. * exp(",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17675,8 +17704,8 @@
    "issue": 364,
    "why": "In the shader the shade of a coloured body is that of a thin one.",
    "file": "web/src/rays-shader.js",
-   "find": "      far = -back.t - h.t;",
-   "replace": "      far = 0.;",
+   "find": "? next.last - next.t : next.t) * m.absorbs); continue; }",
+   "replace": "? 0. : next.t) * m.absorbs); continue; }",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17722,12 +17751,29 @@
    ]
   },
   {
+   "id": "ray-facets-all-the-same",
+   "issue": 364,
+   "why": "In the shader the facets of a rough body all bend light one way.",
+   "file": "web/src/rays-shader.js",
+   "find": "point = p.fan; more = RA_LEFT;",
+   "replace": "point = 0; more = RA_LEFT;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=clear-rough",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"clear-rough-capsule, by the view"
+   ]
+  },
+  {
    "id": "ray-veil-that-hides-what-is-behind",
    "issue": 364,
    "why": "In the shader nothing shows through a veil.",
    "file": "web/src/rays-shader.js",
-   "find": "worth * (1. - m.opacity), far, p.body",
-   "replace": "worth * 0., far, p.body",
+   "find": "worth * (1. - m.opacity), far, body",
+   "replace": "worth * 0., far, body",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17756,12 +17802,29 @@
    ]
   },
   {
+   "id": "ray-shade-of-what-casts-none",
+   "issue": 364,
+   "why": "In the shader everything casts a shadow.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (shade && (s.flags & RA_CASTS) == 0) continue;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-edges",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-edges, by the view"
+   ]
+  },
+  {
    "id": "ray-through-the-holes-of-nothing",
    "issue": 364,
    "why": "In the shader a ray goes through no hole of a texture.",
    "file": "web/src/rays-shader.js",
-   "find": "if ((s.flags & RA_HOLED) == 0) return true;",
-   "replace": "return true;",
+   "find": "if (tints || (s.flags & RA_HOLED) != 0) {",
+   "replace": "if (tints) {",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17943,6 +18006,40 @@
    ]
   },
   {
+   "id": "traced-instances-as-the-first-one",
+   "issue": 364,
+   "why": "On the page every instance of a node is drawn as the first one.",
+   "file": "web/src/rays-three.js",
+   "find": "    raNumber += gl_InstanceID;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=projected",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"projected-ahead, traced"
+   ]
+  },
+  {
+   "id": "traced-eye-in-a-body",
+   "issue": 364,
+   "why": "On the page a clear body is not there for an eye that is in it.",
+   "file": "web/src/rays-three.js",
+   "find": "if (!raHolds(s, eye + along * low)) discard;",
+   "replace": "discard;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=glass-from",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"glass-from-inside\""
+   ]
+  },
+  {
    "id": "traced-host-that-is-not-heard",
    "issue": 364,
    "why": "On the page what a host moves, paints or lights stays as it was for the rays.",
@@ -17964,8 +18061,8 @@
    "issue": 364,
    "why": "On the page a floor under a clear body is lit as if the light had come straight.",
    "file": "web/src/rays-three.js",
-   "find": "raClears(r) * cbFromLamp(point)",
-   "replace": "raClears(r)",
+   "find": "dot(n, light) * cbFromLamp(point)",
+   "replace": "vec3(dot(n, light))",
    "command": [
     "node",
     "scripts/liquid-light-browser.mjs",
@@ -17977,75 +18074,12 @@
    ]
   },
   {
-   "id": "shader-capsule-without-caps",
-   "issue": 304,
-   "why": "The WebGL shader is given a capsule without its caps.",
-   "file": "web/src/rays-scene.js",
-   "find": "return [r, halfHeight + r, r];",
-   "replace": "return [r, halfHeight + 1e-6 * r, r];",
-   "command": [
-    "node",
-    "scripts/primitive-display-browser.cjs"
-   ],
-   "fails": [
-    "capsule by the shader: drawn"
-   ]
-  },
-  {
-   "id": "mount-takes-any-word-for-its-way",
-   "issue": 336,
-   "why": "A mount is asked for a way of drawing that there is not, and says nothing.",
-   "file": "web/src/scene-v2.js",
-   "find": "    require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');\n",
-   "replace": "",
-   "tests": [
-    "test/clear-bodies.test.mjs"
-   ],
-   "fails": [
-    "what is asked of a mount"
-   ]
-  },
-  {
-   "id": "ray-facets-all-the-same",
+   "id": "traced-triangles-instead-of-an-arrow",
    "issue": 364,
-   "why": "In the shader the facets of a rough body all bend light one way.",
-   "file": "web/src/rays-shader.js",
-   "find": "point = p.fan; left = RA_LEFT;",
-   "replace": "point = 0; left = RA_LEFT;",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=clear-rough",
-    "--ways=view"
-   ],
-   "fails": [
-    "{\"frame\":\"clear-rough-capsule, by the view"
-   ]
-  },
-  {
-   "id": "ray-shade-of-what-casts-none",
-   "issue": 364,
-   "why": "In the shader everything casts a shadow.",
-   "file": "web/src/rays-shader.js",
-   "find": "if ((s.flags & RA_CASTS) == 0 || !raMeets(s, r, 0., RA_FAR, h)) continue;",
-   "replace": "if (!raMeets(s, r, 0., RA_FAR, h)) continue;",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=shade-edges",
-    "--ways=view"
-   ],
-   "fails": [
-    "{\"frame\":\"shade-edges, by the view"
-   ]
-  },
-  {
-   "id": "traced-far-side-of-an-arrow",
-   "issue": 364,
-   "why": "On the page the shaft of an arrow is drawn over its head.",
+   "why": "On the page an arrow is lit as the triangles that stand for it.",
    "file": "web/src/rays-three.js",
-   "find": "if (dot(along, next.outward) > 0. == back && aside < least)",
-   "replace": "if (dot(along, next.outward) > 0. == back && look > 0)",
+   "find": "> 0. == back && aside < least)",
+   "replace": "> 0. == back && aside > least)",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -18054,40 +18088,6 @@
    ],
    "fails": [
     "{\"frame\":\"placed, traced"
-   ]
-  },
-  {
-   "id": "traced-eye-in-a-body",
-   "issue": 364,
-   "why": "On the page a clear body is not there for an eye that is in it.",
-   "file": "web/src/rays-three.js",
-   "find": "if (!raHolds(s, eye + along * low)) discard;",
-   "replace": "discard;",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=glass-from",
-    "--ways=traced"
-   ],
-   "fails": [
-    "{\"frame\":\"glass-from-inside\""
-   ]
-  },
-  {
-   "id": "traced-instances-as-the-first-one",
-   "issue": 364,
-   "why": "On the page every instance of a node is drawn as the first one.",
-   "file": "web/src/rays-three.js",
-   "find": "    raNumber += gl_InstanceID;\n",
-   "replace": "",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=projected",
-    "--ways=traced"
-   ],
-   "fails": [
-    "{\"frame\":\"projected-ahead, traced"
    ]
   }
  ]

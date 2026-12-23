@@ -128,6 +128,11 @@ from inside, and their shades; the shade of each solid; highlights narrower than
 | Where faces meet, on Three's surfaces | 24, one in 100 or two beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
 | Where faces meet, over a whole picture | 1 | 0.6 at most |
 
+The same run passes with the same limits on an Apple M1, a hosted machine, through Metal,
+in Chrome 159, Firefox 162 and Safari 27.2 (`--gpu`). It had shown there what no software
+rasteriser did: a graphics processor that multiplies and adds at once finds less than
+nothing under a root that is of nothing, and what is quite rough was black under a sky.
+
 At 600 × 400 with four rays a pixel, a glass solid over a striped wall differs from the
 Rust tracer's bytes on 173 to 369 of 240,000 pixels, nearly all by one
 (`web/scripts/optics.cjs`).
@@ -196,6 +201,9 @@ that is not heard.
   Three after five sides: a glass block lacked up to 4 bytes of what it sends. Both
   follow it for twelve. A body that lets a part of the light in takes that part once,
   where light comes in, and not again where it leaves.
+- **The light of a sky is the tracer's whatever draws.** Before its version 187 Three
+  lays it out on a sheet that is coarser: up to 2.5 bytes on what is rough. Where rays are
+  followed the page draws its own maps then, by the shader that a view has for them.
 - **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
   no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
 
