@@ -3,7 +3,8 @@
 // that works the same out with a processor (crates/optics/src/layers.rs).
 //
 // An effect is light, and the share of what is behind that it hides, or that it adds: four numbers here. Nothing lights it, it
-// shades nothing, and no fog is over it.
+// shades nothing, and no fog is over it. What is nearer is over what is further, and mist is over what stands in it by as much of
+// it as there is before that.
 export const EFFECTS = String.raw`
 uint fxMixed(uint h) { h = (h ^ (h >> 16)) * 0x7feb352du; h = (h ^ (h >> 15)) * 0x846ca68bu; return h ^ (h >> 16); }
 // From zero to one, by whole numbers: the same on every graphics processor.
@@ -45,17 +46,18 @@ vec4 fxSea(FxSea s, vec3 n, vec3 v, vec3 place, float high) {
   return vec4(mix(mix(s.deep, s.color, left), sky, f) + foam, clamp(mix(s.opacity * (1. - .6 * left.g), 1., f) + foam, 0., 1.));
 }
 struct FxMist { vec3 half_, light; float dense, noise, shafts, seed, time; };
-// The share that a box of mist hides, on a ray of its own frame, 'along' of length one, between two distances.
-float fxMist(FxMist m, vec3 from, vec3 along, float near, float far) {
+// The share that a box of mist hides on a 'piece' of a ray of its own frame, 'along' of length one, which goes from one end of
+// 'whole' to the other. What of the whole is in the box is cut in 24, each as thick as it is in its middle.
+float fxMist(FxMist m, vec3 from, vec3 along, vec2 whole, vec2 piece) {
   vec3 by = 1. / mix(along, vec3(1e-20), vec3(equal(along, vec3(0.)))), a = (-m.half_ - from) * by, b = (m.half_ - from) * by, low = min(a, b), high = max(a, b);
-  near = max(max(low.x, low.y), max(low.z, near)); far = min(min(high.x, high.y), min(high.z, far));
-  if (far <= near) return 0.;
-  float sum = 0., part = (far - near) / 24., facing = max(-dot(along, m.light), 0.);
+  float near = max(max(low.x, low.y), max(low.z, whole.x)), far = min(min(high.x, high.y), min(high.z, whole.y)), sum = 0., part = (far - near) / 24., facing = max(-dot(along, m.light), 0.);
   vec3 across = cross(m.light, vec3(0., 0., 1.)), over = cross(m.light, vec3(1., 0., 0.));
-  for (int k = 0; k < 24; k++) {
-    vec3 p = from + along * (near + (float(k) + .5) * part);
+  for (int k = 0; k < 24 && far > near; k++) {
+    float start = near + float(k) * part, there = min(piece.y, start + part) - max(piece.x, start);
+    if (there <= 0.) continue;
+    vec3 p = from + along * (start + .5 * part);
     float thick = 1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.);
-    sum += max(thick, 0.) * (1. + m.shafts * 3. * facing * facing * facing * fxNoise(vec2(dot(p, across), dot(p, over)) * 2.5)) * m.dense * part;
+    sum += max(thick, 0.) * (1. + m.shafts * 3. * facing * facing * facing * fxNoise(vec2(dot(p, across), dot(p, over)) * 2.5)) * m.dense * there;
   }
   return 1. - exp(-sum);
 }

@@ -495,7 +495,7 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
             place = vec3(dot(p, across), dot(p, up), 0.);
             // Nothing of a mark is out of its circle, but for a splash.
             met = max(abs(place.x), abs(place.y)) <= 1. && ((int(a.w) >> 4) == 6 || dot(place, place) <= 1.);
-          } else if (kind == RA_PIECE) met = raPierced(r.from, r.along, a.xyz, b.xyz - a.xyz, c.xyz - a.xyz, 0., t, place, front);
+          } else if (kind == RA_PIECE) met = raPierced(r.from, r.along, a.xyz, b.xyz - a.xyz, c.xyz - a.xyz, 0., t, place, front) && place.x > 0.;
           #ifdef RA_MISTS
           else if (kind == RA_MIST) {
             vec3 from_ = r.from, along = r.along;
@@ -572,9 +572,20 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
   return h.solid >= 0;
 }
 #ifdef RA_LAYERS
-// What is there of an effect that a ray goes through between those two distances: light, and the share of it that is seen, which
-// hides as much of what is behind, or 'adds' to that. 'wet' is for water.
-vec4 raEffect(RaHit h, RaRay r, vec2 reach, out bool adds, out bool wet) {
+#ifdef RA_MISTS
+// The light of a mist, and the share that it hides, on a piece of a ray that goes from one end of 'whole' to the other.
+vec4 raVeil(int item, RaRay r, vec2 whole, vec2 piece) {
+  int part = int(raGet(raOver.x + 4 * item).x);
+  vec3 from = r.from, along = r.along;
+  raFramed(part, from, along);
+  float unit = length(along);
+  vec4 m = raGet(part + 3), n = raGet(part + 4), color = raGet(part + 5);
+  return vec4(color.rgb, fxMist(FxMist(m.xyz, n.xyz, m.w, n.w, color.w, raGet(part + 6).x, raMoment), from, along / unit, whole * unit, piece * unit));
+}
+#endif
+// What is there of any other effect that a ray goes through: light, and the share of it that is seen, which hides as much of what
+// is behind, or 'adds' to that. 'wet' is for water.
+vec4 raEffect(RaHit h, RaRay r, out bool adds, out bool wet) {
   int k = raOver.x + 4 * h.solid, says = int(raGet(k).w), kind = says & 7;
   vec4 a = raGet(k), b = raGet(k + 1), c = raGet(k + 2), e = raGet(k + 3);
   adds = (says & RA_ADDS) != 0; wet = kind == RA_SEA;
@@ -583,17 +594,8 @@ vec4 raEffect(RaHit h, RaRay r, vec2 reach, out bool adds, out bool wet) {
   #ifdef RA_SHELLS
   if (kind == RA_RIM) return fxRim(e.rgb, b.x, b.y, h.shares.x);
   #endif
-  int part = int(a.x);
-  #ifdef RA_MISTS
-  if (kind == RA_MIST) {
-    vec3 from = r.from, along = r.along;
-    raFramed(part, from, along);
-    float unit = length(along);
-    vec4 m = raGet(part + 3), n = raGet(part + 4), color = raGet(part + 5);
-    return vec4(color.rgb, fxMist(FxMist(m.xyz, n.xyz, m.w, n.w, color.w, raGet(part + 6).x, raMoment), from, along / unit, reach.x * unit, reach.y * unit));
-  }
-  #endif
   #ifdef RA_WATERS
+  int part = int(a.x);
   // The way up from water is even between the corners of a triangle.
   vec4 x = raGet(part + 3), y = raGet(part + 4), z = raGet(part + 5), p = raGet(part + 6), q = raGet(part + 7), tall = raGet(part + 8), turn = raGet(part + 9);
   int many = int(z.w), cell = h.piece >> 1;
@@ -919,6 +921,11 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
   // may cast a shadow there, what gets from it to that place. What the eye sees first is looked for once, however many of its
   // facets are followed from there. Which body a path is in is known then, and which are on either side of the face it meets.
   int asks = RA_SURFACE, body = -1, a = -1, b = -1;
+  #ifdef RA_MISTS
+    // The mist that the ray is in, and since where that has not been counted.
+    int mist = -1;
+    float since = 0.;
+  #endif
   hole = false;
   #ifdef RA_LAYERS
     raWater = RA_FAR;
@@ -955,22 +962,40 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
       }
       #ifdef RA_LAYERS
         // The light of what is before a surface is told once, and what it leaves of that goes with the path.
-        if (p.fan == 0) { last.t = reach.x; last.solid = RA_NONE; asks = p.beyond > 2 ? RA_STRAIGHT : RA_LAYER; continue; }
+        if (p.fan == 0) {
+          last.t = reach.x; last.solid = RA_NONE; asks = p.beyond > 2 ? RA_STRAIGHT : RA_LAYER;
+          #ifdef RA_MISTS
+            mist = -1;
+          #endif
+          continue;
+        }
       #endif
     }
     #ifdef RA_LAYERS
       if (asks > RA_LAMP) {
-        bool adds = false, wet = false;
+        bool adds = false, wet = false, fog = false;
+        vec3 takes = vec3(0.);
+        #ifdef RA_CLEAR
+          float ior;
+          raBody(body, takes, ior);
+        #endif
+        #ifdef RA_MISTS
+          // What is in a mist is seen through as much of it as is before that. Of two of them one enters the first is over the other.
+          fog = met && (int(raGet(raOver.x + 4 * found.solid).w) & 7) == RA_MIST;
+          if (mist >= 0) {
+            float until = met && !fog ? found.t : reach.y;
+            vec4 veil = raVeil(mist, ask, reach, vec2(since, until));
+            light += p.worth * veil.rgb * veil.a * exp(-(since - reach.x) * takes);
+            p.worth *= 1. - veil.a;
+            since = until;
+          }
+          if (fog) { mist = found.solid; since = found.t; last = found; continue; }
+        #endif
         if (met) {
           last = found;
-          vec4 sent = raEffect(found, ask, reach, adds, wet);
+          vec4 sent = raEffect(found, ask, adds, wet);
           if (wet && seen) raWater = min(raWater, found.t);
           if (sent.a >= .003) {
-            vec3 takes = vec3(0.);
-            #ifdef RA_CLEAR
-              float ior;
-              raBody(body, takes, ior);
-            #endif
             light += p.worth * sent.rgb * sent.a * exp(-(found.t - reach.x) * takes);
             if (!adds) p.worth *= 1. - sent.a;
           }

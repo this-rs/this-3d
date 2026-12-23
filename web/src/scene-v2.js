@@ -300,12 +300,12 @@ function lampOf(scene){
   return lamp;
 }
 
-/** What lets through of a scene, and whether any of it shows at this moment. */
-function createVeils(scene){
+/** What lets through of a scene, its effects as of their last `update`, and whether any of it shows at this moment. */
+function createVeils(scene,effects){
   const veils=[];
   scene.traverse(object=>{if([object.material].flat().some(m=>m?.transparent))veils.push(object);});
   const shown=object=>{for(let p=object;p;p=p.parent)if(!p.visible)return false;return true;};
-  return {show:()=>veils.some(shown)};
+  return {show:()=>effects?.shows||veils.some(shown)};
 }
 
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16,samples=4}={}){
@@ -317,7 +317,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null,traced=null;
   // The document's own clear nodes. What a catalogue asset lets through stays with Three.
   const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
-  const veils=createVeils(built.scene),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
+  const veils=createVeils(built.scene,built.effects),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
   // Under a finish, light is mixed as light. On the canvas a fog, and what lets through, would be mixed as the screen shows
   // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an
   // empty background seen through a clear body, when there are tones to give it.
@@ -384,7 +384,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const draw=(time)=>{
     require(!stopped,'renderer','disposed');
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
-    built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
+    built.effects?.update(seconds,built.camera);
     caustics?.update();clearBodies?.update();traced?.update();
     const through=composed(),{background}=built.scene;
     traced?.wear();

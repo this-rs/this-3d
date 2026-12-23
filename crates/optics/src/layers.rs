@@ -313,10 +313,30 @@ fn pierced(o: V, d: V, [a, b, c]: [V; 3]) -> Option<(f64, V, bool)> {
         .then(|| (f.dot(q) / det, V::new(1. - u - v, u, v), det > 0.))
 }
 
+/// The way of a ray through a mist: where it goes in, how long each of the 24 pieces of it is, and how much of it is in each for
+/// a metre of the ray.
+pub(crate) struct Course {
+    from: f64,
+    part: f64,
+    thick: [f64; 24],
+}
+impl Course {
+    /// The share that it hides from one place of the ray to another.
+    fn hides(&self, start: f64, end: f64) -> f64 {
+        let sum: f64 = (0..24)
+            .map(|k| {
+                let low = self.from + k as f64 * self.part;
+                self.thick[k] * (end.min(low + self.part) - start.max(low)).max(0.)
+            })
+            .sum();
+        1. - (-sum).exp()
+    }
+}
 impl Mist {
-    /// Where a ray of its own frame, `d` of length one, goes in, and the share that it hides from there to where the ray ends.
-    fn hides(&self, o: V, d: V, [low, high]: [f64; 2], time: f64) -> Option<(f64, f64)> {
-        let (mut from, mut to) = (low, high);
+    /// The way through it of a ray told in its own frame, whose metres are not those of the ray, between two places of that.
+    fn course(&self, o: V, d: V, [low, high]: [f64; 2], time: f64) -> Option<Course> {
+        let unit = d.length();
+        let (d, mut from, mut to) = (d / unit, low * unit, high * unit);
         for k in 0..3 {
             let by = 1. / if d[k] == 0. { 1e-20 } else { d[k] };
             let (a, b) = ((-self.half[k] - o[k]) * by, (self.half[k] - o[k]) * by);
@@ -328,23 +348,19 @@ impl Mist {
         let part = (to - from) / 24.;
         let facing = (-d.dot(self.light)).max(0.).powi(3);
         let (across, over) = (self.light.cross(V::Z), self.light.cross(V::X));
-        let sum: f64 = (0..24)
-            .map(|k| {
-                let p = o + d * (from + (f64::from(k) + 0.5) * part);
-                let thick = 1.
-                    + self.noise
-                        * (cloud(DVec2::new(p.x, p.z) * 0.8 + p.y * 0.3 + self.seed + time * 0.05)
-                            * 2.
-                            - 1.);
-                let lit = 1.
-                    + self.shafts
-                        * 3.
-                        * facing
-                        * noise(DVec2::new(p.dot(across), p.dot(over)) * 2.5);
-                thick.max(0.) * lit * self.dense * part
-            })
-            .sum();
-        Some((from, 1. - (-sum).exp()))
+        let thick: [f64; 24] = std::array::from_fn(|k| {
+            let p = o + d * (from + (k as f64 + 0.5) * part);
+            let cloud = cloud(DVec2::new(p.x, p.z) * 0.8 + p.y * 0.3 + self.seed + time * 0.05);
+            let lit = 1.
+                + self.shafts * 3. * facing * noise(DVec2::new(p.dot(across), p.dot(over)) * 2.5);
+            (1. + self.noise * (cloud * 2. - 1.)).max(0.) * lit * self.dense
+        });
+        let [from, part] = [from, part].map(|v| v / unit);
+        Some(Course {
+            from,
+            part,
+            thick: thick.map(|v| v * unit),
+        })
     }
 }
 
@@ -400,9 +416,13 @@ pub(crate) struct Crossed {
 struct Crossing {
     t: f64,
     rank: u32,
-    light: V,
-    share: f64,
-    adds: bool,
+    sent: Sent,
+}
+enum Sent {
+    /// Light, the share of it that is seen, and whether that hides nothing.
+    Light(V, f64, bool),
+    /// The light of a mist, and the way through it.
+    Mist(V, Course),
 }
 impl Crossed {
     /// A trail remembers from a call to the next, in `memory`.
@@ -586,17 +606,9 @@ impl Crossed {
                 let effect = &effects[*of];
                 // Each side of a shell that looks this way, and one place of anything else.
                 let mut from = low;
-                while let Some((t, light, share)) =
-                    self.shows(effect, item, ray, [from, high], straight)
-                {
-                    if share >= FAINT {
-                        met.push(Crossing {
-                            t,
-                            rank,
-                            light,
-                            share,
-                            adds: effect.adds,
-                        });
+                while let Some((t, sent)) = self.shows(effect, item, ray, [from, high], straight) {
+                    if !matches!(sent, Sent::Light(_, share, _) if share < FAINT) {
+                        met.push(Crossing { t, rank, sent });
                     }
                     if !matches!(item, Item::Rim) {
                         break;
@@ -605,8 +617,8 @@ impl Crossed {
                 }
             }
         }
-        // The furthest first; of two at one distance the later one is before the other.
-        met.sort_by(|a, b| b.t.total_cmp(&a.t).then(a.rank.cmp(&b.rank)));
+        // The nearest first; of two at one distance the later one is before the other.
+        met.sort_by(|a, b| a.t.total_cmp(&b.t).then(b.rank.cmp(&a.rank)));
         met
     }
     /// The light that comes along a ray past all of this, `light` where it ends. `takes` is what the body that the ray is in
@@ -620,16 +632,41 @@ impl Crossed {
         takes: V,
         light: V,
     ) -> V {
-        self.crossed(effects, ray, reach, straight)
-            .iter()
-            .fold(light, |behind, m| {
-                let own = m.light * m.share * (-(m.t - reach[0]) * takes).exp();
-                own + if m.adds {
-                    behind
-                } else {
-                    behind * (1. - m.share)
-                }
-            })
+        let [low, high] = reach;
+        let dims = |t: f64| (-(t - low) * takes).exp();
+        // What has come through so far, and the share of what is further that does.
+        let (mut sum, mut left) = (V::ZERO, 1.);
+        // The mist that the ray is in, and since where that has not been counted. What is in it is seen through as much of it as
+        // is before that; of two of them the one that is entered first is over the other.
+        let mut within: Option<(V, Course, f64)> = None;
+        let mut crossed = self.crossed(effects, ray, reach, straight).into_iter();
+        loop {
+            let next = crossed.next();
+            let until = match &next {
+                Some(Crossing {
+                    t,
+                    sent: Sent::Light(..),
+                    ..
+                }) => *t,
+                _ => high,
+            };
+            if let Some((light, course, since)) = &mut within {
+                let share = course.hides(*since, until);
+                sum += left * *light * share * dims(*since);
+                left *= 1. - share;
+                *since = until;
+            }
+            match next {
+                None => return sum + left * light,
+                Some(Crossing { t, sent, .. }) => match sent {
+                    Sent::Mist(light, course) => within = Some((light, course, t)),
+                    Sent::Light(light, share, adds) => {
+                        sum += left * light * share * dims(t);
+                        left *= if adds { 1. } else { 1. - share };
+                    }
+                },
+            }
+        }
     }
     /// How far the nearest water is that a ray goes into.
     pub fn water(&self, effects: &[Effect], ray: Ray, [low, high]: [f64; 2]) -> Option<f64> {
@@ -654,7 +691,8 @@ impl Crossed {
         ray: Ray,
         [low, high]: [f64; 2],
         straight: bool,
-    ) -> Option<(f64, V, f64)> {
+    ) -> Option<(f64, Sent)> {
+        let sent = |t: f64, light: V, share: f64| (t, Sent::Light(light, share, effect.adds));
         let (o, d) = (ray.origin, ray.direction);
         let within = |t: f64| (t >= low && t < high).then_some(t);
         match item {
@@ -676,7 +714,7 @@ impl Crossed {
                 let t = within((at - o).dot(normal) / d.dot(normal))?;
                 let p = o + d * t - at;
                 let q = DVec2::new(p.dot(across) / half[0], p.dot(up) / half[1]);
-                (q.abs().max_element() <= 1.).then(|| (t, light, share * mark.at(q, seed)))
+                (q.abs().max_element() <= 1.).then(|| sent(t, light, share * mark.at(q, seed)))
             }
             &Item::Laid {
                 at,
@@ -696,15 +734,16 @@ impl Crossed {
                 })?;
                 let p = o + d * t - at;
                 let q = DVec2::new(p.dot(across), p.dot(up));
-                (q.abs().max_element() <= 1.).then(|| (t, light, share * mark.at(q, seed)))
+                (q.abs().max_element() <= 1.).then(|| sent(t, light, share * mark.at(q, seed)))
             }
             Item::Piece { corners, fades } => {
                 let (t, shares, _) = pierced(o, d, *corners)?;
-                Some((
-                    within(t)?,
-                    effect.color,
-                    shares.dot(*fades) * effect.opacity,
-                ))
+                // Where two of them meet a ray goes through one.
+                if shares.x <= 0. || shares.y < 0. || shares.z < 0. {
+                    return None;
+                }
+                let share = shares.dot(*fades) * effect.opacity;
+                Some(sent(within(t)?, effect.color, share))
             }
             Item::Sea { inverse } => {
                 let Kind::Water(sea) = &effect.kind else {
@@ -720,21 +759,15 @@ impl Crossed {
                     + up(corners[2]) * shares.z;
                 let place = from + along * t;
                 let (light, share) = sea.shows(n.normalize(), -d, o + d * t, place.y, self.time);
-                Some((t, light, share))
+                Some(sent(t, light, share))
             }
             Item::Mist { inverse } => {
                 let Kind::Mist(mist) = &effect.kind else {
                     return None;
                 };
-                let along = inverse.transform_vector3(d);
-                let long = along.length();
-                let (t, share) = mist.hides(
-                    inverse.transform_point3(o),
-                    along / long,
-                    [low * long, high * long],
-                    self.time,
-                )?;
-                Some((t / long, effect.color, share))
+                let (from, along) = (inverse.transform_point3(o), inverse.transform_vector3(d));
+                let course = mist.course(from, along, [low, high], self.time)?;
+                Some((course.from, Sent::Mist(effect.color, course)))
             }
             Item::Rim => {
                 let Kind::Rim {
@@ -748,7 +781,7 @@ impl Crossed {
                 // The shell of something flat is where that is, and shows before it.
                 let c = shell.intersect(ray, low, high + 1e-6 * high.clamp(1., 1e9))?;
                 let f = (1. - c.shading.dot(d).abs().min(1.)).powf(*power) * strength;
-                Some((c.t, effect.color * f, f.min(1.)))
+                Some(sent(c.t, effect.color * f, f.min(1.)))
             }
         }
     }

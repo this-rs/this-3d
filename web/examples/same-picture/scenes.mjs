@@ -284,6 +284,19 @@ function shells(frame) {
     at('f-egg', [-.9, -.4, .8], {kind: 'sphere', radius: .4}, {scale: [1.4, .7, 1], rotation: [0, 0, 20]}), at('g-on-it', [0, 1, 0], {kind: 'box', width: .4, height: .4, depth: .4}, {parent: 'f-egg'}), {id: 'h-sheet', material: 'white', position: [1, -.3, .8], rotation: [-50, 10, 0], mesh: sheet({n: 8, m: 6, width: 1.3, height: .9, rise: .35})}];
   return [frame('shells', [rim('b-pill'), rim('c-rod', {color: '#ff8040'}), rim('e-card', {scale: 1.1}), rim('f-egg', {color: '#40ff80'}), rim('f-egg', {id: 'rim-again', color: '#ff40ff', intensity: .5}), rim('g-on-it'), rim('h-sheet', {scale: 1.3, intensity: 2, power: .8})], {}, room(shapes, [])), frame('shell-of-an-arrow', [rim('d-arrow', {scale: 1.4})], {light: 'traced'}, room(shapes, []))];
 }
+/** One in another and one through another: what is nearer is over what is further, whatever each of them is. */
+function together(frame) {
+  const props = [{id: 'c-crate', material: 'red', position: [-1, -.45, -.4], rotation: [0, 30, 0], primitive: {kind: 'box', width: .6, height: .6, depth: .6}}, {id: 'd-pole', material: 'white', position: [1.1, -.2, .2], primitive: {kind: 'cylinder', radius: .12, height: 1.4}}, {id: 'e-deep', material: 'blue', position: [.1, -.72, .9], primitive: {kind: 'box', width: .7, height: .15, depth: .5}}], scene = room(props, [], {lights: [even(.6), sun([.5, -1, -.7], 2, [1, .95, .85])]});
+  const smoke = {id: 'smoke', kind: 'particles', position: [-.1, -.2, 0], seed: 5, emitter: 'box', extent: [.9, .5, .9], rate: 12, lifetime: 2, speed: [0, .2], sizeOverLife: [.5, .8], alphaOverLife: [.9, .5], colorOverLife: ['#406080', '#d0d8e0'], sprite: 'smoke'}, fire = {id: 'fire', kind: 'particles', position: [0, -.1, .1], seed: 8, emitter: 'sphere', radius: .8, rate: 16, lifetime: 1.5, speed: [0, .3], sizeOverLife: [.3, .4], alphaOverLife: [1, .4], colorOverLife: ['#ffe080', '#ff4010'], blend: 'additive'};
+  const beads = {...fire, id: 'beads', seed: 31, blend: 'normal', colorOverLife: ['#30c0a0', '#f0f040']}, sign = {id: 'sign', kind: 'billboards', icon: 'ring', size: .7, position: [.4, .1, .3], color: '#ff40c0'}, fog = {id: 'fog', kind: 'volume', seed: 2, position: [.1, -.1, .1], size: [2.6, 1.3, 1.6], density: .8, noise: .7, color: '#e0e8f0'};
+  const sea = {id: 'sea', kind: 'water', seed: 4, position: [0, -.35, .3], size: [3.6, 3], segments: 10, waveHeight: .06, waveLength: 1.4, foam: .5, depth: .7, opacity: .6}, mark = {id: 'mark', kind: 'decals', size: [2.4, 1.6], position: [-.2, -.8, .6], pattern: 'splat', seed: 3, color: '#c02010'}, rim = {id: 'rim', kind: 'glow', attach: 'c-crate', color: '#40a0ff', intensity: 1.4, power: 1.2, scale: 1.3}, far = {...fog, id: 'far', seed: 9, position: [0, .1, -1.8], size: [4, 1.6, .8], color: '#ffd0a0'};
+  // A pane that faces the picture is as far everywhere, as a square is.
+  const {position, target = [0, 0, 0]} = scene.camera, [x, y, z] = position.map((v, k) => v - target[k]), turn = Math.atan2(x, z) / 2, tilt = -Math.atan2(y, Math.hypot(x, z)) / 2;
+  const facing = [Math.cos(turn) * Math.sin(tilt), Math.sin(turn) * Math.cos(tilt), -Math.sin(turn) * Math.sin(tilt), Math.cos(turn) * Math.cos(tilt)];
+  const pane = {id: 'b-pane', material: 'pane', position: [0, -.1, .15], quaternion: facing, primitive: {kind: 'quad', width: 1.6, height: 1.2}}, veil = {id: 'pane', baseColor: [.2, .9, .5], opacity: .35, roughness: 1, doubleSided: true};
+  return [frame('one-smoke-in-another', [smoke, beads, fire], {time: 2.6}, scene), frame('in-mist', [fog, far, beads, sign, mark, rim], {time: 2.6}, scene), frame('in-mist-level', [fog, beads, sign], {time: 2.6}, {...scene, camera: {kind: 'orthographic', left: -2.2, right: 2.2, bottom: -1.3, top: 2, near: .1, far: 14, position: [1.4, 1.8, 6], target: [0, -.2, 0]}}),
+    frame('under-water', [sea, beads, mark, sign, rim], {time: 2.6}, scene), frame('together', [sea, smoke, fire, fog, sign, mark, rim, far], {time: 2.6}, scene), frame('about-a-pane', [smoke, beads, sign, mark], {time: 2.6}, room([...props, pane], [veil], {lights: [even(.6), sun([.5, -1, -.7], 2, [1, .95, .85])]}))];
+}
 /** Emitters that share a budget by who comes first, and all that an emitter may say of what it sends. */
 function budgets(frame) {
   const stream = (id, x, more = {}) => ({id, kind: 'particles', position: [x, -.4, .4], seed: 21, rate: 14, lifetime: 1.5, speed: [.7, .9], sizeOverLife: [.2, .35], alphaOverLife: [1, .6], ...more}), scene = {...room([], [])};
@@ -306,7 +319,7 @@ function affected() {
     // The eye is in it.
     frame('mist-around', [{...mist, position: [0, 0, 2], size: [6, 4, 9], density: .15, attach: 'd-block'}]), frame('rims', rims), frame('rims-level', rims, {}, level), frame('trail', [wake], {time: 1.5, before: steps}),
     // Seen by a ray that was turned: in a mirror, through glass and in it, and in what glass is seen by; past a veil and a hole.
-    ...rays(frame), ...shells(frame), ...budgets(frame),
+    ...rays(frame), ...shells(frame), ...budgets(frame), ...together(frame),
     // Shown through a curve of tones, and before everything that comes after a picture: how far things are is without them, but for the water.
     {...frame('finished', [{...(({attach, ...free}) => free)(sparks), position: [-1, .6, -.4]}, sea], {time: 2.35}, {...scene, environment: {toneMapping: 'aces', exposure: 1.2}, post: {ssao: {radius: .5}, dof: {focus: 5, aperture: .01, maxBlur: .03}, bloom: {strength: .3, threshold: .8}}})}];
 }
