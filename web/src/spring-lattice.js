@@ -110,6 +110,9 @@ export function createSpringLattice(source,options={}){
   const x=new Float64Array(3*n), v=new Float64Array(3*n), f=new Float64Array(3*n), reaction=new Float64Array(3*n);
   // Of the last forces: the part that no speed enters; each link's direction and its two tensions, elastic and viscous;
   // how the angle of each bend grows with its two sides, and its two moments; what each face takes from the air.
+  const A=Int32Array.from(links,link=>link.a), B=Int32Array.from(links,link=>link.b), firm=Float64Array.from(links,link=>link.stiffness), rests=Float64Array.from(links,link=>link.rest), damps=Float64Array.from(links,link=>link.damping);
+  const P=Int32Array.from(bends,bend=>bend.a), Q=Int32Array.from(bends,bend=>bend.b), R=Int32Array.from(bends,bend=>bend.c), stiff=Float64Array.from(bends,bend=>bend.stiffness), slow=Float64Array.from(bends,bend=>bend.damping);
+  const mass=Float64Array.from(nodes,node=>node.mass);
   const steady=new Float64Array(3*n), lines=new Float64Array(5*links.length), turns=new Float64Array(8*bends.length), gusts=new Float64Array(3*faces.length);
   const rubs=air!==null||links.some(link=>link.damping>0)||bends.some(bend=>bend.damping>0);
   const intact=links.map(()=>true), gone=new Uint8Array(n);
@@ -139,22 +142,22 @@ export function createSpringLattice(source,options={}){
     const end=2*toughness/(stiffness*onset);
     return most>=end?0:stiffness*onset*(end-most)/(most*(end-onset));
   };
-  const strength=l=>links[l].toughness===null?links[l].stiffness:stiffnessOf(l,worn[l]);
+  const strength=l=>worn[l]===0?firm[l]:stiffnessOf(l,worn[l]);
 
   // Forces at the present positions that do not depend on speed. Returns what springs and weight have in store there.
   function accumulate(external){
     let store=0;
     hold[0]=hold[1]=hold[2]=0;
     for(let i=0;i<n;i++){
-      const m=gone[i]?0:nodes[i].mass, fx=m*gravity[0], fy=m*gravity[1], fz=m*gravity[2];
+      const m=gone[i]?0:mass[i], fx=m*gravity[0], fy=m*gravity[1], fz=m*gravity[2];
       steady[3*i]=fx;steady[3*i+1]=fy;steady[3*i+2]=fz;store-=fx*x[3*i]+fy*x[3*i+1]+fz*x[3*i+2];
     }
     for(const {node,force} of external){steady[3*node]+=force[0];steady[3*node+1]+=force[1];steady[3*node+2]+=force[2];}
-    for(let l=0;l<links.length;l++){
-      const {a,b,rest}=links[l], dx=x[3*b]-x[3*a], dy=x[3*b+1]-x[3*a+1], dz=x[3*b+2]-x[3*a+2], length=intact[l]?Math.sqrt(dx*dx+dy*dy+dz*dz):0;
-      if(length===0){lines.fill(0,5*l,5*l+5);continue;}
-      const ux=dx/length, uy=dy/length, uz=dz/length, stretch=length-rest, elastic=strength(l)*stretch;
-      lines[5*l]=ux;lines[5*l+1]=uy;lines[5*l+2]=uz;lines[5*l+3]=elastic;
+    for(let l=0,o=0;l<A.length;l++,o+=5){
+      const a=A[l], b=B[l], i=3*a, j=3*b, dx=x[j]-x[i], dy=x[j+1]-x[i+1], dz=x[j+2]-x[i+2], length=intact[l]?Math.sqrt(dx*dx+dy*dy+dz*dz):0;
+      if(length===0){lines.fill(0,o,o+5);continue;}
+      const ux=dx/length, uy=dy/length, uz=dz/length, stretch=length-rests[l], elastic=strength(l)*stretch;
+      lines[o]=ux;lines[o+1]=uy;lines[o+2]=uz;lines[o+3]=elastic;
       // Tension along the link, positive when stretched: it pulls a toward b and b toward a, equally.
       between(steady,hold,a,b,elastic*ux,elastic*uy,elastic*uz);
       store+=.5*elastic*stretch;
@@ -171,11 +174,10 @@ export function createSpringLattice(source,options={}){
   }
   // The energy of a bend is ½ k (q − q0)², where q is the chord of the angle between the directions of its two sides.
   function bend(k){
-    const o=8*k;
-    turns.fill(0,o,o+8);
+    const o=8*k, stiffness=stiff[k], rest=sets[k], a=3*P[k], b=3*Q[k], c=3*R[k];
+    turns[o]=turns[o+1]=turns[o+2]=turns[o+3]=turns[o+4]=turns[o+5]=turns[o+6]=turns[o+7]=0;
     if(!holds(k))return 0;
-    const {a,b,c,stiffness}=bends[k], rest=sets[k];
-    const ex=x[3*b]-x[3*a], ey=x[3*b+1]-x[3*a+1], ez=x[3*b+2]-x[3*a+2], gx=x[3*c]-x[3*b], gy=x[3*c+1]-x[3*b+1], gz=x[3*c+2]-x[3*b+2];
+    const ex=x[b]-x[a], ey=x[b+1]-x[a+1], ez=x[b+2]-x[a+2], gx=x[c]-x[b], gy=x[c+1]-x[b+1], gz=x[c+2]-x[b+2];
     const le=Math.sqrt(ex*ex+ey*ey+ez*ez), lg=Math.sqrt(gx*gx+gy*gy+gz*gz);
     if(le===0||lg===0)return 0;
     const px=ex/le, py=ey/le, pz=ez/le, rx=gx/lg, ry=gy/lg, rz=gz/lg, cx=rx-px, cy=ry-py, cz=rz-pz, q=Math.sqrt(cx*cx+cy*cy+cz*cz);
@@ -187,32 +189,31 @@ export function createSpringLattice(source,options={}){
   }
   // A moment on a bend, as forces on its three nodes.
   function swing(out,outside,k,moment){
-    const {a,b,c}=bends[k], o=8*k;
+    const a=P[k], b=Q[k], c=R[k], o=8*k;
     between(out,outside,a,b,moment*turns[o],moment*turns[o+1],moment*turns[o+2]);between(out,outside,b,c,moment*turns[o+3],moment*turns[o+4],moment*turns[o+5]);
   }
   // How fast the angle of a bend grows at these speeds.
   function opening(k,speeds){
-    const {a,b,c}=bends[k], o=8*k;
-    return (speeds[3*b]-speeds[3*a])*turns[o]+(speeds[3*b+1]-speeds[3*a+1])*turns[o+1]+(speeds[3*b+2]-speeds[3*a+2])*turns[o+2]
-      +(speeds[3*c]-speeds[3*b])*turns[o+3]+(speeds[3*c+1]-speeds[3*b+1])*turns[o+4]+(speeds[3*c+2]-speeds[3*b+2])*turns[o+5];
+    const a=3*P[k], b=3*Q[k], c=3*R[k], o=8*k;
+    return (speeds[b]-speeds[a])*turns[o]+(speeds[b+1]-speeds[a+1])*turns[o+1]+(speeds[b+2]-speeds[a+2])*turns[o+2]
+      +(speeds[c]-speeds[b])*turns[o+3]+(speeds[c+1]-speeds[b+1])*turns[o+4]+(speeds[c+2]-speeds[b+2])*turns[o+5];
   }
-  const parting=(l,speeds)=>{const {a,b}=links[l], o=5*l;return (speeds[3*b]-speeds[3*a])*lines[o]+(speeds[3*b+1]-speeds[3*a+1])*lines[o+1]+(speeds[3*b+2]-speeds[3*a+2])*lines[o+2];};
+  const parting=(l,speeds)=>{const a=3*A[l], b=3*B[l], o=5*l;return (speeds[b]-speeds[a])*lines[o]+(speeds[b+1]-speeds[a+1])*lines[o+1]+(speeds[b+2]-speeds[a+2])*lines[o+2];};
   // All the forces, with what dampers and the air do at these speeds.
   function rub(speeds,wind){
     f.set(steady);
     for(let k=0;k<3;k++)pull[k]=hold[k];
     if(rubs){
-      for(let l=0;l<links.length;l++){
-        const {a,b,damping}=links[l], o=5*l;
-        if(!(damping>0))continue;
-        const viscous=lines[o+4]=damping*parting(l,speeds);
-        between(f,pull,a,b,viscous*lines[o],viscous*lines[o+1],viscous*lines[o+2]);
+      for(let l=0;l<A.length;l++){
+        if(!(damps[l]>0))continue;
+        const o=5*l, viscous=lines[o+4]=damps[l]*parting(l,speeds);
+        between(f,pull,A[l],B[l],viscous*lines[o],viscous*lines[o+1],viscous*lines[o+2]);
       }
-      for(let k=0;k<bends.length;k++)if(bends[k].damping>0)swing(f,pull,k,turns[8*k+7]=bends[k].damping*opening(k,speeds));
+      for(let k=0;k<P.length;k++)if(slow[k]>0)swing(f,pull,k,turns[8*k+7]=slow[k]*opening(k,speeds));
       if(air)for(let k=0;k<faces.length;k++)blow(k,speeds,wind);
     }
     // What a pin must supply to hold its node is the opposite of what the lattice asks of it.
-    for(let i=0;i<n;i++)if(nodes[i].pinned){reaction[3*i]=0-f[3*i];reaction[3*i+1]=0-f[3*i+1];reaction[3*i+2]=0-f[3*i+2];}
+    for(let i=0;i<n;i++)if(fixed[i]){reaction[3*i]=0-f[3*i];reaction[3*i+1]=0-f[3*i+1];reaction[3*i+2]=0-f[3*i+2];}
   }
   // The air pushes a face along its normal as the square of the speed at which it meets it, and drags it along as the
   // square of the speed at which it slides over it. A third for each corner.
@@ -238,8 +239,8 @@ export function createSpringLattice(source,options={}){
   // force times the mean of the velocities before and after it, to the last digit.
   function kick(h,external,booked){
     for(let i=0;i<n;i++){
-      if(nodes[i].pinned){mean[3*i]=v[3*i];mean[3*i+1]=v[3*i+1];mean[3*i+2]=v[3*i+2];continue;}
-      const w=gone[i]?0:h/nodes[i].mass, dx=f[3*i]*w, dy=f[3*i+1]*w, dz=f[3*i+2]*w;
+      if(fixed[i]){mean[3*i]=v[3*i];mean[3*i+1]=v[3*i+1];mean[3*i+2]=v[3*i+2];continue;}
+      const w=gone[i]?0:h/mass[i], dx=f[3*i]*w, dy=f[3*i+1]*w, dz=f[3*i+2]*w;
       mean[3*i]=v[3*i]+dx/2;mean[3*i+1]=v[3*i+1]+dy/2;mean[3*i+2]=v[3*i+2]+dz/2;
       v[3*i]+=dx;v[3*i+1]+=dy;v[3*i+2]+=dz;
     }
@@ -252,9 +253,9 @@ export function createSpringLattice(source,options={}){
     for(let k=0;k<bends.length;k++){const wider=opening(k,mean);elastic-=turns[8*k+6]*wider;viscous-=turns[8*k+7]*wider;}
     for(let i=0;i<n;i++){
       if(gone[i])continue;
-      const m=nodes[i].mass;
+      const m=mass[i];
       elastic+=m*(gravity[0]*mean[3*i]+gravity[1]*mean[3*i+1]+gravity[2]*mean[3*i+2]);
-      if(nodes[i].pinned)held+=reaction[3*i]*mean[3*i]+reaction[3*i+1]*mean[3*i+1]+reaction[3*i+2]*mean[3*i+2];
+      if(fixed[i])held+=reaction[3*i]*mean[3*i]+reaction[3*i+1]*mean[3*i+1]+reaction[3*i+2]*mean[3*i+2];
     }
     for(const {node,force} of external)given+=force[0]*mean[3*node]+force[1]*mean[3*node+1]+force[2]*mean[3*node+2];
     for(let k=0;k<faces.length;k++){
@@ -273,41 +274,43 @@ export function createSpringLattice(source,options={}){
   if(contact){
     for(const {a,b} of links)spared.add(Math.min(a,b)*n+Math.max(a,b));
     // Nothing moves yet: whoever is within reach was authored so.
-    for(const [i,j] of meetings(contact.radius*2,x,new Float64Array(3*n)))spared.add(i*n+j);
+    for(const pair of meetings(contact.radius*2,x,new Float64Array(3*n)))spared.add(pair);
   }
-  // The pairs of nodes that could be nearer than `reach` by the end of the tick, the lowest first.
+  // The pairs of nodes that could be nearer than `reach` by the end of the tick, the lowest first. A grid of cells as
+  // wide as two can be apart and still meet, its cells kept in a table by a mix of their three numbers.
   function meetings(reach,places,speeds){
-    let fastest=0;
-    const drift=[0,0,0];
-    let many=0;
-    for(let i=0;i<n;i++)if(!gone[i]){many++;for(let k=0;k<3;k++)drift[k]+=speeds[3*i+k];}
-    if(many)for(let k=0;k<3;k++)drift[k]/=many;
+    let fastest=0, many=0, sx=0, sy=0, sz=0;
+    for(let i=0;i<n;i++)if(!gone[i]){many++;sx+=speeds[3*i];sy+=speeds[3*i+1];sz+=speeds[3*i+2];}
+    if(many){sx/=many;sy/=many;sz/=many;}
     const fast=new Float64Array(n);
     for(let i=0;i<n;i++){
       if(gone[i])continue;
-      const a=speeds[3*i]-drift[0], b=speeds[3*i+1]-drift[1], c=speeds[3*i+2]-drift[2];
-      fast[i]=Math.sqrt(a*a+b*b+c*c)*dt;fastest=Math.max(fastest,fast[i]);
+      const a=speeds[3*i]-sx, b=speeds[3*i+1]-sy, c=speeds[3*i+2]-sz;
+      fast[i]=Math.sqrt(a*a+b*b+c*c)*dt;if(fast[i]>fastest)fastest=fast[i];
     }
-    const size=reach+2*fastest, cells=new Map(), out=[], cell=(i,k)=>Math.floor(places[3*i+k]/size);
+    const size=reach+2*fastest, cells=new Float64Array(3*n), next=new Int32Array(n).fill(-1), out=[];
+    let slots=64;while(slots<2*n)slots*=2;
+    const first=new Int32Array(slots).fill(-1), slotOf=(a,b,c)=>(Math.imul(a,73856093)^Math.imul(b,19349663)^Math.imul(c,83492791))&(slots-1);
     for(let i=0;i<n;i++){
       if(gone[i])continue;
-      const a=cell(i,0), b=cell(i,1), c=cell(i,2);
-      for(let p=a-1;p<=a+1;p++)for(let q=b-1;q<=b+1;q++)for(let r=c-1;r<=c+1;r++)for(const j of cells.get(p+','+q+','+r)??[]){
+      const a=Math.floor(places[3*i]/size), b=Math.floor(places[3*i+1]/size), c=Math.floor(places[3*i+2]/size);
+      cells[3*i]=a;cells[3*i+1]=b;cells[3*i+2]=c;
+      for(let p=a-1;p<=a+1;p++)for(let q=b-1;q<=b+1;q++)for(let r=c-1;r<=c+1;r++)for(let j=first[slotOf(p,q,r)];j>=0;j=next[j]){
+        if(cells[3*j]!==p||cells[3*j+1]!==q||cells[3*j+2]!==r)continue;
         const dx=places[3*i]-places[3*j], dy=places[3*i+1]-places[3*j+1], dz=places[3*i+2]-places[3*j+2], most=reach+fast[i]+fast[j];
-        if(dx*dx+dy*dy+dz*dz<most*most&&!spared.has(j*n+i))out.push([j,i]);
+        if(dx*dx+dy*dy+dz*dz<most*most&&!spared.has(j*n+i))out.push(j*n+i);
       }
-      const name=a+','+b+','+c;
-      (cells.get(name)??cells.set(name,[]).get(name)).push(i);
+      const slot=slotOf(a,b,c);next[i]=first[slot];first[slot]=i;
     }
-    return out.sort((p,q)=>p[0]-q[0]||p[1]-q[1]);
+    return Float64Array.from(out).sort();
   }
   function collide(booked){
     const rows=[];
-    for(const [i,j] of meetings(contact.radius*2,x,v)){
-      const wi=nodes[i].pinned?0:1/nodes[i].mass, wj=nodes[j].pinned?0:1/nodes[j].mass, dx=x[3*j]-x[3*i], dy=x[3*j+1]-x[3*i+1], dz=x[3*j+2]-x[3*i+2], far=Math.sqrt(dx*dx+dy*dy+dz*dz);
+    for(const pair of meetings(contact.radius*2,x,v)){
+      const i=Math.floor(pair/n), j=pair-i*n, wi=fixed[i]?0:1/mass[i], wj=fixed[j]?0:1/mass[j], dx=x[3*j]-x[3*i], dy=x[3*j+1]-x[3*i+1], dz=x[3*j+2]-x[3*i+2], far=Math.sqrt(dx*dx+dy*dy+dz*dz);
       if(wi+wj===0||far===0)continue;
       const gap=far-2*contact.radius;
-      rows.push({i,j,wi,wj,mass:1/(wi+wj),ux:dx/far,uy:dy/far,uz:dz/far,least:gap>0?-gap/dt:-PUSH*gap/dt,pushed:0,tx:0,ty:0,tz:0});
+      rows.push({i,j,wi,wj,joint:1/(wi+wj),ux:dx/far,uy:dy/far,uz:dz/far,least:gap>0?-gap/dt:-PUSH*gap/dt,pushed:0,tx:0,ty:0,tz:0});
     }
     if(!rows.length)return;
     const before=Float64Array.from(v);
@@ -316,15 +319,15 @@ export function createSpringLattice(source,options={}){
       v[3*i]-=wi*x_;v[3*i+1]-=wi*y_;v[3*i+2]-=wi*z_;v[3*j]+=wj*x_;v[3*j+1]+=wj*y_;v[3*j+2]+=wj*z_;
     };
     for(let pass=0;pass<PASSES;pass++)for(const row of rows){
-      const {i,j,mass,ux,uy,uz}=row;
+      const {i,j,joint,ux,uy,uz}=row;
       let rx=v[3*j]-v[3*i], ry=v[3*j+1]-v[3*i+1], rz=v[3*j+2]-v[3*i+2], along=rx*ux+ry*uy+rz*uz;
-      const pushed=Math.max(0,row.pushed+mass*(row.least-along)), more=pushed-row.pushed;
+      const pushed=Math.max(0,row.pushed+joint*(row.least-along)), more=pushed-row.pushed;
       row.pushed=pushed;
       give(row,more*ux,more*uy,more*uz);
       if(!(contact.friction>0)||!(pushed>0))continue;
       rx=v[3*j]-v[3*i];ry=v[3*j+1]-v[3*i+1];rz=v[3*j+2]-v[3*i+2];along=rx*ux+ry*uy+rz*uz;
       // Against the sliding, no more than friction holds.
-      let tx=row.tx-mass*(rx-along*ux), ty=row.ty-mass*(ry-along*uy), tz=row.tz-mass*(rz-along*uz);
+      let tx=row.tx-joint*(rx-along*ux), ty=row.ty-joint*(ry-along*uy), tz=row.tz-joint*(rz-along*uz);
       const size=Math.sqrt(tx*tx+ty*ty+tz*tz), most=contact.friction*pushed;
       if(size>most){const s=most/size;tx*=s;ty*=s;tz*=s;}
       give(row,tx-row.tx,ty-row.ty,tz-row.tz);
@@ -442,7 +445,7 @@ export function createSpringLattice(source,options={}){
       }
       const lay=setOut(asked,booked);
       push(impulses,booked);
-      for(let i=0;i<n;i++){if(nodes[i].pinned||gone[i])continue;x[3*i]+=v[3*i]*dt;x[3*i+1]+=v[3*i+1]*dt;x[3*i+2]+=v[3*i+2]*dt;}
+      for(let i=0;i<n;i++){if(fixed[i]||gone[i])continue;x[3*i]+=v[3*i]*dt;x[3*i+1]+=v[3*i+1]*dt;x[3*i+2]+=v[3*i+2]*dt;}
       for(const {node,position} of pins)x.set(position,3*node);
       // The links that entered the tick carry it to its end: their force at the new positions closes the step.
       let kept;
@@ -452,7 +455,7 @@ export function createSpringLattice(source,options={}){
         // Dampers and the air answer to the speeds at the end of the tick, which their own forces make: found once
         // roughly, then again with that.
         if(rubs){
-          for(let i=0;i<n;i++){const w=fixed[i]||gone[i]?0:dt/2/nodes[i].mass;for(let k=3*i;k<3*i+3;k++)mean[k]=v[k]+f[k]*w;}
+          for(let i=0;i<n;i++){const w=fixed[i]||gone[i]?0:dt/2/mass[i];for(let k=3*i;k<3*i+3;k++)mean[k]=v[k]+f[k]*w;}
           rub(mean,wind);
         }
         kick(dt/2,forces,booked);
