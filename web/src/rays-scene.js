@@ -1,90 +1,18 @@
 // A document written where `rays-shader.js` reads it: its solids and the tree over them, what its materials say, its lamps,
 // and the triangles of its meshes. All of it is read from what Three has of the document at that moment, so that what a host
 // moves, paints or lights otherwise is so for a ray too. crates/optics/src/gpu.rs writes the same from the document alone.
-import {ClampToEdgeWrapping, DataArrayTexture, DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat, UnsignedByteType, Vector3} from 'three';
+import {ClampToEdgeWrapping, DataArrayTexture, Matrix4, NearestFilter, RGBAFormat, UnsignedByteType, Vector3} from 'three';
 import {TEXTURE_SIZE, proceduralPixels} from './procedural-texture.js';
+import {writeLayers} from './rays-layers.js';
+import {sheet, tree} from './rays-sheet.js';
 import {TEXTURE_SLOTS} from './scene-material.js';
 
-const WIDE = 1024, KINDS = {sphere: 0, box: 1, plane: 2, quad: 2, cylinder: 3, capsule: 4, arrow: 5}, SHEET = 2, CAPSULE = 4, ARROW = 5, MESH = 6, HEAD = 2.6, NECK = .34;
+const KINDS = {sphere: 0, box: 1, plane: 2, quad: 2, cylinder: 3, capsule: 4, arrow: 5}, SHEET = 2, CAPSULE = 4, ARROW = 5, MESH = 6, HEAD = 2.6, NECK = .34;
 const CASTS = 1, RECEIVES = 2, BOTH = 4, UPRIGHT = 8, GLASS = 16, HOLED = 32;
 const FADES = 1, HOLES = 2, PAINTED = 4, ACROSS = 8, CHARTED = 16;
 /** Texels of a triangle, of a solid, of a matter and of a lamp. */
 const PIECE = 9, SOLID = 7, MATTER = 8, LAMP = 4;
-/** How deep a tree may be: a ray keeps as many of its nodes in mind. */
-const DEEP = 30;
 const fail = message => { throw new TypeError('rays: ' + message); };
-
-/** A list of texels, four numbers each, and the texture that holds it. */
-function sheet() {
-  let data = new Float32Array(4 * WIDE), used = 0;
-  const texture = new DataTexture(null, WIDE, 1, RGBAFormat, FloatType);
-  return {
-    texture,
-    get length() { return used; },
-    clear() { used = 0; },
-    /** Room for that many texels: where they start. */
-    take(count) {
-      const at = used;
-      used += count;
-      if (4 * used > data.length) { const more = new Float32Array(4 * WIDE * Math.ceil(Math.max(used, data.length / 2) / WIDE)); more.set(data); data = more; }
-      return at;
-    },
-    put(at, a, b, c, d) { data[4 * at] = a; data[4 * at + 1] = b; data[4 * at + 2] = c; data[4 * at + 3] = d; },
-    get(at) { return data.subarray(4 * at, 4 * at + 4); },
-    /** Hands it to the graphics processor. */
-    send() {
-      const tall = Math.max(1, Math.ceil(used / WIDE));
-      if (texture.image.height !== tall || texture.image.data?.buffer !== data.buffer) { texture.dispose(); texture.image = {data: data.subarray(0, 4 * WIDE * tall), width: WIDE, height: tall}; }
-      texture.needsUpdate = true;
-    },
-  };
-}
-
-/** A tree over boxes, told by their corners in `low` and `high`, with `most` of them in a leaf: `leaf(items)` says where these start. */
-function tree(out, low, high, most, leaf) {
-  const count = low.length / 3, order = Uint32Array.from({length: count}, (_, k) => k), middle = new Float32Array(3 * count), BINS = 16;
-  for (let k = 0; k < 3 * count; k++) middle[k] = low[k] + high[k];
-  const root = out.take(2), jobs = [[root, 0, count, 0]], none = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const grow = (box, item) => { for (let c = 0; c < 3; c++) { box[c] = Math.min(box[c], low[3 * item + c]); box[3 + c] = Math.max(box[3 + c], high[3 * item + c]); } };
-  const join = (box, other) => { for (let c = 0; c < 3; c++) { box[c] = Math.min(box[c], other[c]); box[3 + c] = Math.max(box[3 + c], other[3 + c]); } };
-  const face = box => { const [x, y, z] = [0, 1, 2].map(c => box[3 + c] - box[c]); return x < 0 ? 0 : x * y + y * z + z * x; };
-  while (jobs.length) {
-    const [at, start, end, deep] = jobs.pop(), many = end - start, box = none(), from = [Infinity, Infinity, Infinity], to = [-Infinity, -Infinity, -Infinity];
-    for (let k = start; k < end; k++) { grow(box, order[k]); for (let c = 0; c < 3; c++) { const v = middle[3 * order[k] + c]; from[c] = Math.min(from[c], v); to[c] = Math.max(to[c], v); } }
-    // A little wider than what it holds: single precision rounds either way.
-    const pad = 1e-6 * Math.max(1e-3, ...box.map(Math.abs));
-    const say = (first, says) => { out.put(at, box[0] - pad, box[1] - pad, box[2] - pad, first); out.put(at + 1, box[3] + pad, box[4] + pad, box[5] + pad, says); };
-    if (many <= most) { say(leaf(order.subarray(start, end)), many); continue; }
-    // Parted where the two boxes would be met the least, among sixteen places along each axis; in two halves where that would
-    // go too deep.
-    let least = Infinity, axis = 0, cut = 0;
-    const bin = (item, c) => Math.min(BINS - 1, (middle[3 * item + c] - from[c]) * BINS / (to[c] - from[c]) | 0);
-    if (many <= most * 2 ** (DEEP - 1 - deep)) for (let c = 0; c < 3; c++) {
-      if (!(to[c] > from[c])) continue;
-      const held = new Uint32Array(BINS), boxes = Array.from({length: BINS}, none), right = new Float64Array(BINS), after = none(), before = none();
-      for (let k = start; k < end; k++) { const b = bin(order[k], c); held[b]++; grow(boxes[b], order[k]); }
-      let sum = 0;
-      for (let b = BINS - 1; b > 0; b--) { join(after, boxes[b]); sum += held[b]; right[b] = face(after) * sum; }
-      sum = 0;
-      for (let b = 0; b < BINS - 1; b++) {
-        join(before, boxes[b]); sum += held[b];
-        const cost = face(before) * sum + right[b + 1];
-        if (sum && sum < many && cost < least) { least = cost; axis = c; cut = b + 1; }
-      }
-    }
-    let half = start;
-    if (least < Infinity) for (let k = start; k < end; k++) if (bin(order[k], axis) < cut) { const item = order[k]; order[k] = order[half]; order[half++] = item; }
-    if (half === start) {
-      axis = [0, 1, 2].reduce((a, b) => to[b] - from[b] > to[a] - from[a] ? b : a);
-      order.subarray(start, end).sort((a, b) => middle[3 * a + axis] - middle[3 * b + axis] || a - b);
-      half = start + (many >> 1);
-    }
-    const under = out.take(4);
-    say(under, -axis);
-    jobs.push([under + 2, half, end, deep + 1], [under, start, half, deep + 1]);
-  }
-  return root;
-}
 
 /** The triangles of a geometry in the frame where it is one high: where its tree starts, its middle, half its size, and how much it holds. */
 function pieces(out, geometry) {
@@ -155,10 +83,11 @@ function lampsOf(scene, gathers) {
 /**
  * `source` is an admitted document, `objects` the meshes that Three has of its nodes by their IDs, and `scene` where they and
  * their lamps are. Its places in the world are up to date. `gathers` is whether its clear bodies gather the light of the lamp
- * that casts shadows (`caustics.js`). `set` are the uniforms of `rays-shader.js` that say all this, and `update()` writes it
- * again if anything has changed, and tells what the shader has to be compiled for.
+ * that casts shadows (`caustics.js`), and `effects` what they go through before a surface (`scene-effects.js`). `set` are the
+ * uniforms of `rays-shader.js` that say all this, and `update()` writes it again if anything has changed, and tells what the
+ * shader has to be compiled for.
  */
-export function createRays(source, objects, scene, {gathers = false} = {}) {
+export function createRays(source, objects, scene, {gathers = false, effects = null} = {}) {
   const moving = sheet(), still = sheet(), documents = new Map((source.materials ?? []).map(m => [m.id, m])), definitions = new Map((source.textures ?? []).map(t => [t.id, t.procedural]));
   // The textures, a layer for each use of one.
   const layers = [], layer = new Map(), pattern = (m, slot) => {
@@ -177,7 +106,7 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
     layers.forEach((bytes, k) => patterns.image.data.set(bytes, bytes.length * k));
     Object.assign(patterns, {format: RGBAFormat, type: UnsignedByteType, minFilter: NearestFilter, magFilter: NearestFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, needsUpdate: true});
   }
-  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}, raShade: {value: -1}};
+  const set = {raData: {value: moving.texture}, raMeshes: {value: still.texture}, raPatterns: {value: patterns}, raFrom: {value: [0, 0, 0, 0]}, raClear: {value: 0}, raMany: {value: [0, 0, 0]}, raShade: {value: -1}, raOver: {value: [0, 0, 0]}, raMoment: {value: 0}};
   // What a material says, as the shader reads it.
   const matter = (m, {id, kind, slots: [base, emissive, rough, metal, relief], across, scale}) => {
     const glass = m.transmission ?? 0, cutoff = m.alphaTest, holed = cutoff > 0 && base >= 0, textured = [base, emissive, rough, metal, relief].some(k => k >= 0);
@@ -192,8 +121,15 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
   const whole = new Matrix4(), local = new Matrix4(), back = new Matrix4(), upright = new Matrix4().makeRotationX(Math.PI / 2), size = new Vector3(), shown = visual => { for (let o = visual; o; o = o.parent) if (!o.visible) return false; return true; };
   // A primitive is what the document says for as long as its points are where they were made.
   const known = ({kind, visual, geometry, version}) => kind !== undefined && visual.geometry === geometry && geometry.attributes.position.version === version;
-  let last = null, cut = null, features = '';
-  const meshes = new Map(), firsts = new Map();
+  let last = null, cut = null, features = '', base = 0;
+  const meshes = new Map(), firsts = new Map(), shells = new Map(), kinds = effects?.kinds ?? new Set(), rims = effects?.shells.filter(({parent}) => nodes.some(node => node.visual === parent)) ?? [];
+  /** What effects are at this moment comes after all the rest. */
+  const crossed = () => {
+    if (!kinds.size) return;
+    moving.cut(base);
+    set.raOver.value = writeLayers(moving, effects, object => shells.get(object)); set.raMoment.value = effects.moment;
+    moving.send();
+  };
   return {
     set,
     /** The number of the solid that a mesh is, that of its first instance. */
@@ -207,8 +143,8 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
         if (!matters.has(material)) { const said = matter(material, node); matters.set(material, {...said, number: matters.size}); told.push(...said.rows.flat(), said.flags); }
         told.push(visual.id, material.id, visual.castShadow ? 1 : 0, visual.receiveShadow ? 1 : 0, visual.isInstancedMesh ? visual.count : 1, visual.instanceMatrix?.version ?? 0, geometry.id, position.version, normal?.version ?? 0, uv?.version ?? 0, color?.version ?? 0, geometry.index?.version ?? 0, ...visual.matrixWorld.elements);
       }
-      told.push(...lamps.flat(2));
-      if (last?.length === told.length && last.every((value, k) => value === told[k])) return features;
+      told.push(...lamps.flat(2), ...rims.flatMap(rim => shown(rim) ? [rim.id, ...rim.matrixWorld.elements] : []), kinds.size);
+      if (last?.length === told.length && last.every((value, k) => value === told[k])) { crossed(); return features; }
       last = told;
       // The triangles are cut again only when those of one have moved.
       const shapes = [...new Set(here.filter(node => !known(node)).map(node => node.visual.geometry))], key = shapes.map(({id, index, attributes}) => [id, index?.version, ...Object.values(attributes).map(a => a.version)].join()).join(';');
@@ -218,23 +154,30 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
         still.send();
       }
       const solids = [];
-      firsts.clear();
-      for (const node of here) {
-        const {visual} = node, {number, flags, glass} = matters.get(visual.material), mesh = known(node) ? null : meshes.get(visual.geometry), half = mesh?.half ?? node.half, middle = mesh?.middle ?? [0, 0, 0], shape = mesh ? MESH : node.kind, cap = shape === CAPSULE ? half[0] / half[1] : 0, turned = !mesh && node.upright;
+      firsts.clear(); shells.clear();
+      /** The shape of a node where `whole` puts it. */
+      const solid = (node, {number = 0, says = 0, glass = false} = {}) => {
+        const mesh = known(node) ? null : meshes.get(node.visual.geometry), half = mesh?.half ?? node.half, middle = mesh?.middle ?? [0, 0, 0], shape = mesh ? MESH : node.kind, cap = shape === CAPSULE ? half[0] / half[1] : 0, turned = !mesh && node.upright;
         local.makeTranslation(...middle);
         // A quad is drawn as a floor that was turned up.
         if (turned) local.multiply(upright);
         local.scale(size.fromArray(half));
-        const says = flags + (visual.castShadow ? CASTS : 0) + (visual.receiveShadow ? RECEIVES : 0) + (turned ? UPRIGHT : 0);
+        const e = whole.multiply(local).elements, long = [0, 1, 2].map(c => Math.hypot(e[4 * c], e[4 * c + 1], e[4 * c + 2]));
+        solids.push({shape, says: says + (turned ? UPRIGHT : 0), cap, root: mesh?.root ?? 0, long, number, middle, half, glass, place: [...e], holds: long[0] * long[1] * long[2] * (mesh?.volume ?? holds(shape, cap))});
+      };
+      for (const node of here) {
+        const {visual} = node, {number, flags, glass} = matters.get(visual.material), says = flags + (visual.castShadow ? CASTS : 0) + (visual.receiveShadow ? RECEIVES : 0);
         firsts.set(visual, solids.length);
         for (let k = 0; k < (visual.isInstancedMesh ? visual.count : 1); k++) {
           if (visual.isInstancedMesh) { visual.getMatrixAt(k, whole); whole.premultiply(visual.matrixWorld); } else whole.copy(visual.matrixWorld);
-          const e = whole.multiply(local).elements, long = [0, 1, 2].map(c => Math.hypot(e[4 * c], e[4 * c + 1], e[4 * c + 2]));
-          solids.push({shape, says, cap, root: mesh?.root ?? 0, long, number, middle, half, glass, place: [...e], holds: long[0] * long[1] * long[2] * (mesh?.volume ?? holds(shape, cap))});
+          solid(node, {number, says, glass});
         }
       }
+      // The shell that a rim is seen on is a shape like the others, and no solid.
+      const count = solids.length;
+      for (const rim of rims) if (shown(rim)) { shells.set(rim, {solid: solids.length}); whole.copy(rim.matrixWorld); solid(here.find(node => node.visual === rim.parent)); }
       moving.clear();
-      const count = solids.length, low = new Float32Array(3 * count), high = new Float32Array(3 * count), first = moving.take(SOLID * count);
+      const low = new Float32Array(3 * solids.length), high = new Float32Array(3 * solids.length), first = moving.take(SOLID * solids.length);
       solids.forEach(({shape, says, cap, root, long, number, middle, half, place: e}, k) => {
         const b = back.fromArray(e).invert().elements, row = first + SOLID * k;
         for (let r = 0; r < 3; r++) {
@@ -244,17 +187,19 @@ export function createRays(source, objects, scene, {gathers = false} = {}) {
         }
         moving.put(row + 3, shape, says, cap, root); moving.put(row + 4, ...long, number); moving.put(row + 5, ...middle, 0); moving.put(row + 6, ...half, 0);
       });
+      for (const shell of shells.values()) Object.assign(shell, {from: Array.from(low.subarray(3 * shell.solid, 3 * shell.solid + 3)), to: Array.from(high.subarray(3 * shell.solid, 3 * shell.solid + 3))});
       const clear = solids.map((solid, k) => k).filter(k => solids[k].glass).sort((a, b) => solids[a].holds - solids[b].holds || a - b), listed = moving.take(Math.ceil(clear.length / 4));
       for (let k = 0; k < clear.length; k += 4) moving.put(listed + k / 4, ...[0, 1, 2, 3].map(e => clear[k + e] ?? -1));
       const rows = list => { const at = moving.take(list.length); list.forEach((row, k) => moving.put(at + k, ...row)); return at; };
       const said = rows([...matters.values()].flatMap(m => m.rows)), lit = rows(lamps.flat());
-      set.raFrom.value = [first, count ? tree(moving, low, high, 1, ([item]) => item) : 0, said, lit];
+      set.raFrom.value = [first, count ? tree(moving, low.subarray(0, 3 * count), high.subarray(0, 3 * count), 1, ([item]) => item) : 0, said, lit];
       set.raClear.value = listed; set.raMany.value = [count, clear.length, lamps.length];
       // The format has one lamp that casts shadows, at most.
       set.raShade.value = lamps.findIndex(([[, shades]]) => shades > 0);
-      moving.send();
+      base = moving.length;
+      if (kinds.size) crossed(); else moving.send();
       const has = (name, any) => any ? [name] : [];
-      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length)].join(' ');
+      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow'))].join(' ');
     },
     dispose() { moving.texture.dispose(); still.texture.dispose(); patterns?.dispose(); },
   };

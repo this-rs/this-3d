@@ -16,8 +16,6 @@ pub struct ColorRenderer {
     raw: Option<(Frame, f64)>,
     trail: Vec<DVec3>,
     seconds: f64,
-    /// The moment of the picture that is kept.
-    shown: f64,
     memory: crate::layers::Memory,
 }
 
@@ -98,13 +96,13 @@ impl ColorRenderer {
             .and_then(|old| damage(old, &scene))
             // An effect is over what is around it, and changes by itself: it is all looked at again, or it is the same.
             .filter(|dirty| {
-                let still = |e: &crate::layers::Effect| !e.moves() || self.shown.to_bits() == self.seconds.to_bits();
-                let old = self.prior.as_ref().map_or(&[][..], |old| &old.effects);
-                let alike = *dirty == EMPTY && old == scene.effects && old.iter().all(still) && self.memory.is_empty();
-                old.is_empty() && scene.effects.is_empty() || alike
+                let old = self.prior.as_ref();
+                old.is_some_and(|old| {
+                    old.crossed.none() && scene.crossed.none()
+                        || *dirty == EMPTY && scene.goes_through_the_same(old)
+                })
             });
         self.traced = 0;
-        self.shown = self.seconds;
         if dirty == Some(EMPTY) {
             // A trail fades from a picture to the next, and a grain from a moment to the next.
             let same = |old: &Scene| old.post == scene.post && scene.post.trail.is_none();

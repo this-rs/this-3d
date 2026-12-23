@@ -3,7 +3,7 @@
 //! back or uploaded here.
 use js_sys::Float32Array;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-use this_3d_optics::gpu::{Around, GpuScene, Pass, Texture, Uniform};
+use this_3d_optics::gpu::{Around, GpuScene, Pass, Places, Texture, Uniform};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
     Event, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes,
@@ -488,6 +488,8 @@ struct State {
     current: Option<GpuScene>,
     size: (u32, u32),
     time: f64,
+    /// Where the nodes that leave a trail have been.
+    places: Places,
     on_restore: Option<Restore>,
 }
 
@@ -567,6 +569,7 @@ impl GpuView {
             current: None,
             size: (0, 0),
             time: 0.,
+            places: Places::default(),
             on_restore: None,
         }));
         let lost_state = state.clone();
@@ -616,8 +619,9 @@ impl GpuView {
         samples: u32,
         time: f64,
     ) -> Result<(), String> {
-        let scene = GpuScene::parse(source, width, height, samples)?;
-        self.state.borrow_mut().render(scene, (width, height), time)
+        let mut state = self.state.borrow_mut();
+        let scene = GpuScene::at(source, width, height, samples, time, &mut state.places)?;
+        state.render(scene, (width, height), time)
     }
 }
 

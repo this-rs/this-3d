@@ -766,19 +766,14 @@ impl Scene {
         let end = hit.map_or(reach[1], |hit| hit.t.min(reach[1]));
         let within = hit.and_then(|hit| self.medium(hit.point - ray.direction * (0.5 * hit.t)));
         let takes = within.map_or(V::ZERO, |medium| medium.absorption);
-        self.crossed.over(&self.effects, ray, [reach[0], end], straight, takes, light)
+        self.crossed
+            .over(&self.effects, ray, [reach[0], end], straight, takes, light)
     }
 
     /// `place` tells one ray from the next: the facets of rough clear bodies
     /// are drawn from it. `beside` are the rays of the pixels next to it, of
     /// any length.
-    fn shade(
-        &self,
-        ray: Ray,
-        hit: Hit,
-        place: [u32; 3],
-        beside: impl FnOnce() -> [Ray; 2],
-    ) -> V {
+    fn shade(&self, ray: Ray, hit: Hit, place: [u32; 3], beside: impl FnOnce() -> [Ray; 2]) -> V {
         // The clipped segment starts at the near plane. Keep hit.t measured
         // from the eye for the external depth guide.
         let start = self.camera.near / ray.direction.dot(self.camera.forward);
@@ -1342,7 +1337,11 @@ mod tests {
                     BOUNCES,
                     1.,
                     Way::from([0; 3]),
-                    Trip { far: 0., slant: 1. },
+                    Trip {
+                        far: 0.,
+                        slant: 1.,
+                        straight: true,
+                    },
                     0.,
                 )
                 .x

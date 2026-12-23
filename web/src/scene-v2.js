@@ -322,7 +322,8 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an
   // empty background seen through a clear body, when there are tones to give it.
   // A ray sees all of that by itself, and what it brings back is light already.
-  const mixes=light!=='traced', finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
+  // Letters are drawn over it by the page all the same.
+  const mixes=light!=='traced'||(source.effects??[]).some(e=>e.enabled!==false&&e.text!==undefined), finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
   const composed=()=>{
     if(!finished&&!(mixes&&veils.show()))return null;
     if(!post){
@@ -410,7 +411,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
-    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
+    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,effects:built.effects,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

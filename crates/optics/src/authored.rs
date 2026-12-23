@@ -38,10 +38,18 @@ fn shown(v: &Value) -> V {
     let Some(text) = v.as_str() else {
         return V::from_array(std::array::from_fn(|k| v[k].as_f64().unwrap_or(1.)));
     };
-    let hex: Vec<u32> = text.trim_start_matches('#').chars().filter_map(|c| c.to_digit(16)).collect();
+    let hex: Vec<u32> = text
+        .trim_start_matches('#')
+        .chars()
+        .filter_map(|c| c.to_digit(16))
+        .collect();
     let short = hex.len() == 3;
     V::from_array(std::array::from_fn(|k| {
-        let (a, b) = if short { (hex[k], hex[k]) } else { (hex[2 * k], hex[2 * k + 1]) };
+        let (a, b) = if short {
+            (hex[k], hex[k])
+        } else {
+            (hex[2 * k], hex[2 * k + 1])
+        };
         f64::from(16 * a + b) / 255.
     }))
 }
@@ -87,14 +95,25 @@ fn emitter(e: &Value) -> Emitter {
 /// Three trains of waves, spread around the wind by the seed.
 fn sea(e: &Value) -> Sea {
     let (seed, tall) = (number(e, "seed", 0.) as u32, number(e, "waveHeight", 0.2));
-    let (long, wind) = (number(e, "waveLength", 4.), number(e, "windDirection", 0.) * PI / 180.);
+    let (long, wind) = (
+        number(e, "waveLength", 4.),
+        number(e, "windDirection", 0.) * PI / 180.,
+    );
     Sea {
         size: pair(e, "size", [20., 20.]),
         segments: number(e, "segments", 64.) as u32,
         waves: std::array::from_fn(|i| {
             let (rank, i) = (i as u32, i as f64);
-            let (turn, k) = (wind + (rand(seed, rank, 1) - 0.5) * 1.2, TAU / (long * (1. - 0.28 * i)));
-            [turn.cos() * k, turn.sin() * k, tall * (1. - 0.3 * i) / (1. + i), rand(seed, rank, 2) * TAU]
+            let (turn, k) = (
+                wind + (rand(seed, rank, 1) - 0.5) * 1.2,
+                TAU / (long * (1. - 0.28 * i)),
+            );
+            [
+                turn.cos() * k,
+                turn.sin() * k,
+                tall * (1. - 0.3 * i) / (1. + i),
+                rand(seed, rank, 2) * TAU,
+            ]
         }),
         speed: number(e, "waveSpeed", 1.),
         color: color(e, "color", "#1e6f8f"),
@@ -106,6 +125,16 @@ fn sea(e: &Value) -> Sea {
         foam: number(e, "foam", 0.4),
         tall,
     }
+}
+/// The kinds of the effects of an admitted document that a ray may go through.
+#[cfg(feature = "gpu")]
+pub(crate) fn kinds(doc: &Value) -> std::collections::BTreeSet<String> {
+    let list = doc["effects"].as_array().map_or(&[][..], Vec::as_slice);
+    let through = |e: &&Value| e["enabled"] != false && e.get("text").is_none();
+    list.iter()
+        .filter(through)
+        .filter_map(|e| Some(e["kind"].as_str()?.to_owned()))
+        .collect()
 }
 /// The effects of an admitted document that show, in its order. `host` says what a node is.
 pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effect> {
@@ -128,23 +157,47 @@ pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effe
             _ => ("#ffffff", e["blend"] == "additive"),
         };
         let (frame, kind) = match e["kind"].as_str() {
-            Some("particles") => (place, Kind::Particles { emitter: emitter(e), mark: mark(e, "sprite", "disc") }),
+            Some("particles") => (
+                place,
+                Kind::Particles {
+                    emitter: emitter(e),
+                    mark: mark(e, "sprite", "disc"),
+                },
+            ),
             Some("decals") => {
                 let n = triple(e, "normal", V::Y).normalize();
                 let turned = DQuat::from_rotation_z(number(e, "rotation", 0.) * PI / 180.);
                 let laid = facing(n) * turned;
                 let [w, h] = pair(e, "size", [1., 1.]);
-                let kind = Kind::Decal { half: [w / 2., h / 2.], mark: mark(e, "pattern", "soft"), seed: seed % 1024. / 1024. };
-                (place * DAffine3::from_rotation_translation(laid, at + n * 0.003), kind)
+                let kind = Kind::Decal {
+                    half: [w / 2., h / 2.],
+                    mark: mark(e, "pattern", "soft"),
+                    seed: seed % 1024. / 1024.,
+                };
+                (
+                    place * DAffine3::from_rotation_translation(laid, at + n * 0.003),
+                    kind,
+                )
             }
             // What it says is a picture that a host has to draw.
             Some("billboards") if e.get("text").is_some() => continue,
             Some("billboards") => {
                 let half = number(e, "size", 1.) / 2.;
-                (moved, Kind::Sign { half: [half; 2], mark: mark(e, "icon", "disc") })
+                (
+                    moved,
+                    Kind::Sign {
+                        half: [half; 2],
+                        mark: mark(e, "icon", "disc"),
+                    },
+                )
             }
             Some("trails") => {
-                let kind = Kind::Trail { segments: number(e, "segments", 32.) as usize, duration: number(e, "duration", 1.), width: number(e, "width", 0.1), node: place.translation };
+                let kind = Kind::Trail {
+                    segments: number(e, "segments", 32.) as usize,
+                    duration: number(e, "duration", 1.),
+                    width: number(e, "width", 0.1),
+                    node: place.translation,
+                };
                 (DAffine3::IDENTITY, kind)
             }
             Some("water") => (moved, Kind::Water(sea(e))),
@@ -164,8 +217,17 @@ pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effe
                 let Some(first) = node.and_then(|node| node.first) else {
                     continue;
                 };
-                let shell = first.clone().around(place.translation, number(e, "scale", 1.08));
-                (place, Kind::Rim { shell: Box::new(shell), strength: number(e, "intensity", 1.), power: number(e, "power", 2.) })
+                let shell = first
+                    .clone()
+                    .around(place.translation, number(e, "scale", 1.08));
+                (
+                    place,
+                    Kind::Rim {
+                        shell: Box::new(shell),
+                        strength: number(e, "intensity", 1.),
+                        power: number(e, "power", 2.),
+                    },
+                )
             }
         };
         let effect = Effect {
@@ -179,22 +241,35 @@ pub(crate) fn read<'a>(doc: &Value, host: impl Fn(&str) -> Host<'a>) -> Vec<Effe
         effects.push((effect, shows));
     }
     if let Some(budget) = doc["effectLimits"]["maxParticles"].as_u64() {
-        let first = |id: &str| list.iter().find(|e| e["id"] == id).map_or(0., |e| number(e, "priority", 0.));
+        let first = |id: &str| {
+            list.iter()
+                .find(|e| e["id"] == id)
+                .map_or(0., |e| number(e, "priority", 0.))
+        };
         let mut emitters: Vec<_> = effects
             .iter_mut()
             .filter_map(|(effect, _)| match &mut effect.kind {
-                Kind::Particles { emitter, .. } => Some((effect.id.as_str(), first(&effect.id), emitter)),
+                Kind::Particles { emitter, .. } => {
+                    Some((effect.id.as_str(), first(&effect.id), emitter))
+                }
                 _ => None,
             })
             .collect();
         share(&mut emitters, budget as u32);
     }
     // What its node hides has had its share of that all the same.
-    effects.into_iter().filter_map(|(effect, shows)| shows.then_some(effect)).collect()
+    effects
+        .into_iter()
+        .filter_map(|(effect, shows)| shows.then_some(effect))
+        .collect()
 }
 /// The turn that takes the third axis there, by the shortest way, as Three has it.
 fn facing(n: V) -> DQuat {
     let r = n.z + 1.;
-    let q = if r < 1e-8 { DQuat::from_xyzw(0., -1., 0., 0.) } else { DQuat::from_xyzw(-n.y, n.x, 0., r) };
+    let q = if r < 1e-8 {
+        DQuat::from_xyzw(0., -1., 0., 0.)
+    } else {
+        DQuat::from_xyzw(-n.y, n.x, 0., r)
+    };
     q.normalize()
 }

@@ -159,7 +159,10 @@ impl Scene {
     }
     /// How far what shows is at each pixel, where there is water before the surfaces.
     fn afloat(&self, frame: &Frame) -> Option<Vec<f32>> {
-        let wet = self.effects.iter().any(|e| matches!(e.kind, layers::Kind::Water(_)));
+        let wet = self
+            .effects
+            .iter()
+            .any(|e| matches!(e.kind, layers::Kind::Water(_)));
         let view = self.view(frame.width, frame.height);
         let (cx, cy) = (f64::from(frame.width) * 0.5, f64::from(frame.height) * 0.5);
         let away = |(i, &depth): (usize, &f32)| {
@@ -167,7 +170,11 @@ impl Scene {
             let (px, py) = (f64::from(x) + 0.5 - cx, cy - (f64::from(y) + 0.5));
             let (ray, _) = self.through(px + self.aside[0], py + self.aside[1], view);
             let slant = ray.direction.dot(self.camera.forward);
-            let end = if depth > 0. { f64::from(depth) } else { self.camera.far };
+            let end = if depth > 0. {
+                f64::from(depth)
+            } else {
+                self.camera.far
+            };
             let reach = [self.camera.near / slant, end / slant];
             let water = self.crossed.water(&self.effects, ray, reach);
             water.map_or(depth, |t| (t * slant) as f32)

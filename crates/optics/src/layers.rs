@@ -5,10 +5,10 @@
 //! and no fog is over it. A ray goes through all that it meets before a surface, the furthest first.
 use crate::particles::{Emitter, History};
 use crate::scene::{Camera, Object};
-use crate::trace::Ray;
+use crate::trace::{BIAS, Ray};
 use crate::tree;
 use glam::{DAffine3, DMat3, DVec2, DVec3 as V, IVec2};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, f64::consts::TAU};
 
 /// What is fainter than this is not there.
 const FAINT: f64 = 0.003;
@@ -53,16 +53,35 @@ pub(crate) struct Mist {
 }
 #[derive(PartialEq, Debug)]
 pub(crate) enum Kind {
-    Particles { emitter: Emitter, mark: Mark },
+    Particles {
+        emitter: Emitter,
+        mark: Mark,
+    },
     /// Half of its sides, in its own frame, where it lies in the plane of the first two axes.
-    Decal { half: [f64; 2], mark: Mark, seed: f64 },
+    Decal {
+        half: [f64; 2],
+        mark: Mark,
+        seed: f64,
+    },
     /// Half of its sides, before the scale of its node.
-    Sign { half: [f64; 2], mark: Mark },
-    Trail { segments: usize, duration: f64, width: f64, node: V },
+    Sign {
+        half: [f64; 2],
+        mark: Mark,
+    },
+    Trail {
+        segments: usize,
+        duration: f64,
+        width: f64,
+        node: V,
+    },
     Water(Sea),
     Mist(Mist),
     /// The surface that is around the one of its node.
-    Rim { shell: Box<Object>, strength: f64, power: f64 },
+    Rim {
+        shell: Box<Object>,
+        strength: f64,
+        power: f64,
+    },
 }
 /// One of the effects of a document that show.
 #[derive(PartialEq, Debug)]
@@ -79,7 +98,10 @@ pub(crate) struct Effect {
 impl Effect {
     /// Whether it is another one at another moment.
     pub fn moves(&self) -> bool {
-        !matches!(self.kind, Kind::Decal { .. } | Kind::Sign { .. } | Kind::Rim { .. })
+        !matches!(
+            self.kind,
+            Kind::Decal { .. } | Kind::Sign { .. } | Kind::Rim { .. }
+        )
     }
 }
 /// Where the nodes that leave a trail have been, by the trail.
@@ -158,15 +180,27 @@ impl Mark {
 }
 
 impl Sea {
+    /// Where a train of waves is at a moment, within a turn.
+    pub fn turned(&self, wave: &[f64; 4], time: f64) -> f64 {
+        (wave[3] + time * self.speed * (9.81 * wave[0].hypot(wave[1])).sqrt()) % TAU
+    }
     fn turn(&self, wave: &[f64; 4], x: f64, z: f64, time: f64) -> f64 {
-        wave[0] * x + wave[1] * z + time * self.speed * (9.81 * wave[0].hypot(wave[1])).sqrt() + wave[3]
+        wave[0] * x + wave[1] * z + self.turned(wave, time)
     }
     fn high(&self, x: f64, z: f64, time: f64) -> f64 {
-        self.waves.iter().map(|w| w[2] * self.turn(w, x, z, time).sin()).sum()
+        self.waves
+            .iter()
+            .map(|w| w[2] * self.turn(w, x, z, time).sin())
+            .sum()
     }
     /// Up from the water, in its own frame.
     fn up(&self, x: f64, z: f64, time: f64) -> V {
-        let slope = |k: usize| -> f64 { self.waves.iter().map(|w| w[2] * w[k] * self.turn(w, x, z, time).cos()).sum() };
+        let slope = |k: usize| -> f64 {
+            self.waves
+                .iter()
+                .map(|w| w[2] * w[k] * self.turn(w, x, z, time).cos())
+                .sum()
+        };
         V::new(-slope(0), 1., -slope(1))
     }
     /// Where a ray of its own frame first meets it from above: how far, and the shares of the corners of the triangle that is
@@ -191,7 +225,8 @@ impl Sea {
         let n = f64::from(self.segments);
         let last = self.segments as i64 - 1;
         let cell = DVec2::new(w / n, l / n);
-        let place = |t: f64| (DVec2::new(o.x + t * d.x + w / 2., o.z + t * d.z + l / 2.) / cell).floor();
+        let place =
+            |t: f64| (DVec2::new(o.x + t * d.x + w / 2., o.z + t * d.z + l / 2.) / cell).floor();
         let start = place(from);
         let mut at = [start.x as i64, start.y as i64].map(|k| k.clamp(0, last));
         let way = [d.x, d.z];
@@ -204,12 +239,18 @@ impl Sea {
             if way[k] == 0. {
                 return f64::INFINITY;
             }
-            let line = (at + i64::from(way[k] > 0.)) as f64 * [cell.x, cell.y][k] - self.size[k] / 2.;
+            let line =
+                (at + i64::from(way[k] > 0.)) as f64 * [cell.x, cell.y][k] - self.size[k] / 2.;
             (line - [o.x, o.z][k]) / way[k]
         };
         loop {
             let [i, j] = at;
-            let (a, b, c, e) = (corner(i, j), corner(i, j + 1), corner(i + 1, j + 1), corner(i + 1, j));
+            let (a, b, c, e) = (
+                corner(i, j),
+                corner(i, j + 1),
+                corner(i + 1, j + 1),
+                corner(i + 1, j),
+            );
             let met = [[a, b, e], [b, c, e]]
                 .into_iter()
                 .filter_map(|corners| {
@@ -237,12 +278,23 @@ impl Sea {
         let mirrored = 0.02 + 0.98 * (1. - c).powi(5);
         // Each colour fades towards that of the deep, the more the longer the way down is.
         let left = ((self.deep - 1.) * (self.depth / c * 0.35)).exp();
-        let sky = self.horizon.lerp(self.sky, (2. * n.dot(v) * n - v).y.clamp(0., 1.));
+        let sky = self
+            .horizon
+            .lerp(self.sky, (2. * n.dot(v) * n - v).y.clamp(0., 1.));
         let crest = smooth(0.55, 1., high / self.tall.max(1e-4) * 0.5 + 0.5);
-        let foam = self.foam * crest * smooth(0.35, 0.7, cloud(DVec2::new(place.x, place.z) * 3. + time * 0.2));
+        let foam = self.foam
+            * crest
+            * smooth(
+                0.35,
+                0.7,
+                cloud(DVec2::new(place.x, place.z) * 3. + time * 0.2),
+            );
         let body = self.deep + (self.color - self.deep) * left;
         let hides = self.opacity * (1. - 0.6 * left.y);
-        (body.lerp(sky, mirrored) + foam, (hides + (1. - hides) * mirrored + foam).clamp(0., 1.))
+        (
+            body.lerp(sky, mirrored) + foam,
+            (hides + (1. - hides) * mirrored + foam).clamp(0., 1.),
+        )
     }
 }
 /// How far along a line a triangle is, the shares of its corners there, and whether it is seen from its front.
@@ -257,7 +309,8 @@ fn pierced(o: V, d: V, [a, b, c]: [V; 3]) -> Option<(f64, V, bool)> {
     let q = r.cross(e);
     let (u, v) = (r.dot(g) / det, d.dot(q) / det);
     // As wide as what another one of the same surface leaves out.
-    (u >= -1e-9 && v >= -1e-9 && u + v <= 1. + 1e-9).then(|| (f.dot(q) / det, V::new(1. - u - v, u, v), det > 0.))
+    (u >= -1e-9 && v >= -1e-9 && u + v <= 1. + 1e-9)
+        .then(|| (f.dot(q) / det, V::new(1. - u - v, u, v), det > 0.))
 }
 
 impl Mist {
@@ -278,8 +331,16 @@ impl Mist {
         let sum: f64 = (0..24)
             .map(|k| {
                 let p = o + d * (from + (f64::from(k) + 0.5) * part);
-                let thick = 1. + self.noise * (cloud(DVec2::new(p.x, p.z) * 0.8 + p.y * 0.3 + self.seed + time * 0.05) * 2. - 1.);
-                let lit = 1. + self.shafts * 3. * facing * noise(DVec2::new(p.dot(across), p.dot(over)) * 2.5);
+                let thick = 1.
+                    + self.noise
+                        * (cloud(DVec2::new(p.x, p.z) * 0.8 + p.y * 0.3 + self.seed + time * 0.05)
+                            * 2.
+                            - 1.);
+                let lit = 1.
+                    + self.shafts
+                        * 3.
+                        * facing
+                        * noise(DVec2::new(p.dot(across), p.dot(over)) * 2.5);
                 thick.max(0.) * lit * self.dense * part
             })
             .sum();
@@ -288,23 +349,49 @@ impl Mist {
 }
 
 /// Something that a ray may go through, of the effect of that rank.
-enum Item {
+#[derive(PartialEq, Debug)]
+pub(crate) enum Item {
     /// A square that faces the eye, half as wide as this along the picture and up it.
-    Square { at: V, half: [f64; 2], mark: Mark, seed: f64, light: V, share: f64 },
+    Square {
+        at: V,
+        half: [f64; 2],
+        mark: Mark,
+        seed: f64,
+        light: V,
+        share: f64,
+    },
     /// One that lies there: what tells where a point of its plane is along its two sides.
-    Laid { at: V, normal: V, across: V, up: V, mark: Mark, seed: f64, light: V, share: f64 },
-    Piece { corners: [V; 3], fades: V },
-    Sea { inverse: DAffine3 },
-    Mist { inverse: DAffine3 },
+    Laid {
+        at: V,
+        normal: V,
+        across: V,
+        up: V,
+        mark: Mark,
+        seed: f64,
+        light: V,
+        share: f64,
+    },
+    Piece {
+        corners: [V; 3],
+        fades: V,
+    },
+    Sea {
+        inverse: DAffine3,
+    },
+    Mist {
+        inverse: DAffine3,
+    },
     Rim,
 }
 /// All that a ray may cross at a moment, for the eye that sees it.
 #[derive(Default)]
 pub(crate) struct Crossed {
-    items: Vec<(usize, Item)>,
+    pub items: Vec<(usize, Item)>,
+    /// The box that holds each of them.
+    pub bounds: Vec<(V, V)>,
     nodes: Vec<tree::Node>,
     order: Vec<u32>,
-    time: f64,
+    pub time: f64,
     right: V,
     up: V,
     forward: V,
@@ -320,12 +407,17 @@ struct Crossing {
 impl Crossed {
     /// A trail remembers from a call to the next, in `memory`.
     pub fn new(effects: &[Effect], camera: &Camera, time: f64, memory: &mut Memory) -> Self {
-        let mut all = Self { time, right: camera.right, up: camera.up, forward: camera.forward, ..Self::default() };
-        let mut bounds = Vec::new();
+        let mut all = Self {
+            time,
+            right: camera.right,
+            up: camera.up,
+            forward: camera.forward,
+            ..Self::default()
+        };
         for (rank, effect) in effects.iter().enumerate() {
             let mut add = |item, low, high| {
                 all.items.push((rank, item));
-                bounds.push((low, high));
+                all.bounds.push((low, high));
             };
             let frame = &effect.frame;
             match &effect.kind {
@@ -334,35 +426,91 @@ impl Crossed {
                     for p in emitter.alive(time) {
                         let at = frame.transform_point3(p.at);
                         let reach = V::splat(p.size * std::f64::consts::FRAC_1_SQRT_2);
-                        let item = Item::Square { at, half: [p.size / 2.; 2], mark: *mark, seed: first + p.color.x, light: light(p.color), share: p.alpha };
+                        let item = Item::Square {
+                            at,
+                            half: [p.size / 2.; 2],
+                            mark: *mark,
+                            seed: first + p.color.x,
+                            light: light(p.color),
+                            share: p.alpha,
+                        };
                         add(item, at - reach, at + reach);
                     }
                 }
                 Kind::Sign { half: [w, h], mark } => {
-                    let half = [w * frame.matrix3.x_axis.length(), h * frame.matrix3.y_axis.length()];
+                    let half = [
+                        w * frame.matrix3.x_axis.length(),
+                        h * frame.matrix3.y_axis.length(),
+                    ];
                     let reach = V::splat(half[0].hypot(half[1]));
                     let at = frame.translation;
-                    add(Item::Square { at, half, mark: *mark, seed: 0., light: effect.color, share: effect.opacity }, at - reach, at + reach);
+                    add(
+                        Item::Square {
+                            at,
+                            half,
+                            mark: *mark,
+                            seed: 0.,
+                            light: effect.color,
+                            share: effect.opacity,
+                        },
+                        at - reach,
+                        at + reach,
+                    );
                 }
-                Kind::Decal { half: [w, h], mark, seed } => {
-                    let (x, y, at) = (frame.matrix3.x_axis * *w, frame.matrix3.y_axis * *h, frame.translation);
+                Kind::Decal {
+                    half: [w, h],
+                    mark,
+                    seed,
+                } => {
+                    let (x, y, at) = (
+                        frame.matrix3.x_axis * *w,
+                        frame.matrix3.y_axis * *h,
+                        frame.translation,
+                    );
                     let normal = x.cross(y).normalize();
                     let (across, up) = (y.cross(normal), normal.cross(x));
                     let reach = x.abs() + y.abs();
-                    let item = Item::Laid { at, normal, across: across / across.dot(x), up: up / up.dot(y), mark: *mark, seed: *seed, light: effect.color, share: effect.opacity };
+                    let item = Item::Laid {
+                        at,
+                        normal,
+                        across: across / across.dot(x),
+                        up: up / up.dot(y),
+                        mark: *mark,
+                        seed: *seed,
+                        light: effect.color,
+                        share: effect.opacity,
+                    };
                     add(item, at - reach, at + reach);
                 }
-                Kind::Trail { segments, duration, width, node } => {
+                Kind::Trail {
+                    segments,
+                    duration,
+                    width,
+                    node,
+                } => {
                     let history = memory.entry(effect.id.clone()).or_default();
                     history.push(time, *node, *segments, *duration);
                     let level = camera.ortho.is_some();
-                    let ribbon = history.ribbon(time, *width, *duration, |at| if level { -camera.forward } else { camera.eye - at });
+                    let ribbon = history.ribbon(time, *width, *duration, |at| {
+                        if level {
+                            -camera.forward
+                        } else {
+                            camera.eye - at
+                        }
+                    });
                     for pair in ribbon.windows(2) {
                         let [(a, u, f), (b, v, g)] = [pair[0], pair[1]];
                         let [left, right, next, over] = [a - u, a + u, b - v, b + v];
-                        for (corners, fades) in [([left, right, next], V::new(f, f, g)), ([right, over, next], V::new(f, g, g))] {
+                        for (corners, fades) in [
+                            ([left, right, next], V::new(f, f, g)),
+                            ([right, over, next], V::new(f, g, g)),
+                        ] {
                             let [p, q, r] = corners;
-                            add(Item::Piece { corners, fades }, p.min(q).min(r), p.max(q).max(r));
+                            add(
+                                Item::Piece { corners, fades },
+                                p.min(q).min(r),
+                                p.max(q).max(r),
+                            );
                         }
                     }
                 }
@@ -370,11 +518,23 @@ impl Crossed {
                     let tall = sea.waves.iter().map(|w| w[2].abs()).sum::<f64>();
                     let half = V::new(sea.size[0] / 2., tall, sea.size[1] / 2.);
                     let (low, high) = boxed(frame, half);
-                    add(Item::Sea { inverse: frame.inverse() }, low, high);
+                    add(
+                        Item::Sea {
+                            inverse: frame.inverse(),
+                        },
+                        low,
+                        high,
+                    );
                 }
                 Kind::Mist(mist) => {
                     let (low, high) = boxed(frame, mist.half);
-                    add(Item::Mist { inverse: frame.inverse() }, low, high);
+                    add(
+                        Item::Mist {
+                            inverse: frame.inverse(),
+                        },
+                        low,
+                        high,
+                    );
                 }
                 Kind::Rim { shell, .. } => {
                     let (low, high) = shell.bounds();
@@ -384,7 +544,7 @@ impl Crossed {
         }
         // What is there no more is not remembered.
         memory.retain(|id, _| effects.iter().any(|effect| effect.id == *id));
-        (all.nodes, all.order) = tree::build(&bounds, 2, 48);
+        (all.nodes, all.order) = tree::build(&all.bounds, 2, 48);
         all
     }
     pub fn none(&self) -> bool {
@@ -392,10 +552,24 @@ impl Crossed {
     }
 
     /// What a ray goes through between two distances, `straight` if it still comes from the eye as it was sent.
-    fn crossed(&self, effects: &[Effect], ray: Ray, [low, high]: [f64; 2], straight: bool) -> Vec<Crossing> {
+    fn crossed(
+        &self,
+        effects: &[Effect],
+        ray: Ray,
+        [low, high]: [f64; 2],
+        straight: bool,
+    ) -> Vec<Crossing> {
         let mut met = Vec::new();
-        let by = V::from_array(ray.direction.to_array().map(|d| 1. / if d == 0. { 1e-300 } else { d }));
-        let mut jobs = if self.nodes.is_empty() { vec![] } else { vec![0] };
+        let by = V::from_array(
+            ray.direction
+                .to_array()
+                .map(|d| 1. / if d == 0. { 1e-300 } else { d }),
+        );
+        let mut jobs = if self.nodes.is_empty() {
+            vec![]
+        } else {
+            vec![0]
+        };
         while let Some(k) = jobs.pop() {
             let node = &self.nodes[k];
             let (a, b) = ((node.lo - ray.origin) * by, (node.hi - ray.origin) * by);
@@ -410,10 +584,24 @@ impl Crossed {
             for &rank in &self.order[start..start + node.count as usize] {
                 let (of, item) = &self.items[rank as usize];
                 let effect = &effects[*of];
-                if let Some((t, light, share)) = self.shows(effect, item, ray, [low, high], straight)
-                    && share >= FAINT
+                // Each side of a shell that looks this way, and one place of anything else.
+                let mut from = low;
+                while let Some((t, light, share)) =
+                    self.shows(effect, item, ray, [from, high], straight)
                 {
-                    met.push(Crossing { t, rank, light, share, adds: effect.adds });
+                    if share >= FAINT {
+                        met.push(Crossing {
+                            t,
+                            rank,
+                            light,
+                            share,
+                            adds: effect.adds,
+                        });
+                    }
+                    if !matches!(item, Item::Rim) {
+                        break;
+                    }
+                    from = t + BIAS;
                 }
             }
         }
@@ -423,28 +611,61 @@ impl Crossed {
     }
     /// The light that comes along a ray past all of this, `light` where it ends. `takes` is what the body that the ray is in
     /// takes of each colour for a metre.
-    pub fn over(&self, effects: &[Effect], ray: Ray, reach: [f64; 2], straight: bool, takes: V, light: V) -> V {
-        self.crossed(effects, ray, reach, straight).iter().fold(light, |behind, m| {
-            let own = m.light * m.share * (-m.t * takes).exp();
-            own + if m.adds { behind } else { behind * (1. - m.share) }
-        })
+    pub fn over(
+        &self,
+        effects: &[Effect],
+        ray: Ray,
+        reach: [f64; 2],
+        straight: bool,
+        takes: V,
+        light: V,
+    ) -> V {
+        self.crossed(effects, ray, reach, straight)
+            .iter()
+            .fold(light, |behind, m| {
+                let own = m.light * m.share * (-(m.t - reach[0]) * takes).exp();
+                own + if m.adds {
+                    behind
+                } else {
+                    behind * (1. - m.share)
+                }
+            })
     }
     /// How far the nearest water is that a ray goes into.
     pub fn water(&self, effects: &[Effect], ray: Ray, [low, high]: [f64; 2]) -> Option<f64> {
         let near = |(of, item): &(usize, Item)| match (item, &effects[*of].kind) {
             (Item::Sea { inverse }, Kind::Water(sea)) => sea
-                .meets(inverse.transform_point3(ray.origin), inverse.transform_vector3(ray.direction), [low, high], self.time)
+                .meets(
+                    inverse.transform_point3(ray.origin),
+                    inverse.transform_vector3(ray.direction),
+                    [low, high],
+                    self.time,
+                )
                 .map(|(t, ..)| t),
             _ => None,
         };
         self.items.iter().filter_map(near).min_by(f64::total_cmp)
     }
 
-    fn shows(&self, effect: &Effect, item: &Item, ray: Ray, [low, high]: [f64; 2], straight: bool) -> Option<(f64, V, f64)> {
+    fn shows(
+        &self,
+        effect: &Effect,
+        item: &Item,
+        ray: Ray,
+        [low, high]: [f64; 2],
+        straight: bool,
+    ) -> Option<(f64, V, f64)> {
         let (o, d) = (ray.origin, ray.direction);
         let within = |t: f64| (t >= low && t < high).then_some(t);
         match item {
-            &Item::Square { at, half, mark, seed, light, share } => {
+            &Item::Square {
+                at,
+                half,
+                mark,
+                seed,
+                light,
+                share,
+            } => {
                 // It faces the picture; seen in a mirror or through glass, whoever looks.
                 let (normal, across, up) = if straight {
                     (self.forward, self.right, self.up)
@@ -457,39 +678,75 @@ impl Crossed {
                 let q = DVec2::new(p.dot(across) / half[0], p.dot(up) / half[1]);
                 (q.abs().max_element() <= 1.).then(|| (t, light, share * mark.at(q, seed)))
             }
-            &Item::Laid { at, normal, across, up, mark, seed, light, share } => {
+            &Item::Laid {
+                at,
+                normal,
+                across,
+                up,
+                mark,
+                seed,
+                light,
+                share,
+            } => {
                 let falls = d.dot(normal);
-                let t = within(if falls == 0. { f64::NAN } else { (at - o).dot(normal) / falls })?;
+                let t = within(if falls == 0. {
+                    f64::NAN
+                } else {
+                    (at - o).dot(normal) / falls
+                })?;
                 let p = o + d * t - at;
                 let q = DVec2::new(p.dot(across), p.dot(up));
                 (q.abs().max_element() <= 1.).then(|| (t, light, share * mark.at(q, seed)))
             }
             Item::Piece { corners, fades } => {
                 let (t, shares, _) = pierced(o, d, *corners)?;
-                Some((within(t)?, effect.color, shares.dot(*fades) * effect.opacity))
+                Some((
+                    within(t)?,
+                    effect.color,
+                    shares.dot(*fades) * effect.opacity,
+                ))
             }
             Item::Sea { inverse } => {
-                let Kind::Water(sea) = &effect.kind else { return None };
+                let Kind::Water(sea) = &effect.kind else {
+                    return None;
+                };
                 let (from, along) = (inverse.transform_point3(o), inverse.transform_vector3(d));
                 let (t, corners, shares) = sea.meets(from, along, [low, high], self.time)?;
                 // What is told at its corners is even across a triangle.
                 let turned: DMat3 = effect.frame.matrix3;
                 let up = |c: V| (turned * sea.up(c.x, c.z, self.time)).normalize();
-                let n = up(corners[0]) * shares.x + up(corners[1]) * shares.y + up(corners[2]) * shares.z;
+                let n = up(corners[0]) * shares.x
+                    + up(corners[1]) * shares.y
+                    + up(corners[2]) * shares.z;
                 let place = from + along * t;
                 let (light, share) = sea.shows(n.normalize(), -d, o + d * t, place.y, self.time);
                 Some((t, light, share))
             }
             Item::Mist { inverse } => {
-                let Kind::Mist(mist) = &effect.kind else { return None };
+                let Kind::Mist(mist) = &effect.kind else {
+                    return None;
+                };
                 let along = inverse.transform_vector3(d);
                 let long = along.length();
-                let (t, share) = mist.hides(inverse.transform_point3(o), along / long, [low * long, high * long], self.time)?;
+                let (t, share) = mist.hides(
+                    inverse.transform_point3(o),
+                    along / long,
+                    [low * long, high * long],
+                    self.time,
+                )?;
                 Some((t / long, effect.color, share))
             }
             Item::Rim => {
-                let Kind::Rim { shell, strength, power } = &effect.kind else { return None };
-                let c = shell.intersect(ray, low, high)?;
+                let Kind::Rim {
+                    shell,
+                    strength,
+                    power,
+                } = &effect.kind
+                else {
+                    return None;
+                };
+                // The shell of something flat is where that is, and shows before it.
+                let c = shell.intersect(ray, low, high + 1e-6 * high.clamp(1., 1e9))?;
                 let f = (1. - c.shading.dot(d).abs().min(1.)).powf(*power) * strength;
                 Some((c.t, effect.color * f, f.min(1.)))
             }

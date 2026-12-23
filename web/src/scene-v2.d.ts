@@ -60,8 +60,7 @@ export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;
-  /** Draws one frame. `time` (seconds) drives effects deterministically; default is time since mount. */
-  /** Time in seconds for stateless effects and grain; omitted uses elapsed time since mount. History-dependent post effects are not rewound. */
+  /** Draws one frame, as it is at `time`, in seconds: its effects and its grain. Without one, as long after the mount as it is. What a trail or a motion blur keeps of the frames before is not rewound. */
   render(time?:number):void;
   fit():boolean;
 };

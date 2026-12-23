@@ -685,6 +685,9 @@ pub(crate) struct Scene {
     /// What a ray goes through on its way, as the document says it, and where that is at the moment of the picture.
     pub effects: Vec<Effect>,
     pub crossed: Crossed,
+    /// The kinds of its effects, whether their nodes show or not.
+    #[cfg(feature = "gpu")]
+    pub kinds: BTreeSet<String>,
     /// Authored fields this path does not draw, one `path: reason` each.
     pub unrendered: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
@@ -699,6 +702,13 @@ impl Scene {
     /// What its effects are at a moment. Those that remember find it in `memory`.
     pub fn moment(&mut self, seconds: f64, memory: &mut Memory) {
         self.crossed = Crossed::new(&self.effects, &self.camera, seconds, memory);
+    }
+
+    /// Whether a ray goes through the same things as in another picture.
+    pub fn goes_through_the_same(&self, other: &Self) -> bool {
+        let (ours, theirs) = (&self.crossed, &other.crossed);
+        let still = ours.time == theirs.time || !self.effects.iter().any(Effect::moves);
+        self.effects == other.effects && ours.items == theirs.items && still
     }
 
     pub fn parse(source: &str) -> Result<Self> {
@@ -832,6 +842,8 @@ impl Scene {
         });
         Ok(Self {
             unrendered: unrendered::list(&doc, &objects),
+            #[cfg(feature = "gpu")]
+            kinds: authored::kinds(&doc),
             effects,
             crossed: Crossed::default(),
             post,

@@ -5,7 +5,8 @@ use std::f64::consts::TAU;
 
 /// 32-bit hash of three whole numbers.
 pub(crate) fn hash(a: u32, b: u32, c: u32) -> u32 {
-    let mut h = a.wrapping_mul(0x9e37_79b1) ^ b.wrapping_mul(0x85eb_ca6b) ^ c.wrapping_mul(0xc2b2_ae35);
+    let mut h =
+        a.wrapping_mul(0x9e37_79b1) ^ b.wrapping_mul(0x85eb_ca6b) ^ c.wrapping_mul(0xc2b2_ae35);
     h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
     h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
     h ^ (h >> 16)
@@ -25,7 +26,9 @@ pub(crate) enum Source {
     Cone(f64),
 }
 /// Numbers or colours at even steps of a life.
-pub(crate) fn curve<T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f64, Output = T>>(
+pub(crate) fn curve<
+    T: Copy + std::ops::Add<Output = T> + std::ops::Sub<Output = T> + std::ops::Mul<f64, Output = T>,
+>(
     steps: &[T],
     life: f64,
 ) -> T {
@@ -143,14 +146,24 @@ impl History {
         self.places.drain(..extra);
     }
     /// The ribbon along it, turned to the eye: its middle, half its width across the view, and what is left of it there.
-    pub fn ribbon(&self, t: f64, width: f64, duration: f64, eye: impl Fn(V) -> V) -> Vec<(V, V, f64)> {
+    pub fn ribbon(
+        &self,
+        t: f64,
+        width: f64,
+        duration: f64,
+        eye: impl Fn(V) -> V,
+    ) -> Vec<(V, V, f64)> {
         let place = |i: usize| self.places[i.min(self.places.len() - 1)].1;
         self.places
             .iter()
             .enumerate()
             .map(|(i, &(then, at))| {
                 let side = (place(i + 1) - place(i.saturating_sub(1))).cross(eye(at));
-                let side = if side.length() > 1e-9 { side.normalize() } else { V::Y };
+                let side = if side.length() > 1e-9 {
+                    side.normalize()
+                } else {
+                    V::Y
+                };
                 let fades = (1. - (t - then) / duration).clamp(0., 1.);
                 (at, side * (width / 2. * fades), fades)
             })
@@ -161,14 +174,57 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
+    /// What JavaScript gives, whose numbers are doubles cut to 32 bits: what the page sends is what the tracer sends.
     #[test]
-    fn a_page_and_the_tracer_draw_the_same_particles() {
-        let doc: Value = serde_json::from_str(include_str!("../tests/fixtures/effects-reference.json")).unwrap();
-        for case in doc["hashes"].as_array().unwrap() {
-            let [a, b, c, told] = std::array::from_fn(|k| case[k].as_u64().unwrap() as u32);
-            assert_eq!(hash(a, b, c), told);
+    fn the_draws_are_those_of_a_page_whatever_their_rank() {
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-7, "{a} for {b}");
+        near(rand(11, 3, 2), 0.330_556_999_891_996_4);
+        near(rand(u32::MAX, u32::MAX, 7), 0.885_444_588_726_386_4);
+        // After four thousand million of them their ranks start again.
+        let stream = Emitter {
+            seed: 7,
+            rate: 3000.,
+            lifetime: 1.,
+            count: 3000,
+            position: V::ZERO,
+            source: Source::Box(V::ONE),
+            direction: V::Y,
+            speed: [0., 0.],
+            gravity: V::ZERO,
+            sizes: vec![1., 1.],
+            alphas: vec![1., 1.],
+            colors: vec![V::ONE; 2],
+        };
+        let alive: Vec<_> = stream.alive(4_294_967_298. / 3000. + 0.0001).collect();
+        assert_eq!(alive.len(), 3000);
+        let theirs = [
+            V::new(-0.336_590_170_9, 0.990_871_131_4, -0.366_175_860_2),
+            V::new(0.718_974_769_1, 0.313_089_460_1, -0.074_372_217_1),
+            V::new(-0.904_892_444_6, -0.409_456_551_1, -0.308_558_404_4),
+        ];
+        for (ours, theirs) in alive.iter().zip(theirs) {
+            assert!((ours.at - theirs).length() < 1e-6, "{:?}", ours.at);
         }
+    }
+    #[test]
+    fn a_trail_keeps_so_many_places_and_none_that_is_older_than_it_lasts() {
+        let mut history = History::default();
+        let along = |t: f64| V::X * t;
+        for k in 0..20 {
+            history.push(f64::from(k) / 10., along(f64::from(k)), 4, 1.);
+        }
+        let shown = |h: &History, t: f64| h.ribbon(t, 1., 1., |_| V::Z);
+        let ribbon = shown(&history, 1.9);
+        assert_eq!(ribbon.len(), 4);
+        assert_eq!(ribbon[3], (along(19.), V::NEG_Y * 0.5, 1.));
+        assert!((ribbon[0].2 - 0.7).abs() < 1e-9);
+        // The same moment again is another place of it, and one before it starts it again.
+        history.push(1.9, V::Y, 4, 1.);
+        assert_eq!(shown(&history, 1.9)[3].0, V::Y);
+        history.push(2.75, V::Z, 4, 1.);
+        assert_eq!(shown(&history, 2.75).len(), 3);
+        history.push(0.5, V::Z, 4, 1.);
+        assert_eq!(shown(&history, 0.5).len(), 1);
     }
 }

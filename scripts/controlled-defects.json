@@ -17227,7 +17227,7 @@
    "id": "rays-tree-without-a-bottom",
    "issue": 364,
    "why": "A tree of the page goes deeper than what a ray keeps in mind.",
-   "file": "web/src/rays-scene.js",
+   "file": "web/src/rays-sheet.js",
    "find": "if (many <= most * 2 ** (DEEP - 1 - deep)) for",
    "replace": "for",
    "tests": [
