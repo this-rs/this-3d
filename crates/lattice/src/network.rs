@@ -3,8 +3,7 @@
 //! sides, one quantity and the explicit scheme it is the port of
 //! `web/src/coupling-port.js`.
 
-use crate::lattice::state_codec;
-use crate::read::{Error, count, digest, finite, list, object, only, text};
+use crate::read::{Error, count, digest, finite, list, object, only, state_codec, text};
 use std::any::Any;
 use std::rc::Rc;
 use this_3d_json::Value;

@@ -1,5 +1,6 @@
-//! What both twins read the same way: numbers within bounds, objects with
-//! known fields, and the hash that names what a checkpoint belongs to.
+//! What native twins read as the web package does: numbers within bounds,
+//! objects with known fields, and the hash that names what a checkpoint
+//! belongs to.
 
 use std::fmt;
 use this_3d_json::Value;
@@ -24,6 +25,28 @@ pub fn digest(text: &str) -> String {
         b ^= b >> 13;
     }
     format!("{a:08x}{b:08x}")
+}
+
+/// What `numericStateCodec` writes for a format whose state is plain numbers.
+pub fn state_codec(format: &str) -> String {
+    format!("this-3d.numeric-state/1:{format}")
+}
+/// Whether a checkpoint is of this format, and written by the build that `producer` names.
+pub fn written_by(saved: &Value, format: &str, producer: &str) -> bool {
+    let named = |key: &str| saved.get(key).and_then(Value::text);
+    named("format") == Some(format)
+        && named("producer") == Some(producer)
+        && named("stateCodec") == Some(&state_codec(format))
+}
+/// A number as `String` writes it.
+pub fn written(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        (if value > 0. { "Infinity" } else { "-Infinity" }).to_owned()
+    } else {
+        Value::Number(value).json(false)
+    }
 }
 
 pub fn finite(value: f64, least: f64, most: f64) -> bool {

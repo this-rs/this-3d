@@ -36,3 +36,8 @@ jobs:
           cd web
           node scripts/lattice-cost.mjs
           node scripts/lattice-browser.mjs blink gecko webkit --gpu --long
+      - name: Liquids, natively and in JavaScript, and what they cost its processor
+        run: |
+          cargo run --release --locked --quiet -p this-3d-liquid --example liquid_cost
+          cd web
+          node scripts/liquid-cost.mjs

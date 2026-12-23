@@ -10,6 +10,8 @@
 // whole driving term, so a pool whose surface is level is exactly at rest.
 // This is a reference for a slow, thin, wetting film; it has no inertia,
 // surface tension, contact angle or contact-line model.
+import {cosine as cosineOf,sine as sineOf} from './portable-math.js';
+
 export const THIN_FILM_FORMAT='this-3d.thin-film/1';
 function need(condition,field){
   if(!condition)throw new RangeError('Invalid thin film '+field);
@@ -26,7 +28,7 @@ export function createThinFilm2D(options){
   need(bounded(slope,-Math.PI/2,Math.PI/2),'slope');
   need(bounded(gravity,0,100)&&bounded(viscosity,1e-7,10),'units');
   need(bounded(inflow,0,1e3),'inflow');
-  const n=nx*ny,dx=length/nx,dy=width/ny,sine=Math.sin(slope),cosine=Math.cos(slope);
+  const n=nx*ny,dx=length/nx,dy=width/ny,sine=sineOf(slope),cosine=cosineOf(slope);
   // The open part of the downhill edge is a run of whole cells. An opening
   // the grid cannot represent is refused, never rounded to something else.
   let first=0,last=-1;

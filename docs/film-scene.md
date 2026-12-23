@@ -1,5 +1,7 @@
 # Film scene: the simulated surface handed to the renderers
 
+Natively, bit for bit: [native-liquids.md](native-liquids.md).
+
 `@this-rs/3d/film-scene` (`web/presentation/film-scene.js`) turns the
 thickness a [thin film](thin-film.md) simulated into what a renderer draws,
 and gives the optics of a film of that thickness in closed form. It is

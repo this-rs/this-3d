@@ -121,6 +121,7 @@ left out. Done so far, each on its own page with its references:
 | A porous medium with lateral flow, weight, drainage, drying, hysteresis | [porous-medium.md](porous-medium.md) in three directions; it stands in the way of the film | the closed forms on that page |
 | A closure calibrated on a material | the sand of Vauclin, Khanji and Vachaud (1979), by the curves its authors measured, nothing fitted | fifteen measured points of the water table within 1.8 cm on average |
 | Convergence of the recipe | the same tray with these solvers | what the coupon drinks within 0.5 % from 48 cells on |
+| Native versions of the coupon, the recipe and the film scene | [native-liquids.md](native-liquids.md): the tray in Rust, as it was first built and with these solvers, up to the picture of it | the same bits over 1,214 cases |
 
 ## What is not qualified
 
@@ -133,5 +134,5 @@ left out. Done so far, each on its own page with its references:
   as parity of the two renderers a `SceneView` draws with — the Three mount and
   the Rust tracer, native and in WebAssembly — on the same document. Switching
   backends in a Leptos page is tested on that page's own scene, not on this one.
-- Native (Rust) versions of the coupon, the recipe and the film scene; any
-  cost on named hardware.
+- Native (Rust) versions of shallow water and of the tank; any cost on named
+  hardware.

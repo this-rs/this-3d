@@ -664,6 +664,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "this-3d-liquid"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "this-3d-json",
+ "this-3d-lattice",
+ "this-3d-optics",
+]
+
+[[package]]
 name = "this-3d-mesh-edit"
 version = "0.1.0"
 dependencies = [

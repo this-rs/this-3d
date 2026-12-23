@@ -119,4 +119,5 @@ Nineteen defects of this file, the exchange included, are now registered in
   are in [film-scene.md](film-scene.md), outside this solver.
 - Checkpoints are restored by the same format and configuration only; they
   are not part of the engine's checkpoint migration.
-- Web/Node only. No Rust counterpart, no timing claim.
+- In Rust too, bit for bit: [native-liquids.md](native-liquids.md). No timing
+  claim here.

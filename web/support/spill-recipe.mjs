@@ -4,13 +4,14 @@
 import {createCouplingNetwork} from '../src/coupling-network.js';
 import {FREE_SURFACE_FORMAT} from '../src/free-surface.js';
 import {LIQUID,alongEdge,alongWall,filmSide,mediumSide,shore,soaking,tankSide} from '../src/liquid-sides.js';
+import {cosine,sine} from '../src/portable-math.js';
 import {MEDIUM_FORMAT} from '../src/porous-medium.js';
 import {basinSide} from '../src/water-sides.js';
 
 export const SPILL={length:.6,width:.3,slope:10*Math.PI/180,nu:1e-4,density:1200,gravity:9.81,feed:1e-6,disc:{x:.3,y:.15,radius:.05},height:.012,deep:.12};
 /** `fine` cells of the tray for each 5 cm, each in `parts` × `parts` cells of the disc; `dt`, the tick of the network. */
 export function spillRecipe({fine=2,parts=2,dt=.1,layers=4,tray={},disc={},floor={},checkpoint}={}){
-  const {length,width,slope,nu,density,gravity:g,feed,height,deep}=SPILL, nx=12*fine, ny=6*fine, mu=nu*density, tilted=[g*Math.sin(slope),0,-g*Math.cos(slope)];
+  const {length,width,slope,nu,density,gravity:g,feed,height,deep}=SPILL, nx=12*fine, ny=6*fine, mu=nu*density, tilted=[g*sine(slope),0,-g*cosine(slope)];
   const nz=6*fine, wide=Math.max(3,Math.round(deep/.05*fine)), basin={nx:wide,nz,dx:deep/wide,dz:width/nz};
   const liquid={viscosity:mu,density}, period=dt;
   const sides=[
@@ -30,7 +31,7 @@ export function spillRecipe({fine=2,parts=2,dt=.1,layers=4,tray={},disc={},floor
  * and 2 mm deep, and a third of its lower edge open. `nx` cells down it, half as many across.
  */
 export function trayRecipe({nx=24,layers=nx/3,dt=.1,body={},film={},checkpoint}={}){
-  const {length,width,slope,nu,density,gravity:g,feed}=SPILL, ny=nx/2, tilted=[g*Math.sin(slope),0,-g*Math.cos(slope)];
+  const {length,width,slope,nu,density,gravity:g,feed}=SPILL, ny=nx/2, tilted=[g*sine(slope),0,-g*cosine(slope)];
   return createCouplingNetwork({dt,quantities:[{name:LIQUID,unit:'m³'}],sides:[
     filmSide({format:'this.film/1',nx,ny,length,width,slope,viscosity:nu,inflow:feed,outlet:{from:.1,to:.2},...film},{period:dt,density}),
     mediumSide({format:MEDIUM_FORMAT,nx,ny,dx:length/nx,dy:width/ny,footprint:{points:[[.25,.1],[.35,.1],[.35,.2],[.25,.2]]},thickness:2e-3,layers,porosity:.5,permeability:1e-12,viscosity:nu*density,density,gravity:tilted,closure:{kind:'brooks-corey',entry:3000,lambda:2},...body},{period:dt}),

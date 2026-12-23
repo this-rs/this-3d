@@ -46,7 +46,8 @@ function readSpec(source){
   need(Array.isArray(gravity)&&gravity.length===3&&gravity.every(v=>finite(v,-1e3,1e3)),'gravity');
   need(typeof drained==='boolean'&&finite(tolerance,1e-6,.5),'drained or tolerance');
   const size={length:nx*dx,width:ny*dy}, shape=source.footprint===undefined?null:readShape(source.footprint,'footprint',size,need);
-  return {nx,ny,dx,dy,thickness,layers,porosity,viscosity,density,compressibility,gravity:[...gravity],drained,tolerance,permeability:[...permeability],shape,
+  const {x,y,radius,points}=source.footprint??{}, footprint=shape===null?null:points?{points}:{x,y,radius};
+  return {nx,ny,dx,dy,thickness,layers,porosity,viscosity,density,compressibility,gravity:[...gravity],drained,tolerance,permeability:[...permeability],shape,footprint,
     closure:readClosure(source.closure,need),drying:source.drying===undefined?null:readClosure(source.drying,need),saturation:source.saturation??0};
 }
 
@@ -55,7 +56,7 @@ export function createPorousMedium(source,options={}){
   const spec=readSpec(source), {nx,ny,dx,dy,thickness,layers:nz,porosity,viscosity,density,compressibility,gravity,tolerance,permeability,closure,drying}=spec, dz=thickness/nz;
   const outline=spec.shape??[[0,0],[nx*dx,0],[nx*dx,ny*dy],[0,ny*dy]], {cover,middle,sideX,sideY,rims}=coverGrid({nx,ny,dx,dy,points:outline});
   const table=tabulate(closure,drying), {full,unit,end,step,knots,low:lowKnot,S:tableS,T:tableT,slopeS,slopeT,k:tableK,X:tableX,slopeX,G:tableG}=table, entry=closure.entry;
-  const key=digest(JSON.stringify([nx,ny,dx,dy,source.footprint??null,thickness,nz,porosity,viscosity,density,compressibility,gravity,tolerance,permeability,closure.authored,drying?.authored??null]));
+  const key=digest(JSON.stringify([nx,ny,dx,dy,spec.footprint,thickness,nz,porosity,viscosity,density,compressibility,gravity,tolerance,permeability,closure.authored,drying?.authored??null]));
 
   // --- What there is: columns, the faces between them, and those that look out.
   const column=new Int32Array(nx*ny).fill(-1), at=[];

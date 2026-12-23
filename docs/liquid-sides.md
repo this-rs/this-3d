@@ -145,3 +145,5 @@ across it, it lets a third less through.
 - A basin that sinks into a body leaves its waves unmoved by the ground below:
   the friction is that of the basin.
 - The liquid is one liquid: same density, same viscosity, told to each side.
+- Natively there are the film, the porous body and `soaking`
+  ([native-liquids.md](native-liquids.md)); not the basin nor the tank.
