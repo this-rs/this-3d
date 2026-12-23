@@ -139,5 +139,9 @@ What it costs is [with the rest](spring-lattice.md#what-it-costs).
   are those of the nodes, averaged over the faces around each.
 - **What breaks is drawn as broken from one tick to the next.** There is no fray,
   no half-torn face.
+- **Until 0.187, Three may draw a geometry one frame late**: in a frame without
+  lights that comes after one with shadows, it shows what the mesh was before
+  the last `show()` ([#35099](https://github.com/mrdoob/three.js/issues/35099)).
+  Frames that all have shadows, or none, are not concerned.
 - The Leptos view has one colour and one light. A textured flag is a matter for
   Three.js, or for a document.
