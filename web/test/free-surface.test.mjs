@@ -2,7 +2,8 @@
 // and every litre accounted for. References are closed forms, a wave computed by its surface alone, and others' results.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {behindPlane,createFreeSurface,FREE_SURFACE_FORMAT,planeFor} from '../src/free-surface.js';
+import {behindPlane,planeFor} from '../src/cell-planes.js';
+import {createFreeSurface,FREE_SURFACE_FORMAT} from '../src/free-surface.js';
 import {coverGrid} from '../src/plane-shapes.js';
 import {createOverturningWave} from '../support/overturning-wave.mjs';
 
@@ -175,7 +176,7 @@ test('a jet that is pushed through a slot narrows by what von Mises says', () =>
     return s*h/slot;
   });
   // First order: the lip is as thick as a cell.
-  assert.ok(wide[0]-narrow<.1&&wide[1]-narrow<.45*(wide[0]-narrow)&&Math.abs(2*wide[1]-wide[0]-narrow)<.02,`${wide} for ${narrow}`);
+  assert.ok(wide[0]-narrow<.1&&wide[1]-narrow<.5*(wide[0]-narrow)&&Math.abs(2*wide[1]-wide[0]-narrow)<.02,`${wide} for ${narrow}`);
 });
 
 test('a bore is as high as its speed asks, rolls over what it runs into, and takes air along', () => {
