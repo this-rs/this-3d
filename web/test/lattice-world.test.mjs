@@ -51,7 +51,7 @@ test('a weight hangs from a rope as long as the rope is under it, and swings as 
     shape.forEach((x,i)=>{far+=below/pull[i];next.push(far);below-=x*masses[i];});
     rate=1/next[9];shape=next.map(x=>x/next[9]);
   }
-  console.log('période',period/(2*Math.PI/Math.sqrt(rate)*(1+lean*lean/16)),wide(last(sunk)),wide(sunk.slice(0,124)),mean(last(sunk)),mean(last(held)));near(period/(2*Math.PI/Math.sqrt(rate)*(1+lean*lean/16)),1,5e-4,'its period, over that of the line');
+  near(period/(2*Math.PI/Math.sqrt(rate)*(1+lean*lean/16)),1,5e-4,'its period, over that of the line');
 });
 
 test('between a rope and what it ties, neither momentum nor angular momentum is made',async()=>{

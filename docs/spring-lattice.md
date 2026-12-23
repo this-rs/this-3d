@@ -95,7 +95,7 @@ At most 4,096 nodes, 16,384 links, 16,384 bends and 8,192 faces.
 ones in the same words and finds the same bits: `node
 scripts/check-lattice-parity.mjs` puts 879 cases through both, among them 260
 lattices of any shape that fold, tear, collide, leave by pieces and are told
-from another zero, 154 authored shapes, 160 spoiled documents, 140 networks and
+from another zero, 159 authored shapes, 160 spoiled documents, 140 networks and
 160 skins. What comes of each is compared as text, after every tick. The same
 flag stepped by Rust in WebAssembly and by JavaScript in one page is the same
 too, 800 ticks and a tear later.
@@ -129,9 +129,39 @@ Controlled defects: `node scripts/check-controlled-defects.mjs --issue 177` and
 ## What it costs
 
 `node web/scripts/lattice-cost.mjs` and `cargo run --release -p this-3d-lattice
---example lattice_cost`; milliseconds a tick, median. A budget is held in CI.
+--example lattice_cost`: milliseconds, median, on two virtual cores of an Intel
+Xeon at 2.10 GHz with Node 22. No tick here uses more than one core.
 
-COST_TABLE
+| One tick of a sheet | JavaScript | Rust |
+| --- | --- | --- |
+| 8 × 8 nodes, links alone | 0.017 | 0.015 |
+| 16 × 16 | 0.12 | 0.066 |
+| 32 × 32 | 0.49 | 0.27 |
+| 64 × 64 | 2.0 | |
+| 32 × 32 that bends | 0.95 | 0.57 |
+| 32 × 32 in the wind | 1.04 | 0.58 |
+| 32 × 32 with beads | 0.76 | 0.56 |
+| 32 × 32, all of it | 1.79 | 1.17 |
+
+| One frame of the sheet of 32 × 32 | JavaScript |
+| --- | --- |
+| Whole: 4,092 triangles | 0.20 |
+| One link in ten broken: 27,364 triangles | 0.75 |
+| The same, others broken in each frame | 4.05 |
+
+| One step of a World, 60 to the second | JavaScript |
+| --- | --- |
+| The World alone, with its ball | 0.014 |
+| With a sheet of 17 × 17 on the ball, 8 ticks | 5.4 |
+| 33 × 33, 8 ticks | 20 |
+| 33 × 33, 4 ticks | 8.9 |
+| A cloth, a curtain that a ball tears, a weight on a rope: 1,079 nodes, 8 ticks | 36 |
+| A net of 16 × 16 in water of 32 × 32 cells, one tick | 1.4 |
+| A rope of 33 nodes that holds a weight harder than its step allows, one tick: 7.1 tries | 0.36 |
+
+A cloth of 289 nodes on what a World holds is a third of a frame here, one of
+1,089 a frame and more: this is for a few cloths near the eye, not for a town of
+them. CI holds seven of these figures to a budget.
 
 ## Limits
 

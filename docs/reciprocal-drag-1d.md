@@ -31,6 +31,11 @@ World floating-point error, not the exact continuous trajectory within
 a tick. The receipt exposes the accepted World input, the intended
 rigid impulse in kg·m/s, and the equal-and-opposite parcel impulse.
 
+The parcel and the World are two sides of a
+[coupling network](coupling-network.md): the parcel goes first, the World
+last, both or neither. `exchange()` returns the momentum that has passed
+and what the account of the parcel missed.
+
 The host passes the expected current tick to `step(atTick)`. The
 parcel only commits after World accepts the wrench; wrong ticks are
 rejected without updating either state. A trusted same-build

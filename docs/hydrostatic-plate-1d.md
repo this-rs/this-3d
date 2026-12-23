@@ -45,7 +45,11 @@ stages pass.
 
 This is staggered, not iterated: the pressure force is sampled once per
 accepted tick and uses the updated water column on the next tick, **not**
-at every water CFL substep. The receipt exposes the start-of-tick force
+at every water CFL substep. The plate and the water are two sides of a
+[coupling network](coupling-network.md): `exchange()` returns what passed
+between them since the model was made, the impulse of the load and the volume
+the plate has swept, and what the account of the plate missed. The figures of
+this page are those the model had when it had a step of its own. The receipt exposes the start-of-tick force
 balance, the accepted stroke and the signed water-side hydrostatic work
 computed by the bed-ramp quadrature. Raising the bed does positive work on
 the water; lowering it does negative work. The discrete water work

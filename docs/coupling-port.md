@@ -9,6 +9,11 @@ water, cloth or bodies: those are in adapters
 (`@this-rs/3d/coupling-sides`). This is the versioned port of
 [#177](https://github.com/this-rs/this-3d/issues/177).
 
+More than two sides, more than one quantity, an exchange that is found again
+and again until both sides agree, a cloth on bodies: that is the
+[coupling network](coupling-network.md). It takes the sides and the laws of this
+page as they are, and finds the same bits.
+
 ```js
 import {createCouplingPort} from '@this-rs/3d/coupling-port';
 import {nodeCellDrag, shallowWaterSide, springLatticeSide} from '@this-rs/3d/coupling-sides';
@@ -49,9 +54,9 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
   sums do not cancel (to 10⁻⁹ of what moved), the window is refused.
 - **Accounts.** A side that gives `amount(state)` and `supplied(state)` is
   checked every window: what it holds must change by what it received and by
-  what it says it took from outside the port (pins, gravity). A side that
-  cannot give an account (a reach with walls or a sloping bed) is reported
-  `verified: false`, not assumed.
+  what it says it took from outside the port (pins, gravity, walls, a sloping
+  bed). A side that cannot give an account is reported `verified: false`, not
+  assumed.
 - **Atomic publication.** A side refuses by throwing from `advance`. Whatever
   refuses — a side, the law, the conservation check, an account — nothing is
   published: both states, the clock and the ledger are as they were, and the
@@ -69,8 +74,8 @@ port.checkpoint();    // JSON; createCouplingPort(config, {checkpoint})
   exchanging momentum along one axis. Its account counts what pins and gravity
   gave. Pinned nodes exchange nothing.
 - `shallowWaterSide(reach, {id, period, density})`: a one-metre-wide
-  [shallow-water](shallow-water-1d.md) reach. It gives an account only when
-  both ends wrap over a level bed.
+  [shallow-water](shallow-water-1d.md) reach. Its account counts what walls and
+  bed gave, as the solver tells it (`momentumGiven()`).
 - `thinFilmSide(film, {id, period})`: a [thin film](thin-film.md) exchanging
   volume cell by cell; what crosses its own edges is what it took from outside
   the port. `porousCouponSide(spec, {id, period, cells})`: a
@@ -161,21 +166,19 @@ twice the median; isolated peaks of 4–8 ms occur.
 
 ## Limits
 
-- The coupling is explicit, staggered and first order. There is no iteration,
-  no implicit or predictor scheme; a slower side is read as it last was.
-- Two sides and one scalar quantity a port. The existing couples
-  ([hydrostatic plate](hydrostatic-plate-1d.md), [reciprocal drag](reciprocal-drag-1d.md),
-  [coupled world](coupled-world.md)) keep their own two-stage steps and are
-  not behind this port.
-- The reach is 1D, one metre wide. There is no buoyancy or pressure on the
-  lattice. At most 256 cells may receive momentum in one water step (the
-  reach's own bound); a wider net is refused, atomically.
-- The water's account is checked only for a wrapping reach over a level bed.
+- Of a port, not of what stands behind it: explicit, staggered, first order, a
+  slower side read as it last was, two sides and one number. The
+  [network](coupling-network.md) has none of these limits.
+- The reach is 1D, one metre wide, and does not lift what is in it. Water in two
+  directions that bears, pushes and drags a lattice is
+  [another side](lattice-world.md#in-water).
 - A reversed coupling that stays conservative passes the port's checks: only
   an oracle or an energy balance tells it apart. The port is not a proof of
   the law.
 - Exact resume is promised on the same build only.
-- No native (Rust) counterpart. Costs are from one unnamed machine.
+- In Rust there is the network, with its lattices (`crates/lattice`), not the
+  port. The figures above are those of one unnamed machine; the
+  [lattices](spring-lattice.md#what-it-costs) have some on a named one.
 
 Controlled defects for this lot, replayed by
 `node scripts/check-controlled-defects.mjs --issue 177`: fifty-seven, across
@@ -183,5 +186,3 @@ Controlled defects for this lot, replayed by
 `shallow-water.js` (a flux that makes water) and the existing
 `hydrostatic-plate.js` (water load cut or reversed, bed motion cut or
 reversed, a plate published before the water accepts).
-
-Deferred work is listed in [#332](https://github.com/this-rs/this-3d/issues/332).

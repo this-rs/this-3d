@@ -11,7 +11,9 @@ After an accepted tick the engine samples intersections of the sensor
 volume with live authored dynamic and kinematic bodies. Both existing
 collision group mask directions must match. Multiple compound parts
 overlapping the same sensor count only once; volume for a large kinematic
-box means its authored solid, not only the backend's triangle skin.
+box means its authored solid, not only the backend's triangle skin. Of a body
+[born with a solid of its own](world-host-spawn.md#thrown-turning-or-another-solid)
+it is that solid, as long as it lives.
 Character actors, terrain, other fixed bodies, and sensors themselves
 are not targets. Sensors cannot be joint endpoints.
 

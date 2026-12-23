@@ -240,15 +240,15 @@ export type Observation = {tick: number; /** Where the frame of the world stands
 /** Trusted-host resize for a matching fixed, unsensored, unjointed cuboid. */
 export type HostBoxResize = {body:string; atTick:number; halfExtents:Vec3Array};
 export type WorldBoxGeometry = Pose & {tick:number; halfExtents:Vec3Array};
+/** What a dynamic body is born as, when that is not its model. What it does not say is as in its model. */
+export type BornSolid = {shape: RigidShape; density?: number; friction?: number; restitution?: number};
 /**
  * Optional birth pose in world metres and a unit quaternion; defaults to the authored node pose.
  * With `like`, `body` is an identity the document does not name: a copy of that reserved body, which
  * no joint holds. Bodies linked by joints are born in one batch, or not at all. A streamed body whose
- * shape is a surface may bring its own, for that life only.
+ * shape is a surface may bring its own, for that life only; a dynamic one may be thrown (`velocity`, m/s),
+ * turning (`spin`, rad/s), and be another `solid` than its model.
  */
-/** What a dynamic body is born as, when that is not its model: its shape, and what it is made of. The rest is that of a body that says nothing of it. */
-export type BornSolid = {shape: RigidShape; density?: number; friction?: number; restitution?: number};
-/** `velocity` (m/s), `spin` (rad/s) and `solid` are those of a dynamic body, for this life only. */
 export type HostSpawn = {body:string; like?:string; atTick:number; position?:Vec3Array; rotation?:QuaternionArray; surface?:BornSurface; velocity?:Vec3Array; spin?:Vec3Array; solid?:BornSolid};
 export type Spawn = {id:string; tick:number; like?:string; position:Vec3Array};
 /** An identity the document does not name, while the world holds it. */
@@ -282,7 +282,6 @@ export type {DocumentPlace} from './world-document.js';
 
 /** One side of a pair of solids. The ground, flat or a mesh, is `{kind: 'terrain', id: 'ground'}`. */
 export type WorldSolid = {kind: 'body' | 'actor'; id: string} | {kind: 'terrain'; id: 'ground'};
-/** Pairs of solids no further apart than `margin` at the committed poses, one of them at least able to move. */
 /**
  * A solid as `around` tells it. One that can move says how it does: `velocity` and `spin` about `center`, world space.
  * A surface is the triangles of it that are there, nine numbers each, in the order that faces out.
@@ -296,8 +295,9 @@ export type WorldAround = {
   within?: number;
   /** Refused beyond: 1..1048576 (default 65536). */
   maxTriangles?: number;
-  mode?: WorldBodyMode; excludeBodyIds?: readonly string[];
+  mode?: WorldBodyMode; excludeBodyIds?: readonly string[]; collisionGroups?: CollisionGroups;
 } & Partial<WorldQueryFamilies>;
+/** Pairs of solids no further apart than `margin` at the committed poses, one of them at least able to move. */
 export type WorldTouching = {
   tick: number;
   margin: number;

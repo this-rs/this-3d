@@ -28,7 +28,8 @@ discharge are conserved up to floating-point rounding. Reflecting walls
 use a mirrored ghost state (same depth, opposite discharge). The wall
 flux carries no water but applies a momentum reaction. Closed-channel
 volume is conserved, but the water alone need not conserve its integrated
-discharge. Do not expect
+discharge: `momentumGiven()` returns what walls and bed gave it during the
+last advance, over its density. Do not expect
 bitwise equality for different subdivisions of the same interval. Both
 arrays returned by `state()` are detached copies.
 

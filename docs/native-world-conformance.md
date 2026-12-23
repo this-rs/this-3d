@@ -173,7 +173,8 @@ ignored.
 - **What a host asks for**: `spawns`, `despawns` and `origins`, as the World
   takes them ([births](world-host-spawn.md), [the frame](world-origin.md)), each
   with its `atTick`: reserved and streamed bodies, copies with `like`, tiles that
-  bring their own `surface`. A frame then has `copies`, the poses of the bodies
+  bring their own `surface`, and what moves with a `velocity`, a `spin` and a
+  `solid` of its own. A frame then has `copies`, the poses of the bodies
   that the document does not name, and `origin` once it is not where it began.
   Reserved bodies held by a joint are refused.
 - **`streams`**: [ground read from files](#ground-streamed-from-files).
@@ -397,6 +398,14 @@ times in each, now and then by ninety kilometres. 565 births, 227 removals, 165
 moves of the frame: **the 393,009 numbers are the same to the bit**, and so are
 the answers of 1,152 queries asked meanwhile. Twelve commands that the World
 refuses are refused by name.
+
+The same countries again, where what moves is
+[born thrown, turning, or as another solid](world-host-spawn.md#thrown-turning-or-another-solid)
+than its model: 114 speeds, 119 spins, 142 solids, compounds among them, some of
+them met by a ray or a sweep, and a zone that sees them come and go. The 409,716
+numbers are the same to the bit. Without what they were born with, each of the
+sixteen would have gone otherwise. Twenty births that the World refuses are
+refused.
 
 ## Ground streamed from files
 

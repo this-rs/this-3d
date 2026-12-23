@@ -28,7 +28,7 @@ physics feature, and an isolated numerical experiment is not a World feature.
 | --- | --- | --- |
 | Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
 | Terrain | An [open country](docs/cell-publication.md) read from [files](docs/cell-tiles.md): ground laid around whoever moves, seen farther out at several levels without a crack, in [a frame that follows](docs/world-origin.md). Budgeted fixed-resolution chunks in Rust for up to 16 interests. | No caves or overhangs in a tile, no blend between two levels. |
-| Mechanics | Rapier advances rigid bodies, contacts and joints. The separate structural checks calculate load margins. | No material fracture or whole-world energy balance. A negative margin never breaks a body. |
+| Mechanics | Rapier advances rigid bodies, contacts and joints. [Ropes, sheets and cloth](docs/lattice-world.md) lie on them, tie them, catch the wind and tear, with every joule and newton-second accounted for. The separate structural checks calculate load margins. | No fracture of a solid, no whole-world energy balance. A negative margin never breaks a body. |
 | Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. | No general moving free-surface solver or cross-solver energy ledger. |
 
 **Proposed order of work** (not release commitments):
@@ -85,6 +85,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | Entry | Responsibility |
 | --- | --- |
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
+| [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
 | [grip](docs/world-grip.md) | Pick up, carry and release eligible rigid bodies with a bounded spring. |
 | [school](docs/school.md) | Turn neighbours and a local gradient into steering forces. |
 | [embodiment](docs/embodiment.md) | Persist scoped observations through Obrain and read them from this-rs. |
@@ -388,6 +389,17 @@ mesh](docs/world-volume-queries.md), standing, on its way or turning, in some
 tens of microseconds among a thousand solids. A [native
 runner](docs/native-world-conformance.md) reads the same documents and goes the
 same way.
+
+[Ropes, sheets and cloth](docs/lattice-world.md) step with it: they lie on what
+is there, wrap it, tie bodies together, float in a basin, and what tears off
+goes on as a rigid body. A [spring lattice](docs/spring-lattice.md) has its own
+checks and a native twin; it is [drawn](docs/lattice-drawing.md) in Three.js, in
+Leptos, or as numbers:
+
+```js
+const lattices = createLatticeWorld(world, {steps: 8, lattices: [{id: 'cloth', spec: clothLattice(material), radius: .03, friction: .4}]});
+lattices.step(intents, {}, {cloth: {wind: [3, 0, 0]}});   // in place of world.step(intents)
+```
 
 A world may be as large as you have files for. [Cell
 streams](docs/cell-publication.md) lay its [tiles](docs/cell-tiles.md) before

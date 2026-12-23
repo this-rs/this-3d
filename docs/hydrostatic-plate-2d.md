@@ -42,7 +42,9 @@ with that new velocity. The staged water fluxes use the single
 midpoint bed of that stroke for the **whole tick**, even if the
 water solver needs multiple CFL substeps. The endpoint bed and both
 new states then publish together. This split has no pressure feedback
-within the tick, added-mass term or iterative FSI solve. Support-rate
+within the tick, added-mass term or iterative FSI solve. The plate and
+the basin are two sides of a [coupling network](coupling-network.md):
+`exchange()` returns what passed between them, impulse and swept volume. Support-rate
 bounds are admission limits, not a stability proof; upward motion
 can reduce downward load, altering the effective stiffness.
 
