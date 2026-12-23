@@ -43,7 +43,7 @@ export function compare(image, pixels, width, height, id, {flat = 2, slope = 1} 
  */
 export async function liquidLightWitness(call, {films, filmTracer, scenes, tracer}, {only} = {}) {
   const wants = part => !only || only.includes(part), report = {three: await call('three')};
-  const idle = await call('live'), followed = {transmission: 'followed'};
+  const idle = await call('live'), followed = {light: 'followed'};
   const traced = Object.fromEntries(tracer.frames.map(({name, ids, colour}) => [name, {ids: unpack(ids, 2), colour: unpack(colour, 4, tracer.colourUnit)}]));
   const frames = whole(scenes), number = (frame, id) => 1 + frame.scene.nodes.map(node => node.id).sort().indexOf(id);
   const show = async (scene, {width, height}, options = followed) => {
@@ -167,9 +167,9 @@ export async function liquidLightCost(call, scenes, {frames = 60} = {}) {
   const without = scene => { const plain = structuredClone(scene); for (const light of plain.lights) delete light.shadow?.caustics; return plain; };
   const rough = structuredClone(ripples); rough.materials.find(({id}) => id === 'liquid').roughness = .5;
   for (const [what, scene, size, options, more] of [
-    ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {transmission: 'followed'}], ['rough ripples, followed, 16 facets', rough, [1080, 720], {transmission: 'followed'}],
-    ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {transmission: 'followed'}],
-    ['glass, followed, its light gathered', glass, [1440, 720], {transmission: 'followed'}], ['the same, a body moves', glass, [1440, 720], {transmission: 'followed'}, {moving: 'b-ball'}]]) {
+    ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {light: 'followed'}], ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}],
+    ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {light: 'followed'}],
+    ['glass, followed, its light gathered', glass, [1440, 720], {light: 'followed'}], ['the same, a body moves', glass, [1440, 720], {light: 'followed'}, {moving: 'b-ball'}]]) {
     const {renderer} = await call('mount', scene, ...size, options);
     rows.push({what, size, ...await call('cost', {frames, ...more}), renderer});
   }

@@ -234,8 +234,8 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,transmission,facets}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,transmission,facets});
+export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,light,facets}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,light,facets});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
@@ -296,7 +296,7 @@ function lampOf(scene){
   return lamp;
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,transmission='screen',facets=16}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
@@ -358,7 +358,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     updateLabels();
   };
   try{
-    require(transmission==='screen'||transmission==='followed','transmission','expected screen or followed');
+    require(light==='screen'||light==='followed','light','expected screen or followed');
     const made=createTrackedRenderer(canvas);
     renderer=made.renderer;tracker=made.tracker;
     // The context may have served another renderer: start from known GL state, not from what it left.
@@ -370,7 +370,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
-    if(transmission==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets});
+    if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',applyClearColor);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

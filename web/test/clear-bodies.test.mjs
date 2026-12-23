@@ -114,7 +114,7 @@ test('a lamp is told to gather, true or not, and only one that casts shadows', (
 
 test('what is asked of a mount or of a body that is not clear is refused, and Three still has the pieces that are replaced', () => {
   const canvas = {addEventListener() {}, removeEventListener() {}}, scene = {version: '2', nodes: [{id: 'a', primitive: {kind: 'sphere'}}]};
-  assert.throws(() => mountSceneV2(canvas, scene, {transmission: 'traced'}), /transmission/);
+  assert.throws(() => mountSceneV2(canvas, scene, {light: 'traced'}), /light/);
   assert.throws(() => createClearBodies({}, {}, {}, []), TypeError);
   assert.throws(() => createCaustics({}, {}, {}, []), TypeError);
   const physical = ShaderLib.physical;

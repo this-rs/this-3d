@@ -134,10 +134,10 @@ try {
     lights: [{kind: 'directional', direction: [0, -1, 0], castsShadow: true, shadow: {caustics: true}}]});
   const follow = (renderer: WebGLRenderer, lamp: DirectionalLight, meshes: ClearMesh[]): [Caustics, ClearBodies] =>
     [createCaustics(renderer, built.scene, lamp, meshes, {size: 512}), createClearBodies(renderer, built.scene, built.camera, meshes, {facets: 32})];
-  const way: MountedSceneOptions = {transmission: 'followed', facets: 32};
-  assert.deepEqual([typeof follow, way.transmission], ['function', 'followed']);
+  const way: MountedSceneOptions = {light: 'followed', facets: 32};
+  assert.deepEqual([typeof follow, way.light], ['function', 'followed']);
   // @ts-expect-error there are two ways of drawing them
-  const other: MountedSceneOptions = {transmission: 'traced'};
+  const other: MountedSceneOptions = {light: 'traced'};
   assert.ok(other); built.dispose();
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');

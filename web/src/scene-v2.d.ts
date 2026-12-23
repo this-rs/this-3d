@@ -46,10 +46,10 @@ export type SceneQualityOptions={quality?:'standard'|'high'};
 export type AssetSceneBuildOptions=SceneAssetOptions&SceneQualityOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
 export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean;
   /**
-   * How the clear nodes of the document are drawn. `screen`, the default, is Three's own: one thickness for the whole of a
-   * body, and nothing of the scene in its faces. `followed` leads the light through each of them, as the tracer does.
+   * How far light is followed. `screen`, the default, is Three's own: a clear node has one thickness for the whole of it, and
+   * shows nothing of the scene in its faces. `followed` leads the light through each clear node, as the tracer does.
    */
-  transmission?:'screen'|'followed';
+  light?:'screen'|'followed';
   /** With `followed`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
   facets?:number};
 type Mounted={

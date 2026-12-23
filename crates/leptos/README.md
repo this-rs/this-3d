@@ -61,8 +61,9 @@ types.
 - **Three** calls a synchronous JavaScript function
   `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
   for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
-  for matching glass and reflections. `createThreeMount(options)` hands the raster
-  adapter the options of `mountSceneV2`. A bundler or the
+  for matching glass and reflections. The raster adapter follows light through clear
+  bodies like the Rust view, unless `createThreeMount({light: 'screen'})` asks for
+  Three's own, cheaper way. A bundler or the
   [example import map](examples/scene.html) resolves the modules. Asynchronous
   catalog assets need a separate host integration. No JavaScript renderer is
   loaded by the Rust-only view.
@@ -123,8 +124,7 @@ source.set(document_with(volume.node("film", tray::SLOPE, [0.; 3], Some("liquid"
 ```
 
 - The Rust view follows the light through the film and gathers it on the tray under
-  the lamp. For the same picture by Three, give the raster adapter the option of the
-  mount: `createThreeMount({transmission: 'followed'})`. See
+  the lamp. `mountThree`, the raster adapter, does the same. See
   [clear bodies](../../docs/clear-bodies.md).
 - `Backend::RustGpu` has no triangles: it refuses the film.
 - `examples/liquid.html?witness` runs the same tray in JavaScript beside it. The
@@ -142,9 +142,9 @@ The four-sample option passes `4` as a fifth argument to the mount callback.
 Custom adapters must honor the requested count or throw if unsupported.
 The Rust view reuses pixels outside the region affected by a change when
 the tracer can prove they are unchanged. The Three fixture recomputes its
-whole frame. Both paths share a CPU tracer. The separate raster adapter
-approximates transmission in screen space and can produce different colours
-and ray paths, unless it is told to follow the light.
+whole frame. Both paths share a CPU tracer. The separate raster adapter works from
+pictures of the scene: [clear bodies](../../docs/clear-bodies.md) says where its
+colours are the tracer's and where they are not.
 
 Expose `traceScene` as in [examples/scene.rs](examples/scene.rs) from the
 Leptos app. Use `this-3d-optics` as a direct path dependency in that client.

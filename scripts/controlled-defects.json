@@ -15517,6 +15517,635 @@
    "fails": [
     "AssertionError"
    ]
+  },
+  {
+   "id": "facets-steeper-than-they-are-told",
+   "issue": 336,
+   "why": "The facets of a clear body are as rough as the number says, not its square.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "facet(shading, -d, m.roughness * m.roughness, u),",
+   "replace": "facet(shading, -d, m.roughness, u),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "a_rough_face_blurs_what_is_under_it_as_the_sum_over_its_facets_says"
+   ]
+  },
+  {
+   "id": "rough-body-followed-for-two-faces",
+   "issue": 336,
+   "why": "What the facets keep turning back inside is dropped at the third face.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let remaining = if share.len() > 1 { TURNED } else { remaining };",
+   "replace": "let remaining = if share.len() > 1 { 2 } else { remaining };",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "a_rough_film_that_keeps_nothing_is_not_there_in_even_light"
+   ]
+  },
+  {
+   "id": "every-pixel-the-same-facets",
+   "issue": 336,
+   "why": "The facets of a pixel are those of its neighbours: a grain in lines.",
+   "file": "crates/optics/src/facets.rs",
+   "find": "            let moved = mixed(self.pixel ^ mixed(2 * self.faces + k as u32));",
+   "replace": "            let moved = mixed(mixed(2 * self.faces + k as u32));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "a_rough_face_blurs_what_is_under_it_as_the_sum_over_its_facets_says"
+   ]
+  },
+  {
+   "id": "beam-that-the-liquid-does-not-fade",
+   "issue": 336,
+   "why": "A beam of the lamp comes out of the body as bright as it went in.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "        light *= (-s * m.absorption).exp();",
+   "replace": "        light *= (-0. * s * m.absorption).exp();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it"
+   ]
+  },
+  {
+   "id": "beam-goes-on-as-in-the-liquid",
+   "issue": 336,
+   "why": "A beam is not bent where it leaves the body.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "            passed.out = Some((at, leaving, light * (1. - r)));",
+   "replace": "            passed.out = Some((at, d * leaving.length(), light * (1. - r)));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it",
+    "a_ball_of_glass_moves_the_light_of_a_floor_and_takes_only_what_its_faces_send_back"
+   ]
+  },
+  {
+   "id": "beam-through-a-face-that-sends-nothing-back",
+   "issue": 336,
+   "why": "A face lets all the light of a beam out.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "            passed.out = Some((at, leaving, light * (1. - r)));",
+   "replace": "            passed.out = Some((at, leaving, light * (1. - 0. * r)));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it"
+   ]
+  },
+  {
+   "id": "beam-as-bright-however-wide",
+   "issue": 336,
+   "why": "A beam brings the same light wherever it falls, spread or gathered.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "                sum += light * (body.side * body.side / wide.max(narrow) * falls);",
+   "replace": "                sum += light * (wide.max(narrow) / wide.max(narrow) * falls);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it"
+   ]
+  },
+  {
+   "id": "lamp-shines-through-as-well",
+   "issue": 336,
+   "why": "Behind a clear body falls its light that was bent, and the straight one too.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "            if beams.shades(self, ray) || self.hidden(ray.origin, ray.direction, f64::INFINITY) {",
+   "replace": "            if self.hidden(ray.origin, ray.direction, f64::INFINITY) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it"
+   ]
+  },
+  {
+   "id": "plate-over-the-film-stops-no-beam",
+   "issue": 336,
+   "why": "A beam starts in the shade of what stands over the body.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "                        && scene.hidden(p.entry, toward, f64::INFINITY)",
+   "replace": "                        && scene.hidden(p.entry, toward, 0.)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "what_stands_in_the_light_before_or_behind_the_film_is_dark"
+   ]
+  },
+  {
+   "id": "plate-under-the-film-stops-no-beam",
+   "issue": 336,
+   "why": "A beam goes through what stands between the body and the floor.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "                if !within && scene.hidden(p, back / long, (depth - from) * long) {",
+   "replace": "                if !within && scene.hidden(p, back / long, 0.) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "what_stands_in_the_light_before_or_behind_the_film_is_dark"
+   ]
+  },
+  {
+   "id": "floor-in-the-liquid-lit-as-through-air",
+   "issue": 336,
+   "why": "What a beam still has to go through to a floor in the liquid takes nothing from it.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "                    light *= (-(depth - from) * long * kept).exp();",
+   "replace": "                    light *= (-0. * (depth - from) * long * kept).exp();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_light_a_film_gathers_is_where_the_map_of_its_rays_puts_it"
+   ]
+  },
+  {
+   "id": "shader-tracer-silent-on-what-it-omits",
+   "issue": 336,
+   "why": "The WebGL tracer draws no caustics and does not say so.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "        if scene.lights.iter().any(gathers) {",
+   "replace": "        if scene.lights.iter().any(gathers) && scene.lights.is_empty() {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu"
+   ],
+   "fails": [
+    "gathered_light_and_the_facets_of_a_clear_body_are_reported"
+   ]
+  },
+  {
+   "id": "native-slope-from-one-side",
+   "issue": 336,
+   "why": "The native film slopes as its next cell says, whatever the one before.",
+   "file": "crates/liquid/src/scene.rs",
+   "find": "        (Some(p), Some(q)) => 0.5 * (p + q),",
+   "replace": "        (Some(p), Some(q)) => p + 0. * q,",
+   "command": [
+    "node",
+    "../scripts/check-liquid-parity.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "native-wall-looks-up",
+   "issue": 336,
+   "why": "The walls of the native film are lit as its top.",
+   "file": "crates/liquid/src/scene.rs",
+   "find": "                normals.extend(looks);",
+   "replace": "                normals.extend([looks[1], 1., looks[1]]);",
+   "command": [
+    "node",
+    "../scripts/check-liquid-parity.mjs"
+   ],
+   "fails": [
+    "AssertionError"
+   ]
+  },
+  {
+   "id": "film-slope-from-one-side",
+   "issue": 336,
+   "why": "The film slopes as its next cell says, whatever the one before.",
+   "file": "web/presentation/film-scene.js",
+   "find": "q===null?p:.5*(p+q)",
+   "replace": "q===null?p:p",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "with its normals the film bends light"
+   ]
+  },
+  {
+   "id": "film-wall-shares-its-points",
+   "issue": 336,
+   "why": "The rim leans as if the film went on beyond its end.",
+   "file": "web/presentation/film-scene.js",
+   "find": "      indices[k]=own.get(shared);",
+   "replace": "",
+   "tests": [
+    "test/film-scene.test.mjs"
+   ],
+   "fails": [
+    "with its normals the film bends light"
+   ]
+  },
+  {
+   "id": "facets-in-a-row",
+   "issue": 336,
+   "why": "The facets that a pixel looks through are all on one side.",
+   "file": "web/src/clear-light.js",
+   "find": "^(v[d][i-s]>>>s)^",
+   "replace": "^",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "the facets that a pixel looks through"
+   ]
+  },
+  {
+   "id": "flat-face-found-on-a-ball",
+   "issue": 336,
+   "why": "A ball is said to have a flat face, and to mirror like one.",
+   "file": "web/src/clear-bodies.js",
+   "find": "strays<.02);",
+   "replace": "strays<.2);",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a flat face is found where there is one"
+   ]
+  },
+  {
+   "id": "gathering-told-by-a-number",
+   "issue": 336,
+   "why": "A lamp takes any value for being told to gather.",
+   "file": "web/src/scene-environment-schema.js",
+   "find": "  field(shadow.caustics, v => typeof v === 'boolean', p + '.caustics');",
+   "replace": "",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a lamp is told to gather"
+   ]
+  },
+  {
+   "id": "mount-takes-any-word-for-its-way",
+   "issue": 336,
+   "why": "A mount is asked for a way of drawing that there is not, and says nothing.",
+   "file": "web/src/scene-v2.js",
+   "find": "    require(light==='screen'||light==='followed','light','expected screen or followed');",
+   "replace": "",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what is asked of a mount"
+   ]
+  },
+  {
+   "id": "clear-body-fades-by-one-length",
+   "issue": 336,
+   "why": "The liquid keeps as much of the light however far it went.",
+   "file": "web/src/clear-bodies.js",
+   "find": "    here += along * far;\n    left *= exp(-cbAbsorbs * far);\n    kept = cbFace(along, face, cbIor, 1., bent);\n    if (kept < 1.) {",
+   "replace": "    here += along * far;\n    left *= exp(-cbAbsorbs * .0015);\n    kept = cbFace(along, face, cbIor, 1., bent);\n    if (kept < 1.) {",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=film"
+   ],
+   "fails": [
+    "film-0: {\"pixels\""
+   ]
+  },
+  {
+   "id": "light-not-bent-by-a-face",
+   "issue": 336,
+   "why": "Light goes straight on through a face.",
+   "file": "web/src/clear-light.js",
+   "find": "  bent = normalize(ratio * d + (ratio * near - far) * n);",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=film"
+   ],
+   "fails": [
+    "film-50: {\"pixels\""
+   ]
+  },
+  {
+   "id": "clear-body-with-nothing-in-its-face",
+   "issue": 336,
+   "why": "A clear body shows nothing of the scene in its face.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  totalSpecular += cbBack * cbShare;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=film"
+   ],
+   "fails": [
+    "film-0: {\"pixels\""
+   ]
+  },
+  {
+   "id": "clear-body-that-dims-nothing",
+   "issue": 336,
+   "why": "What a face sends back is let through as well.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  vec3 left = tint * (1. - kept);\n  for (int leg = 0; leg < 5; leg++) {",
+   "replace": "  vec3 left = tint;\n  for (int leg = 0; leg < 5; leg++) {",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=film"
+   ],
+   "fails": [
+    "film-0: {\"pixels\""
+   ]
+  },
+  {
+   "id": "light-that-leaves-at-the-first-side-or-never",
+   "issue": 336,
+   "why": "What a side turns back inside a body is lost.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  for (int leg = 0; leg < 5; leg++) {",
+   "replace": "  for (int leg = 0; leg < 1; leg++) {",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=bodies"
+   ],
+   "fails": [
+    "glass, "
+   ]
+  },
+  {
+   "id": "ripples-seen-as-level",
+   "issue": 336,
+   "why": "Every pixel of a wavy film bends the light as its flat face does.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz);",
+   "replace": "  vec3 n = cbPlane.xyz;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=through"
+   ],
+   "fails": [
+    "ripples: {\"pixels\""
+   ]
+  },
+  {
+   "id": "rough-body-taken-for-a-smooth-one",
+   "issue": 336,
+   "why": "A rough clear body is as clean as glass.",
+   "file": "web/src/clear-bodies.js",
+   "find": "const rough=clear.rough>.045,",
+   "replace": "const rough=clear.rough>1,",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=rough"
+   ],
+   "fails": [
+    "rough-rests-0, smooth"
+   ]
+  },
+  {
+   "id": "grain-upside-down",
+   "issue": 336,
+   "why": "The grain of a rough body is that of the pixel on the other side of the picture.",
+   "file": "web/src/clear-bodies.js",
+   "find": "cbMixed(uint(size.y - 1 - place.y) ^ cbMixed(0u))",
+   "replace": "cbMixed(uint(place.y) ^ cbMixed(0u))",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=rough"
+   ],
+   "fails": [
+    "rough-"
+   ]
+  },
+  {
+   "id": "rough-body-loses-what-turns-back",
+   "issue": 336,
+   "why": "What the facets turn back inside a rough body is lost.",
+   "file": "web/src/clear-bodies.js",
+   "find": "  for (int leg = 0; leg < CB_TURNED; leg++) {",
+   "replace": "  for (int leg = 0; leg < 1; leg++) {",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=rough"
+   ],
+   "fails": [
+    "rough-over-"
+   ]
+  },
+  {
+   "id": "gathered-light-as-bright-however-wide",
+   "issue": 336,
+   "why": "A beam brings the page the same light, spread or gathered.",
+   "file": "web/src/caustics.js",
+   "find": "cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4)",
+   "replace": "cbHeld * min(1. + 0. * a.x * b.y, 1e4)",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-near: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-of-clear-water",
+   "issue": 336,
+   "why": "The light under a tinted film has no tint.",
+   "file": "web/src/caustics.js",
+   "find": "    left *= exp(-cbAbsorbs * far);",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-near: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-straight-down",
+   "issue": 336,
+   "why": "The beams go through the film as if it were not there.",
+   "file": "web/src/caustics.js",
+   "find": "  vec3 left = cbTint * (1. - cbFace(cbDown, n, 1., cbIor, along));",
+   "replace": "  vec3 left = cbTint * (1. - cbFace(cbDown, n, 1., cbIor, along)); along = cbDown;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-"
+   ]
+  },
+  {
+   "id": "clear-body-still-casts-black",
+   "issue": 336,
+   "why": "A clear body whose light is gathered casts its black shadow as well.",
+   "file": "web/src/caustics.js",
+   "find": "    mesh.castShadow=false;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-near: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-stays-behind",
+   "issue": 336,
+   "why": "A body moves and its light stays where it was.",
+   "file": "web/src/caustics.js",
+   "find": "mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length?++turns:0,...mesh.matrixWorld.elements);",
+   "replace": "mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length?++turns:0);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=life"
+   ],
+   "fails": [
+    "a body that moved is drawn"
+   ]
+  },
+  {
+   "id": "gathered-light-lost-with-its-context",
+   "issue": 336,
+   "why": "After a lost context the floor behind a clear body stays without light.",
+   "file": "web/src/scene-v2.js",
+   "find": "    caustics?.forget();",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=life"
+   ],
+   "fails": [
+    "the picture after the restored context"
+   ]
+  },
+  {
+   "id": "side-taken-where-it-is-drawn",
+   "issue": 336,
+   "why": "A side of a body is where a coarse rasteriser drew it, not where it is.",
+   "file": "web/src/clear-light.js",
+   "find": "dot(n, place - drawn.xyz / drawn.w)",
+   "replace": "0. * dot(n, place - drawn.xyz / drawn.w)",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=film"
+   ],
+   "fails": [
+    "film-50: {\"pixels\""
+   ]
+  },
+  {
+   "id": "floor-against-the-film-seen-through-a-gap",
+   "issue": 336,
+   "why": "What lies against the liquid is taken to be a hair behind it, and the light comes out before it.",
+   "file": "web/src/clear-light.js",
+   "find": "met < far + .1 * pixel; }",
+   "replace": "met < far * (1. - 1e-1); }",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=rough"
+   ],
+   "fails": [
+    "rough-rests-"
+   ]
   }
  ]
 }

@@ -10,10 +10,10 @@ body, from pictures. This is the rendering part of
 ```js
 const scene = {version: '2', nodes: [floor, {...film, castsShadow: true}], materials: [stone, liquid],
   lights: [{kind: 'directional', direction: [.3, -1, 0], castsShadow: true, shadow: {caustics: true}}]};
-const view = mountSceneV2(canvas, scene, {transmission: 'followed'});
+const view = mountSceneV2(canvas, scene, {light: 'followed'});
 ```
 
-- **`transmission: 'followed'`**, a choice of the mount, draws every clear node of
+- **`light: 'followed'`**, a choice of the mount, draws every clear node of
   the document this way. Left out, Three draws them its own way: one `thickness`
   for the whole of a body, and nothing of the scene in its faces.
 - **`shadow.caustics: true`**, in the document, tells the lamp that casts shadows
@@ -130,6 +130,11 @@ but for the film, 3.5 at most, the block, 220 beyond, and the gathered light bel
 In the same run a context is lost and restored, a body moves and comes back, and
 scenes are mounted and taken down: the picture is the same to the byte, and nothing
 is left alive.
+
+37 controlled defects are kept with this page
+(`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends
+nothing, a grain upside down, a beam as bright however wide it falls, a light that
+stays behind when its body moves.
 
 **In a Leptos page**, a film that Rust [runs down its tray](native-liquids.md) is
 handed to a [`SceneView`](../crates/leptos/README.md#a-film-as-it-runs) as a

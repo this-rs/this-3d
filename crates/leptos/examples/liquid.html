@@ -35,7 +35,7 @@
 <p id="told" aria-live="polite"></p>
 <script type="module">
 import init, {TrayView, primarySurfaces} from '../target/browser/scene.js';
-import {createThreeMount} from '../three.js';
+import {createThreeMount, mountThree} from '../three.js';
 
 const main = document.querySelector('main'), slope = 10*Math.PI/180;
 /** From the frame of the tray, x down it, y off it and z across, to the world. */
@@ -78,7 +78,7 @@ if (location.search === '?witness') {
   });
   let way = 'followed', drawn = null, mounts = 0, disposals = 0;
   const three = (canvas, json, width, height) => {
-    const dispose = createThreeMount({transmission:way})(canvas, json, width, height), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    const dispose = createThreeMount({light:way})(canvas, json, width, height), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
     drawn = rgb(raw, width, height, true);
     mounts++;
@@ -114,7 +114,7 @@ if (location.search === '?witness') {
   };
 } else {
   const time = document.querySelector('#time'), eye = document.querySelector('#eye'), told = document.querySelector('#told');
-  const view = new TrayView(main, JSON.stringify(stage(+eye.value)), false, 720, 450, createThreeMount({transmission:'followed'}));
+  const view = new TrayView(main, JSON.stringify(stage(+eye.value)), false, 720, 450, mountThree);
   const show = () => {
     time.nextElementSibling.value = time.value+' s';
     eye.nextElementSibling.value = eye.value+'°';

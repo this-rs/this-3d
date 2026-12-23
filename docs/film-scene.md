@@ -58,7 +58,7 @@ The same SceneV2 document goes to both renderers the engine has:
 | Renderer | How it draws the film | Where |
 | --- | --- | --- |
 | Rust tracer (`this-3d-optics`): native, or WebAssembly — what a Leptos `SceneView` draws in its Rust mode | follows each ray: Fresnel at each face, Snell, absorption along the true chord, six bounces | `crates/optics` |
-| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{transmission: 'followed'}`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js` |
+| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{light: 'followed'}`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js` |
 
 They agree on **where the surface is**. With `followed` they draw the same colour
 as well, and gather the same light behind the film: see
@@ -111,7 +111,7 @@ the Three mount (real browser).
 
 ## Limits
 
-- Without `transmission: 'followed'`, Three still draws one `thickness` for the
+- Without `light: 'followed'`, Three still draws one `thickness` for the
   whole mesh and a refraction in screen space: the thickness-dependent colour is
   then the tracer's alone.
 - The tracer follows six bounces: at 75° what it leaves out is worth up to
