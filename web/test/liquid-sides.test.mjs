@@ -5,7 +5,7 @@ import {deepEqual,equal,ok,throws} from 'node:assert/strict';
 import {createCouplingNetwork} from '@this-rs/3d/coupling-network';
 import {LIQUID,alongEdge,filmSide,mediumSide,shore,soaking} from '@this-rs/3d/liquid-sides';
 import {basinSide} from '@this-rs/3d/water-sides';
-import {SPILL,spillBalance,spillRecipe} from '../support/spill-recipe.mjs';
+import {SPILL,spillBalance,spillRecipe,trayRecipe} from '../support/spill-recipe.mjs';
 
 const g=9.81, rho=1000, mu=1e-3, quantities=[{name:LIQUID,unit:'m³'}], sum=list=>{let s=0;for(const v of list)s+=v;return s;}, row=(count,of)=>Array.from({length:count},(_,i)=>of(i));
 const near=(value,wanted,by,what='')=>ok(Math.abs(value-wanted)<=by,what+' '+value+' is not within '+by+' of '+wanted);
@@ -40,12 +40,7 @@ test('a basin rises over the foot of a plane until one level goes from one to th
 });
 
 test('on a tray what a coupon has drunk does not depend on the grid, nor on the step',()=>{
-  const drunk=(nx,layers,dt)=>{
-    const cell=.6/nx, net=createCouplingNetwork({dt,quantities,sides:[filmSide(film({nx,ny:nx/2,inflow:1e-6,outlet:{from:.1,to:.2}}),{period:dt,density:1200}),
-      mediumSide(body({nx,ny:nx/2,dx:cell,dy:cell,footprint:{points:[[.25,.1],[.35,.1],[.35,.2],[.25,.2]]},thickness:2e-3,layers,porosity:.5,permeability:1e-12,viscosity:.12,density:1200,gravity:[g*Math.sin(10*Math.PI/180),0,-g*Math.cos(10*Math.PI/180)],closure:{kind:'brooks-corey',entry:3000,lambda:2}}),{period:dt})],
-      links:[{between:['film','body'],quantity:LIQUID,law:soaking()}]});
-    run(net,100);closes(net);return net.report().sides[1].measure.held*1e6;
-  };
+  const drunk=(nx,layers,dt)=>{const net=trayRecipe({nx,layers,dt});run(net,100);closes(net);return net.report().sides[1].measure.held*1e6;};
   // 6.40, 6.22, 6.38 and 6.37 mL on 12, 24, 48 and 72 cells (docs/tray-recipe.md).
   const [coarse,fine,slow]=[drunk(12,4,.2),drunk(24,8,.2),drunk(24,8,.4)];
   near(coarse,6.37,.2,'on 12 cells');near(fine,6.37,.2,'on 24');near(slow,fine,.04,'in steps twice as long');

@@ -24,6 +24,17 @@ export function spillRecipe({fine=2,parts=2,dt=.1,layers=4,tray={},disc={},floor
     {between:['basin','floor'],quantity:LIQUID,law:soaking({from:'basin'})},
   ]},{checkpoint});
 }
+/**
+ * The tray of docs/tray-recipe.md, with solvers of the second order: fed 1 mL/s, a porous slab flush with it, 10 cm by 10
+ * and 2 mm deep, and a third of its lower edge open. `nx` cells down it, half as many across.
+ */
+export function trayRecipe({nx=24,layers=nx/3,dt=.1,body={},film={},checkpoint}={}){
+  const {length,width,slope,nu,density,gravity:g,feed}=SPILL, ny=nx/2, tilted=[g*Math.sin(slope),0,-g*Math.cos(slope)];
+  return createCouplingNetwork({dt,quantities:[{name:LIQUID,unit:'m³'}],sides:[
+    filmSide({format:'this.film/1',nx,ny,length,width,slope,viscosity:nu,inflow:feed,outlet:{from:.1,to:.2},...film},{period:dt,density}),
+    mediumSide({format:MEDIUM_FORMAT,nx,ny,dx:length/nx,dy:width/ny,footprint:{points:[[.25,.1],[.35,.1],[.35,.2],[.25,.2]]},thickness:2e-3,layers,porosity:.5,permeability:1e-12,viscosity:nu*density,density,gravity:tilted,closure:{kind:'brooks-corey',entry:3000,lambda:2},...body},{period:dt}),
+  ],links:[{between:['film','body'],quantity:LIQUID,law:soaking()}]},{checkpoint});
+}
 /** m³ on the tray, in the disc, in the basin and in its floor; come in, and what is left over: round-off. */
 export function spillBalance(net){
   const [tray,disc,basin,floor]=net.report().sides.map(({measure})=>measure), held=[tray.volume,disc.held,basin.volume,floor.held];

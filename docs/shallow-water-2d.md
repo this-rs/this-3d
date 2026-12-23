@@ -1,10 +1,10 @@
 # A 2D shallow-water reference
 
 `@this-rs/3d/shallow-water-2d` evolves a rectangular shallow-water
-domain in the horizontal X/Z plane. It uses a first-order conservative
-rectangular finite volume method, local Rusanov fluxes and an unsplit
-summed CFL bound of 0.4. This is a deliberately dissipative reference,
-not a high-order accuracy or general CFD claim.
+domain in the horizontal X/Z plane. By default it uses a first-order
+conservative rectangular finite volume method, local Rusanov fluxes and an
+unsplit summed CFL bound of 0.4: a deliberately dissipative reference.
+With `order: 2` it keeps its waves; see [the second order](#the-second-order).
 
 ```js
 import {createShallowWater2D} from '@this-rs/3d/shallow-water-2d';
@@ -195,3 +195,38 @@ the maximum closed inventory error (liquid plus discharge) was below
 512 time steps were 20.67, 9.91 and 4.60 mL for 16, 32 and 64 steps.
 That last comparison is time refinement of this closure, not an
 independent continuum result.
+
+## The second order
+
+`createShallowWater2D({…, order: 2})`, and the same for
+[one direction](shallow-water-1d.md): straight lines in each cell (depth,
+surface and velocity, limited), the higher of two beds at a face (Audusse et al.
+2004), HLL with the speeds of a dry front, Heun's rule. The same volumes to
+round-off, the same lake at rest, no negative depth, the same checkpoints and
+refusals; about four times the work of the first order.
+
+With it come what the first order does not have:
+
+- `friction`: `{manning}`, `{darcy}` or `{laminar}`, one value or one a cell,
+  exact for the depth there is, half a step before the rest and half after;
+- `pull`: what draws the water along besides its own pressure, in m/s²; on a
+  plane, `g sin θ`;
+- `advance(seconds, {exchange: [{cell, volume}]})`, for either order: water that
+  comes into cells without speed, or goes with its own;
+- `momentumGiven()` also tells what friction, `pull` and the exchange gave.
+
+`cd web && node --test test/shallow-water-second-order.test.mjs` (7 tests):
+
+| Property | Reference | Measured, first order in brackets |
+| --- | --- | --- |
+| Standing wave, one period | itself | keeps 0.99979, 0.99997, 0.99999 of its amplitude on 50, 100, 200 cells [0.893, 0.947, 0.973] |
+| Dam break on dry ground | Ritter | L1 gap 1.4e-2, 7.2e-3, 3.6e-3 [1.1e-1, 6.7e-2, 4.1e-2]; a millimetre of water at 7.93 m for 7.98 on 800 cells [7.5] |
+| Bore | Stoker; the energy that the jump alone takes | within 0.13 % |
+| Bowl that swings, one direction and two | Thacker | 1.1e-2, 2.9e-3, 1.3e-3 after three swings; 6.3 %, 2.5 %, 0.9 % of a turn in two |
+| Lake with islands | rest | 1e-15 |
+| Rough slope | normal flow; the growth of roll waves by linear theory at Froude 1.5 and 2.5 | 5e-7; −0.0190 and 0.0303 a second for −0.0186 and 0.0309 |
+| Dry front that rubs | the closed first integral of its tip; Dressler's first terms for a dam | L1 1.7e-3 to 1.6e-4, the front in the right cell |
+| Axes | the same basin turned | to the bit |
+
+Limits: a jump is still a step of a few cells, with the right speed and the right
+loss; it does not overturn. `bedMotion` is for the first order.

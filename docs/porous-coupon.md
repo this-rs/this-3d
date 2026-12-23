@@ -6,7 +6,8 @@ normal to that face. Nothing leaves it: no drainage, no back-flow, no flow
 between columns, no gravity inside. It is the imbibition solver of
 [#185](https://github.com/this-rs/this-3d/issues/185); on a tray it is joined
 to a [thin film](thin-film.md) through the [coupling port](coupling-port.md)
-(see [tray-recipe.md](tray-recipe.md)).
+(see [tray-recipe.md](tray-recipe.md)). For lateral flow, weight, drainage,
+drying and hysteresis, see [porous-medium.md](porous-medium.md).
 
 ```js
 import {createPorousCoupon, POROUS_FORMAT} from '@this-rs/3d/porous-coupon';
