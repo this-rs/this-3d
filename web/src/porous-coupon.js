@@ -15,6 +15,7 @@
 import {admitNumericCheckpoint,numericStateCodec} from './checkpoint-migration.js';
 import {CHECKPOINT_PRODUCER} from './checkpoint-producer-generated.js';
 import {digest} from './digest.js';
+import {power as raised} from './portable-math.js';
 
 export const POROUS_FORMAT='this.porous-coupon/1';
 export const MAX_COLUMNS=4096, MAX_LAYERS=256, MAX_POROUS_SUBSTEPS=20000, MAX_POROUS_TICK=0x7fffffff;
@@ -66,7 +67,7 @@ export function createPorousCoupon(source,options={}){
   // `front`: wet depth in metres. Otherwise: saturation of each layer, from the wet face inward.
   let field=new Float64Array(columns*width), received=new Float64Array(columns), tick=0, time=0, disposed=false;
   const alive=()=>{if(disposed)throw new Error('porous coupon is disposed');};
-  const diffusivity=power===0?()=>rate:saturation=>rate*Math.pow(saturation,power);
+  const diffusivity=power===0?()=>rate:saturation=>rate*raised(saturation,power);
   const stored=(values,column)=>{
     if(front)return areas[column]*porosity*values[column];
     let sum=0;

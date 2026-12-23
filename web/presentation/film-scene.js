@@ -7,6 +7,8 @@
 // which is what a Leptos SceneView draws in its Rust mode) then crosses the
 // film along its true thickness; one that rasterises (Three) shows the same
 // top surface in the same place.
+import {power} from '../src/portable-math.js';
+
 const fail=message=>{throw new RangeError('film scene: '+message);};
 const finite=(v,min,max)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max;
 const int=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
@@ -101,7 +103,7 @@ export function filmSceneNode(source,options={}){
 /** Cosine of the refracted angle (Snell), or `null` beyond the critical angle. */
 export function refractedCosine(cosIncidence,from,to){
   if(!finite(cosIncidence,0,1)||!finite(from,1,10)||!finite(to,1,10))fail('invalid incidence or index');
-  const squared=1-(from/to)**2*(1-cosIncidence*cosIncidence);
+  const ratio=from/to, squared=1-ratio*ratio*(1-cosIncidence*cosIncidence);
   return squared>0?Math.sqrt(squared):null;
 }
 
@@ -125,8 +127,8 @@ export function filmTransmission(options){
      !attenuationColor.every(channel=>finite(channel,1e-12,1))||!finite(attenuationDistance,1e-9,1e9))fail('invalid film');
   const cosRefracted=refractedCosine(cosIncidence,1,ior), reflectance=fresnelReflectance(cosIncidence,1,ior), chord=thickness/cosRefracted;
   // What one crossing leaves, then the series: T = (1-R)² a / (1 - R² a²), and what comes back up besides R.
-  const crossing=attenuationColor.map(channel=>Math.pow(channel,chord/attenuationDistance));
-  const transmitted=crossing.map(a=>(1-reflectance)**2*a/(1-reflectance*reflectance*a*a));
-  const reflected=crossing.map(a=>reflectance+reflectance*(1-reflectance)**2*a*a/(1-reflectance*reflectance*a*a));
+  const crossing=attenuationColor.map(channel=>power(channel,chord/attenuationDistance)), through=(1-reflectance)*(1-reflectance);
+  const transmitted=crossing.map(a=>through*a/(1-reflectance*reflectance*a*a));
+  const reflected=crossing.map(a=>reflectance+reflectance*through*a*a/(1-reflectance*reflectance*a*a));
   return {reflectance,cosRefracted,chord,crossing,transmitted,reflected};
 }

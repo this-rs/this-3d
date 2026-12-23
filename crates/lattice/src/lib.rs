@@ -10,7 +10,7 @@
 
 mod lattice;
 mod network;
-mod read;
+pub mod read;
 mod shapes;
 mod sides;
 mod skin;

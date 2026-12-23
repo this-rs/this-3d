@@ -1,7 +1,9 @@
 //! A bounded lattice of masses and springs: a rope, a sheet, a truss, a cloth.
 //! The twin of `web/src/spring-lattice.js`, operation for operation.
 
-use crate::read::{Error, count, digest, finite, index, list, number, numbers, object, only, text};
+use crate::read::{
+    Error, count, digest, finite, index, list, number, numbers, object, only, state_codec, text,
+};
 use crate::read::{triple, triple as vec3};
 use std::collections::{HashMap, HashSet};
 use this_3d_json::Value;
@@ -1945,10 +1947,6 @@ impl Lattice {
         };
         read().ok_or_else(|| fail("invalid checkpoint"))
     }
-}
-/// What `numericStateCodec` writes for a format whose state is plain numbers.
-pub(crate) fn state_codec(format: &str) -> String {
-    format!("this-3d.numeric-state/1:{format}")
 }
 /// `Math.max` for two numbers that are numbers: the greater zero is the positive one.
 fn js_max(a: f64, b: f64) -> f64 {
