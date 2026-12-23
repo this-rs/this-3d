@@ -3701,8 +3701,8 @@
    "issue": 185,
    "why": "The volume does not say which tick it was read at.",
    "file": "web/presentation/film-scene.js",
-   "find": "  return quads?{tick,quads,positions,indices}:null;",
-   "replace": "  return quads?{tick:null,quads,positions,indices}:null;",
+   "find": "  return quads?{tick,quads,positions,indices,",
+   "replace": "  return quads?{tick:null,quads,positions,indices,",
    "tests": [
     "test/film-scene.test.mjs"
    ],
@@ -8899,8 +8899,8 @@
    "issue": 318,
    "why": "The tracer lights what is in the shade.",
    "file": "crates/optics/src/trace.rs",
-   "find": "            let shadow = if shadow && object.receives {\n",
-   "replace": "            let shadow = if false && shadow && object.receives {\n",
+   "find": "            let falls = if shadow && object.receives {\n",
+   "replace": "            let falls = if false && shadow && object.receives {\n",
    "command": [
     "cargo",
     "test",
