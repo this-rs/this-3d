@@ -3,6 +3,8 @@ use leptos::{mount::mount_to, prelude::*};
 use this_3d_leptos::{Backend, SceneView};
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "lattice")]
+mod lattice;
 #[cfg(feature = "gpu")]
 mod terrain;
 

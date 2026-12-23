@@ -110,6 +110,21 @@ test('momentum in three directions and energy, in one exchange: what the drag ta
   const after=['a','b'].map(id=>middle.peek(id));near(after.reduce((sum,{warmth,velocity},i)=>sum+warmth+velocity.reduce((s,v)=>s+.5*[a,b][i]*v*v,0),0),total,1e-10);
 });
 
+test('shares that all but cancel are judged by what they were, and a leak is still a leak',()=>{
+  // One adds a tenth, two tenths and minus three in one order, and the other in another: what is left of them is rounding.
+  const pair=(moved,leak=0)=>createCouplingNetwork({dt:.1,quantities:[push],sides:['a','b'].map(id=>pointSide({id,mass:1,velocity:[0],period:.1})),links:[{between:['a','b'],quantity:'momentum',law:{id:'shares/1',reads:'point',exchange(a,b,dt,intoA,intoB){
+    for(const share of [.1,.2,-.3])intoA[0]+=share;
+    for(const share of [-.3,.2,.1])intoB[0]-=share;
+    intoB[0]+=leak;
+    return moved;
+  }}}]});
+  throws(()=>pair().advance(0),/not conservative: momentum/,'a law that does not say what it adds up');
+  const network=pair({momentum:[.6]});network.advance(0);
+  ok(network.report().links[0].passed.momentum[0]!==0&&Math.abs(network.report().links[0].passed.momentum[0])<1e-16);
+  throws(()=>pair({momentum:[.6]},1e-8).advance(0),/not conservative: momentum/);
+  for(const [moved,why] of [[{momentum:[NaN]},/finite amount of momentum/],[{momentum:[-1]},/finite amount/],[{momentum:.6},/finite amount/],[{momentum:[.6,0]},/finite amount/],[{heat:[1]},/unknown field what a law adds up.heat/],[3,/what a law adds up/]])throws(()=>pair(moved).advance(0),why);
+});
+
 test('a slow side read where it has got to, not where it last was',t=>{
   // A light one on a short period tied to a heavy one on a long one, which has a spring of its own.
   const light=.2, heavy=5, k=40, c=.6, own=30, seconds=1.2;

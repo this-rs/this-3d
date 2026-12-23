@@ -1,7 +1,8 @@
 // One corpus of lattices and networks through crates/lattice and through its
 // JavaScript twin: ropes, sheets, cloth and nets of any shape that bend, fold,
 // catch the wind, keep off themselves, soften, tear, leave by pieces and are
-// told from another zero; and networks of them with points, in every scheme.
+// told from another zero; networks of them with points, in every scheme; and
+// what each is drawn with, however it is folded and torn.
 // What comes of them must be the same text, and so the same bits, after every
 // tick; what one refuses the other must refuse, in the same words.
 import {equal, fail, ok} from 'node:assert/strict';
@@ -9,8 +10,9 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createCouplingNetwork} from '../web/src/coupling-network.js';
 import {CHECKPOINT_PRODUCER} from '../web/src/checkpoint-producer-generated.js';
+import {createLatticeSkin, latticeNode} from '../web/presentation/lattice-skin.js';
 import {latticeSide} from '../web/src/lattice-world.js';
-import {LATTICE_FORMAT, clothLattice, createSpringLattice, ropeLattice, sheetLattice, stableStep} from '../web/src/spring-lattice.js';
+import {LATTICE_FORMAT, clothLattice, createSpringLattice, ropeLattice, sheetFaces, sheetLattice, stableStep} from '../web/src/spring-lattice.js';
 import {pointSide, strut, tether} from '../web/support/coupling-points.mjs';
 
 let seed=0x2545f491;
@@ -92,6 +94,18 @@ for(let i=0;i<120;i++){
   cases.push({kind:'network',network:{dt,sides,links,scheme},turns:whole(4,40),windows:whole(1,3),...(net&&chance(.6)&&{to:'net',given:{...(net.spec.nodes[0].pinned&&{pins:[{node:0,position:vector(.02)}]}),...(chance(.3)&&{forces:[{node:1,force:vector(.2)}]})}})});
 }
 
+// What each is drawn with: in a few poses, some of them flat on itself, with anything broken and anyone gone.
+for(let i=0;i<160;i++){
+  const net=chance(.4), {shape,options:asked}=net?{}:shapeOf(), spec=net?netOf():make[shape](asked), n=spec.nodes.length, squares=shape==='sheet'||shape==='cloth';
+  const options={...(chance(.85)&&{thickness:between(1e-3,.05)}),...(chance(.7)&&{radius:chance(.05)?0:between(1e-3,.05)}),...(chance(.6)&&{sides:one([4,8,16,32,6])}),...(squares&&chance(.7)&&{faces:sheetFaces(asked.columns,asked.rows)}),...(chance(.2)&&{uvs:Array.from({length:chance(.1)?3:2*n},()=>between(-1,2))})};
+  const share=chance(.3)?0:random(), looks=Array.from({length:whole(1,5)},()=>{
+    const flat=chance(.2), at=spec.nodes.flatMap(({position})=>position.map((x,k)=>flat?(k===2?x:0):x+between(-.05,.05)));
+    return {places:chance(.02)?at.slice(3):at,intact:spec.links.map(()=>random()>=share),gone:chance(.6)?[]:Array.from({length:n},(_,i)=>i).filter(()=>chance(.2))};
+  });
+  const kept=Array.from({length:n},(_,i)=>i).filter(()=>chance(.5));
+  cases.push({kind:'skin',spec,options,looks,part:{nodes:kept,links:spec.links.flatMap((_,l)=>chance(.7)?[l]:[]),places:kept.map(()=>vector(.3))}});
+}
+
 // The JavaScript side of each.
 const producer=CHECKPOINT_PRODUCER, tryTo=(run,then)=>{try{return then(run());}catch(error){return refused(error);}};
 function runLattice({spec,script}){
@@ -134,6 +148,14 @@ function runNetwork({network:{dt,sides,links,scheme},turns,windows,to,given}){
   return {signature:network.signature,manifest:network.manifest,told,end:network.checkpoint()};
 }
 
+function runSkin({spec,options,looks,part}){
+  let skin;
+  try{skin=createLatticeSkin(spec,options);}catch(error){return refused(error);}
+  const plain=({positions,normals,uvs,indices,low,high},vertices=positions.length/3)=>({positions:Array.from(positions.subarray(0,3*vertices)),normals:Array.from(normals.subarray(0,3*vertices)),uvs:Array.from(uvs),indices:Array.from(indices),low,high});
+  const told=looks.map(({places,intact,gone})=>tryTo(()=>skin.update(places,{intact,gone}),changed=>({changed,...plain(skin,skin.vertices)})));
+  return {told,part:plain(skin.part(part)),node:JSON.stringify(latticeNode('a "net"',skin.part(part),{material:'silk'}))};
+}
+
 // The first place where two answers differ, and what is there.
 function same(theirs,mine,label){
   if(JSON.stringify(theirs)===JSON.stringify(mine))return;
@@ -152,10 +174,10 @@ const root=fileURLToPath(new URL('..',import.meta.url)), own=process.env.THIS_3D
 const command=own?[own,[]]:['cargo',['run','--release','--locked','--quiet','-p','this-3d-lattice','--example','lattice_cases']];
 const done=spawnSync(command[0],command[1],{cwd:root,input:JSON.stringify({producer,cases}),encoding:'utf8',maxBuffer:1<<30});
 if(done.status!==0){console.error(done.stderr);process.exit(1);}
-const native=JSON.parse(done.stdout), tally={ticks:0,broken:0,left:0,folded:0,collided:0,blown:0,refusals:0,windows:0,tries:0};
+const native=JSON.parse(done.stdout), tally={ticks:0,broken:0,left:0,folded:0,collided:0,blown:0,refusals:0,windows:0,tries:0,drawn:0};
 equal(native.length,cases.length);
 cases.forEach((each,at)=>{
-  const mine=each.kind==='lattice'?runLattice(each):each.kind==='shape'?runShape(each):runNetwork(each), theirs=native[at], label=each.kind+' '+at;
+  const mine={lattice:runLattice,shape:runShape,network:runNetwork,skin:runSkin}[each.kind](each), theirs=native[at], label=each.kind+' '+at;
   if(each.kind==='shape'&&!mine.refused){
     equal(theirs.signature,mine.signature,label);
     // And the document that the native twin tells is one that JavaScript reads as the same.
@@ -171,8 +193,9 @@ cases.forEach((each,at)=>{
     const {ledger,gone=[]}=mine.end;
     tally.ticks+=mine.end.tick;tally.broken+=rows.reduce((sum,row)=>sum+(row?.broken?.length??0),0);tally.left+=gone.length;tally.folded+=ledger.folded>0?1:0;tally.collided+=ledger.collided!==0?1:0;tally.blown+=ledger.wind!==0?1:0;
   }
+  if(each.kind==='skin')for(const row of rows)tally.drawn+=(row.indices?.length??0)/3;
   if(each.kind==='network'&&mine.end){tally.windows+=mine.end.tick;tally.tries+=rows.reduce((sum,row)=>sum+(row.iterations??0),0);}
 });
 // The corpus went through all of it.
-for(const [what,least] of Object.entries({ticks:5000,broken:200,left:100,folded:20,collided:30,blown:40,refusals:120,windows:1000,tries:1000}))ok(tally[what]>=least,what+': '+tally[what]);
+for(const [what,least] of Object.entries({ticks:5000,broken:200,left:100,folded:20,collided:30,blown:40,refusals:120,windows:1000,tries:1000,drawn:20000}))ok(tally[what]>=least,what+': '+tally[what]);
 console.log('Lattice parity: '+cases.length+' cases to the bit. '+Object.entries(tally).map(([what,many])=>what+' '+many).join(', ')+'.');

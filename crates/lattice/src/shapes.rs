@@ -217,21 +217,37 @@ pub fn sheet(common: &Common, plane: &Plane, shear: f64, air: Option<Air>) -> Re
         spec.bends = plate_bends(columns, rows, common.bend);
     }
     if air.is_some() {
-        for row in 0..rows - 1 {
-            for column in 0..columns - 1 {
-                let a = column + row * columns;
-                let (b, c, d) = (a + 1, a + columns, a + columns + 1);
-                // The diagonal turns from one square to the next: the faces lean no way more than another.
-                spec.faces.extend(if (row + column) % 2 == 1 {
-                    [[a, c, b], [b, c, d]]
-                } else {
-                    [[a, c, d], [a, d, b]]
-                });
-            }
-        }
+        spec.faces = sheet_faces(columns, rows)?;
         spec.air = air;
     }
     Ok(spec)
+}
+/// Two triangles for each square of a sheet. The diagonal turns from one to the
+/// next: they lean no way more than another.
+///
+/// # Errors
+///
+/// Without a row or a column, or with more nodes than a lattice has.
+pub fn sheet_faces(columns: usize, rows: usize) -> Result<Vec<[usize; 3]>, Error> {
+    if !(1..=MAX_NODES).contains(&columns) {
+        return refuse("invalid columns");
+    }
+    if !(1..=MAX_NODES / columns).contains(&rows) {
+        return refuse("invalid rows");
+    }
+    let mut out = Vec::with_capacity(2 * (columns - 1) * (rows - 1));
+    for row in 0..rows - 1 {
+        for column in 0..columns - 1 {
+            let a = column + row * columns;
+            let (b, c, d) = (a + 1, a + columns, a + columns + 1);
+            out.extend(if (row + column) % 2 == 1 {
+                [[a, c, b], [b, c, d]]
+            } else {
+                [[a, c, d], [a, d, b]]
+            });
+        }
+    }
+    Ok(out)
 }
 /// Bends along the rows, the columns and both diagonals, weighed so that a plate of Poisson's ratio 1/3 comes out.
 fn plate_bends(columns: usize, rows: usize, bend: f64) -> Vec<Bend> {

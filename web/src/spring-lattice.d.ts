@@ -228,6 +228,9 @@ export function sheetLattice(options: LatticeBuilderCommon & {
   air?: LatticeAir;
 }): LatticeSpec;
 
+/** Two triangles for each square of a sheet: those it has with `air`. Without, they can be drawn all the same. */
+export function sheetFaces(columns: number, rows: number): [number, number, number][];
+
 /**
  * A sheet of a material: Young's modulus in Pa, thickness in m, density in kg/m³. It stretches, narrows (by a third, as
  * every net of springs does), bends and weighs as that material would.

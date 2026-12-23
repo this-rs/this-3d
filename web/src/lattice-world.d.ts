@@ -68,6 +68,8 @@ export interface RigidPiece {
   spin: Vec3Array;
   /** J: the motion the beads had, and the motion of the solid. */
   energy: {was: number; is: number};
+  /** Where each bead is in the solid. */
+  places: [number, number, number][];
 }
 export function rigidPiece(beads: readonly {mass: number; position: LatticeVector; velocity: LatticeVector}[], options?: {radius?: number; after?: number; gravity?: LatticeVector}): RigidPiece;
 
@@ -92,9 +94,9 @@ export interface LatticeWorld {
   basin(id: string): {time: number; depth: Float64Array; dischargeX: Float64Array; dischargeZ: Float64Array};
   /**
    * A piece that hangs by nothing any more, as a rigid body: give `nodes` to `retire` and `{body, like, ...spawn}` to
-   * `spawns`, both in the next step.
+   * `spawns`, both in the next step. `nodes`, `links` and `places` are what it takes to draw it from then on.
    */
-  piece(id: string, number: number): {nodes: number[]; energy: RigidPiece['energy']; spawn: Omit<RigidPiece, 'energy'> & {atTick: number}};
+  piece(id: string, number: number): {nodes: number[]; links: number[]; places: RigidPiece['places']; energy: RigidPiece['energy']; spawn: Omit<RigidPiece, 'energy' | 'places'> & {atTick: number}};
   report(): NetworkReport;
   /** With a checkpoint of the World at the same tick, all there is. */
   checkpoint(): NetworkCheckpoint;

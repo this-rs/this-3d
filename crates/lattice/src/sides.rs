@@ -410,7 +410,7 @@ impl Law for Strut {
         into_a: &mut Banks,
         into_b: &mut Banks,
         _time: f64,
-    ) -> Result<(), Error> {
+    ) -> Result<Figures, Error> {
         let b = b.downcast_ref::<PointView>().expect("a view of a point");
         let (at, place, speed): (usize, &[f64], &[f64]) = match self.node {
             None => {
@@ -433,6 +433,6 @@ impl Law for Strut {
             into_a[at + k] += push;
             into_b[k] -= push;
         }
-        Ok(())
+        Ok(Figures::new())
     }
 }

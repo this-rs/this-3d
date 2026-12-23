@@ -766,6 +766,11 @@ impl Lattice {
     pub fn intact(&self) -> &[bool] {
         &self.intact
     }
+    /// The nodes that have left, the lowest first.
+    #[must_use]
+    pub fn gone(&self) -> Vec<usize> {
+        (0..self.gone.len()).filter(|&i| self.gone[i]).collect()
+    }
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
     }

@@ -703,8 +703,9 @@ function plateBends(columns,rows,bend){
   }
   return out;
 }
-// The diagonal turns from one square to the next: the faces lean no way more than another.
-function sheetFaces(columns,rows){
+/** Two triangles for each square of a sheet. The diagonal turns from one to the next: they lean no way more than another. */
+export function sheetFaces(columns,rows){
+  count(columns,MAX_NODES,'columns');count(rows,MAX_NODES/columns,'rows');
   const out=[];
   for(let row=0;row+1<rows;row++)for(let column=0;column+1<columns;column++){
     const a=column+row*columns, b=a+1, c=a+columns, d=c+1;

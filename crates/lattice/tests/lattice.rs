@@ -2,8 +2,9 @@
 //! for bit those of the web package is shown by `scripts/check-lattice-parity.mjs`.
 use this_3d_json::Value;
 use this_3d_lattice::{
-    Air, Common, Config, Contact, Input, Lattice, LatticeSide, LinkSpec, Network, Plane, PointSide,
-    Quantity, Scheme, Side, Spec, Strut, rope, sheet, stable_step,
+    Air, Banks, Common, Config, Contact, Error, Figures, Input, Lattice, LatticeSide, Law,
+    LinkSpec, Network, Plane, PointSide, Quantity, Scheme, Side, Spec, Strut, View, rope, sheet,
+    stable_step,
 };
 
 const G: f64 = 9.81;
@@ -166,6 +167,64 @@ fn two_balls_on_a_spring_far_too_stiff_for_the_step_keep_momentum_and_energy() {
     }
     assert!(other.restore(&saved, "elsewhere").is_err());
     assert!(network.advance(0., &[], 1).is_err());
+}
+
+/// Adds a tenth, two tenths and minus three in one order to one side, and takes them in another from the other.
+struct Shares(Figures, f64);
+impl Law for Shares {
+    fn id(&self) -> String {
+        "shares/1".to_owned()
+    }
+    fn reads(&self) -> [String; 2] {
+        ["point".to_owned(), "point".to_owned()]
+    }
+    fn exchange(
+        &self,
+        _: &View,
+        _: &View,
+        _: f64,
+        a: &mut Banks,
+        b: &mut Banks,
+        _: f64,
+    ) -> Result<Figures, Error> {
+        for share in [0.1, 0.2, -0.3] {
+            a.bank("momentum")[0] += share;
+        }
+        for share in [-0.3, 0.2, 0.1] {
+            b.bank("momentum")[0] -= share;
+        }
+        b.bank("momentum")[0] += self.1;
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn shares_that_all_but_cancel_are_judged_by_what_they_were() {
+    let told = |name: &str, list: Vec<f64>| vec![(name.to_owned(), list)];
+    let pair = |moved: Figures, leak: f64| {
+        let mut network = Network::new(Config {
+            dt: 0.01,
+            quantities: vec![momentum()],
+            sides: vec![ball("a", 1., 0., 0.), ball("b", 1., 1., 0.)],
+            links: vec![LinkSpec {
+                between: ["a".to_owned(), "b".to_owned()],
+                quantities: vec!["momentum".to_owned()],
+                law: Box::new(Shares(moved, leak)),
+                after: None,
+            }],
+            scheme: Scheme::Explicit,
+        })
+        .unwrap();
+        let done = network.advance(0., &[], 1).map(|_| ());
+        done.map_err(|error| error.to_string())
+    };
+    let why = |moved, leak| pair(moved, leak).unwrap_err();
+    assert!(why(Figures::new(), 0.).contains("not conservative"));
+    assert_eq!(pair(told("momentum", vec![0.6, 0., 0.]), 0.), Ok(()));
+    assert!(why(told("momentum", vec![0.6, 0., 0.]), 1e-8).contains("not conservative"));
+    assert!(why(told("momentum", vec![f64::NAN; 3]), 0.).contains("finite amount"));
+    assert!(why(told("momentum", vec![0.6]), 0.).contains("finite amount"));
+    assert!(why(told("heat", vec![0.6]), 0.).contains("adds up.heat"));
 }
 
 #[test]

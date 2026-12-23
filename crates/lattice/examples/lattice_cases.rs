@@ -5,7 +5,8 @@ use std::io::{self, Read};
 use this_3d_json::Value;
 use this_3d_lattice::{
     Air, Common, Config, Contact, Input, Lattice, LatticeSide, LinkSpec, Network, Plane, PointSide,
-    Quantity, Scheme, Side, Spec, Strut, cloth, rope, sheet, stable_step,
+    Quantity, Scheme, Side, Skin, SkinOptions, Spec, Strut, Surface, cloth, rope, sheet,
+    stable_step,
 };
 
 fn object(pairs: Vec<(&str, Value)>) -> Value {
@@ -219,6 +220,87 @@ fn shape(case: &Value) -> Value {
     }
 }
 
+fn drawn(surface: &Surface, changed: Option<bool>) -> Value {
+    let single = |list: &[f32]| numbers(list.iter().map(|&v| f64::from(v)));
+    let mut out = Vec::new();
+    if let Some(changed) = changed {
+        out.push(("changed", Value::Bool(changed)));
+    }
+    out.extend([
+        ("positions", single(&surface.positions)),
+        ("normals", single(&surface.normals)),
+        ("uvs", single(&surface.uvs)),
+        (
+            "indices",
+            numbers(surface.indices.iter().map(|&v| f64::from(v))),
+        ),
+        ("low", numbers(surface.low)),
+        ("high", numbers(surface.high)),
+    ]);
+    object(out)
+}
+fn whole_list(value: Option<&Value>) -> Vec<usize> {
+    vector(value).into_iter().map(|v| v as usize).collect()
+}
+fn skin(case: &Value) -> Value {
+    let spec = Spec::read(case.get("spec").expect("a spec")).expect("a lattice");
+    let options = case.get("options").expect("options");
+    let faces = options.get("faces").map(|faces| {
+        rows(Some(faces))
+            .iter()
+            .map(|face| {
+                whole_list(Some(face))
+                    .try_into()
+                    .expect("three nodes to a face")
+            })
+            .collect()
+    });
+    let mut skin = match Skin::new(
+        &spec,
+        &SkinOptions {
+            faces,
+            thickness: options.get("thickness").map(|v| number(Some(v))),
+            radius: options.get("radius").map(|v| number(Some(v))),
+            sides: options.get("sides").map_or(8, |v| whole(Some(v))),
+            uvs: options.get("uvs").map(|uvs| vector(Some(uvs))),
+        },
+    ) {
+        Ok(skin) => skin,
+        Err(error) => return refused(error),
+    };
+    let told = rows(case.get("looks"))
+        .iter()
+        .map(|look| {
+            let intact: Vec<bool> = rows(look.get("intact"))
+                .iter()
+                .map(|flag| *flag == Value::Bool(true))
+                .collect();
+            let places = vector(look.get("places"));
+            match skin.update(&places, &intact, &whole_list(look.get("gone"))) {
+                Ok(changed) => drawn(skin.surface(), Some(changed)),
+                Err(error) => refused(error),
+            }
+        })
+        .collect();
+    let part = case.get("part").expect("a part");
+    let places: Vec<[f64; 3]> = rows(part.get("places"))
+        .iter()
+        .map(|place| triple(Some(place), [0.; 3]))
+        .collect();
+    let part = skin
+        .part(
+            &whole_list(part.get("nodes")),
+            &whole_list(part.get("links")),
+            &places,
+        )
+        .expect("a part of it");
+    object(vec![
+        ("told", Value::List(told)),
+        ("part", drawn(&part, None)),
+        ("node", text(&part.scene_node("a \"net\"", Some("silk")))),
+    ])
+}
+
 fn network(case: &Value, producer: &str) -> Value {
     let build = || -> Result<Network, String> {
         let config = case.get("network").expect("a network");
@@ -352,6 +434,7 @@ fn main() {
         .map(|case| match word(case, "kind") {
             "lattice" => run(case, &producer),
             "shape" => shape(case),
+            "skin" => skin(case),
             _ => network(case, &producer),
         })
         .collect();

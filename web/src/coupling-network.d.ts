@@ -68,8 +68,12 @@ export interface NetworkSide<State = unknown, View = unknown, Given = unknown, E
 export interface NetworkLaw<ViewA = any, ViewB = any, Banks = Float64Array | NetworkBanks> {
   readonly id: string;
   readonly reads: string | readonly [string, string];
-  /** Add to `intoA` and `intoB` what each side receives over `dt`, `time` seconds after the start. The sums must cancel. */
-  exchange(a: ViewA, b: ViewB, dt: number, intoA: Banks, intoB: Banks, time: number): void;
+  /**
+   * Add to `intoA` and `intoB` what each side receives over `dt`, `time` seconds after the start. The sums must cancel, to
+   * a billionth of what moved. A law that adds many shares up in one place, where they may all but cancel, returns how much
+   * that was, signs aside: one number for each component of a quantity.
+   */
+  exchange(a: ViewA, b: ViewB, dt: number, intoA: Banks, intoB: Banks, time: number): void | Readonly<Record<string, readonly number[]>>;
 }
 
 export type NetworkLink = {

@@ -281,6 +281,14 @@
       "types": "./src/lattice-world.d.ts",
       "import": "./src/lattice-world.js"
     },
+    "./lattice-skin": {
+      "types": "./presentation/lattice-skin.d.ts",
+      "import": "./presentation/lattice-skin.js"
+    },
+    "./lattice-three": {
+      "types": "./presentation/lattice-three.d.ts",
+      "import": "./presentation/lattice-three.js"
+    },
     "./coupling-network": {
       "types": "./src/coupling-network.d.ts",
       "import": "./src/coupling-network.js"

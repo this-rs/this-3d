@@ -5,7 +5,7 @@ const {execFileSync} = require('node:child_process');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
-const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|node_modules\/three\/build)\/[\w.-]+\.js|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:scene\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
+const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|presentation|node_modules\/three\/build)\/[\w.-]+\.js|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:(?:scene|lattice)\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
 const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.wasm':'application/wasm'};
 
 // Compare the pixels stored by each graphics context after presentation.
@@ -138,6 +138,52 @@ async function check(browser, strict) {
   } finally { await page.close(); }
 }
 
+// A flag that Rust steps, dresses and draws beside its JavaScript twin: the same bits, and the same picture.
+async function lattice(browser) {
+  const page = await browser.newPage({serviceWorkers:'block'});
+  const [width, height] = [480, 300];
+  try {
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/lattice.html?witness');
+    await page.waitForFunction(() => window.witness);
+    // How many pixels one draws and the other does not, and how many of them are not at the edge of what is drawn.
+    const apart = (a, b, reach) => {
+      let other = 0, inside = 0;
+      for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+        const i = y*width+x;
+        if (a[i] === b[i]) continue;
+        other++;
+        let edge = false;
+        for (let v=Math.max(0,y-reach); v<=Math.min(height-1,y+reach); v++) for (let u=Math.max(0,x-reach); u<=Math.min(width-1,x+reach); u++) edge ||= a[v*width+u] !== a[i];
+        if (!edge) inside++;
+      }
+      return {other, inside};
+    };
+    const counts = [];
+    for (const [ticks, gust] of [[0,0],[600,0],[200,16]]) {
+      const {tick, broken, positions, vertices, indices, drawn} = await page.evaluate(([ticks, gust]) => window.witness.run(ticks, gust), [ticks, gust]);
+      for (const [name, [rust, js]] of Object.entries({broken, positions, vertices, indices})) {
+        assert.equal(rust.length, js.length, name);
+        assert.equal(rust.findIndex((value,i) => !Object.is(value,js[i])), -1, name+' at tick '+tick);
+      }
+      const [leptos, three, traced] = drawn, covered = [...leptos].filter(v => v === '1').length;
+      assert.ok(covered > 5000, 'The flag is in view: '+covered);
+      const raster = apart(leptos, three, 1), cast = apart(leptos, traced, 1);
+      assert.ok(raster.other <= covered/500 && raster.inside === 0, 'Leptos ↔ Three: '+JSON.stringify(raster)+' of '+covered);
+      assert.ok(cast.other <= covered/50 && cast.inside === 0, 'Leptos ↔ Rust rays: '+JSON.stringify(cast)+' of '+covered);
+      counts.push({tick, torn:broken[0].length, covered, triangles:indices[0].length/3, raster:raster.other, cast:cast.other});
+    }
+    assert.ok(counts[2].torn > 5 && counts[2].triangles !== counts[1].triangles, 'It is torn in the end: '+JSON.stringify(counts));
+    const [before, after] = await page.evaluate(() => window.witness.lose());
+    assert.ok(before === after && before.includes('1'), 'Drawn again after a lost context');
+    assert.equal(await page.evaluate(() => window.witness.free()), 0);
+    assert.deepEqual(errors, []);
+    console.log('Leptos lattice ↔ JavaScript, to the bit; ↔ Three and ↔ Rust rays, but for edges:', JSON.stringify(counts));
+  } finally { await page.close(); }
+}
+
 async function benchmark(browser) {
   execFileSync(process.execPath,['web/scripts/leptos-offline.mjs'],{cwd:root,stdio:'inherit'});
   const page=await browser.newPage({offline:true,serviceWorkers:'block'});
@@ -175,6 +221,7 @@ async function main() {
   try {
     await check(browser,true);
     await check(browser,false);
+    await lattice(browser);
     await benchmark(browser);
   } finally { await browser.close(); }
 }

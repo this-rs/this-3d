@@ -113,6 +113,12 @@ pub trait Side {
 pub trait Law {
     fn id(&self) -> String;
     fn reads(&self) -> [String; 2];
+    /// Add to `into_a` and `into_b` what each side receives. The sums must cancel, to a billionth of what moved: a law
+    /// that adds many shares up in one place, where they may all but cancel, says how much that was, signs aside.
+    ///
+    /// # Errors
+    ///
+    /// When it has nothing to say of what it sees.
     fn exchange(
         &self,
         a: &View,
@@ -121,7 +127,7 @@ pub trait Law {
         into_a: &mut Banks,
         into_b: &mut Banks,
         time: f64,
-    ) -> Result<(), Error>;
+    ) -> Result<Figures, Error>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -546,10 +552,31 @@ impl Network {
         let [a, b] = &mut self.into[index];
         a.clear();
         b.clear();
-        self.links[index]
+        let moved = self.links[index]
             .law
             .exchange(&views[0], &views[1], self.dt, a, b, time)?;
-        let sums = self.tally(index)?;
+        let mut sums = self.tally(index)?;
+        // Shares that nearly cancel leave a sum no more exact than they are.
+        for (quantity, list) in &moved {
+            if !sums[0].iter().any(|(name, _)| name == quantity) {
+                return refuse(format!("unknown field what a law adds up.{quantity}"));
+            }
+            if list.len() != self.components(quantity) || !list.iter().all(|v| finite(*v, 0., 1e18))
+            {
+                return refuse(format!(
+                    "a law adds up a finite amount of {quantity} for each component, signs aside"
+                ));
+            }
+            for (_, tally) in sums
+                .iter_mut()
+                .flatten()
+                .filter(|(name, _)| name == quantity)
+            {
+                for (gross, &by) in tally.gross.iter_mut().zip(list) {
+                    *gross = gross.max(by);
+                }
+            }
+        }
         for ((quantity, one), (_, other)) in sums[0].iter().zip(&sums[1]) {
             for c in 0..one.sum.len() {
                 let off = (one.sum[c] + other.sum[c]).abs();

@@ -298,6 +298,26 @@
       "types": "./web/src/coupling-port.d.ts",
       "import": "./web/src/coupling-port.js"
     },
+    "./water-sides": {
+      "types": "./web/src/water-sides.d.ts",
+      "import": "./web/src/water-sides.js"
+    },
+    "./lattice-world": {
+      "types": "./web/src/lattice-world.d.ts",
+      "import": "./web/src/lattice-world.js"
+    },
+    "./lattice-skin": {
+      "types": "./web/presentation/lattice-skin.d.ts",
+      "import": "./web/presentation/lattice-skin.js"
+    },
+    "./lattice-three": {
+      "types": "./web/presentation/lattice-three.d.ts",
+      "import": "./web/presentation/lattice-three.js"
+    },
+    "./coupling-network": {
+      "types": "./web/src/coupling-network.d.ts",
+      "import": "./web/src/coupling-network.js"
+    },
     "./coupling-sides": {
       "types": "./web/src/coupling-sides.d.ts",
       "import": "./web/src/coupling-sides.js"

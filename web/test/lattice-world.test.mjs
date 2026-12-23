@@ -207,7 +207,8 @@ test('a piece that hangs by nothing any more goes on as a rigid body, with all i
   equal(broken,16,'the seam has given');equal(Math.max(...host.lattice('sheet').components()),1);
   const {nodes,spawn,energy}=host.piece('sheet',1), before=told();
   equal(nodes.length,18);equal(spawn.solid.shape.kind,'box');ok(energy.was>0&&energy.is>0);
-  const {receipt}=host.step([],{spawns:[{body:'strip',like:'chip',...spawn}]},{sheet:{retire:nodes}});
+  const {receipt,lattices}=host.step([],{spawns:[{body:'strip',like:'chip',...spawn}]},{sheet:{retire:nodes}});
+  deepEqual(lattices.sheet.broken,[],'what has left is not broken');
   equal(receipt.spawns[0].body,'strip');deepEqual(host.peek('sheet').gone,nodes);
   const after=told();
   for(const what of ['linear','angular'])for(const other of [first,before])ok(Math.max(...minus(after[what],other[what]).map(Math.abs))<3e-7,what+' momentum: '+minus(after[what],other[what]));

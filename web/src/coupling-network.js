@@ -141,8 +141,16 @@ export function createCouplingNetwork(config,options={}){
   function ask(link,index,views,time){
     const [a,b]=into[index], {ends,single,names,law}=link;
     clear(a);clear(b);
-    law.exchange(views(ends[0]),views(ends[1]),dt,single?a[names[0]]:a,single?b[names[0]]:b,time);
-    const sums=tally(index);
+    const moved=law.exchange(views(ends[0]),views(ends[1]),dt,single?a[names[0]]:a,single?b[names[0]]:b,time), sums=tally(index);
+    // Shares that nearly cancel leave a sum no more exact than they are: a law that adds many up says how much that was.
+    if(moved!==undefined){
+      only(moved,names,'what a law adds up');
+      for(const quantity in moved){
+        const list=moved[quantity], {components}=quantities.get(quantity);
+        if(!Array.isArray(list)||list.length!==components||!list.every(v=>finite(v,0,1e18)))fail('a law adds up a finite amount of '+quantity+' for each component, signs aside');
+        for(const bank of sums)bank[quantity].gross=bank[quantity].gross.map((v,c)=>Math.max(v,list[c]));
+      }
+    }
     for(const quantity of names)sums[0][quantity].sum.forEach((sum,c)=>{
       const other=sums[1][quantity];
       // What one side receives the other gives: an exchange that makes or loses the quantity is refused.

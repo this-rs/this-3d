@@ -461,13 +461,16 @@ export function bodiesOnLattice(options={}){
         if(long>most){const s=most/long;nx*=s;ny*=s;nz*=s;}
         give(row,nx-hx,ny-hy,nz-hz);
       }
-      const {momentum}=intoNet, turnNet=intoNet['angular momentum'], push=intoWorld.momentum, turnWorld=intoWorld['angular momentum'];
+      const {momentum}=intoNet, turnNet=intoNet['angular momentum'], push=intoWorld.momentum, turnWorld=intoWorld['angular momentum'], moved=[0,0,0], twisted=[0,0,0];
       for(const {i,k,got} of rows){
         // What cannot be moved takes it all the same, on the last channel.
         const o=3*(k<0?REST:k), [jx,jy,jz]=got, tx=x[i+1]*jz-x[i+2]*jy, ty=x[i+2]*jx-x[i]*jz, tz=x[i]*jy-x[i+1]*jx;
         momentum[i]+=jx;momentum[i+1]+=jy;momentum[i+2]+=jz;push[o]-=jx;push[o+1]-=jy;push[o+2]-=jz;
         turnNet[0]+=tx;turnNet[1]+=ty;turnNet[2]+=tz;turnWorld[o]-=tx;turnWorld[o+1]-=ty;turnWorld[o+2]-=tz;
+        moved[0]+=Math.abs(jx);moved[1]+=Math.abs(jy);moved[2]+=Math.abs(jz);twisted[0]+=Math.abs(tx);twisted[1]+=Math.abs(ty);twisted[2]+=Math.abs(tz);
       }
+      // What turns the sheet as a whole can be next to nothing, made of all that turns it here and there.
+      return {momentum:moved,'angular momentum':twisted};
     },
   };
 }
@@ -517,6 +520,7 @@ export function rigidPiece(beads,{radius=.01,after=0,gravity=STILL}={}){
   return {
     solid:{shape:alone?{kind:'sphere',radius}:{kind:'box',halfExtents:half},density:alone?mass/(4/3*Math.PI*radius*radius*radius):mass/(8*half[0]*half[1]*half[2])},
     position:center.map((v,k)=>v+velocity[k]*after+gravity[k]*after*after/2),rotation,velocity:velocity.map((v,k)=>v+gravity[k]*after),spin,energy:{was,is},
+    places:beads.map(({position})=>back(now,minus(position,center))),
   };
 }
 
@@ -571,9 +575,9 @@ export function createLatticeWorld(world,config,options={}){
       const before=[...sides.keys()].map(id=>network.peek(id).intact), {told,passed}=network.advance(network.tick,{given:hands});
       const share=(id,to)=>passed[links.findIndex(({between})=>between[0]===id&&between[1]===to)].momentum;
       return {tick:network.tick,receipt:told.world,lattices:Object.fromEntries([...sides.keys()].map((id,i)=>{
-        const {intact}=network.peek(id);
-        // What it gave the World, all together; and each water.
-        return [id,{broken:intact.flatMap((flag,l)=>!flag&&before[i][l]?[l]:[]),given:share(id,'world'),
+        const {intact}=network.peek(id), {links:ends}=authored.get(id).spec, left=new Set(given[id]?.retire);
+        // What left is not broken. What it gave the World, all together; and each water.
+        return [id,{broken:intact.flatMap((flag,l)=>!flag&&before[i][l]&&!left.has(ends[l].a)?[l]:[]),given:share(id,'world'),
           ...(waters.size?{water:Object.fromEntries(Object.keys(authored.get(id).water??{}).map(basin=>[basin,share(id,basin)]))}:{})}];
       }))};
     },
@@ -588,10 +592,10 @@ export function createLatticeWorld(world,config,options={}){
      * with a name, to `spawns`, both in the next step. Pieces are numbered as `components()` numbers them.
      */
     piece(id,number){
-      const lattice=sideOf(id).at(stands(id)), names=lattice.components(), nodes=names.flatMap((piece,i)=>piece===number?[i]:[]), {spec,radius}=authored.get(id), {positions,velocities}=lattice.state();
+      const lattice=sideOf(id).at(stands(id)), names=lattice.components(), nodes=names.flatMap((piece,i)=>piece===number?[i]:[]), {spec,radius}=authored.get(id), {positions,velocities,intact}=lattice.state();
       if(!nodes.length||nodes.some(i=>spec.nodes[i].pinned))fail('no piece '+number+' of '+id+' is free');
-      const {energy,solid,...spawn}=rigidPiece(nodes.map(i=>({mass:spec.nodes[i].mass,position:positions[i],velocity:velocities[i]})),{...(radius?{radius}:{}),after:MOTION_STEP,gravity:world.gravity});
-      return {nodes,energy,spawn:{atTick:world.tick,...spawn,solid}};
+      const {energy,solid,places,...spawn}=rigidPiece(nodes.map(i=>({mass:spec.nodes[i].mass,position:positions[i],velocity:velocities[i]})),{...(radius?{radius}:{}),after:MOTION_STEP,gravity:world.gravity});
+      return {nodes,links:spec.links.flatMap(({a},l)=>intact[l]&&names[a]===number?[l]:[]),places,energy,spawn:{atTick:world.tick,...spawn,solid}};
     },
     report:()=>network.report(),
     /** With a checkpoint of the World at the same tick, all there is. */
