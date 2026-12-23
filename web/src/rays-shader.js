@@ -37,6 +37,8 @@ const int RA_BALL = 0, RA_BOX = 1, RA_SHEET = 2, RA_ROD = 3, RA_CAPSULE = 4, RA_
 const int RA_CASTS = 1, RA_RECEIVES = 2, RA_BOTH = 4, RA_UPRIGHT = 8, RA_GLASS = 16, RA_HOLED = 32;
 // Proportions of an arrow: the radius of its head over that of its shaft, and where the head starts.
 const float RA_HEAD = 2.6, RA_NECK = .34;
+// That many turns, which a compiler cannot tell beforehand: the one of Direct3D would write out every one of them.
+#define RA_TURNS(n) ((n) + min(raMany.x, 0))
 float raMost(vec3 v) { return max(max(v.x, v.y), v.z); }
 float raLeast(vec3 v) { return min(min(v.x, v.y), v.z); }
 // How far aside a ray starts from the face it leaves: a few steps of single precision there.
@@ -55,7 +57,8 @@ vec3 raOut(RaSolid s, vec3 n) { return s.x * n.x + s.y * n.y + s.z * n.z; }
 
 // A ray, the solid it leaves if it leaves one, by which side (1 into it, -1 out of it), and by which piece of a mesh.
 struct RaRay { vec3 from, along; int own, side, piece; };
-struct RaHit { int solid, piece; float t; vec3 point, outward, shading, shares; };
+// Where it meets one, and how far along the ray the last of its sides is, if that was asked for.
+struct RaHit { int solid, piece; float t, last; vec3 point, outward, shading, shares; };
 
 // Where a line enters a convex solid and where it leaves it: the way each side looks, and how far.
 struct RaChord { vec4 enter, leave; };
@@ -139,13 +142,14 @@ bool raCone(vec3 o, vec3 d, out RaChord c) {
   return true;
 }
 void raNearer(vec4 end, float low, inout float t, inout vec3 n) { if (end.w >= low && end.w < t) { t = end.w; n = end.xyz; } }
-bool raArrow(vec3 o, vec3 d, bool both, float low, float high, out float t, out vec3 n) {
+bool raArrow(vec3 o, vec3 d, bool both, float low, float high, out float t, out float last, out vec3 n) {
   RaChord shaft, head;
   vec3 wide = vec3(RA_HEAD, 1., RA_HEAD);
   bool a = raTube(o * wide, d * wide, shaft) && raBetween(-1., RA_NECK, o, d, shaft), b = raCone(o, d, head) && raBetween(RA_NECK, 1., o, d, head);
   // The disc between the two is no surface.
   bool up = a && b && shaft.leave.y > 0. && head.enter.y < 0., down = a && b && shaft.enter.y > 0. && head.leave.y < 0.;
   t = high; n = vec3(0.);
+  last = max(a ? shaft.leave.w : -RA_FAR, b ? head.leave.w : -RA_FAR);
   if (a) { if (!down) raNearer(shaft.enter, low, t, n); if (both && !up) raNearer(shaft.leave, low, t, n); }
   if (b) { if (!up) raNearer(head.enter, low, t, n); if (both && !down) raNearer(head.leave, low, t, n); }
   return t < high;
@@ -163,8 +167,8 @@ vec3 raBy(vec3 d) { return 1. / mix(d, vec3(1e-20), vec3(equal(d, vec3(0.)))); }
 #ifdef RA_MESHES
 // How far beside a triangle a ray may be and meet it, in parts of its height: none slips between two that share an edge.
 const float RA_SEAM = 1e-5;
-// 'side' is 1 for the triangles that are seen from the front, -1 for those seen from behind, 0 for all.
-bool raPieces(RaSolid s, vec3 o, vec3 d, float low, float high, float side, int but, inout RaHit h) {
+// 'side' is 1 for the triangles that are seen from the front, 0 for all. 'whole' asks for the last one that is met too.
+bool raPieces(RaSolid s, vec3 o, vec3 d, float low, float high, float side, int but, bool whole, inout RaHit h) {
   int stack[RA_DEEP], top = 1;
   stack[0] = s.tree;
   // From the place of the ray that is nearest to the middle of the mesh: the shares of the corners are as fine as they get.
@@ -172,10 +176,11 @@ bool raPieces(RaSolid s, vec3 o, vec3 d, float low, float high, float side, int 
   o += middle * d; low -= middle; high -= middle;
   vec3 by = raBy(d);
   bool met = false;
-  for (int turn = 0; turn < 8192 && top > 0; turn++) {
+  h.last = -RA_FAR;
+  for (int turn = 0; turn < RA_TURNS(8192) && top > 0; turn++) {
     int node = stack[--top];
     vec4 a = raPiece(node), b = raPiece(node + 1);
-    if (!raBoxed(a, b, o, by, low, high)) continue;
+    if (!raBoxed(a, b, o, by, low, whole ? RA_FAR : high)) continue;
     int link = int(a.w), many = int(b.w);
     if (many <= 0) {
       bool back = d[-many] < 0.;
@@ -192,7 +197,9 @@ bool raPieces(RaSolid s, vec3 o, vec3 d, float low, float high, float side, int 
       if (det == 0. || det * side < 0.) continue;
       vec3 r = o - p, q = cross(r, e);
       float u = dot(r, g) / det, v = dot(d, q) / det, t = dot(f, q) / det;
-      if (u < -RA_SEAM || v < -RA_SEAM || u + v > 1. + RA_SEAM || t < low || t >= high) continue;
+      if (u < -RA_SEAM || v < -RA_SEAM || u + v > 1. + RA_SEAM || t < low) continue;
+      h.last = max(h.last, t + middle);
+      if (t >= high) continue;
       high = t; met = true;
       h.piece = piece; h.t = t + middle; h.shares = vec3(1. - u - v, u, v);
     }
@@ -210,14 +217,14 @@ void raTold(RaSolid s, inout RaHit h) {
   h.solid = s.id;
 }
 #endif
-// Where a ray meets a solid, nearer than 'high'.
-bool raMeet(RaSolid s, RaRay r, float low, float high, inout RaHit h) {
+// Where a ray meets a solid, nearer than 'high'. 'whole' asks for the last of its sides too.
+bool raMeet(RaSolid s, RaRay r, float low, float high, bool whole, inout RaHit h) {
   vec3 o = raInto(s, r.from - s.centre), d = raInto(s, r.along), n = vec3(0., 1., 0.);
   bool own = s.id == r.own, both = (s.flags & (RA_BOTH | RA_GLASS)) != 0;
   float t;
   #ifdef RA_MESHES
     if (s.shape == RA_MESH) {
-      if (!raPieces(s, o, d, low, high, both ? 0. : 1., own ? r.piece : -1, h)) return false;
+      if (!raPieces(s, o, d, low, high, both ? 0. : 1., own ? r.piece : -1, whole, h)) return false;
       raTold(s, h);
       h.point = r.from + r.along * h.t;
       return true;
@@ -225,11 +232,11 @@ bool raMeet(RaSolid s, RaRay r, float low, float high, inout RaHit h) {
   #endif
   if (s.shape == RA_SHEET) {
     if (own || d.y == 0. || d.y > 0. && !both) return false;
-    t = -o.y / d.y;
+    t = h.last = -o.y / d.y;
     if (t < low || t >= high || any(greaterThan(abs(o.xz + t * d.xz), vec2(1.)))) return false;
   }
   #ifdef RA_ARROWS
-    else if (s.shape == RA_ARROW) { if (!raArrow(o, d, both, own ? max(low, raStep(r.from)) : low, high, t, n)) return false; }
+    else if (s.shape == RA_ARROW) { if (!raArrow(o, d, both, own ? max(low, raStep(r.from)) : low, high, t, h.last, n)) return false; }
   #endif
   else {
     RaChord c;
@@ -239,6 +246,7 @@ bool raMeet(RaSolid s, RaRay r, float low, float high, inout RaHit h) {
     vec4 end = in_ ? c.leave : c.enter;
     t = own ? max(0., end.w) : end.w;
     if (t < low || t >= high) return false;
+    h.last = c.leave.w;
     n = end.xyz;
   }
   h.solid = s.id; h.piece = -1; h.t = t; h.point = r.from + r.along * t; h.shares = vec3(0.);
@@ -368,30 +376,18 @@ bool raSeen(RaSolid s, RaHit h, vec3 d, out RaMatter m, out vec3 shading) {
   m.opacity = (says & 1) != 0 ? alpha : 1.;
   return true;
 }
-// The first of its surfaces that a ray meets, past the holes of its texture.
-bool raMeets(RaSolid s, RaRay r, float low, float high, inout RaHit h) {
-  if (!raMeet(s, r, low, high, h)) return false;
-  #ifdef RA_PATTERNS
-    if ((s.flags & RA_HOLED) == 0) return true;
-    for (int turn = 0; turn < 64; turn++) {
-      RaMatter m;
-      vec3 shading;
-      if (raSeen(s, h, r.along, m, shading)) return true;
-      low = h.t + raStep(h.point);
-      if (!raMeet(s, r, low, high, h)) return false;
-    }
-    return false;
-  #else
-    return true;
-  #endif
-}
-bool raFirst(RaRay r, float low, float high, out RaHit h) {
+// The first surface that a ray meets, past the holes of textures; or, on the way to a lamp ('shade'), what gets from there to
+// where the ray starts: nothing through what is opaque, a part of each colour through what is clear. The one search is written
+// here once, and called from one place: a compiler that puts every call in line has it once as well.
+bool raTrace(RaRay r, float low, float high, bool shade, out RaHit h, out vec3 left) {
   int stack[RA_DEEP], top = 1;
   stack[0] = raFrom.y;
   vec3 by = raBy(r.along);
-  h.solid = -1; h.t = high;
+  h.solid = -1; h.piece = -1; h.t = high; h.last = high;
+  h.point = h.outward = h.shading = h.shares = vec3(0.);
+  left = vec3(1.);
   if (raMany.x == 0) return false;
-  for (int turn = 0; turn < 8192 && top > 0; turn++) {
+  for (int turn = 0; turn < RA_TURNS(8192) && top > 0; turn++) {
     int node = stack[--top];
     vec4 a = raGet(node), b = raGet(node + 1);
     if (!raBoxed(a, b, r.from, by, low, h.t)) continue;
@@ -403,43 +399,27 @@ bool raFirst(RaRay r, float low, float high, out RaHit h) {
       stack[top++] = back ? link + 2 : link;
       continue;
     }
-    RaHit next = h;
-    if (raMeets(raSolid(link), r, low, h.t, next)) h = next;
+    RaSolid s = raSolid(link);
+    if (shade && (s.flags & RA_CASTS) == 0) continue;
+    bool tints = shade && (s.flags & RA_GLASS) != 0;
+    float from = low;
+    for (int look = 0; look < RA_TURNS(64); look++) {
+      RaHit next = h;
+      if (!raMeet(s, r, from, h.t, tints, next)) break;
+      #if defined(RA_PATTERNS) || defined(RA_CLEAR)
+        if (tints || (s.flags & RA_HOLED) != 0) {
+          RaMatter m;
+          vec3 shading;
+          if (!raSeen(s, next, r.along, m, shading)) { from = next.t + raStep(next.point); continue; }
+          if (tints) { left *= m.color * m.glass * exp(-(dot(next.outward, r.along) < 0. ? next.last - next.t : next.t) * m.absorbs); break; }
+        }
+      #endif
+      if (shade) { left = vec3(0.); return true; }
+      h = next;
+      break;
+    }
   }
   return h.solid >= 0;
-}
-// What gets from a lamp that way: nothing through what is opaque, a part of each colour through what is clear.
-vec3 raClears(RaRay r) {
-  int stack[RA_DEEP], top = 1;
-  stack[0] = raFrom.y;
-  vec3 by = raBy(r.along), left = vec3(1.);
-  for (int turn = 0; turn < 8192 && top > 0; turn++) {
-    int node = stack[--top];
-    vec4 a = raGet(node), b = raGet(node + 1);
-    if (!raBoxed(a, b, r.from, by, 0., RA_FAR)) continue;
-    int link = int(a.w), many = int(b.w);
-    if (many <= 0) {
-      if (top + 2 > RA_DEEP) continue;
-      stack[top++] = link; stack[top++] = link + 2;
-      continue;
-    }
-    RaSolid s = raSolid(link);
-    RaHit h;
-    if ((s.flags & RA_CASTS) == 0 || !raMeets(s, r, 0., RA_FAR, h)) continue;
-    if ((s.flags & RA_GLASS) == 0) return vec3(0.);
-    float far = h.t;
-    if (dot(h.outward, r.along) < 0.) {
-      // The first side that the line meets the other way is the last one.
-      RaHit back;
-      if (!raMeet(s, RaRay(r.from, -r.along, -1, 0, -1), -RA_FAR, -h.t, back)) continue;
-      far = -back.t - h.t;
-    }
-    RaMatter m;
-    vec3 shading;
-    raSeen(s, h, r.along, m, shading);
-    left *= m.color * m.glass * exp(-far * m.absorbs);
-  }
-  return left;
 }
 #ifdef RA_CLEAR
 bool raHolds(RaSolid s, vec3 p) {
@@ -454,7 +434,7 @@ bool raHolds(RaSolid s, vec3 p) {
       // Inside, the nearest side that way is seen from behind.
       RaHit h;
       vec3 way = vec3(.36, .48, .8);
-      if (!raPieces(s, q, way, 0., RA_FAR, 0., -1, h)) return false;
+      if (!raPieces(s, q, way, 0., RA_FAR, 0., -1, false, h)) return false;
       vec3 a = raPiece(h.piece).xyz;
       return dot(way, cross(raPiece(h.piece + 1).xyz - a, raPiece(h.piece + 2).xyz - a)) > 0.;
     }
@@ -577,12 +557,12 @@ vec3 raSkylit(RaFace f) {
 #endif
 #ifdef RA_GATHERED
 // The light of the lamp that casts shadows on a face, gathered by the clear bodies on its way: for each unit it sends.
-vec3 raGathered(vec3 point, vec3 n, vec3 light, RaRay r);
+vec3 raGathered(vec3 point, vec3 n, vec3 light);
 #endif
 
 // What the lamps send by a surface to the eye: from it, and from the varnish over it, which comes apart. 'n' shades, 'smooth_'
-// does without the relief, and 'face' is the side that shadows leave from.
-void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, vec3 view, float bend, out vec3 sum, out vec3 over) {
+// does without the relief, 'face' is the side that is seen, and 'left' what gets there from the lamp that casts shadows.
+void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, vec3 view, float bend, vec3 left, out vec3 sum, out vec3 over) {
   RaFace f = raFace(m, n, view, false, bend);
   float rough = min(1., max(m.coatRough, .045) + bend), a2 = rough * rough, seen = clamp(dot(smooth_, view), 0., 1.);
   a2 *= a2;
@@ -599,8 +579,8 @@ void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, v
       float len = length(to);
       if (len < 1e-8 || b.w > 0. && len >= b.w) continue;
       l = to / len;
-      float near = len / b.w, left = b.w > 0. ? 1. - near * near * near * near : 1.;
-      power *= left * left / max(pow(len, c.w), .01);
+      float near = len / b.w, fades = b.w > 0. ? 1. - near * near * near * near : 1.;
+      power *= fades * fades / max(pow(len, c.w), .01);
       if (kind == 3) {
         float along = -dot(l, d.xyz);
         if (along <= d.w) continue;
@@ -619,13 +599,11 @@ void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, v
     float slant = cosine > 0. ? cosine : 1.;
     vec3 level = cosine > 0. ? n : smooth_, falls = vec3(dot(level, l));
     if (a.y > 0. && (s.flags & RA_RECEIVES) != 0) {
-      bool under = dot(l, face) < 0.;
-      RaRay r = RaRay(h.point + face * raStep(h.point), l, s.id, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
-      if (under && (s.flags & RA_CASTS) != 0) falls = vec3(0.);
+      if (dot(l, face) < 0. && (s.flags & RA_CASTS) != 0) falls = vec3(0.);
       #ifdef RA_GATHERED
-      else if (a.z > 0.) falls = raGathered(h.point, level, l, r);
+      else if (a.z > 0.) falls = raGathered(h.point, level, l) * left;
       #endif
-      else falls *= raClears(r);
+      else falls *= left;
     }
     if (cosine > 0.) sum += raSends(f, l) * power * falls;
     if (sent > 0.) over += power * falls * (sent / max(slant, 1e-9));
@@ -714,48 +692,84 @@ float raFog(float far) {
 }
 #endif
 
-// A ray that is still to follow: what it is worth, how far light had come already, which body it is in, how many faces it may
-// still leave from, which point of the even set it follows once a rough face has shared it, how many of these it met, which
-// part of such a face comes next, and what it finds where it meets nothing: the sky, the sky without its sun, or nothing.
+// A ray that is still to follow: what it is worth, how far light had come already, which body it is in (none, or -2 where that
+// is not known yet), how many faces it may still leave from, which point of the even set it follows once a rough face has shared
+// it, how many of these it met, which part of such a face comes next, and what it finds where it meets nothing: the sky, the sky
+// without its sun, or nothing.
 struct RaPath { RaRay ray; vec3 worth; float far; int body, left, point, faces, fan, beyond; };
 const int RA_PATHS = 30, RA_LEFT = 14;
 const float RA_FAINT = 5e-5;
 RaPath raPaths[RA_PATHS];
 int raCount;
 void raAdd(RaPath p) { if (p.left > 0 && raMost(p.worth) > RA_FAINT && raCount < RA_PATHS) raPaths[raCount++] = p; }
-/** The light that comes to 'eye' along a ray, from 'low' on, that meets 'first' if it has 'met' something. 'pixel' is what its facets are moved by. */
-vec3 raSee(vec3 eye, vec3 along, float low, RaBeside beside, bool met, RaHit first, uint pixel) {
-  vec3 light = vec3(0.);
+// The lamp that casts shadows, by its place among them, or -1.
+uniform int raShade;
+/**
+ * The light that comes to 'eye' along a ray, from 'low' to 'high'. What it meets first is 'first' where that is 'given', and is
+ * told by it otherwise. 'pixel' is what its facets are moved by. Nothing comes, and 'hole' is true, where what is given is a
+ * hole of a texture.
+ */
+vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool given, inout RaHit first, uint pixel, out bool hole) {
+  vec3 light = vec3(0.), left = vec3(1.);
   float slant = dot(along, raFront);
-  raCount = 1;
   #ifdef RA_CLEAR
-    int around = raWithin(eye + along * low);
+    const int somewhere = -2;
   #else
-    const int around = -1;
+    const int somewhere = -1;
   #endif
-  raPaths[0] = RaPath(RaRay(eye, along, -1, 0, -1), vec3(1.), 0., around, RA_LEFT, -1, 0, 0, 2);
-  for (int visit = 0; visit < 2048 && raCount > 0; visit++) {
-    RaPath p = raPaths[--raCount];
-    RaRay r = p.ray;
-    RaHit h = first;
-    bool seen = visit == 0;
-    if (!seen) met = raFirst(r, 0., RA_FAR, h);
-    if (!met) { if (p.beyond > 0) light += p.worth * raBeyond(r.along, p.beyond > 1 ? 1. : 0.); continue; }
+  raCount = 1;
+  raPaths[0] = RaPath(RaRay(eye, along, -1, 0, -1), vec3(1.), 0., somewhere, RA_LEFT, -1, 0, 0, 2);
+  RaPath p = raPaths[0];
+  RaRay ask = p.ray;
+  RaHit h = first;
+  // Each turn looks for one thing: what a path meets, then, if a lamp may cast a shadow there, what gets from it to that place.
+  // What the eye sees first is looked for once, however many of its facets are followed from there.
+  bool shade = false;
+  hole = false;
+  for (int turn = 0; turn < RA_TURNS(4096) && (shade || raCount > 0); turn++) {
+    if (!shade) { p = raPaths[--raCount]; ask = p.ray; }
+    bool seen = p.far == 0., met = true;
+    RaHit found = first;
+    left = vec3(1.);
+    if (shade || !seen || !given && p.fan == 0) met = raTrace(ask, seen && !shade ? low : 0., seen && !shade ? high : RA_FAR, shade, found, left);
+    if (!shade) {
+      h = found;
+      if (seen) first = found;
+      if (!met) { if (p.beyond > 0) light += p.worth * raBeyond(p.ray.along, p.beyond > 1 ? 1. : 0.); continue; }
+      int flags = int(raGet(raFrom.x + 7 * h.solid + 3).y);
+      bool entering = dot(p.ray.along, h.outward) < 0.;
+      if (raShade >= 0 && p.fan == 0 && (flags & RA_RECEIVES) != 0 && (entering || (flags & RA_GLASS) == 0)) {
+        vec3 l = raGet(raFrom.w + 4 * raShade + 1).xyz, face = entering ? h.outward : -h.outward;
+        if (dot(l, face) >= 0. || (flags & RA_CASTS) == 0) {
+          ask = RaRay(h.point + face * raStep(h.point), l, h.solid, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
+          shade = true;
+          continue;
+        }
+      }
+    }
+    shade = false;
     RaSolid s = raSolid(h.solid);
     RaMatter m;
-    vec3 relief, absorbs, d = r.along;
-    raSeen(s, h, d, m, relief);
+    vec3 relief, absorbs, d = p.ray.along;
+    if (!raSeen(s, h, d, m, relief)) { hole = true; return vec3(0.); }
     bool entering = dot(d, h.outward) < 0., inside = m.glass > 0. && !entering;
     vec3 normal = entering ? h.outward : -h.outward, smooth_ = entering ? h.shading : -h.shading, shading = dot(d, relief) < 0. ? relief : normal, lit = relief == smooth_ ? shading : relief, worth = p.worth;
     float ior, step_ = raStep(h.point);
-    int out_ = entering ? -1 : 1;
+    int out_ = entering ? -1 : 1, body = p.body, a = entering ? -1 : h.solid, b = entering ? h.solid : -1;
     #ifdef RA_CLEAR
-      if (p.body >= 0) { raBody(p.body, absorbs, ior); worth *= exp(-(seen ? h.t - low : h.t) * absorbs); }
+      // Which body the eye is in, and which are on either side of the face of one, where there are several.
+      int looks = m.glass > 0. && raMany.y > 1 ? 3 : body == -2 ? 1 : 0;
+      for (int k = 0; k < looks; k++) {
+        if (k == 0 && body != -2) continue;
+        int within = raWithin(k == 0 ? eye + along * low : h.point + normal * (k == 1 ? 4. : -4.) * step_);
+        if (k == 0) body = within; else if (k == 1) a = within; else b = within;
+      }
+      if (body >= 0) { raBody(body, absorbs, ior); worth *= exp(-(seen ? h.t - low : h.t) * absorbs); }
     #endif
     float far = p.far + h.t;
     // What lies straight behind a veil, unrefracted.
     if (m.opacity < 1.) {
-      if (p.fan == 0) raAdd(RaPath(RaRay(h.point - normal * step_, d, h.solid, -out_, h.piece), worth * (1. - m.opacity), far, p.body, p.left - 1, p.point, p.faces, 0, 2));
+      if (p.fan == 0) raAdd(RaPath(RaRay(h.point - normal * step_, d, h.solid, -out_, h.piece), worth * (1. - m.opacity), far, body, p.left - 1, p.point, p.faces, 0, 2));
       worth *= m.opacity;
     }
     #ifdef RA_FOG
@@ -763,10 +777,11 @@ vec3 raSee(vec3 eye, vec3 along, float low, RaBeside beside, bool met, RaHit fir
     #endif
     if (!inside && p.fan == 0) {
       vec3 under, over;
-      raDirect(s, h, m, lit, smooth_, normal, -d, seen ? raTurned(s, h, beside) : 0., under, over);
-      if (m.coat > 0.) { light += worth * over; worth *= 1. - m.coat * raVarnish(clamp(dot(smooth_, -d), 0., 1.)); }
-      light += worth * under;
-    } else if (m.coat > 0.) worth *= 1. - m.coat * raVarnish(clamp(dot(smooth_, -d), 0., 1.));
+      raDirect(s, h, m, lit, smooth_, normal, -d, seen ? raTurned(s, h, beside) : 0., left, under, over);
+      if (m.coat > 0.) light += worth * over;
+      light += worth * (m.coat > 0. ? 1. - m.coat * raVarnish(clamp(dot(smooth_, -d), 0., 1.)) : 1.) * under;
+    }
+    if (m.coat > 0.) worth *= 1. - m.coat * raVarnish(clamp(dot(smooth_, -d), 0., 1.));
     if (p.fan == 0) light += worth * m.emission;
     #ifdef RA_AROUND
       const bool skylit = true;
@@ -775,17 +790,15 @@ vec3 raSee(vec3 eye, vec3 along, float low, RaBeside beside, bool met, RaHit fir
     #endif
     #ifdef RA_CLEAR
     if (m.glass > 0.) {
-      int a = entering ? -1 : h.solid, b = entering ? h.solid : -1;
-      if (raMany.y > 1) { a = raWithin(h.point + normal * 4. * step_); b = raWithin(h.point - normal * 4. * step_); }
       float from, to;
       raBody(a, absorbs, from); raBody(b, absorbs, to);
       vec3 n = shading, bent;
-      int left = p.left, point = p.point, faces = p.faces;
+      int more = p.left, point = p.point, faces = p.faces;
       if (from != to && m.roughness > .045) {
         if (point < 0) {
           // The first rough face shares the ray between its facets: the ray comes again for each of the others.
-          if (p.fan + 1 < RA_FACETS) { RaPath next = p; next.fan++; raPaths[raCount++] = next; }
-          worth /= float(RA_FACETS); point = p.fan; left = RA_LEFT;
+          if (p.fan + 1 < RA_FACETS) { RaPath next = p; next.body = body; next.fan++; raPaths[raCount++] = next; }
+          worth /= float(RA_FACETS); point = p.fan; more = RA_LEFT;
         }
         n = raFacet(shading, -d, m.roughness * m.roughness, point, faces, pixel);
         faces++;
@@ -793,14 +806,14 @@ vec3 raSee(vec3 eye, vec3 along, float low, RaBeside beside, bool met, RaHit fir
       float kept = raSplits(d, n, from, to, bent);
       if (kept < 1. && dot(bent, normal) >= 0.) kept = raSplits(d, normal, from, to, bent);
       if (entering) worth *= m.glass;
-      raAdd(RaPath(RaRay(h.point + normal * step_, raMirror(d, n, normal), h.solid, out_, h.piece), worth * kept, far, a, left - 1, point, faces, 0, inside || !skylit ? 2 : 1));
-      raAdd(RaPath(RaRay(h.point - normal * step_, bent, h.solid, -out_, h.piece), worth * (1. - kept) * (entering ? m.color : vec3(1.)), far, b, left - 1, point, faces, 0, 2));
+      raAdd(RaPath(RaRay(h.point + normal * step_, raMirror(d, n, normal), h.solid, out_, h.piece), worth * kept, far, a, more - 1, point, faces, 0, inside || !skylit ? 2 : 1));
+      raAdd(RaPath(RaRay(h.point - normal * step_, bent, h.solid, -out_, h.piece), worth * (1. - kept) * (entering ? m.color : vec3(1.)), far, b, more - 1, point, faces, 0, 2));
     } else
     #endif
     if (m.metal > 0. && p.fan == 0) {
       float dim = 1. - m.roughness;
       // Where the sky lights, what a metal shows of it is there already.
-      raAdd(RaPath(RaRay(h.point + normal * step_, raMirror(d, shading, normal), h.solid, out_, h.piece), worth * m.color * (m.metal * dim * dim), far, p.body, p.left - 2, p.point, p.faces, 0, skylit ? 0 : 2));
+      raAdd(RaPath(RaRay(h.point + normal * step_, raMirror(d, shading, normal), h.solid, out_, h.piece), worth * m.color * (m.metal * dim * dim), far, body, p.left - 2, p.point, p.faces, 0, skylit ? 0 : 2));
     }
   }
   return light;

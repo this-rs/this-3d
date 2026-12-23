@@ -83,7 +83,7 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
       return pixels;
     };
-    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way)) drawn.push({traced, pixels}); }
+    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels}); }
     if (way !== 'traced' && ways.includes('traced')) {
       const pixels = await mount('traced');
       held(traced, scene, pixels, 'traced', name + ', traced');

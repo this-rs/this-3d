@@ -365,6 +365,10 @@ impl GpuScene {
         let triple = |v: V| Vec3(v.as_vec3().to_array());
         send("raFrom", Ints(&self.from));
         send("raMany", Ints(&self.many));
+        // The one lamp that casts shadows, if there is one.
+        let shades = |l: &Light| matches!(l, Light::Directional { shadow: true, .. });
+        let shade = s.lights.iter().position(shades);
+        send("raShade", Int(shade.map_or(-1, |k| k as i32)));
         if !s.media.is_empty() {
             send("raClear", Int(self.clear));
             let even: Vec<_> = (0..s.facets).flat_map(facets::even).collect();

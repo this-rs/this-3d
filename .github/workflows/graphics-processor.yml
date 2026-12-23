@@ -60,6 +60,20 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'picture')) }}
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit --gpu --cost
+      - name: The probe
+        if: ${{ !cancelled() && contains(inputs.only, 'probe') }}
+        working-directory: web
+        shell: bash
+        env:
+          PROBE: 'yes'
+        run: |
+          r=0
+          for e in gecko webkit; do node scripts/same-picture-browser.mjs $e --gpu > out-$e.txt 2>&1 || r=1; tail -c 1500 out-$e.txt; done
+          node scripts/liquid-light-browser.mjs blink gecko webkit --gpu --light=traced > out-l.txt 2>&1 || r=1
+          tail -c 1500 out-l.txt
+          node scripts/same-picture-browser.mjs blink --gpu --cost > out-c.txt 2>&1 || r=1
+          grep "\"machine\"" out-c.txt
+          exit $r
   direct3d:
     # What the shader compiler of Windows makes of the longest shaders: Chrome through Direct3D 11, whose rasteriser is in
     # software here (WARP). The time until a first picture is that of the compiler; that of a frame is not a graphics processor's.

@@ -67,8 +67,8 @@ void main() {
     if (level) beside = RaBeside(eye + across * raView.w, raFront, eye + over * raView.w, raFront);
     float slant = dot(along, raFront);
     RaHit h;
-    bool met = raFirst(RaRay(eye, along, -1, 0, -1), raClip.x / slant, raClip.y / slant, h);
-    sum += raSee(eye, along, raClip.x / slant, beside, met, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0));
+    bool hole;
+    sum += raSee(eye, along, raClip.x / slant, raClip.y / slant, beside, false, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0), hole);
   }
   raPixel = vec4(raScreen(sum / float(raSamples)), 1.);
 }
@@ -100,18 +100,21 @@ float mpTurned(uint k) {
 void main() {
   vec3 n = normalize(mpWay(mpFace, 2. * gl_FragCoord.xy / mpSide - 1.)), sum = vec3(0.);
   if (mpLevel <= 0) { mpLight = vec4(skyLight(n, 0.), 1.); return; }
-  float r = 1. - sqrt(1. - float(mpLevel) / MP_LAST), a2 = r * r * r * r, whole = 0.;
+  // Not below nothing: what multiplies and subtracts at once finds a little less than one minus one, which has no root.
+  float r = 1. - sqrt(max(0., 1. - float(mpLevel) / MP_LAST)), a2 = r * r * r * r, whole = 0.;
+  // Nothing, which a compiler cannot tell beforehand: the one of Direct3D would write out every turn of what follows.
+  int turns = min(mpFace, 0);
   if (mpLevel < MP_ROUGH) {
     // Through the facets that a smooth face has, each in the halving whose texels are as large as what it shows.
     vec3 across = normalize(cross(abs(n.z) < .999 ? vec3(0., 0., 1.) : vec3(1., 0., 0.), n)), along = cross(n, across);
     float wide = MP_WIDE + .5 * log2(6. / (float(MP_FACETS) * a2)) + .5;
-    for (int k = 0; k < MP_FACETS; k++) {
+    for (int k = 0; k < MP_FACETS + turns; k++) {
       float u = float(k) / float(MP_FACETS), part = 1. / (1. - u + a2 * u), up = (1. - u - a2 * u) * part, flat_ = 2. * r * r * sqrt(u * (1. - u)) * part, turn = 2. * MP_PI * mpTurned(uint(k));
       if (up <= 0.) continue;
       sum += up * textureLod(mpSource, across * (flat_ * cos(turn)) + along * (flat_ * sin(turn)) + n * up, max(0., log2(a2 * part) + wide)).rgb;
       whole += up;
     }
-  } else for (int face = 0; face < 6; face++) for (int j = 0; j < MP_WHOLE; j++) for (int i = 0; i < MP_WHOLE; i++) {
+  } else for (int face = 0; face < 6 + turns; face++) for (int j = 0; j < MP_WHOLE + turns; j++) for (int i = 0; i < MP_WHOLE + turns; i++) {
     // Of all of it, by its pieces.
     vec3 through = mpWay(face, (2. * vec2(i, j) + 1.) / float(MP_WHOLE) - 1.);
     float near = inversesqrt(dot(through, through)), up = dot(n, through) * near;
@@ -142,8 +145,8 @@ export function toldOf(source, built, rays, {width, height, samples = 1, facets 
     for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
     view[3] = (f.top - f.bottom) / (zoom * height);
   } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
-  const {raFrom, raMany, raClear} = rays.set, sky = skyOf(environment.sky);
-  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
+  const {raFrom, raMany, raClear, raShade} = rays.set, sky = skyOf(environment.sky);
+  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
     ['raRight', right], ['raUp', up], ['raFront', back.map(v => -v)], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ...(sky ? toldOfSky(sky) : [['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()]]),
     ['raSamples', samples, 'i'], ['raTone', TONES.indexOf(environment.toneMapping ?? 'none'), 'i'], ['raExposure', environment.exposure ?? 1],
     ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : []), ...(environment.environmentLighting?.source === 'sky' && environment.sky ? [['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]] : [])];

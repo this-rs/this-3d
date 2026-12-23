@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>mac</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<canvas id="view"></canvas><pre id="result">waiting</pre>
+<script type="module">
+import {mountGpuOptics} from '/src/optics-gpu.js';
+import {HEAD, MAPS} from '/src/rays-view.js';
+import {SLOPE, DAY} from '/src/sky-shader.js';
+const program = (gl, fragment) => { const p = gl.createProgram(); for (const [k, t] of [[gl.VERTEX_SHADER, 'void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }'], [gl.FRAGMENT_SHADER, fragment]]) { const s = gl.createShader(k); gl.shaderSource(s, '#version 300 es\n' + t); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)); gl.useProgram(p); return p; };
+window.mac = {
+  maps() {
+    const canvas = document.createElement('canvas'), gl = canvas.getContext('webgl2'), out = [], say = (...v) => out.push(v.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)).join(' '));
+    say('ext', !!gl.getExtension('EXT_color_buffer_float'), !!gl.getExtension('EXT_color_buffer_half_float'), !!gl.getExtension('OES_texture_float_linear'));
+    const p = program(gl, HEAD + SLOPE + MAPS), at = n => gl.getUniformLocation(p, n), frame = gl.createFramebuffer();
+    const cube = levels => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t); gl.texStorage2D(gl.TEXTURE_CUBE_MAP, levels, gl.RGBA16F, 256, 256); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR); return t; };
+    const source = cube(9), maps = cube(6), px = new Float32Array(4);
+    gl.uniform3f(at('skyZenith'), .1, .3, .8); gl.uniform3f(at('skyHorizon'), 1, .8, .5); gl.uniform3f(at('skyGround'), .05, .04, .03); gl.uniform1i(at('mpSource'), 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const draw = (t, level, on, name) => { gl.uniform1i(at('mpLevel'), level); gl.uniform1f(at('mpSide'), 256 >> on); gl.viewport(0, 0, 256 >> on, 256 >> on); for (let f = 0; f < 6; f++) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, t, on); gl.uniform1i(at('mpFace'), f); gl.drawArrays(gl.TRIANGLES, 0, 3); const c = 128 >> on; gl.readPixels(c, c, 1, 1, gl.RGBA, gl.FLOAT, px); if (f % 2 === 0) say(name, level, 'face', f, 'status', gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE, Array.from(px, v => +v.toFixed(3)), 'err', gl.getError()); } };
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null); draw(source, -1, 0, 'source'); gl.bindTexture(gl.TEXTURE_CUBE_MAP, source); gl.generateMipmap(gl.TEXTURE_CUBE_MAP); say('mip err', gl.getError());
+    for (const on of [1, 4, 8]) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_Y, source, on); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px); say('source mip', on, Array.from(px, v => +v.toFixed(3))); }
+    for (let l = 0; l < 6; l++) draw(maps, l, l, 'maps');
+    return out;
+  },
+  draw(scene, w, h) { const gpu = mountGpuOptics(document.createElement('canvas')); try { gpu.render(scene, w, h); const raw = gpu.readPixels(); return Array.from({length: 3 * w * h}, (_, k) => raw[4 * (k / 3 | 0) + k % 3]); } catch (e) { return String(e); } finally { gpu.dispose(); } },
+};
+document.getElementById('result').textContent = 'ready';
+</script>

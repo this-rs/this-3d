@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>fin</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<canvas id="view"></canvas><pre id="result">waiting</pre>
+<script type="module">
+import {mountSceneV2} from '/src/scene-v2.js';
+window.fin = (scene, w, h, options = {}, times = [0]) => {
+  const canvas = document.createElement('canvas'), built = mountSceneV2(canvas, scene, options), gl = canvas.getContext('webgl2');
+  try { built.resize(w, h, 1); let raw; for (const t of times) { built.render(t); raw = new Uint8Array(4 * w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, raw); }
+    const out = []; for (let y = h - 1; y >= 0; y--) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) out.push(raw[4 * (y * w + x) + c]); return {pixels: out, error: gl.getError()}; }
+  catch (e) { return String(e.stack); } finally { built.dispose(); }
+};
+document.getElementById('result').textContent = 'ready';
+</script>

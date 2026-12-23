@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>host</title><canvas id="view" width="48" height="36"></canvas><pre id="result">waiting</pre>
+<script type="module">
+// scratch: crates/leptos/src/gpu.rs, in JavaScript
+const canvas = document.getElementById('view'), gl = canvas.getContext('webgl2', {preserveDrawingBuffer: true, alpha: false, antialias: false, depth: false, stencil: false});
+const program = fragment => { const p = gl.createProgram(); for (const [k, t] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }'], [gl.FRAGMENT_SHADER, '#version 300 es\n' + fragment]]) { const s = gl.createShader(k); gl.shaderSource(s, t); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); gl.attachShader(p, s); } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p)); gl.useProgram(p); return p; };
+const tell = (p, name, [kind, v]) => { const at = gl.getUniformLocation(p, name); if (kind === 'u') gl.uniform4uiv(at, new Uint32Array(v)); else gl[`uniform${v.length}${kind}v`](at, v); };
+window.host = {draw({fragment, uniforms, textures, around}) {
+  let sky = null;
+  if (around) {
+    gl.getExtension('EXT_color_buffer_float');
+    const p = program(around.fragment), frame = gl.createFramebuffer(), cube = levels => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t); gl.texStorage2D(gl.TEXTURE_CUBE_MAP, levels, gl.RGBA16F, 256, 256); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR); return t; };
+    const source = cube(9), maps = cube(6);
+    for (const [n, v] of around.uniforms) tell(p, n, v); tell(p, 'mpSource', ['i', [7]]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    const draw = (t, level, on) => { gl.viewport(0, 0, 256 >> on, 256 >> on); tell(p, 'mpLevel', ['i', [level]]); tell(p, 'mpSide', ['f', [256 >> on]]); for (let f = 0; f < 6; f++) { gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, t, on); tell(p, 'mpFace', ['i', [f]]); gl.drawArrays(gl.TRIANGLES, 0, 3); } };
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null); draw(source, -1, 0); gl.bindTexture(gl.TEXTURE_CUBE_MAP, source); gl.generateMipmap(gl.TEXTURE_CUBE_MAP); for (let l = 0; l < 6; l++) draw(maps, l, l);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); sky = maps;
+  }
+  const p = program(fragment);
+  textures.forEach(([name, kind, a, b, data], unit) => { const target = kind === 'n' ? gl.TEXTURE_2D : gl.TEXTURE_2D_ARRAY; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target, gl.createTexture()); for (const n of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(target, gl['TEXTURE_' + n], gl.NEAREST); for (const n of ['WRAP_S', 'WRAP_T']) gl.texParameteri(target, gl['TEXTURE_' + n], gl.CLAMP_TO_EDGE);
+    if (kind === 'n') gl.texImage2D(target, 0, gl.RGBA32F, a, b, 0, gl.RGBA, gl.FLOAT, new Float32Array(data)); else gl.texImage3D(target, 0, gl.RGBA8, a, a, b, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(data)); tell(p, name, ['i', [unit]]); });
+  if (sky) { gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_CUBE_MAP, sky); tell(p, 'raSky', ['i', [7]]); }
+  for (const [n, v] of uniforms) tell(p, n, v);
+  gl.viewport(0, 0, 48, 36); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const raw = new Uint8Array(4 * 48 * 36), pixels = []; gl.readPixels(0, 0, 48, 36, gl.RGBA, gl.UNSIGNED_BYTE, raw); if (gl.getError()) throw Error('gl error');
+  for (let y = 35; y >= 0; y--) for (let x = 0; x < 48; x++) pixels.push(raw[4 * (48 * y + x)], raw[4 * (48 * y + x) + 1], raw[4 * (48 * y + x) + 2]);
+  return {pixels};
+}};
+document.getElementById('result').textContent = 'ready';
+</script>

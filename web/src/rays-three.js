@@ -27,7 +27,7 @@ export function aroundOf(texture) {
 }
 /** What the lamp sends to a face past the clear bodies that gather its light, by the picture that is made of it (`caustics.js`). */
 const GATHERED = `${FROM_LAMP}
-vec3 raGathered(vec3 point, vec3 n, vec3 light, RaRay r) { return dot(n, light) * raClears(r) * cbFromLamp(point); }`;
+vec3 raGathered(vec3 point, vec3 n, vec3 light) { return dot(n, light) * cbFromLamp(point); }`;
 /** The law, with that of its sky before it, and after it what the light of that sky and of its lamp are looked up in. */
 export const raysGlsl = sky => (sky ? skyGlsl(sky) : '') + RAYS + `\n#ifdef RA_AROUND${AROUND}\n#endif\n#ifdef RA_GATHERED${GATHERED}\n#endif\n`;
 
@@ -58,20 +58,6 @@ void raLook(vec2 at, out vec3 eye, out vec3 along) {
   eye = isOrthographic ? raEye + aside : raEye;
   along = isOrthographic ? raFront : raFront + aside;
 }
-// Where it meets the side of a solid that is drawn here, seen from the front or from behind. A pixel is as wide as 'wide' there.
-bool raShown(RaSolid s, vec3 eye, vec3 along, float low, bool back, float wide, out RaHit h) {
-  if (s.shape < RA_ARROW) return raMeet(s, RaRay(eye, along, back && s.shape != RA_SHEET ? s.id : -1, 1, -1), low, RA_FAR, h);
-  // Of an arrow and of a mesh a ray may meet several: the one whose plane the place that is drawn is in.
-  float least = RA_FAR;
-  for (int look = 0; look < 8 && least > .1 * wide; look++) {
-    RaHit next;
-    if (!raMeet(s, RaRay(eye, along, -1, 0, -1), low, RA_FAR, next)) break;
-    float aside = abs(dot(raPlace - next.point, next.outward));
-    if (dot(along, next.outward) > 0. == back && aside < least) { least = aside; h = next; }
-    low = next.t + max(raStep(next.point), 1e-6 * next.t);
-  }
-  return least < (s.shape == RA_MESH ? wide : RA_FAR);
-}
 void main() {
   RaSolid s = raSolid(raNumber);
   vec3 eye, along;
@@ -79,31 +65,51 @@ void main() {
   raLook(at, eye, along);
   along = normalize(along);
   float slant = dot(along, raFront), low = raClip.x / slant, deep = dot(raPlace - raEye, raFront), wide = 2. * raLens.y / raPort.w * (isOrthographic ? 1. : deep);
-  bool back = !gl_FrontFacing;
+  bool back = !gl_FrontFacing, simple = s.shape < RA_ARROW, glass = (s.flags & RA_GLASS) != 0, shown = false;
   // The far side of a clear body is for the ray that is in it: it is drawn for an eye that is.
   if (back) {
-    if ((s.flags & RA_GLASS) != 0) {
+    if (glass) {
       #ifdef RA_CLEAR
         if (!raHolds(s, eye + along * low)) discard;
       #endif
     } else if ((s.flags & RA_BOTH) == 0) discard;
   }
+  // Where the ray of the middle of the pixel meets the side that is drawn here, seen from the front or from behind. Of an arrow
+  // and of a mesh it may meet several: the one whose plane the place that is drawn is in. Where that is beside it, the ray of
+  // what of it is in the pixel stands for the rest.
   RaHit h;
-  if (!raShown(s, eye, along, low, back, wide, h)) {
-    // The middle of the pixel is beside it: what of it is in the pixel stands for the rest.
-    if (isOrthographic) eye = raPlace - raFront * deep; else along = normalize(raPlace - eye);
-    slant = dot(along, raFront); low = raClip.x / slant;
-    if (!raShown(s, eye, along, low, back, wide, h)) {
-      vec3 n = normalize(cross(dFdx(raPlace), dFdy(raPlace)));
-      n = dot(n, along) > 0. == back ? n : -n;
-      h = RaHit(s.id, -1, deep / slant, raPlace, n, n, vec3(0.));
+  vec3 beside_ = isOrthographic ? raPlace - raFront * deep : eye, toward = isOrthographic ? along : normalize(raPlace - eye);
+  float least = RA_FAR, from = low;
+  int middle = 0;
+  bool over = false;
+  for (int look = 0; look < RA_TURNS(18) && !over; look++) {
+    vec3 way = middle > 0 ? toward : along;
+    RaHit next;
+    bool met = raMeet(s, RaRay(middle > 0 ? beside_ : eye, way, simple && back && s.shape != RA_SHEET ? s.id : -1, simple ? 1 : 0, -1), from, RA_FAR, false, next), more = met && !simple;
+    if (met) {
+      float aside = simple ? 0. : abs(dot(raPlace - next.point, next.outward));
+      if (simple || dot(way, next.outward) > 0. == back && aside < least) { least = aside; h = next; }
+      from = next.t + max(raStep(next.point), 1e-6 * next.t);
+      more = more && least > .1 * wide && look - middle < 7;
+    }
+    if (!more) {
+      shown = least < (s.shape == RA_MESH ? wide : RA_FAR);
+      over = shown || middle > 0;
+      if (!over) { middle = look + 1; from = raClip.x / dot(toward, raFront); least = RA_FAR; }
     }
   }
-  if ((s.flags & RA_HOLED) != 0) { RaMatter m; vec3 looks; if (!raSeen(s, h, along, m, looks)) discard; }
+  if (middle > 0) { eye = beside_; along = toward; slant = dot(along, raFront); low = raClip.x / slant; }
+  if (!shown) {
+    vec3 n = normalize(cross(dFdx(raPlace), dFdy(raPlace)));
+    n = dot(n, along) > 0. == back ? n : -n;
+    h = RaHit(s.id, -1, deep / slant, deep / slant, raPlace, n, n, vec3(0.));
+  }
   RaBeside beside;
   raLook(at + vec2(side.x, 0.), beside.eyeX, beside.x);
   raLook(at + vec2(0., side.y), beside.eyeY, beside.y);
-  gl_FragColor = vec4(raSee(eye, along, low, beside, true, h, raMoved(ivec2(at.x, raPort.w - at.y), 0)), 1.);
+  bool hole;
+  gl_FragColor = vec4(raSee(eye, along, low, RA_FAR, beside, true, h, raMoved(ivec2(at.x, raPort.w - at.y), 0), hole), 1.);
+  if (hole) discard;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
