@@ -33,6 +33,12 @@ filmTransmission({thickness: 2e-3, cosIncidence: Math.cos(50 * Math.PI / 180), i
 - **Closed, facing out.** Every edge is shared by two triangles wound opposite
   ways. A renderer that follows rays therefore crosses the film along its
   true thickness.
+- **It looks the way the surface slopes.** `filmSceneNode` gives the mesh normals:
+  on top, across the slope that the thickness has there, from the cells on both
+  sides or the one there is where the film ends; underneath, straight down; on a
+  wall, straight out, on points of its own. `filmVolumeMesh(film, {normals: true})`
+  returns them. Light is bent by these: the slope of a wave of 20 cells is off by
+  1.6 %.
 - **Same tick.** The mesh carries the tick of the film it was read from.
 - **Material.** `filmMaterial` is a SceneV2 transmissive material: index,
   attenuation colour (what is left of each channel after
@@ -52,10 +58,11 @@ The same SceneV2 document goes to both renderers the engine has:
 | Renderer | How it draws the film | Where |
 | --- | --- | --- |
 | Rust tracer (`this-3d-optics`): native, or WebAssembly — what a Leptos `SceneView` draws in its Rust mode | follows each ray: Fresnel at each face, Snell, absorption along the true chord, six bounces | `crates/optics` |
-| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js` |
+| Three (`mountSceneV2`), which is what a Leptos `SceneView` mounts in its Three mode | rasterises the same triangles; with `{transmission: 'followed'}`, follows the light through each pixel of them; without, transmission with **one** thickness for the whole mesh | `web/src/scene-v2.js`, `web/src/clear-bodies.js` |
 
-They agree on **where the surface is**; they do not draw the same colour, and
-no test here says they do.
+They agree on **where the surface is**. With `followed` they draw the same colour
+as well, and gather the same light behind the film: see
+[clear-bodies.md](clear-bodies.md).
 
 ## What is verified
 
@@ -65,10 +72,11 @@ exactly 1 mm — over a bed that glows white, under a ceiling that glows orange,
 seen by an orthographic camera at 0°, 50° and 75° from the plane's normal.
 
 ```sh
-cd web && node --test test/film-scene.test.mjs                      # 4 tests
+cd web && node --test test/film-scene.test.mjs                      # 6 tests
 node web/examples/film-optics/generate.mjs --check                   # the stored scenes are the simulated field
 cargo test -p this-3d-optics --test film_reference                   # 3 tests: the tracer against closed forms
-cd web && CHROME_PATH=… node scripts/film-optics-browser.cjs         # WebGL against the tracer
+cd web && CHROME_PATH=… node scripts/film-optics-browser.cjs         # WebGL against the tracer: where the surface is
+cd web && node scripts/liquid-light-browser.mjs                      # and its colour, pixel by pixel
 cd web && node --test test/film-optics-wasm.test.mjs                 # the WebAssembly tracer against the native image
 ```
 
@@ -85,6 +93,7 @@ cd web && node --test test/film-optics-wasm.test.mjs                 # the WebAs
 | WebGL against the tracer, real browser | silhouette; camera-axis depth of every interior pixel | no pixel changes hands. Depth: within 0.6 µm on the three frames under llvmpipe (Chrome 158); under SwiftShader (Chrome 159, the CI) 0.4 µm head-on, 0.14 mm at 50°, 0.46 mm at 75°, where an eighth of a pixel of slope is worth 0.6 mm and 1.9 mm |
 | The thickness a rasteriser shows | from the film's top to the bed under it, at the nine probes | llvmpipe: 0.99997 to 1.00001 mm where 1 mm was simulated, 1.99998 to 2.00006 mm where 2 mm was. SwiftShader: the same head-on; at a slant 0.94 to 1.04 mm and 1.95 to 2.03 mm. Threshold: 0.02 mm head-on, plus a sixteenth of a pixel of slope (0.2 mm at 50°, 0.25 mm at 75°) |
 | The engine's mount draws the liquid | the picture with and without the film | changes on at least 90 % of the film's pixels, on none away from it |
+| **Its colour, Three against the tracer**, light followed, on every pixel of the film | the tracer's picture, in sRGB bytes | at most 0.5 at 0°, 1.7 at 50°, 2.5 at 75°; half of them within 0.14, 0.11 and 0.31. With one thickness: up to 33, 26 and 71 |
 | Mechanics untouched | a tray run that reads the film every 4 s with two unlike liquids, against one that never looks | identical receipts and port checkpoint over 1200 windows |
 
 Probe colours (linear RGB), tracer and closed form alike to four digits:
@@ -102,23 +111,21 @@ the Three mount (real browser).
 
 ## Limits
 
-- **Colour is not compared between WebGL and the tracer.** Three draws
-  transmission from one `thickness` for the whole mesh and a screen-space
-  refraction; the thickness-dependent colour above is the tracer's alone.
+- Without `transmission: 'followed'`, Three still draws one `thickness` for the
+  whole mesh and a refraction in screen space: the thickness-dependent colour is
+  then the tracer's alone.
 - The tracer follows six bounces: at 75° what it leaves out is worth up to
-  1.5e-4 of colour. Smooth faces only: no roughness, no waves below the
-  grid, no foam, no caustics, no interference, no polarisation.
-- The optical references are for a flat film. Where the thickness varies
-  within a quad the mesh is two flat triangles; nothing is claimed at the
+  1.5e-4 of colour. No waves below the grid, no foam, no interference, no
+  polarisation. Waves, rough faces and caustics have their own references, in
+  [clear-bodies.md](clear-bodies.md).
+- The optical references of this page are for a flat film. Where the thickness
+  varies within a quad the mesh is two flat triangles; nothing is claimed at the
   step between the two plateaus of the reference, nor at the film's walls.
 - The volume stops half a cell short of each edge of the plane, as
-  `surface()` does, and carries no normals of its own.
-- A real browser, software rasterisers (llvmpipe, SwiftShader). No GPU, no
-  named hardware, no speed claimed.
-- **No Leptos page was driven with this scene.** A `SceneView` draws with the
-  Rust tracer compiled to WebAssembly (`Backend::Rust`) or hands the document
-  to a Three mount (`Backend::Three`): those are the two renderers compared
-  above on the same document, the tracer both natively and as WebAssembly.
-  The component's own switching between them is exercised by
-  `crates/leptos/tests/browser.cjs` on its own scene. Its opt-in
-  `Backend::RustGpu` draws primitives only and cannot draw this mesh.
+  `surface()` does.
+- A document holds 512 KiB at most for the tracer: a film of 64 × 32 cells with its
+  normals takes 315 KB, one of 96 × 48 is refused.
+- The figures above are from software rasterisers (llvmpipe, SwiftShader).
+- In a Leptos page the film is stepped by Rust and drawn by both renderers
+  ([native-liquids.md](native-liquids.md)). The opt-in `Backend::RustGpu` draws
+  primitives only and cannot draw this mesh.

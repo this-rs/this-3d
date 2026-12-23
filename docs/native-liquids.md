@@ -46,6 +46,12 @@ cargo test --locked -p this-3d-liquid                # the tray natively, up to 
 | The tray of the second order | the [table](liquid-sides.md#what-is-verified) of the web solvers: 6.220 mL drunk, 27.74 mL gone | the same |
 | The picture | the field of the [optical reference](film-scene.md), simulated here: the scene that comes of it is that of the web package character for character; drawn by the native tracer it reads the closed form at nine probes | within 2e-4 of colour |
 
+In a page, [`crates/leptos/examples/liquid.html`](../crates/leptos/README.md#a-film-as-it-runs)
+runs the tray in WebAssembly and hands each film to a `SceneView`. The browser check
+wants the documents of the web package, character for character, and one picture by
+the tracer and by Three: a flat film at three incidences, then the tray at 40 s and
+at 200 s under a lamp whose light it gathers.
+
 Exponentials, logarithms, powers and sines are worked out by the package itself
 (`math`, `web/src/portable-math.js`): those of a system end on other digits.
 

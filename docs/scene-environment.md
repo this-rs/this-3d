@@ -43,13 +43,16 @@ il y en a une, son repli et un defaut controle : voir
   `penumbra` 0-1, `distance`, `decay`, `color`, `intensity`.
 - `hemisphere` : `skyColor`, `groundColor`, `intensity`.
 - `directional` + `castsShadow` : `shadow {mapSize (puissance de 2, 256-4096),
-  softness 0-16, bias, cascades 1-4}`. `cascades` > 1 est valide mais Three
-  rend une seule carte d'ombre.
+  softness 0-16, bias, cascades 1-4, caustics}`. `cascades` > 1 est valide mais
+  Three rend une seule carte d'ombre. `caustics: true` fait passer la lumiere de
+  cette lampe a travers les corps clairs qui portent une ombre : voir
+  [clear-bodies.md](clear-bodies.md).
 
 Limite totale inchangee : 16 lumieres, une seule ombre directionnelle.
 
 ## Rust tracer
-The tracer renders `spot` and `hemisphere` lights. It validates `environment`,
-`post` and the `shadow` block without rendering them, and reports each one
-present in a scene through `unrendered()`; see
+The tracer renders `spot` and `hemisphere` lights, and the `caustics` of the
+`shadow` block. It validates `environment`, `post` and the rest of that block
+without rendering them, and reports each one present in a scene through
+`unrendered()`; see
 [scene-materials.md](scene-materials.md#accepted-but-not-rendered).

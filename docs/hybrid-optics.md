@@ -180,9 +180,12 @@ used only with Three.js.
   emitter in tinted glass.
 * Metals reflect scene rays with roughness-dependent strength. Local shading
   is approximate. Shadow rays use straight paths with blocker tint and
-  attenuation. They omit bending, Fresnel loss and caustics. There is no
-  spectral dispersion, diffuse global illumination, volumetric scattering,
-  microfacet sampling or RTX dispatch. Above three primitives the CPU uses
+  attenuation, without bending or Fresnel loss; a directional lamp with
+  `shadow.caustics` has its light followed through clear bodies instead, and
+  gathered where it falls. A clear body rougher than 0.045 is looked through
+  facet by facet. See [clear bodies](clear-bodies.md). The WebGL 2 ray shader
+  does neither and says so. There is no spectral dispersion, diffuse global
+  illumination, volumetric scattering or RTX dispatch. Above three primitives the CPU uses
   a stackless bounding volume hierarchy (BVH) with exact shape intersections.
   Candidate hits remain in lexical order to preserve equal-distance ties.
 * The recursion limit is six secondary bounces and paths below a relative

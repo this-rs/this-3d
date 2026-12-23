@@ -61,7 +61,8 @@ types.
 - **Three** calls a synchronous JavaScript function
   `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
   for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
-  for matching glass and reflections. A bundler or the
+  for matching glass and reflections. `createThreeMount(options)` hands the raster
+  adapter the options of `mountSceneV2`. A bundler or the
   [example import map](examples/scene.html) resolves the modules. Asynchronous
   catalog assets need a separate host integration. No JavaScript renderer is
   loaded by the Rust-only view.
@@ -109,6 +110,27 @@ surface.set(skin.surface().clone());
 
 See [what is drawn, and how](../../docs/lattice-drawing.md).
 
+## A film as it runs
+
+`examples/liquid.html` runs a [film down a tray](../../docs/native-liquids.md) in
+Rust, in the page: a slider for the time, one for the eye, and a button for each
+renderer. The film of each moment is handed to a `SceneView` as a document, like any
+other scene:
+
+```rust
+let volume = film_volume(field, 1e-6, true)?.expect("wet somewhere");
+source.set(document_with(volume.node("film", tray::SLOPE, [0.; 3], Some("liquid"))?));
+```
+
+- The Rust view follows the light through the film and gathers it on the tray under
+  the lamp. For the same picture by Three, give the raster adapter the option of the
+  mount: `createThreeMount({transmission: 'followed'})`. See
+  [clear bodies](../../docs/clear-bodies.md).
+- `Backend::RustGpu` has no triangles: it refuses the film.
+- `examples/liquid.html?witness` runs the same tray in JavaScript beside it. The
+  browser check wants the same document, character for character, and the same
+  picture by both renderers, to a few bytes away from the edges.
+
 ## Switch without changing optical rendering
 
 The optical adapter builds the Three.js scene, captures its live camera, lights,
@@ -122,7 +144,7 @@ The Rust view reuses pixels outside the region affected by a change when
 the tracer can prove they are unchanged. The Three fixture recomputes its
 whole frame. Both paths share a CPU tracer. The separate raster adapter
 approximates transmission in screen space and can produce different colours
-and ray paths.
+and ray paths, unless it is told to follow the light.
 
 Expose `traceScene` as in [examples/scene.rs](examples/scene.rs) from the
 Leptos app. Use `this-3d-optics` as a direct path dependency in that client.

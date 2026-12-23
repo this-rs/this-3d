@@ -49,7 +49,8 @@ then traced, approximated, or left out. What is left out is not silent: see
 | `box`, `sphere`, `cylinder`, `capsule`, `plane`, `quad`, `arrow` | the exact surface, scaled and turned like the node: see [scene-primitives.md](scene-primitives.md) |
 | inline `mesh` | its triangles: see [Triangle meshes](#triangle-meshes) |
 | `baseColor`, `metallic`, `roughness`, `ior`, `emissive` | the law of the Three material, to a byte on flat surfaces: see [render-contract.md](render-contract.md#matter-and-light). A metal also mirrors the scene, dimmed by `(1 − roughness)²` |
-| `transmission` | the ray through both faces, with absorption along its real path; lamps show in the glass |
+| `transmission` | the ray through both faces, with absorption along its real path; lamps show in the glass. Rougher than 0.045, through sixteen facets of each face: see [clear-bodies.md](clear-bodies.md) |
+| `shadow.caustics` | the light of that lamp, followed through the clear nodes that cast and gathered on what receives |
 | `instances` | one object per instance (total at most 4096 objects, 256 nodes + instances); the instances of a mesh share one hierarchy |
 | `spot`, `hemisphere` lights | traced with the defaults and falloff of the Three.js lights (cone with smooth-step penumbra; sky to ground by `0.5 * normal.y + 0.5`, diffuse only). No shadow, as in the format |
 | `opacity` | the surface colour is blended with what lies straight behind it, unrefracted, like alpha blending. Shadows stay full, as with a shadow map. Without `alphaMode`, a surface whose `opacity` is under its `alphaCutoff` is not drawn |
@@ -65,7 +66,8 @@ optics does not trace triangle meshes; use the CPU tracer`) instead of being
 drawn as boxes. Its one glass volume must be convex, so a transmissive arrow is
 refused too (`WebGL optics needs a convex glass volume; use the CPU tracer`).
 It leaves spot and hemisphere
-lights and `opacity` out and says so in `GpuScene::unrendered()`.
+lights, `opacity`, caustics and the facets of a rough clear body out and says so
+in `GpuScene::unrendered()`.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
 back from a live Three scene; it refuses arrows, textures, parents and instanced
 meshes.

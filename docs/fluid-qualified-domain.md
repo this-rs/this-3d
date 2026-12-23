@@ -121,6 +121,8 @@ left out. Done so far, each on its own page with its references:
 | A porous medium with lateral flow, weight, drainage, drying, hysteresis | [porous-medium.md](porous-medium.md) in three directions; it stands in the way of the film | the closed forms on that page |
 | A closure calibrated on a material | the sand of Vauclin, Khanji and Vachaud (1979), by the curves its authors measured, nothing fitted | fifteen measured points of the water table within 1.8 cm on average |
 | Convergence of the recipe | the same tray with these solvers | what the coupon drinks within 0.5 % from 48 cells on |
+| The same colour in the two renderers; rough and wavy surfaces; caustics | [clear-bodies.md](clear-bodies.md): Three follows the light through each pixel of a liquid, as the tracer does | the film within 2.5 bytes of 255 at every pixel, where it was up to 71 off; the light gathered under a wave within 1 % of the map of its rays |
+| A Leptos page that shows the scene | [native-liquids.md](native-liquids.md): the tray run by Rust in a page, drawn by the tracer and by Three | the documents of the web package, character for character |
 | Native versions of the coupon, the recipe and the film scene | [native-liquids.md](native-liquids.md): the tray in Rust, as it was first built and with these solvers, up to the picture of it | the same bits over 1,214 cases |
 
 ## What is not qualified
@@ -128,11 +130,7 @@ left out. Done so far, each on its own page with its references:
 - What is smaller than a cell of the [free surface](free-surface.md#limits): how
   many drops and bubbles a wave that breaks makes, and how large; turbulence. The
   surface of a tank has no contact angle.
-- The same colour in the two renderers; rough or wavy surfaces below the grid;
-  caustics.
-- A Leptos page showing this scene. "Useful Three/Leptos parity" is read here
-  as parity of the two renderers a `SceneView` draws with — the Three mount and
-  the Rust tracer, native and in WebAssembly — on the same document. Switching
-  backends in a Leptos page is tested on that page's own scene, not on this one.
+- What is seen through a thick body of glass in Three where the eye does not see
+  behind it; waves below the grid; foam; light scattered in the liquid.
 - Native (Rust) versions of shallow water and of the tank; any cost on named
   hardware.

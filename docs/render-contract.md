@@ -188,6 +188,11 @@ a ball 7.2 (mean 4.1). WebGL bends what was drawn behind by a thickness, the
 tracer follows the ray through both faces. The lamp that shows in the ball is
 one or two pixels wider in WebGL; before this, the tracer did not show it.
 
+That is Three's own way with clear bodies, and still the default. Mounted with
+`{transmission: 'followed'}`, WebGL follows the light through each pixel of them,
+and is held to the tracer and to the laws in its own run:
+[clear-bodies.md](clear-bodies.md).
+
 ### Every primitive, instances and picking
 
 One frame holds a plane, a quad, a cylinder, a capsule, an arrow, and two nodes

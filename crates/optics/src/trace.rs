@@ -438,7 +438,7 @@ impl Scene {
     }
 
     fn visibility(&self, ray: Ray) -> V {
-        // Straight shadow rays approximate transmissive blockers. No caustics.
+        // Straight shadow rays approximate transmissive blockers, for a lamp whose light is not followed through them.
         let mut factor = V::ONE;
         for index in self.bvh.shadows(ray, BIAS).indices() {
             let object = &self.objects[index];
