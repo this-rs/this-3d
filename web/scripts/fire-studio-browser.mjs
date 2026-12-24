@@ -39,22 +39,95 @@ try{
   await live.evaluate(async ()=>{
     const {createFireView}=await import('/presentation/fire.js');
     const {createFire}=await import('/src/combustion.js');
-    const {Scene}=await import('/node_modules/three/build/three.module.js');
-    const view=createFireView({steps:24}), scene=new Scene();
+    const THREE=await import('/node_modules/three/build/three.module.js');
+    const renderer=new THREE.WebGLRenderer({alpha:true}), gl=renderer.getContext();
+    const size=128;
+    renderer.setSize(size,size,false);
+    const camera=new THREE.PerspectiveCamera(40,1,.1,30);
+    camera.position.set(0,1.5,6);
+    const scene=new THREE.Scene(), view=createFireView({steps:24});
+    function checkDisposal(view){
+      const [volume,sparks]=view.object.children;
+      const {field,plume}=volume.material.uniforms;
+      const assets=[volume.geometry,volume.material,field.value,plume.value,sparks.geometry,sparks.material];
+      const counts=assets.map(()=>0);
+      assets.forEach((asset,i)=>asset.addEventListener('dispose',()=>counts[i]++));
+      view.dispose();view.dispose();
+      if(scene.children.length||counts.some(n=>n!==1))throw new Error('Fire view lifetime');
+    }
     scene.add(view.object);
     const fire=createFire({fuel:'wood',massKg:1});
     fire.ignite();
     const {powerW}=fire.step({dt:.25,feedKgS:.001,airKgS:.012});
     const stock=fire.remainingKg;
     const render=powerW=>view.update({fuel:'wood',time:2,powerW});
-    if(render(0)!==0||view.object.visible||!(render(powerW)>render(powerW/2)))throw new Error('Bad intensity');
-    let disposed=0;
-    const [volume,sparks]=view.object.children;
-    for(const asset of [volume.geometry,volume.material,volume.material.uniforms.field.value,sparks.geometry,sparks.material]){
-      asset.addEventListener('dispose',()=>disposed++);
+    if(render(0)!==0||view.object.visible||!(render(powerW/2)<render(powerW)))throw new Error('Bad intensity');
+    const gas=view.object.children[0].material.uniforms.plume.value;
+    const initial=gas.version, centre=view.lightPosition.clone();
+    render(powerW);
+    if(!initial||gas.version!==initial||!view.lightPosition.equals(centre))throw new Error('Paused plume changed');
+    view.update({fuel:'wood',time:2.25,powerW});
+    if(gas.version!==initial+1||view.lightPosition.equals(centre))throw new Error('Stationary plume or light');
+    view.update({fuel:'methane',time:2.75,powerW:3000});
+    if(gas.version!==initial+1)throw new Error('Unused plume updated');
+    render(powerW);
+    if(!view.lightPosition.equals(centre))throw new Error('Rewind changed illumination');
+    renderer.render(scene,camera);
+    checkDisposal(view);
+    if(stock!==fire.remainingKg)throw new Error('Rendering consumed fuel');
+
+    // Draw the obstacle and fire into different targets. Only the sampled
+    // depth texture can occlude the volume and the sparks in this setup.
+    const depthTexture=new THREE.DepthTexture(size,size);
+    const base=new THREE.WebGLRenderTarget(size,size,{depthTexture});
+    const light=new THREE.WebGLRenderTarget(size,size,{type:THREE.HalfFloatType,depthBuffer:false});
+    const wall=new THREE.Mesh(new THREE.PlaneGeometry(12,12),new THREE.MeshBasicMaterial());
+    const layered=createFireView({steps:40,depthTexture});
+    layered.update({fuel:'wood',time:1.75,powerW:16000});
+    scene.add(layered.object);
+    let depthDisposed=false;
+    depthTexture.addEventListener('dispose',()=>depthDisposed=true);
+    renderer.setClearColor(0,0);
+    function sample(z,x=0){
+      wall.position.set(x,1.5,z);
+      renderer.setRenderTarget(base);
+      renderer.render(wall,camera);
+      renderer.setRenderTarget(light);
+      renderer.render(scene,camera);
+      const pixels=new Float32Array(size*size*4);
+      gl.readPixels(0,0,size,size,gl.RGBA,gl.FLOAT,pixels);
+      if(gl.getError()!==gl.NO_ERROR||pixels.some(v=>!Number.isFinite(v)||v<0))throw new Error('Invalid fire pixels');
+      let lightSum=0, peak=0, opacity=0, translucent=false;
+      for(let i=0;i<pixels.length;i+=4){
+        const r=pixels[i], g=pixels[i+1], b=pixels[i+2], a=pixels[i+3];
+        lightSum+=r+g+b;
+        peak=Math.max(peak,r,g,b);
+        opacity=Math.max(opacity,a);
+        if(a>0&&a<1)translucent=true;
+        // Moving the wall six units right leaves the left half unobstructed.
+        if(x===6&&(i/4)%size>=size/2&&(r||g||b||a))throw new Error('Fire behind a partial obstacle');
+      }
+      return {lightSum,peak,opacity,translucent};
     }
-    view.dispose();view.dispose();
-    if(disposed!==5||scene.children.length||stock!==fire.remainingKg)throw new Error('Fire view lifetime');
+    const [volume,sparks]=layered.object.children;
+    for(const part of [volume,sparks]){
+      volume.visible=part===volume;
+      sparks.visible=part===sparks;
+      const rear=sample(-2), front=sample(2), half=sample(2,6);
+      if(front.lightSum||front.opacity||!half.lightSum||half.lightSum>=rear.lightSum)throw new Error(part.type+' failed depth occlusion');
+      if(part===volume){
+        if(rear.peak<=1||rear.opacity>1||!rear.translucent)throw new Error('Expected HDR emission and fractional extinction');
+        const through=sample(0);
+        if(!(through.lightSum>0&&through.lightSum<rear.lightSum))throw new Error('Expected a truncated ray');
+      }else if(rear.opacity)throw new Error('Sparks altered extinction');
+    }
+    renderer.setRenderTarget(null);
+    checkDisposal(layered);
+    if(depthDisposed)throw new Error('Fire disposed an external depth texture');
+    wall.geometry.dispose();wall.material.dispose();base.dispose();light.dispose();
+    const {memory,programs}=renderer.info;
+    if(memory.textures||memory.geometries||programs.length)throw new Error('Fire resources still allocated');
+    renderer.dispose();
   });
   await live.click('#info');
   assert.equal(await live.locator('tbody tr').count(),6);
@@ -101,7 +174,7 @@ try{
   await page.click('#reset');
   assert.equal(await page.locator('time').innerText(),'00:00,0');
   assert.deepEqual(errors,[]);
-  console.log('Fire studio OK: '+browser.version()+', six WebGL sources, offline, starvation, relight, pause, CSV and reset.');
+  console.log('Fire studio OK: '+browser.version()+', HDR, depth occlusion, disposal, six WebGL sources, offline, starvation, relight, pause, CSV and reset.');
 }finally{
   await browser.close();server.close();
 }

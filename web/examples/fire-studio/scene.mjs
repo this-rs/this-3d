@@ -1,44 +1,44 @@
 import * as THREE from 'three';
 import {createFireView} from '../../presentation/fire.js';
+import {createCameraPass} from './camera.mjs';
 import {createHearth} from './hearth.mjs';
 
 export function makeScene(canvas,gl,redraw){
   const renderer=new THREE.WebGLRenderer({canvas,context:gl,antialias:true});
-  renderer.toneMapping=THREE.ACESFilmicToneMapping;
+  const lens=createCameraPass(renderer);
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=THREE.PCFShadowMap;
   const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(36,1,.1,80);
-  scene.background=new THREE.Color(0x0c121c);
-  scene.fog=new THREE.Fog(0x0c121c,7,17);
+  const focus=new THREE.Vector3(0,.84,0);
+  scene.background=new THREE.Color(0x07080b);
+  scene.fog=new THREE.FogExp2(0x07080b,.084);
   const hearth=createHearth(scene);
-  const flame=createFireView({steps:canvas.clientWidth<520?44:72});
-  const hemi=new THREE.HemisphereLight(0xddedff,0x151d27,.92);
-  const key=new THREE.DirectionalLight(0xccdaff,2.25);
-  key.position.set(2,5,-2);
-  key.castShadow=true;
-  key.shadow.mapSize.set(1024,1024);
-  key.shadow.bias=-.0002;
-  const rim=new THREE.DirectionalLight(0x89b3ff,3.55);
+  const fireScene=new THREE.Scene();
+  const flame=createFireView({steps:canvas.clientWidth<520?56:92,depthTexture:lens.depthTexture});
+  fireScene.add(flame.object);
+  const hemi=new THREE.HemisphereLight(0xd0d9eb,0x151d27,.25);
+  const key=new THREE.DirectionalLight(0xb2c5e1,.35);
+  key.position.set(1,5,3);
+  const rim=new THREE.DirectionalLight(0xbed1eb,.8);
   rim.position.set(-5,2,-1);
-  const point=new THREE.PointLight(0xff6319,0,5);
-  scene.add(hemi,key,rim,point,flame.object);
-
-  // Diffuse glow, behind the flame. The heat map and the particles share
-  // one simulation clock, including when the user pauses to orbit.
-  const pad=document.createElement('canvas');
-  pad.width=pad.height=128;
-  const ctx=pad.getContext('2d'), gradient=ctx.createRadialGradient(64,64,0,64,64,64);
-  gradient.addColorStop(0,'#fff');gradient.addColorStop(.38,'#ffffff6b');gradient.addColorStop(1,'#ffffff00');
-  ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128);
-  const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(pad),blending:THREE.AdditiveBlending,
-    depthWrite:false,toneMapped:false,transparent:true}));
-  scene.add(halo);
+  const point=new THREE.PointLight(0xff9239,0,6);
+  point.castShadow=true;
+  point.shadow.mapSize.set(384,384);
+  point.shadow.camera.near=.04;
+  point.shadow.camera.far=6;
+  point.shadow.bias=-.0005;
+  point.shadow.normalBias=.012;
+  point.shadow.radius=5;
+  point.shadow.intensity=.68;
+  const bed=new THREE.PointLight(0xff470b,0,2.2);
+  bed.position.set(-.05,.08,.07);
+  scene.add(hemi,key,rim,point,bed);
   let angle=.54, elevation=.236, scale=1, slow=0, fast=0;
   const handlers=new AbortController(), options={signal:handlers.signal};
   function aim(){
     const r=7.4*Math.max(1,.93/camera.aspect);
     camera.position.set(r*Math.cos(elevation)*Math.sin(angle),.84+r*Math.sin(elevation),r*Math.cos(elevation)*Math.cos(angle));
-    camera.lookAt(0,.84,0);
+    camera.lookAt(focus);
   }
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;
@@ -75,20 +75,26 @@ export function makeScene(canvas,gl,redraw){
       const cool=['methane','propane','ethanol'].includes(fuel);
       hearth.setFuel(fuel);
       const intensity=flame.update({fuel,time,powerW});
-      const flicker=1+.09*Math.sin(time*8)+.06*Math.cos(time*21)+.05*Math.cos(time*27);
+      // Several frequencies keep the two lights from pulsing in lockstep.
+      const flicker=.94+.085*Math.sin(time*8)+.065*Math.cos(time*21)+.045*Math.cos(time*27);
+      const solid=fuel==='wood'||fuel==='charcoal';
       hearth.update({time,intensity:Math.max(afterglow,intensity),remaining});
-      point.color.setHex(cool?0x3377ff:0xff6319);
-      point.position.set(.085*Math.sin(5*time),fuel==='wax'?.42:.84,.08*Math.cos(7*time));
-      point.intensity=intensity*flicker*(fuel==='wax'?1.25:5)+afterglow*.42;
-      halo.material.color.setHex(cool?0x2063ff:0xff5816);
-      halo.material.opacity=intensity*flicker*.26;
-      halo.position.y=fuel==='wax'?.48:.93;
-      halo.scale.setScalar(fuel==='wax'?2.05:4.7);
-      renderer.render(scene,camera);
+      key.intensity=solid?.36:.87;
+      rim.intensity=solid?.38:1.55;
+      point.color.setHex(cool?0x508cfb:fuel==='charcoal'?0xff5d19:0xff882f);
+      // The bank settles towards the dirt as the remaining wood shrinks.
+      const size=fuel==='wood'?Math.cbrt(THREE.MathUtils.clamp(remaining,0,1)):1;
+      if(!size)flame.object.visible=false;
+      flame.object.scale.set(size,1,size);
+      flame.object.position.y=-.31*(1-size);
+      point.position.copy(flame.lightPosition).multiply(flame.object.scale).add(flame.object.position);
+      point.intensity=intensity*flicker*(fuel==='wax'?.54:fuel==='wood'?22:fuel==='charcoal'?1.5:2)+afterglow*.42;
+      bed.intensity=solid?Math.max(afterglow,intensity)*1.94*(1+.15*Math.sin(time*9.5)):0;
+      lens.render(scene,fireScene,camera,camera.position.distanceTo(focus));
     },
     dispose(){
       observer.disconnect();handlers.abort();hearth.dispose();flame.dispose();
-      halo.material.map.dispose();halo.material.dispose();key.shadow.dispose();renderer.dispose();
+      lens.dispose();point.shadow.dispose();renderer.dispose();
     },
   };
 }

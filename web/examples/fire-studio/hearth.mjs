@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import {createFirewood} from './firewood.mjs';
+import {createFirepit} from './firepit.mjs';
 
 const TAU=2*Math.PI;
 const {sin,cos,hypot}=Math;
@@ -86,8 +88,11 @@ export function createHearth(scene) {
   const disk=(parent,radius,bottom,top,mat)=>mesh(parent,
     new THREE.CylinderGeometry(radius,radius,top-bottom,96),mat,(top+bottom)/2);
 
+  const hardware=new THREE.Group(), pit=createFirepit(), logs=createFirewood();
+  const wood=logs.object;
+  root.add(hardware,pit.object,wood);
   const grit=surface(256,()=>[100+155*random()],22);
-  const floor=mesh(root,new THREE.PlaneGeometry(60,60),material(0x282e37,.17,.71,
+  const floor=mesh(hardware,new THREE.PlaneGeometry(60,60),material(0x282e37,.17,.71,
     {map:grit,bumpMap:grit,bumpScale:.0018}),-.60);
   floor.rotation.x=-Math.PI/2;
   floor.castShadow=false;
@@ -95,7 +100,7 @@ export function createHearth(scene) {
     const d=hypot(u-.5,v-.5);
     return [0,0,0,244*clamp((.495-d)/.22)**2];
   });
-  const shadow=mesh(root,new THREE.PlaneGeometry(5.1,5.1),
+  const shadow=mesh(hardware,new THREE.PlaneGeometry(5.1,5.1),
     new THREE.MeshBasicMaterial({map:shade,transparent:true,depthWrite:false}),-.598);
   shadow.rotation.x=-Math.PI/2;
   shadow.castShadow=shadow.receiveShadow=false;
@@ -107,30 +112,30 @@ export function createHearth(scene) {
   const graphite=material(0x323944,.4,.49);
   const black=material(0x101419,.16,.68);
   const brass=material(0xb37137,.62,.34);
-  disk(root,1.26,-.60,-.45,black);
-  profile(root,steel,[[1.27,-.55],[1.42,-.543],[1.465,-.51],[1.465,-.472],[1.44,-.45],
+  disk(hardware,1.26,-.60,-.45,black);
+  profile(hardware,steel,[[1.27,-.55],[1.42,-.543],[1.465,-.51],[1.465,-.472],[1.44,-.45],
     [1.435,-.235],[1.48,-.205],[1.48,-.155],[1.455,-.136],[1.17,-.136],[1.135,-.185],[1.135,-.395]]);
-  disk(root,1.15,-.49,-.385,black);
-  tube(root,1.458,.009,-.505,trim);
-  tube(root,1.435,.012,-.266,black);
-  tube(root,1.44,.006,-.245,brass);
-  tube(root,1.472,.012,-.16,trim);
-  tube(root,1.15,.016,-.15,graphite);
-  tube(root,1.357,.004,-.135,black);
-  batch(root,new THREE.BoxGeometry(.034,.12,.02),black,96,(m,i,a)=>{
+  disk(hardware,1.15,-.49,-.385,black);
+  tube(hardware,1.458,.009,-.505,trim);
+  tube(hardware,1.435,.012,-.266,black);
+  tube(hardware,1.44,.006,-.245,brass);
+  tube(hardware,1.472,.012,-.16,trim);
+  tube(hardware,1.15,.016,-.15,graphite);
+  tube(hardware,1.357,.004,-.135,black);
+  batch(hardware,new THREE.BoxGeometry(.034,.12,.02),black,96,(m,i,a)=>{
     m.position.set(1.429*sin(a),-.355,1.429*cos(a));
     m.rotation.y=a;
   });
-  batch(root,new THREE.CylinderGeometry(.042,.046,.017,6),graphite,12,(m,i,a)=>{
+  batch(hardware,new THREE.CylinderGeometry(.042,.046,.017,6),graphite,12,(m,i,a)=>{
     m.position.set(1.397*sin(a),-.13,1.397*cos(a));
     m.rotation.y=a;
   });
-  batch(root,new THREE.BoxGeometry(.008,.003,.055),trim,120,(m,i,a)=>{
+  batch(hardware,new THREE.BoxGeometry(.008,.003,.055),trim,120,(m,i,a)=>{
     m.position.set(1.274*sin(a),-.134,1.274*cos(a));
     m.rotation.y=a;
     m.scale.z=i%5===0?2:1;
   });
-  batch(root,new THREE.BoxGeometry(1,.044,.036),graphite,19,(m,i)=>{
+  batch(hardware,new THREE.BoxGeometry(1,.044,.036),graphite,19,(m,i)=>{
     const z=(i-9)*.12;
     m.position.set(0,-.335,z);
     m.scale.x=2*Math.sqrt(1.14**2-z*z);
@@ -141,33 +146,9 @@ export function createHearth(scene) {
     root.add(group);
     return group;
   };
-  const wood=fuelGroup(), charcoal=fuelGroup(), burner=fuelGroup(), cup=fuelGroup(), wax=fuelGroup();
+  const charcoal=fuelGroup(), burner=fuelGroup(), cup=fuelGroup(), wax=fuelGroup();
   const {map,hot}=crust(random);
-  const bark=material(0x936947,0,.91,{map,bumpMap:map,bumpScale:.012,emissiveMap:hot,emissive:0xff4a09});
   const coal=material(0x736b60,0,.95,{map,bumpMap:map,bumpScale:.01,emissiveMap:hot,emissive:0xff4e0a});
-  const endGrain=surface(128,(u,v)=>{
-    const r=hypot(u-.5,v-.5);
-    return [(32+70*random()+27*sin(135*r+.5*sin(u*15)))*clamp((.52-r)*7)];
-  });
-  const grain=material(0xc6946d,0,.88,{map:endGrain,bumpMap:endGrain,bumpScale:.005,
-    emissive:0xff3a06,emissiveMap:hot});
-  const log=new THREE.CylinderGeometry(.122,.142,1,16,10);
-  const positions=log.attributes.position;
-  for(let i=0;i<positions.count;i++){
-    const x=positions.getX(i), y=positions.getY(i), z=positions.getZ(i);
-    const warp=1+.088*sin(29*x-18*z+2*y)+.07*cos(44*z+y*5)+.035*sin(65*x+38*z+28*y);
-    positions.setXYZ(i,x*warp,y+.13*x-.12*z,z*warp+.012*sin(8*y));
-  }
-  log.computeVertexNormals();
-  const up=new THREE.Vector3(0,1,0);
-  batch(wood,log,[bark,grain,grain],6,(piece,i)=>{
-    const turn=(i<3?.24:1.75)+.32*(random()-.5);
-    const off=(i%3-1)*.39;
-    piece.position.set(off,i<3?-.185:.059,(random()-.5)*.15).applyAxisAngle(up,turn);
-    piece.rotation.set(Math.PI/2+.085*(random()-.5),random()*TAU,0);
-    piece.rotateOnWorldAxis(up,turn);
-    piece.scale.set(1+.1*sin(i),1.89-.6*Math.abs(off)-.16*random(),.96+.12*cos(i));
-  });
   const lump=new THREE.IcosahedronGeometry(1,1);
   const vertices=lump.attributes.position;
   for(let i=0;i<vertices.count;i++){
@@ -184,7 +165,6 @@ export function createHearth(scene) {
       m.scale.set(.09+.115*random(),.07+.085*random(),.12+.05*random());
     });
   }
-  coals(wood,43,-.12);
   coals(charcoal,91,.02);
 
   disk(burner,.81,-.32,-.11,graphite);
@@ -219,21 +199,30 @@ export function createHearth(scene) {
   wick.rotation.z=.16;
 
   const sources={wood,charcoal,methane:burner,propane:burner,ethanol:cup,wax};
+  // The key light uses a point shadow. Own its caster programs so repeated
+  // studio mounts release them alongside the ordinary colour materials.
+  const distance=new THREE.MeshDistanceMaterial();
+  root.traverse(m=>{
+    if(!m.isMesh||!m.castShadow)return;
+    m.customDistanceMaterial=distance;
+    for(const mat of [m.material].flat())mat.shadowSide=THREE.FrontSide;
+  });
   const groups=new Set(Object.values(sources));
   let current;
   function setFuel(id){
     if(!Object.hasOwn(sources,id))throw new RangeError('Unknown hearth fuel');
     current=sources[id];
+    pit.object.visible=current===wood||current===charcoal;
+    hardware.visible=!pit.object.visible;
     for(const group of groups)group.visible=group===current;
   }
   setFuel('wood');
-  bark.emissiveIntensity=coal.emissiveIntensity=grain.emissiveIntensity=0;
+  coal.emissiveIntensity=0;
   return {
     setFuel,
     update({time,intensity,remaining}){
       const heat=intensity*(1+.07*sin(8*time)+.05*cos(17*time));
-      bark.emissiveIntensity=heat*1.6;
-      grain.emissiveIntensity=heat*.55;
+      if(current===wood)logs.update({time,intensity,remaining});
       coal.emissiveIntensity=heat*3.9;
       // The support and nozzle heights stay fixed as the fuel is consumed.
       // At zero stock the grate, empty cup or candle holder remains.
@@ -243,12 +232,13 @@ export function createHearth(scene) {
       candle.visible=pool.visible=fraction>0;
       candle.scale.x=candle.scale.z=Math.sqrt(fraction);
       pool.position.y=-.0125-.023*(1-fraction);
-      wood.scale.y=charcoal.scale.y=scale;
-      wood.position.y=charcoal.position.y=-.3*(1-scale);
+      charcoal.scale.y=scale;
+      charcoal.position.y=-.3*(1-scale);
     },
     dispose(){
       scene.remove(root);
-      const assets=new Set([grit,shade,brushed,map,hot,endGrain,liquid]);
+      logs.dispose();pit.dispose();
+      const assets=new Set([distance,grit,shade,brushed,map,hot,liquid]);
       root.traverse(m=>{
         if(!m.isMesh)return;
         if(m.isInstancedMesh)m.dispose();

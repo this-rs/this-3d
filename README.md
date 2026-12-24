@@ -583,7 +583,9 @@ wood, charcoal, ethanol, methane, propane or paraffin. Rust
 (`this_3d::combustion`) and JavaScript (`@this-rs/3d/combustion`) use the same
 elemental balance. The dry delivery rate and air supply come from the caller.
 The [Three.js studio](web/examples/fire-studio/index.html) lets you compare
-loads, adjust air or moisture, rotate the view and export a CSV.
+loads, adjust air or moisture, rotate the view and export a CSV. In the wood
+scene, hot gas rises between split logs, the light follows the plume and
+the bed of embers sinks as the remaining charge shrinks.
 
 With dependencies installed in `web/`, run
 `npm --prefix web run fire:offline -- "$PWD/fire-studio.html"` to make a

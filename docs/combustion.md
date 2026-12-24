@@ -152,11 +152,30 @@ view.dispose();
 ```
 
 The view integrates light along each ray with 12 to 96 samples, 40 by
-default. Procedural turbulence distorts several rising flame surfaces.
-Their brightness and extent respond to net power, with a different scale
+default. The gas burner skips the empty centre of the ring. Flame
+brightness and extent respond to net power, with a different scale
 per source. For example, the candle preset feeds 1.4 mg/s of wax (60.2 W)
 and the methane burner feeds 60 mg/s (3 kW). The geometry is illustrative
 and cannot be used to infer temperatures or a physical flame height.
+
+For wood, seven sources feed a 28 × 36 × 28 grid in emitter coordinates.
+The renderer transports heat and a slower-cooling tracer at 24 steps per
+second, interpolating the field at the supplied time. Hotter parcels rise
+faster. A short pre-roll reconstructs the plume after a seek. The tracers,
+smoke shading and moving shadows are visual approximations. They do not
+change the mass or energy balance. `view.lightPosition` gives a suggested
+local point-light position after each update.
+
+By default the volume blends additively into the scene. The studio uses
+`createFireView({steps: 92, depthTexture})` to stop rays and sparks at
+opaque geometry. This mode requires a separate target for a single fire,
+cleared to transparent black. The opaque and fire passes must use the same
+perspective camera, full viewport, resolution and standard WebGL depth.
+The caller owns the depth texture. The fire target contains linear emission
+in RGB and extinction in alpha. Composite as `opaque * (1 - alpha) + emission`
+before the display transform. The studio uses half-float targets when
+available, spreads highlights across several mip levels and focuses on the
+fire. The fallback uses eight-bit targets with reduced highlight range.
 
 Open `examples/fire-studio/index.html` from an HTTP server rooted at
 `web/` or run `npm run fire:offline -- /path/to/fire.html` there and
@@ -170,5 +189,7 @@ before the chosen speed factor. CSV columns give the initial stock,
 elapsed simulation time, current rates, power and cumulative balance in SI
 units. The French locale uses semicolons and a decimal comma.
 
-Run `node scripts/fire-studio-browser.mjs` from `web/` to exercise the
-live and standalone pages in headless Chromium.
+Run `node --test test/fire-plume.test.mjs` from `web/` to check transport,
+pause and seek behaviour. Run `node scripts/fire-studio-browser.mjs` there
+to exercise the live and standalone pages in headless Chromium, including
+depth occlusion, HDR readback and disposal.
