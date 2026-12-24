@@ -50,7 +50,7 @@ report.curve = curveOf(report, wanted);
 report.memory = {resident: process.memoryUsage().rss};
 // The same worlds, each in a thread of its own.
 // A run of a few ticks is one that looks for something else: a round is enough.
-if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks, ...(ticks < 600 ? {repeat: 1, counts: 2e7} : {repeat: rounds})});
+if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks, ...(ticks < 600 ? {repeat: 1} : {repeat: rounds})});
 if (profile) report.verdict = judge(report, profile, {matches: profile.matches(machine)});
 console.log(written(report));
 if (profile) process.exitCode = qualificationExit([report.verdict], {qualify: true});

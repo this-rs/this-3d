@@ -96,10 +96,12 @@ own WebAssembly instance, the bodies at 4×), and a `headless` profile holds tha
   same bytes as that of the world by itself (`differs`: 0).
 - **It is worth it**: what a tick of one world takes of the clock with two and with four
   beside one another, against one alone (`share`). A half and a quarter, had each a processor.
-- **They wait for nothing that is shared**: how much more of the clock that is than threads take
-  which only count, before and after them (`beyond`). What a machine really gives four threads is
-  not the number of its processors, and a hosted one may be giving them to another machine. Two
-  worlds that wait for one another are 1.8 to 2.8 beyond, and the limit is 1.5
+- **They wait for nothing that is shared**: how much more of the clock that is than the same worlds
+  take in processes of their own, which can have nothing in common (`beyond`). What a machine
+  really gives four of them is not the number of its processors: four hosted ones are two cores,
+  and their caches and memory are shared by all. Held to threads that only count, as this was at
+  first, worlds that waited for nothing were 1.75 and 1.87 beyond on two of the machines that
+  GitHub lends. Two worlds that wait for one another are twice beyond, and the limit is 1.5
   (`web/test/load-budget.test.mjs`).
 - **Who falls falls alone**: of four worlds one is stopped from outside in the middle of a tick and
   one throws what nobody catches. The two others end with the bytes that they have alone

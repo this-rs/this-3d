@@ -15,7 +15,7 @@ import {evenSource} from '../examples/detailed-figure/cook.mjs';
 import {CUTS, FEWER, RIG as BUST, STROKES, articulate, bonesAt, reopen} from '../examples/moving-figure/figure.mjs';
 import {still} from '../examples/moving-figure/play.mjs';
 import {CLIPS, RIG, bendAt, moved, tubeOf} from '../support/bent-tube.mjs';
-import {openEditor} from '../support/mesh-editor.mjs';
+import {openEditor, readAnswer as read} from '../support/mesh-editor.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex'), open = async bytes => loadAssetGlb(await createAssetCatalog([{id: 'one', bytes, sha256: digest(bytes), license: 'CC0-1.0', provenance: 'moving-figure.test.mjs'}], {}, POSITION_MORPH_PROFILE), 'one');
 
@@ -38,7 +38,7 @@ test('a place that is pressed on a figure that has moved is where its file has i
   ok(count > 100 && far < 1.7 * 1e-3 && turned < .05, JSON.stringify({count, far, turned}));
 });
 
-const {edit} = await openEditor(), read = answer => JSON.parse(typeof answer === 'string' ? answer : new TextDecoder().decode(answer));
+const {edit} = await openEditor();
 test('a bust that looks about has its bones and its shapes with it, stroked one by one, all at once, or made coarser', async () => {
   const bytes = articulate(await evenSource(edit)), {body, cook} = reopen(bytes), figure = await createSculpt(body, {edit, levels: [CUTS.live], cook}), bones = BUST.bones.map(({name}) => name);
   deepEqual([Object.keys(body.mesh.groups).sort(), Object.keys(body.mesh.shapes).sort(), figure.levels], [[...bones].sort(), ['brows', 'cheeks'], [{cuts: 1, triangles: 12552}]]);
