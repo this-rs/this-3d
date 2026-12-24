@@ -42,6 +42,10 @@ export function wrong({frames, rays}) {
   // On the floor, whose top is at 20 cm: a crate of half a metre, balls on their radius, the head on its, the drum on its base and then, pushed over, on its side.
   for (const [id, tall] of [['i-crate', .25], ['j-bead', .18], ['e-ball', .22], ['h-head', .46], ['g-drum', .24]]) high(id, 240, .2 + tall);
   high('g-drum', 119, .2 + .25);
+  // A board of 34 cm by 4 let go at 40 degrees from a hinge: as a pendulum it takes 0.9867 s to be back, 59 ticks, and is on the other side after 30. Its edge never leaves the hook.
+  const leans = tick => { const [x, y, z, w] = at('m-sign', tick).rotation; if (Math.hypot(x, y) > 1e-4) out.push('the hinge is bent at ' + tick); return 2 * Math.atan2(z, w) * 180 / Math.PI; };
+  for (let k = 1; k <= 240; k++) { const [x, y, z] = at('m-sign', k).position, turn = leans(k) * Math.PI / 180; say('the hook at ' + k, [x - .17 * Math.sin(turn), y + .17 * Math.cos(turn), z], [1.75, 1.3, .2], 5e-4); }
+  say('how far the board swings', [leans(30), leans(59), leans(118)], [40, -40, -40], 2);
   // A corner of the post, a slope of four in five and the wall, met by rays.
   const ray = id => rays.find(row => row.id === id)?.hit, slope = Math.hypot(1, .8);
   for (const [id, who, distance, normal] of [['mast', 'd-mast', 3.4, [.6, 0, .8]], ['rock', 'c-rock', 2.4, [0, 1 / slope, .8 / slope]], ['wall', 'b-wall', 5.05, [-1, 0, 0]]]) {
