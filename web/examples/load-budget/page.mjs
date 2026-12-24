@@ -167,14 +167,14 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
   return run;
 }
 
-/** Opens a load, runs it and closes it, `count` times on the same canvases: what stays each time. */
+/** Opens a load, runs it and closes it, `count` times on the same canvases: what stays each time, of WebGL beyond what there was before the first. */
 export async function cycle(axis, scale, canvases, count, options = {}) {
-  const rows = [];
+  const rows = [], before = options.ledger?.live(), beyond = now => Object.fromEntries(Object.entries(now).map(([key, value]) => [key, value - before[key]]));
   for (let k = 0; k < count; k++) {
     const run = await openRun(axis, scale, canvases, {...options, fault: {...options.fault, kept: options.fault?.kept && k % 2 === 1}});
     await run.steady(20, 5); await run.close();
     globalThis.gc?.(); await wait(50); globalThis.gc?.();
-    rows.push(await run.held());
+    const {gl, ...held} = await run.held(); rows.push({...held, ...(gl ? {gl: beyond(gl)} : {})});
   }
   return rows;
 }

@@ -23,7 +23,7 @@ const page = ({graphics, start = 1500, resident, away = true}) => {
     // no rush afterwards, as before within twelve frames, everything there again, and a world that never knew. `away` is a page
     // that another tab hides for 4 s.
     trouble: {overload: {steps: 5, frames: 12, rush: 1.1, after: {work: {p95: 8}}}, sleep: {first: 5, rush: 1.1, work: 16.7, after: {work: {p95: 8}}}, context: {lost: 0, back: 1500, excess: 0, after: {work: {p95: 8}}}, world: {differs: 0}}, ...(away ? {away: {first: 5, rush: 1.1, after: {work: {p95: 8}}}} : {}),
-    cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, wasmGrowth: 0, ...(graphics ? {heapGrowth: 200_000} : {})}, ...(resident ? {most: {resident}} : {})};
+    cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, left: {buffers: 0, textures: 0, programs: 0, vertexArrays: 0, bufferBytes: 0}, wasmGrowth: 0, ...(graphics ? {heapGrowth: 200_000} : {})}, ...(resident ? {most: {resident}} : {})};
 };
 
 export const PROFILES = Object.freeze({
@@ -32,7 +32,7 @@ export const PROFILES = Object.freeze({
   'headless-ci': {kind: 'headless', name: 'headless-ci', hardware: 'GitHub-hosted ubuntu-latest, x64, Node 24, shared', matches: ({platform = process.platform}) => /linux/.test(platform) && !!process.env.GITHUB_ACTIONS, fixedAt: '2026-12-24', budget: {...headless(3), curve: {bodies: {tick: 7}, rigs: {tick: 7}, cells: {tick: 7}, worlds: {tick: 7}}}},
   // What a page is held to without a graphics processor: how many there are of each thing, and no time at all.
   'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: ({platform = process.platform}) => /linux/.test(platform), fixedAt: '2026-12-24',
-    budget: {trouble: {overload: {steps: 5, rush: 1.1}, sleep: {first: 5, rush: 1.1}, context: {lost: 0, excess: 0}, world: {differs: 0}}, away: {first: 5, rush: 1.1}, cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, wasmGrowth: 0}}},
+    budget: {trouble: {overload: {steps: 5, rush: 1.1}, sleep: {first: 5, rush: 1.1}, context: {lost: 0, excess: 0}, world: {differs: 0}}, away: {first: 5, rush: 1.1}, cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, left: {buffers: 0, textures: 0, programs: 0, vertexArrays: 0, bufferBytes: 0}, wasmGrowth: 0}}},
   'web-m1-chrome': {kind: 'web', name: 'web-m1-chrome', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({graphics: true, resident: 1.8e9})},
   'web-m1-firefox': {kind: 'web', name: 'web-m1-firefox', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({resident: 3e9})},
   'web-m1-safari': {kind: 'web', name: 'web-m1-safari', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({})},
