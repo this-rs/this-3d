@@ -2,9 +2,10 @@
 //! project wrote (`web/authoring/mesh-asset.js`), each under the digest that the host approved.
 use super::mesh::Source;
 use super::{Geometry, MeshCache};
+use crate::texture::Texels;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ops::Range};
+use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 // What one asset may be, and a catalogue of them: `ASSET_LIMITS` of web/src/asset-catalog.js.
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -12,6 +13,9 @@ const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ASSETS: usize = 128;
 const MAX_VERTICES: usize = 120_000;
 const MAX_TRIANGLES: usize = 160_000;
+// One embedded PNG base colour only; also bound total retained decoded catalogue pixels.
+const MAX_IMAGE_SIDE: usize = 2048;
+const MAX_BITMAP_PIXELS: usize = 8 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
 /// One locally supplied GLB. The trusted host pins a SHA-256 independently of
@@ -37,11 +41,13 @@ pub(super) struct Entry {
     /// Whether all of it has texture coordinates, and colours of its own.
     pub uvs: bool,
     pub colors: bool,
+    pub base: Option<Arc<Texels>>,
 }
 
 impl PreparedStaticAssets {
     /// Accept what the cooker writes: one mesh, a primitive for each of its material slots,
-    /// with or without texture coordinates and colours. No picture, joint or morph.
+    /// with or without texture coordinates and colours, or the narrow single embedded PNG base-colour profile.
+    /// No other picture roles, joint or morph.
     pub fn new(records: &[StaticAsset<'_>]) -> Result<Self> {
         Self::default().revised(records)
     }
@@ -55,6 +61,7 @@ impl PreparedStaticAssets {
         )?;
         let mut ids = BTreeMap::<String, Entry>::new();
         let mut bytes = 0_usize;
+        let mut bitmap_pixels = 0_usize;
         let mut cache = MeshCache::default();
         for record in records {
             let id = record.id;
@@ -73,7 +80,8 @@ impl PreparedStaticAssets {
             let entry = match known {
                 Some(entry) => entry.clone(),
                 None => {
-                    let source = decode(record.glb)?;
+                    let (source, base) =
+                        decode_with_bitmap(record.glb, MAX_BITMAP_PIXELS - bitmap_pixels)?;
                     Entry {
                         sha256: record.sha256,
                         vertices: source.positions.len() / 3,
@@ -81,9 +89,15 @@ impl PreparedStaticAssets {
                         uvs: source.uvs.is_some(),
                         colors: source.colors.is_some(),
                         geometry: cache.get(source)?,
+                        base,
                     }
                 }
             };
+            bitmap_pixels += entry.base.as_ref().map_or(0, |t| t.pixels());
+            ensure(
+                bitmap_pixels <= MAX_BITMAP_PIXELS,
+                "catalogue decoded bitmap pixel budget",
+            )?;
             ids.insert(id.to_owned(), entry);
         }
         Ok(Self(ids))
@@ -247,8 +261,130 @@ fn floats(
     Ok((count, out))
 }
 
+// One same-layout source image, no links or external data, no silent interpretation of metadata.
+// A bounded vetted PNG decoder does the decompression and checksum checks.
+fn bitmap(doc: &Value, bin: &[u8], remaining_pixels: usize) -> Result<Texels> {
+    ensure(
+        list(&doc["images"]).len() == 1,
+        "unsupported GLB image fields",
+    )?;
+    let image = &doc["images"][0];
+    keys(image, &["mimeType", "bufferView"])?;
+    ensure(
+        image["mimeType"] == "image/png",
+        "only embedded PNG images are supported",
+    )?;
+    ensure(
+        doc["textures"] == json!([{"source":0,"sampler":0}]),
+        "unsupported GLB texture fields",
+    )?;
+    ensure(
+        doc["samplers"] == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}]),
+        "unsupported bitmap sampler (only nearest/repeat)",
+    )?;
+    let view = doc["bufferViews"]
+        .get(index(&image["bufferView"])?)
+        .ok_or("missing image view")?;
+    keys(view, &["buffer", "byteOffset", "byteLength"])?;
+    ensure(view["buffer"] == 0, "external GLB image buffer")?;
+    let lo = offset(&view["byteOffset"])?;
+    let hi = add(lo, index(&view["byteLength"])?)?;
+    let bytes = bin.get(lo..hi).ok_or("GLB image bounds")?;
+    ensure(
+        bytes.get(..8) == Some(b"\x89PNG\r\n\x1a\n".as_slice()),
+        "invalid PNG signature",
+    )?;
+    let header = bytes.get(..33).ok_or("invalid PNG header")?;
+    ensure(&header[8..16] == b"\0\0\0\x0dIHDR", "invalid PNG IHDR")?;
+    let w = u32::from_be_bytes(header[16..20].try_into().unwrap()) as usize;
+    let h = u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize;
+    ensure(
+        (1..=MAX_IMAGE_SIDE).contains(&w) && (1..=MAX_IMAGE_SIDE).contains(&h),
+        "image dimensions exceed budget",
+    )?;
+    let pixels = w * h;
+    ensure(
+        pixels <= MAX_BITMAP_PIXELS && pixels <= remaining_pixels,
+        "bitmap pixel budget",
+    )?;
+    ensure(
+        header[24] == 8 && matches!(header[25], 2 | 6) && header[26..29] == [0, 0, 0],
+        "unsupported PNG sample layout",
+    )?;
+    // Deliberately narrow PNG subset: no colour profiles, extra metadata, animation or transparency metadata.
+    let mut at = 8;
+    let mut ended = false;
+    while at < bytes.len() {
+        let header = bytes.get(at..add(at, 8)?).ok_or("invalid PNG header")?;
+        let n = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let kind = &header[4..8];
+        ensure(
+            [b"IHDR", b"IDAT", b"IEND", b"sRGB"]
+                .iter()
+                .any(|k| k.as_slice() == kind),
+            "unsupported PNG fields",
+        )?;
+        at = add(at, add(n, 12)?)?;
+        ensure(at <= bytes.len(), "invalid PNG chunk bounds")?;
+        if kind == b"IEND" {
+            ended = true;
+            break;
+        }
+    }
+    ensure(ended && at == bytes.len(), "incomplete PNG")?;
+    let limits = png::Limits {
+        bytes: 32 * 1024 * 1024,
+    };
+    let decoder = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
+    let mut reader = decoder.read_info().map_err(|e| format!("PNG: {e}"))?;
+    let info = reader.info();
+    ensure(
+        info.width as usize == w && info.height as usize == h,
+        "PNG dimensions mismatch",
+    )?;
+    ensure(
+        info.bit_depth == png::BitDepth::Eight
+            && !info.interlaced
+            && matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba),
+        "unsupported PNG sample layout",
+    )?;
+    let channels = if info.color_type == png::ColorType::Rgb {
+        3
+    } else {
+        4
+    };
+    let len = pixels * channels;
+    ensure(
+        reader.output_buffer_size() == Some(len),
+        "PNG output size mismatch",
+    )?;
+    let mut raw = vec![0; len];
+    let reported = reader
+        .next_frame(&mut raw)
+        .map_err(|e| format!("PNG: {e}"))?;
+    ensure(reported.buffer_size() == len, "PNG frame size mismatch")?;
+    reader.finish().map_err(|e| format!("PNG: {e}"))?;
+    let rgba = raw
+        .chunks_exact(channels)
+        .map(|p| [p[0], p[1], p[2], if channels == 4 { p[3] } else { 255 }])
+        .collect::<Vec<_>>();
+    ensure(
+        rgba.iter().all(|p| p[3] == 255),
+        "only opaque bitmap samples are supported",
+    )?;
+    Ok(Texels::bitmap(w, h, rgba))
+}
+
 /// The one mesh of a cooked GLB, all of its slots in one: what each wears by itself is the same.
+#[cfg(test)]
 fn decode(glb: &[u8]) -> Result<Source> {
+    Ok(decode_with_bitmap(glb, MAX_BITMAP_PIXELS)?.0)
+}
+
+fn decode_with_bitmap(
+    glb: &[u8],
+    remaining_pixels: usize,
+) -> Result<(Source, Option<Arc<Texels>>)> {
     ensure(
         word(glb, 0)? == 0x4654_6c67 && word(glb, 4)? == 2 && word(glb, 8)? as usize == glb.len(),
         "invalid GLB header",
@@ -280,6 +416,9 @@ fn decode(glb: &[u8]) -> Result<Source> {
             "buffers",
             "bufferViews",
             "accessors",
+            "images",
+            "textures",
+            "samplers",
         ],
     )?;
     ensure(
@@ -307,7 +446,35 @@ fn decode(glb: &[u8]) -> Result<Source> {
         "expected a static GLB primitive for each of its slots",
     )?;
     let plain = json!({"metallicFactor":0,"roughnessFactor":1});
-    for slot in slots {
+    let has_bitmap = ["images", "textures", "samplers"]
+        .iter()
+        .any(|k| doc.get(*k).is_some());
+    let base = if has_bitmap {
+        // Do not silently drop any unsupported PBR role or sampler.
+        ensure(
+            slots.len() == 1,
+            "unsupported GLB bitmap fields: expected one primitive and material slot",
+        )?;
+        keys(&slots[0], &["name", "pbrMetallicRoughness"])?;
+        let pbr = &slots[0]["pbrMetallicRoughness"];
+        ensure(
+            *pbr == json!({"metallicFactor":0,"roughnessFactor":1,"baseColorTexture":{"index":0}})
+                || *pbr
+                    == json!({"metallicFactor":0,"roughnessFactor":1,"baseColorTexture":{"index":0,"texCoord":0}}),
+            "unsupported GLB bitmap material fields (only opaque baseColorTexture)",
+        )?;
+        let name = slots[0]["name"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("slot-"));
+        ensure(
+            name.is_some_and(|n| n.parse::<u32>().is_ok()),
+            "unsupported GLB material",
+        )?;
+        Some(Arc::new(bitmap(&doc, bin, remaining_pixels)?))
+    } else {
+        None
+    };
+    for slot in slots.iter().filter(|_| !has_bitmap) {
         keys(slot, &["name", "pbrMetallicRoughness"])?;
         let name = slot["name"].as_str().and_then(|s| s.strip_prefix("slot-"));
         ensure(
@@ -384,10 +551,15 @@ fn decode(glb: &[u8]) -> Result<Source> {
             .extend(read.into_iter().map(|i| i + before as u32));
     }
     ensure(
-        list(&doc["accessors"]).len() == channels && list(&doc["bufferViews"]).len() == channels,
+        list(&doc["accessors"]).len() == channels
+            && list(&doc["bufferViews"]).len() == channels + usize::from(has_bitmap),
         "unsupported GLB data channels",
     )?;
-    Ok(out)
+    ensure(
+        !has_bitmap || out.uvs.is_some(),
+        "bitmap requires TEXCOORD_0",
+    )?;
+    Ok((out, base))
 }
 
 #[cfg(test)]
@@ -616,6 +788,186 @@ mod tests {
         out.extend(text);
         out.extend(rest);
         ("changed".to_owned(), Sha256::digest(&out).into(), out)
+    }
+
+    // Synthetic 2x2 RGBA texture. UV origin is at the top left (glTF).
+    fn bitmap_quad(pixels: &[u8; 16]) -> Row {
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(pixels).unwrap();
+            writer.finish().unwrap();
+        }
+        let mut bin = Vec::<u8>::new();
+        for v in [-1_f32, -1., 0., 1., -1., 0., 1., 1., 0., -1., 1., 0.] {
+            bin.extend(v.to_le_bytes());
+        }
+        for v in [0_f32, 0., 1.].repeat(4) {
+            bin.extend(v.to_le_bytes());
+        }
+        for v in [0_f32, 1., 1., 1., 1., 0., 0., 0.] {
+            bin.extend(v.to_le_bytes());
+        }
+        for v in [0_u16, 1, 2, 0, 2, 3] {
+            bin.extend(v.to_le_bytes());
+        }
+        let image_at = bin.len();
+        assert_eq!(image_at, 140);
+        bin.extend(&image);
+        bin.resize(bin.len().next_multiple_of(4), 0);
+        let doc = json!({
+            "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+            "nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},
+              "indices":3,"mode":4,"material":0}]}],
+            "materials":[{"name":"slot-0","pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":1,
+              "baseColorTexture":{"index":0}}}],
+            "images":[{"mimeType":"image/png","bufferView":4}],
+            "textures":[{"source":0,"sampler":0}],"samplers":[{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}],
+            "buffers":[{"byteLength":bin.len()}],
+            "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48,"target":34962},
+              {"buffer":0,"byteOffset":48,"byteLength":48,"target":34962},
+              {"buffer":0,"byteOffset":96,"byteLength":32,"target":34962},
+              {"buffer":0,"byteOffset":128,"byteLength":12,"target":34963},
+              {"buffer":0,"byteOffset":image_at,"byteLength":image.len()}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]},
+              {"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},
+              {"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"},
+              {"bufferView":3,"componentType":5123,"count":6,"type":"SCALAR"}]
+        });
+        let mut text = doc.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = vec![];
+        for v in [
+            0x4654_6c67_u32,
+            2,
+            (28 + text.len() + bin.len()) as u32,
+            text.len() as u32,
+            0x4e4f_534a,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(text);
+        out.extend((bin.len() as u32).to_le_bytes());
+        out.extend(0x004e_4942_u32.to_le_bytes());
+        out.extend(bin);
+        ("bitmap".to_string(), Sha256::digest(&out).into(), out)
+    }
+
+    #[test]
+    fn bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces() {
+        let pixels = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255,
+        ];
+        let row = bitmap_quad(&pixels);
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        assert!(
+            decode_with_bitmap(&row.2, 3)
+                .err()
+                .unwrap()
+                .contains("pixel budget")
+        );
+        let assets = PreparedStaticAssets::new(&records(std::slice::from_ref(&row))).unwrap();
+        let base = assets.get("bitmap").unwrap().base.as_ref().unwrap();
+        assert_eq!(base.pixels(), 4);
+        assert_eq!(base.at(0.25, 0.25).0, glam::DVec3::X);
+        assert_eq!(base.at(0.75, 0.25).0, glam::DVec3::Y);
+        assert_eq!(base.at(0.25, 0.75).0, glam::DVec3::Z);
+        assert_eq!(base.at(1.25, -0.75).0, glam::DVec3::X);
+        let expected = ((128_f64 / 255. + 0.055) / 1.055).powf(2.4);
+        assert!((base.at(0.75, 0.75).0.x - expected).abs() < 1e-12);
+        let mut renderer = ColorRenderer::default();
+        let textured = renderer
+            .render_with_assets(&input, 64, 64, 1, &assets)
+            .unwrap()
+            .to_vec();
+        let uniform = PreparedStaticAssets::new(&records(&[bitmap_quad(&[
+            128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255,
+        ])]))
+        .unwrap();
+        let flat = renderer
+            .render_with_assets(&input, 64, 64, 1, &uniform)
+            .unwrap()
+            .to_vec();
+        let reference = |hex: &str| {
+            let mut doc: Value =
+                serde_json::from_str(&source(json!([{"id":"photo","material":"cooked","mesh":{
+                "positions":[-1,-1,0,1,-1,0,1,1,0,-1,1,0],"indices":[0,1,2,0,2,3]}}])))
+                .unwrap();
+            doc["materials"][0]["baseColor"] = hex.into();
+            doc.to_string()
+        };
+        // Test an interior pixel in each quadrant, avoiding geometry/texture boundaries.
+        for (x, y, hex) in [
+            (20, 20, "#ff0000"),
+            (44, 20, "#00ff00"),
+            (20, 44, "#0000ff"),
+            (44, 44, "#808080"),
+        ] {
+            let k = 4 * (64 * y + x);
+            let expected = renderer.render(&reference(hex), 64, 64).unwrap();
+            assert_eq!(&textured[k..k + 4], &expected[k..k + 4], "{x},{y}");
+            if hex != "#808080" {
+                assert_ne!(&textured[k..k + 4], &flat[k..k + 4]);
+            }
+        }
+        assert_eq!(
+            guides(&input, Some(&assets)),
+            guides(&input, Some(&uniform))
+        );
+        #[cfg(feature = "gpu")]
+        assert!(
+            crate::gpu::GpuScene::with_assets(
+                &input,
+                64,
+                64,
+                1,
+                0.,
+                &mut crate::gpu::Places::default(),
+                Some(&assets)
+            )
+            .err()
+            .unwrap()
+            .contains("bitmap atlas")
+        );
+    }
+
+    #[test]
+    fn unsupported_bitmap_material_roles_are_not_silently_discarded() {
+        let row = bitmap_quad(&[
+            128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255,
+        ]);
+        for change in [
+            changed(&row.2, |d| {
+                d["materials"][0]["normalTexture"] = json!({"index":0})
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+                    json!({"index":0})
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 1.into()
+            }),
+            changed(&row.2, |d| d["samplers"][0]["minFilter"] = 9729.into()),
+            changed(&row.2, |d| d["materials"][0]["alphaMode"] = "BLEND".into()),
+            changed(&row.2, |d| {
+                d["meshes"][0]["primitives"][0]["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("TEXCOORD_0");
+            }),
+        ] {
+            assert!(PreparedStaticAssets::new(&records(&[change])).is_err());
+        }
+        let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+        let input = source(json!([{"id":"photo","asset":"bitmap","material":"cooked"}]));
+        assert!(
+            ColorRenderer::default()
+                .render_with_assets(&input, 64, 64, 1, &assets)
+                .is_err()
+        );
     }
 
     #[test]

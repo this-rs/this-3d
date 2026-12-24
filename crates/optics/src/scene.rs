@@ -321,7 +321,32 @@ impl Object {
             )?;
             budget.admit(asset)?;
             // Where the scene says nothing of it, it wears what its own file says.
-            let used = *surface.get_or_insert(budget.cooked[usize::from(asset.colors)]);
+            let used = if let Some(base) = &asset.base {
+                check(
+                    surface.is_none(),
+                    "bitmap asset does not support a scene material override",
+                )?;
+                let mut m = budget.cooked[usize::from(asset.colors)];
+                let skin = material::Skin {
+                    base: Some(base.clone()),
+                    emissive: None,
+                    roughness: None,
+                    metallic: None,
+                    relief: None,
+                    triplanar: None,
+                    vertex_colors: asset.colors,
+                    cutoff: 0.,
+                    fades: false,
+                    layers: material::Layers::NONE,
+                };
+                m.skin = Some(u16::try_from(budget.skins.len()).map_err(|_| "skin limit")?);
+                m.textured = true;
+                budget.skins.push(skin);
+                surface = Some(m);
+                m
+            } else {
+                *surface.get_or_insert(budget.cooked[usize::from(asset.colors)])
+            };
             check(
                 asset.uvs || !used.textured || used.triplanar,
                 "a textured material needs an asset that has texture coordinates",
@@ -466,6 +491,7 @@ struct Budget<'a> {
     shown: [usize; 3],
     /// The material that the cooker gives to every slot, and the same over colours of its own.
     cooked: [Surface; 2],
+    skins: &'a mut Vec<material::Skin>,
 }
 impl Budget<'_> {
     fn admit(&mut self, asset: &static_assets::Entry) -> Result<()> {
@@ -818,6 +844,7 @@ impl Scene {
             assets,
             shown: [0; 3],
             cooked,
+            skins: &mut skins,
         };
         // Where each node is, whether it shows, and what it draws, without its instances: what effects are attached to.
         let mut hosts = BTreeMap::new();

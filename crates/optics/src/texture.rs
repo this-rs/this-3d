@@ -223,33 +223,64 @@ impl Spec {
 /// A texture as one of its readers finds it: linear colours, or plain numbers.
 #[derive(PartialEq)]
 pub(crate) struct Texels {
-    spec: Spec,
+    spec: Option<Spec>,
     usage: Usage,
+    width: usize,
+    height: usize,
     bytes: Vec<[u8; 4]>,
     /// What a byte stands for.
     worth: [f64; 256],
 }
 impl std::fmt::Debug for Texels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Texels({:?}, {:?})", self.spec.kind, self.usage)
+        write!(
+            f,
+            "Texels({:?}, {:?}, {}x{})",
+            self.spec.map(|s| s.kind),
+            self.usage,
+            self.width,
+            self.height
+        )
     }
 }
 impl Texels {
-    pub fn new(spec: Spec, usage: Usage) -> Self {
-        let worth = std::array::from_fn(|byte| {
+    fn worth(usage: Usage) -> [f64; 256] {
+        std::array::from_fn(|byte| {
             let v = byte as f64 / 255.;
             match usage {
                 Usage::Color if v <= 0.04045 => v / 12.92,
                 Usage::Color => ((v + 0.055) / 1.055).powf(2.4),
                 _ => v,
             }
-        });
+        })
+    }
+    pub fn new(spec: Spec, usage: Usage) -> Self {
         Self {
             bytes: spec.pixels(usage),
-            spec,
+            spec: Some(spec),
             usage,
-            worth,
+            width: SIZE,
+            height: SIZE,
+            worth: Self::worth(usage),
         }
+    }
+    pub fn bitmap(width: usize, height: usize, bytes: Vec<[u8; 4]>) -> Self {
+        debug_assert_eq!(width * height, bytes.len());
+        Self {
+            spec: None,
+            usage: Usage::Color,
+            width,
+            height,
+            bytes,
+            worth: Self::worth(Usage::Color),
+        }
+    }
+    pub fn pixels(&self) -> usize {
+        self.bytes.len()
+    }
+    #[cfg(feature = "gpu")]
+    pub fn is_bitmap(&self) -> bool {
+        self.spec.is_none()
     }
     /// The very bytes that a page hands to its graphics processor.
     #[cfg(feature = "gpu")]
@@ -257,12 +288,12 @@ impl Texels {
         &self.bytes
     }
     pub fn is(&self, spec: &Spec, usage: Usage) -> bool {
-        self.usage == usage && self.spec == *spec
+        self.usage == usage && self.spec.as_ref() == Some(spec)
     }
     /// The texel that holds a place, on a tile that repeats: a page asks for the nearest. The fourth number is the alpha.
     pub fn at(&self, u: f64, v: f64) -> (V, f64) {
-        let index = |x: f64| ((x - x.floor()) * SIZE as f64) as usize % SIZE;
-        let [r, g, b, a] = self.bytes[index(v) * SIZE + index(u)];
+        let index = |x: f64, size: usize| ((x - x.floor()) * size as f64) as usize % size;
+        let [r, g, b, a] = self.bytes[index(v, self.height) * self.width + index(u, self.width)];
         let worth = |byte: u8| self.worth[usize::from(byte)];
         (V::new(worth(r), worth(g), worth(b)), f64::from(a) / 255.)
     }

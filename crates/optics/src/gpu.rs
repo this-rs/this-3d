@@ -273,6 +273,13 @@ impl GpuScene {
             return Err("expected a time in seconds".into());
         }
         let mut scene = Scene::parse_with_assets(source, &mut MeshCache::default(), assets)?;
+        if scene
+            .skins
+            .iter()
+            .any(|s| s.base.as_ref().is_some_and(|t| t.is_bitmap()))
+        {
+            return Err("WebGL optics bitmap atlas is unsupported; use the CPU tracer".into());
+        }
         let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
         if scene.lights.iter().any(gathers) {
             return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
