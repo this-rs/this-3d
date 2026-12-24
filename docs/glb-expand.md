@@ -82,10 +82,10 @@ What was chosen from there:
   digest does not depend on a codec.
 - **A download can still be small.** The same packed file gives the same plain bytes in
   Node, Chrome, Firefox and WebKit (`node scripts/level-pack-browser.mjs`): a host may send
-  the packed one, a seventh of the plain once it is through gzip, undo it in the page and
+  the packed one, an eighth of the plain or less once it is through gzip, undo it in the page and
   admit what comes out under the digest that was approved. The decoder is the one that Three
   ships, served from where the page is.
-- **No Draco.** It halves again the largest of these, for the time that meshopt takes. It
+- **No Draco.** It takes another third or half off a still model, for the time that meshopt takes. It
   is a second decoder to ship, it puts the vertices in an order of its own, and it knows nothing
   of clips, skins and morphs. The day that a page downloads tens of megabytes of
   still models it is worth another look.
