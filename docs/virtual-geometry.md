@@ -1,0 +1,141 @@
+# Surfaces of any number of triangles
+
+`@this-rs/3d/virtual-geometry` draws surfaces that have more triangles than a screen has pixels, or
+a thousand times more. A surface is cut into clusters beforehand, each told again and again with
+half the triangles. A frame then draws, wherever one looks, the lightest clusters that nobody can
+tell from the surface as it was given: how many triangles that is goes by the screen, and no longer
+by the scene.
+
+It is optional, needs WebGPU, and is a renderer of its own: nothing of it goes through Three. The
+crate `this-3d-clusters-gpu` draws the very same frame natively, through Metal, Vulkan or Direct3D.
+
+```sh
+cargo run --release -p this-3d-clusters --bin clusters -- cliff.glb cliff.clus     # tells what its parts are made of
+```
+
+```js
+import {createVirtualGeometry, virtualView} from '@this-rs/3d/virtual-geometry';
+
+const adapter = await navigator.gpu.requestAdapter(), {maxStorageBufferBindingSize, maxBufferSize} = adapter.limits;
+const device = await adapter.requestDevice({requiredLimits: {maxStorageBufferBindingSize, maxBufferSize}});
+const format = navigator.gpu.getPreferredCanvasFormat(), context = canvas.getContext('webgpu');
+context.configure({device, format});
+const cliff = await (await fetch('cliff.clus')).arrayBuffer();
+const drawing = createVirtualGeometry(device, {surfaces: [cliff], format});
+await drawing.ready();
+drawing.resize(canvas.width, canvas.height);
+drawing.make([{color: [0.42, 0.38, 0.34], roughness: 0.9}]);
+drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);         // the first three rows of a matrix
+
+const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};
+const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
+const encoder = device.createCommandEncoder();
+drawing.draw(encoder, {...lights, ...view}, context.getCurrentTexture().createView());
+device.queue.submit([encoder.finish()]);
+```
+
+`web/examples/billion` walks through a billion triangles in place, ten million of them unlike one
+another: `cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field`
+writes them, and any server of files shows the page.
+
+## Contract
+
+- **From wherever it is seen a surface is closed.** No crack and no overlap, whatever the levels
+  that meet: two groups of clusters always meet along a line that neither has moved.
+- **How far a level is off is a bound.** It is the furthest that any vertex of the source is from
+  it, measured to the triangles themselves and carried from level to level, with what the grid
+  took. Nothing is drawn whose error is more than `error` pixels, one by default. How far its
+  light is off counts as well, as a distance.
+- **What is hidden is left out, and nothing else.** With and without, the same triangle at the
+  same depth at each pixel, in the frame itself: what comes into sight is found in it.
+- **One frame, two hosts.** What happens in a frame is told once, as data and as WGSL, in
+  `crates/clusters/gpu`. A page and the native host carry it out: the same clusters, to the last
+  one, and the same picture of each triangle to 2 of 255. What is hidden is known by the depths
+  that were drawn, and two rasterisers put an edge a hair apart: at the limit one draws a cluster
+  that the other leaves out, and nobody sees it.
+- **The light is that of the [tracer](hybrid-optics.md)**, which is that of [Three](same-picture.md).
+- **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
+  one is not drawn, and `tell()` says which `rooms` is too small.
+- **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
+  shapes to take, compression that was not undone (`./glb-expand` undoes it), lines, points.
+
+## How it goes
+
+**The cut** (`crates/clusters`). Every place goes to a grid, a thirty-second of the mean edge unless
+`step` says otherwise; vertices that are the same are told once. Triangles are put together by the
+edges that they share, as one cuts a graph in parts of 128 with as few edges between them as
+possible. Then, level after level: eight clusters that share the most border make a group; the
+group is told with half its triangles, its border staying where it is; and what comes of it is
+cut into clusters again. Two vertices become one at the best place of a quadric (Garland and
+Heckbert 1997), and what that really moves is measured before it is done: every vertex of the
+source hangs on as a witness, from the first level to the last. The outcome does not depend on
+how many threads work on it.
+
+**The choice**, on the graphics processor. A tree over the groups is gone down where its error
+could be seen; of the clusters found there, those are drawn whose own error does not show, and
+whose parents' does. All clusters of a group are judged by the same numbers, so that they change at once.
+What the frame before hid is put off; the rest is drawn; a pyramid of its depths tells what of
+the rest is hidden, and what is not is drawn too. The triangles of a cluster are looked at one by
+one, and those that no pixel can show are left out before the rasteriser has them.
+
+**The picture**. The rasteriser writes who is seen, a cluster and a triangle in 32 bits, and how
+far. Then each pixel is lit once, from the triangle itself. A normal is the mean of those that
+a vertex stands for, as long as it is: where it is short, there are bumps too small to be drawn,
+and they are lit as the mean of what they are.
+
+It was made after Nanite (Karis, Stubbe and Wihlidal 2021), whose ideas these are: clusters, groups
+with a locked border, an error for each, two passes against what is hidden, a buffer of who is seen.
+
+## What was measured
+
+{MESURES}
+
+## Limits
+
+- **WebGPU only**: Chrome, Edge, Safari 26 and Firefox 141 and later have it. Where there is none, a
+  scene of Three stays what there is.
+- **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
+  them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
+- **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
+- **A sun, a sky and a ground.** No shadow is cast yet, and nothing lights its neighbour.
+- **Lit once a pixel**, and not smoothed over time: edges are as sharp as the pixels are.
+- **All in memory.** A file is loaded whole; nothing comes by parts from the network.
+- **All one scale.** `rows` turns, moves and grows alike all ways.
+
+## The file
+
+Numbers of 32 bits, little end first, loaded as they stand. Offsets are in such words, from the
+start of the file.
+
+| Words | |
+| --- | --- |
+| 0, 1 | `CLUS`, edition 1 |
+| 2, 3 | nodes: where, how many |
+| 4, 5 | clusters: where, how many |
+| 6, 7 | geometry: where, how many words |
+| 8, 9 | the step of the grid; how far a place was moved at most to be on it |
+| 10 | the step of places in a picture, or 0 |
+| 11, 12 | how deep the tree is, how many levels of detail there are |
+| 13, 14, 15 | triangles of the source, of all clusters; matters |
+| 16–19, 20–22 | the ball that holds all: centre, radius; half its box |
+
+A **node** has eight children of twelve words: the centre of its box, its errors, half the box, what
+it is, and the ball that its errors are judged from. What it is: a node by its number, or, with the
+highest bit, 1 to 16 clusters (4 bits, less one) from a first one on (27 bits).
+
+A **cluster** has sixteen words: the centre of its box, its errors, half the box, where its geometry
+is, the ball; then how many triangles and vertices it has (7 bits each, less one), in how many bits
+each axis is told (5 each) and whether a vertex takes one word or two (bit 29); a cone that holds what
+its triangles face (three axes and a cut, in eighths of a word, 127 for none); its matter (16 bits),
+level (5), by how much its picture places are coarser (4), and how many vertices begin no triangle
+(7); and where in the nodes it is said what takes its place.
+
+**Errors** are two halves of a word: how far places are off, and how far light is off as a distance.
+Each is a number of 32 bits in steps of the grid, less its lowest twelve bits, rounded up, less
+256,000. 0 is none and 65,535 is more than any.
+
+**Geometry** of a cluster: its lowest place in a picture (two words, if there are any); three bytes for
+each triangle, that name its corners, the triangle `k` beginning with the vertex `k` as long as there
+is one; for each vertex its place, in steps of the grid from the corner of the box; and for each
+how it is lit: a normal on an unfolded diamond in 22 bits, how far those that it stands for agree in 8,
+and, in a second word, its place in a picture (17 and 17).
