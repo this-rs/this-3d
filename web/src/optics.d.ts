@@ -38,7 +38,7 @@ export type OpticsRenderer = {
   /**
    * What the last rendered scene asked for that this path did not draw: one
    * `path: reason` string per authored field, for example
-   * `lights[0].shadow.softness: accepted by the format, not rendered by this path`.
+   * `effects[0].text: accepted by the format, not rendered by this path`.
    * Empty when the traced image misses nothing it was asked.
    */
   unrendered(): string[];

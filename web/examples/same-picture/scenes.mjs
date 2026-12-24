@@ -362,7 +362,7 @@ function affected() {
  */
 export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
-/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
+/** What a frame costs is measured on these: a room with things of plain matter in it, the same under a lamp with a soft shadow, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {
   const plain = frames().find(({name}) => name === 'mirror-room').scene, crowded = structuredClone(plain);
   for (const material of plain.materials) if (material.metallic) Object.assign(material, {metallic: 0, roughness: .6});
@@ -373,7 +373,7 @@ export function measured() {
     {id: 's-sheet', material: 'red', position: [0, 1.5, -2.4], castsShadow: true, receivesShadow: true, mesh: sheet({n: 120, m: 60, width: 5, height: 1.6, rise: .1, uvs: false})}];
   const smoky = frames().find(({name}) => name === 'effect-together').scene;
   for (const effect of smoky.effects) if (effect.kind === 'particles') effect.rate = Math.round(500 / effect.lifetime);
-  return {plain, crowded, smoky, clear: {...smoky, effects: []}};
+  return {plain, soft: {...plain, lights: plain.lights.map(light => light.castsShadow ? {...light, shadow: {softness: 12}} : light)}, crowded, smoky, clear: {...smoky, effects: []}};
 }
 /** One of those scenes as a host changes it once it is mounted (`stage.change`), and the document that says the same from the start. */
 export function changed() {

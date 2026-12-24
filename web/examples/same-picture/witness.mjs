@@ -170,7 +170,7 @@ export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, 
 export async function samePictureCost(call, {scenes, measured}, {frames = 60, size = [1280, 720]} = {}) {
   const named = name => scenes.frames.find(frame => frame.name === name).scene, rows = [];
   let renderer = '';
-  for (const [what, scene, ways] of [['a room', measured.plain, ['screen', 'traced']], ['the same in metal', named('mirror-room'), ['screen', 'traced']], ['a room of glass', named('glass-row'), ['screen', 'followed', 'traced']], ['under a sky', named('lit-by-day'), ['screen', 'traced']], ['a crowd', measured.crowded, ['screen', 'traced']], ['a few things', measured.clear, ['screen', 'traced']], ['the same with effects', measured.smoky, ['screen', 'traced']]]) for (const light of ways) {
+  for (const [what, scene, ways] of [['a room', measured.plain, ['screen', 'traced']], ['softly shaded', measured.soft, ['screen', 'traced']], ['the same in metal', named('mirror-room'), ['screen', 'traced']], ['a room of glass', named('glass-row'), ['screen', 'followed', 'traced']], ['under a sky', named('lit-by-day'), ['screen', 'traced']], ['a crowd', measured.crowded, ['screen', 'traced']], ['a few things', measured.clear, ['screen', 'traced']], ['the same with effects', measured.smoky, ['screen', 'traced']]]) for (const light of ways) {
     // A moment at which all that is sent is there.
     const start = Date.now(), time = scene.effects?.length ? 2.6 : 0;
     ({renderer} = await call('mount', scene, ...size, {light}, time));

@@ -98,11 +98,15 @@ export type ScenePost={
   outline?:{color?:SceneColor;width?:number};
   dof?:{focus?:number;aperture?:number;maxBlur?:number};
   motionBlur?:{strength?:number}};
-export type SceneShadow={mapSize?:number;softness?:number;bias?:number;cascades?:1|2|3|4;
+export type SceneShadow={mapSize?:number;
+  /** Over how many parts of a map of `mapSize` a side, or of 1,024, the edge is mixed each way: as wide at any quality. */
+  softness?:number;
+  bias?:number;cascades?:1|2|3|4;
   /** Clear nodes that cast bend this light and gather it behind them, instead of casting a shadow. */
   caustics?:boolean};
 export type SceneLight=
   | {kind:'ambient';color?:SceneColor;intensity?:number}
+  /** It casts shadows `shadowExtent` metres each way across its light from the origin (8), and four times that and 10 along it. */
   | {kind:'directional';direction:SceneVec3;color?:SceneColor;intensity?:number;castsShadow?:boolean;shadowExtent?:number;shadow?:SceneShadow}
   | {kind:'point';position?:SceneVec3;color?:SceneColor;intensity?:number;distance?:number;decay?:number}
   /** angle is the cone half-angle in degrees (1..90). */
