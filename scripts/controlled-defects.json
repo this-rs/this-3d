@@ -22027,6 +22027,209 @@
    "fails": [
     "eventsBetween is half-open on the left and ordered by time, track, then position"
    ]
+  },
+  {
+   "id": "refused-batch-lets-one-leave",
+   "issue": 165,
+   "why": "Nobody is born of a refused batch, and who was to leave leaves.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), origin, despawns)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-moves-the-frame",
+   "issue": 165,
+   "why": "A refused batch still puts the frame of the world elsewhere.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), frame, Vec::new())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-not-told",
+   "issue": 165,
+   "why": "A tick of which nothing came is not told from the others.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let refused = admitted.is_err() && told;",
+   "replace": "let refused = false && admitted.is_err() && told;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-one-name-taken",
+   "issue": 165,
+   "why": "Two births, or two departures, of one name in a tick are taken.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "if names_twice(self.spawns, self.despawns) || !self.retired.iter().all(known) {",
+   "replace": "if !self.retired.iter().all(known) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-any-size-taken",
+   "issue": 165,
+   "why": "As many are born in a tick as are asked for.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let crowded = order.spawns.len() > host::MAX_BIRTHS;",
+   "replace": "let crowded = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "whole-scene-that-nobody-admitted",
+   "issue": 165,
+   "why": "A scene that whoever draws it refuses is run all the same.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    admit(&scene.to_string()).map_err(invalid)?;\n",
+   "replace": "    let _ = (admit, &scene);\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_scene_is_read_whole_only_when_somebody_admits_it"
+   ]
+  },
+  {
+   "id": "whole-scene-with-parts-for-roots",
+   "issue": 165,
+   "why": "What hangs from a body is taken for a place of its own.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let roots = nodes.iter().filter(|node| node.get(\"parent\").is_none());",
+   "replace": "let roots = nodes.iter();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "scene-admitted-without-its-assets",
+   "issue": 165,
+   "why": "A renderer says that it can draw a scene whose assets it does not have.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "        Scene::parse_with_assets(source, &mut meshes, self.assets.as_ref()).map(drop)",
+   "replace": "        let _ = (source, &mut meshes);\n        Ok(())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "it_is_the_same_beside_others_and_once_its_assets_are_given_back"
+   ]
+  },
+  {
+   "id": "part-that-does-not-turn-with-its-post",
+   "issue": 165,
+   "why": "What hangs from a node goes where the node goes, and is not turned by it.",
+   "file": "crates/optics/src/scene_graph.rs",
+   "find": "                    p.world.then(locals[i]),\n",
+   "replace": "                    Trs { rotation: locals[i].rotation, ..p.world.then(locals[i]) },\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "part-of-someone-who-is-not-there",
+   "issue": 165,
+   "why": "The lid of a crate that is not born yet is drawn.",
+   "file": "web/examples/one-scene/scene.mjs",
+   "find": "if (node.parent !== undefined ? !kept.has(node.parent) :",
+   "replace": "if (node.parent !== undefined ? false :",
+   "tests": [
+    "test/one-scene.test.mjs"
+   ],
+   "fails": [
+    "what others read of the scene is what it is"
+   ]
   }
  ]
 }
