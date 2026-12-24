@@ -27,7 +27,7 @@ export function engines() {
 const freePort = () => new Promise((ok, fail) => { const server = createServer(); server.once('error', fail).listen(0, '127.0.0.1', () => { const {port} = server.address(); server.close(() => ok(port)); }); });
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
-async function remote(engine, {browser, driver, safari}, {env, width, height, prefs}) {
+async function remote(engine, {browser, driver, safari}, {env, width, height, prefs, homemade}) {
   const port = await freePort(), child = spawn(driver, engine === 'gecko' ? ['--port', String(port), '--log', 'error'] : safari ? ['-p', String(port)] : ['--port=' + port],
     {stdio: ['ignore', 'ignore', 'pipe'], env: {...env, WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: '1'}});
   let said = '';
@@ -44,7 +44,7 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
       ? {browserName: 'firefox', 'moz:firefoxOptions': {binary: browser, args: [], prefs: {'webgl.force-enabled': true, 'gfx.x11-egl.force-enabled': true, 'services.settings.server': 'http://127.0.0.1:9/', 'browser.shell.checkDefaultBrowser': false,
           'browser.startup.homepage_override.mstone': 'ignore', 'datareporting.policy.dataSubmissionEnabled': false, 'network.proxy.type': 0, ...prefs}}}
       : safari ? {browserName: 'safari'} : {'webkitgtk:browserOptions': {binary: browser, args: ['--automation']}};
-    const {sessionId, capabilities} = await call('POST', '/session', {capabilities: {alwaysMatch: own}}), base = '/session/' + sessionId;
+    const {sessionId, capabilities} = await call('POST', '/session', {capabilities: {alwaysMatch: homemade ? {...own, acceptInsecureCerts: true} : own}}), base = '/session/' + sessionId;
     await call('POST', base + '/timeouts', {script: 120_000, pageLoad: 60_000});
     if (width) await call('POST', base + '/window/rect', {x: 0, y: 0, width, height});
     return {engine, version: `${capabilities.browserName} ${capabilities.browserVersion}`,
@@ -82,7 +82,8 @@ async function blink({browser}, {env, width = 1100, height = 800, args = [], ign
     press: async ([x, y], [toX, toY] = [x, y]) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(toX, toY, {steps: 4}); await page.mouse.up(); }, screenshot: () => page.screenshot(), close: () => instance.close()};
 }
 /**
- * Opens the browser of an engine. `headless` and `gpu`, the machine's own
+ * Opens the browser of an engine. `homemade` takes a certificate that this machine made for itself, for a page that has to be
+ * served in a way that nobody could listen to. `headless` and `gpu`, the machine's own
  * instead of a software rasteriser, are for Blink alone: the others take what
  * the display offers, and on Linux have WebGL only on one, which Xvfb is.
  */

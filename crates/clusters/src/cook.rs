@@ -278,6 +278,8 @@ impl Kitchen {
         });
         drop(locks);
         let base = self.vertices.positions.len() as u32;
+        let more = made.iter().flatten().map(|coarse| coarse.made.len()).sum();
+        self.vertices.reserve(more);
         let mut current: Vec<Option<Open>> = current.into_iter().map(Some).collect();
         let mut left = Vec::new();
         for (group, coarse) in grouped.iter().zip(made) {

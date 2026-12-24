@@ -53,7 +53,12 @@ async function start() {
     drawing.draw(encoder, own, screen.createView(), times);
     return encoder;
   }
+  // The first frame waits for programs to be made ready: nobody is to see that.
+  size(64, 36);
+  const first = device.createTexture({size: [64, 36], format, usage: GPUTextureUsage.RENDER_ATTACHMENT});
+  device.queue.submit([frame({eye: field.walk[0], at: field.walk[1]}, first).finish()]);
   await device.queue.onSubmittedWorkDone();
+  first.destroy();
   return {device, timed, name, limits, features, field, drawing, errors, size, frame, context, format,
     walk: share => step(field.walk, share), took: {load: loaded - began, ready: performance.now() - loaded},
     bytes: surfaces.reduce((all, file) => all + file.byteLength, 0)};

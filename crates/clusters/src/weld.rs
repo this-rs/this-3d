@@ -54,6 +54,26 @@ pub struct Vertices {
     pub materials: Vec<u16>,
 }
 
+impl Vertices {
+    fn with_room(many: usize) -> Self {
+        Self {
+            positions: Vec::with_capacity(many),
+            normals: Vec::with_capacity(many),
+            uvs: Vec::with_capacity(many),
+            place: Vec::with_capacity(many),
+            materials: Vec::with_capacity(many),
+        }
+    }
+    /// Room for as many more, and no more than that.
+    pub fn reserve(&mut self, many: usize) {
+        self.positions.reserve_exact(many);
+        self.normals.reserve_exact(many);
+        self.uvs.reserve_exact(many);
+        self.place.reserve_exact(many);
+        self.materials.reserve_exact(many);
+    }
+}
+
 pub struct Welded {
     pub vertices: Vertices,
     pub triangles: Vec<[u32; 3]>,
@@ -176,7 +196,7 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         }
     }
     drop(order);
-    let mut out = Vertices::default();
+    let mut out = Vertices::with_room(same.iter().zip(0..).filter(|&(&s, v)| s == v).count());
     let mut triangles = Vec::with_capacity(source.triangles.len());
     // The name that a vertex has for the first matter that asked for it, and those that it has for others.
     let mut names = vec![(u32::MAX, 0_u16); many];
