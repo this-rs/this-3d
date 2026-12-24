@@ -69,7 +69,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     }
   }
   for (const frame of frames) {
-    const {name, kind, width, height, scene} = frame, image = traced[name], own = kind === 'gathered' ? null : number(frame, frame.film ?? frame.bodies[0]);
+    const {name, kind, width, height, scene} = frame, image = traced[name], own = frame.film || frame.bodies ? number(frame, frame.film ?? frame.bodies[0]) : null;
     if (!wants(kind)) continue;
     report[kind] ??= [];
     if (kind === 'through') {
@@ -135,9 +135,16 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
         report[kind].push({surface: id, ...row, oneThickness: {beyond: before.beyond, middle: before.middle}});
       }
     }
+    if (kind === 'fallen') {
+      // 6. All the light that three bodies gather, beside them on the floor: none is lost at their edges, however few the beams are.
+      const pixels = await show(scene, frame), sum = values => values.reduce((all, value) => all + value, 0);
+      const row = {surface: 'a-floor', ...compare(image, pixels, width, height, number(frame, 'a-floor')), light: sum(pixels.map(linear)) / sum(image.colour.map(value => Math.min(1, value))) - 1};
+      ok(row.pixels > 13000 && row.beyond <= .002 * row.pixels && Math.abs(row.light) < .002, `${name}: ${JSON.stringify(row)}`);
+      report[kind].push(row);
+    }
   }
   if (wants('life')) {
-    // 6. Lost and found: the pictures it looks at are taken again.
+    // 7. Lost and found: the pictures it looks at are taken again.
     const frame = frames.find(({name}) => name === 'glass'), before = await show(frame.scene, frame);
     const loss = await call('loseAndRestore');
     ok(loss.during && !loss.after, 'the context is lost, then there again');

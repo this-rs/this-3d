@@ -12,11 +12,11 @@ import {FACING,PLACED,PLACES,SIDES,clearOf,meeting,photographer,swap} from './cl
 import {solidOf} from './clear-solids.js';
 
 const fail=message=>{throw new TypeError('caustics: '+message);};
-/** How far around the bodies their light is looked for, in sizes of what the lamp sees of them. */
-const SPREAD=1.5;
+/** How far around the bodies their light is looked for, in sizes of what the lamp sees of them; and in how many times as far each way it is, in as many times fewer texels. */
+const SPREAD=1.5, AROUND=4;
 
-// Each corner of a beam, followed to what it falls on. Where that is, in texels of the picture from its middle, by a whole number
-// and what is over it: a half float has eleven bits. What light it holds there, and how often it turned back inside, by one more;
+// Each corner of a beam, followed to what it falls on. Where that is, in texels of the picture from its middle, by eights and what is
+// over them: a half float has eleven bits. What light it holds there, and how often it turned back inside, by one more;
 // nothing where it falls on nothing. The faces that it came in and out by, two numbers each.
 const CORNERS=`
 uniform sampler2D cbNear, cbNearDepth, cbFar, cbFarDepth, cbGroundDepth;
@@ -80,7 +80,7 @@ void main() {
   }
   if (turned == 0.) return;
   shown = cbMap * vec4(here, 1.);
-  vec2 where = clamp(shown.xy / shown.w * .5 * cbSize, -2047., 2047.), whole = floor(where);
+  vec2 where = clamp(shown.xy / shown.w * .5 * cbSize, -16383., 16383.), whole = 8. * floor(where / 8.);
   cbWhere = vec4(whole, where - whole);
   cbHeld = vec4(left, turned);
   cbFaces = vec4(cbFold(n), cbFold(face));
@@ -125,12 +125,12 @@ void main() {
 // none is lost between two texels, however narrow it is, and none is told as more.
 const BEAMS=`
 uniform sampler2D cbWhere, cbHeld, cbWide, cbKind;
-uniform float cbSize, cbGrid, cbCell;
+uniform float cbGrid, cbCell, cbOut, cbFiner;
 flat varying vec4 cbFirst, cbLast;
 flat varying vec3 cbLight, cbOther;
 flat varying vec2 cbLow;
 flat varying float cbParts;
-vec2 cbAt(ivec2 t) { vec4 p = texelFetch(cbWhere, t, 0); return p.xy + p.zw + .5 * cbSize; }
+vec2 cbAt(ivec2 t) { vec4 p = texelFetch(cbWhere, t, 0); return (p.xy + p.zw) / cbFiner + .5 * cbOut; }
 // What a piece holds over what it covers. At a fold that is next to nothing: as bright as single precision tells the part of a texel.
 vec3 cbOver(vec3 held, vec2 a, vec2 b, float times) { return held * cbCell / max(times * abs(a.x * b.y - a.y * b.x), 8e-5 * (1. + max(dot(a, a), dot(b, b)))); }
 void main() {
@@ -149,7 +149,7 @@ void main() {
     cbOther = cbOver((shared + texelFetch(cbHeld, t + 1, 0).rgb) / 6., b - d, c - d, .5);
   } else {
     if (kind.y == 0.) return;
-    vec4 wide = texelFetch(cbWide, t, 0);
+    vec4 wide = texelFetch(cbWide, t, 0) / cbFiner;
     vec2 here = cbAt(t);
     a = here - wide.xy - wide.zw; b = here + wide.xy - wide.zw; c = here - wide.xy + wide.zw; d = here + wide.xy + wide.zw;
     cbLight = cbOver(.25 * texelFetch(cbHeld, t, 0).rgb, wide.xy, wide.zw, 1.);
@@ -162,7 +162,7 @@ void main() {
   vec2 longer = dot(d - a, d - a) > dot(c - b, c - b) ? d - a : c - b, x = dot(longer, longer) > 0. ? normalize(longer) : vec2(1., 0.);
   mat2 turn = mat2(x, -x.y, x.x);
   vec2 p = a * turn, q = b * turn, r = c * turn, s = d * turn;
-  gl_Position = vec4((cbLow + turn * mix(min(min(p, q), min(r, s)) - .71, max(max(p, q), max(r, s)) + .71, vec2(gl_VertexID % 2, gl_VertexID / 2 % 2))) / cbSize * 2. - 1., 0., 1.);
+  gl_Position = vec4((cbLow + turn * mix(min(min(p, q), min(r, s)) - .71, max(max(p, q), max(r, s)) + .71, vec2(gl_VertexID % 2, gl_VertexID / 2 % 2))) / cbOut * 2. - 1., 0., 1.);
 }`;
 const HELD=`
 flat varying vec4 cbFirst, cbLast;
@@ -194,12 +194,15 @@ void main() {
 }`;
 /** What comes from the lamp to a place, `vec3 cbFromLamp(vec3 place)`, for each unit it sends: straight where no clear body stands in the way, gathered where one bends it. */
 export const FROM_LAMP=`
-uniform sampler2D cbGathered, cbShadeDepth;
+uniform sampler2D cbGathered, cbFarther, cbShadeDepth;
 uniform mat4 cbLamp;
 vec3 cbFromLamp(vec3 place) {
   vec4 shown = cbLamp * vec4(place, 1.);
   vec3 at = shown.xyz / shown.w * .5 + .5;
-  if (any(lessThan(at.xy, vec2(0.))) || any(greaterThan(at.xy, vec2(1.)))) return vec3(1.);
+  if (any(lessThan(at.xy, vec2(0.))) || any(greaterThan(at.xy, vec2(1.)))) {
+    at.xy = (at.xy - .5) / ${AROUND}. + .5;
+    return any(lessThan(at.xy, vec2(0.))) || any(greaterThan(at.xy, vec2(1.))) ? vec3(1.) : 1. + texture2D(cbFarther, at.xy).rgb;
+  }
   ivec2 last = textureSize(cbShadeDepth, 0) - 1;
   vec2 texel = at.xy * vec2(last + 1) - .5, part = fract(texel);
   float open = 0., gathers = 0.;
@@ -232,16 +235,16 @@ const program=options=>new ShaderMaterial({depthTest:false,depthWrite:false,...o
 export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.min(512,size/4)}={}){
   if(!renderer?.isWebGLRenderer||!scene?.isScene||!lamp?.isDirectionalLight||!Array.isArray(meshes))fail('expected a WebGL renderer, a scene, a directional light and meshes');
   if(!Number.isInteger(size)||size<64||size>4096||!Number.isInteger(grid)||grid<16||grid>1024)fail('size is 64 to 4096 texels, and grid 16 to 1024 beams');
-  const taker=photographer(renderer,scene), gathered=taker.picture({width:size}), shade=taker.picture({width:size,exact:true}), ground=taker.picture({width:size,exact:true}), near=taker.picture({width:grid,exact:true}), far=taker.picture({width:grid,exact:true});
+  const taker=photographer(renderer,scene), gathered=taker.picture({width:size}), farther=taker.picture({width:Math.ceil(size/AROUND)}), shade=taker.picture({width:size,exact:true}), ground=taker.picture({width:size,exact:true}), near=taker.picture({width:grid,exact:true}), far=taker.picture({width:grid,exact:true});
   const [corners,joined]=[3,2].map(count=>new WebGLRenderTarget(grid,grid,{count,type:HalfFloatType,minFilter:NearestFilter,magFilter:NearestFilter,depthBuffer:false})), map=new OrthographicCamera(), eye=new OrthographicCamera(), black=new Color(0);
   const uniforms={cbNear:{value:near.texture},cbNearDepth:{value:near.depthTexture},cbFar:{value:far.texture},cbFarDepth:{value:far.depthTexture},cbGroundDepth:{value:ground.depthTexture},
     cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbMap:{value:new Matrix4()},cbMapBack:{value:new Matrix4()},cbBall:{value:new Vector4()},cbAbsorbs:{value:new Vector3()},cbTint:{value:new Color()},
     cbDown:{value:new Vector3()},cbTexelSize:{value:new Vector2()},cbIor:{value:1},cbSize:{value:size},cbGrid:{value:grid},cbBody:{value:new Matrix4()},cbHalf:{value:new Vector3()}};
-  const [cbWhere,cbHeld,cbFaces,cbWide,cbKind]=[...corners.textures,...joined.textures].map(value=>({value})), {cbSize,cbGrid}=uniforms, cbCell={value:1};
+  const [cbWhere,cbHeld,cbFaces,cbWide,cbKind]=[...corners.textures,...joined.textures].map(value=>({value})), {cbGrid}=uniforms, [cbCell,cbOut,cbFiner]=[1,1,1].map(value=>({value}));
   // One for each shape that is known, and one for the others.
   const following={}, followed=name=>following[name]??=program({uniforms,glslVersion:GLSL3,defines:name?{CB_SOLID:1,[name]:1}:{},vertexShader:EVERYWHERE,fragmentShader:CORNERS});
   const joining=program({uniforms:{cbWhere,cbHeld,cbFaces,cbGrid},glslVersion:GLSL3,vertexShader:EVERYWHERE,fragmentShader:JOINED});
-  const falling=program({uniforms:{cbWhere,cbHeld,cbWide,cbKind,cbSize,cbGrid,cbCell},vertexShader:BEAMS,fragmentShader:HELD,side:DoubleSide,transparent:true,blending:CustomBlending,blendEquation:AddEquation,blendSrc:OneFactor,blendDst:OneFactor});
+  const falling=program({uniforms:{cbWhere,cbHeld,cbWide,cbKind,cbGrid,cbCell,cbOut,cbFiner},vertexShader:BEAMS,fragmentShader:HELD,side:DoubleSide,transparent:true,blending:CustomBlending,blendEquation:AddEquation,blendSrc:OneFactor,blendDst:OneFactor});
   const screen=new BufferGeometry().setAttribute('position',new BufferAttribute(new Float32Array([-1,-1,0,3,-1,0,-1,3,0]),3)), beams=pieces(grid);
   const page=(geometry,material)=>{const mesh=new Mesh(geometry,material), scene=new Scene();mesh.frustumCulled=false;scene.add(mesh);return scene;}, follows=page(screen,followed('')), joins=page(screen,joining), falls=page(beams,falling);
   const bodies=meshes.map(mesh=>{
@@ -250,7 +253,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
     mesh.castShadow=false;
     return {mesh,cast,clear:clearOf(mesh.material)};
   });
-  const clear=new Set(meshes), told={cbGathered:{value:gathered.texture},cbShadeDepth:{value:shade.depthTexture},cbLamp:uniforms.cbMap}, dressed=new Map();
+  const clear=new Set(meshes), told={cbGathered:{value:gathered.texture},cbFarther:{value:farther.texture},cbShadeDepth:{value:shade.depthTexture},cbLamp:uniforms.cbMap}, dressed=new Map();
   // Every material that receives shadows asks what comes from the lamp.
   scene.traverse(mesh=>{
     if(!mesh.isMesh||!mesh.receiveShadow||clear.has(mesh))return;
@@ -338,9 +341,9 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
         renderer.shadowMap.autoUpdate=false;
         taker.alone(ground,map,lit,'ground');
         taker.alone(shade,map,meshes,'near');
-        renderer.setRenderTarget(gathered);
         const color=renderer.getClearColor(new Color()), alpha=renderer.getClearAlpha();
-        renderer.setClearColor(black,0);renderer.clear();
+        renderer.setClearColor(black,0);
+        for(const target of [gathered,farther]){renderer.setRenderTarget(target);renderer.clear();}
         renderer.autoClear=false;
         for(const {mesh,clear:{ior,tint,share,keeps}} of bodies){
           if(!mesh.visible)continue;
@@ -359,11 +362,14 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
           sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
           uniforms.cbBall.value.set(...sphere.center.toArray(),sphere.radius);
           // How many texels a beam covers before it comes to the body.
-          cbCell.value=(box[0][1]-box[0][0])*(box[1][1]-box[1][0])/grid**2/(uniforms.cbTexelSize.value.x*uniforms.cbTexelSize.value.y);
+          const covers=(box[0][1]-box[0][0])*(box[1][1]-box[1][0])/grid**2/(uniforms.cbTexelSize.value.x*uniforms.cbTexelSize.value.y);
           uniforms.cbIor.value=ior;uniforms.cbAbsorbs.value.copy(keeps);uniforms.cbTint.value.copy(tint).multiplyScalar(share);
           renderer.setRenderTarget(corners);renderer.render(follows,map);
           renderer.setRenderTarget(joined);renderer.render(joins,map);
-          renderer.setRenderTarget(gathered);renderer.render(falls,map);
+          for(const [target,finer] of [[gathered,1],[farther,AROUND*size/farther.width]]){
+            cbOut.value=target.width;cbFiner.value=finer;cbCell.value=covers/finer**2;
+            renderer.setRenderTarget(target);renderer.render(falls,map);
+          }
         }
         renderer.setClearColor(color,alpha);
       });
