@@ -20639,6 +20639,151 @@
    "fails": [
     "{\"frame\":\"shade-away, by the view"
    ]
+  },
+  {
+   "id": "load-cells-that-stay",
+   "issue": 178,
+   "why": "The cells of a country outlive it.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "streams.close(); world.dispose();",
+   "replace": "world.dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-that-stay",
+   "issue": 178,
+   "why": "Of several worlds at a time, one is closed.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "for (const one of worlds) one.dispose();",
+   "replace": "worlds[0].dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-all-alike",
+   "issue": 178,
+   "why": "Several worlds are one, several times.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "loadCorpus(1, 0x10ad + k)",
+   "replace": "loadCorpus(1)",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "budget-start-in-the-steady-state",
+   "issue": 178,
+   "why": "What a runtime takes to compile counts among what a load goes on costing.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const steady=samples.slice(warmup)",
+   "replace": "const steady=samples",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-load-left-open",
+   "issue": 178,
+   "why": "A load that is measured is not closed.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "  }finally{await load.dispose();}",
+   "replace": "  }finally{}",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-missing-is-within",
+   "issue": 178,
+   "why": "What was not measured passes.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:!isLimit(value)?'not-measured'",
+   "replace": "verdict:!isLimit(value)?'within'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-passes-anywhere",
+   "issue": 178,
+   "why": "A budget is passed on a machine that its profile does not name.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "missing.length||!matches?'unqualified'",
+   "replace": "missing.length?'unqualified'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-exceeded-elsewhere",
+   "issue": 178,
+   "why": "A limit that is exceeded on another machine is not a failure.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:exceeded.length?'fail'",
+   "replace": "verdict:exceeded.length&&matches?'fail'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-growth-of-the-first-times",
+   "issue": 178,
+   "why": "What is filled once, the first times, is told as what every cycle leaves.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const half=readings.slice(Math.floor(readings.length/2))",
+   "replace": "const half=readings",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "more-ticks-in-a-frame",
+   "issue": 178,
+   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
+   "file": "web/src/motion.js",
+   "find": "const MAX_STEPS = 5;",
+   "replace": "const MAX_STEPS = 8;",
+   "command": [
+    "node",
+    "scripts/load-profiles.mjs",
+    "web",
+    "blink",
+    "--profile=web-ci",
+    "--axis=none"
+   ],
+   "fails": [
+    "trouble.sleep.first 8 > 5"
+   ]
   }
  ]
 }
