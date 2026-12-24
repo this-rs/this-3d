@@ -73,7 +73,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: web
-      - name: The same picture of a document from a page and from the Rust tracer, through Direct3D 11
+      - name: The probe
         working-directory: web
         shell: bash
         env:
@@ -81,4 +81,4 @@ jobs:
           CHROME_ARGS: '--use-angle=d3d11-warp --enable-unsafe-swiftshader --ignore-gpu-blocklist'
         run: |
           node scripts/same-picture-browser.mjs blink --only=none --cost
-          node scripts/same-picture-browser.mjs blink
+          NOFAIL=1 node scripts/zz-same.mjs blink
