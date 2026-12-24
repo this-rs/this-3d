@@ -1,0 +1,8 @@
+[package]
+name = "this-3d-clusters"
+version = "0.1.0"
+edition = "2024"
+description = "A surface of any number of triangles, cut into clusters and levels so that a view draws what its pixels can show"
+publish = false
+
+[dependencies]

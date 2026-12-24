@@ -1,0 +1,214 @@
+import {frame, modules} from './virtual-geometry-program.js';
+
+/** What a file of clusters begins with. */
+const MAGIC = 0x53554c43, EDITION = 1;
+/** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
+const VIEW = 256, THING = 112;
+
+/**
+ * Draws surfaces of any number of triangles that were cut into clusters (`crates/clusters`): a view draws the triangles that
+ * its pixels can show, whatever the surfaces have. What happens in a frame is told in `frame`, the same for this page and for
+ * the native twin; here it is carried out by WebGPU.
+ */
+export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, ...rooms};
+  const usage = GPUBufferUsage, stage = GPUShaderStage;
+  const buffer = (label, size, more = 0) => device.createBuffer({label, size: Math.max(16, Math.ceil(size / 4) * 4),
+    usage: usage.STORAGE | usage.COPY_DST | usage.COPY_SRC | more});
+
+  // All surfaces in one buffer, after a table that says where each begins.
+  const files = surfaces.map(file => file instanceof Uint32Array ? file : new Uint32Array(file));
+  let words = files.length, deep = 0;
+  const table = new Uint32Array(files.length);
+  files.forEach((file, k) => {
+    if (file[0] !== MAGIC || file[1] !== EDITION) throw new TypeError(`surface ${k} is not a file of clusters that this edition reads`);
+    if (file[11] > frame.deepest) throw new RangeError(`the tree of surface ${k} is ${file[11]} deep, more than ${frame.deepest}`);
+    table[k] = words;
+    words += file.length;
+    deep = Math.max(deep, file[11]);
+  });
+  const buffers = {
+    view: device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST}),
+    words: buffer('words', 4 * words),
+    triangles: buffer('triangles', 4 * held.triangles),
+  };
+  device.queue.writeBuffer(buffers.words, 0, table);
+  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file));
+
+  // The lists, one after the other in one buffer; what counts them, and what each count begins with.
+  const first = {};
+  let long = 0;
+  for (const [name, room] of Object.entries(frame.lists)) {
+    first[name] = long;
+    long += held[room];
+  }
+  buffers.lists = buffer('lists', 8 * long);
+  const amount = word => typeof word === 'number' ? word : word.first !== undefined ? first[word.first] : held[frame.lists[word.room] ?? word.room];
+  const begins = [];
+  let told = 0;
+  for (const [name, slots] of Object.entries(frame.tallies)) {
+    buffers[name] = buffer(name, slots.length * frame.apart, usage.INDIRECT);
+    begins.push({name, at: told, size: slots.length * frame.apart});
+    told += slots.length * frame.apart;
+  }
+  const start = new Uint32Array(told / 4);
+  for (const {name, at} of begins) {
+    frame.tallies[name].forEach((slot, k) => start.set(slot.map(amount), (at + k * frame.apart) / 4));
+  }
+  const beginning = buffer('what counts begin with', told), reading = buffer('counts', told);
+  device.queue.writeBuffer(beginning, 0, start);
+
+  const everywhere = stage.COMPUTE | stage.VERTEX | stage.FRAGMENT;
+  const common = device.createBindGroupLayout({entries: [
+    {binding: 0, visibility: everywhere, buffer: {type: 'uniform'}},
+    {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
+    {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
+  const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}},
+    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}};
+  const programs = Object.fromEntries(Object.entries(frame.programs).map(([name, program]) => {
+    const draws = Array.isArray(program.entry);
+    const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
+    const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
+      binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
+    const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
+    const pipeline = draws ? device.createRenderPipelineAsync({label: name, layout,
+      vertex: {module, entryPoint: program.entry[0]},
+      fragment: {module, entryPoint: program.entry[1], targets: [{format: program.color === 'screen' ? format : program.color}]},
+      primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
+      ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
+      : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry}});
+    return [name, {group, pipeline}];
+  }));
+
+  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true;
+  const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
+
+  function resize(width, height) {
+    if (size[0] === width && size[1] === height) return;
+    size = [width, height];
+    if (textures) for (const texture of Object.values(textures)) texture.destroy();
+    const texture = (label, format_) => device.createTexture({label, size, format: format_,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC});
+    textures = {seen: texture('seen', 'r32uint'), depth: texture('depth', 'depth32float')};
+    let boxes = 0;
+    for (let k = 1; k <= 10; k++) boxes += Math.ceil(width / 2 ** k) * Math.ceil(height / 2 ** k);
+    buffers.pyramid?.destroy();
+    buffers.pyramid = buffer('pyramid', 4 * boxes);
+    groups = null;
+    fresh = true;
+  }
+
+  /** What stands in the world: `{surface, rows, before?, scale, matter}`, the rows being the first three of a matrix. */
+  function stand(list) {
+    const data = new ArrayBuffer(THING * Math.max(1, list.length));
+    list.forEach((thing, k) => {
+      const at = k * THING, f = new Float32Array(data, at, 24), u = new Uint32Array(data, at + 96, 4);
+      f.set(thing.rows, 0);
+      f.set(thing.before ?? thing.rows, 12);
+      u[0] = thing.surface;
+      new Float32Array(data, at + 100, 1)[0] = thing.scale ?? 1;
+      u[2] = thing.matter ?? 0;
+    });
+    if (!buffers.things || buffers.things.size < data.byteLength) {
+      buffers.things?.destroy();
+      buffers.things = buffer('things', data.byteLength);
+      shared = null;
+    }
+    device.queue.writeBuffer(buffers.things, 0, data);
+    things = list.length;
+  }
+
+  const bound = (name, binds) => device.createBindGroup({label: name, layout: programs[name].group,
+    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.texture
+      ? textures[what.texture].createView()
+      : {buffer: buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
+
+  async function ready() {
+    for (const program of Object.values(programs)) program.pipeline = await program.pipeline;
+  }
+
+  /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
+  function draw(encoder, view, screen, times = null) {
+    floats.set(view.clip, 0);
+    floats.set(view.before ?? view.clip, 16);
+    floats.set(view.eye, 32);
+    floats[35] = view.focal;
+    whole.set(size, 36);
+    floats[38] = view.near;
+    whole[39] = things;
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0);
+    whole[41] = view.show ?? 0;
+    floats.set(view.sun, 44);
+    floats.set(view.sunlight, 48);
+    floats.set(view.above, 52);
+    floats.set(view.below, 56);
+    device.queue.writeBuffer(buffers.view, 0, uniform);
+    fresh = false;
+    shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
+      binding, resource: {buffer: buffers[name]}}))});
+    groups ??= frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds))
+      : bound(pass.render.program, pass.render.binds));
+    for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
+    frame.passes.forEach((pass, k) => {
+      const timestampWrites = times?.(pass.name) ?? undefined;
+      if (pass.compute) {
+        const compute = encoder.beginComputePass({label: pass.name, timestampWrites});
+        compute.setBindGroup(0, shared);
+        let last = null;
+        pass.compute.forEach((step, i) => {
+          if (step.step >= deep) return;
+          if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
+          last = step.program;
+          compute.setBindGroup(1, groups[k][i]);
+          if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
+          else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
+          else compute.dispatchWorkgroups(Math.ceil(things / step.by));
+        });
+        compute.end();
+      } else {
+        const {program, indirect, corners, color, depth, load} = pass.render;
+        const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
+          colorAttachments: [{view: color === 'screen' ? screen : textures[color].createView(), loadOp: load ? 'load' : 'clear',
+            clearValue: color === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'}],
+          ...depth && {depthStencilAttachment: {view: textures[depth].createView(), depthClearValue: 0,
+            depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
+        render.setPipeline(programs[program].pipeline);
+        render.setBindGroup(0, shared);
+        render.setBindGroup(1, groups[k]);
+        if (indirect) render.drawIndirect(buffers[indirect.buffer], indirect.offset);
+        else render.draw(corners);
+        render.end();
+      }
+    });
+    for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(buffers[name], 0, reading, at, bytes);
+  }
+
+  /** What the last frame counted: how many of each there were, and which there was no room for. */
+  async function tell() {
+    const copy = device.createBuffer({size: told, usage: usage.MAP_READ | usage.COPY_DST});
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(reading, 0, copy, 0, told);
+    device.queue.submit([encoder.finish()]);
+    await copy.mapAsync(GPUMapMode.READ);
+    const read = new Uint32Array(copy.getMappedRange()).slice();
+    copy.destroy();
+    const slot = (name, k) => {
+      const {at} = begins.find(own => own.name === name), from = (at + k * frame.apart) / 4;
+      return read.subarray(from, from + 8);
+    };
+    const sum = (name, at) => frame.tallies[name].reduce((all, _, k) => all + slot(name, k)[at], 0);
+    const short = Object.keys(frame.tallies).filter(name => name !== 'never' && frame.tallies[name].some((_, k) => {
+      const own = slot(name, k);
+      return name === 'drawing' ? own[4] > own[5] : own[3] > own[5];
+    }));
+    return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
+      late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
+      visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short};
+  }
+
+  return {ready, resize, stand, draw, tell, buffers, first, get textures() { return textures; },
+    dispose() {
+      for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
+      if (textures) for (const texture of Object.values(textures)) texture.destroy();
+    }};
+}

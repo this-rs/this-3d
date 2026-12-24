@@ -1,0 +1,98 @@
+// Writes `crates/clusters/gpu/frame.json`: what happens in a frame, as data that whoever has a graphics processor carries out.
+// It says which buffers there are and what they begin with, which programs, and what each is given, in order.
+import {readFileSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+/** How many steps down a tree there is a place for. */
+const DEEPEST = 12;
+/** Where a binding may begin. */
+const APART = 256;
+
+const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
+  ['clusters', 'clusters'], ['clusters, later', 'clusters'], ['visible', 'visible'], ['visible, later', 'visible']];
+const tallies = {};
+const tally = (buffer, words) => {
+  const held = tallies[buffer] ??= [];
+  held.push(words);
+  return {buffer, offset: (held.length - 1) * APART, size: 32};
+};
+const room = name => ({room: name});
+/** `x`, `y` and `z` of a dispatch, how many there are, where they are and how many there is room for, and whether it is late. */
+const count = (buffer, name, groups = [0, 1, 1], late = 0) =>
+  tally(buffer, [...groups, 0, name ? {first: name} : 0, name ? room(name) : 0, late, 0]);
+
+const passes = [];
+const steps = late => {
+  // Those of even steps are in one buffer and those of odd ones in another, for none may be read and written at once.
+  const name = k => k % 2 ? 'nodes, odd steps' : 'nodes, even steps', where = k => k % 2 ? 'odd' : 'even';
+  const from = late ? 1 : 0, to = DEEPEST + from;
+  return Array.from({length: to - from + 1}, (_, k) => count(where(k + from), name(k + from)));
+};
+const clusters = count('clusters', 'clusters');
+const off = {nodes: count('later nodes', 'nodes, later'), clusters: count('later clusters', 'clusters, later'),
+  never: count('never', null, [0, 0, 0], 1)};
+const chosen = [count('chosen', 'visible', [64, 0, 1]), count('chosen', 'visible, later', [64, 0, 1])];
+const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, room('triangles'), 0, 0]));
+const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
+const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, triangles = {buffer: 'triangles'};
+
+// The bindings of a program are those of its second group: `now`, `next`, `found`, `later` are what `cull.wgsl` calls them.
+const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
+  program: 'descend', step, indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
+const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid}});
+const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: lists_, 1: chosen[k], 2: drawing[k], 3: triangles}});
+const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], binds: {0: lists_, 1: triangles},
+  color: 'seen', depth: 'depth', load: k > 0}});
+const levels = name => ({name, compute: [
+  {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
+  {program: 'coarse', times: 'pixels', by: 1024, binds: {1: pyramid}}]});
+
+passes.push(
+  {name: 'choose', compute: [
+    {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid}},
+    ...descend(early, clusters, off.nodes), choose(clusters, chosen[0], off.clusters), sift(0)]},
+  draw('draw', 0),
+  levels('pyramid'),
+  {name: 'choose, later', compute: [
+    ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
+  draw('draw, later', 1),
+  levels('pyramid, later'),
+  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: lists_, 1: {texture: 'seen'}}, color: 'screen'}});
+
+const program = (file, entry, binds) => ({modules: ['common.wgsl', file], entry, binds});
+const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'read'};
+const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
+export const frame = {
+  edition: 1,
+  apart: APART,
+  deepest: DEEPEST,
+  lists: Object.fromEntries(lists),
+  tallies,
+  programs: {
+    stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5])),
+    descend: program('cull.wgsl', 'descend', culls),
+    choose: program('cull.wgsl', 'choose', some([0, 1, 2, 4, 5])),
+    sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write'}),
+    fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
+    coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
+    draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
+    shade: {...program('shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers'}), color: 'screen'},
+  },
+  passes,
+};
+
+/** One pass, one step a line: short enough to be read. */
+export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.stringify(key)}: ${key === 'passes'
+  ? `[\n${value.map(pass => pass.compute
+    ? `  {"name": ${JSON.stringify(pass.name)}, "compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
+    : `  ${JSON.stringify(pass)}`).join(',\n')}]`
+  : key === 'programs' || key === 'tallies'
+    ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
+    : JSON.stringify(value)}`).join(',\n')}\n}\n`;
+
+const file = fileURLToPath(new URL('../../crates/clusters/gpu/frame.json', import.meta.url));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--check')) {
+    if (readFileSync(file, 'utf8') !== text) throw new Error('frame.json is not what virtual-geometry-frame.mjs writes');
+  } else writeFileSync(file, text);
+}
