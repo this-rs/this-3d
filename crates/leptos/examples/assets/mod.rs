@@ -11,6 +11,7 @@ pub struct AssetView {
     source: ArcRwSignal<String>,
     assets: ArcRwSignal<Assets>,
     backend: ArcRwSignal<Backend>,
+    time: ArcRwSignal<f64>,
 }
 
 /// A digest from its 64 digits.
@@ -36,11 +37,13 @@ impl AssetView {
         let source = ArcRwSignal::new(json);
         let assets = ArcRwSignal::new(Assets::default());
         let backend = ArcRwSignal::new(Backend::Rust);
+        let time = ArcRwSignal::new(0.);
         let owner = mount_to(host, {
-            let (source, assets, backend) = (source.clone(), assets.clone(), backend.clone());
+            let (source, assets) = (source.clone(), assets.clone());
+            let (backend, time) = (backend.clone(), time.clone());
             move || {
                 view! {
-                    <SceneView source=source assets=assets width=width height=height backend=backend three=three label="Bodies by reference" />
+                    <SceneView source=source assets=assets width=width height=height backend=backend time=time three=three label="Bodies by reference" />
                 }
                 .into_any()
             }
@@ -50,6 +53,7 @@ impl AssetView {
             source,
             assets,
             backend,
+            time,
         }
     }
 
@@ -73,8 +77,9 @@ impl AssetView {
         Ok(())
     }
 
-    /// The document that is shown.
-    pub fn show(&self, json: String) {
+    /// The document that is shown, and the moment that the picture is of, in seconds.
+    pub fn show(&self, json: String, time: f64) {
+        self.time.set(time);
         self.source.set(json);
     }
 

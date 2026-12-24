@@ -202,8 +202,8 @@ async function assets(browser) {
     // Without a catalogue there is nothing to draw, and that is said.
     assert.match((await ask('draw', 'rust', width, height)).status, /not admitted/);
     await ask('admit', assets);
-    for (const [k, {name, scene, light = 'screen'}] of shown) {
-      await ask('show', scene);
+    for (const [k, {name, scene, light = 'screen', time = 0}] of shown) {
+      await ask('show', scene, time);
       for (const way of ['rust', 'gpu', 'three']) {
         const {status, pixels} = await ask('draw', way, width, height, light);
         assert.equal(status, '', `${name}, ${way}`);

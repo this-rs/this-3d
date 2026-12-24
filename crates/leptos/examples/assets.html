@@ -70,7 +70,7 @@ if (location.search === '?witness') {
   const known = rows => rows.map(({glb, ...row}) => ({...row, bytes:Uint8Array.from(atob(glb), letter => letter.charCodeAt(0))}));
   window.witness = {
     open(scene, width, height) { view = new AssetView(main, JSON.stringify(scene), width, height, three); },
-    show(scene) { view.show(JSON.stringify(scene)); },
+    show(scene, time = 0) { view.show(JSON.stringify(scene), time); },
     admit:rows => admit(view, known(rows)),
     /** The Rust side alone hears of these. */
     ahead(rows) { rows = known(rows); view.admit(rows.map(({id}) => id), rows.map(({sha256}) => sha256), rows.map(({bytes}) => bytes)); },
