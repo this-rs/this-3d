@@ -20,6 +20,56 @@ tank.surface({closed: true});                        // triangles, a body that r
 tank.pieces('gas');                                  // bubbles, the largest first
 ```
 
+## Water Studio
+
+[Water Studio](../web/examples/water-studio/index.html) shows a drop striking a pool
+and a dam release in a 36 cm cube. From the repository root, build a standalone
+file with Node 22 or newer and the web development dependencies installed.
+
+```sh
+cd web
+npm ci
+node examples/water-studio/offline.mjs
+```
+
+Open `web/build/WaterStudio.html` in a browser with WebGL 2 and
+`DecompressionStream`. Drag or use the arrow keys to orbit. The slider moves
+through samples taken 10 ms apart. Playback requests one sample every 100 ms.
+The colour switch changes absorption and lighting while preserving the motion.
+The default file holds 31 samples per experiment on 24³ grids. Pass `--high`
+for 35 samples on 48³ and 44³ grids. Computing these frames can take minutes.
+
+For live computation, run `python3 -m http.server 8030 --bind 127.0.0.1`
+in `web/` and open <http://127.0.0.1:8030/examples/water-studio/>.
+A worker advances the JavaScript solver and transfers each display frame
+as bytes. All subsequent steps use the original double-precision state.
+The renderer traces the half-filled surface through a Three.js 3D texture.
+It smooths normals separately, follows up to five internal bounces and
+estimates light on the floor from the uppermost surface under a vertical lamp.
+Air gaps and extra interfaces beneath that surface are omitted in the floor lighting.
+
+**PNG** saves a 1600 × 1000 render with four samples per pixel.
+**3D** saves a SceneV2 file in metres, with the current camera and water tint.
+The mesh comes from the displayed fractions. To fit the native 512 KiB limit,
+the exporter averages overlapping cell volumes on successively coarser grids,
+starting at up to 40³. It joins diagonal contacts on the export grid so that
+each edge has two faces. This can change very thin sheets or small drops.
+The saved mesh and studio lights are shared by Three.js and Rust. The native
+tracer and the WebGL volume shader have different lighting and surface models.
+
+Use `buildSceneV2` to load the JSON in Three.js. From the repository root
+the Rust renderer can draw the file without a display server. Use a fresh
+output path for each run.
+
+```sh
+cargo run --release -p this-3d-optics --example render -- scene.json 1280 800 output.ppm
+node --test web/test/water-studio.test.mjs
+node web/scripts/water-studio-browser.mjs
+```
+
+The browser check exercises a standalone clip and the live worker in Chromium.
+Pass an HTML file as the last argument to check a particular standalone build.
+
 ## Contract
 
 - **Every litre is somewhere.** `volume = initial + entered − left`, to round-off,

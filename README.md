@@ -29,7 +29,7 @@ physics feature, and an isolated numerical experiment is not a World feature.
 | Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
 | Terrain | An [open country](docs/cell-publication.md) read from [files](docs/cell-tiles.md): ground laid around whoever moves, seen farther out at several levels without a crack, in [a frame that follows](docs/world-origin.md). Budgeted fixed-resolution chunks in Rust for up to 16 interests. | No caves or overhangs in a tile, no blend between two levels. |
 | Mechanics | Rapier advances rigid bodies, contacts and joints. [Ropes, sheets and cloth](docs/lattice-world.md) lie on them, tie them, catch the wind and tear, with every joule and newton-second accounted for. The separate structural checks calculate load margins. | No fracture of a solid, no whole-world energy balance. A negative margin never breaks a body. |
-| Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. | No general moving free-surface solver or cross-solver energy ledger. |
+| Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. An isolated [free-surface tank](docs/free-surface.md) handles splashes. | No cross-solver energy ledger. |
 
 **Proposed order of work** (not release commitments):
 
@@ -86,7 +86,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | --- | --- |
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
-| [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
+| [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. [Water Studio](docs/free-surface.md#water-studio) exports a picture or a SceneV2 mesh. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
 | [clear-bodies](docs/clear-bodies.md) | Liquid and glass drawn by following the light through them, and the light they gather behind them, the same in Three as in the Rust tracer. |
 | [liquid-costs](docs/liquid-costs.md) | What liquids cost to work out and to draw, on an Apple M1 and a server's Xeon. |
