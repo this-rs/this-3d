@@ -6,7 +6,7 @@ use std::fmt;
 use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
-const VIEW: u64 = 256;
+const VIEW: u64 = 272;
 const THING: usize = 112;
 const MATTER: usize = 48;
 const DRAWN: u64 = 32;
@@ -93,7 +93,8 @@ pub struct Thing {
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub clip: [f32; 16],
-    pub before: [f32; 16],
+    /// `clip` of the frame before; none: that of the last `draw`.
+    pub before: Option<[f32; 16]>,
     pub eye: [f32; 3],
     pub focal: f32,
     pub near: f32,
@@ -101,6 +102,10 @@ pub struct View {
     pub fine: bool,
     /// Whether what stands in the way of the sun casts a shadow.
     pub shadow: bool,
+    /// Whether the picture is told from many frames, each of which looks at another place within a pixel.
+    pub steady: bool,
+    /// Whether the frame before looked at something else altogether: nothing that was seen in it is of use.
+    pub cut: bool,
     pub show: u32,
     pub sun: [f32; 4],
     pub sunlight: [f32; 4],
@@ -154,17 +159,39 @@ enum Pipeline {
 }
 
 struct Screen {
+    /// What is drawn, and the screen that it is told to.
     size: [u32; 2],
-    seen: wgpu::Texture,
-    depth: wgpu::Texture,
+    outer: [u32; 2],
+    /// Of some there are two: a frame draws on one and looks at the other.
+    textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
-    /// The bindings of each step of each pass.
-    groups: Vec<Vec<wgpu::BindGroup>>,
+    /// The bindings of each step of each pass, for even frames and for odd ones.
+    groups: [Vec<Vec<wgpu::BindGroup>>; 2],
+}
+impl Screen {
+    fn texture(&self, name: &str, turn: usize) -> wgpu::TextureView {
+        let own = &self.textures[name];
+        own[turn.min(own.len() - 1)].create_view(&wgpu::TextureViewDescriptor::default())
+    }
+}
+fn format_of(told: &Value) -> wgpu::TextureFormat {
+    match text(&told["format"]) {
+        "r32uint" => wgpu::TextureFormat::R32Uint,
+        "depth32float" => wgpu::TextureFormat::Depth32Float,
+        "rgba16float" => wgpu::TextureFormat::Rgba16Float,
+        "rg16float" => wgpu::TextureFormat::Rg16Float,
+        "rg8unorm" => wgpu::TextureFormat::Rg8Unorm,
+        other => panic!("{other} is no format that this crate was built with"),
+    }
 }
 
 pub struct Drawing {
     frame: Value,
     programs: BTreeMap<String, Program>,
+    smooth: wgpu::Sampler,
+    /// How many frames there were, and by what matrix the last was drawn and how far all was put aside in it.
+    count: u32,
+    last: Option<([f32; 16], [f32; 2])>,
     common: wgpu::BindGroupLayout,
     buffers: BTreeMap<String, wgpu::Buffer>,
     shared: Option<wgpu::BindGroup>,
@@ -358,11 +385,24 @@ impl Drawing {
                 count: None,
             }),
         });
+        let formats = |name: &str| match name {
+            "screen" => format,
+            _ => format_of(&frame["textures"][name]),
+        };
         let programs = pairs(&frame["programs"])
-            .map(|(name, told)| (name.clone(), program(device, name, told, &common, format)))
+            .map(|(name, told)| (name.clone(), program(device, name, told, &common, formats)))
             .collect();
+        let smooth = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("smooth"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..wgpu::SamplerDescriptor::default()
+        });
         Ok(Self {
             programs,
+            smooth,
+            count: 0,
+            last: None,
             common,
             buffers,
             shared: None,
@@ -388,46 +428,54 @@ impl Drawing {
         self.bind(device);
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self
-            .screen
-            .as_ref()
-            .is_some_and(|s| s.size == [width, height])
-        {
+    /// In pixels of the screen. Of each side of it, `share` is drawn: the rest is told by the frames before, if a view is steady.
+    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32, share: f64) {
+        let outer = [width, height];
+        let size = outer.map(|side| ((f64::from(side) * share).round() as u32).clamp(1, side));
+        if (self.screen.as_ref()).is_some_and(|s| s.outer == outer && s.size == size) {
             return;
         }
-        let texture = |label, format| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
+        let [width, height] = size;
+        let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
+            let is = |what: &str| told.get(what).is_some_and(|own| own == true);
+            let [width, height] = if is("outer") { outer } else { size };
+            let make = |_| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(name),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: format_of(told),
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            };
+            let many = if is("twice") { 2 } else { 1 };
+            (name.clone(), (0..many).map(make).collect())
+        });
+        let textures = textures.collect();
         let boxes: u64 = (1..=10)
             .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
             .sum();
         let screen = Screen {
-            size: [width, height],
-            seen: texture("seen", wgpu::TextureFormat::R32Uint),
-            depth: texture("depth", wgpu::TextureFormat::Depth32Float),
+            size,
+            outer,
+            textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
-            groups: Vec::new(),
+            groups: [Vec::new(), Vec::new()],
         };
         self.screen = Some(screen);
         self.bind(device);
         self.fresh = true;
+        self.last = None;
     }
 
     /// Gives each step what it is to be given, once all of it is there.
@@ -436,29 +484,42 @@ impl Drawing {
             return;
         };
         if self.buffers.contains_key("fronts") {
-            let bound = |told: &Value| self.bound(device, &screen, told);
-            screen.groups = list(&self.frame["passes"])
-                .iter()
-                .map(|pass| match pass.get("compute") {
+            screen.groups = [0, 1].map(|turn| {
+                let bound = |told: &Value| self.bound(device, &screen, told, turn);
+                let passes = list(&self.frame["passes"]).iter();
+                let groups = passes.map(|pass| match pass.get("compute") {
                     Some(steps) => list(steps).iter().map(bound).collect(),
                     None => vec![bound(&pass["render"])],
-                })
-                .collect();
+                });
+                groups.collect()
+            });
         }
         self.screen = Some(screen);
     }
 
-    fn bound(&self, device: &wgpu::Device, screen: &Screen, step: &Value) -> wgpu::BindGroup {
+    fn bound(
+        &self,
+        device: &wgpu::Device,
+        screen: &Screen,
+        step: &Value,
+        turn: usize,
+    ) -> wgpu::BindGroup {
         let name = text(&step["program"]);
-        let views: BTreeMap<&str, wgpu::TextureView> =
-            [("seen", &screen.seen), ("depth", &screen.depth)]
-                .map(|(name, t)| (name, t.create_view(&wgpu::TextureViewDescriptor::default())))
-                .into();
+        let views: BTreeMap<&String, wgpu::TextureView> = pairs(&step["binds"])
+            .filter_map(|(binding, what)| {
+                let before = what.get("before").is_some();
+                let turn = if before { 1 - turn } else { turn };
+                let view = screen.texture(text(what.get("texture")?), turn);
+                Some((binding, view))
+            })
+            .collect();
         let entries: Vec<_> = pairs(&step["binds"])
             .map(|(binding, what)| wgpu::BindGroupEntry {
                 binding: binding.parse().expect("the number of a binding"),
-                resource: if let Some(texture) = what.get("texture") {
-                    wgpu::BindingResource::TextureView(&views[text(texture)])
+                resource: if let Some(view) = views.get(binding) {
+                    wgpu::BindingResource::TextureView(view)
+                } else if what.get("sampler").is_some() {
+                    wgpu::BindingResource::Sampler(&self.smooth)
                 } else {
                     let name = text(&what["buffer"]);
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -560,8 +621,25 @@ impl Drawing {
                 *word = x.to_bits();
             }
         };
-        put(0, &view.clip);
-        put(16, &view.before);
+        // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
+        let turn = (self.count % 2) as usize;
+        let place = self.count % 16 + 1;
+        let aside = if view.steady {
+            [halton(place, 2) - 0.5, halton(place, 3) - 0.5]
+        } else {
+            [0.; 2]
+        };
+        let mut clip = view.clip;
+        for column in clip.chunks_exact_mut(4) {
+            column[0] += 2. * aside[0] / screen.size[0] as f32 * column[3];
+            column[1] -= 2. * aside[1] / screen.size[1] as f32 * column[3];
+        }
+        let told = view.before.map(|before| (before, [0.; 2]));
+        let before = told.or(self.last).unwrap_or((clip, aside));
+        put(0, &clip);
+        put(16, &before.0);
+        put(64, &aside);
+        put(66, &before.1);
         put(32, &view.eye);
         put(35, &[view.focal]);
         put(38, &[view.near]);
@@ -573,10 +651,15 @@ impl Drawing {
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.len() as u32;
         words[40] = u32::from(view.fast && !self.fresh)
+            | (u32::from(!view.cut && !self.fresh) << 6)
             | (u32::from(view.fine) << 1)
             | (u32::from(self.anew) << 3)
-            | (u32::from(!view.shadow) << 4);
+            | (u32::from(!view.shadow) << 4)
+            | (u32::from(view.steady) << 5);
         words[41] = view.show;
+        words[42..44].copy_from_slice(&screen.outer);
+        self.last = Some((clip, aside));
+        self.count += 1;
         self.fresh = false;
         self.anew = false;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -605,7 +688,7 @@ impl Drawing {
                 Some(*size),
             );
         }
-        for (pass, groups) in list(&self.frame["passes"]).iter().zip(&screen.groups) {
+        for (pass, groups) in list(&self.frame["passes"]).iter().zip(&screen.groups[turn]) {
             let name = text(&pass["name"]);
             let when = times(name);
             if let Some(steps) = pass.get("compute") {
@@ -653,34 +736,45 @@ impl Drawing {
             }
             let told = &pass["render"];
             let load = told.get("load").and_then(Value::as_bool).unwrap_or(false);
-            let own = screen
-                .seen
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            let depth = screen
-                .depth
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            let to_screen = text(&told["color"]) == "screen";
-            let clear = wgpu::Color {
-                r: if to_screen { 0. } else { f64::from(u32::MAX) },
-                g: 0.,
-                b: 0.,
-                a: if to_screen { 1. } else { 0. },
-            };
+            let colors: Vec<_> = list(&told["color"])
+                .iter()
+                .map(|name| match text(name) {
+                    "screen" => (target.clone(), wgpu::Color::BLACK),
+                    "seen" => {
+                        let nobody = f64::from(u32::MAX);
+                        let clear = wgpu::Color {
+                            r: nobody,
+                            g: 0.,
+                            b: 0.,
+                            a: 0.,
+                        };
+                        (screen.texture("seen", turn), clear)
+                    }
+                    name => (screen.texture(name, turn), wgpu::Color::BLACK),
+                })
+                .collect();
+            let depth = screen.texture("depth", turn);
+            let attachments: Vec<_> = colors
+                .iter()
+                .map(|(view, clear)| {
+                    Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: if load {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(*clear)
+                            },
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })
+                })
+                .collect();
             let mut render = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(name),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: if to_screen { target } else { &own },
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: if load {
-                            wgpu::LoadOp::Load
-                        } else {
-                            wgpu::LoadOp::Clear(clear)
-                        },
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &attachments,
                 depth_stencil_attachment: told.get("depth").map(|_| {
                     wgpu::RenderPassDepthStencilAttachment {
                         view: &depth,
@@ -736,10 +830,10 @@ impl Drawing {
         self.buffers.get(name)
     }
     pub fn seen(&self) -> Option<&wgpu::Texture> {
-        self.screen.as_ref().map(|s| &s.seen)
+        self.screen.as_ref().map(|s| &s.textures["seen"][0])
     }
     pub fn depth(&self) -> Option<&wgpu::Texture> {
-        self.screen.as_ref().map(|s| &s.depth)
+        self.screen.as_ref().map(|s| &s.textures["depth"][0])
     }
 
     /// The clusters that the last frame drew, each by its thing and by its number: `told` is what was counted of it. They are in
@@ -803,6 +897,17 @@ impl Drawing {
     }
 }
 
+/// The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960).
+fn halton(mut k: u32, base: u32) -> f32 {
+    let (mut share, mut sum) = (1., 0.);
+    while k > 0 {
+        share /= base as f32;
+        sum += share * (k % base) as f32;
+        k /= base;
+    }
+    sum
+}
+
 /// Which of `Rooms` a list has: its own, if it is none of the lists.
 fn room_of<'a>(frame: &'a Value, name: &'a str) -> &'a str {
     let of = frame["lists"].get(name).or(frame["drawn"].get(name));
@@ -857,7 +962,7 @@ fn program(
     name: &str,
     told: &Value,
     common: &wgpu::BindGroupLayout,
-    format: wgpu::TextureFormat,
+    formats: impl Fn(&str) -> wgpu::TextureFormat,
 ) -> Program {
     let code: Vec<&str> = list(&told["modules"])
         .iter()
@@ -886,11 +991,12 @@ fn program(
             ty: match text(kind) {
                 "read" => stored(true),
                 "write" => stored(false),
+                "sampler" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 kind => wgpu::BindingType::Texture {
-                    sample_type: if kind == "depth" {
-                        wgpu::TextureSampleType::Depth
-                    } else {
-                        wgpu::TextureSampleType::Uint
+                    sample_type: match kind {
+                        "depth" => wgpu::TextureSampleType::Depth,
+                        "numbers" => wgpu::TextureSampleType::Uint,
+                        _ => wgpu::TextureSampleType::Float { filterable: true },
                     },
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
@@ -910,6 +1016,10 @@ fn program(
     });
     let pipeline = if draws {
         let deep = told.get("depth").is_some();
+        let targets: Vec<_> = list(&told["color"])
+            .iter()
+            .map(|name| Some(formats(text(name)).into()))
+            .collect();
         Pipeline::Render(
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(name),
@@ -936,14 +1046,7 @@ fn program(
                     module: &module,
                     entry_point: Some(text(&entry[1])),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(
-                        if text(&told["color"]) == "screen" {
-                            format
-                        } else {
-                            wgpu::TextureFormat::R32Uint
-                        }
-                        .into(),
-                    )],
+                    targets: &targets,
                 }),
                 multiview_mask: None,
                 cache: None,

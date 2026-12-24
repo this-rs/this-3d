@@ -40,6 +40,8 @@ struct Face {
   world: array<vec3<f32>, 3>,
   normal: array<vec3<f32>, 3>,
   agree: vec3<f32>,
+  // Where they are in the surface itself.
+  own: array<vec3<f32>, 3>,
 }
 // The share that each corner has in a place of the screen, from where they are around it.
 fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
@@ -132,11 +134,38 @@ fn sunshine(pixel: vec2<f32>, deep: f32, face: vec3<f32>) -> f32 {
   return 1.0;
 }
 
+// Whether something moved in this frame where the shadow of a pixel is looked for.
+fn is_stirred(pixel: vec2<f32>, deep: f32) -> bool {
+  let sun = the_sun();
+  let level = level_at(deep, book.coarser);
+  let at = from_sun(sun, spot_at(pixel, deep)).xy;
+  let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
+  if (book.anew == 1u || any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+    return true;
+  }
+  return (book.stirred[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
+}
+
+// What is seen, how far on the screen it has gone since the frame before, and how much of the sun gets there, with whether something
+// moved in its way.
+struct Told {
+  @location(0) light: vec4<f32>,
+  @location(1) moved: vec2<f32>,
+  @location(2) lit: vec2<f32>,
+}
+fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
+  if (before.w <= 0.0) {
+    return vec2<f32>(4.0);
+  }
+  let then_ = (before.xy / before.w * vec2<f32>(0.5, -0.5) + 0.5) - view.aside.zw / vec2<f32>(view.size);
+  return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
+}
+
 @fragment
-fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    return vec4<f32>(encoded(view.behind.rgb), 1.0);
+    return Told(vec4<f32>(view.behind.rgb, 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
@@ -153,7 +182,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   for (var k = 0u; k < 3u; k++) {
     let v = corner_of(it, who & 127u, k);
     let spot = place_of(it, v);
-    face.world[k] = put(rows, spot * mesh.step);
+    face.own[k] = spot * mesh.step;
+    face.world[k] = put(rows, face.own[k]);
     face.clip[k] = vec4<f32>(spot, 1.0) * front;
     let look = first + v * looks;
     face.normal[k] = normalize(across * unfolded(words[look]));
@@ -165,15 +195,20 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let normal = normal_at(face, part);
   let agree = clamp(dot(face.agree, part), 0.0, 1.0);
+  let own = face.own[0] * part.x + face.own[1] * part.y + face.own[2] * part.z;
+  let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));
   let eye = normalize(view.eye - point);
   var light = lit_by(normal, eye, view.sun.xyz, agree);
+  var lit = vec2<f32>(1.0, 0.0);
   if (light > 0.0 && (view.flags & BRIGHT) == 0u) {
     let across = cross(face.world[1] - face.world[0], face.world[2] - face.world[0]);
-    light *= sunshine(at.xy, textureLoad(depth, vec2<u32>(at.xy), 0), normalize(across));
+    let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
+    lit = vec2<f32>(sunshine(at.xy, deep, normalize(across)), select(0.0, 1.0, is_stirred(at.xy, deep)));
+    light *= lit.x;
   }
   if (view.show != 0u) {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * light), normal * 0.5 + 0.5, view.show == 3u);
-    return vec4<f32>(told, 1.0);
+    return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
   // By how much it turns from this pixel to those beside it, along the axes of the view.
   let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
@@ -188,5 +223,5 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
   let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   let sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
-  return vec4<f32>(encoded(sum), 1.0);
+  return Told(vec4<f32>(sum, 1.0), moved, lit);
 }

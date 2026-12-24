@@ -98,9 +98,3 @@ fn reflected(it: Surface, light: vec3<f32>, nl: f32) -> vec3<f32> {
   let lobe = facets * 0.5 / max(out, 1e-6);
   return schlick(it.tinted, vh) * it.again * lobe + it.body * (1.0 - schlick(it.clear, vh));
 }
-
-// Light as a screen is told of it.
-fn encoded(light: vec3<f32>) -> vec3<f32> {
-  let v = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
-  return select(1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - 0.055, v * 12.92, v <= vec3<f32>(0.0031308));
-}

@@ -36,13 +36,15 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
     let clip = std::array::from_fn(|k| rows[k % 4][k / 4]);
     View {
         clip,
-        before: clip,
+        before: None,
         eye,
         focal: tall * height as f32 / 2.,
         near,
         fast: true,
         fine: true,
         shadow: true,
+        steady: false,
+        cut: false,
         show: 0,
         sun: [0.42, 0.62, 0.66, 0.],
         sunlight: [1.15, 1.02, 0.84, 0.],
@@ -177,7 +179,7 @@ fn main() {
         (1920, 1080, 1., 60., true),
         (3840, 2160, 1., 60., true),
     ] {
-        drawing.resize(&device, width, height);
+        drawing.resize(&device, width, height, 1.);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen"),
             size: wgpu::Extent3d {
@@ -194,19 +196,17 @@ fn main() {
             texture_binding_view_dimension: None,
         });
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
-        let frame = |k: usize, before: &mut Option<[f32; 16]>| {
+        let frame = |k: usize| {
             let (eye, at) = step(&walk, 0.3 + k as f32 / (60. * seconds));
             let mut own = view(eye, at, width, height);
             own.focal /= error;
             own.shadow = shadow;
-            own.before = before.replace(own.clip).unwrap_or(own.clip);
             own
         };
-        let mut before = None;
         let start = Instant::now();
         let mut last = None;
         for k in 0..steps {
-            let own = frame(k, &mut before);
+            let own = frame(k);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
@@ -247,7 +247,7 @@ fn main() {
         );
         let (mut short, mut pages) = (Vec::new(), Vec::new());
         for k in 0..steps {
-            let own = frame(k, &mut before);
+            let own = frame(k);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |name| {

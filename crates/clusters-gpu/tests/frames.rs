@@ -36,7 +36,6 @@ struct Stage {
     queue: wgpu::Queue,
     drawing: Drawing,
     screen: wgpu::Texture,
-    before: Option<[f32; 16]>,
     size: [u32; 2],
 }
 impl Stage {
@@ -57,7 +56,7 @@ impl Stage {
         }))
         .expect("a device");
         let mut drawing = Drawing::new(&device, &queue, surfaces, FORMAT, rooms).expect("surfaces");
-        drawing.resize(&device, size[0], size[1]);
+        drawing.resize(&device, size[0], size[1], 1.);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -78,7 +77,6 @@ impl Stage {
             queue,
             drawing,
             screen,
-            before: None,
             size,
         })
     }
@@ -107,13 +105,15 @@ impl Stage {
         let sun = unit([0.42, 0.42, 0.66]);
         View {
             clip,
-            before: clip,
+            before: None,
             eye,
             focal: tall * height / 2.,
             near,
             fast: true,
             fine: true,
             shadow: false,
+            steady: false,
+            cut: false,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],
             sunlight: [2.2, 2.1, 1.9, 0.],
@@ -123,8 +123,7 @@ impl Stage {
         }
     }
 
-    fn draw(&mut self, mut view: View) -> Drawn {
-        view.before = self.before.replace(view.clip).unwrap_or(view.clip);
+    fn draw(&mut self, view: View) -> Drawn {
         let target = self.screen.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let (device, queue) = (&self.device, &self.queue);
@@ -1099,4 +1098,283 @@ fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
     }
     // Far from what casts it an edge is as much wider as the sun is, and next to it as sharp as ever.
     assert!(edges[2] > 5 * edges[0], "{edges:?}");
+}
+
+/// How far a picture is from what many rays see, edges and all: of 255 on the average, and how many of its pixels are off by a tenth
+/// or more. Only pixels that `matters` holds to are looked at.
+fn away(colour: &[[u8; 3]], truth: &[[f32; 3]], matters: impl Fn(usize) -> bool) -> (f32, f32) {
+    let (mut sum, mut many, mut bad) = (0., 0, 0);
+    for (at, (own, truth)) in colour.iter().zip(truth).enumerate() {
+        if matters(at) {
+            let off = [0, 1, 2].map(|k| (truth[k] - f32::from(own[k])).abs());
+            let off = off.iter().sum::<f32>() / 3.;
+            sum += off;
+            many += 1;
+            bad += usize::from(off > 25.);
+        }
+    }
+    (sum / many as f32, bad as f32 / many as f32)
+}
+
+/// What is seen from there by 36 rays a pixel, as a screen shows it.
+fn by_many_rays(alone: &mut Alone, view: &View, eye: P) -> Vec<[f32; 3]> {
+    const ACROSS: usize = 6;
+    let size = alone.stage.size;
+    let scene = alone.scene(view, eye, [0.; 3]);
+    let mut sums = vec![[0_f32; 3]; (size[0] * size[1]) as usize];
+    for k in 0..ACROSS * ACROSS {
+        let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
+        (alone.tracer).look_aside([place(k % ACROSS), place(k / ACROSS)]);
+        let seen = (alone.tracer.render(&scene, size[0], size[1], 0., true)).expect("a picture");
+        let nothing = [seen[0], seen[1], seen[2]];
+        for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+            if c[..3] != nothing {
+                *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / (ACROSS * ACROSS) as f32);
+            }
+        }
+    }
+    sums.iter().map(|c| c.map(shown)).collect()
+}
+
+/// Whether anything is seen at a pixel, or beside it.
+fn near(drawn: &Drawn, wide: usize) -> impl Fn(usize) -> bool + '_ {
+    move |at| {
+        (0..9).any(|k| {
+            let beside = (at + k / 3 * wide + k % 3).wrapping_sub(wide + 1);
+            drawn.who.get(beside).is_some_and(Option::is_some)
+        })
+    }
+}
+
+#[test]
+fn after_a_while_a_picture_is_what_many_rays_see() {
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&round(stone(110, 6)), size, Rooms::default()) else {
+        return;
+    };
+    for (from, frames) in [(3.2, 16), (8., 32)] {
+        let eye = unit([0.5, 0.35, 0.8]).map(|x| x * from);
+        let view = View {
+            steady: true,
+            ..alone.stage.view(eye, [0.; 3])
+        };
+        let truth = by_many_rays(&mut alone, &view, eye);
+        let bare = View {
+            steady: false,
+            ..view
+        };
+        let first = alone.stage.whole(bare);
+        let there = near(&first, 480);
+        let once = away(&first.colour, &truth, &there);
+        // What is left of what is wrong, on the average and of its worst pixels: of a picture that is drawn as large as the screen, and
+        // of one with a quarter of its pixels, that is worth one look with all of them.
+        for (share, mean, bad) in [(1., 0.75, 0.12), (0.5, 1.12, 1.)] {
+            let stage = &mut alone.stage;
+            (stage.drawing).resize(&stage.device, size[0], size[1], share);
+            let begin = stage.whole(view);
+            let begin = away(&begin.colour, &truth, &there);
+            let mut last = stage.whole(view);
+            for _ in 2..frames {
+                last = stage.whole(view);
+            }
+            let after = away(&last.colour, &truth, &there);
+            println!(
+                "{from} away, {share} of it: {once:?}, at first {begin:?}, after {frames} frames {after:?}"
+            );
+            assert!(after.0 < mean * once.0, "{once:?} {after:?}");
+            assert!(after.1 < bad * once.1, "{once:?} {after:?}");
+            assert!(after.0 < 0.75 * begin.0, "{begin:?} {after:?}");
+        }
+        (alone.stage.drawing).resize(&alone.stage.device, size[0], size[1], 1.);
+    }
+}
+
+#[test]
+fn another_place_is_looked_at_anew() {
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&round(stone(60, 5)), size, Rooms::default()) else {
+        return;
+    };
+    let stage = &mut alone.stage;
+    let here = View {
+        steady: true,
+        ..stage.view([1.6, 1.1, 2.6], [0.; 3])
+    };
+    let there = View {
+        steady: true,
+        ..stage.view([-1.9, 0.4, -2.4], [0.; 3])
+    };
+    let once = stage.whole(View {
+        steady: false,
+        ..there
+    });
+    let once: Vec<_> = (once.colour.iter()).map(|c| c.map(f32::from)).collect();
+    let mut after = |cut| {
+        for _ in 0..8 {
+            stage.whole(here);
+        }
+        // Where the eye was before is said to be here: so nothing tells that what was seen there is of another place, but `cut`.
+        let before = Some(there.clip);
+        let drawn = stage.whole(View {
+            cut,
+            before,
+            ..there
+        });
+        away(&drawn.colour, &once, |_| true).0
+    };
+    let (kept, cut) = (after(false), after(true));
+    println!("after another place {kept}, anew {cut}");
+    assert!(cut < 2. && kept > 1.5 * cut, "{kept} {cut}");
+}
+
+#[test]
+fn a_picture_shimmers_less_on_a_walk() {
+    const SEEN: std::ops::Range<usize> = 16..20;
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&round(stone(110, 6)), size, Rooms::default()) else {
+        return;
+    };
+    let begin = unit([0.5, 0.35, 0.8]).map(|x| x * 3.2);
+    let eye = |k: usize| {
+        let (sin, cos) = (0.004 * k as f32).sin_cos();
+        let near = 1. - 0.002 * k as f32;
+        [
+            (begin[0] * cos - begin[2] * sin) * near,
+            begin[1] * near,
+            (begin[0] * sin + begin[2] * cos) * near,
+        ]
+    };
+    let walked = [false, true].map(|steady| {
+        let mut frames = (0..SEEN.end).map(|k| {
+            let view = alone.stage.view(eye(k), [0.; 3]);
+            alone.stage.whole(View { steady, ..view })
+        });
+        frames.by_ref().take(SEEN.start).for_each(drop);
+        frames.collect::<Vec<_>>()
+    });
+    let truths: Vec<_> = SEEN
+        .map(|k| {
+            let view = alone.stage.view(eye(k), [0.; 3]);
+            by_many_rays(&mut alone, &view, eye(k))
+        })
+        .collect();
+    let [once, steady] = walked.map(|frames| {
+        // What is wrong with each, and how much that changes from one to the next.
+        let wrong: Vec<Vec<[f32; 3]>> = (frames.iter().zip(&truths))
+            .map(|(drawn, truth)| {
+                (drawn.colour.iter().zip(truth))
+                    .map(|(own, truth)| [0, 1, 2].map(|k| f32::from(own[k]) - truth[k]))
+                    .collect()
+            })
+            .collect();
+        let mut changes = 0_f32;
+        for k in 1..wrong.len() {
+            let (mut sum, mut many) = (0., 0);
+            for (at, (a, b)) in wrong[k - 1].iter().zip(&wrong[k]).enumerate() {
+                if frames[k].who[at].is_some() {
+                    sum += (0..3).map(|i| (a[i] - b[i]).abs()).sum::<f32>() / 3.;
+                    many += 1;
+                }
+            }
+            changes += sum / many as f32 / (wrong.len() - 1) as f32;
+        }
+        let last = frames.last().expect("a frame");
+        let truth = truths.last().expect("a frame");
+        (changes, away(&last.colour, truth, near(last, 480)))
+    });
+    println!("on a walk: {once:?}, steady {steady:?}");
+    // What is wrong stays where it is, and there is less of it.
+    assert!(steady.0 < 0.7 * once.0, "{once:?} {steady:?}");
+    assert!(steady.1.0 < once.1.0, "{once:?} {steady:?}");
+    assert!(steady.1.1 < 0.85 * once.1.1, "{once:?} {steady:?}");
+}
+
+#[test]
+fn what_goes_by_leaves_nothing_behind() {
+    let ground = round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    }));
+    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
+    let files = [&files[0][..], &files[1][..]];
+    let size = [480, 270];
+    let place = |scale: f32, at: P| {
+        [
+            scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
+        ]
+    };
+    let things = |k: f32| {
+        let thing = |surface, rows, scale| Thing {
+            surface,
+            rows,
+            before: None,
+            scale,
+            matter: 0,
+        };
+        [
+            thing(0, place(3., [0.; 3]), 3.),
+            thing(1, place(0.4, [-1.4 + 0.08 * k, 0.9, 0.3]), 0.4),
+        ]
+    };
+    let open = || {
+        let mut stage = Stage::new(&files, size, Rooms::default())?;
+        (stage.drawing).stand(&stage.device, &stage.queue, &things(0.));
+        Some(stage)
+    };
+    let Some(stage) = open() else {
+        return;
+    };
+    let low = unit([0.7, 0.45, 0.35]);
+    let view = View {
+        shadow: true,
+        steady: true,
+        sun: [low[0], low[1], low[2], 0.],
+        ..stage.view([1., 2.6, 5.5], [0., 0.2, 0.])
+    };
+    let bare = View {
+        steady: false,
+        ..view
+    };
+    for speed in [0.005_f32, 0.02, 0.08] {
+        let (mut other, mut third) = (open().expect("a stage"), open().expect("a stage"));
+        let mut stage = open().expect("a stage");
+        let mut frames = Vec::new();
+        for k in 0..24 {
+            for stage in [&mut stage, &mut other] {
+                let things = things(k as f32 * speed / 0.08);
+                (stage.drawing).stand(&stage.device, &stage.queue, &things);
+            }
+            frames.push([stage.whole(view), other.whole(bare)]);
+        }
+        // What it would be if it had long stood there.
+        (third.drawing).stand(&third.device, &third.queue, &things(23. * speed / 0.08));
+        let mut settled = third.whole(view);
+        for _ in 0..40 {
+            settled = third.whole(view);
+        }
+        let settled: Vec<_> = (settled.colour.iter())
+            .map(|c| [0, 1, 2].map(|k| f32::from(c[k])))
+            .collect();
+        let [steady, once] = frames.last().expect("a frame");
+        for back in [1, 4, 23] {
+            // Where the stone or its shadow was so many frames ago, and is no more, or is now, and was not.
+            let earlier = &frames[23 - back][1];
+            let other = |at: usize| {
+                (0..3).any(|k| earlier.colour[at][k].abs_diff(once.colour[at][k]) > 40)
+                    && once.who[at].is_none_or(|[thing, ..]| thing == 0)
+            };
+            let many = (0..once.who.len()).filter(|at| other(*at)).count();
+            let single = away(&once.colour, &settled, other);
+            let after = away(&steady.colour, &settled, other);
+            println!("{speed} a frame, {back} ago: {many} pixels, {single:?}, steady {after:?}");
+            assert!(many > 5, "{many}");
+            assert!(after.0 < 12. && after.1 < 0.08, "{after:?}");
+        }
+        // And what goes by is seen better than by a single look.
+        let itself = |at: usize| once.who[at].is_some_and(|[thing, ..]| thing == 1);
+        let single = away(&once.colour, &settled, itself);
+        let after = away(&steady.colour, &settled, itself);
+        println!("{speed} a frame, itself: {single:?}, steady {after:?}");
+        assert!(after.0 < single.0, "{single:?} {after:?}");
+        assert!(after.1 < 0.4 * single.1, "{single:?} {after:?}");
+    }
 }

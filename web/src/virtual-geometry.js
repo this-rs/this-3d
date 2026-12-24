@@ -3,10 +3,12 @@ import {frame, modules} from './virtual-geometry-program.js';
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
-const VIEW = 256, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48;
+const VIEW = 272, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960). */
+const halton = (k, base) => { let share = 1, sum = 0; for (; k > 0; k = Math.floor(k / base)) { share /= base; sum += share * (k % base); } return sum; };
 const unit = a => a.map(x => x / Math.hypot(...a));
 
 /**
@@ -100,7 +102,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
     {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
   const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}},
-    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}};
+    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}};
+  const formatOf = name => name === 'screen' ? format : frame.textures[name].format, smooth = device.createSampler({magFilter: 'linear', minFilter: 'linear'});
   const programs = Object.fromEntries(Object.entries(frame.programs).map(([name, program]) => {
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
@@ -109,31 +112,39 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
     const pipeline = draws ? device.createRenderPipelineAsync({label: name, layout,
       vertex: {module, entryPoint: program.entry[0]},
-      fragment: {module, entryPoint: program.entry[1], targets: [{format: program.color === 'screen' ? format : program.color}]},
+      fragment: {module, entryPoint: program.entry[1], targets: program.color.map(name => ({format: formatOf(name)}))},
       primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
       ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
       : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry}});
     return [name, {group, pipeline}];
   }));
 
-  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true;
+  let size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
-  function resize(width, height) {
-    if (size[0] === width && size[1] === height) return;
-    size = [width, height];
-    if (textures) for (const texture of Object.values(textures)) texture.destroy();
-    const texture = (label, format_) => device.createTexture({label, size, format: format_,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC});
-    textures = {seen: texture('seen', 'r32uint'), depth: texture('depth', 'depth32float')};
+  const release = () => { if (textures) for (const texture of Object.values(textures).flat()) texture.destroy(); };
+
+  /** In pixels of the screen. Of each side of it, `share` is drawn: the rest is told by the frames before, if a view is steady. */
+  function resize(width, height, share = 1) {
+    const drawn = [width, height].map(side => Math.min(side, Math.max(1, Math.round(side * share))));
+    if (outer[0] === width && outer[1] === height && size[0] === drawn[0] && size[1] === drawn[1]) return;
+    size = drawn;
+    outer = [width, height];
+    release();
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
+    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice}]) => {
+      const made = () => device.createTexture({label, size: whole ? outer : size, format, usage});
+      return [label, twice ? [made(), made()] : [made()]];
+    }));
     let boxes = 0;
-    for (let k = 1; k <= 10; k++) boxes += Math.ceil(width / 2 ** k) * Math.ceil(height / 2 ** k);
+    for (let k = 1; k <= 10; k++) boxes += Math.ceil(size[0] / 2 ** k) * Math.ceil(size[1] / 2 ** k);
     buffers.pyramid?.destroy();
     buffers.pyramid = buffer('pyramid', 4 * boxes);
     groups = null;
     fresh = true;
+    last = null;
   }
 
   /**
@@ -194,9 +205,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   }
   make([{}]);
 
-  const bound = (name, binds) => device.createBindGroup({label: name, layout: programs[name].group,
-    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.texture
-      ? textures[what.texture].createView()
+  // Of what there is twice, a frame draws on one and looks at the other.
+  const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
+  const bound = (name, binds, turn) => device.createBindGroup({label: name, layout: programs[name].group,
+    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? smooth : what.texture
+      ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
       : {buffer: buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   async function ready() {
@@ -205,15 +218,26 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
   function draw(encoder, view, screen, times = null) {
-    floats.set(view.clip, 0);
-    floats.set(view.before ?? view.clip, 16);
+    // Within a pixel, another place each time: as far as numbers of two and three go around it before they come back.
+    const still = view.steady !== true, turn = count % 2, aside = still ? [0, 0] : [halton(count % 16 + 1, 2) - 0.5, halton(count % 16 + 1, 3) - 0.5];
+    const own = {clip: Float32Array.from(view.clip), aside}, before = view.before ? {clip: view.before, aside: [0, 0]} : last ?? own;
+    for (let c = 0; c < 4; c++) {
+      own.clip[4 * c] += 2 * aside[0] / size[0] * own.clip[4 * c + 3];
+      own.clip[4 * c + 1] -= 2 * aside[1] / size[1] * own.clip[4 * c + 3];
+    }
+    floats.set(own.clip, 0);
+    floats.set(before.clip, 16);
+    floats.set([...aside, ...before.aside], 64);
+    last = own;
+    count++;
     floats.set(view.eye, 32);
     floats[35] = view.focal;
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0);
     whole[41] = view.show ?? 0;
+    whole.set(outer, 42);
     floats.set(view.sun, 44);
     floats.set(view.sunlight, 48);
     floats.set(view.above, 52);
@@ -225,8 +249,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     drawn = true;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
-    groups ??= frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds))
-      : bound(pass.render.program, pass.render.binds));
+    groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
+      : bound(pass.render.program, pass.render.binds, turn)));
     for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     frame.passes.forEach((pass, k) => {
       const timestampWrites = times?.(pass.name) ?? undefined;
@@ -238,7 +262,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
           if (step.step >= deep) return;
           if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
           last = step.program;
-          compute.setBindGroup(1, groups[k][i]);
+          compute.setBindGroup(1, groups[turn][k][i]);
           if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
           else if (step.groups) compute.dispatchWorkgroups(...step.groups);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
@@ -248,13 +272,13 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       } else {
         const {program, indirect, indices, corners, color, depth, load} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
-          colorAttachments: [{view: color === 'screen' ? screen : textures[color].createView(), loadOp: load ? 'load' : 'clear',
-            clearValue: color === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'}],
-          ...depth && {depthStencilAttachment: {view: textures[depth].createView(), depthClearValue: 0,
+          colorAttachments: color.map(name => ({view: name === 'screen' ? screen : textureOf(name, turn).createView(), loadOp: load ? 'load' : 'clear',
+            clearValue: name === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'})),
+          ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
             depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
         render.setPipeline(programs[program].pipeline);
         render.setBindGroup(0, shared);
-        render.setBindGroup(1, groups[k]);
+        render.setBindGroup(1, groups[turn][k]);
         if (indirect) {
           render.setIndexBuffer(buffers[indices.buffer], 'uint32');
           render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);
@@ -290,9 +314,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shadow: {pages: sum('fresh pages', 3), clusters: sum('casting', 3)}, short: [...short].sort()};
   }
 
-  return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },
+  return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
-      if (textures) for (const texture of Object.values(textures)) texture.destroy();
+      release();
     }};
 }

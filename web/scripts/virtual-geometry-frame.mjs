@@ -52,7 +52,7 @@ const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
 const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
 const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts}});
 const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
-  color: 'seen', depth: 'depth', load: k > 0}});
+  color: ['seen'], depth: 'depth', load: k > 0}});
 const levels = name => ({name, compute: [
   {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
   {program: 'coarse', times: 'pixels', by: 1024, binds: {1: pyramid}}]});
@@ -81,9 +81,16 @@ passes.push(
     {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},
     {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
-    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}}, color: 'screen'}});
+    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}}, color: ['light', 'moved', 'lit']}},
+  {name: 'steady', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'},
+    3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'},
+    5: {texture: 'lit'}, 6: {texture: 'lit', before: true}}, color: ['steady']}},
+  {name: 'show', render: {program: 'show', corners: 3, binds: {0: {texture: 'steady'}}, color: ['screen']}});
 
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
+/** What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; and `twice`, as it is and as it was in the frame before. */
+const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
+  lit: {format: 'rg8unorm', twice: true},  steady: {format: 'rgba16float', outer: true, twice: true}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each. */
 const buffers = {book: {words: 53784}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'}, doubt: {words: 1}};
 
@@ -121,6 +128,7 @@ export const frame = {
   drawn: Object.fromEntries(drawn),
   tallies,
   buffers,
+  textures,
   programs: {
     stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
     descend: program('cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
@@ -128,7 +136,7 @@ export const frame = {
     sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
-    draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
+    draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
     wipe: program('sun.wgsl pages.wgsl', 'wipe', {0: 'write', 3: 'write', 4: 'write'}),
     stir: program('sun.wgsl pages.wgsl', 'stir', {0: 'write'}),
     want: program('sun.wgsl pages.wgsl', 'want', {0: 'write', 2: 'depth'}),
@@ -139,7 +147,9 @@ export const frame = {
     choose_cast: program('sun.wgsl cast.wgsl', 'choose_cast', {0: 'write', 1: 'read', 2: 'write', 4: 'read', 5: 'write', 6: 'write'}),
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('light.wgsl sun.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth'}), color: 'screen'},
+    shade: {...program('light.wgsl sun.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth'}), color: ['light', 'moved', 'lit']},
+    steady: {...program('steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady']},
+    show: {...program('show.wgsl', ['whole', 'show'], {0: 'light'}), color: ['screen']},
   },
   table,
   passes,
@@ -150,7 +160,7 @@ export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.s
   ? `[\n${value.map(pass => pass.compute
     ? `  {"name": ${JSON.stringify(pass.name)}, "compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
     : `  ${JSON.stringify(pass)}`).join(',\n')}]`
-  : ['programs', 'tallies', 'buffers'].includes(key)
+  : ['programs', 'tallies', 'buffers', 'textures'].includes(key)
     ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
     : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 

@@ -46,7 +46,6 @@ fn main() {
         Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
     let (width, height) = (size("width"), size("height"));
-    drawing.resize(&device, width, height);
     let things: Vec<Thing> = scene["things"]
         .as_array()
         .expect("things")
@@ -95,20 +94,23 @@ fn main() {
         texture_binding_view_dimension: None,
     });
     let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut before: Option<[f32; 16]> = None;
     let mut told = Vec::new();
     fs::create_dir_all(to).expect("a folder");
     for (k, view) in scene["views"].as_array().expect("views").iter().enumerate() {
+        let share = view.get("share").and_then(Value::as_f64).unwrap_or(1.);
+        drawing.resize(&device, width, height, share);
         let clip = numbers(&view["clip"]);
         let own = View {
             clip,
-            before: before.unwrap_or(clip),
+            before: None,
             eye: numbers(&view["eye"]),
             focal: view["focal"].as_f64().expect("a focal") as f32,
             near: view["near"].as_f64().expect("a near") as f32,
             fast: view.get("fast").and_then(Value::as_bool).unwrap_or(true),
             fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
             shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
+            steady: view.get("steady").and_then(Value::as_bool).unwrap_or(false),
+            cut: view.get("cut").and_then(Value::as_bool).unwrap_or(false),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
             sunlight: numbers(&scene["light"]["sunlight"]),
@@ -116,7 +118,6 @@ fn main() {
             below: numbers(&scene["light"]["below"]),
             behind: numbers(&scene["light"]["behind"]),
         };
-        before = Some(clip);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
         queue.submit([encoder.finish()]);

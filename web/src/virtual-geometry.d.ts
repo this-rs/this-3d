@@ -68,8 +68,13 @@ export interface Lights {
   behind?: Quadruple | number[];
 }
 export interface View extends Seen, Lights {
-  /** `clip` of the frame before. Default: nothing has moved. */
+  /** `clip` of the frame before. Default: that of the last `draw`. */
   before?: number[];
+  /**
+   * Whether the picture is told from many frames, each of which looks at another place within a pixel (default false): edges are
+   * smooth, and what is smaller than a pixel stays where it is. A frame by itself is the same, once.
+   */
+  steady?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
   fast?: boolean;
   /** Whether triangles that no pixel can show are left out (default true). The picture is the same without. */
@@ -121,7 +126,7 @@ export interface VirtualGeometry {
   /** To be awaited before the first `draw`: the programs are made ready. */
   ready(): Promise<void>;
   /** In pixels of the screen. To be called before the first `draw`. */
-  resize(width: number, height: number): void;
+  resize(width: number, height: number, share?: number): void;
   stand(things: readonly Thing[]): void;
   make(matters: readonly Matter[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */

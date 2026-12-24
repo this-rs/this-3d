@@ -84,12 +84,7 @@ fn within(span: vec4<i32>, word: i32) -> u32 {
 
 // Where a pixel is in the world, from how deep it is.
 fn spot_at(pixel: vec2<f32>, depth: f32) -> vec3<f32> {
-  let x = vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x);
-  let y = vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y);
-  let z = vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w);
-  let far = view.near / depth;
-  let at = (pixel / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0) * far;
-  return view.eye + x * (at.x / dot(x, x)) + y * (at.y / dot(y, y)) + z * far;
+  return view.eye + way_of(pixel) * (view.near / depth);
 }
 // The level whose texels are no larger than a pixel is there, or one that is so much coarser.
 fn level_at(depth: f32, coarser: u32) -> u32 {
