@@ -21569,48 +21569,6 @@
    ]
   },
   {
-   "id": "budget-missing-is-within",
-   "issue": 178,
-   "why": "What was not measured passes.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "verdict:!isLimit(value)?'not-measured'",
-   "replace": "verdict:!isLimit(value)?'within'",
-   "tests": [
-    "test/load-budget.test.mjs"
-   ],
-   "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
-   ]
-  },
-  {
-   "id": "budget-passes-anywhere",
-   "issue": 178,
-   "why": "A budget is passed on a machine that its profile does not name.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "missing.length||!matches?'unqualified'",
-   "replace": "missing.length?'unqualified'",
-   "tests": [
-    "test/load-budget.test.mjs"
-   ],
-   "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
-   ]
-  },
-  {
-   "id": "budget-exceeded-elsewhere",
-   "issue": 178,
-   "why": "A limit that is exceeded on another machine is not a failure.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "verdict:exceeded.length?'fail'",
-   "replace": "verdict:exceeded.length&&matches?'fail'",
-   "tests": [
-    "test/load-budget.test.mjs"
-   ],
-   "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
-   ]
-  },
-  {
    "id": "budget-growth-of-the-first-times",
    "issue": 178,
    "why": "What is filled once, the first times, is told as what every cycle leaves.",
@@ -21622,25 +21580,6 @@
    ],
    "fails": [
     "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
-   ]
-  },
-  {
-   "id": "more-ticks-in-a-frame",
-   "issue": 178,
-   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
-   "file": "web/src/motion.js",
-   "find": "const MAX_STEPS = 5;",
-   "replace": "const MAX_STEPS = 8;",
-   "command": [
-    "node",
-    "scripts/load-profiles.mjs",
-    "web",
-    "blink",
-    "--profile=web-ci",
-    "--axis=none"
-   ],
-   "fails": [
-    "trouble.sleep.first 8 > 5"
    ]
   },
   {
@@ -21795,6 +21734,236 @@
    ],
    "fails": [
     "an actor that has left the place where it was born is met where it is now, and not where it was"
+   ]
+  },
+  {
+   "id": "budget-missing-is-within",
+   "issue": 178,
+   "why": "What was not measured passes.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value!=='number'?'not-measured'",
+   "replace": "typeof value!=='number'?'within'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-passes-anywhere",
+   "issue": 178,
+   "why": "A budget is passed on a machine that its profile does not name.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "missing.length||matches!==true?'unqualified'",
+   "replace": "missing.length?'unqualified'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-exceeded-elsewhere",
+   "issue": 178,
+   "why": "A limit that is exceeded on another machine is not a failure.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:exceeded.length||invalid.length?'fail'",
+   "replace": "verdict:(exceeded.length||invalid.length)&&matches?'fail'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-qualified-by-default",
+   "issue": 178,
+   "why": "A run is that of the machine that is named unless somebody says that it is not.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "budget},{matches=false}={}",
+   "replace": "budget},{matches=true}={}",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "a qualification needs positive explicit identity and a real date, not just a label"
+   ]
+  },
+  {
+   "id": "budget-day-that-is-not",
+   "issue": 178,
+   "why": "The limits were fixed on the 31st of February.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "new Date(value).toISOString().slice(0,10)===value",
+   "replace": "true",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "a qualification needs positive explicit identity and a real date, not just a label"
+   ]
+  },
+  {
+   "id": "budget-less-than-nothing",
+   "issue": 178,
+   "why": "A tick that took less than nothing is within its limit.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null",
+   "replace": "null",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "missing and nonfinite durations are distinct; signed growth is allowed only on known paths"
+   ]
+  },
+  {
+   "id": "budget-green-when-unqualified",
+   "issue": 178,
+   "why": "A command that has qualified nothing ends as one that has.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict==='pass'))?0:2",
+   "replace": "verdict==='pass'))?0:0",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "command success requires all profiles pass; controlled failure needs its own cause"
+   ]
+  },
+  {
+   "id": "budget-fault-seen-elsewhere",
+   "issue": 178,
+   "why": "A gate has seen a fault when it fails for something else.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "exceeded.some(({path})=>its.test(path))",
+   "replace": "exceeded.length>0",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "command success requires all profiles pass; controlled failure needs its own cause"
+   ]
+  },
+  {
+   "id": "profile-of-another-browser",
+   "issue": 178,
+   "why": "The figures of one browser qualify another.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " && is(row.engine, engine)",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "profile-of-another-mac",
+   "issue": 178,
+   "why": "Any Mac is the one that is named.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " && row.cpu === 'Apple M1 (Virtual)'",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "profile-webkit-in-software",
+   "issue": 178,
+   "why": "WebKit, which hides who draws, is not known where there is nobody but the processor to draw.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": " || is(row.engine, /^(?:webkit(?:gtk)?|minibrowser) /i) && is(row.drawnBy, /^Apple GPU$|swiftshader|llvmpipe|software/i)",
+   "replace": "",
+   "tests": [
+    "test/load-qualification.test.mjs"
+   ],
+   "fails": [
+    "host and engine identity are checked, not inferred from requested profile"
+   ]
+  },
+  {
+   "id": "ledger-deleted-twice",
+   "issue": 178,
+   "why": "What is given back twice makes up for what is kept.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "&&row.kind===kind&&row.alive?row",
+   "replace": "&&row.kind===kind?row",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "duplicate or foreign deletes cannot compensate for a retained object"
+   ]
+  },
+  {
+   "id": "ledger-given-back-by-another",
+   "issue": 178,
+   "why": "What another context gives back is counted.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "row?.gl===gl&&row.kind",
+   "replace": "row&&row.kind",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "duplicate or foreign deletes cannot compensate for a retained object"
+   ]
+  },
+  {
+   "id": "ledger-one-list-of-triangles",
+   "issue": 178,
+   "why": "The list of triangles of every vertex array is one.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "buffer=target===ELEMENT?(s.vao?s.elements.get(s.vao):s.defaultElement):",
+   "replace": "buffer=target===ELEMENT?s.defaultElement:",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "separate contexts and VAOs keep the correct bindings and byte counts"
+   ]
+  },
+  {
+   "id": "ledger-all-of-the-array",
+   "issue": 178,
+   "why": "A part of an array is counted as all of it.",
+   "file": "web/test/fixtures/webgl-ledger.mjs",
+   "find": "bytes=(length||available-offset)*unit;",
+   "replace": "",
+   "tests": [
+    "test/webgl-ledger.test.mjs"
+   ],
+   "fails": [
+    "separate contexts and VAOs keep the correct bindings and byte counts"
+   ]
+  },
+  {
+   "id": "more-ticks-in-a-frame",
+   "issue": 178,
+   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
+   "file": "web/src/motion.js",
+   "find": "const MAX_STEPS = 5;",
+   "replace": "const MAX_STEPS = 8;",
+   "command": [
+    "node",
+    "scripts/load-profiles.mjs",
+    "web",
+    "blink",
+    "--profile=web-ci",
+    "--axis=none",
+    "--elsewhere"
+   ],
+   "fails": [
+    "trouble.sleep.first 8 > 5"
    ]
   }
  ]
