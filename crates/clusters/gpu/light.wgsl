@@ -32,6 +32,19 @@ fn schlick(head_on: vec3<f32>, slant: f32) -> vec3<f32> {
   return head_on + (1.0 - head_on) * (k2 * k2 * k);
 }
 
+// The mean of the slants, those under nothing left out, that bumps too small to be drawn have to a lamp or to an eye: they lean by
+// as much as their mean is short of one, some of them towards it and some away. Where they all agree that is the slant.
+fn facing(slant: f32, agree: f32) -> f32 {
+  let mean = agree * slant;
+  let spread = sqrt(max((1.0 - agree) * (1.0 - slant * slant), 0.0));
+  if (spread < 1e-3) {
+    return max(mean, 0.0);
+  }
+  let z = clamp(mean / spread, -6.0, 6.0);
+  let under = 1.0 / (1.0 + exp(-1.5976 * z - 0.07056 * z * z * z));
+  return max(mean * under + spread * 0.39894228 * exp(-0.5 * z * z), 0.0);
+}
+
 struct Surface {
   normal: vec3<f32>,
   view: vec3<f32>,
@@ -51,7 +64,7 @@ fn surface_of(matter: Matter, normal: vec3<f32>, eye: vec3<f32>, bend: f32, agre
   let smooth_ = min(max(matter.roughness, SMOOTHEST) + bend, 1.0);
   let slopes = smooth_ * smooth_ * smooth_ * smooth_ + 2.0 * (1.0 - agree);
   let roughness = min(sqrt(sqrt(slopes)), 1.0);
-  let seen = clamp(dot(normal, eye), 0.0, 1.0);
+  let seen = min(facing(dot(normal, eye), agree), 1.0);
   let k = (matter.ior - 1.0) / (matter.ior + 1.0);
   let clear = vec3<f32>(k * k);
   let tinted = mix(clear, matter.color, matter.metal);
@@ -65,10 +78,9 @@ fn surface_of(matter: Matter, normal: vec3<f32>, eye: vec3<f32>, bend: f32, agre
   return Surface(normal, eye, seen, body, clear, tinted, 1.0 + tinted * (told.x / kept), body * (1.0 - once - more), alpha * alpha);
 }
 
-// What is sent to the eye for each unit that falls from `light`.
-fn reflected(it: Surface, light: vec3<f32>) -> vec3<f32> {
+// What is sent to the eye for each unit that falls from `light`, to which the surface has a slant of `nl`.
+fn reflected(it: Surface, light: vec3<f32>, nl: f32) -> vec3<f32> {
   let half = normalize(light + it.view);
-  let nl = clamp(dot(it.normal, light), 0.0, 1.0);
   let nh = clamp(dot(it.normal, half), 0.0, 1.0);
   let vh = dot(it.view, half);
   let d = nh * nh * (it.a2 - 1.0) + 1.0;
@@ -76,19 +88,6 @@ fn reflected(it: Surface, light: vec3<f32>) -> vec3<f32> {
   let out = nl * sqrt(it.a2 + (1.0 - it.a2) * it.seen * it.seen) + it.seen * sqrt(it.a2 + (1.0 - it.a2) * nl * nl);
   let lobe = facets * 0.5 / max(out, 1e-6);
   return schlick(it.tinted, vh) * it.again * lobe + it.body * (1.0 - schlick(it.clear, vh));
-}
-
-// How much light falls on a surface whose bumps are too small to be drawn, for one that falls on a flat one: they lean by as much
-// as their mean is short of one, some of them towards the lamp and some out of its light.
-fn falling(slant: f32, agree: f32) -> f32 {
-  let mean = agree * slant;
-  let spread = sqrt(max((1.0 - agree) * (1.0 - slant * slant), 0.0));
-  if (spread < 1e-3) {
-    return max(mean, 0.0);
-  }
-  let z = clamp(mean / spread, -6.0, 6.0);
-  let under = 1.0 / (1.0 + exp(-1.5976 * z - 0.07056 * z * z * z));
-  return max(mean * under + spread * 0.39894228 * exp(-0.5 * z * z), 0.0);
 }
 
 // Light as a screen is told of it.

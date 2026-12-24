@@ -69,7 +69,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let normal = normal_at(face, part);
   let agree = clamp(dot(face.agree, part), 0.0, 1.0);
-  let light = falling(dot(normal, view.sun.xyz), agree);
+  let light = min(facing(dot(normal, view.sun.xyz), agree), 1.0);
   if (view.show != 0u) {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * light), normal * 0.5 + 0.5, view.show == 3u);
     return vec4<f32>(told, 1.0);
@@ -86,6 +86,6 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   let told = surface_of(matter, normal, normalize(view.eye - point), max(turned.x, max(turned.y, turned.z)), agree);
   let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
-  let sum = reflected(told, view.sun.xyz) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
+  let sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
   return vec4<f32>(encoded(sum), 1.0);
 }

@@ -382,7 +382,8 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
                 (many == all).then(|| sum.map(|x| x / all as f32))
             })
             .collect();
-        for error in [1e-3, 0.5, 1.] {
+        std::fs::write(format!("/tmp/best/t-{far}-truth.rgba"), whole.iter().flat_map(|c| { let c = c.unwrap_or([0.; 3]).map(shown); [c[0] as u8, c[1] as u8, c[2] as u8, 255] }).collect::<Vec<u8>>()).expect("written");
+        for error in [1e-3, 0.25, 0.5, 1.] {
             let drawn = stage.draw(View {
                 focal: view.focal / error,
                 ..view
@@ -436,6 +437,12 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
                         sum += off;
                     }
                 }
+            }
+            std::fs::write(format!("/tmp/best/t-{far}-{error}.rgba"), drawn.colour.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect::<Vec<u8>>()).expect("written");
+            {
+                let (mut sum, mut n) = (0., 0);
+                for (a, b) in whole.iter().zip(&own) { if let (Some(a), Some(b)) = (a, b) { sum += (0..3).map(|k| (shown(a[k]) - f32::from(b[k])).abs()).sum::<f32>() / 3.; n += 1; } }
+                print!("[{:.2} from the truth] ", sum / n as f32);
             }
             println!("{far} {error}: {} triangles, {} pixels, {} over 2, {} over 8, {} over 24; seen by one alone {alone}, stray {stray}; stain {worst:.2}, {:.2} on the average, of {blocks}", drawn.triangles, all.len(), far_off(2), far_off(8), far_off(24), sum / blocks as f32);
         }
