@@ -37,13 +37,14 @@ const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
 // Some of them soft, every third a cone, and one that casts no shadow.
 const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
-  intensity: 30, distance: chance(6, 12), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
+  intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
 const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
 // And a walk, of which each frame goes on from the one before.
 for (const share of [1, 0.5]) for (let k = 0; k < 10; k++) {
   const turn = 0.4 + 0.003 * k;
-  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share});
+  scene.views.push({...virtualView({eye: [14 * Math.cos(turn), 2.5, 14 * Math.sin(turn)], at: [0, 0, 0]}, ...SIZE), steady: true, share, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 4},
+    fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
 
 const surfaces = resolve(said('surfaces') ?? folder);

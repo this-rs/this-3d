@@ -12,9 +12,9 @@ struct Book {
   idle: atomic<u32>,
   used: atomic<u32>,
   taken: atomic<u32>,
-  // Whether the frame before had no room for something that casts a shadow.
+  // Whether the frame before had no room for something that casts a shadow; and how many pages a frame draws at the most.
   doubt: atomic<u32>,
-  spare: u32,
+  most: u32,
   // How many pages of each level are to be drawn.
   many: array<atomic<u32>, 12>,
   // A bit for each page of each level: those that a pixel looks at; those that something moved in; those that are to be drawn.
@@ -39,7 +39,8 @@ struct Tally {
   first: u32,
   room: u32,
   late: u32,
-  spare: u32,
+  // Pages that are asked for and wait for another frame.
+  wait: atomic<u32>,
 }
 @group(1) @binding(0) var<storage, read_write> book: Book;
 @group(1) @binding(1) var<storage, read_write> pages: Pages;
@@ -66,10 +67,16 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&book.many[id.x], 0u);
   }
   if (id.x == 0u) {
-    // Another sun, other things, or something that is lacking: nothing of what was drawn is of use.
-    let same = (view.flags & ANEW) == 0u && atomicLoad(&book.doubt) == 0u;
+    // Another sun or other things: nothing of what was drawn is of use. If something was lacking, what the frame before drew is not,
+    // and half as much is drawn at once; as long as nothing is, a little more each time.
+    let short = atomicLoad(&book.doubt) != 0u;
     atomicStore(&book.doubt, 0u);
-    book.anew = select(3u, select(1u, 0u, all(book.sun == view.sun)), same);
+    book.anew = select(3u, select(1u, 0u, all(book.sun == view.sun)), (view.flags & ANEW) == 0u) | select(0u, 4u, short);
+    book.most = select(min(book.most + book.most / 4u + 1u, next.room), max(min(atomicLoad(&book.taken), book.most) / 2u, 1u), short);
+    if (all(book.sun == vec4<f32>(0.0))) {
+      // The first frame of all.
+      book.most = next.room;
+    }
     book.sun = view.sun;
     // By what the frame before asked for: a level more makes four pages of one.
     let asked = atomicLoad(&book.used) + atomicLoad(&book.taken);
@@ -142,14 +149,23 @@ fn want(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 
-// What is there from before stays, if it is still in reach of the eye and nothing moved in it.
+// What is there from before stays, if it is still in reach of the eye and nothing moved in it. What the last frame drew has no age yet.
 const OLD = 90u;
+const NEW = 0xffffffffu;
 @compute @workgroup_size(64)
 fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= next.room) {
     return;
   }
-  let own = pages.owners[id.x];
+  var own = pages.owners[id.x];
+  if (own.age == NEW) {
+    own.age = 0u;
+    if ((book.anew & 4u) != 0u && own.level > 0u) {
+      // It lacks something.
+      drop(id.x, own);
+      return;
+    }
+  }
   if (own.level > LEVELS) {
     keep_of_lamp(id.x, own);
     return;
@@ -179,6 +195,13 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
   pages.owners[id.x].level = 0u;
   pages.free[atomicAdd(&book.free, 1u)] = id.x;
 }
+fn drop(spot: u32, own: Owner) {
+  if (own.level > LEVELS) {
+    forget(own);
+  }
+  pages.owners[spot].level = 0u;
+  pages.free[atomicAdd(&book.free, 1u)] = spot;
+}
 
 // The same of a page that is a lamp's: where it is told goes with the lamp, and not with the eye.
 fn keep_of_lamp(spot: u32, own: Owner) {
@@ -201,9 +224,7 @@ fn keep_of_lamp(spot: u32, own: Owner) {
       return;
     }
   }
-  forget(own);
-  pages.owners[spot].level = 0u;
-  pages.free[atomicAdd(&book.free, 1u)] = spot;
+  drop(spot, own);
 }
 // Who had a page has it no longer.
 fn forget(old: Owner) {
@@ -222,6 +243,10 @@ const NONE = 0xffffffffu;
 fn taken(own: Owner) -> u32 {
   let free = atomicLoad(&book.free);
   let order = atomicAdd(&book.taken, 1u);
+  if (order >= book.most) {
+    atomicAdd(&next.wait, 1u);
+    return NONE;
+  }
   if (order >= free + atomicLoad(&book.idle)) {
     // More than there is room for in all, which is what is said of it.
     atomicAdd(&next.many, next.room);
@@ -254,7 +279,7 @@ fn take(@builtin(global_invocation_id) id: vec3<u32>) {
     bits &= bits - 1u;
     let page = vec2<u32>((row & 1u) * 32u + bit, row >> 1u);
     let at = corner + vec2<i32>(page);
-    let spot = taken(Owner(level + 1u, at.x, at.y, 0u));
+    let spot = taken(Owner(level + 1u, at.x, at.y, NEW));
     if (spot != NONE) {
       atomicStore(&book.held[entry_of(level, page)], spot + 1u);
       atomicOr(&book.fresh[id.x], 1u << bit);
@@ -360,7 +385,7 @@ fn take_lamps(@builtin(global_invocation_id) id: vec3<u32>) {
   while (bits != 0u) {
     let x = countTrailingZeros(bits);
     bits &= bits - 1u;
-    let spot = taken(Owner(1u + LEVELS + VIEWS_OF_LAMP * k + STEPS_OF_LAMP * face + level, i32(x), i32(y), 0u));
+    let spot = taken(Owner(1u + LEVELS + VIEWS_OF_LAMP * k + STEPS_OF_LAMP * face + level, i32(x), i32(y), NEW));
     if (spot != NONE) {
       atomicStore(&lamps[block + HELD + row * 32u + x], spot + 1u);
       atomicOr(&lamps[block + FRESH + row], 1u << x);

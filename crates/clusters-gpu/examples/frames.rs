@@ -188,7 +188,10 @@ fn main() {
             above: numbers(&scene["light"]["above"]),
             below: numbers(&scene["light"]["below"]),
             behind: numbers(&scene["light"]["behind"]),
-            environment: environment(&scene["light"]["environment"]),
+            environment: environment(
+                view.get("environment")
+                    .unwrap_or(&scene["light"]["environment"]),
+            ),
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);

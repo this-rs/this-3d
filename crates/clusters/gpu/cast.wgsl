@@ -29,7 +29,7 @@ struct Book {
   taken: u32,
   // Told where there was no room for something: what is drawn lacks it, and is not to be kept.
   doubt: atomic<u32>,
-  spare: u32,
+  most: u32,
   many: array<u32, 12>,
   wanted: array<u32, 1536>,
   stirred: array<u32, 1536>,

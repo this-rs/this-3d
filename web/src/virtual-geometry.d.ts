@@ -154,8 +154,11 @@ export interface Told {
   /** Clusters, and triangles, that were drawn: at once, and once it was seen that what had hidden them no longer does. */
   visible: [number, number];
   triangles: [number, number];
-  /** Pages of the shadow that were drawn, and how many clusters stood in their light. */
-  shadow: {pages: number; clusters: number};
+  /**
+   * Pages of the shadow that were drawn, and how many clusters stood in their light; and those that wait for another frame, which
+   * has room for them: until then a coarser one is looked at, if there is any.
+   */
+  shadow: {pages: number; clusters: number; waiting: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
   short: Exclude<keyof Rooms, 'lamps'>[];
 }

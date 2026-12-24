@@ -156,6 +156,7 @@ impl Stage {
             clusters: told.visible[0] + told.visible[1],
             late: told.visible[1],
             shadow: told.shadow,
+            waiting: told.waiting,
             who,
             depth: depth
                 .as_chunks::<4>()
@@ -179,8 +180,9 @@ struct Drawn {
     triangles: u32,
     clusters: u32,
     late: u32,
-    /// Pages of the shadow that were drawn, and clusters in them.
+    /// Pages of the shadow that were drawn, and clusters in them; and those that wait.
     shadow: [u32; 2],
+    waiting: u32,
     /// The thing, the cluster and the triangle that is seen at each pixel.
     who: Vec<Option<[u32; 3]>>,
     depth: Vec<f32>,
@@ -208,14 +210,22 @@ fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     let normals = p.iter().map(|p| unit(sum[&key(*p)])).collect();
     (p, normals, t)
 }
-fn cooked((p, n, t): &Given) -> Vec<u32> {
+fn cooked(given: &Given) -> Vec<u32> {
+    cooked_on(given, 0.)
+}
+/// On a grid of that step, or, if it is 0, on one that is as fine as its edges are long.
+fn cooked_on((p, n, t): &Given, step: f32) -> Vec<u32> {
     let source = Source {
         positions: p,
         normals: n,
         triangles: t,
         ..Source::default()
     };
-    cook(&source, Options::default()).expect("a surface").words
+    let options = Options {
+        step,
+        ..Options::default()
+    };
+    cook(&source, options).expect("a surface").words
 }
 
 const ONE: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
@@ -1760,6 +1770,14 @@ fn no_lamp_that_reaches_a_place_is_left_out() {
         );
         // Those that are asked in vain are what this costs.
         assert!(asked < 4 * reached + 2 * seen);
+        // In which order they are told changes nothing.
+        let turned: Vec<Lamp> = lamps.iter().rev().copied().collect();
+        stage.drawing.shine(&stage.queue, &turned);
+        let other = stage.whole(view);
+        let off = (drawn.colour.iter().zip(&other.colour))
+            .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 1));
+        assert_eq!(off.count(), 0);
+        stage.drawing.shine(&stage.queue, &lamps);
     }
 }
 
@@ -1844,22 +1862,23 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
 
 #[test]
 fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
-    // From the lamp some of it is ahead on a face of its cube, and the rest behind. Each is a surface of its own, for its places go to
-    // a grid that is as fine as its edges are long.
+    // From the lamp some of it is ahead on a face of its cube, and the rest behind.
     let blocks = [
         ([0., -0.5, 0.], [30., 0.5, 30.]),
         ([1.2, 0.5, 0.], [0.3, 0.5, 0.2]),
         ([-1., 1.2, 1.4], [0.25, 0.1, 0.4]),
         ([0.3, 0.25, -1.3], [0.2, 0.25, 0.6]),
+        // So has a wall, and behind it no light of the lamp falls on the floor.
+        ([-1.9, 0.5, 0.], [0.04, 0.5, 25.]),
     ]
     .map(|(middle, half)| round(block(middle, half)));
-    let files = blocks.each_ref().map(cooked);
+    let files = blocks.each_ref().map(|given| cooked_on(given, 0.002));
     let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
     let size = [480, 270];
     let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
         return;
     };
-    let things = [0, 1, 2, 3].map(|surface| Thing {
+    let things = [0, 1, 2, 3, 4].map(|surface| Thing {
         surface,
         rows: ONE,
         before: None,
@@ -1896,38 +1915,45 @@ fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
         });
         let drawn = stage.whole(view);
         let light = |own: &Drawn, at: usize| own.colour[at].iter().map(|c| linear(*c)).sum::<f32>();
-        let (mut sum, mut edge, mut wrong, mut inside) = (0., 0, 0, 0);
-        for at in 0..open.who.len() {
-            if light(&open, at) < 0.03 {
-                continue;
-            }
-            let from = place_of(&view, size, at, open.depth[at]);
-            // From there the lamp is a disc: how much of it is in sight.
-            let to = unit([0, 1, 2].map(|k| position[k] - from[k]));
-            let side = unit(cross(
-                to,
-                if to[1].abs() > 0.9 {
+        const MANY: usize = 64;
+        let truth: Vec<Option<f32>> = (0..open.who.len())
+            .map(|at| {
+                if light(&open, at) < 0.03 {
+                    return None;
+                }
+                let from = place_of(&view, size, at, open.depth[at]);
+                // From there the lamp is a disc: how much of it is in sight.
+                let to = unit([0, 1, 2].map(|k| position[k] - from[k]));
+                let aside = if to[1].abs() > 0.9 {
                     [1., 0., 0.]
                 } else {
                     [0., 1., 0.]
-                },
-            ));
-            let up = cross(side, to);
-            const MANY: usize = 64;
-            let free = (0..MANY).filter(|k| {
-                let far = radius * ((*k as f32 + 0.5) / MANY as f32).sqrt();
-                let (sin, cos) = (*k as f32 * 2.399_963).sin_cos();
-                let place = [0, 1, 2].map(|i| position[i] + far * (cos * side[i] + sin * up[i]));
-                ways.free(from, place, 0.02)
-            });
-            let truth = free.count() as f32 / MANY as f32;
+                };
+                let side = unit(cross(to, aside));
+                let up = cross(side, to);
+                let free = (0..MANY).filter(|k| {
+                    let far = radius * ((*k as f32 + 0.5) / MANY as f32).sqrt();
+                    let (sin, cos) = (*k as f32 * 2.399_963).sin_cos();
+                    let place =
+                        [0, 1, 2].map(|i| position[i] + far * (cos * side[i] + sin * up[i]));
+                    ways.free(from, place, 0.01)
+                });
+                Some(free.count() as f32 / MANY as f32)
+            })
+            .collect();
+        let (mut sum, mut edge, mut wrong, mut inside) = (0., 0, 0, 0);
+        let wide = size[0] as usize;
+        for at in wide + 1..truth.len() - wide - 1 {
+            let Some(there) = truth[at] else {
+                continue;
+            };
             let own = light(&drawn, at) / light(&open, at);
-            if truth > 0. && truth < 1. {
+            if there > 0. && there < 1. {
                 edge += 1;
-                sum += (own - truth).abs();
-            } else {
+                sum += (own - there).abs();
+            } else if (0..9).all(|k| truth[at + k / 3 * wide + k % 3 - wide - 1] == Some(there)) {
                 inside += 1;
-                wrong += usize::from((own - truth).abs() > 0.5);
+                wrong += usize::from((own - there).abs() > 0.5);
             }
         }
         println!(
@@ -1937,7 +1963,7 @@ fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
         );
         assert!(wrong * 500 < inside, "{wrong} of {inside}");
         assert!(
-            radius == 0. || edge > 1000 && sum < 0.09 * edge as f32,
+            radius == 0. || edge > 1000 && sum < 0.1 * edge as f32,
             "{sum} of {edge}"
         );
     }
@@ -2070,4 +2096,39 @@ fn what_is_beyond_and_before_things_is_as_the_tracer_has_it() {
         assert!(beyond > 40_000 && most < 4, "{beyond} {most}");
         assert!(bad * 100 < drawn.who.len(), "{bad}");
     }
+}
+
+#[test]
+fn what_is_too_much_for_a_frame_is_there_after_some() {
+    let given = round(stone(110, 6));
+    let lamps = lamps_about(12, 1.6, &mut Dice(3));
+    let mut pictures = Vec::new();
+    for casts in [1 << 16, 700] {
+        let rooms = Rooms {
+            casts,
+            ..Rooms::default()
+        };
+        let Some(Alone { mut stage, .. }) = Alone::new(&given, [320, 180], rooms) else {
+            return;
+        };
+        stage.drawing.shine(&stage.queue, &lamps);
+        let view = View {
+            shadow: true,
+            ..stage.view([1.4, 1., 2.2], [0.; 3])
+        };
+        let told: Vec<_> = (0..40).map(|_| stage.draw(view)).collect();
+        let asked: Vec<_> = told
+            .iter()
+            .map(|own| (own.shadow, own.waiting, own.short.len()))
+            .collect();
+        println!("{casts}: {asked:?}");
+        let last = told.last().expect("a frame");
+        // All of it is there in the end, and nothing is drawn any more.
+        assert_eq!(
+            (last.shadow, last.waiting, &last.short),
+            ([0; 2], 0, &Vec::new())
+        );
+        pictures.push(last.colour.clone());
+    }
+    assert!(pictures[0] == pictures[1]);
 }

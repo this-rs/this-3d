@@ -72,7 +72,7 @@ impl Default for Rooms {
             visible: 1 << 16,
             triangles: 1 << 21,
             pages: 1 << 10,
-            casts: 1 << 16,
+            casts: 1 << 17,
             lamps: 256,
         }
     }
@@ -373,6 +373,8 @@ pub struct Told {
     pub triangles: [u32; 2],
     /// Pages of the shadow that were drawn, and how many clusters stood in their light.
     pub shadow: [u32; 2],
+    /// Pages that wait for another frame, which has room for them: until then a coarser one is looked at, if there is any.
+    pub waiting: u32,
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
@@ -440,6 +442,7 @@ pub struct Drawing {
     seen: Vec<Lamp>,
     turned: bool,
     room_for_lamps: u32,
+    room_for_pages: u32,
     until: usize,
 }
 
@@ -659,6 +662,7 @@ impl Drawing {
             seen: Vec::new(),
             turned: false,
             room_for_lamps,
+            room_for_pages: rooms.pages,
             until: usize::MAX,
             frame,
         })
@@ -1188,7 +1192,8 @@ impl Drawing {
             late: [sum("later nodes"), sum("later clusters")],
             visible: [chosen[0][3], chosen[1][3]],
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
-            shadow: [sum("fresh pages"), sum("casting")],
+            shadow: [sum("fresh pages").min(self.room_for_pages), sum("casting")],
+            waiting: slots("fresh pages")[0][7],
             short,
         }
     }

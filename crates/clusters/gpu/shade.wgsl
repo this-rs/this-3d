@@ -14,7 +14,7 @@ struct Book {
   used: u32,
   taken: u32,
   doubt: u32,
-  spare: u32,
+  most: u32,
   many: array<u32, 12>,
   wanted: array<u32, 1536>,
   stirred: array<u32, 1536>,
