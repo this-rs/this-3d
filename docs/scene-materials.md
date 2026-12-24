@@ -93,7 +93,8 @@ WebAssembly, with the same bits on both (the build and the traversal use only
   the area-weighted vertex normals of the indexed surface, which is what
   `computeVertexNormals` gives the browser: shared vertices shade smooth, split
   vertices shade flat. Sides, offsets and refraction entry use the geometric
-  normal, so a coarse smooth mesh keeps a faceted shadow terminator.
+  normal. A face that looks away from the lamp that casts shadows is not in its own
+  shade: light fades out round a coarse smooth mesh as its normals say.
 - **Shadows, mirrors, glass.** Meshes cast and receive shadows, reflect and are
   reflected like the solids. A transmissive material needs an inside: the mesh
   must be closed (every edge shared by two faces that traverse it in opposite

@@ -207,11 +207,12 @@ law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a 
   edge of a face.
 - **With `caustics` it is sharp**, and the tracer names the `softness` that it leaves.
 
-Nine scenes: a block, a post, a ball and a wall under a wide edge and under a narrow one;
+Ten scenes: a block, a post, a ball and a wall under a wide edge and under a narrow one;
 a ball, a capsule, a sheet with hollows, an arrow and a bar under a lamp that slants; a
 lamp overhead, above a sheet that leans; a floor wider than the box, under what is in it
 and what is too high; balls of few sides and a block with a relief, whose faces look away
-from the lamp by a little, sharp and soft; and all that in a mirror and under a clear ball.
+from the lamp by a little, sharp, soft, and from so near that a part of the map is wider than
+a pixel, beside a sheet with hollows; and all that in a mirror and under a clear ball.
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |

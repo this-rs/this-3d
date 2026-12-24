@@ -20,10 +20,16 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
   if ( p.z < 0. || p.z > 1. ) return 1.;
   vec2 slope = vec2( x.z * y.y - y.z * x.y, y.z * x.x - x.z * y.x ) / turned, way = vec2( 1., 0. );
   slope *= shRise.x / max( length( slope ), shRise.x );
-  #if SH_PLACES < 64 && ! defined( DOUBLE_SIDED )
-    // Of what shows its outside alone the map has the faces that look away from the lamp: this one, and those beside it, which are
-    // nearer to the lamp than its plane.
-    if ( turned < 0. ) p.z -= 1.5 * length( slope ) / shadowMapSize.x;
+  #if SH_PLACES < 64
+    // A sharp edge is where the map tells it to half a part: a face is as much nearer to the lamp as half a part aside may be, or it
+    // would draw the creases of what is a little hollow and seen from both sides.
+    float aside = .5;
+    #ifndef DOUBLE_SIDED
+      // Of what shows its outside alone the map has the faces that look away from the lamp: this one, and those beside it, which
+      // are nearer to the lamp than its plane.
+      if ( turned < 0. ) aside = 2.;
+    #endif
+    p.z -= aside * max( length( slope ), 16. * shRise.y ) / shadowMapSize.x;
   #endif
   for ( int k = 0; k < SH_PLACES; k ++ ) {
     float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / float( SH_PLACES ) );
@@ -43,11 +49,10 @@ export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? on
 /**
  * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
- * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen, half as much nearer to the lamp as that:
- * what is a little hollow and seen from both sides does not draw its creases then.
+ * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen.
  */
 export function castShadows(scene, {shadow: {mapSize}, userData: {soft}}, extent) {
-  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [(soft ? 20 : 1000) * map / deep, map / deep / 16, 4e-6 + (soft ? 0 : map / mapSize.x / 2 / deep)]}, dressed = new Set();
+  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [(soft ? 20 : 1000) * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
