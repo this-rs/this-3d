@@ -18,7 +18,7 @@ export async function load(folder) {
       level.indices = new Uint32Array(data, level.at + 16 * level.vertices, 3 * level.triangles);
     }
   }
-  return {field, surfaces};
+  return {field, surfaces, folder};
 }
 
 /** The same walk as `web/examples/billion/main.js`. */

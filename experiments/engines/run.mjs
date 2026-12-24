@@ -1,9 +1,9 @@
-// The field of a billion triangles in Three, Babylon and PlayCanvas, on this machine: what each holds of it when it is given every
-// triangle, and when it is given the level of each thing that is no more than a pixel off.
+// The field of a billion triangles in Three, Babylon and PlayCanvas, and in this engine, on this machine and by one clock: what each
+// holds of it when it is given every triangle, and when it is given the level of each thing that is no more than a pixel off.
 //
 //   cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field
 //   cargo run --release -p this-3d-clusters --example levels -- web/examples/billion/field
-//   cd experiments/engines && npm install && node run.mjs [--gpu] [--field=folder] [--only=three,babylon] [--picture=folder]
+//   cd experiments/engines && npm install && node run.mjs [--gpu] [--field=folder] [--only=this-3d,three,babylon,playcanvas] [--picture=folder]
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -14,7 +14,7 @@ import {openEngine} from '../../web/scripts/support/engines.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url)), told = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const gpu = process.argv.includes('--gpu'), field = resolve(told('field') ?? resolve(root, '../../web/examples/billion/field')), pictures = told('picture');
-const only = told('only')?.split(',') ?? ['three', 'babylon', 'playcanvas'];
+const only = told('only')?.split(',') ?? ['this-3d', 'three', 'babylon', 'playcanvas'];
 await build({entryPoints: [resolve(root, 'page.js')], bundle: true, format: 'esm', splitting: true, outdir: resolve(root, 'build'), minify: true, logLevel: 'error'});
 const types = {html: 'text/html', js: 'text/javascript', json: 'application/json'};
 const server = createServer((req, res) => {
@@ -30,6 +30,8 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 console.log(JSON.stringify({machine: machine()}));
 let failed = 0;
 for (const engine of only) for (const webgpu of [false, true]) for (const whole of [false, true]) {
+  // What takes a surface as it is given has nothing to be told twice.
+  if (engine === 'this-3d' && !(webgpu && whole)) continue;
   // Each in a browser of its own: none has to live with what another left.
   const browser = await openEngine('blink', {headless: !gpu, gpu, width: 1340, height: 860, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader']});
   try {

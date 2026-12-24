@@ -9,9 +9,9 @@ export async function measure({engine, webgpu, whole, folder, width = 1280, heig
   const canvas = document.createElement('canvas');
   Object.assign(canvas, {width, height});
   document.body.replaceChildren(canvas);
-  const data = await load(folder), choose = chooser(data), modules = {three: () => import('./three.js'), babylon: () => import('./babylon.js'), playcanvas: () => import('./playcanvas.js')};
+  const data = await load(folder), choose = chooser(data), modules = {'this-3d': () => import('./this-3d.js'), three: () => import('./three.js'), babylon: () => import('./babylon.js'), playcanvas: () => import('./playcanvas.js')};
   const start = step(data.field.walk, 0), {batches} = choose(start, width, height, whole);
-  const {open} = await modules[engine](), own = await open(canvas, data, batches, {webgpu});
+  const {open} = await modules[engine](), own = await open(canvas, data, batches, {webgpu, shown});
   const frame = share => { const view = step(data.field.walk, share), {triangles} = choose(view, width, height, whole); own.draw(view); return triangles; };
   // Programs are made ready while the first frames go by: how long that takes is told, and measured with nothing else.
   const began = performance.now();
@@ -29,9 +29,10 @@ export async function measure({engine, webgpu, whole, folder, width = 1280, heig
   }
   for (let k = 0; k < steps; k++) {
     const began = performance.now();
-    triangles.push(frame(k / steps));
+    const given = frame(k / steps);
     await own.done();
     times.push(performance.now() - began);
+    triangles.push(own.triangles ? await own.triangles() : given);
     if (performance.now() - from > 60_000) break;
   }
   // One that stays, for who looks.
