@@ -50,7 +50,8 @@ function getFace(face,positions){
 const MAX_STACK=64;
 export function meshEditRequest(operation,{mesh,limits}={}){
   if(operation===null||typeof operation!=='object'||typeof operation.kind!=='string')fail('operation.kind is required');
-  return JSON.stringify({version:1,...(mesh===undefined?{}:{mesh}),operation,...(limits===undefined?{}:{limits})});
+  try{return JSON.stringify({version:1,...(mesh===undefined?{}:{mesh}),operation,...(limits===undefined?{}:{limits})});}
+  catch(cause){throw new TypeError('Mesh asset: this is nothing that a request can say',{cause});}
 }
 // A stack of at most 64 `{op, select?, ...}` operations, from a shape or from `mesh`.
 export function applyStackRequest(ops,{mesh,dryRun=false,limits}={}){
@@ -75,7 +76,9 @@ export function toStaticMesh(document){
     }
     return out;
   });
-  const creases=(document.sharp_edges??[]).map(([a,b])=>[a,b]);
+  const sharp=document.sharp_edges??[];
+  if(!Array.isArray(sharp)||!sharp.every(Array.isArray))fail('invalid sharp edges');
+  const creases=sharp.map(([a,b])=>[a,b]);
   return {mesh:{positions:document.positions,faces,...(document.colors===undefined?{}:{colors:document.colors})},creases};
 }
 

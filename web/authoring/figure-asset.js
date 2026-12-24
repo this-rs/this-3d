@@ -3,6 +3,7 @@
 // moves the figure, its nodes, its bones at rest and its clips, is not in them and goes from one file to the next as it is. Bytes
 // in, bytes out: no page, no network, and no codec.
 import {POSITION_MORPH_PROFILE, inspectLocalGlb, isAssetId} from '../src/asset-catalog.js';
+import {detached} from '../src/detached.js';
 import {readClip, readRig} from '../presentation/pose-rig.js';
 import {ELEMENTS, gatherGlb, numbersOf, plain, readGlb, writeGlb} from './glb-file.js';
 
@@ -10,6 +11,8 @@ const fail = message => { throw new TypeError('Figure asset: ' + message); };
 const FLOAT = 5126, BYTE = 5121, SHORT = 5123, INT = 5125, POINTS = 34962, INDICES = 34963;
 /** What a vertex may be told of a skeleton by a GLB of the catalogue. */
 export const MOST_BONES = 4;
+/** How many parts, each of one material, a mesh of the catalogue may have. */
+const MOST_PARTS = 128;
 // Two corners that face within a degree of one another are of one smooth surface.
 const SMOOTH = Math.cos(Math.PI / 180);
 const three = (list, i) => [list[3 * i], list[3 * i + 1], list[3 * i + 2]], zero = v => v + 0;
@@ -137,17 +140,26 @@ function weld(parts, bones) {
   };
 }
 
+const number = x => Number.isFinite(x) && Number.isFinite(Math.fround(x)), tuple = (value, size) => Array.isArray(value) && value.length === size && value.every(number);
 /** The document of a body, whether the editor gave it or it was made by hand: triangles, and the edges that stay sharp. */
 function admit(given, name) {
-  const {mesh = given, creases} = plain(given) ? given : fail(`${name}: not a mesh document`), {positions, faces, colors, groups = {}, shapes = {}} = mesh;
-  const list = (values, size) => Array.isArray(values) && values.length === positions.length && values.every(value => size === 0 ? Number.isFinite(value) : Array.isArray(value) && value.length === size && value.every(x => Number.isFinite(Math.fround(x))));
+  const {mesh = given, creases} = plain(given) ? given : fail(`${name}: not a mesh document`), {positions, faces, colors, groups = {}, shapes = {}} = plain(mesh) ? mesh : fail(`${name}: not a mesh document`), edges = creases ?? mesh.sharp_edges ?? [];
+  const list = (values, size) => Array.isArray(values) && values.length === positions.length && values.every(value => size === 0 ? number(value) : tuple(value, size)), point = v => Number.isInteger(v) && v >= 0 && v < positions.length;
   if (!Array.isArray(positions) || positions.length < 3 || !list(positions, 3)) fail(`${name}: positions are three finite numbers a point`);
   if (!Array.isArray(faces) || !faces.length) fail(`${name}: no face is left`);
-  for (const {vertices} of faces) if (!Array.isArray(vertices) || vertices.length !== 3) fail(`${name}: a face that is no triangle: run {op: "triangulate"} first`); else if (!vertices.every(v => Number.isInteger(v) && v >= 0 && v < positions.length) || new Set(vertices).size !== 3) fail(`${name}: a face of points that are not there`);
+  for (const face of faces) {
+    if (!plain(face)) fail(`${name}: a face that is none`);
+    const {vertices, uv, material = 0} = face;
+    if (!Array.isArray(vertices) || vertices.length !== 3) fail(`${name}: a face that is no triangle: run {op: "triangulate"} first`);
+    if (!vertices.every(point) || new Set(vertices).size !== 3) fail(`${name}: a face of points that are not there, or that are one`);
+    if (uv !== undefined && !(Array.isArray(uv) && uv.length === 3 && uv.every(pair => tuple(pair, 2)))) fail(`${name}: texture coordinates are two numbers a corner`);
+    if (!Number.isInteger(material) || material < 0) fail(`${name}: a part is told by its number`);
+  }
   if (colors !== undefined && !list(colors, 4)) fail(`${name}: colours are four numbers a point`);
   if (!plain(groups) || !Object.values(groups).every(group => list(group, 0))) fail(`${name}: a group is one weight a point`);
   if (!plain(shapes) || !Object.values(shapes).every(shape => list(shape, 3))) fail(`${name}: a shape is three numbers a point`);
-  return {positions, faces, colors, groups, shapes, creases: (creases ?? mesh.sharp_edges ?? []).map(([a, b]) => [a, b])};
+  if (!Array.isArray(edges) || !edges.every(edge => Array.isArray(edge) && point(edge[0]) && point(edge[1]))) fail(`${name}: an edge that stays sharp is two points`);
+  return {positions, faces, colors, groups, shapes, creases: edges.map(([a, b]) => [a, b])};
 }
 
 /**
@@ -238,7 +250,7 @@ function put(json, views, accessors, bodies, given) {
       const known = new Map(), vertices = [], indices = [], textured = faces[slots[slot][0]].uv !== undefined;
       for (const f of slots[slot]) {
         const {vertices: corners, uv} = faces[f];
-        if ((uv !== undefined) !== textured || uv !== undefined && !(uv.length === 3 && uv.every(pair => pair.length === 2 && pair.every(x => Number.isFinite(Math.fround(x)))))) fail(`${name}: texture coordinates are two numbers a corner, for all of a part or for none`);
+        if ((uv !== undefined) !== textured) fail(`${name}: texture coordinates are for all of a part or for none`);
         const [a, b, c] = corners.map(v => positions[v].map(Math.fround));
         if (!cross(minus(b, a), minus(c, a)).some(Boolean)) fail(`${name}: a triangle that is too thin for a file`);
         corners.forEach((v, k) => {
@@ -332,14 +344,21 @@ function undone([x, y, z, p]) {
  * `mesh` go with the bones that its `groups` name, and stand where they are when these rest; its `shapes` are the morph targets.
  * `materials` has those of glTF, one for each number that a face may have.
  */
-export function cookFigureGlb({mesh, creases = []}, {rig, clips = {}, ticksPerSecond = 60, materials, name = 'figure'} = {}) {
-  const known = readRig(rig, 'rig'), {bones} = rig, shapes = Object.keys(mesh?.shapes ?? {}), slots = (mesh?.faces ?? []).reduce((most, {material = 0}) => Math.max(most, material), 0) + 1;
+export function cookFigureGlb(body, options = {}) {
+  const {mesh, creases = []} = plain(body) ? body : fail('expected {mesh, creases}'), {rig, clips = {}, ticksPerSecond = 60, materials: given = [], name = 'figure'} = plain(options) ? options : fail('expected options');
+  const known = readRig(rig, 'rig'), {bones} = rig, shapes = plain(mesh?.shapes) ? Object.keys(mesh.shapes) : [];
+  // As many parts as its faces tell of. What is wrong with these is said when they are read.
+  const slots = (Array.isArray(mesh?.faces) ? mesh.faces : []).reduce((most, face) => Number.isInteger(face?.material) ? Math.max(most, face.material) : most, 0) + 1;
+  if (slots > MOST_PARTS) fail(`a figure has ${MOST_PARTS} parts at the most`);
   if (typeof name !== 'string' || !name || known.has(name)) fail('the figure has a name that none of its bones has');
+  if (!plain(clips)) fail('clips go by their names');
+  const materials = detached(given, 'materials');
+  if (!Array.isArray(materials) || !materials.every(material => material === undefined || plain(material))) fail('materials are those of glTF, in a list');
   if (!shapes.every(isAssetId)) fail('a shape has a name of lower-case letters, digits, dots and dashes');
   if (!Number.isInteger(ticksPerSecond) || ticksPerSecond < 1 || ticksPerSecond > 1000) fail('ticks per second');
   const rank = new Map(bones.map((bone, k) => [bone.name, k])), worlds = [], views = [], accessors = [], add = writer(views, accessors);
   const nodes = bones.map(({name: called, parent, rest}, k) => {
-    const local = matrixOf(rest); worlds.push(parent === undefined ? local : times(worlds[rank.get(parent)], local));
+    const local = matrixOf(known.get(called).rest); worlds.push(parent === undefined ? local : times(worlds[rank.get(parent)], local));
     const children = bones.flatMap((bone, j) => bone.parent === called ? [j] : []);
     return {name: called, ...(rest?.position && {translation: [...rest.position]}), ...(rest?.rotation && {rotation: [...rest.rotation]}), ...(rest?.scale && {scale: [...rest.scale]}), ...(children.length && {children})};
   });
@@ -364,7 +383,7 @@ export function cookFigureGlb({mesh, creases = []}, {rig, clips = {}, ticksPerSe
   const json = {
     asset: {version: '2.0'}, scene: 0, scenes: [{nodes: [...roots, skinned]}], nodes,
     meshes: [{primitives: Array.from({length: slots}, (_, material) => ({attributes: {}, material})), ...(shapes.length && {weights: shapes.map(() => 0), extras: {targetNames: shapes}})}],
-    materials: Array.from({length: slots}, (_, slot) => materials?.[slot] ?? {name: 'slot-' + slot, pbrMetallicRoughness: {metallicFactor: 0, roughnessFactor: 1}}),
+    materials: Array.from({length: slots}, (_, slot) => materials[slot] ?? {name: 'slot-' + slot, pbrMetallicRoughness: {metallicFactor: 0, roughnessFactor: 1}}),
     skins: [{joints: bones.map((_, k) => k), skeleton: roots[0], inverseBindMatrices: bind}], ...(animations.length && {animations}),
   };
   const parts = json.meshes[0].primitives.map((_, primitive) => ({mesh: 0, primitive, names: shapes}));

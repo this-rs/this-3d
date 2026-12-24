@@ -3,6 +3,7 @@
 // and shows nothing. A stroke is made on every level or on none.
 import {applyStackRequest, cookStaticMeshGlb, cookStaticMeshGlbParts, toStaticMesh} from './mesh-asset.js';
 import {ASSET_LIMITS} from '../src/asset-catalog.js';
+import {detached} from '../src/detached.js';
 
 const fail = message => { throw new TypeError('Sculpt: ' + message); };
 /** What a request of the editor holds at most, and what a figure may have been through. */
@@ -14,7 +15,7 @@ const text = new TextEncoder(), read = answer => JSON.parse(typeof answer === 's
 /** A stroke of a journal: one brush, which moves points and neither makes nor removes any. */
 function strokeOf(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value) || value.op !== 'sculpt') fail('a stroke is one {op: "sculpt", …}');
-  return structuredClone(value);
+  return detached(value, 'stroke');
 }
 
 /** What the points of a document carry follows them, and is of no use to a brush. */
@@ -31,11 +32,13 @@ const bare = ({positions, faces, sharp_edges}) => ({positions, faces, ...(sharp_
 export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, limits, keep = 8, cook} = {}) {
   if (typeof edit !== 'function') fail('edit asks the mesh editor');
   // What was asked for is what it was then, whatever the caller does with its own while the editor is at work.
-  ({levels, limits, journal} = structuredClone({levels, limits, journal}));
+  ({levels, limits, journal} = detached({levels, limits, journal}, 'options of a sculptor'));
   if (!Array.isArray(levels) || !levels.length || levels.length > 8 || !levels.every((n, k) => Number.isInteger(n) && n >= 0 && n <= 8 && (k === 0 || n > levels[k - 1]))) fail('levels rise from the coarsest, each a number of cuts');
   if (!Number.isInteger(keep) || keep < 0) fail('keep is a number of strokes');
   if (cook !== undefined && typeof cook !== 'function') fail('cook makes files of a document');
-  const {mesh, creases = []} = structuredClone(source), root = {...mesh, sharp_edges: creases.map(([a, b]) => [a, b, 255])}, first = await digest(text.encode(JSON.stringify(root)));
+  const {mesh, creases = []} = detached(source, 'figure') ?? {};
+  if (mesh === null || typeof mesh !== 'object' || !Array.isArray(creases) || !creases.every(Array.isArray)) fail('a figure is {mesh, creases}');
+  const root = {...mesh, sharp_edges: creases.map(([a, b]) => [a, b, 255])}, first = await digest(text.encode(JSON.stringify(root)));
   if (journal !== undefined) {
     if (journal?.version !== 1 || !Array.isArray(journal.strokes)) fail('not a journal of version 1');
     if (journal.source !== first) fail('this journal is of another source');

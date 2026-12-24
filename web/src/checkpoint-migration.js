@@ -1,4 +1,5 @@
 import {CHECKPOINT_PRODUCER,CHECKPOINT_RAPIER_VERSION,CHECKPOINT_RAPIER_INTEGRITY} from './checkpoint-producer-generated.js';
+import {detached} from './detached.js';
 
 // A versioned codec registry, deliberately not a glob over producer hashes.
 // These builds share the complete physics/2 binding schema and the same
@@ -113,7 +114,7 @@ export async function migrateTrustedCheckpoint(snapshot,{restore,mode}={}){
   if(typeof restore!=='function')throw new TypeError('A checkpoint owner restore function is required');
   const originalClocks=clocks(snapshot), originalFormat=snapshot.format;
   // Stage a detached copy; owner validation cannot mutate the source save.
-  const target=await restore(structuredClone(snapshot),mode);
+  const target=await restore(detached(snapshot,'checkpoint'),mode);
   try{
     const checkpoint=target.checkpoint();
     if(checkpoint.format!==originalFormat||planCheckpointMigration(checkpoint).mode!=='exact-producer'||

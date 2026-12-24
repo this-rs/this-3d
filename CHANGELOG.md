@@ -74,6 +74,8 @@ This file starts on 24 December 2026. What came before is told by the
   has `createAssetRevisions`.
 - `shadow.caustics` on a graphics processor that draws no half floats drew into a picture that was not
   there; it is refused by name.
+- A journal, compositions, a story, a trial or an effect that is in itself without end, and a mesh or a figure
+  with a face that is none, were refused in the words of the JavaScript engine. They are told what is wrong.
 - `./scene-v2` declared `alphaMode` and did not give it.
 - A world restored from a checkpoint left two kilobytes in the memory of the physics backend, and a box
   that changes size a vector.

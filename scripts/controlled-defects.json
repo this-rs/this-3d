@@ -21454,20 +21454,6 @@
    ]
   },
   {
-   "id": "stroke-that-its-host-still-holds",
-   "issue": 209,
-   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
-   "file": "web/authoring/sculpt.js",
-   "find": "  return structuredClone(value);\n}",
-   "replace": "  return value;\n}",
-   "tests": [
-    "test/sculpt.test.mjs"
-   ],
-   "fails": [
-    "a journal makes the same figure again, at any level, from the same source and no other"
-   ]
-  },
-  {
    "id": "two-strokes-at-once",
    "issue": 209,
    "why": "A second stroke is made on what the first has not finished.",
@@ -23767,20 +23753,6 @@
    ]
   },
   {
-   "id": "sculptor-with-the-list-of-its-caller",
-   "issue": 374,
-   "why": "What a caller does with its own list of levels changes what an undo makes.",
-   "file": "web/authoring/sculpt.js",
-   "find": "  ({levels, limits, journal} = structuredClone({levels, limits, journal}));\n",
-   "replace": "",
-   "tests": [
-    "test/sculpt.test.mjs"
-   ],
-   "fails": [
-    "a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them"
-   ]
-  },
-  {
    "id": "sculptor-with-a-level-nobody-looked-at",
    "issue": 374,
    "why": "A level that is neither cut nor stroked is held to no limit.",
@@ -23851,17 +23823,87 @@
    ]
   },
   {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return detached(value, 'stroke');\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculptor-with-the-list-of-its-caller",
+   "issue": 374,
+   "why": "What a caller does with its own list of levels changes what an undo makes.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  ({levels, limits, journal} = detached({levels, limits, journal}, 'options of a sculptor'));\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them"
+   ]
+  },
+  {
    "id": "figure-of-few-faces",
    "issue": 374,
    "why": "The parts of a figure are counted with as many arguments as it has faces.",
    "file": "web/authoring/figure-asset.js",
-   "find": "slots = (mesh?.faces ?? []).reduce((most, {material = 0}) => Math.max(most, material), 0) + 1;",
-   "replace": "slots = Math.max(0, ...(mesh?.faces ?? []).map(({material = 0}) => material)) + 1;",
+   "find": "const slots = (Array.isArray(mesh?.faces) ? mesh.faces : []).reduce((most, face) => Number.isInteger(face?.material) ? Math.max(most, face.material) : most, 0) + 1;",
+   "replace": "const slots = Math.max(0, ...(Array.isArray(mesh?.faces) ? mesh.faces : []).map(face => Number.isInteger(face?.material) ? face.material : 0)) + 1;",
    "tests": [
     "test/figure-asset.test.mjs"
    ],
    "fails": [
     "a figure of as many triangles as an asset may have is made, taken apart and put together"
+   ]
+  },
+  {
+   "id": "figure-coordinates-looked-at-too-late",
+   "issue": 374,
+   "why": "The texture coordinates of a figure are read before anybody looked whether they are any.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (uv !== undefined && !(Array.isArray(uv) && uv.length === 3 && uv.every(pair => tuple(pair, 2)))) fail(`${name}: texture coordinates are two numbers a corner`);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "the surface of a figure: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "journal-copied-without-end",
+   "issue": 15,
+   "why": "A journal that is in itself without end is copied until the stack is gone.",
+   "file": "web/src/world-journal.js",
+   "find": "  journal=detached(journal,'journal');\n",
+   "replace": "  journal=structuredClone(journal);\n",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a journal: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "story-read-without-end",
+   "issue": 15,
+   "why": "A story that is in itself without end is said back until the stack is gone.",
+   "file": "web/src/narrative.js",
+   "find": "  source=detached(source,'story');\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a story: taken as it is, and refused by somebody who looked when it is not"
    ]
   }
  ]
