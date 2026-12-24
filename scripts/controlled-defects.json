@@ -22758,7 +22758,7 @@
    "issue": 15,
    "why": "A pointer goes by one shape at a time.",
    "file": "web/src/figure-bounds.js",
-   "find": "Object.assign(geometry, {boundingSphere: this.boundingSphere, boundingBox: null});",
+   "find": "  raycast(raycaster, intersects) { within(this.geometry, this.boundingSphere, () => super.raycast(raycaster, intersects)); }",
    "replace": "",
    "tests": [
     "test/figure-bounds.test.mjs"
@@ -22772,13 +22772,13 @@
    "issue": 15,
    "why": "A mesh of a class of the host is made one of ours.",
    "file": "web/src/figure-bounds.js",
-   "find": "if (!plain || Object.getPrototypeOf(mesh) !== plain.prototype) return;",
-   "replace": "if (!plain) return;",
+   "find": "    if (Object.getPrototypeOf(mesh) !== plain.prototype) return;\n",
+   "replace": "",
    "tests": [
     "test/figure-bounds.test.mjs"
    ],
    "fails": [
-    "a class of the host is left as it is, and so are a batch and what does not move"
+    "a class of the host is left as it is, and what nothing stretches has the very sphere of its geometry"
    ]
   },
   {
