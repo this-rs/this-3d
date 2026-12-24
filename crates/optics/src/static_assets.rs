@@ -1,8 +1,11 @@
 //! The catalogue of a host, for the `asset` nodes of a scene: GLBs that the cooker of this
 //! project wrote (`web/authoring/mesh-asset.js`), each under the digest that the host approved.
 use super::mesh::Source;
+use super::static_texture_budget::{DecodeBudget, PNG_WORK_BYTES};
 use super::{Geometry, MeshCache};
-use crate::texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, Sampler, Texels, Usage};
+#[cfg(test)]
+use crate::texture::MAX_BITMAP_PIXELS;
+use crate::texture::{Sampler, Texels, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
@@ -30,6 +33,55 @@ pub struct StaticAsset<'a> {
 /// point an ID at a different revision. A clone shares that geometry.
 #[derive(Clone, Default)]
 pub struct PreparedStaticAssets(BTreeMap<String, Entry>);
+
+/// Native CPU-only catalogue prepared under an explicit high-detail texture envelope.
+/// This opaque value is not a PreparedStaticAssets, cannot be passed to GPU/WASM,
+/// and does not expose a conversion or a revision/cache reuse route. The host still
+/// accounts for other catalogues, compressed inputs, geometry and render buffers.
+///
+/// ```compile_fail
+/// use this_3d_optics::{PreparedCpuHighDetailAssets, PreparedStaticAssets};
+/// fn not_a_gpu_catalogue(high: &PreparedCpuHighDetailAssets) -> &PreparedStaticAssets {
+///     high
+/// }
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+pub struct PreparedCpuHighDetailAssets {
+    inner: PreparedStaticAssets,
+    decoded_bytes: usize,
+    peak_envelope_bytes: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedCpuHighDetailAssets {
+    /// Logical RGBA8 bytes admitted by this catalogue, not RSS.
+    pub fn decoded_texture_bytes(&self) -> usize {
+        self.decoded_bytes
+    }
+
+    /// The host-selected ceiling for RGBA8 payload, raw PNG output and decoder work.
+    /// This is a conservative admission envelope, not a measured allocation peak.
+    pub fn peak_texture_envelope_bytes(&self) -> usize {
+        self.peak_envelope_bytes
+    }
+
+    /// Draw on the existing native CPU colour renderer. A fresh renderer keeps
+    /// no old scene or high-detail textures alive after this call.
+    pub fn render(&self, source: &str, width: u32, height: u32, samples: u32) -> Result<Vec<u8>> {
+        let mut renderer = crate::ColorRenderer::default();
+        let pixels = renderer
+            .render_with_assets(source, width, height, samples, &self.inner)?
+            .to_vec();
+        ensure(
+            renderer.unrendered().is_empty(),
+            &format!(
+                "CPU high-detail scene has unrendered fields: {}",
+                renderer.unrendered().join("; ")
+            ),
+        )?;
+        Ok(pixels)
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Entry {
@@ -73,9 +125,40 @@ impl PreparedStaticAssets {
         Self::default().revised(records)
     }
 
+    /// Explicit native-only opt-in for up to three full 2048² RGBA8 maps in aggregate.
+    /// The supplied host ceiling is bounded by the profile's 96 MiB PNG envelope.
+    /// The opaque result never enters the ordinary prepared catalogue, GPU, WASM
+    /// or revision path. This limit covers the texture decode envelope only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_cpu_high_detail(
+        records: &[StaticAsset<'_>],
+        peak_envelope_bytes: usize,
+    ) -> Result<PreparedCpuHighDetailAssets> {
+        let budget = DecodeBudget::native_three_2048(peak_envelope_bytes)?;
+        // A fresh catalogue only: no old/high-detail cache or revision can bypass
+        // the default admission or escape the bounded envelope of this operation.
+        let (inner, decoded_pixels) = Self::default().revised_bounded(records, budget)?;
+        Ok(PreparedCpuHighDetailAssets {
+            inner,
+            decoded_bytes: decoded_pixels
+                .checked_mul(4)
+                .ok_or("bitmap byte budget overflow")?,
+            peak_envelope_bytes,
+        })
+    }
+
     /// The catalogue that comes after this one. Every digest is verified, and only what this
     /// one does not hold yet is decoded.
     pub fn revised(&self, records: &[StaticAsset<'_>]) -> Result<Self> {
+        self.revised_bounded(records, DecodeBudget::standard())
+            .map(|(catalogue, _)| catalogue)
+    }
+
+    fn revised_bounded(
+        &self,
+        records: &[StaticAsset<'_>],
+        budget: DecodeBudget,
+    ) -> Result<(Self, usize)> {
         ensure(
             records.len() <= MAX_ASSETS,
             "catalogue entry budget exceeded",
@@ -91,7 +174,9 @@ impl PreparedStaticAssets {
                 "invalid or duplicate local asset ID",
             )?;
             ensure(record.glb.len() <= MAX_BYTES, "GLB byte budget exceeded")?;
-            bytes += record.glb.len();
+            bytes = bytes
+                .checked_add(record.glb.len())
+                .ok_or("catalogue byte budget overflow")?;
             ensure(bytes <= MAX_CATALOG_BYTES, "catalogue byte budget exceeded")?;
             ensure(
                 Sha256::digest(record.glb).as_slice() == record.sha256,
@@ -101,8 +186,12 @@ impl PreparedStaticAssets {
             let entry = match known {
                 Some(entry) => entry.clone(),
                 None => {
+                    let remaining = budget
+                        .max_pixels()
+                        .checked_sub(bitmap_pixels)
+                        .ok_or("catalogue decoded bitmap pixel budget")?;
                     let (source, bitmap) =
-                        decode_with_bitmap(record.glb, MAX_BITMAP_PIXELS - bitmap_pixels)?;
+                        decode_with_bitmap_bounded(record.glb, remaining, budget)?;
                     Entry {
                         sha256: record.sha256,
                         vertices: source.positions.len() / 3,
@@ -114,14 +203,16 @@ impl PreparedStaticAssets {
                     }
                 }
             };
-            bitmap_pixels += entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels);
+            bitmap_pixels = bitmap_pixels
+                .checked_add(entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels))
+                .ok_or("catalogue decoded bitmap pixel budget overflow")?;
             ensure(
-                bitmap_pixels <= MAX_BITMAP_PIXELS,
+                bitmap_pixels <= budget.max_pixels(),
                 "catalogue decoded bitmap pixel budget",
             )?;
             ids.insert(id.to_owned(), entry);
         }
-        Ok(Self(ids))
+        Ok((Self(ids), bitmap_pixels))
     }
 
     /// The same from the bytes that a page wrote. Of each asset, how long its ID and its GLB are, both on 32 bits, lowest
@@ -366,16 +457,23 @@ fn validate_tangents(source: &Source, tangents: &[[f64; 4]]) -> Result<()> {
     Ok(())
 }
 
-// One same-layout source image, no links or external data, no silent interpretation of metadata.
-// A bounded vetted PNG decoder does the decompression and checksum checks.
-fn bitmap(
+struct BitmapInput<'a> {
+    bytes: &'a [u8],
+    w: usize,
+    h: usize,
+    pixels: usize,
+    channels: usize,
+}
+
+// Inspect the embedded PNG header and reserve its exact payload and transient
+// envelope before calling the decoder. No bitmap allocation occurs here.
+fn bitmap_input<'a>(
     doc: &Value,
-    bin: &[u8],
+    bin: &'a [u8],
     image_index: usize,
-    usage: Usage,
-    sampler: Sampler,
     remaining_pixels: usize,
-) -> Result<Texels> {
+    budget: DecodeBudget,
+) -> Result<BitmapInput<'a>> {
     let image = doc["images"].get(image_index).ok_or("missing GLB image")?;
     keys(image, &["mimeType", "bufferView"])?;
     ensure(
@@ -398,19 +496,40 @@ fn bitmap(
     ensure(&header[8..16] == b"\0\0\0\x0dIHDR", "invalid PNG IHDR")?;
     let w = u32::from_be_bytes(header[16..20].try_into().unwrap()) as usize;
     let h = u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize;
-    ensure(
-        (1..=MAX_BITMAP_SIDE).contains(&w) && (1..=MAX_BITMAP_SIDE).contains(&h),
-        "image dimensions exceed budget",
-    )?;
-    let pixels = w * h;
-    ensure(
-        pixels <= MAX_BITMAP_PIXELS && pixels <= remaining_pixels,
-        "bitmap pixel budget",
-    )?;
+    let pixels = budget.admit_dimensions(w, h, remaining_pixels)?;
     ensure(
         header[24] == 8 && matches!(header[25], 2 | 6) && header[26..29] == [0, 0, 0],
         "unsupported PNG sample layout",
     )?;
+    let channels = if header[25] == 2 { 3 } else { 4 };
+    budget.admit_peak(remaining_pixels, pixels, channels)?;
+    Ok(BitmapInput {
+        bytes,
+        w,
+        h,
+        pixels,
+        channels,
+    })
+}
+
+// One same-layout source image, no links or external data, no silent interpretation of metadata.
+// A bounded vetted PNG decoder does the decompression and checksum checks.
+fn bitmap(
+    doc: &Value,
+    bin: &[u8],
+    image_index: usize,
+    usage: Usage,
+    sampler: Sampler,
+    remaining_pixels: usize,
+    budget: DecodeBudget,
+) -> Result<Texels> {
+    let BitmapInput {
+        bytes,
+        w,
+        h,
+        pixels,
+        channels: declared_channels,
+    } = bitmap_input(doc, bin, image_index, remaining_pixels, budget)?;
     // Deliberately narrow PNG subset: no colour profiles, extra metadata, animation or transparency metadata.
     let mut at = 8;
     let mut ended = false;
@@ -433,7 +552,7 @@ fn bitmap(
     }
     ensure(ended && at == bytes.len(), "incomplete PNG")?;
     let limits = png::Limits {
-        bytes: 32 * 1024 * 1024,
+        bytes: PNG_WORK_BYTES,
     };
     let decoder = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
     let mut reader = decoder.read_info().map_err(|e| format!("PNG: {e}"))?;
@@ -453,7 +572,10 @@ fn bitmap(
     } else {
         4
     };
-    let len = pixels * channels;
+    ensure(channels == declared_channels, "PNG channel layout mismatch")?;
+    let len = pixels
+        .checked_mul(channels)
+        .ok_or("PNG output size overflow")?;
     ensure(
         reader.output_buffer_size() == Some(len),
         "PNG output size mismatch",
@@ -489,9 +611,18 @@ fn decode(glb: &[u8]) -> Result<Source> {
     Ok(decode_with_bitmap(glb, MAX_BITMAP_PIXELS)?.0)
 }
 
+#[cfg(test)]
 fn decode_with_bitmap(
     glb: &[u8],
     remaining_pixels: usize,
+) -> Result<(Source, Option<BitmapMaterial>)> {
+    decode_with_bitmap_bounded(glb, remaining_pixels, DecodeBudget::standard())
+}
+
+fn decode_with_bitmap_bounded(
+    glb: &[u8],
+    remaining_pixels: usize,
+    budget: DecodeBudget,
 ) -> Result<(Source, Option<BitmapMaterial>)> {
     ensure(
         word(glb, 0)? == 0x4654_6c67 && word(glb, 4)? == 2 && word(glb, 8)? as usize == glb.len(),
@@ -654,10 +785,22 @@ fn decode_with_bitmap(
             mr || (metallic == 0. && roughness == 1.),
             "unsupported bitmap factors without metallicRoughnessTexture",
         )?;
+        // A high-detail asset must admit every role before any expensive PNG
+        // decode. Recheck each reservation while decoding; the default decoder
+        // retains the existing admission order and limits.
+        if budget.has_peak_envelope() {
+            let mut planned_left = remaining_pixels;
+            for index in 0..count {
+                let input = bitmap_input(&doc, bin, index, planned_left, budget)?;
+                planned_left = planned_left
+                    .checked_sub(input.pixels)
+                    .ok_or("bitmap pixel budget")?;
+            }
+        }
         let mut left = remaining_pixels;
         let mut decode = |index, usage| {
-            let t = bitmap(&doc, bin, index, usage, sampler, left)?;
-            left -= t.pixels();
+            let t = bitmap(&doc, bin, index, usage, sampler, left, budget)?;
+            left = left.checked_sub(t.pixels()).ok_or("bitmap pixel budget")?;
             Result::Ok(Arc::new(t))
         };
         let base = decode(0, Usage::Color)?;
@@ -1171,6 +1314,124 @@ mod tests {
         out.extend(0x004e_4942_u32.to_le_bytes());
         out.extend(bin);
         ("bitmap".to_string(), Sha256::digest(&out).into(), out)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_high_detail_quad() -> Row {
+        // Start from the existing admitted GLB grammar (including UVs,
+        // tangent frames and sampler). Replace the three image views with
+        // uniform, compressible native-resolution PNGs, not resampled images.
+        let row = pbr_quad(-1., [128, 128, 255, 255]);
+        let long = word(&row.2, 12).unwrap() as usize;
+        let mut doc: Value = serde_json::from_slice(&row.2[20..20 + long]).unwrap();
+        let mut bin = row.2[28 + long..].to_vec();
+        let side = 2048_usize;
+        for (role, pixel) in [[255, 0, 0, 255], [13, 64, 192, 255], [128, 128, 255, 255]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut raw = pixel.repeat(side * side);
+            // A one-texel-wide edge gives an independent native-resolution
+            // witness; it would disappear under reduction to 1024².
+            if role == 0 {
+                for row in raw.chunks_exact_mut(4 * side) {
+                    row[4 * (side - 1)..].copy_from_slice(&[0, 0, 255, 255]);
+                }
+            }
+            let mut image = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut image, side as u32, side as u32);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().unwrap();
+                writer.write_image_data(&raw).unwrap();
+                writer.finish().unwrap();
+            }
+            let at = bin.len();
+            bin.extend(&image);
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            let view = doc["images"][role]["bufferView"].as_u64().unwrap() as usize;
+            doc["bufferViews"][view] = json!({"buffer":0,"byteOffset":at,"byteLength":image.len()});
+        }
+        doc["buffers"][0]["byteLength"] = bin.len().into();
+        let mut text = doc.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = vec![];
+        for v in [
+            0x4654_6c67_u32,
+            2,
+            (28 + text.len() + bin.len()) as u32,
+            text.len() as u32,
+            0x4e4f_534a,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(text);
+        out.extend((bin.len() as u32).to_le_bytes());
+        out.extend(0x004e_4942_u32.to_le_bytes());
+        out.extend(bin);
+        ("bitmap".to_string(), Sha256::digest(&out).into(), out)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_cpu_high_detail_is_explicit_bounded_and_keeps_source_texels() {
+        let rows = [native_high_detail_quad()];
+        let records = records(&rows);
+        let glb = &rows[0].2;
+        assert!(glb.len() <= MAX_BYTES);
+        let ordinary = PreparedStaticAssets::new(&records).err().unwrap();
+        assert!(ordinary.contains("pixel budget"), "{ordinary}");
+        // The serialized catalogue entrypoint used by WASM keeps the same
+        // default: neither writing a high-detail GLB nor reusing a default
+        // prepared handle grants the native CPU capability.
+        let mut written = Vec::new();
+        written.extend((rows[0].0.len() as u32).to_le_bytes());
+        written.extend((glb.len() as u32).to_le_bytes());
+        written.extend(rows[0].1);
+        written.extend(rows[0].0.as_bytes());
+        written.extend(glb);
+        let refused = PreparedStaticAssets::default()
+            .written(&written)
+            .err()
+            .unwrap();
+        assert!(refused.contains("pixel budget"), "{refused}");
+
+        let peak = 96 * 1024 * 1024;
+        let small = PreparedStaticAssets::prepare_cpu_high_detail(&records, peak - 1)
+            .err()
+            .unwrap();
+        assert!(small.contains("peak envelope"), "{small}");
+        let prepared = PreparedStaticAssets::prepare_cpu_high_detail(&records, peak).unwrap();
+        assert_eq!(prepared.decoded_texture_bytes(), 48 * 1024 * 1024);
+        assert_eq!(prepared.peak_texture_envelope_bytes(), peak);
+        let bitmap = prepared
+            .inner
+            .get("bitmap")
+            .unwrap()
+            .bitmap
+            .as_ref()
+            .unwrap();
+        assert_eq!(bitmap.base.pixels(), 2048 * 2048);
+        assert_eq!(
+            bitmap.metallic_roughness.as_ref().unwrap().pixels(),
+            2048 * 2048
+        );
+        assert_eq!(bitmap.normal.as_ref().unwrap().pixels(), 2048 * 2048);
+        use glam::DVec3 as V;
+        assert_eq!(bitmap.base.at(1. - 1.5 / 2048., 0.5).0, V::new(1., 0., 0.));
+        assert_eq!(bitmap.base.at(1. - 0.5 / 2048., 0.5).0, V::new(0., 0., 1.));
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        let pixels = prepared.render(&input, 32, 32, 1).unwrap();
+        assert_eq!(pixels.len(), 32 * 32 * 4);
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] > p[2]));
+        let with_unrendered_label =
+            source(json!([{"id":"photo","asset":"bitmap","label":"not drawn"}]));
+        let refusal = prepared
+            .render(&with_unrendered_label, 8, 8, 1)
+            .unwrap_err();
+        assert!(refusal.contains("unrendered fields") && refusal.contains("label"));
+        // The opaque high-detail value exposes no PreparedStaticAssets handle.
     }
 
     #[test]
