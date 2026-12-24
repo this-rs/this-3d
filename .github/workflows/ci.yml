@@ -147,6 +147,7 @@ jobs:
           node scripts/load-profiles.mjs headless --profile=headless-ci
           node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null
           node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=kept --expect=fail > /dev/null
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=worlds --rounds=1 --fault=waiting --expect=fail > /dev/null
         working-directory: web
       - name: Cost of a pose, in Node and in a browser, against a budget fixed in advance
         run: |

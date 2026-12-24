@@ -1,4 +1,4 @@
-// node [--expose-gc] run.mjs [budget.json] [--profile=headless-…] [--axis=bodies,cells] [--ticks=600] [--rounds=3] [--fault=slow|kept]
+// node [--expose-gc] run.mjs [budget.json] [--profile=headless-…] [--axis=bodies,cells] [--ticks=600] [--rounds=3] [--fault=slow|kept|waiting]
 //
 // The headless side of the load budgets: every axis that has something to do without a picture, at one, two and four times, and
 // what is left after twelve worlds that were opened and closed. Prints one JSON report. With a profile, exit code 1 when a limit
@@ -50,7 +50,7 @@ report.curve = curveOf(report, wanted);
 report.memory = {resident: process.memoryUsage().rss};
 // The same worlds, each in a thread of its own.
 // A run of a few ticks is one that looks for something else: a round is enough.
-if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks, ...(ticks < 600 ? {repeat: 1} : {repeat: rounds})});
+if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks, repeat: ticks < 600 ? 1 : rounds, queue: fault === 'waiting'});
 if (profile) report.verdict = judge(report, profile, {matches: profile.matches(machine)});
 console.log(written(report));
 if (profile) process.exitCode = qualificationExit([report.verdict], {qualify: true});
