@@ -156,15 +156,8 @@ jobs:
         run: |
           if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/world-tools-browser.mjs blink --budget; else node scripts/world-tools-browser.mjs --budget; fi
         working-directory: web
-      - name: Controlled defects must be detected by their witnesses
-        run: |
-          if command -v google-chrome >/dev/null; then
-            export CHROME_PATH="$(command -v google-chrome)"
-          else
-            (cd web && npx playwright-core install --with-deps chromium)
-          fi
-          node --test scripts/check-controlled-defects.test.mjs
-          node scripts/check-controlled-defects.mjs --but-issue 390
+      - name: What runs the controlled defects
+        run: node --test scripts/check-controlled-defects.test.mjs
       - name: Mesh budget and native digest of the optics tracer under WebAssembly
         run: node web/scripts/optics-mesh-budget.mjs
       - run: |
@@ -264,6 +257,39 @@ jobs:
           name: witnesses-${{ github.job }}
           path: witnesses.json
           retention-days: 90
+  # One after the other they take an hour and a half: each of these machines has its share of them.
+  defects:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: What the witnesses are made of
+        run: |
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          for what in "" --field --optics --terrain; do bash wasm/build.sh $what; done
+          bash scripts/build-mesh-authoring.sh
+          cargo build --locked -p this-3d-mesh-edit --bin mesh-edit
+      - name: Controlled defects must be detected by their witnesses
+        run: |
+          if command -v google-chrome >/dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+          else
+            (cd web && npx playwright-core install --with-deps chromium)
+          fi
+          node scripts/check-controlled-defects.mjs --but-issue 390 --part ${{ matrix.part }}/6
+
   lab:
     runs-on: ubuntu-latest
     steps:

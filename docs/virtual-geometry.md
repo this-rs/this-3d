@@ -94,31 +94,27 @@ machine), along a walk of six seconds:
 
 | | 1280 × 720 | 1920 × 1080 | 3840 × 2160 |
 | --- | --- | --- | --- |
-| Natively, through Metal: ms a frame, when none waits for a screen | 5.3 | 7.9 | 17.8 |
-| Chrome 159: pictures a second on the screen; ms a frame when none waits | 60; 3.6 | 60; 5.5 | 41; 11.4 |
-| Firefox 162: pictures a second on the screen | 58 | 60 | 58 |
+| Chrome 159: pictures a second on the screen | 60 | 60 | 41 to 45 |
+| Firefox 162: pictures a second on the screen | 60 | 59 | 58 |
+| Chrome: ms from asking for a frame until it is done, one at a time | 6.6 | 7.4 | 13.7 |
+| Natively, through Metal: the same | 6.1 | 7.8 | 13.1 |
 | Triangles that are drawn, on the average | 199,000 | 308,000 | 627,000 |
 
-The first walk in a page is not as even, 51 pictures a second in Chrome: programs are made ready
-while it goes on. Loading and making ready took 4.2 s in Chrome from this machine's own disk, and 8.6 s in
-Firefox. With an error of a quarter of a pixel, 574,000 triangles are drawn and the walk keeps 59
-pictures a second. Safari 27.2 has WebGPU, and gives no graphics processor to a page on this
-virtual machine: no number is known for it.
+With an error of a quarter of a pixel, 573,000 triangles are drawn at 1280 × 720, and the walk
+keeps 60 pictures a second in Chrome. Loading and making ready took 4.2 s in Chrome from this
+machine's own disk, and 8.6 s in Firefox. Safari 27.2 has WebGPU, and gives no graphics processor to
+a page on this virtual machine: no number is known for it.
 
-**The same field in other engines**, on the same machine in Chrome, at 1280 × 720. They have nothing
-that cuts surfaces: each thing was given to them as seven whole meshes, the levels of the same
-cut, 266 MB, and for each the coarsest is taken whose error is no more than a pixel.
+**The same frame on that graphics processor**: Chrome, Firefox and the native host chose the same
+clusters in twenty views, to the last one, those that are hidden too; the same triangle is seen at every
+pixel, and its light is the same to 1 of 255.
 
-| | With levels made for them: pictures a second; ms a frame | Every triangle |
-| --- | --- | --- |
-| this-3d | 60; 3.6, with 199,000 triangles | the same: it is what a surface is given as |
-| Three 188 | 57.5; 10.8 (WebGL), 9.9 (WebGPU), with 4,442,000 triangles | 5 (WebGL), 7 (WebGPU) |
-| Babylon 9.40 | 60; 7.4, 10.2 | 7, 9 |
-| PlayCanvas 2.25 | 60; 7.4, 7.8 | 8, 9 |
+**The same field in other engines**, in Chrome at 1280 × 720, all by one clock
+(`experiments/engines`): ms from asking for a frame until it is done, one at a time. They have nothing
+that cuts surfaces, so each thing was given to them as seven whole meshes, the levels of the same
+cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off.
 
-So on this field nobody loses a picture who prepares levels: an M1 draws four million triangles
-in time. What is won is half of the frame or more for something else, and that nobody has to
-prepare anything, whatever the size of a single surface. `experiments/engines` has all of it.
+{BANC}
 
 **The picture**, against 36 rays of the tracer to a pixel through every triangle of a stone of
 145,000. What a pixel is off by on the average, of 255:

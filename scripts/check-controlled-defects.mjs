@@ -4,9 +4,10 @@
 // happens. A defect nobody notices, or one whose `find` text is gone, fails
 // this script.
 //
-//   node scripts/check-controlled-defects.mjs [--issue 168 | --but-issue 390] [--id geo-...]
+//   node scripts/check-controlled-defects.mjs [--issue 168 | --but-issue 390] [--id geo-...] [--part 1/6]
 //
-// Those of an issue whose witnesses need more than a machine of CI has by itself are run by the job that has it, and left out by the other.
+// Those of an issue whose witnesses need more than a machine of CI has by itself are run by the job that has it, and left out by the
+// other. One after the other they take an hour and a half: `--part` gives each of several machines its share.
 import {spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -58,6 +59,28 @@ function runTests(tests, only = []) {
   return {status: done.status, failures: failed(done.stdout ?? '')};
 }
 
+/**
+ * What the part `which` of `many` runs, from one on: a witness goes to one part with all of its defects, for it is run once without
+ * any. A command takes some ten times as long as a file of tests, and what cargo builds twice that. The heaviest go first, each to
+ * the part that has the least to do.
+ */
+export function shared(defects, which, many) {
+  if (!Number.isInteger(many) || many < 1 || !Number.isInteger(which) || which < 1 || which > many) throw new TypeError(`no part ${which} of ${many}`);
+  const witnesses = new Map(), parts = Array.from({length: many}, () => ({load: 0, defects: new Set()}));
+  for (const defect of defects) {
+    const key = (defect.tests ?? defect.command).join(' ');
+    if (!witnesses.has(key)) witnesses.set(key, {key, defects: [], each: defect.tests ? 1 : key.includes('cargo') ? 20 : 8});
+    witnesses.get(key).defects.push(defect);
+  }
+  const load = ({defects, each}) => (defects.length + 1) * each;
+  for (const witness of [...witnesses.values()].sort((a, b) => load(b) - load(a) || (a.key < b.key ? -1 : 1))) {
+    const least = parts.reduce((a, b) => b.load < a.load ? b : a);
+    least.load += load(witness);
+    for (const defect of witness.defects) least.defects.add(defect);
+  }
+  return defects.filter(defect => parts[which - 1].defects.has(defect));
+}
+
 export function check(defects, {log = () => {}} = {}) {
   const baselines = new Map(), results = [];
   for (const defect of defects) {
@@ -87,8 +110,9 @@ export function check(defects, {log = () => {}} = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const option = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
-  const issue = option('--issue'), but = option('--but-issue'), id = option('--id');
-  const selected = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && defect.issue !== Number(but) && (id === undefined || defect.id === id));
+  const issue = option('--issue'), but = option('--but-issue'), id = option('--id'), part = option('--part')?.split('/').map(Number);
+  const asked = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && defect.issue !== Number(but) && (id === undefined || defect.id === id));
+  const selected = part ? shared(asked, ...part) : asked;
   if (!selected.length) { console.error('no controlled defect selected'); process.exit(1); }
   const results = check(selected, {log: line => console.log(line)});
   const survived = results.filter(result => !result.detected);
