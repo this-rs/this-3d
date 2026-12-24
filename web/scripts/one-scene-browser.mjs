@@ -47,7 +47,9 @@ const consumer = openConsumer('one-scene'), report = {machine: machine(), three,
 try {
   const files = join(consumer.installed, 'web/examples/one-scene'), node = JSON.parse(run(process.execPath, [join(files, 'host.mjs')], consumer.project));
   same(node, node, 'Node'); check(node.refused.tick === 100 && node.refused.untouched, 'a refused batch leaves nothing: ' + JSON.stringify(node.refused));
-  tell({backend: 'Node ' + process.versions.node, numbers: 'reference', refused: node.refused.why});
+  // What was written down elsewhere, on another processor maybe.
+  for (const {tick, poses} of JSON.parse(readFileSync(join(files, 'moments.json'), 'utf8'))) { const parts = firstDivergence([poses], [node.frames[tick - 1].poses]); check(!parts, `Node here parts at tick ${tick} from what is stored, ${parts?.path}`); }
+  tell({backend: `Node ${process.versions.node}, ${process.platform} ${process.arch}`, numbers: 'reference, as stored', refused: node.refused.why});
   if (host) {
     const {spawnSync} = await import('node:child_process'), {stdout, status, stderr} = spawnSync(host, [], {input: readFileSync(join(files, 'native.json')), encoding: 'utf8', maxBuffer: 1 << 28});
     check(status === 0, 'the native host: ' + stderr);

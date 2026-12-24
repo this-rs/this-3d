@@ -5,6 +5,7 @@ import test from 'node:test';
 import {deepEqual, equal, match, ok, rejects} from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {exportWorldJournal, replayWorldJournal} from '@this-rs/3d';
 import {createWorld} from '@this-rs/3d/world';
 import {firstDivergence} from '@this-rs/3d/world-inspect';
 import {axes, pixel, tips, wrong} from '../examples/one-scene/by-hand.mjs';
@@ -53,6 +54,11 @@ test('a batch that is refused leaves the tick, the journal and the checkpoint as
 test('its journal and its checkpoint give the same run again', async t => {
   const told = await ran(t), journal = told.world.journal(); equal(journal.length, TICKS);
   const again = await ran(t, asked(journal, told.told)); equal(firstDivergence(silent(told.frames), again.frames), null); deepEqual(again.world.journal(), journal);
+  // As a file that anyone may keep, by the public way: the same receipts, and the same places at the end.
+  const kept = JSON.stringify(exportWorldJournal(told.world)), replay = text => approve(bytes).then(assetCatalog => replayWorldJournal(told.told.world, JSON.parse(text), {assetCatalog}));
+  const {report: {firstReceiptDifference, finalMatches, tick}} = await replay(kept); deepEqual([firstReceiptDifference, finalMatches, tick], [null, true, TICKS]);
+  // One push that is not the one of that run, or a batch that was not taken: it is not that run.
+  await rejects(replay(kept.replace('"torque":[300,0,0]', '"torque":[299,0,0]')), /diverged/); await rejects(replay(kept.replace(/,"spawns":\[[^\]]*\]/, '')), /diverged|stale|Unknown|Invalid/);
   // Half of it, written as text, and the other half from there, in a world that never saw the first.
   const half = await ran(t, fixture(), {until: 120}), world = await open(told.told, await approve(bytes), readBack(write(half.world.checkpoint()))); t.after(() => world.dispose());
   const rest = play(world, told.told); equal(rest.frames.length, 120); equal(firstDivergence([...half.frames, ...rest.frames], told.frames), null); deepEqual(rest.rays, told.rays);
