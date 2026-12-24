@@ -36,12 +36,18 @@ pub struct OpticsView {
     width: ArcRwSignal<u32>,
     height: ArcRwSignal<u32>,
     samples: Option<ArcRwSignal<u32>>,
+    time: ArcRwSignal<f64>,
 }
 
 #[cfg(feature = "gpu")]
 #[wasm_bindgen]
 impl OpticsView {
+    /// `time` is the moment that the picture is of, in seconds, zero unless it is told.
     #[wasm_bindgen(constructor)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what a view is told, one by one, from JavaScript"
+    )]
     pub fn new(
         host: web_sys::HtmlElement,
         json: String,
@@ -50,6 +56,7 @@ impl OpticsView {
         samples: u32,
         raster: bool,
         three: js_sys::Function,
+        time: Option<f64>,
     ) -> Self {
         let backend = if raster {
             Backend::Three
@@ -60,14 +67,16 @@ impl OpticsView {
         let width = ArcRwSignal::new(width);
         let height = ArcRwSignal::new(height);
         let samples = ArcRwSignal::new(if raster { 1 } else { samples });
+        let time = ArcRwSignal::new(time.unwrap_or(0.));
         let owner = mount_to(host, {
             let source = source.clone();
             let width = width.clone();
             let height = height.clone();
             let samples = samples.clone();
+            let time = time.clone();
             move || {
                 view! {
-                    <SceneView source=source width=width height=height samples=samples
+                    <SceneView source=source width=width height=height samples=samples time=time
                         backend=backend three=three />
                 }
                 .into_any()
@@ -79,17 +88,19 @@ impl OpticsView {
             width,
             height,
             samples: (!raster).then_some(samples),
+            time,
         }
     }
 
     /// SceneView coalesces these writes. Read its canvas in the next browser task.
-    pub fn update(&self, json: String, width: u32, height: u32, samples: u32) {
+    pub fn update(&self, json: String, width: u32, height: u32, samples: u32, time: Option<f64>) {
         self.source.set(json);
         self.width.set(width);
         self.height.set(height);
         if let Some(signal) = &self.samples {
             signal.set(samples);
         }
+        self.time.set(time.unwrap_or(0.));
     }
 }
 

@@ -1044,8 +1044,8 @@
    "issue": 172,
    "why": "An effect switched off is drawn all the same.",
    "file": "web/src/scene-effects.js",
-   "find": "item.object.visible=spec.enabled!==false;",
-   "replace": "item.object.visible=true;",
+   "find": "{name: spec.id, visible: spec.enabled !== false}",
+   "replace": "{name: spec.id, visible: true}",
    "command": [
     "node",
     "scripts/render-colour-browser.mjs",
@@ -8405,8 +8405,8 @@
    "issue": 315,
    "why": "The limit is shared without regard to who comes first.",
    "file": "web/src/scene-effects.js",
-   "find": "sim:normalizeParticles(e),priority:e.priority}",
-   "replace": "sim:normalizeParticles(e)}",
+   "find": "sim: normalizeParticles(e), priority: e.priority}",
+   "replace": "sim: normalizeParticles(e)}",
    "tests": [
     "test/scene-effects.test.mjs"
    ],
@@ -8419,8 +8419,8 @@
    "issue": 315,
    "why": "An emitter that is off takes its share of the limit.",
    "file": "web/src/scene-effects.js",
-   "find": "e=>e.kind==='particles'&&e.enabled!==false",
-   "replace": "e=>e.kind==='particles'",
+   "find": "e => e.kind === 'particles' && e.enabled !== false",
+   "replace": "e => e.kind === 'particles'",
    "tests": [
     "test/scene-effects.test.mjs"
    ],
@@ -16575,8 +16575,8 @@
    "issue": 364,
    "why": "A metal under a sky that lights shows it once as a mirror and once as a surface.",
    "file": "crates/optics/src/trace.rs",
-   "find": "            if back.max_element() > 0. && !open() {",
-   "replace": "            if back.max_element() > 0. {",
+   "find": "                    * if open() {",
+   "replace": "                    * if false && open() {",
    "command": [
     "cargo",
     "test",
@@ -17122,8 +17122,8 @@
    "issue": 364,
    "why": "A veil on the page is mixed with colours that are made for the screen.",
    "file": "web/src/scene-v2.js",
-   "find": "    if(!finished&&!(mixes&&veils.show()))return null;",
-   "replace": "    if(!finished)return null;",
+   "find": "    if(!finished&&!apart&&!(mixes&&veils.show()))return null;",
+   "replace": "    if(!finished&&!apart)return null;",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17227,7 +17227,7 @@
    "id": "rays-tree-without-a-bottom",
    "issue": 364,
    "why": "A tree of the page goes deeper than what a ray keeps in mind.",
-   "file": "web/src/rays-scene.js",
+   "file": "web/src/rays-sheet.js",
    "find": "if (many <= most * 2 ** (DEEP - 1 - deep)) for",
    "replace": "for",
    "tests": [
@@ -17270,8 +17270,8 @@
    "issue": 364,
    "why": "To the rays of a page a lamp stays as it was at first.",
    "file": "web/src/rays-scene.js",
-   "find": "      told.push(...lamps.flat(2));\n",
-   "replace": "",
+   "find": "told.push(...lamps.flat(2), ...rims",
+   "replace": "told.push(...rims",
    "tests": [
     "test/rays.test.mjs"
    ],
@@ -17510,8 +17510,8 @@
    "issue": 364,
    "why": "In the shader light that goes from one clear body to another goes through air.",
    "file": "web/src/rays-shader.js",
-   "find": "int looks = m.glass > 0. && raMany.y > 1 ? 3",
-   "replace": "int looks = m.glass > 1. && raMany.y > 1 ? 3",
+   "find": "& RA_GLASS) != 0 && raMany.y > 1 ? 3",
+   "replace": "& RA_GLASS) != 0 && raMany.y > 999 ? 3",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -17833,8 +17833,8 @@
    "issue": 364,
    "why": "On the page a clear body is not there for an eye that is in it.",
    "file": "web/src/rays-three.js",
-   "find": "if (!raHolds(s, eye + along * low)) discard;",
-   "replace": "discard;",
+   "find": "if (!raHolds(s, eye + along * low)) return false;",
+   "replace": "return false;",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -18182,18 +18182,18 @@
   {
    "id": "traced-finishes-by-the-depth-of-triangles",
    "issue": 364,
-   "why": "On the page the rays do not say how far what they meet is.",
+   "why": "On the page the rays leave the depth of the triangles that stand for what they meet.",
    "file": "web/src/rays-three.js",
    "find": "    gl_FragDepth = isOrthographic",
-   "replace": "    gl_FragDepth = gl_FragCoord.z + 0. * isOrthographic",
+   "replace": "    gl_FragDepth = true ? gl_FragCoord.z : isOrthographic",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
-    "--only=finish-occlusion",
+    "--only=finish-hill",
     "--ways=traced"
    ],
    "fails": [
-    "{\"frame\":\"finish-occlusion, traced"
+    "{\"frame\":\"finish-hill\""
    ]
   },
   {
@@ -18641,6 +18641,1460 @@
    ],
    "fails": [
     "{\"frame\":\"tones-aces, by the view"
+   ]
+  },
+  {
+   "id": "page-squares-as-they-are-sent",
+   "issue": 364,
+   "why": "On the page a spark that is further is drawn over one that is nearer.",
+   "file": "web/src/scene-effects.js",
+   "find": "if (mixes || cuts.length) {",
+   "replace": "if (cuts.length) {",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "the squares of all that sends some are drawn from the furthest on, in as many parts as there is something between them"
+   ]
+  },
+  {
+   "id": "page-squares-all-at-once",
+   "issue": 364,
+   "why": "On the page the sparks before a veil are drawn with those behind it.",
+   "file": "web/src/scene-effects.js",
+   "find": "[...cuts].sort((a, b) => b - a).concat(-Infinity)",
+   "replace": "[-Infinity]",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "the squares of all that sends some are drawn from the furthest on, in as many parts as there is something between them"
+   ]
+  },
+  {
+   "id": "page-water-apart-for-nobody",
+   "issue": 364,
+   "why": "The page draws its water apart where rays draw the picture.",
+   "file": "web/src/scene-effects.js",
+   "find": "if (disposed || !drawn.visible && !items.some(item => item.lettered && item.shows)) return;",
+   "replace": "if (disposed) return;",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "water is drawn apart where something may be under it, and by nobody where rays go through it by themselves"
+   ]
+  },
+  {
+   "id": "rays-effects-as-they-were",
+   "issue": 364,
+   "why": "To the rays of a page the effects stay as they were at first.",
+   "file": "web/src/rays-scene.js",
+   "find": "{ crossed(); return features; }",
+   "replace": "return features;",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rays-mark-of-another-size",
+   "issue": 364,
+   "why": "To the rays of a page a mark that is stretched is as large as it says.",
+   "file": "web/src/rays-layers.js",
+   "find": "x = axis(matrix, 0, w), y = axis(matrix, 1, h)",
+   "replace": "x = axis(matrix, 0), y = axis(matrix, 1)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rust-gpu-effects-of-no-moment",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not say of which moment its effects are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "scene.moment(seconds, &mut places.0);",
+   "replace": "scene.moment(0. * seconds, &mut places.0);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-trail-as-seen-as-it-was",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not say how much of a trail is to be seen.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "let left = *fades * effect.opacity;",
+   "replace": "let left = *fades;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-rim-around-another",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path puts a rim around the next thing.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "[(shell - 1) as f64, 0., 0., says(5, 0)]",
+   "replace": "[shell as f64, 0., 0., says(5, 0)]",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-same-picture-of-other-effects",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path keeps a picture whose effects have moved.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "self.effects == other.effects && ours.items == theirs.items && still",
+   "replace": "self.effects == other.effects && ours.items.len() == theirs.items.len()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_view_that_is_kept_shows_its_effects_as_one_that_is_drawn_anew"
+   ]
+  },
+  {
+   "id": "tracer-effects-in-the-order-of-the-document",
+   "issue": 364,
+   "why": "To the tracer what comes first in a document is over the rest.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "met.sort_by(|a, b| a.t.total_cmp(&b.t).then(b.rank.cmp(&a.rank)));",
+   "replace": "met.sort_by_key(|a| a.rank);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "what_is_nearer_is_over_what_is_further_whatever_comes_first_in_the_document"
+   ]
+  },
+  {
+   "id": "tracer-first-of-two-is-over-the-other",
+   "issue": 364,
+   "why": "To the tracer, of two effects in one place the first one is over the other.",
+   "file": "crates/optics/src/layers.rs",
+   "find": ".then(b.rank.cmp(&a.rank))",
+   "replace": ".then(a.rank.cmp(&b.rank))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "what_is_nearer_is_over_what_is_further_whatever_comes_first_in_the_document"
+   ]
+  },
+  {
+   "id": "tracer-mist-over-all-that-is-in-it",
+   "issue": 364,
+   "why": "To the tracer what stands in a mist is behind all of it.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "                }) => *t,\n                _ => high,",
+   "replace": "                }) => high.max(*t),\n                _ => high,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "mist_hides_by_how_much_of_it_there_is_on_the_way"
+   ]
+  },
+  {
+   "id": "tracer-mist-by-the-metres-of-the-world",
+   "issue": 364,
+   "why": "To the tracer a mist that is stretched holds more.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "thick: thick.map(|v| v * unit),",
+   "replace": "thick,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "mist_hides_by_how_much_of_it_there_is_on_the_way"
+   ]
+  },
+  {
+   "id": "tracer-water-from-below",
+   "issue": 364,
+   "why": "The tracer sees waves from under water.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "(front && t >= low && t < high)",
+   "replace": "((front || !front) && t >= low && t < high)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "still_water_mirrors_the_sky_and_shows_its_deep"
+   ]
+  },
+  {
+   "id": "tracer-sea-as-deep-from-any-side",
+   "issue": 364,
+   "why": "To the tracer the way down through water is as long from the side as from above.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "(self.depth / c * 0.35)",
+   "replace": "(self.depth * 0.35)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "still_water_mirrors_the_sky_and_shows_its_deep"
+   ]
+  },
+  {
+   "id": "tracer-rim-that-hides",
+   "issue": 364,
+   "why": "The rims of the tracer hide what is behind them.",
+   "file": "crates/optics/src/authored.rs",
+   "find": "(\"#66ccff\", true)",
+   "replace": "(\"#66ccff\", false)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_rim_shows_where_its_shell_turns_away"
+   ]
+  },
+  {
+   "id": "tracer-sign-that-does-not-turn",
+   "issue": 364,
+   "why": "In the mirrors of the tracer a sign looks at the picture.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "let (normal, across, up) = if straight {",
+   "replace": "let (normal, across, up) = if straight || low < high {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_ray_that_was_turned_goes_through_effects_as_well"
+   ]
+  },
+  {
+   "id": "tracer-effects-in-clear-air",
+   "issue": 364,
+   "why": "A body takes nothing of the light of what is in it.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "sum += left * light * share * dims(t);",
+   "replace": "sum += left * light * share * dims(low.max(t - t));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_ray_that_was_turned_goes_through_effects_as_well"
+   ]
+  },
+  {
+   "id": "tracer-trail-that-stays-wide",
+   "issue": 364,
+   "why": "The trails of the tracer do not get thinner where they are older.",
+   "file": "crates/optics/src/particles.rs",
+   "find": "side * (width / 2. * fades)",
+   "replace": "side * (width / 2.)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_trail_is_as_wide_and_as_seen_as_it_is_young"
+   ]
+  },
+  {
+   "id": "tracer-sparks-without-their-budget",
+   "issue": 364,
+   "why": "The emitters of the tracer send all that they ask for.",
+   "file": "crates/optics/src/authored.rs",
+   "find": "share(&mut emitters, budget as u32);",
+   "replace": "share(&mut emitters, u32::MAX.max(budget as u32));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "page-effects-through-no-mist",
+   "issue": 364,
+   "why": "On the page what stands in a mist is over all of it.",
+   "file": "web/src/scene-effects.js",
+   "find": "vec4(front.a * sent.rgb + (adds ? vec3(0.) : front.rgb), 1.)",
+   "replace": "vec4(sent.rgb, 1.)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-mist",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-mist\""
+   ]
+  },
+  {
+   "id": "page-mist-that-comes-with-what-adds",
+   "issue": 364,
+   "why": "On the page light that comes on top of a mist brings that of the mist again.",
+   "file": "web/src/scene-effects.js",
+   "find": "(adds ? vec3(0.) : front.rgb)",
+   "replace": "front.rgb",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-mist",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-mist\""
+   ]
+  },
+  {
+   "id": "page-mist-through-walls",
+   "issue": 364,
+   "why": "On the page mist goes on behind what stands in it.",
+   "file": "web/src/scene-effects.js",
+   "find": "return d < 1. ? fxAway(d, eye) : 1e9;",
+   "replace": "return 1e9;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mist",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mist\""
+   ]
+  },
+  {
+   "id": "page-nothing-under-water",
+   "issue": 364,
+   "why": "On the page what is under water is seen as if there was none.",
+   "file": "web/src/scene-effects.js",
+   "find": "shared.uniforms.uWet.value = true;",
+   "replace": "shared.uniforms.uWet.value = false;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-under-water",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-under-water\""
+   ]
+  },
+  {
+   "id": "page-mark-over-what-stands-on-it",
+   "issue": 364,
+   "why": "On the page a mark on the floor is drawn over the foot of what stands there.",
+   "file": "web/src/scene-effects.js",
+   "find": "polygonOffsetFactor: -.125,",
+   "replace": "polygonOffsetFactor: -4,",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-laid",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-laid\""
+   ]
+  },
+  {
+   "id": "page-light-that-adds-and-hides",
+   "issue": 364,
+   "why": "On the page what is told to come on top of what is behind hides it.",
+   "file": "web/src/scene-effects.js",
+   "find": "* sent.a, adds ? 0. : sent.a);",
+   "replace": "* sent.a, sent.a);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks\""
+   ]
+  },
+  {
+   "id": "page-trail-that-stays-wide",
+   "issue": 364,
+   "why": "On the page a trail does not get thinner where it is older.",
+   "file": "web/src/scene-effects.js",
+   "find": "* width / 2 * fades",
+   "replace": "* width / 2",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-trail",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-trail\""
+   ]
+  },
+  {
+   "id": "page-sign-as-large-whatever-its-node",
+   "issue": 364,
+   "why": "On the page a sign on something that is stretched is as large as the document says.",
+   "file": "web/src/scene-effects.js",
+   "find": "long.setFromMatrixColumn(handle.matrixWorld, k).length() * size / 2",
+   "replace": "size / 2",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-signs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-signs\""
+   ]
+  },
+  {
+   "id": "page-sparks-of-colours-as-light",
+   "issue": 364,
+   "why": "On the page the colour of a spark, as a screen shows it, is taken for light.",
+   "file": "web/src/scene-effects.js",
+   "find": "const linear = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;",
+   "replace": "const linear = c => c;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-beads",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-beads\""
+   ]
+  },
+  {
+   "id": "page-arrow-that-is-round",
+   "issue": 364,
+   "why": "On the page the head of an arrow looks aside only, as its shaft does.",
+   "file": "web/src/scene-v2.js",
+   "find": "up=(a-b)/long,rows",
+   "replace": "up=0,rows",
+   "tests": [
+    "test/scene-primitives.test.mjs"
+   ],
+   "fails": [
+    "Three draws every primitive at the contract extents, pivot, axes, normals and UV range"
+   ]
+  },
+  {
+   "id": "effect-star-of-four-branches",
+   "issue": 364,
+   "why": "A star has four branches.",
+   "file": "web/src/effects-shader.js",
+   "find": "cos(atan(q.y, q.x) * 2.5)",
+   "replace": "cos(atan(q.y, q.x) * 2.)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-signs",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-signs, by the view"
+   ]
+  },
+  {
+   "id": "effect-smoke-of-one-shape",
+   "issue": 364,
+   "why": "All the puffs of a smoke have one shape.",
+   "file": "web/src/effects-shader.js",
+   "find": "fxCloud(q * 2.5 + seed * 7.)",
+   "replace": "fxCloud(q * 2.5)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs\""
+   ]
+  },
+  {
+   "id": "effect-mist-as-thick-everywhere",
+   "issue": 364,
+   "why": "A mist is as thick here as there.",
+   "file": "web/src/effects-shader.js",
+   "find": "1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.)",
+   "replace": "1.",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mist",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mist, by the view"
+   ]
+  },
+  {
+   "id": "effect-mist-without-its-shafts",
+   "issue": 364,
+   "why": "No light falls through a mist.",
+   "file": "web/src/effects-shader.js",
+   "find": "1. + m.shafts * 3. * facing",
+   "replace": "1. + 0. * facing",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mist",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mist\""
+   ]
+  },
+  {
+   "id": "effect-mist-to-its-end",
+   "issue": 364,
+   "why": "What stands in a mist is seen through all of it.",
+   "file": "web/src/effects-shader.js",
+   "find": "fxUntil(piece.x) - fxUntil(piece.y)",
+   "replace": "-fxUntil(1e9)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-mist",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-mist, by the view"
+   ]
+  },
+  {
+   "id": "effect-sea-under-an-even-sky",
+   "issue": 364,
+   "why": "Water mirrors a sky of one colour.",
+   "file": "web/src/effects-shader.js",
+   "find": "sky = mix(s.horizon, s.sky, clamp(reflect(-v, n).y, 0., 1.));",
+   "replace": "sky = s.sky;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-water",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-water\""
+   ]
+  },
+  {
+   "id": "effect-sea-that-hides-as-much-from-any-side",
+   "issue": 364,
+   "why": "Water that is seen from its side hides no more than from above.",
+   "file": "web/src/effects-shader.js",
+   "find": "mix(s.opacity * (1. - .6 * left.g), 1., f)",
+   "replace": "s.opacity * (1. - .6 * left.g)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-water-level",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-water-level, by the view"
+   ]
+  },
+  {
+   "id": "effect-foam-that-stands-still",
+   "issue": 364,
+   "why": "Foam does not move.",
+   "file": "web/src/effects-shader.js",
+   "find": "place.xz * 3. + s.time * .2",
+   "replace": "place.xz * 3.",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-water",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-water\""
+   ]
+  },
+  {
+   "id": "effect-rim-of-one-power",
+   "issue": 364,
+   "why": "A rim is as wide whatever its power.",
+   "file": "web/src/effects-shader.js",
+   "find": "pow(1. - min(abs(cosine), 1.), power)",
+   "replace": "(1. - min(abs(cosine), 1.))",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-rims",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-rims, by the view"
+   ]
+  },
+  {
+   "id": "rays-square-that-does-not-turn",
+   "issue": 364,
+   "why": "In a mirror a sign looks at the picture, and not at whoever looks.",
+   "file": "web/src/rays-shader.js",
+   "find": "across = wide > 0. ? side * inversesqrt(wide) : raRight;\n              normal = r.along;",
+   "replace": "across = raRight;\n              normal = raFront;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mirrored",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mirrored, by the view"
+   ]
+  },
+  {
+   "id": "rays-what-adds-hides",
+   "issue": 364,
+   "why": "To a ray what is told to come on top of what is behind hides it.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (!adds) p.worth *= 1. - sent.a;",
+   "replace": "p.worth *= 1. - sent.a;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-laid",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-laid, by the view"
+   ]
+  },
+  {
+   "id": "rays-mist-over-all-that-is-in-it",
+   "issue": 364,
+   "why": "To a ray what stands in a mist is behind all of it.",
+   "file": "web/src/rays-shader.js",
+   "find": "float until = met && !fog ? found.t : reach.y;",
+   "replace": "float until = reach.y;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-together",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-together, by the view"
+   ]
+  },
+  {
+   "id": "rays-one-side-of-a-shell",
+   "issue": 364,
+   "why": "To a ray a shell has one side that looks its way.",
+   "file": "web/src/rays-shader.js",
+   "find": "item < last.solid ? last.t : last.t + hair",
+   "replace": "item < last.solid ? last.t : item == last.solid ? RA_FAR : last.t + hair",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-shell-of-an-arrow",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-shell-of-an-arrow, by the view"
+   ]
+  },
+  {
+   "id": "rays-water-from-below",
+   "issue": 364,
+   "why": "A ray that comes from under water sees its waves.",
+   "file": "web/src/rays-shader.js",
+   "find": "t, place, front) && front && t >= low && t < high;",
+   "replace": "t, place, front) && t >= low && t < high;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-water-from-below",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-water-from-below, by the view"
+   ]
+  },
+  {
+   "id": "rays-effects-before-the-first-surface-alone",
+   "issue": 364,
+   "why": "Past a veil a ray goes through nothing.",
+   "file": "web/src/rays-shader.js",
+   "find": "        if (p.fan == 0) {\n          last.t",
+   "replace": "        if (p.fan == 0 && seen) {\n          last.t",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-past-a-veil",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-past-a-veil, by the view"
+   ]
+  },
+  {
+   "id": "rays-water-as-far-as-its-floor",
+   "issue": 364,
+   "why": "What comes after a picture takes water for as far as what is under it.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (wet && seen) raWater = min(raWater, found.t);",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-finished",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-finished, by the view"
+   ]
+  },
+  {
+   "id": "traced-effects-over-surfaces-alone",
+   "issue": 364,
+   "why": "On the page rays go through effects where there is a surface behind them only.",
+   "file": "web/src/rays-three.js",
+   "find": "if (!over || !effects.kinds.size) return;",
+   "replace": "return;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mirrored-water",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mirrored-water\""
+   ]
+  },
+  {
+   "id": "traced-effects-twice",
+   "issue": 364,
+   "why": "On the page what the rays go through is drawn over them as well.",
+   "file": "web/src/rays-three.js",
+   "find": "hidden.set(object, object.visible); object.visible = false;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs, traced"
+   ]
+  },
+  {
+   "id": "view-trail-of-one-place",
+   "issue": 364,
+   "why": "In a view a trail forgets where its node was.",
+   "file": "web/src/optics-gpu.js",
+   "find": "built.effects?.remember(places); ",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-trail",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-trail, by the view"
+   ]
+  },
+  {
+   "id": "tracer-one-side-of-a-shell",
+   "issue": 364,
+   "why": "To the tracer a shell has one side that looks at the eye.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "if !matches!(item, Item::Rim) {",
+   "replace": "if !matches!(item, Item::Rim) || low < high {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "tracer-sparks-of-another-page",
+   "issue": 364,
+   "why": "The tracer draws the rank of a spark that comes after four thousand million others otherwise than a page.",
+   "file": "crates/optics/src/particles.rs",
+   "find": "k.rem_euclid(4_294_967_296.) as u32",
+   "replace": "k as u32",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "particles::"
+   ],
+   "fails": [
+    "the_draws_are_those_of_a_page_whatever_their_rank"
+   ]
+  },
+  {
+   "id": "tracer-effects-that-do-not-change",
+   "issue": 364,
+   "why": "The view that is kept says that a mist is what it was.",
+   "file": "crates/optics/src/layers.rs",
+   "find": "            Kind::Decal { .. } | Kind::Sign { .. } | Kind::Rim { .. }\n",
+   "replace": "            Kind::Decal { .. } | Kind::Sign { .. } | Kind::Rim { .. } | Kind::Mist(..)\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "effects"
+   ],
+   "fails": [
+    "a_view_that_is_kept_shows_its_effects_as_one_that_is_drawn_anew"
+   ]
+  },
+  {
+   "id": "page-rim-of-something-flat-lost",
+   "issue": 364,
+   "why": "On the page the rim of a card is hidden by the card.",
+   "file": "web/src/scene-effects.js",
+   "find": "polygonOffsetFactor: 0, polygonOffsetUnits: -4",
+   "replace": "polygonOffsetFactor: 0, polygonOffsetUnits: 4000",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-shells",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-shells\""
+   ]
+  },
+  {
+   "id": "page-samples-of-the-scene-before",
+   "issue": 364,
+   "why": "A scene that looks at one place of a pixel looks at four on a canvas that has served.",
+   "file": "web/src/scene-v2.js",
+   "find": "apart=samples===1?context.getContextAttributes?.()?.antialias===true:",
+   "replace": "apart=samples===1?false:",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=samples",
+    "--ways=screen"
+   ],
+   "fails": [
+    "a scene is looked at in as many places of a pixel as it asks for"
+   ]
+  },
+  {
+   "id": "page-arrow-whose-point-is-a-fan",
+   "issue": 364,
+   "why": "On the page the head of an arrow is cut from its foot to its point at once.",
+   "file": "web/src/scene-v2.js",
+   "find": "rows=out>0&&b===0?6:1",
+   "replace": "rows=1",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-shell-of-an-arrow",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-shell-of-an-arrow\""
+   ]
+  },
+  {
+   "id": "page-samples-of-the-first-scene",
+   "issue": 364,
+   "why": "A scene that looks at four places of a pixel looks at one on a canvas that was first asked for one.",
+   "file": "web/src/scene-v2.js",
+   "find": ":firstAsked.get(context)===1;",
+   "replace": ":false;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=samples",
+    "--ways=screen"
+   ],
+   "fails": [
+    "a scene is looked at in as many places of a pixel as it asks for"
+   ]
+  },
+  {
+   "id": "rays-effects-behind-walls",
+   "issue": 364,
+   "why": "A ray goes through what is behind the wall that it meets.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (asks > RA_LAMP && h.solid >= 0) reach.y = h.t;",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-mist",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-mist, by the view"
+   ]
+  },
+  {
+   "id": "rays-effects-in-clear-air",
+   "issue": 364,
+   "why": "A body that a ray is in takes nothing of the light of what is in it.",
+   "file": "web/src/rays-shader.js",
+   "find": "sent.rgb * sent.a * exp(-(found.t - reach.x) * takes)",
+   "replace": "sent.rgb * sent.a",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-glass",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-glass, by the view"
+   ]
+  },
+  {
+   "id": "page-mist-before-its-veils",
+   "issue": 364,
+   "why": "On the page mist is drawn before a veil that is behind it.",
+   "file": "web/src/scene-effects.js",
+   "find": "const first = !veils.length,",
+   "replace": "const first = true,",
+   "tests": [
+    "test/scene-effects.test.mjs"
+   ],
+   "fails": [
+    "mist and water come before the rest, unless a veil has to be put between them, and each thing is told of those that have"
+   ]
+  },
+  {
+   "id": "page-waves-behind-waves",
+   "issue": 364,
+   "why": "On the page the waves behind a wave are seen through it.",
+   "file": "web/src/scene-effects.js",
+   "find": "put(told, -3, at);",
+   "replace": "put(told, 2, at);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-water-along",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-water-along\""
+   ]
+  },
+  {
+   "id": "rays-squares-of-the-place-beside",
+   "issue": 364,
+   "why": "A pixel goes through the squares of the part of the picture beside its own.",
+   "file": "web/src/rays-shader.js",
+   "find": "ivec2(raSpot * vec2(raPlaces.yz))",
+   "replace": "ivec2(raSpot * vec2(raPlaces.yz) + vec2(1., 0.))",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "rays-squares-over-all-else",
+   "issue": 364,
+   "why": "To a ray the sparks behind a pane, a rim or a wave are before them.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (t > until || t == until && (!met || item < found.solid)) break;",
+   "replace": "if (t > reach.y) break;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-together",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-together, by the view"
+   ]
+  },
+  {
+   "id": "rays-first-of-two-is-over-the-other",
+   "issue": 364,
+   "why": "To a ray, of a sign and a mark that are as far, the first in the document is over the other.",
+   "file": "web/src/rays-shader.js",
+   "find": "(!met || item < found.solid)) break;",
+   "replace": "(!met || item > found.solid)) break;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-as-far",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-as-far, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-through-no-mist",
+   "issue": 364,
+   "why": "The sparks that stand in a mist are seen by a ray as if it were behind them.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (misty) { raVeil(vec2(since, t), reach.x, takes, light, p.worth); since = t; }",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-mist",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-mist, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-that-add-and-hide",
+   "issue": 364,
+   "why": "To a ray as the eye sent it, sparks told to come on top of what is behind hide it.",
+   "file": "web/src/rays-shader.js",
+   "find": "if ((int(a.w) & RA_ADDS) == 0) p.worth *= 1. - share;",
+   "replace": "p.worth *= 1. - share;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-in-clear-air",
+   "issue": 364,
+   "why": "A body that the eye is in takes nothing of the light of the sparks that are in it.",
+   "file": "web/src/rays-shader.js",
+   "find": "light += p.worth * e.rgb * share * exp(-(t - reach.x) * takes);",
+   "replace": "light += p.worth * e.rgb * share;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-glass",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-glass, by the view"
+   ]
+  },
+  {
+   "id": "rays-squares-met-twice",
+   "issue": 364,
+   "why": "A ray as the eye sent it finds the squares under its tree again.",
+   "file": "web/src/rays-layers.js",
+   "find": "const rest = over(others), all =",
+   "replace": "const rest = over(Array.from({length: many}, (_, k) => k)), all =",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs, by the view"
+   ]
+  },
+  {
+   "id": "view-another-shape-of-picture",
+   "issue": 364,
+   "why": "The view that has no Three says where a spark is in a picture that is as wide as it is high.",
+   "file": "web/src/optics-gpu.js",
+   "find": "camera.aspect = width / height;",
+   "replace": "camera.aspect = 1;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "traced-squares-of-another-pixel",
+   "issue": 364,
+   "why": "On the page the rays of a pixel go through the squares of one that is a tenth nearer to the corner.",
+   "file": "web/src/rays-three.js",
+   "find": "raSpot = at / raPort.zw;",
+   "replace": "raSpot = .9 * at / raPort.zw;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, traced"
+   ]
+  },
+  {
+   "id": "page-noise-of-another-picture",
+   "issue": 364,
+   "why": "The picture that the page reads its noise from is not that of the tracer.",
+   "file": "web/src/effects-shader.js",
+   "find": "bytes[256 * y + x] = mixed(x ^ row) >>> 24;",
+   "replace": "bytes[256 * y + x] = mixed(x ^ row) >>> 16;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs\""
+   ]
+  },
+  {
+   "id": "page-noise-in-steps",
+   "issue": 364,
+   "why": "The page goes from one number of the noise to the next at once.",
+   "file": "web/src/scene-effects.js",
+   "find": "magFilter: LinearFilter, minFilter: LinearFilter, needsUpdate: true}) : null;",
+   "replace": "needsUpdate: true}) : null;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs\""
+   ]
+  },
+  {
+   "id": "rays-squares-from-the-furthest-on",
+   "issue": 364,
+   "why": "The lists of a place start with what is furthest.",
+   "file": "web/src/rays-layers.js",
+   "find": "keys[k] = -seen[squares.length - 1 - k][2];",
+   "replace": "keys[k] = seen[squares.length - 1 - k][2];",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-squares-as-they-are-sent",
+   "issue": 364,
+   "why": "Of two squares that are as far the first in the document is over the other.",
+   "file": "web/src/rays-layers.js",
+   "find": "const k = squares.length - 1 - order[n]",
+   "replace": "const k = order[n]",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-squares-by-their-middle",
+   "issue": 364,
+   "why": "A square is in the place of its middle alone.",
+   "file": "web/src/rays-layers.js",
+   "find": "Math.floor((middle - half + 1) / 2 * count - AROUND)",
+   "replace": "Math.floor((middle + 1) / 2 * count - AROUND)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-level-squares-as-if-by-a-lens",
+   "issue": 364,
+   "why": "To level rays a square that is twice as far takes half of the picture.",
+   "file": "web/src/rays-layers.js",
+   "find": "far = p[11] * z + p[15];",
+   "replace": "far = -z;",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-places-of-no-moment",
+   "issue": 364,
+   "why": "The places of the picture stay those of the first moment.",
+   "file": "web/src/rays-scene.js",
+   "find": "({over: set.raOver.value, places: set.raPlaces.value} = writeLayers(",
+   "replace": "({over: set.raOver.value} = writeLayers(",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-as-they-are-sent",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path puts the first of two squares that are as far over the other.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "then(b.cmp(a))",
+   "replace": "then(a.cmp(b))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-of-a-picture-cut-off",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path forgets that level rays show more than was asked in a picture of another shape.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "            tall * camera.fit(width, height)\n",
+   "replace": "            tall\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-as-large-everywhere",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path takes a square that is twice as far for one as large.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": ".map_or(depth * camera.tan,",
+   "replace": ".map_or(camera.tan,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rays-no-sparks-in-a-mirror",
+   "issue": 364,
+   "why": "A page does not tell a ray that a metal turned where the sparks are.",
+   "file": "web/src/rays-scene.js",
+   "find": "turns = clear.length > 0 || [...matters.values()].some(({rows: [[, , , metal]]}) => metal > 0);",
+   "replace": "turns = clear.length > 0;",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rays-no-sparks-behind-glass",
+   "issue": 364,
+   "why": "A page does not tell a ray that a clear body bent where the sparks are.",
+   "file": "web/src/rays-scene.js",
+   "find": "turns = clear.length > 0 || ",
+   "replace": "turns = ",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rust-gpu-no-sparks-in-a-mirror",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not tell a ray that a metal turned where the sparks are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "!scene.media.is_empty() || matters.iter().any(|(m, _)| m.metal > 0.)",
+   "replace": "!scene.media.is_empty()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-no-sparks-behind-glass",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not tell a ray that a clear body bent where the sparks are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "!scene.media.is_empty() || matters.iter().any(",
+   "replace": "matters.iter().any(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
    ]
   }
  ]

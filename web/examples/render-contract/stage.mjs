@@ -33,6 +33,8 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
   let mounted = null, size = null, traced = null;
+  // All that were drawn on: one that has never served can be asked for.
+  const views = [view];
   // The canvas of the view that has no Three, once it is asked for.
   const own = document.createElement('canvas');
   // Rows from the top, as the tracer stores them.
@@ -52,18 +54,24 @@ export function createStage(view, second) {
   return {
     /** The version of Three that draws. */
     three: () => Number.parseInt(REVISION, 10),
-    /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. */
-    mount(scene, width, height, options = {}, seconds = 0) {
+    /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. `fresh` asks for a canvas that has not served. */
+    mount(scene, width, height, {fresh = false, ...options} = {}, seconds = 0) {
       mounted?.dispose();
+      if (fresh) views.push(view = document.createElement('canvas'));
       mounted = mountSceneV2(view, scene, options);
       mounted.resize(width, height, 1);
       size = [width, height];
       return this.capture(seconds);
     },
     capture(seconds = 0) {
-      mounted.render(seconds);
       const gl = view.getContext('webgl2');
-      return {pixels: read(gl, ...size), lost: gl.isContextLost(), ...info(gl)};
+      // What went wrong before is not of this picture: a lost context leaves things that the next one does not know.
+      gl.getError();
+      mounted.render(seconds);
+      const pixels = read(gl, ...size), wrong = gl.getError();
+      // A shader that is refused leaves a picture without what it draws, and says so here and nowhere else.
+      if (wrong !== gl.NO_ERROR && wrong !== gl.CONTEXT_LOST_WEBGL) throw new Error('WebGL error ' + wrong);
+      return {pixels, lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
     /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */
@@ -154,14 +162,15 @@ export function createStage(view, second) {
       } finally { for (const material of owned) material.dispose(); target.dispose(); renderer.dispose(); built.dispose(); }
     },
     /** WebGL objects of the contexts drawn on that were created and not deleted. */
-    live() { const all = {...counts(view.getContext('webgl2'))}; for (const [kind, count] of Object.entries(counts(own.getContext('webgl2')))) all[kind] += count; return all; },
+    live() { const all = {}; for (const canvas of [...views, own]) for (const [kind, count] of Object.entries(counts(canvas.getContext('webgl2')))) all[kind] = (all[kind] ?? 0) + count; return all; },
     /** Move a node of the mounted scene, as a host animating it would. */
     move(id, dx) { mounted.objects.get(id).position.x += dx; },
     /**
      * What a frame of the mounted scene costs, over `frames` of them after `warm` others, in milliseconds: until the page has
-     * told all of it, until it is drawn, and what the graphics processor says of itself, where it does. `moving` goes to and fro.
+     * told all of it, until it is drawn, and what the graphics processor says of itself, where it does. `moving` goes to and fro;
+     * `time` is the moment of the first, and each is a sixtieth of a second after the one before.
      */
-    async cost({frames = 60, warm = 10, moving} = {}) {
+    async cost({frames = 60, warm = 10, moving, time = 0} = {}) {
       const {createGpuTimer} = await import('../../authoring/world-profile.js');
       const gl = view.getContext('webgl2'), timer = createGpuTimer(gl, {keep: frames, pending: frames + warm}), told = [], drawn = [], pixel = new Uint8Array(4);
       const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1], turn = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -169,8 +178,8 @@ export function createStage(view, second) {
         for (let k = 0; k < warm + frames; k++) {
           await turn(); timer.poll();
           if (moving) this.move(moving, k % 2 ? -.01 : .01);
-          const start = performance.now();
-          if (k < warm) mounted.render(0); else timer.time('frame', () => mounted.render(0));
+          const start = performance.now(), now = time + k / 60;
+          if (k < warm) mounted.render(now); else timer.time('frame', () => mounted.render(now));
           const mid = performance.now();
           // One pixel read back: the page waits for the whole frame.
           gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);

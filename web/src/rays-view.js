@@ -1,7 +1,7 @@
 // A whole picture drawn by `rays-shader.js`, for a host that has a WebGL 2 context and nothing else: a page
 // (`optics-gpu.js`), and Rust (crates/optics/src/gpu.rs reads this file, crates/leptos draws with it). A program is `HEAD`, the
-// law of the sky if there is one (`sky-shader.js`), the law of rays, `AROUND` if a sky lights the scene, `SCREEN` of
-// `finish-shader.js`, then `VIEW`. Where a document has finishes the picture is light, in a target of its own, and says how far
+// law of the sky if there is one (`sky-shader.js`), that of its effects if it has some (`effects-shader.js`), the law of rays,
+// `AROUND` if a sky lights the scene, `SCREEN` of `finish-shader.js`, then `VIEW`. Where a document has finishes the picture is light, in a target of its own, and says how far
 // what shows is: RA_LIGHT is defined, and `finish.js` says what follows.
 import {Color} from 'three';
 import {orthographicFrustum} from './camera.js';
@@ -49,11 +49,18 @@ void main() {
     float slant = dot(along, raFront);
     RaHit h;
     bool hole;
+    #ifdef RA_SQUARES
+      raSpot = .5 * p / raView.xy + .5;
+    #endif
     sum += raSee(eye, along, raClip.x / slant, raClip.y / slant, beside, false, only, h, raMoved(ivec2(at.x, int(2. * raView.y) - 1 - at.y), raSamples > 1 ? k + 1 : 0), hole);
     #ifdef RA_LIGHT
-      if (k == rays - 1 && h.solid >= 0) {
+      float away = h.solid >= 0 ? h.t : RA_FAR;
+      #ifdef RA_LAYERS
+        away = min(away, raWater);
+      #endif
+      if (k == rays - 1 && away < RA_FAR) {
         // As a rasteriser stores it.
-        float near = raClip.x, wide = raClip.y - near, z = clamp(h.t * slant, near, raClip.y);
+        float near = raClip.x, wide = raClip.y - near, z = clamp(away * slant, near, raClip.y);
         gl_FragDepth = level ? (z - near) / wide : raClip.y * (z - near) / (z * wide);
       }
     #endif
@@ -135,8 +142,8 @@ export function toldOf(source, built, rays, {width, height, samples = 1, facets 
     for (const c of [0, 1, 2]) eye[c] += right[c] * (f.left + f.right) / 2 + up[c] * (f.bottom + f.top) / 2;
     view[3] = (f.top - f.bottom) / (zoom * height);
   } else view[2] = height / 2 / Math.tan(camera.fov * Math.PI / 360);
-  const {raFrom, raMany, raClear, raShade} = rays.set, sky = skyOf(environment.sky);
-  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []),
+  const {raFrom, raMany, raClear, raShade, raOver, raMoment, raPlaces} = rays.set, sky = skyOf(environment.sky), {kinds} = built.effects ?? {}, layered = kinds?.size > 0, squared = kinds?.has('particles') || kinds?.has('billboards');
+  return [['raFrom', raFrom.value, 'i'], ['raMany', raMany.value, 'i'], ['raShade', raShade.value, 'i'], ...(raMany.value[1] ? [['raClear', raClear.value, 'i'], ['raEven', evenly(facets), 'u']] : []), ...(layered ? [['raOver', raOver.value, 'i'], ['raMoment', raMoment.value]] : []), ...(squared ? [['raPlaces', raPlaces.value, 'i']] : []),
     ['raRight', right], ['raUp', up], ['raFront', back.map(v => -v)], ['raEye', eye], ['raView', view], ['raClip', [camera.near, camera.far]], ...(sky ? toldOfSky(sky) : [['raEmpty', (background?.isColor ? background : new Color(DEFAULT_CLEAR)).toArray()]]),
     ['raSamples', samples, 'i'], ...(finished ? [] : [['fnTone', TONES.indexOf(environment.toneMapping ?? 'none'), 'i'], ['fnExposure', environment.exposure ?? 1]]),
     ...(fog ? [['raFogColour', fog.color.toArray()], ['raFogBy', fog.isFogExp2 ? [fog.density, 0] : [fog.near, fog.far]]] : []), ...(environment.environmentLighting?.source === 'sky' && environment.sky ? [['raSkyLast', LAST], ['raLit', built.scene.environmentIntensity]] : [])];

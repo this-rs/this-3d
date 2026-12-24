@@ -25,7 +25,7 @@ impl Trs {
         rotation: DQuat::IDENTITY,
         translation: V::ZERO,
     };
-    fn matrix(self) -> DAffine3 {
+    pub fn matrix(self) -> DAffine3 {
         DAffine3::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
     }
     /// `self` is the parent. A root keeps the authored values bit for bit.

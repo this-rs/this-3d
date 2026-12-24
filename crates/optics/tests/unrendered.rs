@@ -148,7 +148,7 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
         "environment":{"sky":{"mode":"gradient"},"fog":{"mode":"exp","density":0.1},"exposure":1.2},
         "post":{"bloom":{"strength":1},"vignette":{"strength":0.3}},
         "effects":[{"id":"e1","kind":"volume"},{"id":"e2","kind":"decals","size":[1,1]},
-            {"id":"e3","kind":"volume","enabled":false}],
+            {"id":"e3","kind":"billboards","text":"away","enabled":false},{"id":"e4","kind":"billboards","text":"here"}],
         "lights":[{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{"softness":2}}],
         "textures":[{"id":"grain","kind":"procedural","procedural":{"type":"noise","cutout":true}}],
         "materials":[
@@ -162,7 +162,7 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
              "mesh":{"positions":[0,0,0,1,0,0,0,1,0],"colors":[1,0,0,0,1,0,0,0,1],
                      "indices":[0,1,2,0,1,1]}}]});
     let expected = [
-        format!("effects (2: decals, volume): {skipped}"),
+        format!("effects[3].text: {skipped}"),
         format!("lights[0].shadow.softness: {skipped}"),
         format!("nodes.a.label: {skipped}"),
         "nodes.c.mesh: 1 triangles without area left out".into(),

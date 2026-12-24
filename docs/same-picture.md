@@ -18,15 +18,16 @@ a document it names, field by field: see
 | A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
-| `effects`, `shadow.softness` | drawn by Three alone; the tracer names them |
+| `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
+| `shadow.softness` | drawn by Three alone; the tracer names it |
 
 A page has four ways to draw a document with its graphics processor:
 
 | | What draws | What it cannot show |
 | --- | --- | --- |
-| `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them |
+| `mountSceneV2(canvas, scene)` | the materials of Three, a shadow map, what a rasteriser sees: the way that costs the least | the scene in a metal; a clear body otherwise than by one thickness; what stands behind two of them; an effect in a mirror or behind glass |
 | `{light: 'followed'}` | the same, and each pixel of a clear body followed through pictures of the scene | what those pictures do not show: [clear-bodies.md](clear-bodies.md#limits) |
-| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | effects, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
+| `{light: 'traced'}` | the law of the tracer, in a shader, on the surfaces that Three rasterises | letters, catalogue assets and what a host adds are drawn by Three over it: no ray sees them |
 | `mountGpuOptics(canvas)`; `Backend::RustGpu` from Rust | the same shader over the whole picture, without Three | the light that clear bodies gather, which it refuses |
 
 The first two hold from Three r186 on: before, Three drew by [another law](render-contract.md#engines-and-machines).
@@ -34,7 +35,7 @@ The last two do not depend on it.
 
 ## Surfaces
 
-Everything that a document can say of a surface, in fourteen small scenes
+Everything that a document can say of a surface, in fifteen small scenes
 (`web/examples/same-picture/scenes.mjs`); a field added to the format without a
 place in them fails a test.
 
@@ -48,6 +49,7 @@ place in them fails a test.
 | `painted` | colours at the corners of a sheet, with a texture and a relief, from both sides |
 | `cut`, `cut-shade` | holes that let the light of a lamp through, by coordinates and by projection, their shadows seen from above, and a veil that hides half of what is behind it |
 | `placed` | every kind of lamp over solids that are in one another, turned by angles or by a quaternion, stretched, repeated, hidden, wound the other way |
+| `arrows` | the one solid with edges all around it, from its point, from its side and from behind |
 
 Each is drawn at 48 × 36 pixels by the tracer
 (`crates/optics/tests/same_picture.rs`), and by real browsers through
@@ -60,9 +62,9 @@ bytes, for all but one edge in a hundred, or two in a small scene.
 
 | sRGB bytes, of 255 | Pixels | Held to | Measured, Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- | --- |
-| Inside a face, the first thirteen | 17,486 | 2 | 1.5 at most | 1.5 at most |
+| Inside a face | 20,294 | 2 | 1.5 at most | 1.5 at most |
 | the middle one, on the surfaces | | 0.5 | 0.38 to 0.44 | 0.38 to 0.44 |
-| Where faces meet | 4,978 | 24, one in 100 or two beyond | 8 at most | 10, and two of them 44 |
+| Where faces meet | 5,626 | 24, one in 100 or two beyond | 8 at most, and one of an arrow 46 | 10, and a few of them more |
 
 Half a byte is the rounding of a byte.
 
@@ -124,7 +126,7 @@ from inside, and their shades; the shade of each solid; highlights narrower than
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |
-| Inside a face: 56 scenes, every pixel | 1 | 0.6 at most |
+| Inside a face: 57 scenes, every pixel | 1 | 0.6 at most |
 | the same under a sky with clouds, three scenes | 4 | 1.6 at most |
 | Where faces meet, on Three's surfaces | 24, one in 100 or two beyond | a pixel or two at 20 to 44 where a flat piece stops before the round side that it stands for |
 | Where faces meet, over a whole picture | 1 | 0.6 at most |
@@ -143,31 +145,41 @@ It costs what following every ray costs, and is asked for, not the default:
 
 | ms a frame | Materials of Three | `followed` | `traced` |
 | --- | --- | --- | --- |
-| Apple M1, hosted, 1280 × 720: a room of plain things | 2.2 | | 60 to 67 |
-| the same in metal | 2.2 | | 57 to 67 |
+| Apple M1, hosted, 1280 × 720: a room of plain things | 1.6 to 2.2 | | 60 to 69 |
+| the same in metal | 1.8 to 2.2 | | 57 to 70 |
 | a room of clear bodies | 5 | 8 to 11 | 154 to 168 |
-| 1,200 solids and 14,000 triangles | 4 to 5 | | 156 to 164 |
+| 1,200 solids and 14,000 triangles | 4 to 5 | | 156 to 165 |
 | A software rasteriser, 320 × 180: the first room | 16 | | 91 |
 | in metal | 16 | | 135 |
 | of clear bodies | 26 | 92 | 514 |
 | the 1,200 solids | 382 | | 1,970 |
 
+**A crowd of effects.** What a ray goes through is found one after the other, from the
+nearest on, under a tree. Behind each other in one pixel, the hundred puffs of a smoke had
+the tree searched a hundred times. The rays that go as the eye sent them find particles and
+signs in lists instead: one for each of 32 × 18 parts of the picture, in order from the
+nearest on, written again for each picture. Only a ray that was turned searches the tree for
+them. A mist is cut once for each ray, whatever stands in it. At 320 × 180, a software
+rasteriser took 4,790 ms for a thousand sparks and puffs in two mists over a pool, and takes
+133.
+
 **What its compiler makes of it.** Chrome and Firefox hand their shaders to Direct3D on
 Windows, whose compiler puts every call in line and is lost in a loop that stands in
-another: with one loop too many it was still at it after ten minutes. So each search
-is written once, is one loop, and is called from one place. On a hosted Windows machine,
+another: with one loop too many it was still at it after ten minutes. So each search is
+written once, is one loop, and is called from one place. On a hosted Windows machine,
 through Direct3D 11, a view of plain solids then takes 3.4 s to compile, 5.1 with clear
-bodies, 6.3 with textures, 10.4 with clear meshes and 18.6 with everything at once; the
+bodies, 6.3 with textures, 10.4 with clear meshes and 18.6 with all that at once; the
 shader that it replaces, which had neither, took 5.7. A page on Three's surfaces takes
-5.0 to 7.9. Where Direct3D is not in the way it takes less than a tenth of a second. That is
-once for each set of features, when a first picture is asked for.
+5.0 to 7.9, and 13 to 21 with particles, mists and water. Where Direct3D is not in the
+way it takes less than a tenth of a second. That is once for each set of features, when
+a first picture is asked for.
 
-144 controlled defects are kept with this page (`node
+227 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
 screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between
 one clear body and another, a tree of triangles deeper than a ray can remember, a host
-that is not heard.
+that is not heard, a spark over the smoke before it, a sign that does not turn in a mirror.
 
 ## What comes after
 
@@ -177,7 +189,8 @@ Three (`optics-gpu.js`) and by Rust in a page (`crates/leptos/src/gpu.rs`), and 
 out by the tracer with a processor (`crates/optics/src/finish.rs`). All of them know the
 light that a pixel sends and how far what it shows is, and nothing else.
 
-Eleven scenes, one for each finish or two, one with all of them at once:
+Twelve scenes, one for each finish or two, one with all of them at once, one on a hill whose
+triangles are a hand's breadth under it:
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |
@@ -185,7 +198,7 @@ Eleven scenes, one for each finish or two, one with all of them at once:
 | grain | the same | 0.6; 0.8 |
 | outline | the same | 0.7; 1.4 |
 | bloom | the same | 0.6; 0.9 |
-| occlusion, seen in perspective and by level rays | the same | 0.8; 0.9 |
+| occlusion, seen in perspective, by level rays and on the hill | the same | 0.9; 0.9 |
 | focus, the same two ways | the same | 0.6; 0.8 |
 | what a thing that moves leaves behind | the same | 0.6; 0.8 |
 | all of them | 2 | 1.3; 1.1 |
@@ -199,6 +212,57 @@ of one colour through a grade, a step of brightness under an outline, what the b
 bloom keep, a spot that loses no light out of focus, a trail picture by picture, the
 corner of a wall and a floor, darker than what is open and never by more than the wall
 hides.
+
+## Effects
+
+What is light and nothing else, by the law that [scene-effects.md](scene-effects.md#what-an-effect-is)
+tells, in thirty-six scenes:
+
+| Scenes | What shows |
+| --- | --- |
+| `effect-sparks`, `-puffs`, `-beads`, `-budget` | particles of each emitter and mark, on a node that is turned and stretched, that hide or add, among things that stand before them and behind; four that share a budget |
+| `effect-laid`, `-signs`, `-trail` | decals of four patterns, on a floor, a wall and a node; the five icons; a ribbon behind a ball that has been in five places |
+| `effect-water`, `-water-along`, `-water-from-below`, `-mist`, `-mist-around` | waves, foam and what is under them, from above, across the crests from just over them, and from under; a box of mist with its noise and shafts, with things in it, and with the eye in it |
+| `effect-rims`, `-shells`, `-shell-of-an-arrow` | rims of a ball, a box, a capsule, a cylinder, an arrow, a card and a mesh, turned, stretched, two on one |
+| `effect-mirrored*`, `-through-glass`, `-through-rough-glass`, `-in-glass`, `-past-a-veil` | all that where a ray was turned: in a mirror, behind clear bodies and in one, with the eye in one, past a veil and a hole |
+| `effect-in-fog`, `-by-day`, `-finished` | under a fog, a sky and tones, and before occlusion, focus and bloom |
+| `effect-one-smoke-in-another`, `-in-mist`, `-under-water`, `-together`, `-about-a-pane`, `-as-far` | one in another and one through another: sparks of three emitters, a pool, two mists, a mark, a sign, a rim, and a veil; a sign and a mark in one plane, whichever comes first |
+
+Five of them are seen by level rays as well, each at a moment, and each is drawn the three
+ways like all the others, but for eight that only a ray can draw.
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
+| --- | --- | --- | --- |
+| Where rays are followed, inside a face: 51,455 pixels | 1 | 0.6 at most | 0.6 |
+| where faces meet, over a whole picture: 9,025 pixels | 1 | 0.5 | 0.5 |
+| the same on Three's surfaces | 24, one in 100 or two beyond | 0.8 | 0.8, and one pixel in each of four scenes at 71 to 136 |
+| By the materials of Three, inside a face | 2 | 0.8, and 1.3 by day | 1.9 |
+| the rims of round solids | 8 | 7.3 | 6.3 |
+| where faces meet | 24, one in 100 or two beyond | 21 | the same four pixels |
+
+Where a surface, a wave or the sheet of a pool ends is an edge like another, as above. What
+is under water is seen in a light that is another one a little further: the tracer looks two
+ninths of a pixel aside there, and not one, for what a texel may show.
+
+Each is also held to its formula by itself (`crates/optics/tests/effects.rs`): a mark and one
+that adds; two signs whichever comes first; a mist by its metres, to a wall, from inside, with
+a sign half way through it, and its shafts; still water at a third of a right angle from the
+sky and the deep; a rim by the slant of its shell; all that in a mirror, in a body that takes
+light and past a veil; a trail as wide and as seen as it is young.
+
+What they cost, from the call to the pixels: a few things, then the same with a thousand
+sparks and puffs, two mists and a pool.
+
+| ms a frame, without them, then with them | Materials of Three | `traced` |
+| --- | --- | --- |
+| Apple M1, hosted, 1280 × 720, Chrome 159 | 5, 62 | 37, 100 |
+| Firefox 162 | 7, 87 | 74, 178 |
+| Safari 27.2 | 4, 65 | 32, 95 |
+| A software rasteriser, 320 × 180 | 4, 402 | 21, 133 |
+
+On the materials of Three a smoke in a mist costs more than both do: 12 ms for the smoke
+alone in Chrome, 8 for the mist, 31 for the two, since each puff is told how much of the mist
+stands before it and is drawn over the others.
 
 ## What had to change
 
@@ -244,11 +308,35 @@ hides.
   the pixel itself is now looked at. A grain is another draw, by whole numbers.
 - **An outline has the colour it was given.** It was drawn with that colour as light on a
   screen, darker for every grey.
+- **An arrow has edges.** On a page its shaft, the back of its head and its point were
+  shaded as one round thing: up to 105 bytes away from what they are, on 45 of the 1,376
+  pixels of a scene of three. Each of its sides now has corners of its own.
 - **The shader of the tracer is the tracer.** It drew 24 solids at most, one clear body,
   no mesh, no texture, no sky and no veil, and said so. It draws what the tracer draws.
+- **An effect has the colour it was given**, and is mixed as light. The light of a decal, a
+  sign, a trail, water, mist or a rim was taken for a colour of the screen, darker for every
+  grey, and under a finish that of a particle was brighter: two pictures of one document,
+  and none of them the colour it says.
+- **What is nearer is over what is further, for effects too.** A page drew each kind whole,
+  by where its middle was, and the sparks of one emitter in the order they were sent in: a
+  spark over the smoke before it, a pool over what stands before it. Every square is now
+  in its place, and all of them know what of a mist and of the water is before them.
+- **A mist is before what stands in it.** Where a surface was in it, there was none of it
+  at all. It now goes as far as that surface does.
+- **One sees the nearest wave.** Those behind it were seen through it.
+- **Particles are squares.** They were points, which a graphics processor makes no larger
+  than it likes, by the height of a picture that a host had to tell. The noise of a smoke, of
+  foam and of a mist is made of whole numbers now, the same on every machine.
+- **A scene that looks at one place of a pixel does so on any canvas.** A canvas keeps what
+  it was first asked for: `samples: 1` was not heard on one that had served with four.
 
 ## Limits
 
+- With the materials of Three, a veil and an effect that go through one another are in the
+  order of their middles; so are two mists, or two waters:
+  [scene-effects.md](scene-effects.md#what-an-effect-is). By rays they are where they are.
+- What is behind letters, in a page that follows rays, is all that the rays brought back,
+  effects that stand before them included.
 - A finish knows one distance for a pixel: that of what shows first there, a veil or a clear
   body included. What is behind those is shaded and focused as if it were where they are.
 - A trail belongs to a renderer: it starts again when the size of the picture changes.

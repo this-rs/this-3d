@@ -10,8 +10,8 @@
 //! what the contract says (`web/test/render-colour.test.mjs`). Rewrite it with
 //! `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test lit_reference`.
 //!
-//! Effects are a presentation layer of the Three scene. The tracer's fallback
-//! for each kind is the scene without it, and it says so.
+//! Each kind of effect is drawn on its fixture. How far that is from what a
+//! page draws of it is told by `same_picture.rs`.
 use serde_json::{Value, json};
 use this_3d_optics::{ColorRenderer, Renderer, unrendered};
 
@@ -149,31 +149,58 @@ fn a_flat_matte_face_is_nearly_lambert_s_and_never_brighter() {
     }
 }
 
+/// A scene at the moment of the fixtures, its ball on its way: the three pictures that a page draws of it too.
+fn moving(scene: &Value, seconds: f64, [width, height]: [u32; 2]) -> Image {
+    let mut renderer = Renderer::default();
+    for step in 0..3 {
+        let mut now = scene.clone();
+        now["nodes"][0]["position"][0] = json!(step);
+        renderer
+            .set_time(seconds * f64::from(step + 1) / 3.)
+            .unwrap();
+        renderer
+            .render(&now.to_string(), width, height, 0., step == 0)
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    let frame = renderer.guides().unwrap();
+    Image {
+        ids: frame.ids.clone(),
+        depth: frame.depth.clone(),
+        color: frame.color.clone(),
+    }
+}
+
 #[test]
-fn every_effect_kind_has_its_fixture_and_falls_back_to_the_scene_without_it() {
+fn every_effect_kind_has_its_fixture_is_drawn_and_is_no_surface() {
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let (width, height) = size(&doc);
-    let base = &doc["effects"]["base"];
-    let plain = trace(base, width, height);
-    assert!(unrendered(&base.to_string()).unwrap().is_empty());
+    let (base, seconds) = (
+        &doc["effects"]["base"],
+        doc["effects"]["seconds"].as_f64().unwrap(),
+    );
+    let plain = moving(base, seconds, [width, height]);
     let mut kinds = vec![];
     for case in doc["effects"]["cases"].as_array().unwrap() {
         let kind = case["kind"].as_str().unwrap();
         let mut with = base.clone();
         with["effects"] = json!([case["effect"]]);
-        // Said, not silent.
-        let report = unrendered(&with.to_string()).unwrap();
-        assert!(
-            report
-                .iter()
-                .any(|line| line.starts_with(&format!("effects (1: {kind})"))),
-            "{kind}: {report:?}"
-        );
-        // And the image is the scene without the effect, exactly.
-        let image = trace(&with, width, height);
+        assert_eq!(unrendered(&with.to_string()).unwrap(), [""; 0], "{kind}");
+        let image = moving(&with, seconds, [width, height]);
+        // What is behind it is where it was.
         assert_eq!(image.ids, plain.ids, "{kind}");
         assert_eq!(image.depth, plain.depth, "{kind}");
-        assert_eq!(image.color, plain.color, "{kind}");
+        let far = |(a, b): (&[f32; 3], &[f32; 3])| (0..3).any(|k| (a[k] - b[k]).abs() > 0.03);
+        let drawn = image
+            .color
+            .iter()
+            .zip(&plain.color)
+            .filter(|&pair| far(pair));
+        let drawn = drawn.count();
+        assert!(drawn >= 20, "{kind}: {drawn} pixels");
+        // And turned off it is not there at all.
+        with["effects"][0]["enabled"] = json!(false);
+        let off = moving(&with, seconds, [width, height]);
+        assert_eq!(off.color, plain.color, "{kind}");
         kinds.push(kind.to_string());
     }
     kinds.sort();
@@ -189,7 +216,7 @@ fn every_effect_kind_has_its_fixture_and_falls_back_to_the_scene_without_it() {
             "water"
         ]
     );
-    // A kind nobody defined has no fallback: the document is refused.
+    // A kind nobody defined is no effect: the document is refused.
     let mut unknown = base.clone();
     unknown["effects"] = json!([{"id": "x", "kind": "hologram"}]);
     assert!(

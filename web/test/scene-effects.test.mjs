@@ -67,6 +67,56 @@ test('trail history is bounded and forgets old samples',()=>{
   h.push(0,0,0,0);equal(h.points.length,1); // time went backwards: reset
 });
 
+/** What each effect says that it is, one after the other. */
+const told=effects=>{const list=[];effects.layers(new Proxy({},{get:(_,kind)=>(...says)=>list.push([kind,...says])}));return list;};
+/** The squares that are drawn, in their order, by where they are and how much of each is seen, in the parts that they are drawn in. */
+const drawn=effects=>{const parts=[];effects.object.traverse(o=>{const {aAt,aLight}=o.geometry?.attributes??{};if(aAt&&o.visible)parts.push(Array.from({length:o.geometry.instanceCount},(_,k)=>[aAt.getX(k),aAt.getY(k),aAt.getZ(k),aLight.getW(k)].map(v=>+v.toFixed(5))));});return parts;};
+test('the squares of all that sends some are drawn from the furthest on, in as many parts as there is something between them',()=>{
+  const sign=(id,z,more={})=>({id,kind:'billboards',icon:'disc',position:[0,0,z],opacity:.5+z/100,...more}), camera=new PerspectiveCamera(50,1,.1,100);
+  camera.position.set(0,0,10);
+  const build=(effects,more={})=>{const built=buildSceneV2({...doc(effects),...more});built.effects.update(0,camera);return built;};
+  const plain=build([sign('a',1),sign('b',3),sign('c',-2),sign('d',1)]);
+  // Of two that are as far the first in the document comes first.
+  deepEqual(drawn(plain.effects),[[[0,0,-2,.48],[0,0,1,.51],[0,0,1,.51],[0,0,3,.53]]]);
+  // From behind the order is the other one, and what is hidden is not there.
+  camera.position.z=-10;camera.lookAt(0,0,0);plain.effects.objects.get('a').visible=false;plain.effects.update(0,camera);
+  deepEqual(drawn(plain.effects)[0].map(([,,z])=>z),[3,1,-2]);
+  plain.dispose();camera.position.z=10;camera.lookAt(0,0,0);
+  // What only adds light may come in any order: it is left as it is.
+  const light=build([sign('a',1,{blend:'additive'}),sign('b',3,{blend:'additive'}),sign('c',-2,{blend:'additive'})]);
+  deepEqual(drawn(light.effects)[0].map(([,,z])=>z),[1,3,-2]);light.dispose();
+  // A veil of the scene, and letters, are between those before them and those behind them: each part stands among its own.
+  const cut=build([sign('a',1),sign('b',3),sign('c',-2),sign('d',5),{id:'said',kind:'billboards',text:'A',position:[0,0,4]}],{materials:[{id:'veil',opacity:.5}],nodes:[{id:'ball',material:'veil',position:[0,0,2],primitive:{kind:'quad'}}]});
+  deepEqual(drawn(cut.effects).map(part=>part.map(([,,z])=>z)),[[-2,1],[3],[5]]);
+  const places=[];cut.effects.object.traverse(o=>{if(o.geometry?.attributes.aAt&&o.visible)places.push(o.position.z);});deepEqual(places,[-.5,3,5]);
+  cut.dispose();
+});
+test('mist and water come before the rest, unless a veil has to be put between them, and each thing is told of those that have',()=>{
+  const effects=[{id:'near',kind:'volume',position:[0,0,3]},{id:'far',kind:'volume',position:[0,0,-3]},{id:'sea',kind:'water'},{id:'sign',kind:'billboards',icon:'disc',position:[0,0,1]},{id:'mark',kind:'decals',size:[1,1]},{id:'rim',kind:'glow',attach:'ball'}], camera=new PerspectiveCamera(50,1,.1,100);
+  camera.position.set(0,0,10);
+  const order=built=>{const list=[];built.effects.object.traverse(o=>{if(o.isMesh&&o.visible)list.push([o.name||'squares',o.renderOrder,...o.userData.over]);});return Object.fromEntries(list.map(([name,...rest])=>[name,rest]).reverse());};
+  const plain=buildSceneV2(doc(effects));plain.effects.update(0,camera);
+  // Water has two meshes, and the one that says how far it is comes before the one named here.
+  deepEqual(order(plain),{near:[-4,2,1],far:[-4,2,1],sea:[-2,2,1],squares:[0,2,1],mark:[-1,2,1],rim:[0,2,1]});
+  plain.dispose();
+  const veiled=buildSceneV2({...doc(effects),materials:[{id:'veil',opacity:.5}],nodes:[{id:'ball',primitive:{kind:'box'}},{id:'pane',material:'veil',position:[0,0,4],primitive:{kind:'quad'}}]});veiled.effects.update(0,camera);
+  // By how far each is then: before the sign there are the mist behind it and the water, and not the mist before it.
+  const {squares,mark,rim,near:mist}=order(veiled);
+  deepEqual([squares,mark,rim,mist[0]],[[0,1,1],[-1,0,0],[0,1,0],0]);
+  veiled.dispose();
+});
+
+test('water is drawn apart where something may be under it, and by nobody where rays go through it by themselves',()=>{
+  const camera=new PerspectiveCamera(50,1,.1,100), sea={id:'sea',kind:'water'}, sign={id:'sign',kind:'billboards',icon:'disc'}, said={id:'said',kind:'billboards',text:'A'};camera.position.set(0,2,10);
+  const apart=(effects,hidden=false)=>{
+    let drawn=0;const built=buildSceneV2(doc(effects)), renderer={autoClear:true,getRenderTarget:()=>null,setRenderTarget(){},getClearColor(){},getClearAlpha:()=>1,setClearColor(){},render(){drawn++;}};
+    built.effects.update(0,camera);
+    for(const object of built.effects.traced)object.visible=!hidden;
+    built.effects.ready(renderer,{width:4,height:4});built.dispose();return drawn;
+  };
+  deepEqual([apart([sea]),apart([sea,sign]),apart([sea,said]),apart([sea,sign],true),apart([sea,said],true)],[0,1,1,0,1]);
+});
+
 test('builds and disposes every effect kind headlessly',()=>{
   const all=cases.valid.flat().map(e=>({...e,enabled:undefined}));
   const built=buildSceneV2(doc(all.map(({enabled,...e})=>e)));
@@ -74,17 +124,19 @@ test('builds and disposes every effect kind headlessly',()=>{
   const camera=new PerspectiveCamera(50,1,.1,100);camera.position.set(0,2,6);camera.updateMatrixWorld(true);camera.updateProjectionMatrix();
   built.scene.updateMatrixWorld(true);
   built.effects.update(1,camera);built.effects.update(1.5,camera);
-  const p=built.effects.objects.get('sparks');
-  equal(p.geometry.drawRange.count>0,true);
-  const before=[...p.geometry.attributes.position.array.slice(0,12)];
-  built.effects.update(1.5,camera);
-  deepEqual([...p.geometry.attributes.position.array.slice(0,12)],before);
+  equal(built.effects.objects.get('sparks').userData.alive>0,true);
+  // What is of a moment alone is the same whatever was asked before; a trail starts again where time goes back.
+  const squares=()=>JSON.stringify(told(built.effects).filter(([kind])=>kind!=='piece'&&kind!=='rim')), before=squares();
+  built.effects.update(1.2,camera);built.effects.update(1.5,camera);
+  ok(squares()===before);
   built.dispose();equal(built.effects.objects.size,0);
 });
 test('disabled effects are hidden and not simulated',()=>{
   const b=buildSceneV2(doc([{id:'s',kind:'particles',rate:10,lifetime:1,enabled:false}]));
-  const camera=new PerspectiveCamera();b.effects.update(1,camera);
-  equal(b.effects.objects.get('s').visible,false);equal(b.effects.objects.get('s').geometry.drawRange.count,0);
+  const camera=new PerspectiveCamera(), sparks=b.effects.objects.get('s');b.effects.update(1,camera);
+  equal(sparks.visible,false);equal(sparks.userData.alive,undefined);equal(told(b.effects).length,0);equal(b.effects.shows,false);
+  // A host that turns it on finds it at that moment.
+  sparks.visible=true;b.effects.update(1,camera);equal(sparks.userData.alive,10);equal(told(b.effects).length,10);equal(b.effects.shows,true);
   b.dispose();
 });
 
@@ -154,7 +206,7 @@ test('a scene that declares a limit is built within it: what is drawn is counted
   const emitters=[{id:'smoke',kind:'particles',rate:50,lifetime:2,priority:1},{id:'sparks',kind:'particles',rate:150,lifetime:2,priority:5},
     {id:'dust',kind:'particles',rate:25,lifetime:2},{id:'ash',kind:'particles',rate:25,lifetime:2,enabled:false},{id:'mark',kind:'decals',size:[1,1]}];
   const build=effectLimits=>{const built=buildSceneV2({...doc(emitters),...(effectLimits?{effectLimits}:{})});t.after(()=>built.dispose());return built.effects;};
-  const camera=new PerspectiveCamera(), drawn=(effects,time)=>{effects.update(time,camera);return Object.fromEntries(['smoke','sparks','dust','ash'].map(id=>[id,effects.objects.get(id).geometry.drawRange.count]));};
+  const camera=new PerspectiveCamera(), drawn=(effects,time)=>{effects.update(time,camera);return Object.fromEntries(['smoke','sparks','dust','ash'].map(id=>[id,effects.objects.get(id).userData.alive??0]));};
   const free=build(), limited=build({maxParticles:380}), none=build({maxParticles:0});
   equal(free.quota,undefined);
   // Asked: 100, 300, 50, and an emitter that is off asks for nothing.
@@ -168,10 +220,11 @@ test('a scene that declares a limit is built within it: what is drawn is counted
     equal(total(drawn(none,time)),0);
   }
   ok(peak>=378&&unbounded>=448,`${peak} drawn within the limit, ${unbounded} without one`);
-  // The buffers are those of the share, not of what was asked.
-  equal(limited.objects.get('smoke').geometry.attributes.position.count,80);
+  // The buffer is that of the shares, not of what was asked, and of one that a host may turn on.
+  const room=effects=>{let most=0;effects.update(1,camera);effects.object.traverse(o=>{if(o.geometry?.attributes.aAt)most=o.geometry.attributes.aAt.data.count;});return most;};
+  deepEqual([room(limited),room(free)],[430,500]);
   equal(limited.objects.size,5,'an emitter left with nothing is still there, and empty');
   // One who is given all it asks for is the same as without a limit.
-  const positions=effects=>{effects.update(3.3,camera);return [...effects.objects.get('sparks').geometry.attributes.position.array];};
-  deepEqual(positions(limited),positions(free));
+  const sent=effects=>{effects.update(3.3,camera);const list=told(effects), {alive}=effects.objects.get('smoke').userData;return list.slice(alive,alive+300);};
+  deepEqual(sent(limited),sent(free));
 });

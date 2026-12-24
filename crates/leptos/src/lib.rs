@@ -39,7 +39,7 @@ pub enum ThreeMount {}
 
 /// Display one versioned SceneV2 JSON string. Width and height are physical pixels.
 /// Set `samples` to 1 (default) or 4 for spatial antialiasing. `time` is the moment
-/// that the view is of, in seconds: a grain changes with it. Repeated inputs
+/// that the view is of, in seconds: a grain changes with it, and most effects. Repeated inputs
 /// preserve the last frame. An error clears it and shows a message instead.
 ///
 /// ```
