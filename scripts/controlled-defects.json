@@ -20675,23 +20675,6 @@
    ]
   },
   {
-   "id": "gathered-light-across-an-edge",
-   "issue": 364,
-   "why": "A beam whose corners came by different faces is one, spread between them.",
-   "file": "web/src/caustics.js",
-   "find": "return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;",
-   "replace": "return true;",
-   "command": [
-    "node",
-    "scripts/liquid-light-browser.mjs",
-    "--only=fallen",
-    "--light=traced"
-   ],
-   "fails": [
-    "glass-held: {\"surface\""
-   ]
-  },
-  {
    "id": "gathered-light-of-a-block-by-its-picture",
    "issue": 364,
    "why": "Light goes through a block where a picture shows its sides.",
@@ -23527,6 +23510,74 @@
    ],
    "fails": [
     "what was run tells for itself: held, failed or not there, and what was skipped was not run"
+   ]
+  },
+  {
+   "id": "gathered-light-across-an-edge",
+   "issue": 364,
+   "why": "A beam whose corners came by different faces is one, spread between them.",
+   "file": "web/src/caustics.js",
+   "find": "  if (dot(cbUnfold(p.xy), cbUnfold(q.xy)) <= .94 || dot(cbUnfold(p.zw), cbUnfold(q.zw)) <= .94) return false;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-on-the-floor-around",
+   "issue": 14,
+   "why": "What falls away from a clear body falls on the plane of the floor around it, whatever is there.",
+   "file": "web/src/caustics.js",
+   "find": "      met = cbFall(here, bent, plane);",
+   "replace": "      met = cbGroundMeet(here, bent, at, look); cbPlane((cbMap * vec4(here + bent * max(met, 0.), 1.)).xy, plane);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-between-two-floors",
+   "issue": 14,
+   "why": "A beam whose corners fall on two floors is spread over what is between them.",
+   "file": "web/src/caustics.js",
+   "find": "  return min(abs(down - dot(p.zw, way)), abs(down - dot(q.zw, way))) < .3 * length(way) + 1e-3 * cbReach.z;",
+   "replace": "  return true;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-seen-from-close-only",
+   "issue": 14,
+   "why": "What the lamp sees far from the bodies is that of the edge of the picture around them.",
+   "file": "web/src/caustics.js",
+   "find": "bool cbFine(vec2 p) { return max(abs(p.x), abs(p.y)) < 1. - 3. / cbSize; }",
+   "replace": "bool cbFine(vec2 p) { return true; }",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
    ]
   }
  ]
