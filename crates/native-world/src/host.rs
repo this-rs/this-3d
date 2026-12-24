@@ -13,7 +13,7 @@ pub type Id = Rc<str>;
 /// How far the frame may be put from where it began, in whole metres.
 const ORIGIN_LIMIT: f64 = 1e7;
 /// Bodies born in one tick.
-const MAX_BIRTHS: usize = 32;
+pub const MAX_BIRTHS: usize = 32;
 const MAX_EVENTS: usize = 65_536;
 /// How far from the origin a body may be born.
 const DYNAMIC_REACH: f64 = 1000.;
@@ -129,6 +129,7 @@ pub fn schedule<'a>(
     despawns: &'a [Despawn],
     spawns: &'a [Spawn],
     ticks: u32,
+    ends_at_a_refusal: bool,
 ) -> Result<BTreeMap<u32, Orders<'a>>, Error> {
     if origins.len() + despawns.len() + spawns.len() > MAX_EVENTS {
         return Err(invalid("Native host command budget exceeded (65536)"));
@@ -156,14 +157,64 @@ pub fn schedule<'a>(
     for order in orders.values_mut() {
         order.despawns.sort_by_key(|spec| &spec.body);
         order.spawns.sort_by_key(|spec| &spec.body);
-        // Sorted by name: two of one name stand side by side.
-        let twice = order.spawns.windows(2).any(|w| w[0].body == w[1].body)
-            || order.despawns.windows(2).any(|w| w[0].body == w[1].body);
-        if order.spawns.len() > MAX_BIRTHS || twice {
+        // Such a run does not begin when its refusal can be seen from here.
+        if ends_at_a_refusal
+            && (order.spawns.len() > MAX_BIRTHS || names_twice(&order.spawns, &order.despawns))
+        {
             return Err(invalid("Native host commands conflict"));
         }
     }
     Ok(orders)
+}
+/// Two births or two departures of one name, in lists that are sorted by name.
+fn names_twice(spawns: &[&Spawn], despawns: &[&Despawn]) -> bool {
+    spawns.windows(2).any(|w| w[0].body == w[1].body)
+        || despawns.windows(2).any(|w| w[0].body == w[1].body)
+}
+
+/// What a birth is once it is admitted: what it is of, where it is told from the document and
+/// where it is born, how it is turned, and the triangles that it brings.
+pub type Birth<'s, 'd> = (&'s Spawn, (Carried<'d>, V, V, Rotation), Option<Vec<Face>>);
+/// All that is asked for at one tick, taken whole or refused whole: nothing is done here.
+pub struct Batch<'l, 's> {
+    pub spawns: &'l [&'s Spawn],
+    pub despawns: &'l [&'s Despawn],
+    /// Ground that its stream takes up.
+    pub retired: &'l [String],
+}
+impl<'s> Batch<'_, 's> {
+    pub fn admit<'d>(
+        &self,
+        bodies: &Bodies,
+        document: &BTreeMap<&'d str, &'d Body>,
+        authored: impl Fn(&str) -> Option<(V, Rotation)>,
+        jointed: &BTreeSet<&str>,
+        origin: V,
+    ) -> Result<Vec<Birth<'s, 'd>>, Error> {
+        let birth = |spec: &&'s Spawn| {
+            let born = admit(spec, bodies, document, &authored, jointed, origin)?;
+            let faces = spec.surface.as_ref().map(Surface::faces).transpose()?;
+            Ok((*spec, born, faces))
+        };
+        let births = self
+            .spawns
+            .iter()
+            .map(birth)
+            .collect::<Result<_, Error>>()?;
+        for spec in self.despawns {
+            let free = bodies.lives.get(spec.body.as_str()).is_some_and(|life| {
+                life.copy || life.body.activation.is_some() || life.body.mode == Mode::Dynamic
+            });
+            if !free || jointed.contains(spec.body.as_str()) {
+                return Err(invalid(format!("Invalid native despawn: {}", spec.body)));
+            }
+        }
+        let known = |id: &String| bodies.lives.contains_key(id.as_str());
+        if names_twice(self.spawns, self.despawns) || !self.retired.iter().all(known) {
+            return Err(invalid("Native host commands conflict with one another"));
+        }
+        Ok(births)
+    }
 }
 
 /// A place of the document told from the frame.

@@ -1,6 +1,7 @@
 //! Native Rapier adapter for the rigid-world conformance slice, not a general this.world/1 reader.
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod actors;
@@ -86,6 +87,18 @@ struct Fixture {
     #[serde(default)]
     despawns: Vec<Despawn>,
     streams: Option<streams::Spec>,
+    #[serde(default)]
+    refusals: Refusals,
+}
+/// What becomes of a run that asks for births and departures that cannot be.
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Refusals {
+    /// It ends there.
+    #[default]
+    End,
+    /// Nothing of what was asked for at that tick is done, the frame says so, and it goes on.
+    Told,
 }
 /// What an actor asks for, from the committed state of `tick` on, for `ticks`
 /// steps: the command a web host gives each of these ticks.
@@ -130,7 +143,9 @@ struct Node {
     rotation: Option<[f64; 3]>,
     #[serde(default, deserialize_with = "present_array")]
     quaternion: Option<[f64; 4]>,
-    primitive: Primitive,
+    /// Not there when the scene was admitted by who draws it: the physics takes nothing of it.
+    #[serde(default, deserialize_with = "present_value")]
+    primitive: Option<Primitive>,
 }
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -593,7 +608,7 @@ impl Actor {
     }
 }
 impl Document {
-    fn validate(&self, mechanisms: bool) -> Result<PreparedWorld<'_>, Error> {
+    fn validate(&self, mechanisms: bool, drawn: bool) -> Result<PreparedWorld<'_>, Error> {
         if self.format != "this.world/1" || self.scene.version != "2" {
             return Err(invalid("Expected this.world/1 and scene version 2"));
         }
@@ -619,12 +634,13 @@ impl Document {
         let mut nodes = BTreeMap::new();
         for n in &self.scene.nodes {
             let primitive_valid = match n.primitive {
-                Primitive::Box {
+                None => drawn,
+                Some(Primitive::Box {
                     width,
                     height,
                     depth,
-                } => within([width, height, depth], 0.01, 100.),
-                Primitive::Sphere { radius } => within([radius], 0.01, 100.),
+                }) => within([width, height, depth], 0.01, 100.),
+                Some(Primitive::Sphere { radius }) => within([radius], 0.01, 100.),
             };
             if !valid_id(&n.id)
                 || !within(n.position, -1000., 1000.)
@@ -820,10 +836,20 @@ pub struct Trace {
     /// One list for each list of queries of the fixture.
     #[serde(flatten)]
     answers: Answers,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    refusals: Vec<Refusal>,
+}
+/// Why nothing came of what a host asked for, and the tick at which the world was.
+#[derive(Debug, Serialize)]
+struct Refusal {
+    tick: u32,
+    why: String,
 }
 #[derive(Debug, Serialize)]
 struct Frame {
     tick: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    refused: bool,
     /// Where the frame is, once it was put elsewhere: every place is told from there.
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<V>,
@@ -877,11 +903,53 @@ pub fn run(input: &[u8]) -> Result<Trace, Error> {
 }
 /// The same for a fixture with `streams`, whose tiles are the files of `cells`.
 pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<Trace, Error> {
+    let source = bounded(input)?;
+    let fixture = serde_json::from_slice(source).map_err(unreadable)?;
+    simulate(fixture, cells, false)
+}
+/// The same for a document whose scene says more than where its bodies are: parts that hang from
+/// parts, assets, matter and lamps. `admit` is asked of the whole scene first, by who is to draw
+/// it (`this_3d_optics::Renderer::admit`); of what it lets through the physics takes the roots.
+pub fn run_admitted(
+    input: &[u8],
+    admit: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Trace, Error> {
+    let mut source: Value = serde_json::from_slice(bounded(input)?).map_err(unreadable)?;
+    let scene = &mut source["world"]["scene"];
+    admit(&scene.to_string()).map_err(invalid)?;
+    if let Some(nodes) = scene["nodes"].as_array() {
+        let place = ["id", "position", "rotation", "quaternion"];
+        let roots = nodes.iter().filter(|node| node.get("parent").is_none());
+        let taken = |node: &Value| -> serde_json::Map<String, Value> {
+            let said = place.map(|field| Some((field.to_owned(), node.get(field)?.clone())));
+            said.into_iter().flatten().collect()
+        };
+        let nodes: Vec<_> = roots.map(taken).collect();
+        *scene = serde_json::json!({"version": scene["version"], "nodes": nodes});
+    }
+    simulate(
+        serde_json::from_value(source).map_err(unreadable)?,
+        None,
+        true,
+    )
+}
+fn bounded(input: &[u8]) -> Result<&[u8], Error> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(invalid("Native fixture byte limit exceeded"));
     }
-    let fixture: Fixture = serde_json::from_slice(input)
-        .map_err(|e| invalid(format!("Unsupported or invalid native fixture JSON: {e}")))?;
+    Ok(input)
+}
+fn unreadable(error: serde_json::Error) -> Error {
+    invalid(format!(
+        "Unsupported or invalid native fixture JSON: {error}"
+    ))
+}
+/// `drawn`: who draws the scene has admitted it, and its nodes are places without a solid.
+fn simulate(
+    fixture: Fixture,
+    cells: Option<&std::path::Path>,
+    drawn: bool,
+) -> Result<Trace, Error> {
     let format = match fixture.format.as_str() {
         CONTRACT => CONTRACT,
         MECHANISMS => MECHANISMS,
@@ -895,7 +963,7 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
         joints,
         surfaces,
         ground: (ground, ground_faces),
-    } = fixture.world.validate(format == MECHANISMS)?;
+    } = fixture.world.validate(format == MECHANISMS, drawn)?;
     let sim = &fixture.world.simulation;
     let authored: BTreeMap<_, _> = sim.bodies.iter().map(|b| (b.id.as_str(), b)).collect();
     let actors: BTreeMap<_, _> = sim.actors.iter().map(|a| (a.id.as_str(), a)).collect();
@@ -925,7 +993,13 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
         &fixture.despawns,
         &fixture.spawns,
         fixture.ticks,
+        fixture.refusals == Refusals::End,
     )?;
+    let told = fixture.refusals == Refusals::Told;
+    if told && fixture.streams.is_some() {
+        return Err(invalid("A run with cell streams ends at its first refusal"));
+    }
+    let mut refusals = Vec::new();
     let intents = intended(&fixture.intents, fixture.ticks, &actors)?;
     let mut streams = fixture
         .streams
@@ -1034,6 +1108,7 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
     let mut settled = true;
     for tick in 1..=fixture.ticks {
         let mut order = orders.remove(&(tick - 1)).unwrap_or_default();
+        let crowded = order.spawns.len() > host::MAX_BIRTHS;
         let mut laid = Vec::new();
         if let (Some(streams), Some(spec)) = (&mut streams, &fixture.streams) {
             let mut points = Vec::new();
@@ -1060,34 +1135,33 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
         spawns.sort_by_key(|spec| &spec.body);
         // What is asked for in a tick is told from where the frame is from then on.
         let frame = put.unwrap_or(origin);
-        let births = spawns
-            .into_iter()
-            .map(|spec| {
-                let place = |id: &str| {
-                    nodes
-                        .get(id)
-                        .map(|node| (node.source.position, node.pose.rotation))
-                };
-                let born = host::admit(spec, &bodies, &authored, place, &jointed, frame)?;
-                let faces = spec.surface.as_ref().map(Surface::faces).transpose()?;
-                Ok((spec, born, faces))
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        for spec in &despawns {
-            let free = bodies.lives.get(spec.body.as_str()).is_some_and(|life| {
-                life.copy || life.body.activation.is_some() || life.body.mode == Mode::Dynamic
-            });
-            if !free || jointed.contains(spec.body.as_str()) {
-                return Err(invalid(format!("Invalid native despawn: {}", spec.body)));
+        // Everything that is asked for is admitted before any of it is done.
+        let place = |id: &str| {
+            let node = nodes.get(id)?;
+            Some((node.source.position, node.pose.rotation))
+        };
+        let batch = host::Batch {
+            spawns: &spawns,
+            despawns: &despawns,
+            retired: &retired,
+        };
+        let admitted = match crowded {
+            true => Err(invalid("Native host commands conflict")),
+            false => batch.admit(&bodies, &authored, place, &jointed, frame),
+        };
+        let refused = admitted.is_err() && told;
+        let (births, frame, despawns) = match admitted {
+            Ok(births) => (births, frame, despawns),
+            Err(error) if told => {
+                let why = error.to_string();
+                refusals.push(Refusal {
+                    tick: tick - 1,
+                    why,
+                });
+                (Vec::new(), origin, Vec::new())
             }
-        }
-        if spawns_conflict(&births)
-            || retired
-                .iter()
-                .any(|id| !bodies.lives.contains_key(id.as_str()))
-        {
-            return Err(invalid("Native host commands conflict with a cell stream"));
-        }
+            Err(error) => return Err(error),
+        };
         if frame != origin {
             let mut homes = BTreeMap::from([(ground_body.into_raw_parts(), [0.; 3])]);
             for (id, life) in &bodies.lives {
@@ -1264,7 +1338,8 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
         ask(tick, &physics, &bodies, &watch);
         frames.push(Frame {
             tick,
-            origin: (put.is_some() || origin != [0.; 3]).then_some(origin),
+            refused,
+            origin: (put.is_some() && !refused || origin != [0.; 3]).then_some(origin),
             poses,
             copies,
             despawned,
@@ -1277,13 +1352,10 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
         format,
         frames,
         answers,
+        refusals,
     })
 }
 
-/// Two births of one name.
-fn spawns_conflict<T, U>(births: &[(&Spawn, T, U)]) -> bool {
-    births.windows(2).any(|w| w[0].0.body == w[1].0.body)
-}
 /// What Rapier is watched for: cylinders at sheets, and fields of heights.
 #[derive(Default)]
 struct Watch {

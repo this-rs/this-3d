@@ -21569,6 +21569,48 @@
    ]
   },
   {
+   "id": "budget-missing-is-within",
+   "issue": 178,
+   "why": "What was not measured passes.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value!=='number'?'not-measured'",
+   "replace": "typeof value!=='number'?'within'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-passes-anywhere",
+   "issue": 178,
+   "why": "A budget is passed on a machine that its profile does not name.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "missing.length||matches!==true?'unqualified'",
+   "replace": "missing.length?'unqualified'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-exceeded-elsewhere",
+   "issue": 178,
+   "why": "A limit that is exceeded on another machine is not a failure.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:exceeded.length||invalid.length?'fail'",
+   "replace": "verdict:(exceeded.length||invalid.length)&&matches?'fail'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
    "id": "budget-growth-of-the-first-times",
    "issue": 178,
    "why": "What is filled once, the first times, is told as what every cycle leaves.",
@@ -21580,6 +21622,26 @@
    ],
    "fails": [
     "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "more-ticks-in-a-frame",
+   "issue": 178,
+   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
+   "file": "web/src/motion.js",
+   "find": "const MAX_STEPS = 5;",
+   "replace": "const MAX_STEPS = 8;",
+   "command": [
+    "node",
+    "scripts/load-profiles.mjs",
+    "web",
+    "blink",
+    "--profile=web-ci",
+    "--axis=none",
+    "--elsewhere"
+   ],
+   "fails": [
+    "trouble.sleep.first 8 > 5"
    ]
   },
   {
@@ -21737,45 +21799,437 @@
    ]
   },
   {
-   "id": "budget-missing-is-within",
-   "issue": 178,
-   "why": "What was not measured passes.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "typeof value!=='number'?'not-measured'",
-   "replace": "typeof value!=='number'?'within'",
+   "id": "clock-loses-what-is-left",
+   "issue": 15,
+   "why": "What is left of a frame is lost instead of being kept for the next.",
+   "file": "web/src/motion.js",
+   "find": "  const remainder = Math.max(0, total - steps * MOTION_STEP);",
+   "replace": "  const remainder = 0;",
    "tests": [
-    "test/load-budget.test.mjs"
+    "test/simulation.test.mjs"
    ],
    "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+    "fixed simulation ticks and interpolated poses are different responsibilities"
    ]
   },
   {
-   "id": "budget-passes-anywhere",
-   "issue": 178,
-   "why": "A budget is passed on a machine that its profile does not name.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "missing.length||matches!==true?'unqualified'",
-   "replace": "missing.length?'unqualified'",
+   "id": "decision-out-of-date-taken",
+   "issue": 15,
+   "why": "An answer that comes after its time is taken as if it were fresh.",
+   "file": "web/src/decision-scheduler.js",
+   "find": "if(initial&&world.tick-row.observation.tick>maxAgeTicks)return 'expired';",
+   "replace": "",
    "tests": [
-    "test/load-budget.test.mjs"
+    "test/decisions.test.mjs"
    ],
    "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+    "stale, overridden, target-changed and duplicate decisions do not issue commands"
    ]
   },
   {
-   "id": "budget-exceeded-elsewhere",
-   "issue": 178,
-   "why": "A limit that is exceeded on another machine is not a failure.",
-   "file": "web/examples/load-budget/measure.mjs",
-   "find": "verdict:exceeded.length||invalid.length?'fail'",
-   "replace": "verdict:(exceeded.length||invalid.length)&&matches?'fail'",
+   "id": "trial-both-arms-treated",
+   "issue": 15,
+   "why": "The control of a paired experiment is given the treatment.",
+   "file": "web/src/lab.js",
+   "find": "runTrial({...config,seed,observe:control},{capture,signal})",
+   "replace": "runTrial({...config,seed,observe:treatment},{capture,signal})",
    "tests": [
-    "test/load-budget.test.mjs"
+    "test/lab.test.mjs"
    ],
    "fails": [
-    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+    "seed-paired experiment changes only the supplied sensor and records matched replay"
+   ]
+  },
+  {
+   "id": "simulation-without-the-tick-before",
+   "issue": 15,
+   "why": "Between two ticks a scene shows the later one.",
+   "file": "web/src/simulation.js",
+   "find": "t.prior=t.current;t.current=pose;",
+   "replace": "t.prior=pose;t.current=pose;",
+   "tests": [
+    "test/simulation.test.mjs"
+   ],
+   "fails": [
+    "fixed simulation ticks and interpolated poses are different responsibilities"
+   ]
+  },
+  {
+   "id": "grip-of-any-strength",
+   "issue": 15,
+   "why": "What is carried is pulled with any force.",
+   "file": "web/src/grip.js",
+   "find": "norm?spring.maxForce/norm:1",
+   "replace": "1",
+   "tests": [
+    "test/grip.test.mjs"
+   ],
+   "fails": [
+    "off-centre grip caps the combined force and moment without changing the lever"
+   ]
+  },
+  {
+   "id": "motor-of-any-torque",
+   "issue": 14,
+   "why": "A motor gives whatever torque its law asks, beyond its own.",
+   "file": "web/src/world.js",
+   "find": "torque=Math.max(-maxForce,Math.min(maxForce,law));",
+   "replace": "torque=law;",
+   "tests": [
+    "test/world-hinge-motor.test.mjs"
+   ],
+   "fails": [
+    "a velocity motor follows its stated law: implicit ramp, torque cap, both directions and axes"
+   ]
+  },
+  {
+   "id": "drag-that-pushes",
+   "issue": 14,
+   "why": "The drag of a fluid pushes a body the way it goes.",
+   "file": "web/src/prescribed-fluid.js",
+   "find": "scale(relativeVelocity,-dragMagnitude/speed)",
+   "replace": "scale(relativeVelocity,dragMagnitude/speed)",
+   "tests": [
+    "test/prescribed-fluid.test.mjs"
+   ],
+   "fails": [
+    "drag responds to point velocity, current and submerged fraction; cap bounds magnitude"
+   ]
+  },
+  {
+   "id": "projection-of-half-a-gradient",
+   "issue": 14,
+   "why": "The projection takes half of the gradient of pressure from a velocity.",
+   "file": "src/fluid3d.rs",
+   "find": "input[self.face_index(axis, pos)] - (p[c] - p[prev]) / self.h;",
+   "replace": "input[self.face_index(axis, pos)] - 0.5 * (p[c] - p[prev]) / self.h;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "fluid3d_projection"
+   ],
+   "fails": [
+    "periodic_projection_reduces_divergence_and_preserves_mean_momentum"
+   ]
+  },
+  {
+   "id": "beam-without-its-own-weight",
+   "issue": 14,
+   "why": "A beam is loaded by what stands on it and not by its own weight.",
+   "file": "src/structures.rs",
+   "find": "let moment = (weight / 8.0 + midspan_load.0 / 4.0) * beam.span_m;",
+   "replace": "let moment = (0.0 * weight + midspan_load.0 / 4.0) * beam.span_m;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "structures"
+   ],
+   "fails": [
+    "bending_includes_self_weight_and_midspan_force"
+   ]
+  },
+  {
+   "id": "school-that-one-half-hears",
+   "issue": 14,
+   "why": "Of two that swim together one alone follows the other.",
+   "file": "web/src/school.js",
+   "find": "a.relative[k]+=response;b.relative[k]-=response;",
+   "replace": "a.relative[k]+=response;",
+   "tests": [
+    "test/school.test.mjs"
+   ],
+   "fails": [
+    "pairs separate, cohere and match velocities in 3D, ignoring distant neighbours"
+   ]
+  },
+  {
+   "id": "terrain-coarse-tile-unsewn",
+   "issue": 15,
+   "why": "A coarse tile leaves out the points of its border that a fine neighbour has.",
+   "file": "crates/world/src/terrain_lod.rs",
+   "find": "                if x == 0 {\n                    push(point(x, z + 1));\n                }\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-world",
+    "--test",
+    "terrain_lod"
+   ],
+   "fails": [
+    "sewn_coarse_indices_are_manifold_and_preserve_every_fine_boundary_edge"
+   ]
+  },
+  {
+   "id": "replacement-late-candidate-kept",
+   "issue": 15,
+   "why": "A candidate that comes too late is refused and never released.",
+   "file": "web/support/staged-replacement.js",
+   "find": "}catch(error){stage.candidate.dispose();throw error;}",
+   "replace": "}catch(error){throw error;}",
+   "tests": [
+    "test/terrain-replacement.test.mjs"
+   ],
+   "fails": [
+    "pending rollback and stale commit dispose candidate only, exactly once"
+   ]
+  },
+  {
+   "id": "catalog-takes-any-bytes",
+   "issue": 6,
+   "why": "An asset is admitted whatever its bytes are, under the digest that was approved.",
+   "file": "web/src/asset-catalog.js",
+   "find": "    if(actual!==sha256)fail('asset hash mismatch');\n",
+   "replace": "",
+   "tests": [
+    "test/assets.test.mjs"
+   ],
+   "fails": [
+    "rejects a wrong digest before deep parsing but applies byte budgets before hashing"
+   ]
+  },
+  {
+   "id": "lod-without-its-band",
+   "issue": 6,
+   "why": "A level of detail is left at the very distance where it was taken: it flickers there.",
+   "file": "web/src/asset-lod.js",
+   "find": "distance<rows[next].from-hysteresis",
+   "replace": "distance<rows[next].from",
+   "tests": [
+    "test/asset-lod.test.mjs"
+   ],
+   "fails": [
+    "view LOD uses a hysteresis band and never changes identity or world transform"
+   ]
+  },
+  {
+   "id": "cinematic-event-told-twice",
+   "issue": 15,
+   "why": "What happens at the end of a window is told again at the start of the next.",
+   "file": "web/src/cinematic.js",
+   "find": "if ((event.at > t0 ||",
+   "replace": "if ((event.at >= t0 ||",
+   "tests": [
+    "test/cinematic-sequencer.test.mjs"
+   ],
+   "fails": [
+    "eventsBetween is half-open on the left and ordered by time, track, then position"
+   ]
+  },
+  {
+   "id": "refused-batch-lets-one-leave",
+   "issue": 165,
+   "why": "Nobody is born of a refused batch, and who was to leave leaves.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), origin, despawns)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-moves-the-frame",
+   "issue": 165,
+   "why": "A refused batch still puts the frame of the world elsewhere.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "(Vec::new(), origin, Vec::new())",
+   "replace": "(Vec::new(), frame, Vec::new())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-not-told",
+   "issue": 165,
+   "why": "A tick of which nothing came is not told from the others.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let refused = admitted.is_err() && told;",
+   "replace": "let refused = false && admitted.is_err() && told;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-one-name-taken",
+   "issue": 165,
+   "why": "Two births, or two departures, of one name in a tick are taken.",
+   "file": "crates/native-world/src/host.rs",
+   "find": "if names_twice(self.spawns, self.despawns) || !self.retired.iter().all(known) {",
+   "replace": "if !self.retired.iter().all(known) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "refused-batch-of-any-size-taken",
+   "issue": 165,
+   "why": "As many are born in a tick as are asked for.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let crowded = order.spawns.len() > host::MAX_BIRTHS;",
+   "replace": "let crowded = false;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_batch_that_is_refused_leaves_nothing_behind"
+   ]
+  },
+  {
+   "id": "whole-scene-that-nobody-admitted",
+   "issue": 165,
+   "why": "A scene that whoever draws it refuses is run all the same.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "    admit(&scene.to_string()).map_err(invalid)?;\n",
+   "replace": "    let _ = (admit, &scene);\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_scene_is_read_whole_only_when_somebody_admits_it"
+   ]
+  },
+  {
+   "id": "whole-scene-with-parts-for-roots",
+   "issue": 165,
+   "why": "What hangs from a body is taken for a place of its own.",
+   "file": "crates/native-world/src/lib.rs",
+   "find": "let roots = nodes.iter().filter(|node| node.get(\"parent\").is_none());",
+   "replace": "let roots = nodes.iter();",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "scene-admitted-without-its-assets",
+   "issue": 165,
+   "why": "A renderer says that it can draw a scene whose assets it does not have.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "        Scene::parse_with_assets(source, &mut meshes, self.assets.as_ref()).map(drop)",
+   "replace": "        let _ = (source, &mut meshes);\n        Ok(())",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "it_is_the_same_beside_others_and_once_its_assets_are_given_back"
+   ]
+  },
+  {
+   "id": "part-that-does-not-turn-with-its-post",
+   "issue": 165,
+   "why": "What hangs from a node goes where the node goes, and is not turned by it.",
+   "file": "crates/optics/src/scene_graph.rs",
+   "find": "                    p.world.then(locals[i]),\n",
+   "replace": "                    Trs { rotation: locals[i].rotation, ..p.world.then(locals[i]) },\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-native-world",
+    "--test",
+    "one_scene"
+   ],
+   "fails": [
+    "a_native_program_reads_runs_and_draws_what_a_page_does"
+   ]
+  },
+  {
+   "id": "part-of-someone-who-is-not-there",
+   "issue": 165,
+   "why": "The lid of a crate that is not born yet is drawn.",
+   "file": "web/examples/one-scene/scene.mjs",
+   "find": "if (node.parent !== undefined ? !kept.has(node.parent) :",
+   "replace": "if (node.parent !== undefined ? false :",
+   "tests": [
+    "test/one-scene.test.mjs"
+   ],
+   "fails": [
+    "what others read of the scene is what it is"
    ]
   },
   {
@@ -21944,26 +22398,6 @@
    ],
    "fails": [
     "separate contexts and VAOs keep the correct bindings and byte counts"
-   ]
-  },
-  {
-   "id": "more-ticks-in-a-frame",
-   "issue": 178,
-   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
-   "file": "web/src/motion.js",
-   "find": "const MAX_STEPS = 5;",
-   "replace": "const MAX_STEPS = 8;",
-   "command": [
-    "node",
-    "scripts/load-profiles.mjs",
-    "web",
-    "blink",
-    "--profile=web-ci",
-    "--axis=none",
-    "--elsewhere"
-   ],
-   "fails": [
-    "trouble.sleep.first 8 > 5"
    ]
   }
  ]

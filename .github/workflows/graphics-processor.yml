@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene figure load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -60,6 +60,12 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'picture')) }}
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit --gpu --cost
+      - name: One scene from end to end, natively and in three engines, under load and once everything was lost
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'scene')) }}
+        run: |
+          cargo build --locked --quiet -p this-3d-native-world --example one-scene
+          cd web
+          THIS_3D_NATIVE_HOST="$PWD/../target/debug/examples/one-scene" node scripts/one-scene-browser.mjs blink gecko webkit --gpu
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
         with:

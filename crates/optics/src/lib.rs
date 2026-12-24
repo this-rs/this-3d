@@ -417,6 +417,12 @@ impl Renderer {
         self.assets.as_ref()
     }
 
+    /// Whether a scene can be drawn with the assets that were given: refused as a render of it is, and nothing is drawn.
+    pub fn admit(&self, source: &str) -> Result<(), String> {
+        let mut meshes = scene::MeshCache::default();
+        Scene::parse_with_assets(source, &mut meshes, self.assets.as_ref()).map(drop)
+    }
+
     /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.
     pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() {
