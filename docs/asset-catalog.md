@@ -57,6 +57,40 @@ given one.
 `assetLevels(catalog, id)` gives the levels with the distances that
 [`createAssetLod`](../web/src/asset-lod.d.ts) takes. The view swaps them; the world knows nothing of it.
 
+### From how far
+
+A distance is measured, not wished. `web/examples/level-distances` draws a coarser level in the
+place of the finest, from nearer and nearer, in a window of 1280 × 720 that opens by 45
+degrees, and counts the pixels of the picture that change by more than 8 of 255. A
+level may take over once they are fewer than one in ten thousand, 92 of them. For a statue
+the size of a head, 40 cm across, as 50,176 triangles, 12,544 and 3,072:
+
+| Pixels that change, from | 4.5 m | 9 m | 13 m | 18 m | 26 m | 36 m |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12,544 triangles for 50,176 | 834 | 232 | 130 | **85** | 43 | 21 |
+| 3,072 triangles for 50,176 | 3,112 | 816 | 405 | 218 | 106 | **55** |
+
+Chrome 159, Firefox 162 and Safari 27.2 on an Apple M1 say the same to the pixel, and three
+engines on a software rasteriser some pixels more or less. Hence the card of that statue:
+`levels: [{asset: 'statue.medium', from: 18}, {asset: 'statue.far', from: 36}]`. Another
+model, another window or another lens is another measure: what changes goes with the square of
+the size of the model on the screen.
+
+What it saves there, for a row of six of them from 2 to 50 m (24 December 2026, `node
+scripts/level-distances.mjs blink gecko webkit --gpu`):
+
+| | All at the finest | Each at its level |
+| --- | --- | --- |
+| Triangles | 301,056 | 131,584 |
+| Draw calls | 6 | 6 |
+| Graphics processor, Chrome | 1.79 ms | 1.54 ms |
+| Telling it the frame: Chrome, Firefox, Safari | 0.22, 0.40, 0.24 ms | 0.19, 0.42, 0.22 ms |
+| Bytes of points and triangles | 903 kB | 1,184 kB |
+
+Little time on this chip, whose pixels cost more than its triangles, and more memory, as
+the coarser levels are there beside the finest. The finest of far away costs as
+much to hold as that of nearby: only [streaming](cell-publication.md) lets go of it.
+
 A [pack of levels](level-pack.md) carries the cards of its assets, and the assets that stand for
 them, under the digest of the level: a collider that is changed on the way is refused.
 
