@@ -18182,18 +18182,18 @@
   {
    "id": "traced-finishes-by-the-depth-of-triangles",
    "issue": 364,
-   "why": "On the page the rays do not say how far what they meet is.",
+   "why": "On the page the rays leave the depth of the triangles that stand for what they meet.",
    "file": "web/src/rays-three.js",
    "find": "    gl_FragDepth = isOrthographic",
    "replace": "    gl_FragDepth = true ? gl_FragCoord.z : isOrthographic",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
-    "--only=finish-occlusion",
+    "--only=finish-hill",
     "--ways=traced"
    ],
    "fails": [
-    "{\"frame\":\"finish-occlusion, traced"
+    "{\"frame\":\"finish-hill\""
    ]
   },
   {

@@ -262,6 +262,8 @@ function finished() {
     frame('focus', {dof: {focus: 4.6, aperture: .01, maxBlur: .04}}), frame('focus-level', {dof: {focus: 5.5, aperture: .008, maxBlur: .05}}, {}, level),
     // The picture before showed one of them elsewhere: what was bright there is still seen.
     {...frame('trail', {motionBlur: {strength: .8}}), before: {id: 'e-lamp', position: [-.2, .9, -.7]}}, {...frame('all', {ssao: {radius: .6}, dof: {focus: 5, aperture: .006, maxBlur: .02}, bloom, motionBlur: {}, outline: {width: 1, color: [.02, .02, .05]}, ...colours, grain: {}}, tones), time: .7},
+    // On something so large and round that the triangles which stand for it are a hand's breadth under it: how far it is is told by the ray.
+    {...frame('hill', {ssao: {radius: .6, intensity: 1.2}}, {nodes: [{id: 'a-hill', material: 'white', position: [0, -12.8, 0], primitive: {kind: 'sphere', radius: 12}}, ...scene.nodes.slice(1)]}), light: 'traced'},
     // How far things are is that of the middle of a pixel, whatever the colours are of.
     {...frame('by-four', {ssao: {radius: .7}, dof: {focus: 5, aperture: .008, maxBlur: .03}}), rays: 4}];
 }

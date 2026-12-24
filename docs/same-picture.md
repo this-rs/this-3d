@@ -188,7 +188,8 @@ Three (`optics-gpu.js`) and by Rust in a page (`crates/leptos/src/gpu.rs`), and 
 out by the tracer with a processor (`crates/optics/src/finish.rs`). All of them know the
 light that a pixel sends and how far what it shows is, and nothing else.
 
-Eleven scenes, one for each finish or two, one with all of them at once:
+Twelve scenes, one for each finish or two, one with all of them at once, one on a hill whose
+triangles are a hand's breadth under it:
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |
@@ -196,7 +197,7 @@ Eleven scenes, one for each finish or two, one with all of them at once:
 | grain | the same | 0.6; 0.8 |
 | outline | the same | 0.7; 1.4 |
 | bloom | the same | 0.6; 0.9 |
-| occlusion, seen in perspective and by level rays | the same | 0.8; 0.9 |
+| occlusion, seen in perspective, by level rays and on the hill | the same | 0.9; 0.9 |
 | focus, the same two ways | the same | 0.6; 0.8 |
 | what a thing that moves leaves behind | the same | 0.6; 0.8 |
 | all of them | 2 | 1.3; 1.1 |
