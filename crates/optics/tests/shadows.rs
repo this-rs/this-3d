@@ -174,3 +174,34 @@ fn a_lamp_whose_light_clear_bodies_gather_has_a_sharp_edge_and_says_so() {
     assert_eq!(share(&gathers, 4., &[half(0., 2.)], [0.1, 0.]), 1.);
     assert_eq!(share(&gathers, 4., &[half(0., 2.)], [-0.1, 0.]), 0.);
 }
+
+#[test]
+fn a_face_that_looks_away_from_the_lamp_is_not_in_the_shade_of_what_shows_its_outside_alone() {
+    // A wall that leans a little over who looks at it, shaded as if it leaned back, and the roof that comes down behind it.
+    let away = [0., 0.3, 0.954];
+    let normals = [[away; 4], [[0., 0.78, -0.62]; 4]].concat().concat();
+    let sent = |shadow: Value, both: bool, casts: bool, more: &[Value]| {
+        let wedge = json!({"mesh":{"positions":[-1,-1,-0.1, 1,-1,-0.1, 1,1,0.1, -1,1,0.1, -1,1,0.1, 1,1,0.1, 1,0.6,-0.4, -1,0.6,-0.4],
+            "indices":[0,1,2, 0,2,3, 4,5,6, 4,6,7],"normals":normals}, "receivesShadow":true, "castsShadow":casts});
+        let mut scene = scene(&shadow, 4., &[&[wedge], more].concat());
+        scene["materials"][0]["doubleSided"] = json!(both);
+        scene["nodes"].as_array_mut().unwrap().remove(0);
+        scene["camera"] = json!({"kind":"orthographic","left":-1e-3,"right":1e-3,"bottom":-1e-3,"top":1e-3,"near":0.01,"far":20,
+            "position":[0, 0, 5],"target":[0, 0, 0]});
+        let mut renderer = Renderer::default();
+        renderer.render(&scene.to_string(), 1, 1, 0., true).unwrap();
+        f64::from(renderer.guides().unwrap().color[0][1])
+    };
+    // An edge that is narrower than the roof is far.
+    for shadow in [json!({}), json!({"softness":1,"mapSize":1024})] {
+        let lit = sent(shadow.clone(), false, false, &[]);
+        assert!(lit > 0.1);
+        assert_eq!(sent(shadow.clone(), false, true, &[]), lit);
+        // From within it is met where both of its sides are there; and what else stands above shades it all the same.
+        assert_eq!(sent(shadow.clone(), true, true, &[]), 0.);
+        assert_eq!(
+            sent(shadow, false, true, &[half(0., 3.), half(180., 3.)]),
+            0.
+        );
+    }
+}

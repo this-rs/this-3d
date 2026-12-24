@@ -191,8 +191,8 @@ law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a 
   across its light (8 where that is not said), and four times that and 10 along it, up and
   down. What is out of the box gets all of its light.
 - **Without `softness` the edge is sharp.** The tracer has it where it is; the map of a
-  page has it in parts of `2 × shadowExtent / mapSize` metres, which Three mixes with
-  those beside them.
+  page has it in parts of `2 × shadowExtent / mapSize` metres, and the materials of Three
+  mix it over one of them each way.
 - **With one, the share of its light** that comes to a point is the mean of what 64 places
   around it see: hidden or not, or through what is clear. They fill a disc across the
   light, `softness` parts of a map of `mapSize` a side each way (1,024 where the document
@@ -201,17 +201,22 @@ law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a 
   of a real lamp.
 - **These places are in the plane of the surface**, each nearer to the lamp by a sixteenth
   of how far aside it is. A floor that leans does not shade itself.
+- **A face that looks away from the lamp is not in its own shade**, unless its solid is
+  seen from both sides. A relief lights it by how it leans, and the smooth normals of a
+  mesh by how round they say it is: the light fades out there, and does not stop at the
+  edge of a face.
 - **With `caustics` it is sharp**, and the tracer names the `softness` that it leaves.
 
-Seven scenes: a block, a post, a ball and a wall under a wide edge and under a narrow one;
+Nine scenes: a block, a post, a ball and a wall under a wide edge and under a narrow one;
 a ball, a capsule, a sheet with hollows, an arrow and a bar under a lamp that slants; a
-lamp overhead; a floor wider than the box, under what is in it and what is too high; and
-all that in a mirror and under a clear ball.
+lamp overhead, above a sheet that leans; a floor wider than the box, under what is in it
+and what is too high; balls of few sides and a block with a relief, whose faces look away
+from the lamp by a little, sharp and soft; and all that in a mirror and under a clear ball.
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
 | --- | --- | --- |
 | Where rays are followed | 1 | 0.5 |
-| By the materials of Three | 2 | 0.9 |
+| By the materials of Three | 2 | 1.4 |
 | the sheet with hollows | 4 | 3.1 |
 
 The tracer is also held to the formulas (`crates/optics/tests/shadows.rs`): the part of a
@@ -371,10 +376,14 @@ stands before it and is drawn over the others.
 - **Shadows are where the map of a page has them.** The tracer cast them everywhere, and a
   page none of what stands higher than its lamp was held to be, `shadowExtent` metres or
   five. Both have the same box now, as deep above the origin as below.
-- **A soft edge has no grain.** Three asked five places, turned from a pixel to the next,
-  at one depth for all: a surface that leans shaded itself, unless it was held away from
-  its shadow. The tracer had no soft edge. On a page of `quality: 'high'`, whose map is
-  finer, it was half as wide.
+- **The edge of a shadow has no grain**, and is where it is. Three asks five places of its
+  map, turned from a pixel to the next, at one depth for all: a surface that leans would
+  shade itself, and was looked up 1.8 centimetres beside where it is. Our own search is in
+  every material of a scene that receives shadows. The tracer had no soft edge; on a page of
+  `quality: 'high'`, whose map is finer, it was half as wide.
+- **Light fades out round a ball of few sides, for the tracer too.** It stopped at the edge
+  of the faces that look away from the lamp: up to 35 bytes from the page, on a mesh with
+  smooth normals and under a relief.
 - **A scene that looks at one place of a pixel does so on any canvas.** A canvas keeps what
   it was first asked for: `samples: 1` was not heard on one that had served with four.
 
@@ -395,9 +404,9 @@ stands before it and is drawn over the others.
 - The widening of highlights is for what is seen first. In a mirror or through glass a
   highlight is as narrow as the surface makes it.
 - The fogs `exp` and `height` are drawn as `exp2`, by both.
-- A sharp edge of a shadow is at most a part and a half of its map away on a page, and as
-  coarse: at the default, 1.6 centimetres. A finer `mapSize`, a smaller `shadowExtent` or
-  rays make it sharper.
+- A sharp edge of a shadow is mixed over a part of its map each way on a page: at the
+  default, 1.6 centimetres. What is nearer to a surface than half of that casts nothing on
+  it. A finer `mapSize`, a smaller `shadowExtent` or rays make it sharper.
 - The 64 places of a soft edge are the same for every pixel: at some angle three of them
   come at once, a step of a twentieth of the light.
 - What a sky lights is not shaded by what stands around: no occlusion, in both.
