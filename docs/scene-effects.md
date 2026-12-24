@@ -59,7 +59,8 @@ under which something may be is drawn once more, apart. What that way cannot do:
 
 - a node that lets through (`opacity`, `alphaMode: 'blend'`) and an effect are one before
   the other by how far the middle of each is, as Three has it. So are two mists, or two
-  waters, one in another;
+  waters, one in another. Of a sign or a spark and a trail that are exactly as far, the
+  trail is over it, whichever comes first;
 - a decal is taken to lie on a surface, with nothing between the two. On a node that
   lets through it is as far as that node is;
 - no metal shows an effect, and no clear body one that is behind it: rays do;

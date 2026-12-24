@@ -25,8 +25,8 @@ export type SceneEffects={
   ready(renderer:WebGLRenderer,target:WebGLRenderTarget):void;
   /** Says what each that shows is, as of the last `update`, in the order of the document. Letters are a picture that only a page has. */
   layers(put:EffectLayers):void;
-  /** The kinds of those, the moment of the last `update`, the objects that draw them here, and the shells of the rims. */
-  readonly kinds:ReadonlySet<SceneEffect['kind']>;readonly moment:number;readonly traced:readonly Object3D[];readonly shells:readonly Object3D[];
+  /** The kinds of those, the moment of the last `update` and who looked then, the objects that draw them here, and the shells of the rims. */
+  readonly kinds:ReadonlySet<SceneEffect['kind']>;readonly moment:number;readonly eye:Camera|null;readonly traced:readonly Object3D[];readonly shells:readonly Object3D[];
   /** Has each trail keep where its node was in this map, by its ID, for as long as the map is. */
   remember(places:Map<string,TrailHistory>):void;
   dispose():void;

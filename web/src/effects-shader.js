@@ -67,7 +67,8 @@ void fxEnter(FxMist m, vec3 from, vec3 along, vec2 whole, float until) {
     float start = fxNear + float(k) * fxPart, thick = 0.;
     if (fxPart > 0. && start < until) {
       vec3 p = from + along * (start + .5 * fxPart);
-      thick = max(1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.), 0.) * m.dense;
+      thick = m.dense;
+      if (m.noise > 0.) thick *= max(1. + m.noise * (fxCloud(p.xz * .8 + p.y * .3 + m.seed + m.time * .05) * 2. - 1.), 0.);
       if (m.shafts > 0.) thick *= 1. + m.shafts * 3. * facing * facing * facing * fxNoise(vec2(dot(p, across), dot(p, over)) * 2.5);
     }
     fxBefore[k + 1] = fxBefore[k] + thick;
