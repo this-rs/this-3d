@@ -17,6 +17,8 @@ export function orthographicFrustum(camera:{left?:number;right?:number;bottom?:n
 /** A node with `instances` is an InstancedMesh (a Mesh) under the node transform. */
 export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
+  /** Select geometry from the current camera and drawing buffer size in pixels. Returns true if any batch changed. Mounts call this before drawing. */
+  updateInstanceLod(width:number,height:number):boolean;
   /** Update one opt-in root box from the exact authored world's committed collider sample. */
   syncCommittedBox(world: Awaited<ReturnType<typeof createWorld>>,id:string,expectedTick?:number):WorldBoxGeometry;
   /** Atmosphere applied to the scene. skyMesh draws a sky that is not of one colour, behind everything and from wherever the camera is. */
@@ -48,10 +50,16 @@ export type PreparedSceneAssets=Readonly<{assetCatalog:AssetCatalog;ids:readonly
 /** Decodes all of a catalogue, or the assets of `ids`: only what never moves by itself, which its metadata says is `still`. */
 export function prepareSceneAssets(assetCatalog:AssetCatalog,options?:{ids?:readonly string[];signal?:AbortSignal;decodePool?:AssetDecodePool}):Promise<PreparedSceneAssets>;
 /** High quality increases curved primitive detail, filters textures and doubles directional shadow resolution. */
-export type SceneQualityOptions={quality?:'standard'|'high'};
+export type SceneQualityOptions={
+  quality?:'standard'|'high';
+  /** Adapt instanced sphere, cylinder and capsule detail to screen size, up to the selected quality. Default false. */
+  instanceLod?:boolean;
+};
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
 export type AssetSceneBuildOptions=SceneAssetOptions&SceneQualityOptions&{signal?:AbortSignal;decodePool?:AssetDecodePool;limits?:Partial<AssembledSceneFootprint>;residency?:AssembledSceneResidency};
 export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean;
+  /** Reuse the directional shadow map between invalidations for static lighting and casters. Default 'auto' redraws every frame. */
+  shadowUpdates?:'auto'|'manual';
   /**
    * How far light is followed. `screen`, the default, is Three's own: a clear node has one thickness for the whole of it, and
    * shows nothing of the scene in its faces; a metal shows a sky and lamps only. `followed` leads the light through each clear
@@ -70,6 +78,8 @@ type Mounted={
   resize(width:number,height:number,pixelRatio?:number):void;
   /** Draws one frame, as it is at `time`, in seconds: its effects and its grain. Without one, as long after the mount as it is. What a trail or a motion blur keeps of the frames before is not rewound. */
   render(time?:number):void;
+  /** In manual mode, request a new shadow map on the next render after changing the light or a caster. */
+  invalidateShadows():void;
   fit():boolean;
 };
 export function buildSceneV2(source:unknown,options?:SceneQualityOptions&{assets?:undefined}):BuiltSceneV2;

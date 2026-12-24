@@ -34,7 +34,7 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
-  let mounted = null, size = null, traced = null, prepared;
+  let mounted = null, size = null, traced = null, prepared, countInstances;
   // A document that shows none is mounted as one that has never heard of any.
   const shown = scene => scene.nodes.some(node => node.asset !== undefined) ? prepared : undefined;
   // All that were drawn on: one that has never served can be asked for.
@@ -63,8 +63,9 @@ export function createStage(view, second) {
       prepared = await prepareSceneAssets(await createAssetCatalog(rows.map(({glb, ...row}) => ({...row, license: 'CC0-1.0', provenance: 'this-3d', bytes: Uint8Array.from(atob(glb), letter => letter.charCodeAt(0))}))));
     },
     /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. `fresh` asks for a canvas that has not served. */
-    mount(scene, width, height, {fresh = false, ...options} = {}, seconds = 0) {
+    mount(scene, width, height, {fresh = false, measureInstances = false, ...options} = {}, seconds = 0) {
       mounted?.dispose();
+      countInstances = measureInstances;
       if (fresh) views.push(view = document.createElement('canvas'));
       mounted = mountSceneV2(view, scene, {...options, assets: shown(scene)});
       mounted.resize(width, height, 1);
@@ -75,12 +76,34 @@ export function createStage(view, second) {
       const gl = view.getContext('webgl2');
       // What went wrong before is not of this picture: a lost context leaves things that the next one does not know.
       gl.getError();
-      mounted.render(seconds);
+      // One entry per indexed instanced triangle draw, including shadow passes.
+      const draws = [], ownDraw = countInstances && Object.hasOwn(gl, 'drawElementsInstanced');
+      const draw = gl.drawElementsInstanced;
+      if (countInstances) {
+        gl.drawElementsInstanced = function (mode, count, type, offset, instances) {
+          if (mode === gl.TRIANGLES) draws.push(count / 3 * instances);
+          return draw.call(this, mode, count, type, offset, instances);
+        };
+      }
+      try { mounted.render(seconds); } finally {
+        if (ownDraw) gl.drawElementsInstanced = draw;
+        else if (countInstances) delete gl.drawElementsInstanced;
+      }
       const pixels = read(gl, ...size), wrong = gl.getError();
       // A shader that is refused leaves a picture without what it draws, and says so here and nowhere else.
       if (wrong !== gl.NO_ERROR && wrong !== gl.CONTEXT_LOST_WEBGL) throw new Error('WebGL error ' + wrong);
-      return {pixels, lost: gl.isContextLost(), ...info(gl)};
+      return {pixels, lost: gl.isContextLost(), ...info(gl), ...(countInstances ? {draws} : {})};
     },
+    // Keep full-size frames in the page. Three 1080p captures would otherwise
+    // send more than 18 million separate numbers over the automation protocol.
+    compareInstanceDetail(scene, width, height) {
+      const draw = options => this.mount(scene, width, height, {quality: 'high', measureInstances: true, ...options});
+      const reference = draw(), adaptive = draw({instanceLod: true, shadowUpdates: 'manual'}), steady = this.capture();
+      const error = other => adaptive.pixels.reduce((sum, value, i) => sum + Math.abs(value - other.pixels[i]), 0) / adaptive.pixels.length;
+      return {renderer: reference.renderer, reference: reference.draws, adaptive: adaptive.draws, steady: steady.draws,
+        meanError: error(reference), cacheError: error(steady)};
+    },
+    invalidateShadows() { mounted.invalidateShadows(); },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
     /**
      * The light that the clear bodies of a scene bring to each of `places`, flat pieces of it by their corners: how much of what the
@@ -108,8 +131,9 @@ export function createStage(view, second) {
       return {pixels: Array.from({length: 3 * width * height}, (_, k) => seen[4 * (k / 3 | 0) + k % 3])};
     },
     /** What a host may change of the scene that is mounted: where its nodes are and what they are made of, by their IDs, and its lamps, by their place in the document. */
-    change({nodes = {}, lamps = {}}) {
+    change({nodes = {}, lamps = {}, camera = {}}) {
       const put = (object, fields) => { for (const [name, value] of Object.entries(fields)) if (object[name]?.isColor) object[name].setRGB(...value); else if (object[name]?.fromArray) object[name].fromArray(value); else object[name] = value; };
+      put(mounted.camera, camera);
       for (const [id, {material = {}, ...fields}] of Object.entries(nodes)) { const object = mounted.objects.get(id); put(object, fields); put(object.material, material); }
       const lights = [];
       mounted.scene.traverse(object => { if (object.isLight) lights.push(object); });

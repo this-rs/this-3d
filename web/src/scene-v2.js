@@ -18,6 +18,7 @@ import {castShadows,deepOf} from './shade.js';
 import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './scene-material.js';
 import {createInstancedMesh} from './scene-instances.js';
 import {boundMeshes} from './figure-bounds.js';
+import {updateLevels} from './instance-lod.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {catalogOf,meshesOf,placeAssets,showAsset,wear} from './scene-assets.js';
 import {residencyAdmission} from './assembled-residency.js';
@@ -38,9 +39,10 @@ const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const tuple = v => new Vector3(...v);
 const DEG = Math.PI / 180;
 // Quality is a host decision. It does not change the document, camera or materials.
-function highQuality(quality='standard'){
+function qualityOptions(quality='standard',instanceLod=false){
   require(quality==='standard'||quality==='high','quality','expected standard or high');
-  return quality==='high';
+  require(typeof instanceLod==='boolean','instanceLod','expected a boolean');
+  return {high:quality==='high',instanceLod};
 }
 
 /**
@@ -62,12 +64,14 @@ function turned(line,segments){
   for(const [name,list,items] of [['position',positions,3],['normal',normals,3],['uv',uvs,2]])geometry.setAttribute(name,new Float32BufferAttribute(list,items));
   return Object.assign(geometry.setIndex(indices),{parameters:{segments}});
 }
-function makePrimitive(p,high){
+// The selected quality is the fixed geometry or the ceiling for adaptive detail.
+const detailOf=high=>high?3:1;
+function makePrimitive(p,high,detail=detailOf(high)){
   switch(p.kind){
     case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
-    case 'sphere': return new SphereGeometry(p.radius??.5,high?128:24,high?80:16);
-    case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,high?96:24);
-    case 'capsule': return new CapsuleGeometry(p.radius??.5,2*(p.halfHeight??.5),high?16:8,high?64:24);
+    case 'sphere': return new SphereGeometry(p.radius??.5,[12,24,48,128][detail],[8,16,32,80][detail]);
+    case 'cylinder': return new CylinderGeometry(p.radius??.5,p.radius??.5,p.height??1,[12,24,48,96][detail]);
+    case 'capsule': return new CapsuleGeometry(p.radius??.5,2*(p.halfHeight??.5),[4,8,12,16][detail],[12,24,48,64][detail]);
     case 'quad': return new PlaneGeometry(p.width??1,p.height??1);
     case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
     case 'arrow': {
@@ -81,12 +85,12 @@ function makePrimitive(p,high){
 // Primitive and inline-mesh callers remain synchronous, and those whose assets were decoded before. What is built, and goes on
 // reading its document, has one of its own: whoever wrote this one may go on writing in it.
 export const buildSceneV2=(document,options)=>build(detached(document,'scene'),options);
-function build(source,{quality,assets}={}){
+function build(source,{quality,instanceLod,assets}={}){
   validateSceneV2(source,{assetCatalog:catalogOf(assets)});
-  const high=highQuality(quality);
-  if(!assets)return assemble(source,new Map(),high);
+  const options=qualityOptions(quality,instanceLod);
+  if(!assets)return assemble(source,new Map(),options);
   const placed=placeAssets(source,assets);
-  try{return {...assemble(source,placed,high),assets:placed};}
+  try{return {...assemble(source,placed,options),assets:placed};}
   catch(error){disposeAssetScenes(placed);throw error;}
 }
 const furnishers=new WeakMap();
@@ -98,7 +102,7 @@ function disposeAssetScenes(assets){
   assets.clear();
 }
 
-async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit,high){
+async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admit,options){
   signal?.throwIfAborted();
   validateSceneV2(source,{assetCatalog});
   const decode=assetDecodeScheduler(decodePool),assets=new Map(),pictures=new Map();
@@ -126,7 +130,7 @@ async function buildWithAssets(source,assetCatalog,signal,decodePool,limits,admi
         signal?.throwIfAborted();
       }
     }
-    const {measure,...built}=assemble(source,assets,high,true);
+    const {measure,...built}=assemble(source,assets,options,true);
     try{
       const resources=measure();
       const footprint=assembledTotals(resources);
@@ -149,14 +153,15 @@ function acceptBuiltScene(built,signal){
 }
 
 // Catalog-only visual assets require an explicit asynchronous entry point.
-export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency,quality}={}){
+export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency,quality,instanceLod}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(detached(source,'scene'),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(quality));
+  const built=await buildWithAssets(detached(source,'scene'),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),qualityOptions(quality,instanceLod));
   return acceptBuiltScene(built,signal);
 }
 
-function assemble(source,assets,high,measure=false){
+function assemble(source,assets,{high,instanceLod},measure=false){
   const scene=new Scene(), objects=new Map(), geometries=new Set();
+  const instances=[],batches=[];
   const fallback=new MeshPhysicalMaterial({color:0xb8c6df,roughness:.65});
   // One Three texture per (definition, usage): colour is sRGB, data and normal maps are linear.
   // A definition no material references is still built as colour, so it stays owned and measured.
@@ -200,6 +205,16 @@ function assemble(source,assets,high,measure=false){
       geometries.add(geometry);
       const material=materials.get(spec.material??m?.material)??fallback;
       visual=boundMeshes(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));
+      if(spec.instances){
+        instances.push(visual);
+        if(instanceLod&&spec.instances.length&&['sphere','cylinder','capsule'].includes(spec.primitive?.kind)){
+          // Allocate before admission. All levels share the original bounding sphere.
+          const levels=Array.from({length:detailOf(high)},(_,i)=>makePrimitive(spec.primitive,high,i));
+          for(const level of levels)geometries.add(level);
+          levels.push(geometry);
+          batches.push({mesh:visual,levels,radius:geometry.boundingSphere.radius,current:-1});
+        }
+      }
       visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;
       const shade=shades.get(spec.material??m?.material);if(shade)visual.customDepthMaterial=shade;
     }
@@ -277,12 +292,21 @@ function assemble(source,assets,high,measure=false){
     visual.updateMatrixWorld(true);
     return sample;
   };
-  return {scene,camera,target,objects,environment,syncCommittedBox,...(effects?{effects}:{}),
-    ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values())}:{}),
+  const updateInstanceLod=(width,height)=>{
+    require(!disposed,'scene','disposed');
+    require(Number.isFinite(width)&&width>0&&Number.isFinite(height)&&height>0,'instanceLod','expected positive drawing buffer dimensions');
+    return batches.length>0&&updateLevels(batches,camera,width,height,shade?.[0].shadow);
+  };
+  return {scene,camera,target,objects,environment,syncCommittedBox,updateInstanceLod,...(effects?{effects}:{}),
+    ...(measure?{measure:()=>assembledResources(scene,[...materials.values(),fallback],textures.values(),geometries)}:{}),
     dispose(){
     if(disposed)return;disposed=true;environment.dispose();
     effects?.dispose();
+    // Three releases instance attributes on the mesh's own dispose event.
+    for(const mesh of instances)mesh.dispose();
+    instances.length=batches.length=0;
     for(const item of [...geometries,...materials.values(),...shades.values(),fallback,...textures.values()]) item?.dispose();
+    geometries.clear();
     disposeAssetScenes(assets);
     for(const light of lamps.children)light.shadow?.dispose();
     objects.clear();scene.clear();
@@ -290,15 +314,15 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,assets,overlay,orbit,autoFrame,light,facets,samples}={}){
+export function mountSceneV2(canvas,source,options={}){
   const document=detached(source,'scene');
-  return mountScene(canvas,document,build(document,{quality,assets}),{quality,overlay,orbit,autoFrame,light,facets,samples});
+  return mountScene(canvas,document,build(document,options),options);
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
   signal?.throwIfAborted();
   const document=detached(source,'scene');
-  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(options.quality));
+  const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),qualityOptions(options.quality,options.instanceLod));
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }
 
@@ -364,12 +388,19 @@ function createVeils(scene,effects){
   return {show:()=>effects?.shows||veils.some(shown)};
 }
 
-function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16,samples=4}={}){
+function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16,samples=4,instanceLod,shadowUpdates='auto'}={}){
   const high=quality==='high';
   let renderer,tracker=null,detach=()=>{},listening=false;
   const forgetContext=()=>tracker?.forget();
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
+  const lamp=shadows?lampOf(built.scene):null;
+  const cached=shadowUpdates==='manual'?lamp?.shadow:null;
+  let shadowLayers;
+  const invalidateShadows=()=>{
+    require(!stopped,'renderer','disposed');
+    if(cached)cached.needsUpdate=true;
+  };
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null,traced=null;
   // What the document says of clear bodies. What an asset lets through by a material of its own stays with Three.
   const clear=source.nodes.flatMap(node=>meshesOf(built.objects.get(node.id))).filter(mesh=>mesh.material.transmission>0);
@@ -397,6 +428,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const tone=rendererSettings(source.environment);
     renderer.toneMapping=tone.toneMapping;renderer.toneMappingExposure=tone.exposure;
     renderer.shadowMap.enabled=shadows;
+    // The map belongs to the WebGL context. Rebuild on the first frame and
+    // after context restoration, even if the camera and scene stood still.
+    if(cached){cached.autoUpdate=false;cached.needsUpdate=true;}
     if(high){
       // Three's screen-space transmission samples the full drawing buffer.
       renderer.transmissionResolutionScale=1;
@@ -442,6 +476,11 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     require(!stopped,'renderer','disposed');
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
     built.effects?.update(seconds,built.camera);
+    if(instanceLod&&canvas.width&&canvas.height)built.updateInstanceLod(canvas.width,canvas.height);
+    if(cached&&shadowLayers!==built.camera.layers.mask){
+      shadowLayers=built.camera.layers.mask;
+      invalidateShadows();
+    }
     caustics?.update();clearBodies?.update();traced?.update();
     const through=composed(),{background}=built.scene;
     traced?.wear();
@@ -456,6 +495,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     updateLabels();
   };
   try{
+    require(shadowUpdates==='auto'||shadowUpdates==='manual','shadowUpdates','expected auto or manual');
     require(['screen','followed','traced'].includes(light),'light','expected screen, followed or traced');
     require(samples===1||samples===4,'samples','expected 1 or 4');
     const made=createTrackedRenderer(canvas,samples>1);
@@ -469,7 +509,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     skylight();
     composed();
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
-    if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
+    if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lamp,casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
     if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,effects:built.effects,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
     // Reapply view settings after Three rebuilds the renderer on restore.
@@ -499,7 +539,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     if(fitted&&built.camera.isOrthographicCamera)orthoHalf=built.camera.top*Math.min(1,aspect);
     return fitted;
   };
-  return {...built,fit,
+  return {...built,fit,invalidateShadows,
     resize(width,height,pixelRatio){
       require(!stopped,'renderer','disposed');
       if(pixelRatio===undefined){

@@ -9,7 +9,7 @@
 import {AttachedBindMode, InstancedMesh, Matrix4, Mesh, SkinnedMesh, Sphere, Vector3} from 'three';
 
 /** No less than how much a matrix stretches anything, and that much where its axes stay square to one another. */
-function stretch(m) {
+export function stretch(m) {
   const a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10], ab = Math.abs(a * d + b * e + c * f), ac = Math.abs(a * g + b * h + c * i), bc = Math.abs(d * g + e * h + f * i);
   return Math.sqrt(Math.max(a * a + b * b + c * c + ab + ac, d * d + e * e + f * f + ab + bc, g * g + h * h + i * i + ac + bc));
 }
