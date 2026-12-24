@@ -122,11 +122,89 @@ pub struct Cluster {
     /// In how many bits its corners, places and looks are told, and those.
     how: u32,
     cone: u32,
+    /// How many times its steps in the picture are doubled, and how many of its vertices no triangle begins with.
+    coarser: u32,
+    unled: u32,
     geometry: Box<[u32]>,
 }
 
-/// The finest that a picture of 4096 across needs: a quarter of its points.
+/// The finest that a picture of 4096 across needs: a quarter of its points. A cluster over which it is repeated many times has
+/// steps that are twice as long, or four times, and so on.
 const UV_STEP: f32 = 1. / 16384.;
+const UV_BITS: u32 = 17;
+
+/// The vertices of a cluster and its triangles, in an order where triangle `k` begins with vertex `k`, as far as there is one for
+/// each: a corner that several triangles have is then named by one of them, which is all that a drawing needs to work it out
+/// once. What comes last is how many vertices no triangle begins with; those come last.
+fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
+    let mut names: Vec<u32> = Vec::with_capacity(128);
+    let mut known: Table<u32, u8> = Table::default();
+    let local: Vec<[u8; 3]> = triangles
+        .iter()
+        .map(|corners| {
+            corners.map(|v| {
+                *known.entry(v).or_insert_with(|| {
+                    names.push(v);
+                    names.len() as u8 - 1
+                })
+            })
+        })
+        .collect();
+    let mut around = vec![Vec::new(); names.len()];
+    for (t, corners) in local.iter().enumerate() {
+        for &v in corners {
+            around[usize::from(v)].push(t as u8);
+        }
+    }
+    // Who begins each triangle. One that finds all of its own taken asks those that took them to begin another.
+    const NOBODY: u8 = u8::MAX;
+    fn settle(v: u8, around: &[Vec<u8>], first: &mut [u8], asked: &mut [bool]) -> bool {
+        for &t in &around[usize::from(v)] {
+            if first[usize::from(t)] == NOBODY {
+                first[usize::from(t)] = v;
+                return true;
+            }
+        }
+        for &t in &around[usize::from(v)] {
+            let t = usize::from(t);
+            if !std::mem::replace(&mut asked[t], true) && settle(first[t], around, first, asked) {
+                first[t] = v;
+                return true;
+            }
+        }
+        false
+    }
+    let mut first = vec![NOBODY; local.len()];
+    let mut last = Vec::new();
+    for v in 0..names.len() as u8 {
+        if !settle(v, &around, &mut first, &mut vec![false; local.len()]) {
+            last.push(v);
+        }
+    }
+    let mut order: Vec<usize> = (0..local.len()).filter(|&t| first[t] != NOBODY).collect();
+    let mut to = vec![0; names.len()];
+    for (k, &t) in order.iter().enumerate() {
+        to[usize::from(first[t])] = k as u8;
+    }
+    for (k, &v) in last.iter().enumerate() {
+        to[usize::from(v)] = (order.len() + k) as u8;
+    }
+    order.extend((0..local.len()).filter(|&t| first[t] == NOBODY));
+    let own = order
+        .iter()
+        .map(|&t| {
+            let corners = local[t].map(|v| to[usize::from(v)]);
+            // Turned, not turned over.
+            let from = local[t].iter().position(|&v| v == first[t]).unwrap_or(0);
+            [0, 1, 2].map(|k| corners[(from + k) % 3])
+        })
+        .collect();
+    let mut out = vec![0; names.len()];
+    for (v, &name) in names.iter().enumerate() {
+        out[usize::from(to[v])] = name;
+    }
+    (out, own, last.len() as u32)
+}
 
 /// The corners, the places and the looks of a cluster, one after the other.
 pub fn tell(
@@ -136,29 +214,34 @@ pub fn tell(
     textured: bool,
     (own, parent, level, material): (Told, Told, u32, u16),
 ) -> Cluster {
-    // Vertices in the order in which they are met.
-    let mut names: Vec<u32> = Vec::with_capacity(128);
-    let mut bytes: Vec<u8> = Vec::with_capacity(3 * 128 + 4);
-    let mut known: Table<u32, u8> = Table::default();
-    for &v in triangles.iter().flatten() {
-        bytes.push(*known.entry(v).or_insert_with(|| {
-            names.push(v);
-            names.len() as u8 - 1
-        }));
-    }
+    let (names, local, unled) = led(triangles);
+    let mut bytes: Vec<u8> = local.iter().flatten().copied().collect();
     let told: Vec<(P, P, [f32; 2])> = names.iter().map(|&v| vertex(v)).collect();
     let bounds = told.iter().fold(Box3::NONE, |held, v| held.point(v.0));
     let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
     let wide = place(bounds.high).map(bits);
     let long = wide.iter().sum::<u32>() > 32;
     let mut out = Vec::with_capacity(3 * 128 / 4 + 4 * names.len() + 2);
-    let uv = |v: [f32; 2]| v.map(|x| (x / UV_STEP).round() as i32);
-    let mut low = [0; 2];
+    let (mut low, mut coarser) = ([0; 2], 0);
+    let uv = |v: [f32; 2], coarser: u32| {
+        v.map(|x| (x / (UV_STEP * (1_u32 << coarser) as f32)).round() as i32)
+    };
     if textured {
-        low = told.iter().fold([i32::MAX; 2], |m, v| {
-            let t = uv(v.2);
-            [m[0].min(t[0]), m[1].min(t[1])]
-        });
+        loop {
+            let (least, most) = told.iter().fold(([i32::MAX; 2], [i32::MIN; 2]), |m, v| {
+                let t = uv(v.2, coarser);
+                (
+                    [m.0[0].min(t[0]), m.0[1].min(t[1])],
+                    [m.1[0].max(t[0]), m.1[1].max(t[1])],
+                )
+            });
+            low = least;
+            let across = (0..2).fold(0, |m, k| m.max(most[k].saturating_sub(least[k])));
+            if across >> UV_BITS == 0 || coarser == 15 {
+                break;
+            }
+            coarser += 1;
+        }
         out.extend(low.map(|x| x as u32));
     }
     bytes.resize(bytes.len().next_multiple_of(4), 0);
@@ -176,23 +259,25 @@ pub fn tell(
         }
     }
     for v in &told {
-        let normal = fold(v.1);
+        let long = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
+        let look = fold(v.1);
         if textured {
-            // A picture that is repeated more often than this tells within one cluster is told as well as it can be.
-            let t = uv(v.2);
-            let [a, b] =
-                [0, 1].map(|k| u64::from((t[k].wrapping_sub(low[k]) as u32).min((1 << 21) - 1)));
-            let told = u64::from(normal) | (a << 22) | (b << 43);
+            let t = uv(v.2, coarser);
+            let [a, b] = [0, 1].map(|k| {
+                let off = t[k].wrapping_sub(low[k]) as u32;
+                u64::from(off.min((1 << UV_BITS) - 1))
+            });
+            let told = u64::from(look) | (a << 22) | (b << (22 + UV_BITS)) | (u64::from(long) << 56);
             out.push(told as u32);
             out.push((told >> 32) as u32);
         } else {
-            out.push(normal);
+            out.push(look | (long << 22));
         }
     }
-    let faces: Vec<P> = triangles
+    let faces: Vec<P> = local
         .iter()
         .map(|corners| {
-            let [a, b, c] = corners.map(|v| told[usize::from(known[&v])].0);
+            let [a, b, c] = corners.map(|v| told[usize::from(v)].0);
             unit(cross(sub(b, a), sub(c, a)))
         })
         .collect();
@@ -210,6 +295,8 @@ pub fn tell(
             | (wide[2] << 24)
             | (u32::from(long) << 29),
         cone: cone_bits(axis, cut),
+        coarser,
+        unled,
         geometry: out.into(),
     }
 }
@@ -345,7 +432,10 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
         words.extend([
             cluster.how,
             cluster.cone,
-            u32::from(cluster.material) | (cluster.level << 16),
+            u32::from(cluster.material)
+                | (cluster.level.min(31) << 16)
+                | (cluster.coarser << 21)
+                | (cluster.unled << 25),
             leaf,
         ]);
         offset += cluster.geometry.len() as u32;

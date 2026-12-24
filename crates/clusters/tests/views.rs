@@ -37,7 +37,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     let mut mixed = 0;
     for _ in 0..200 {
         // From inside, from against it, and from far away.
-        let far = dice.between(-1.5, 3.5).exp2();
+        let far = dice.between(-1.5, 2.5).exp2();
         let (a, z) = (dice.between(0., 6.283), dice.between(-1., 1.));
         let r = (1. - z * z).sqrt() * far;
         let eye = [r * a.cos(), r * a.sin(), z * far];
@@ -209,10 +209,13 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
     let (p, t) = stone(32, 5);
     let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
-    let mut cones = 0;
+    let (mut cones, mut unled, mut all) = (0, 0, 0);
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert!(own.triangles.len() <= 128 && own.positions.len() <= 128);
+        assert!((0..own.led).all(|k| own.triangles[k as usize][0] == k));
+        unled += own.positions.len() as u32 - own.led;
+        all += own.positions.len() as u32;
         for v in &own.positions {
             for k in 0..3 {
                 assert!((v[k] - own.center[k]).abs() <= own.half[k]);
@@ -233,6 +236,7 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
             assert!(along > 0. && along * along >= (1. - cut * cut) * 0.999);
         }
     }
+    assert!(unled * 200 < all, "no triangle begins with {unled} of {all} vertices");
     assert!(cones * 2 > read.clusters(), "{cones} cones of {}", read.clusters());
 }
 

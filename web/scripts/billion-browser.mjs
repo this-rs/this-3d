@@ -73,6 +73,7 @@ for (const engine of names.length ? names : ['blink']) {
       await ask('720, nothing hidden', {...quick, more: {fast: false}});
       await ask('720, triangles not sifted', {...quick, more: {fine: false}});
       await ask('720, half a pixel', {...quick, more: {error: 0.5}});
+      await ask('720, a quarter of a pixel', {...quick, more: {error: 0.25}});
       await ask('1080', {...quick, width: 1920, height: 1080});
       await ask('2160', {...quick, width: 3840, height: 2160});
     }

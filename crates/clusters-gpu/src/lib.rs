@@ -9,6 +9,8 @@ use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 const VIEW: u64 = 256;
 const THING: usize = 112;
 const MATTER: usize = 48;
+const DRAWN: u64 = 32;
+const FRONT: u64 = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -229,9 +231,10 @@ impl Drawing {
         }
         buffers.insert("words".to_string(), held);
         buffers.insert("view".to_string(), buffer(device, "view", VIEW, wgpu::BufferUsages::UNIFORM));
+        let corners = 12 * u64::from(rooms.triangles);
         buffers.insert(
-            "triangles".to_string(),
-            buffer(device, "triangles", 4 * u64::from(rooms.triangles), storage),
+            "corners".to_string(),
+            buffer(device, "corners", corners, storage | wgpu::BufferUsages::INDEX),
         );
 
         let table: Vec<u32> = list(&frame["table"])
@@ -245,12 +248,14 @@ impl Drawing {
 
         // The lists, one after the other in one buffer; what counts them, and what each count begins with.
         let mut first = BTreeMap::new();
-        let mut long = 0;
-        for name in LISTS {
-            first.insert(name, long);
-            long += rooms.of(text(&frame["lists"][name]));
+        for (of, names, each) in [("lists", &LISTS[..], 8), ("drawn", &DRAWINGS[..], DRAWN)] {
+            let mut long = 0;
+            for name in names {
+                first.insert(*name, long);
+                long += rooms.of(text(&frame[of][*name]));
+            }
+            buffers.insert(of.to_string(), buffer(device, of, each * u64::from(long), storage));
         }
-        buffers.insert("lists".to_string(), buffer(device, "lists", 8 * u64::from(long), storage));
         let amount = |word: &Value| -> u32 {
             if let Some(n) = word.as_u64() {
                 return n as u32;
@@ -259,7 +264,8 @@ impl Drawing {
                 return first[text(name)];
             }
             let name = text(&word["room"]);
-            rooms.of(frame["lists"].get(name).map_or(name, text))
+            let of = frame["lists"].get(name).or(frame["drawn"].get(name));
+            rooms.of(of.map_or(name, text))
         };
         let (mut begins, mut start) = (Vec::new(), Vec::new());
         for (name, slots) in pairs(&frame["tallies"]) {
@@ -318,9 +324,7 @@ impl Drawing {
     /// of its parts is made of.
     pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
         self.buffers.insert("matters".to_string(), matters(device, queue, list));
-        if let Some([width, height]) = self.screen.take().map(|s| s.size) {
-            self.resize(device, width, height);
-        }
+        self.bind(device);
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -349,24 +353,34 @@ impl Drawing {
         let boxes: u64 = (1..=10)
             .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
             .sum();
-        let mut screen = Screen {
+        let screen = Screen {
             size: [width, height],
             seen: texture("seen", wgpu::TextureFormat::R32Uint),
             depth: texture("depth", wgpu::TextureFormat::Depth32Float),
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
             groups: Vec::new(),
         };
-        let bound = |told: &Value| self.bound(device, &screen, told);
-        let groups = list(&self.frame["passes"])
-            .iter()
-            .map(|pass| match pass.get("compute") {
-                Some(steps) => list(steps).iter().map(bound).collect(),
-                None => vec![bound(&pass["render"])],
-            })
-            .collect();
-        screen.groups = groups;
         self.screen = Some(screen);
+        self.bind(device);
         self.fresh = true;
+    }
+
+    /// Gives each step what it is to be given, once all of it is there.
+    fn bind(&mut self, device: &wgpu::Device) {
+        let Some(mut screen) = self.screen.take() else {
+            return;
+        };
+        if self.buffers.contains_key("fronts") {
+            let bound = |told: &Value| self.bound(device, &screen, told);
+            screen.groups = list(&self.frame["passes"])
+                .iter()
+                .map(|pass| match pass.get("compute") {
+                    Some(steps) => list(steps).iter().map(bound).collect(),
+                    None => vec![bound(&pass["render"])],
+                })
+                .collect();
+        }
+        self.screen = Some(screen);
     }
 
     fn bound(&self, device: &wgpu::Device, screen: &Screen, step: &Value) -> wgpu::BindGroup {
@@ -417,7 +431,11 @@ impl Drawing {
         if self.buffers.get("things").is_none_or(|b| b.size() < long) {
             let held = buffer(device, "things", long, wgpu::BufferUsages::STORAGE);
             self.buffers.insert("things".to_string(), held);
+            let fronts = FRONT * things.len().max(1) as u64;
+            let held = buffer(device, "fronts", fronts, wgpu::BufferUsages::STORAGE);
+            self.buffers.insert("fronts".to_string(), held);
             self.shared = None;
+            self.bind(device);
         }
         queue.write_buffer(&self.buffers["things"], 0, &bytes);
         self.things = things.len() as u32;
@@ -557,7 +575,9 @@ impl Drawing {
             render.set_bind_group(0, &*shared, &[]);
             render.set_bind_group(1, &groups[0], &[]);
             if let Some(indirect) = told.get("indirect") {
-                render.draw_indirect(&self.buffers[text(&indirect["buffer"])], whole(&indirect["offset"]));
+                let corners = &self.buffers[text(&told["indices"]["buffer"])];
+                render.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
+                render.draw_indexed_indirect(&self.buffers[text(&indirect["buffer"])], whole(&indirect["offset"]));
             } else {
                 render.draw(0..whole(&told["corners"]) as u32, 0..1);
             }
@@ -597,7 +617,7 @@ impl Drawing {
             .iter()
             .filter(|(name, _, _)| {
                 name != "never"
-                    && slots(name).iter().any(|s| if name == "drawing" { s[4] > s[5] } else { s[3] > s[5] })
+                    && slots(name).iter().any(|s| if name == "drawing" { s[5] > s[6] } else { s[3] > s[5] })
             })
             .map(|(name, _, _)| name.clone())
             .collect();
@@ -628,15 +648,14 @@ fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu:
 }
 
 /// The lists in the order in which the frame has them: a JSON object of Rust has lost it.
-const LISTS: [&str; 7] = [
+const LISTS: [&str; 5] = [
     "nodes, even steps",
     "nodes, odd steps",
     "nodes, later",
     "clusters",
     "clusters, later",
-    "visible",
-    "visible, later",
 ];
+const DRAWINGS: [&str; 2] = ["drawn", "drawn, later"];
 
 fn program(
     device: &wgpu::Device,

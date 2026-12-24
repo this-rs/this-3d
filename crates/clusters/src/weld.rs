@@ -46,7 +46,10 @@ impl std::error::Error for Refused {}
 #[derive(Clone, Debug, Default)]
 pub struct Vertices {
     pub positions: Vec<P>,
+    /// The mean of the normals of what each stands for, as long as it is: shorter than one where they do not agree.
     pub normals: Vec<P>,
+    /// How much of the surface that is.
+    pub areas: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
     /// The first vertex that stands where each does.
     pub place: Vec<u32>,
@@ -59,6 +62,7 @@ impl Vertices {
         Self {
             positions: Vec::with_capacity(many),
             normals: Vec::with_capacity(many),
+            areas: Vec::with_capacity(many),
             uvs: Vec::with_capacity(many),
             place: Vec::with_capacity(many),
             materials: Vec::with_capacity(many),
@@ -68,6 +72,7 @@ impl Vertices {
     pub fn reserve(&mut self, many: usize) {
         self.positions.reserve_exact(many);
         self.normals.reserve_exact(many);
+        self.areas.reserve_exact(many);
         self.uvs.reserve_exact(many);
         self.place.reserve_exact(many);
         self.materials.reserve_exact(many);
@@ -208,17 +213,19 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
             continue;
         }
         let [a, b, c] = at.map(|c| positions[c as usize]);
-        if cross(sub(b, a), sub(c, a)) == [0.; 3] {
+        let across = cross(sub(b, a), sub(c, a));
+        if across == [0.; 3] {
             continue;
         }
         let material = source.materials.get(t).copied().unwrap_or(0);
-        triangles.push(corners.map(|c| {
+        let named = corners.map(|c| {
             let c = same[c as usize];
             let mut new = || {
                 let name = out.positions.len() as u32;
                 let here = spot[c as usize] as usize;
                 out.positions.push(positions[here]);
                 out.normals.push(unit(normals[c as usize]));
+                out.areas.push(0.);
                 out.uvs.push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
                 out.materials.push(material);
                 if home[here] == u32::MAX {
@@ -236,7 +243,11 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
             } else {
                 *others.entry((c, material)).or_insert_with(new)
             }
-        }));
+        });
+        for v in named {
+            out.areas[v as usize] += length(across) / 6.;
+        }
+        triangles.push(named);
     }
     if triangles.is_empty() {
         return Err(Refused::Empty);

@@ -94,8 +94,8 @@ fn main() {
         fs::write(to.join(format!("{k}.rgba")), pixels(&device, &queue, &screen)).expect("a place to write");
         let seen = pixels(&device, &queue, drawing.seen().expect("a screen"));
         // Who is seen: the thing, the cluster and the triangle, whatever the order in which they were chosen.
-        let lists = read(&device, &queue, drawing.buffer("lists").expect("lists"));
-        let word = |at: usize| u32::from_le_bytes([lists[at], lists[at + 1], lists[at + 2], lists[at + 3]]);
+        let drawn = read(&device, &queue, drawing.buffer("drawn").expect("a list"));
+        let word = |at: usize| u32::from_le_bytes([drawn[at], drawn[at + 1], drawn[at + 2], drawn[at + 3]]);
         let named: Vec<u8> = seen
             .chunks_exact(4)
             .flat_map(|b| {
@@ -103,8 +103,8 @@ fn main() {
                 let name = if who == u32::MAX {
                     [u32::MAX; 3]
                 } else {
-                    let at = (who >> 7) as usize * 8;
-                    [word(at), word(at + 4), who & 127]
+                    let at = (who >> 7) as usize * 32;
+                    [word(at + 24), word(at + 28), who & 127]
                 };
                 name.into_iter().flat_map(u32::to_le_bytes)
             })

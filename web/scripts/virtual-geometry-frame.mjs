@@ -9,7 +9,9 @@ const DEEPEST = 12;
 const APART = 256;
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
-  ['clusters', 'clusters'], ['clusters, later', 'clusters'], ['visible', 'visible'], ['visible, later', 'visible']];
+  ['clusters', 'clusters'], ['clusters, later', 'clusters']];
+/** Those that are drawn are told in full, in a list of their own. */
+const drawn = [['drawn', 'visible'], ['drawn, later', 'visible']];
 const tallies = {};
 const tally = (buffer, words) => {
   const held = tallies[buffer] ??= [];
@@ -31,17 +33,18 @@ const steps = late => {
 const clusters = count('clusters', 'clusters');
 const off = {nodes: count('later nodes', 'nodes, later'), clusters: count('later clusters', 'clusters, later'),
   never: count('never', null, [0, 0, 0], 1)};
-const chosen = [count('chosen', 'visible', [64, 0, 1]), count('chosen', 'visible, later', [64, 0, 1])];
-const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, room('triangles'), 0, 0]));
+const chosen = [count('chosen', 'drawn', [64, 0, 1]), count('chosen', 'drawn, later', [64, 0, 1])];
+const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, 0, room('triangles'), 0]));
 const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
-const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, triangles = {buffer: 'triangles'};
+const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
+const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
 
 // The bindings of a program are those of its second group: `now`, `next`, `found`, `later` are what `cull.wgsl` calls them.
 const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
   program: 'descend', step, indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
-const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid}});
-const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: lists_, 1: chosen[k], 2: drawing[k], 3: triangles}});
-const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], binds: {0: lists_, 1: triangles},
+const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
+const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts}});
+const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
   color: 'seen', depth: 'depth', load: k > 0}});
 const levels = name => ({name, compute: [
   {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
@@ -49,7 +52,7 @@ const levels = name => ({name, compute: [
 
 passes.push(
   {name: 'choose', compute: [
-    {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid}},
+    {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid, 6: fronts}},
     ...descend(early, clusters, off.nodes), choose(clusters, chosen[0], off.clusters), sift(0)]},
   draw('draw', 0),
   levels('pyramid'),
@@ -57,8 +60,8 @@ passes.push(
     ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
   draw('draw, later', 1),
   levels('pyramid, later'),
-  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: lists_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
-    3: {buffer: 'matters'}}, color: 'screen'}});
+  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
+    3: {buffer: 'matters'}, 4: fronts}, color: 'screen'}});
 
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
 
@@ -86,23 +89,24 @@ function bounced(roughness, cos) {
 const steps_ = Array.from({length: 16}, (_, k) => (k + 0.5) / 16);
 const table = steps_.flatMap(roughness => steps_.flatMap(cos => bounced(Math.max(roughness, 0.045), cos).map(x => Number(x.toPrecision(8)))));
 
-const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'read'};
+const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'read', 6: 'write', 7: 'write'};
 const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
 export const frame = {
   edition: 1,
   apart: APART,
   deepest: DEEPEST,
   lists: Object.fromEntries(lists),
+  drawn: Object.fromEntries(drawn),
   tallies,
   programs: {
-    stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5])),
-    descend: program('cull.wgsl', 'descend', culls),
-    choose: program('cull.wgsl', 'choose', some([0, 1, 2, 4, 5])),
-    sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write'}),
+    stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
+    descend: program('cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
+    choose: program('cull.wgsl', 'choose', some([0, 1, 2, 4, 5, 7])),
+    sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
-    shade: {...program('light.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read'}), color: 'screen'},
+    shade: {...program('light.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read'}), color: 'screen'},
   },
   table,
   passes,

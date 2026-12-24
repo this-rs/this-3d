@@ -45,9 +45,12 @@ struct Surface {
   a2: f32,
 }
 
-// `bend` is what the surface turns by within a pixel: its highlights are as wide as that at least.
-fn surface_of(matter: Matter, normal: vec3<f32>, eye: vec3<f32>, bend: f32) -> Surface {
-  let roughness = min(max(matter.roughness, SMOOTHEST) + bend, 1.0);
+// `bend` is what the surface turns by within a pixel: its highlights are as wide as that at least. `agree` is how far the bumps
+// agree that are too small to be drawn, which are rough too.
+fn surface_of(matter: Matter, normal: vec3<f32>, eye: vec3<f32>, bend: f32, agree: f32) -> Surface {
+  let smooth_ = min(max(matter.roughness, SMOOTHEST) + bend, 1.0);
+  let slopes = smooth_ * smooth_ * smooth_ * smooth_ + 2.0 * (1.0 - agree);
+  let roughness = min(sqrt(sqrt(slopes)), 1.0);
   let seen = clamp(dot(normal, eye), 0.0, 1.0);
   let k = (matter.ior - 1.0) / (matter.ior + 1.0);
   let clear = vec3<f32>(k * k);
@@ -73,6 +76,19 @@ fn reflected(it: Surface, light: vec3<f32>) -> vec3<f32> {
   let out = nl * sqrt(it.a2 + (1.0 - it.a2) * it.seen * it.seen) + it.seen * sqrt(it.a2 + (1.0 - it.a2) * nl * nl);
   let lobe = facets * 0.5 / max(out, 1e-6);
   return schlick(it.tinted, vh) * it.again * lobe + it.body * (1.0 - schlick(it.clear, vh));
+}
+
+// How much light falls on a surface whose bumps are too small to be drawn, for one that falls on a flat one: they lean by as much
+// as their mean is short of one, some of them towards the lamp and some out of its light.
+fn falling(slant: f32, agree: f32) -> f32 {
+  let mean = agree * slant;
+  let spread = sqrt(max((1.0 - agree) * (1.0 - slant * slant), 0.0));
+  if (spread < 1e-3) {
+    return max(mean, 0.0);
+  }
+  let z = clamp(mean / spread, -6.0, 6.0);
+  let under = 1.0 / (1.0 + exp(-1.5976 * z - 0.07056 * z * z * z));
+  return max(mean * under + spread * 0.39894228 * exp(-0.5 * z * z), 0.0);
 }
 
 // Light as a screen is told of it.

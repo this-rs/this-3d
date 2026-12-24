@@ -123,7 +123,7 @@ fn main() {
     println!("read in {loaded:.0?}, ready in {:.0?}", began.elapsed());
     let walk: Vec<P> = field["walk"].as_array().expect("a walk").iter().map(|p| numbers(p).try_into().expect("a place")).collect();
     let names = ["choose", "draw", "pyramid", "choose, later", "draw, later", "pyramid, later", "shade"];
-    for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+    for (width, height, error) in [(1280, 720, 1.), (1280, 720, 0.5), (1280, 720, 0.25), (1920, 1080, 1.), (3840, 2160, 1.)] {
         drawing.resize(&device, width, height);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen"),
@@ -140,6 +140,7 @@ fn main() {
         let frame = |k: usize, before: &mut Option<[f32; 16]>| {
             let (eye, at) = step(&walk, k as f32 / steps as f32);
             let mut own = view(eye, at, width, height);
+            own.focal /= error;
             own.before = before.replace(own.clip).unwrap_or(own.clip);
             own
         };
@@ -209,7 +210,7 @@ fn main() {
             list.get(((list.len() as f64 * p) as usize).min(list.len().max(1) - 1)).copied().unwrap_or(f64::NAN)
         };
         println!(
-            "{width} × {height}: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters on the average{}",
+            "{width} × {height}, {error} of a pixel off: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters on the average{}",
             share(&alone, 0.5),
             share(&alone, 0.95),
             share(&alone, 1.),

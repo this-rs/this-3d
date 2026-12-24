@@ -295,6 +295,7 @@ impl Kitchen {
                 own.place.push(own.positions.len() as u32);
                 own.positions.push(vertex.position);
                 own.normals.push(vertex.normal);
+                own.areas.push(vertex.area);
                 own.uvs.push(vertex.uv);
                 own.materials.push(vertex.material);
             }
@@ -327,6 +328,7 @@ impl Kitchen {
                 *name = next as u32;
                 own.positions[next] = own.positions[source + k];
                 own.normals[next] = own.normals[source + k];
+                own.areas[next] = own.areas[source + k];
                 own.uvs[next] = own.uvs[source + k];
                 own.materials[next] = own.materials[source + k];
                 own.place[next] = next as u32;
@@ -335,6 +337,7 @@ impl Kitchen {
         }
         own.positions.truncate(next);
         own.normals.truncate(next);
+        own.areas.truncate(next);
         own.uvs.truncate(next);
         own.materials.truncate(next);
         own.place.truncate(next);

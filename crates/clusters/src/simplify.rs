@@ -21,6 +21,7 @@ pub struct Points<'a> {
 pub struct Made {
     pub position: P,
     pub normal: P,
+    pub area: f32,
     pub uv: [f32; 2],
     pub material: u16,
 }
@@ -109,6 +110,7 @@ struct Piece<'a> {
     who: Vec<u32>,
     at: Vec<u32>,
     lit: Vec<P>,
+    area: Vec<f32>,
     uv: Vec<[f32; 2]>,
     material: Vec<u16>,
     /// The places: where, from `zero` on, and what is known of them.
@@ -320,6 +322,7 @@ impl<'a> Piece<'a> {
         let mut piece = Self {
             points,
             lit: who.iter().map(|&v| points.vertices.normals[v as usize]).collect(),
+            area: who.iter().map(|&v| points.vertices.areas[v as usize]).collect(),
             uv: who.iter().map(|&v| points.vertices.uvs[v as usize]).collect(),
             material: who.iter().map(|&v| points.vertices.materials[v as usize]).collect(),
             who,
@@ -574,7 +577,7 @@ impl<'a> Piece<'a> {
                 })
                 .map_or([0.; 3], |&c| self.lit[c as usize])
             };
-            (2. * (1. - dot(lit(u), lit(v))).max(0.)).sqrt()
+            (2. * (1. - dot(unit(lit(u)), unit(lit(v)))).max(0.)).sqrt()
         };
         let told = |at: P| both.off(at) + BENT * 0.5 * turn * long + 0.002 * long;
         let mut out = Pair {
@@ -584,6 +587,8 @@ impl<'a> Piece<'a> {
             cost: told(to),
         };
         if self.kind[u as usize] | self.kind[v as usize] == 0 {
+            // Even where it stays, it stands for both from now on.
+            out.moves = true;
             let middle = by(add(from, to), 0.5);
             if let Some(best) = both.least(middle) {
                 let step = self.points.step;
@@ -734,7 +739,11 @@ impl<'a> Piece<'a> {
             let along = sub(to, from);
             let t = (dot(sub(pair.to, from), along) / dot(along, along)).clamp(0., 1.);
             let (a, b) = (a as usize, b as usize);
-            self.lit[b] = unit(add(by(self.lit[a], 1. - t), by(self.lit[b], t)));
+            // It is lit as all that it stands for is, on the average.
+            let whole = self.area[a] + self.area[b];
+            let part = if whole > 0. { self.area[a] / whole } else { 0.5 };
+            self.lit[b] = add(by(self.lit[a], part), by(self.lit[b], 1. - part));
+            self.area[b] = whole;
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
             self.uv[b] = uv;
             self.who[b] = NONE;
@@ -876,6 +885,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
                 out.made.push(Made {
                     position: add(piece.spot(c), piece.zero),
                     normal: piece.lit[k],
+                    area: piece.area[k],
                     uv: piece.uv[k],
                     material: piece.material[k],
                 });

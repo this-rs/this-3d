@@ -130,14 +130,14 @@ impl Stage {
         let told = self.drawing.tell(device, queue);
         assert_eq!(told.short, Vec::<String>::new(), "{told:?}");
         let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-        let lists = read(device, queue, self.drawing.buffer("lists").expect("lists"));
+        let drawn = read(device, queue, self.drawing.buffer("drawn").expect("a list"));
         let seen = pixels(device, queue, self.drawing.seen().expect("a screen"));
         let who = seen
             .chunks_exact(4)
             .map(|b| {
                 let who = word(b);
-                let at = (who >> 7) as usize * 8;
-                (who != u32::MAX).then(|| [word(&lists[at..]), word(&lists[at + 4..]), who & 127])
+                let at = (who >> 7) as usize * 32;
+                (who != u32::MAX).then(|| [word(&drawn[at + 24..]), word(&drawn[at + 28..]), who & 127])
             })
             .collect();
         let depth = pixels(device, queue, self.drawing.depth().expect("a screen"));
@@ -293,6 +293,16 @@ fn glb(p: &[P], n: &[P], t: &[[u32; 3]]) -> Vec<u8> {
     out
 }
 
+/// The light that a byte of the screen stands for, and the byte that stands for some.
+fn linear(byte: u8) -> f32 {
+    let v = f32::from(byte) / 255.;
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+fn shown(light: f32) -> f32 {
+    let v = if light <= 0.0031308 { light * 12.92 } else { 1.055 * light.powf(1. / 2.4) - 0.055 };
+    v * 255.
+}
+
 #[test]
 fn it_looks_as_the_tracer_sees_the_whole_of_it() {
     let (p, n, t, words) = cooked(110, 6);
@@ -335,17 +345,44 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
             "materials": [{"id": "m", "baseColor": matter.color, "roughness": matter.roughness}],
             "nodes": [{"id": "a", "asset": "stone", "material": "m"}]
         });
-        let traced = tracer
-            .render(&scene.to_string(), size[0], size[1], 0., true)
-            .expect("a picture")
-            .to_vec();
-        // What the tracer shows where there is nothing.
-        let nothing = [traced[0], traced[1], traced[2]];
-        let traced: Vec<Option<[u8; 3]>> = traced
+        // Through the middle of each pixel, and then all over it: what a surface looks like whose bumps are smaller than that.
+        let scene = scene.to_string();
+        let mut look = |aside: [f64; 2]| {
+            tracer.look_aside(aside);
+            tracer
+                .render(&scene, size[0], size[1], 0., true)
+                .expect("a picture")
+                .to_vec()
+        };
+        let middle = look([0.; 2]);
+        let nothing = [middle[0], middle[1], middle[2]];
+        let traced: Vec<Option<[u8; 3]>> = middle
             .chunks_exact(4)
             .map(|c| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]))
             .collect();
-        for (error, whole) in [(1e-3, true), (1., false)] {
+        const ACROSS: usize = 6;
+        let mut whole: Vec<([f32; 3], u32)> = vec![([0.; 3], 0); traced.len()];
+        for k in 0..ACROSS * ACROSS {
+            let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
+            let seen = look([place(k % ACROSS), place(k / ACROSS)]);
+            for (sum, c) in whole.iter_mut().zip(seen.chunks_exact(4)) {
+                if c[..3] != nothing {
+                    for i in 0..3 {
+                        sum.0[i] += linear(c[i]);
+                    }
+                    sum.1 += 1;
+                }
+            }
+        }
+        // Where the surface is all over the pixel.
+        let whole: Vec<Option<[f32; 3]>> = whole
+            .into_iter()
+            .map(|(sum, many)| {
+                let all = (ACROSS * ACROSS) as u32;
+                (many == all).then(|| sum.map(|x| x / all as f32))
+            })
+            .collect();
+        for error in [1e-3, 0.5, 1.] {
             let drawn = stage.draw(View {
                 focal: view.focal / error,
                 ..view
@@ -373,20 +410,34 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
             let (alone, stray) = (alone.clone().count(), stray.count());
             // Stains: eight by eight pixels that are all of the surface, and are darker or lighter than they should be.
             let mut worst = 0_f32;
-            let mut blocks = 0;
-            for y in (0..size[1] as usize - 7).step_by(4) {
-                for x in (0..wide - 7).step_by(4) {
-                    let block: Option<Vec<[i32; 3]>> = (0..64).map(|k| off((y + k / 8) * wide + x + k % 8)).collect();
-                    if let Some(block) = block {
+            let (mut sum, mut blocks) = (0., 0);
+            let mean = |x: usize, y: usize, of: &dyn Fn(usize) -> Option<[f32; 3]>| {
+                let mut sum = [0_f32; 3];
+                for k in 0..64 {
+                    let c = of((y + k / 8) * wide + x + k % 8)?;
+                    for i in 0..3 {
+                        sum[i] += c[i] / 64.;
+                    }
+                }
+                Some(sum.map(shown))
+            };
+            for y in (1..size[1] as usize - 8).step_by(4) {
+                for x in (1..wide - 8).step_by(4) {
+                    let Some(here) = mean(x, y, &|at| own[at].map(|c| c.map(linear))) else {
+                        continue;
+                    };
+                    // An edge may be a pixel further on: that is what is said of all that is drawn.
+                    let near = (0..9).filter_map(|k| mean(x + k % 3 - 1, y + k / 3 - 1, &|at| whole[at]));
+                    let off = near.map(|there| (0..3).map(|i| (there[i] - here[i]).abs()).fold(0., f32::max));
+                    let off = off.fold(f32::INFINITY, f32::min);
+                    if off < f32::INFINITY {
                         blocks += 1;
-                        for k in 0..3 {
-                            worst = worst.max((block.iter().map(|d| d[k]).sum::<i32>() as f32 / 64.).abs());
-                        }
+                        worst = worst.max(off);
+                        sum += off;
                     }
                 }
             }
-            println!("{far} {error}: {} triangles, {} pixels, {} over 2, {} over 8, {} over 24; seen by one alone {alone}, stray {stray}; stain {worst:.2} of {blocks}", drawn.triangles, all.len(), far_off(2), far_off(8), far_off(24));
-            let _ = whole;
+            println!("{far} {error}: {} triangles, {} pixels, {} over 2, {} over 8, {} over 24; seen by one alone {alone}, stray {stray}; stain {worst:.2}, {:.2} on the average, of {blocks}", drawn.triangles, all.len(), far_off(2), far_off(8), far_off(24), sum / blocks as f32);
         }
     }
 }

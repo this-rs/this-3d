@@ -219,9 +219,13 @@ pub struct Drawn {
     pub cone: (P, f32),
     pub material: u32,
     pub level: u32,
+    /// How many of the vertices have a triangle that begins with them, and their number.
+    pub led: u32,
     pub triangles: Vec<[u32; 3]>,
     pub positions: Vec<P>,
     pub normals: Vec<P>,
+    /// How far those agree that each stands for.
+    pub lengths: Vec<f32>,
     pub uvs: Vec<[f32; 2]>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -329,7 +333,7 @@ impl<'a> Read<'a> {
             .collect();
         from += many * vertices as usize;
         let many = if self.uv_step > 0. { 2 } else { 1 };
-        let (mut normals, mut uvs) = (Vec::new(), Vec::new());
+        let (mut normals, mut lengths, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
         for v in 0..vertices as usize {
             let told = u64::from(self.words[from + many * v])
                 | if many == 2 { u64::from(self.words[from + 2 * v + 1]) << 32 } else { 0 };
@@ -344,11 +348,15 @@ impl<'a> Read<'a> {
             };
             let long = dot(n, n).sqrt();
             normals.push(n.map(|c| c / long));
+            let at = if many == 2 { 56 } else { 22 };
+            lengths.push((told >> at) as u8 as f32 / 255.);
             if many == 2 {
-                let (a, b) = ((told >> 22) & ((1 << 21) - 1), told >> 43);
+                let of = (1 << 17) - 1;
+                let (a, b) = ((told >> 22) & of, (told >> 39) & of);
+                let step = self.uv_step * (1 << ((w[14] >> 21) & 15)) as f32;
                 uvs.push([
-                    (uv_low[0] as f32 + a as f32) * self.uv_step,
-                    (uv_low[1] as f32 + b as f32) * self.uv_step,
+                    (uv_low[0] as f32 + a as f32) * step,
+                    (uv_low[1] as f32 + b as f32) * step,
                 ]);
             }
         }
@@ -360,10 +368,12 @@ impl<'a> Read<'a> {
             sphere: (self.p(at + 8), self.f(at + 11)),
             cone: ([byte(0), byte(8), byte(16)], (w[13] >> 24) as f32 / 127.),
             material: w[14] & 0xffff,
-            level: w[14] >> 16,
+            level: (w[14] >> 16) & 31,
+            led: vertices - (w[14] >> 25),
             triangles: corners,
             positions,
             normals,
+            lengths,
             uvs,
         }
     }

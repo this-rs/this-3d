@@ -3,7 +3,7 @@ import {frame, modules} from './virtual-geometry-program.js';
 /** What a file of clusters begins with. */
 const MAGIC = 0x53554c43, EDITION = 1;
 /** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
-const VIEW = 256, THING = 112, MATTER = 48;
+const VIEW = 256, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -47,7 +47,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   const buffers = {
     view: device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST}),
     words: buffer('words', 4 * words),
-    triangles: buffer('triangles', 4 * held.triangles),
+    corners: buffer('corners', 12 * held.triangles, usage.INDEX),
     table: buffer('table', 4 * frame.table.length),
   };
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
@@ -56,13 +56,16 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   // The lists, one after the other in one buffer; what counts them, and what each count begins with.
   const first = {};
-  let long = 0;
-  for (const [name, room] of Object.entries(frame.lists)) {
-    first[name] = long;
-    long += held[room];
+  for (const [name, bytes] of [['lists', 8], ['drawn', DRAWN]]) {
+    let long = 0;
+    for (const [own, room] of Object.entries(frame[name])) {
+      first[own] = long;
+      long += held[room];
+    }
+    buffers[name] = buffer(name, bytes * long);
   }
-  buffers.lists = buffer('lists', 8 * long);
-  const amount = word => typeof word === 'number' ? word : word.first !== undefined ? first[word.first] : held[frame.lists[word.room] ?? word.room];
+  const amount = word => typeof word === 'number' ? word : word.first !== undefined ? first[word.first]
+    : held[frame.lists[word.room] ?? frame.drawn[word.room] ?? word.room];
   const begins = [];
   let told = 0;
   for (const [name, slots] of Object.entries(frame.tallies)) {
@@ -131,7 +134,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     if (!buffers.things || buffers.things.size < data.byteLength) {
       buffers.things?.destroy();
       buffers.things = buffer('things', data.byteLength);
-      shared = null;
+      buffers.fronts?.destroy();
+      buffers.fronts = buffer('fronts', FRONT * Math.max(1, list.length));
+      shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
     things = list.length;
@@ -203,7 +208,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
         });
         compute.end();
       } else {
-        const {program, indirect, corners, color, depth, load} = pass.render;
+        const {program, indirect, indices, corners, color, depth, load} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
           colorAttachments: [{view: color === 'screen' ? screen : textures[color].createView(), loadOp: load ? 'load' : 'clear',
             clearValue: color === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'}],
@@ -212,8 +217,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
         render.setPipeline(programs[program].pipeline);
         render.setBindGroup(0, shared);
         render.setBindGroup(1, groups[k]);
-        if (indirect) render.drawIndirect(buffers[indirect.buffer], indirect.offset);
-        else render.draw(corners);
+        if (indirect) {
+          render.setIndexBuffer(buffers[indices.buffer], 'uint32');
+          render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);
+        } else render.draw(corners);
         render.end();
       }
     });
@@ -236,7 +243,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     const sum = (name, at) => frame.tallies[name].reduce((all, _, k) => all + slot(name, k)[at], 0);
     const short = Object.keys(frame.tallies).filter(name => name !== 'never' && frame.tallies[name].some((_, k) => {
       const own = slot(name, k);
-      return name === 'drawing' ? own[4] > own[5] : own[3] > own[5];
+      return name === 'drawing' ? own[5] > own[6] : own[3] > own[5];
     }));
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},

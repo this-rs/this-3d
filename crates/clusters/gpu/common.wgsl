@@ -71,32 +71,31 @@ fn turned(rows: mat3x4<f32>, v: vec3<f32>) -> vec3<f32> {
   return vec4<f32>(v, 0.0) * rows;
 }
 
-// How a cluster is told: where its corners, its places and its looks are, and in how many bits.
-struct Cluster {
+// A cluster that is drawn: the corner of its box, in steps of the grid; in how many bits it is told, and where its corners and
+// its places are; of which thing it is, and which cluster of its surface.
+struct Drawn {
   low: vec3<f32>,
-  step: f32,
-  triangles: u32,
-  vertices: u32,
-  bits: vec3<u32>,
-  long: u32,
+  how: u32,
   corners: u32,
   places: u32,
-  looks: u32,
+  thing: u32,
+  cluster: u32,
 }
-fn cluster_of(mesh: Mesh, k: u32) -> Cluster {
+fn opened(mesh: Mesh, thing: u32, k: u32) -> Drawn {
   let at = mesh.clusters + 16u * k;
-  let told = words[at + 12u];
-  let triangles = (told & 127u) + 1u;
-  let vertices = ((told >> 7u) & 127u) + 1u;
-  let long = (told >> 29u) & 1u;
+  let how = words[at + 12u];
   let corners = mesh.geometry + words[at + 7u] + select(0u, 2u, mesh.uv_step > 0.0);
-  let places = corners + (3u * triangles + 3u) / 4u;
   // The box was let out by next to nothing: its corner is the whole number that is nearest.
   let low = round((triple(at) - triple(at + 4u)) / mesh.step);
-  return Cluster(low, mesh.step, triangles, vertices, (vec3<u32>(told) >> vec3<u32>(14u, 19u, 24u)) & vec3<u32>(31u), long,
-    corners, places, places + (vertices << long));
+  return Drawn(low, how, corners, corners + (3u * triangles_of(how) + 3u) / 4u, thing, k);
 }
-fn corner_of(it: Cluster, triangle: u32, k: u32) -> u32 {
+fn triangles_of(how: u32) -> u32 {
+  return (how & 127u) + 1u;
+}
+fn vertices_of(how: u32) -> u32 {
+  return ((how >> 7u) & 127u) + 1u;
+}
+fn corner_of(it: Drawn, triangle: u32, k: u32) -> u32 {
   let byte = 3u * triangle + k;
   return (words[it.corners + byte / 4u] >> (8u * (byte % 4u))) & 255u;
 }
@@ -106,16 +105,21 @@ fn some(low: u32, high: u32, at: u32, many: u32) -> u32 {
   let upper = select(select(0u, high << ((32u - at) & 31u), at > 0u), high >> (at & 31u), at >= 32u);
   return (lower | upper) & ((1u << many) - 1u);
 }
-fn place_of(it: Cluster, vertex: u32) -> vec3<f32> {
-  let at = it.places + (vertex << it.long);
+// Where a vertex is, in steps of the grid. That is a whole number, the same for all clusters that have it: they meet.
+fn place_of(it: Drawn, vertex: u32) -> vec3<f32> {
+  let long = (it.how >> 29u) & 1u;
+  let bits = (vec3<u32>(it.how) >> vec3<u32>(14u, 19u, 24u)) & vec3<u32>(31u);
+  let at = it.places + (vertex << long);
   let low = words[at];
-  var high = 0u;
-  if (it.long == 1u) {
-    high = words[at + 1u];
+  if (long == 0u) {
+    let mask = (vec3<u32>(1u) << bits) - 1u;
+    return it.low + vec3<f32>((vec3<u32>(low) >> vec3<u32>(0u, bits.x, (bits.x + bits.y) & 31u)) & mask);
   }
-  let whole = vec3<u32>(some(low, high, 0u, it.bits.x), some(low, high, it.bits.x, it.bits.y),
-    some(low, high, it.bits.x + it.bits.y, it.bits.z));
-  return (it.low + vec3<f32>(whole)) * it.step;
+  let high = words[at + 1u];
+  return it.low + vec3<f32>(vec3<u32>(some(low, high, 0u, bits.x), some(low, high, bits.x, bits.y), some(low, high, bits.x + bits.y, bits.z)));
+}
+fn looks_of(it: Drawn) -> u32 {
+  return it.places + (vertices_of(it.how) << ((it.how >> 29u) & 1u));
 }
 fn unfolded(code: u32) -> vec3<f32> {
   let p = vec2<f32>(vec2<u32>(code, code >> 11u) & vec2<u32>(2047u)) / 1023.0 - 1.0;

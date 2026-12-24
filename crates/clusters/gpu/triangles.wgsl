@@ -13,15 +13,17 @@ struct Drawing {
   corners: atomic<u32>,
   times: u32,
   start: u32,
+  base: u32,
   instance: u32,
   many: atomic<u32>,
   room: u32,
-  spare: vec2<u32>,
+  spare: u32,
 }
-@group(1) @binding(0) var<storage, read> lists: array<vec2<u32>>;
+@group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var<storage, read> now: Count;
 @group(1) @binding(2) var<storage, read_write> drawing: Drawing;
-@group(1) @binding(3) var<storage, read_write> triangles: array<u32>;
+@group(1) @binding(3) var<storage, read_write> corners: array<u32>;
+@group(1) @binding(4) var<storage, read> fronts: array<mat3x4<f32>>;
 
 // How far a corner may be put off when it is drawn, in pixels: it goes to the nearest of a grid, and the coarsest that there is
 // has sixteen steps to a pixel.
@@ -54,26 +56,23 @@ var<workgroup> start: u32;
 fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
   let index = group.y * 64u + group.x;
   let there = index < min(now.many, now.room);
-  let item = lists[now.first + select(0u, index, there)];
-  let mesh = mesh_of(things[item.x].mesh);
-  let it = cluster_of(mesh, item.y);
-  let rows = things[item.x].now;
+  let own = now.first + select(0u, index, there);
+  let it = drawn[own];
   if (there) {
-    for (var v = local; v < it.vertices; v += 64u) {
-      spots[v] = (view.clip * vec4<f32>(put(rows, place_of(it, v)), 1.0)).xyw;
+    let front = fronts[it.thing];
+    for (var v = local; v < vertices_of(it.how); v += 64u) {
+      spots[v] = vec4<f32>(place_of(it, v), 1.0) * front;
     }
   }
   workgroupBarrier();
   if (there) {
-    let size = vec2<f32>(view.size);
-    for (var t = local; t < it.triangles; t += 64u) {
+    for (var t = local; t < triangles_of(it.how); t += 64u) {
       let a = spots[corner_of(it, t, 0u)];
       let b = spots[corner_of(it, t, 1u)];
       let c = spots[corner_of(it, t, 2u)];
-      if ((view.flags & FINE) != 0u && !can_be_seen(a, b, c)) {
-        continue;
+      if ((view.flags & FINE) == 0u || can_be_seen(a, b, c)) {
+        chosen[atomicAdd(&kept, 1u)] = t;
       }
-      chosen[atomicAdd(&kept, 1u)] = t;
     }
   }
   workgroupBarrier();
@@ -85,9 +84,20 @@ fn sift(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
   }
   let to = workgroupUniformLoad(&start);
   let many = atomicLoad(&kept);
+  // A drawing works a corner out once for all triangles that name it alike. The first one says which triangle it is, and is
+  // named by that; the others are named by the triangle that begins with them, if there is one: that has the number of the
+  // vertex. Those that begin none come last.
+  let told = words[mesh_of(things[it.thing].mesh).clusters + 16u * it.cluster + 14u];
+  let led = vertices_of(it.how) - (told >> 25u);
   for (var k = local; k < many; k += 64u) {
     if (to + k < drawing.room) {
-      triangles[to + k] = ((now.first + index) << 7u) | chosen[k];
+      let t = chosen[k];
+      let b = corner_of(it, t, 1u);
+      let c = corner_of(it, t, 2u);
+      let at = 3u * (to + k);
+      corners[at] = (own << 8u) | t;
+      corners[at + 1u] = (own << 8u) | select(128u + b, b, b < led);
+      corners[at + 2u] = (own << 8u) | select(128u + c, c, c < led);
     }
   }
 }

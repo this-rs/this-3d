@@ -28,6 +28,9 @@ struct Tally {
 @group(1) @binding(4) var<storage, read_write> later: Tally;
 // How far one sees through each box of two pixels, of four, and so on.
 @group(1) @binding(5) var<storage, read> pyramid: array<f32>;
+// Of each thing, what takes a step of its surface's grid to x, y and w of the screen; and the clusters that are drawn.
+@group(1) @binding(6) var<storage, read_write> fronts: array<mat3x4<f32>>;
+@group(1) @binding(7) var<storage, read_write> drawn: array<Drawn>;
 
 const IN = 0u;
 const OUT = 1u;
@@ -126,6 +129,15 @@ fn stand(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   let mesh = mesh_of(things[id.x].mesh);
   let seen = watch(id.x, mesh.center, mesh.half);
+  if (seen == OUT) {
+    return;
+  }
+  let rows = things[id.x].now;
+  let x = view.clip * vec4<f32>(turned(rows, vec3<f32>(mesh.step, 0.0, 0.0)), 0.0);
+  let y = view.clip * vec4<f32>(turned(rows, vec3<f32>(0.0, mesh.step, 0.0)), 0.0);
+  let z = view.clip * vec4<f32>(turned(rows, vec3<f32>(0.0, 0.0, mesh.step)), 0.0);
+  let o = view.clip * vec4<f32>(put(rows, vec3<f32>(0.0)), 1.0);
+  fronts[id.x] = mat3x4<f32>(vec4<f32>(x.x, y.x, z.x, o.x), vec4<f32>(x.y, y.y, z.y, o.y), vec4<f32>(x.w, y.w, z.w, o.w));
   if (seen == IN) {
     go_on(vec2<u32>(id.x, 0u));
   } else if (seen == HIDDEN) {
@@ -219,7 +231,7 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   if (seen == IN) {
     let to = atomicAdd(&next.many, 1u);
     if (to < next.room) {
-      lists[next.first + to] = item;
+      drawn[next.first + to] = opened(mesh, item.x, item.y);
       if (to % CLUSTERS == 0u) {
         atomicAdd(&next.y, 1u);
       }
