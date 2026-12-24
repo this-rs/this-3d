@@ -709,6 +709,12 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
                 drawn.who.iter().flatten().count() > 0,
                 "{name}: nothing is drawn"
             );
+            // A page that lacks something is no page to be kept.
+            assert!(name != "casts" || drawn.shadow[0] > 0);
+        }
+        if name == "pages" {
+            let last = (0..8).map(|_| stage.draw(view).short).last();
+            assert_eq!(last, Some(Vec::new()), "pages in the end");
         }
     }
 }
