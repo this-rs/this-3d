@@ -2,13 +2,15 @@ import test from 'node:test';
 import {deepEqual, equal, throws} from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {mountGpuOptics, unrenderedByGpuOptics, validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
+import {prepareSceneAssets} from '@this-rs/3d/scene-v2';
+import {catalogue} from '../examples/same-picture/generate.mjs';
 import {frames} from '../examples/same-picture/scenes.mjs';
 
 const demo = JSON.parse(await readFile(new URL('../examples/optics/scene.json', import.meta.url)));
 const lens = {id: 'lens', material: 'glass', primitive: {kind: 'sphere'}};
 const source = {version: '2', nodes: [lens], materials: [{id: 'glass', transmission: 1, ior: 1.52}]};
 
-test('GPU optics accepts a detached snapshot of whatever the tracer draws', () => {
+test('GPU optics accepts a detached snapshot of whatever the tracer draws', async () => {
   const snap = validateGpuOpticsScene(demo);
   deepEqual(snap, demo);
   snap.nodes[0].position[0] = .09;
@@ -21,7 +23,12 @@ test('GPU optics accepts a detached snapshot of whatever the tracer draws', () =
     const scene = {...source, nodes: [{...lens, primitive: {kind}, rotation: [25, 90, 0], scale: [1, 2, 1.1]}, {...lens, id: 'within', scale: .2}, {id: 'floor', primitive: {kind: 'plane'}}]};
     deepEqual(validateGpuOpticsScene(scene), scene);
   }
-  for (const {name, scene} of frames()) { deepEqual(validateGpuOpticsScene(scene), scene, name); deepEqual(unrenderedByGpuOptics(scene), [], name); }
+  const assets = await prepareSceneAssets(await catalogue());
+  for (const {name, scene} of frames()) { deepEqual(validateGpuOpticsScene(scene, {assets}), scene, name); deepEqual(unrenderedByGpuOptics(scene), [], name); }
+  // What a node shows is said by its catalogue, and by nothing else.
+  const byReference = frames().find(({name}) => name === 'asset-several').scene;
+  throws(() => validateGpuOpticsScene(byReference), /asset/);
+  assets.dispose();
   throws(() => mountGpuOptics(null), /canvas/);
 });
 

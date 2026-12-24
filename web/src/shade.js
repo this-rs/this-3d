@@ -42,7 +42,7 @@ const given = new WeakMap();
 export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? onBeforeCompile;
 
 /**
- * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
+ * Has every material of a scene, or of what was added to it since, that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
  * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen.
  */
@@ -51,7 +51,7 @@ export function castShadows(scene, {userData: {soft}}, extent) {
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
-      if (dressed.has(material) || !material.isMeshStandardMaterial) continue;
+      if (dressed.has(material) || given.has(material.onBeforeCompile) || !material.isMeshStandardMaterial) continue;
       dressed.add(material);
       const {onBeforeCompile, customProgramCacheKey} = material, key = customProgramCacheKey.call(material);
       material.onBeforeCompile = (shader, ...rest) => {

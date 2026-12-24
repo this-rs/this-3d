@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bodies by reference · Leptos · This 3D</title>
+<style>
+  :root {color-scheme:dark; font:15px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {max-width:900px; margin:auto; padding:clamp(14px,4vw,36px)}
+  small {font:600 .81rem ui-monospace,monospace; color:#6fe2d7; letter-spacing:.11em}
+  h1 {margin:0 0 18px; font-size:clamp(1.5rem,4vw,2rem); letter-spacing:-.04em}
+  main {display:flex; flex-wrap:wrap; justify-content:center; padding:16px; border:1px solid #2e414e; border-radius:14px; background:linear-gradient(#24455c,#101f2a)}
+  canvas {display:block; max-width:100%; height:auto}
+  button {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+  button[aria-pressed=true] {border-color:#6fe2d7}
+  #told {min-height:3em; color:#b4c7d2; font-variant-numeric:tabular-nums}
+  [role=status] {color:#ffbc83}
+</style>
+<link rel="icon" href="data:,">
+<script type="importmap">
+{"imports":{
+  "three":"../../../web/node_modules/three/build/three.module.js","three/addons/":"../../../web/node_modules/three/examples/jsm/",
+  "@this-rs/3d/scene-v2":"../../../web/src/scene-v2.js"
+}}
+</script>
+<small>THIS 3D / LEPTOS</small>
+<h1>One asset, drawn by reference</h1>
+<main></main>
+<p>Drawn by <button data-way="rust" aria-pressed="true">the Rust tracer</button> <button data-way="gpu" aria-pressed="false">its shader</button> <button data-way="three" aria-pressed="false">Three</button></p>
+<p>The figure <button data-ears="0" aria-pressed="true">as it was cooked first</button> <button data-ears="1" aria-pressed="false">with its ears drawn out</button></p>
+<p id="told" aria-live="polite"></p>
+<script type="module">
+import init, {AssetView} from '../target/browser/scene.js';
+import {createThreeMount} from '../three.js';
+import {createAssetCatalog} from '../../../web/src/asset-catalog.js';
+import {prepareSceneAssets} from '../../../web/src/scene-v2.js';
+
+const main = document.querySelector('main'), frame = () => new Promise(requestAnimationFrame);
+const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+/** What Three shows: the page decodes it before it tells Rust. */
+let prepared;
+/** Approves rows of an ID, a digest and a GLB: for Three first, whose mount cannot wait, then for the view. */
+async function admit(view, rows) {
+  const next = await prepareSceneAssets(await createAssetCatalog(rows.map(row => ({license:'CC0-1.0', provenance:'this-3d', ...row}))));
+  view.admit(rows.map(({id}) => id), rows.map(({sha256}) => sha256), rows.map(({bytes}) => bytes));
+  prepared = next;
+}
+await init();
+
+if (location.search === '?witness') {
+  // Documents and assets that a judge brings, drawn by each backend of one view. What is judged is judged elsewhere.
+  let view, light, drawn = null, mounts = 0, disposals = 0;
+  const rgb = (rgba, width, height, below) => Array.from({length:3*width*height}, (_, i) => rgba[4*((below ? height-1-Math.floor(i/3/width) : Math.floor(i/3/width))*width+Math.floor(i/3)%width)+i%3]);
+  const three = (canvas, json, width, height, ...told) => {
+    const dispose = createThreeMount({light, assets:() => prepared})(canvas, json, width, height, ...told), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    drawn = rgb(raw, width, height, true); mounts++;
+    return () => { dispose(); disposals++; };
+  };
+  const read = async (way, width, height) => {
+    view.draw(way); await frame(); await frame();
+    const canvas = main.querySelector('canvas'), status = main.querySelector('[role=status]').textContent;
+    if (!canvas || status) return {status};
+    if (way === 'three') return {status, pixels:drawn};
+    if (way === 'rust') return {status, pixels:rgb(canvas.getContext('2d').getImageData(0, 0, width, height).data, width, height)};
+    const gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+    return {status, pixels:rgb(raw, width, height, true)};
+  };
+  const known = rows => rows.map(({glb, ...row}) => ({...row, bytes:Uint8Array.from(atob(glb), letter => letter.charCodeAt(0))}));
+  window.witness = {
+    open(scene, width, height) { view = new AssetView(main, JSON.stringify(scene), width, height, three); },
+    show(scene) { view.show(JSON.stringify(scene)); },
+    admit:rows => admit(view, known(rows)),
+    /** The Rust side alone hears of these. */
+    ahead(rows) { rows = known(rows); view.admit(rows.map(({id}) => id), rows.map(({sha256}) => sha256), rows.map(({bytes}) => bytes)); },
+    async draw(way, width, height, by) { light = by; return read(way, width, height); },
+    async close() { view.free(); await frame(); return {canvases:main.querySelectorAll('canvas').length, mounts, disposals}; },
+  };
+} else {
+  const {cookStaticMeshGlb} = await import('../../../web/authoring/mesh-asset.js');
+  // A ball whose poles are shared; its ears are drawn out as far as is asked.
+  const figure = ears => {
+    const n = 40, m = 28, positions = [], faces = [], ring = (j, i) => 1+(j-1)*n+i%n, last = 1+(m-1)*n;
+    const point = (j, i) => {
+      const up = Math.PI*j/m, turn = 2*Math.PI*i/n, way = [Math.sin(up)*Math.sin(turn), Math.cos(up), Math.sin(up)*Math.cos(turn)];
+      const bump = ([x, y, z], high, sharp) => high*Math.exp(sharp*((x*way[0]+y*way[1]+z*way[2])/Math.hypot(x, y, z)-1));
+      const far = .5+bump([0, -.1, 1], .15, 30)+bump([.33, .28, .9], -.12, 40)+bump([-.33, .28, .9], -.12, 40)+ears*(bump([.5, .8, .05], .4, 40)+bump([-.5, .8, .05], .4, 40));
+      return way.map(v => v*far);
+    };
+    positions.push(point(0, 0)); for (let j = 1; j < m; j++) for (let i = 0; i < n; i++) positions.push(point(j, i)); positions.push(point(m, 0));
+    for (let i = 0; i < n; i++) {
+      faces.push([0, ring(1, i), ring(1, i+1)], [ring(m-1, i), last, ring(m-1, i+1)]);
+      for (let j = 1; j < m-1; j++) faces.push([ring(j, i), ring(j+1, i), ring(j+1, i+1)], [ring(j, i), ring(j+1, i+1), ring(j, i+1)]);
+    }
+    return {positions, faces:faces.map(vertices => ({vertices}))};
+  };
+  const at = (id, x, z, turn, material) => ({id, asset:'figure', position:[x, 0, z], rotation:[0, turn, 0], castsShadow:true, receivesShadow:true, ...(material ? {material} : {})});
+  const scene = {version:'2', camera:{position:[.4, 1.3, 4.6], target:[0, 0, 0], fov:36},
+    lights:[{kind:'ambient', intensity:.5}, {kind:'directional', direction:[.5, -1, -.7], intensity:2.2, castsShadow:true, shadowExtent:4}],
+    materials:[{id:'floor', baseColor:[.3, .38, .45], roughness:.9}, {id:'gold', baseColor:[.95, .75, .4], metallic:1, roughness:.25}, {id:'clay', baseColor:[.7, .3, .18], roughness:.7}],
+    nodes:[{id:'a-floor', material:'floor', position:[0, -.62, 0], receivesShadow:true, primitive:{kind:'plane', width:9, depth:9}}, at('b-gold', -1.25, -.1, 25, 'gold'), at('c-plain', 0, .3, 0), at('d-clay', 1.25, -.1, -25, 'clay')]};
+  const told = document.querySelector('#told'), view = new AssetView(main, JSON.stringify(scene), 480, 300, createThreeMount({assets:() => prepared}));
+  const show = async ears => {
+    const bytes = cookStaticMeshGlb(figure(ears)), sha256 = hex(await crypto.subtle.digest('SHA-256', bytes));
+    await admit(view, [{id:'figure', sha256, bytes}]);
+    told.textContent = `The document has ${JSON.stringify(scene).length} characters and three nodes that show asset figure, ${sha256.slice(0, 12)}…: ${prepared.assetCatalog.metadata('figure').triangles} triangles in ${bytes.length} bytes.`;
+  };
+  const press = (button, name) => { for (const other of document.querySelectorAll(`button[data-${name}]`)) other.setAttribute('aria-pressed', String(other === button)); };
+  for (const button of document.querySelectorAll('button[data-way]')) button.addEventListener('click', () => { view.draw(button.dataset.way); press(button, 'way'); });
+  for (const button of document.querySelectorAll('button[data-ears]')) button.addEventListener('click', () => { press(button, 'ears'); show(+button.dataset.ears); });
+  await show(0);
+}
+</script>
+</html>

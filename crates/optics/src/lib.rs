@@ -27,6 +27,11 @@ mod tree;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod wasm;
 
+/// Assets that a host approved, for tests.
+#[cfg(test)]
+#[path = "../tests/support/assets.rs"]
+mod approved;
+
 use scene::Scene;
 use trace::Ray;
 
@@ -399,8 +404,19 @@ pub struct Renderer {
     /// The colours of the screen, once its finishes are on, for a scene that asks for some.
     finished: Vec<[f64; 3]>,
     memory: layers::Memory,
+    assets: Option<PreparedStaticAssets>,
 }
 impl Renderer {
+    /// What the `asset` nodes of the scenes to come are: the catalogue that a host prepared. It holds until another is given.
+    pub fn set_assets(&mut self, assets: PreparedStaticAssets) {
+        self.assets = Some(assets);
+    }
+
+    /// The catalogue that was given last, if any was.
+    pub fn assets(&self) -> Option<&PreparedStaticAssets> {
+        self.assets.as_ref()
+    }
+
     /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.
     pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() {
@@ -494,7 +510,7 @@ impl Renderer {
         if !(0.0..=0.95).contains(&history_weight) {
             return Err("invalid history weight".into());
         }
-        let mut scene = Scene::parse_with(source, &mut self.meshes)?;
+        let mut scene = Scene::parse_with_assets(source, &mut self.meshes, self.assets.as_ref())?;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
         if reset {

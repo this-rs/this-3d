@@ -3,6 +3,7 @@
 //! back or uploaded here.
 use js_sys::Float32Array;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use this_3d_optics::PreparedStaticAssets;
 use this_3d_optics::gpu::{Around, GpuScene, Pass, Places, Texture, Uniform};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
@@ -614,13 +615,13 @@ impl GpuView {
     pub(crate) fn render(
         &mut self,
         source: &str,
-        width: u32,
-        height: u32,
-        samples: u32,
+        (width, height, samples): (u32, u32, u32),
         time: f64,
+        assets: &PreparedStaticAssets,
     ) -> Result<(), String> {
         let mut state = self.state.borrow_mut();
-        let scene = GpuScene::at(source, width, height, samples, time, &mut state.places)?;
+        let (places, assets) = (&mut state.places, Some(assets));
+        let scene = GpuScene::with_assets(source, width, height, samples, time, places, assets)?;
         state.render(scene, (width, height), time)
     }
 }
