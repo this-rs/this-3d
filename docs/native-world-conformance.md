@@ -386,6 +386,12 @@ and finds them as the Web build does: of 480 worlds of such bodies thrown about,
 back, for the witness that tells one from the other
 (`web/test/native-families.test.mjs`).
 
+Cargo unifies features of shared dependencies when building several packages.
+The optics crate selects portable `libm` for `glam` so building it alongside
+Rapier preserves that choice. CI builds the two together before running the
+rigid replay comparisons. Changing the math library may affect the last
+decimal places of the renderer's motion vectors.
+
 **This is what was measured**, on Linux x86-64 with Node 22 and in CI with Node
 24, for the pinned versions of the two backends: not a promise for every
 processor, and not a determinism contract. The tests allow 1 µm on poses and
