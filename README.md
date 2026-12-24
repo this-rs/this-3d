@@ -87,6 +87,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
 | [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
+| [granular](docs/granular.md) | Sand that is poured, heaps up and slides, and the bodies of a World that sink into it, roll over it and leave their mark. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
 | [clear-bodies](docs/clear-bodies.md) | Liquid and glass drawn by following the light through them, and the light they gather behind them, the same in Three as in the Rust tracer. |
 | [liquid-costs](docs/liquid-costs.md) | What liquids cost to work out and to draw, on an Apple M1 and a server's Xeon. |

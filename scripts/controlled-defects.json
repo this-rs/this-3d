@@ -23018,6 +23018,286 @@
    "fails": [
     "custom ground, collisions and checkpoint replay use real Rapier"
    ]
+  },
+  {
+   "id": "grains-lean-along-the-cells-alone",
+   "issue": 14,
+   "why": "A heap is steeper across the cells than along them.",
+   "file": "web/src/granular.js",
+   "find": "const across = near(fa, thickX, urgeX, first ? -1 : fa + 1, fb, last ? -1 : fb + 1), all",
+   "replace": "const across = 0, all",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-creep-for-ever",
+   "issue": 14,
+   "why": "A heap never quite comes to rest, and is worked on for ever.",
+   "file": "web/src/granular.js",
+   "find": "HOLDS = 1 + 1e-6",
+   "replace": "HOLDS = 1",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-that-do-not-rub-as-they-slide",
+   "issue": 14,
+   "why": "Grains that move are held back by nothing.",
+   "file": "web/src/granular.js",
+   "find": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along * (1 - hold / all);\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "replace": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along;\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a sheet of grains goes down a plane as a block does, and stops as one"
+   ]
+  },
+  {
+   "id": "grains-lost-over-the-edge",
+   "issue": 14,
+   "why": "What falls over an open side is not counted.",
+   "file": "web/src/granular.js",
+   "find": "gone[1] += carryX[k * row + nx];",
+   "replace": "gone[1] += 0;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "over an open side grains fall, and are counted; a wall holds them"
+   ]
+  },
+  {
+   "id": "grains-poured-on-a-layer-asleep",
+   "issue": 14,
+   "why": "Grains poured on a layer at rest hang where they were poured.",
+   "file": "web/src/granular.js",
+   "find": "work = join(work, trade(exchange, h, u, w)); }",
+   "replace": "trade(exchange, h, u, w); }",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-dug-that-are-not-there",
+   "issue": 14,
+   "why": "A cell gives more than it has.",
+   "file": "web/src/granular.js",
+   "find": "need(has >= -4 * Number.EPSILON * h[cell] && has <= 1e4,",
+   "replace": "need(has <= 1e4,",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-slip-under-a-lid",
+   "issue": 14,
+   "why": "Those who were on their way under a lid when it came down get there.",
+   "file": "web/src/granular.js",
+   "find": "    if (covered) for (let c = 0; c < n; c++) if (shut[c]) {\n",
+   "replace": "    if (covered) for (let c = 0; c < 0; c++) if (shut[c]) {\n",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "no grain goes under a lid; what had been on its way there is told; and it comes out from under one"
+   ]
+  },
+  {
+   "id": "grains-left-behind-by-their-momentum",
+   "issue": 14,
+   "why": "Speed goes with the cells and not with the grains.",
+   "file": "web/src/granular.js",
+   "find": "let has = before * speed - east * (east > 0 || last ? speed : u[f + 1]) + west * (west > 0 && !first ? u[f - 1] : speed);",
+   "replace": "let has = thick * speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a dam that breaks on a slope: nearer to the exact solution as the cells get smaller"
+   ]
+  },
+  {
+   "id": "ground-that-bears-anything",
+   "issue": 14,
+   "why": "The ground gives way under nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + MOST] = share * bearing * load; R[o + TRY]",
+   "replace": "R[o + MOST] = 1e6 * load; R[o + TRY]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "ground-bears-along-as-down",
+   "issue": 14,
+   "why": "What goes along the ground is borne as what comes straight down.",
+   "file": "web/src/soft-ground.js",
+   "find": "const SIDEWAYS = .37,",
+   "replace": "const SIDEWAYS = 1,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "ground bears less what goes along it: a slab that is drawn sinks until it is borne again"
+   ]
+  },
+  {
+   "id": "ground-forgets-what-it-bore",
+   "issue": 14,
+   "why": "A cell that was pressed bears as if it had not been.",
+   "file": "web/src/soft-ground.js",
+   "find": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]) + sunk[c]; }",
+   "replace": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]); }",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "grains-gone-under-a-body",
+   "issue": 14,
+   "why": "What a body takes the place of is not there any more.",
+   "file": "web/src/soft-ground.js",
+   "find": "if (round > 0) for (const c of rim) more[c] += round / rim.size;",
+   "replace": "",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a wheel that is drawn along sinks and holds back as a rigid wheel does on paper, and the ground keeps its volume"
+   ]
+  },
+  {
+   "id": "grains-in-the-way-weigh-nothing",
+   "issue": 14,
+   "why": "A body that comes fast is slowed as one that comes slowly.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + TRY] = stir * into * dt;",
+   "replace": "R[o + TRY] = 0;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "balls let fall go as deep as in the laboratory, four sizes and three heights of them, and nothing was fitted"
+   ]
+  },
+  {
+   "id": "ground-keeps-what-it-stopped",
+   "issue": 14,
+   "why": "What slides against a body pushes it with nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "const push = [density * stopped[2 * c] * dt / period, 0,",
+   "replace": "const push = [0 * dt / period, 0,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what slides against a crate pushes it on; behind a wall it does not"
+   ]
+  },
+  {
+   "id": "ground-never-closes",
+   "issue": 14,
+   "why": "A shaft stays open over what has gone under.",
+   "file": "web/src/soft-ground.js",
+   "find": "met[1] - at[1] < bed[c] + grains.h[c] + pressed[c] || met[0]",
+   "replace": "met[0]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "grains close over what goes under them, and it is not borne less for that"
+   ]
+  },
+  {
+   "id": "ground-saved-without-its-hollows",
+   "issue": 14,
+   "why": "A state that is brought back has forgotten where it was pressed.",
+   "file": "web/src/soft-ground.js",
+   "find": "pressed: Array.from(pressed), stopped",
+   "replace": "pressed: Array.from(pressed, () => 0), stopped",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what one gets the other gives; the pair goes on from text to the last bit, and a World that refuses leaves the ground alone"
+   ]
+  },
+  {
+   "id": "skin-of-a-ball-that-does-not-bulge",
+   "issue": 14,
+   "why": "A ball is borne as if it were cut flat.",
+   "file": "web/src/skins.js",
+   "find": "const bend = radius * area * all / (4 * Math.PI), place",
+   "replace": "const bend = 0, place",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what bears a ball is what the grains would weigh that are in its place, so many times (Kang and others 2018)"
+   ]
+  },
+  {
+   "id": "column-through-a-ball-of-another-size",
+   "issue": 14,
+   "why": "The columns through a solid are those of another one.",
+   "file": "web/src/skins.js",
+   "find": "root = f * f - dot(p, p) + shape.radius * shape.radius;",
+   "replace": "root = f * f - dot(p, p) + 1.05 * shape.radius * shape.radius;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a solid is as large by the pieces of its skin as by the columns that go through it, however it is turned"
+   ]
+  },
+  {
+   "id": "ground-skin-over-a-bare-bed",
+   "issue": 14,
+   "why": "Ground is drawn where there is none.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "if (covered) if (",
+   "replace": "if (covered || true) if (",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
+  },
+  {
+   "id": "ground-skin-that-does-not-tell",
+   "issue": 14,
+   "why": "Whoever draws is not told that there are other triangles.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "      return other;",
+   "replace": "      return false;",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
   }
  ]
 }

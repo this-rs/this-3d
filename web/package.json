@@ -293,6 +293,10 @@
       "types": "./src/lattice-world.d.ts",
       "import": "./src/lattice-world.js"
     },
+    "./ground-skin": {
+      "types": "./presentation/ground-skin.d.ts",
+      "import": "./presentation/ground-skin.js"
+    },
     "./lattice-skin": {
       "types": "./presentation/lattice-skin.d.ts",
       "import": "./presentation/lattice-skin.js"
@@ -308,6 +312,14 @@
     "./coupling-sides": {
       "types": "./src/coupling-sides.d.ts",
       "import": "./src/coupling-sides.js"
+    },
+    "./granular": {
+      "types": "./src/granular.d.ts",
+      "import": "./src/granular.js"
+    },
+    "./soft-ground": {
+      "types": "./src/soft-ground.d.ts",
+      "import": "./src/soft-ground.js"
     },
     "./thin-film": {
       "types": "./src/thin-film.d.ts",

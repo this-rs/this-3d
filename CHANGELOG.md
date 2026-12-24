@@ -29,6 +29,11 @@ This file starts on 24 December 2026. What came before is told by the
   far it has turned or slid.
 - **`boundFigures`** (`./three`): meshes that bones carry, or that take other shapes, are drawn, shaded and
   found where they are. The assets of a catalogue have it by themselves.
+- **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
+  up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
+  leave their mark; `./ground-skin` is its surface as numbers.
+- `worldSide` (`./lattice-world`) takes `foretold`: what the host pushes a body with in a step is known from
+  the start of it.
 - **The matrix of capabilities** and this file, both held to the tree by CI.
 
 ### Changed
@@ -42,6 +47,9 @@ This file starts on 24 December 2026. What came before is told by the
   reach, an actor does not ask twice about one place, and the small objects of the physics backend are
   given back by hand alone. 96 bodies, 2 zones and 8 walkers on an M1 under Node: 4.4 ms at the
   95th in a hundred before, 0.8 after.
+- A document that is in itself more than 64 times is refused with words of ours, before it is copied.
+- A body on ropes or cloth turns by sines that are the same in every engine: the last bits of a scene that has
+  them are not those of the build before.
 - A level pack whose assets declare nothing is byte for byte what it was. One whose assets declare a
   collider or levels is refused by a reader that does not know them.
 
