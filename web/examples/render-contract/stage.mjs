@@ -63,6 +63,22 @@ export function createStage(view, second) {
       size = [width, height];
       return this.capture(seconds);
     },
+    probe() {
+      const {renderer, gathered, near, far} = globalThis.cbProbe, before = globalThis.cbBefore, out = {}, kept = {};
+      for (const [name, target] of Object.entries({gathered, near, far})) {
+        const {width, height} = target, half = new Uint16Array(4 * width * height); renderer.readRenderTargetPixels(target, 0, 0, width, height, half);
+        const value = h => { const e = h >> 10 & 31, m = h & 1023; return (h & 32768 ? -1 : 1) * (e === 0 ? m * 2 ** -24 : e === 31 ? (m ? NaN : Infinity) : (1 + m / 1024) * 2 ** (e - 15)); };
+        let hash = 7, sum = 0; for (const v of half) { hash = (Math.imul(hash, 31) + v) | 0; } for (let k = 0; k < half.length; k += 4) sum += value(half[k]);
+        kept[name] = half; out[name] = {width, hash, sum, type: target.texture.type};
+        if (before) {
+          const was = before[name], list = [];
+          for (let k = 0; k < half.length; k++) if (half[k] !== was[k]) { const at = k >> 2, d = Math.abs(value(half[k]) - value(was[k])); list.push([d, at % width, Math.floor(at / width), k & 3, value(was[k]), value(half[k])]); }
+          out[name].changed = list.length; out[name].most = list.sort((a, b) => b[0] - a[0]).slice(0, 10).map(row => row.map(v => Number(v.toPrecision(5))));
+        }
+      }
+      globalThis.cbBefore = kept;
+      return out;
+    },
     capture(seconds = 0) {
       const gl = view.getContext('webgl2');
       // What went wrong before is not of this picture: a lost context leaves things that the next one does not know.

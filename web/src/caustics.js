@@ -251,6 +251,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
         }
         renderer.setClearColor(color,alpha);
       });
+      globalThis.cbProbe={renderer,gathered,near,far};
     },
     dispose(){
       if(gone)return;gone=true;
