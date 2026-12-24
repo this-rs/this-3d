@@ -11,23 +11,39 @@ use std::collections::{BTreeMap, BTreeSet};
 /// suivent la règle de pli (courbe cubique le long de l'arête) ; un sommet où se rejoignent
 /// trois arêtes vives ou plus ne bouge pas (un coin). La netteté d'une arête vive finie baisse
 /// d'un cran par niveau : elle reste vive `n` niveaux, puis s'arrondit.
-pub fn subdiviser(m: &Maillage, lisse: bool, plafonds: Plafonds) -> Res<Maillage> {
+///
+/// Les comptes des `niveaux` sont faits avant le premier : un plafond que le dernier dépasse est dit avant d'avoir rien coûté.
+pub fn subdiviser(m: &Maillage, niveaux: usize, lisse: bool, plafonds: Plafonds) -> Res<Maillage> {
+    let (mut sommets, mut aretes, mut faces) = (m.positions.len(), m.aretes().len(), m.faces.len());
+    let mut coins: usize = m.faces.iter().map(|f| f.sommets.len()).sum();
+    for niveau in 1..=niveaux {
+        // Un sommet par sommet, par arête et par face ; un quad par coin.
+        (sommets, aretes, faces, coins) = (
+            sommets + aretes + faces,
+            2 * aretes + coins,
+            coins,
+            4 * coins,
+        );
+        if sommets > plafonds.max_vertices || 2 * faces > plafonds.max_faces {
+            return Err(Erreur::de(
+                Code::Plafond,
+                format!(
+                    "subdivide : {niveau} niveau(x) donneraient {sommets} sommets et {} triangles, plafond {} sommets et {} triangles. Baisse levels, ou allège avant ({{op: \"decimate\"}})",
+                    2 * faces,
+                    plafonds.max_vertices,
+                    plafonds.max_faces
+                ),
+            ));
+        }
+    }
+    (0..niveaux).try_fold(m.clone(), |m, _| affiner(&m, lisse))
+}
+
+/// Un niveau de Catmull-Clark, dont les comptes ont été faits.
+fn affiner(m: &Maillage, lisse: bool) -> Res<Maillage> {
     let topo = m.topo()?;
     let aretes = m.aretes();
     let (ns, na, nf) = (m.positions.len(), aretes.len(), m.faces.len());
-    let quads: usize = m.faces.iter().map(|f| f.sommets.len()).sum();
-    if ns + na + nf > plafonds.max_vertices || quads * 2 > plafonds.max_faces {
-        return Err(Erreur::de(
-            Code::Plafond,
-            format!(
-                "subdivide : un niveau de plus donnerait {} sommets et {} triangles, plafond {} sommets et {} triangles. Baisse levels, ou allège avant ({{op: \"decimate\"}})",
-                ns + na + nf,
-                quads * 2,
-                plafonds.max_vertices,
-                plafonds.max_faces
-            ),
-        ));
-    }
     let rang_d_arete = |a: u32, b: u32| aretes.binary_search(&arete(a, b)).unwrap_or(0);
     let centres: Vec<V> = (0..nf).map(|f| m.centre(f)).collect();
     // Vive : marquée, ou de bord.
@@ -101,7 +117,7 @@ pub fn subdiviser(m: &Maillage, lisse: bool, plafonds: Plafonds) -> Res<Maillage
         );
     }
     positions.extend(&centres);
-    let mut faces = Vec::with_capacity(quads);
+    let mut faces = Vec::with_capacity(m.faces.iter().map(|f| f.sommets.len()).sum());
     for (f, face) in m.faces.iter().enumerate() {
         let n = face.sommets.len();
         let uv_centre: Option<Uv> = face.uv.as_ref().map(|uv| {

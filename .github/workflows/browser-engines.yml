@@ -50,3 +50,29 @@ jobs:
       - name: The same picture of a document from Three and from the Rust tracer, in three engines
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit
+  detailed-figure:
+    # The editor, the cook and the tracer compiled to WebAssembly, and a figure that a page makes with them while its world runs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - run: |
+          bash scripts/build-mesh-authoring.sh
+          bash wasm/build.sh --optics
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb webkit2gtk-driver
+      - name: A figure sculpted from 2,006 triangles to 200,832 while its world runs, in three engines
+        working-directory: web
+        run: node scripts/detailed-figure-browser.mjs blink gecko webkit
