@@ -637,6 +637,45 @@ impl Scene {
         beams.bring(self, ray.origin, n) + straight
     }
 
+    /// One directional integral of actual first-surface emitted radiance,
+    /// using the same BRDF as the analytic lights. Cosine-weighted sampling
+    /// cancels cos(theta)/pi, not the BRDF itself.
+    fn emissive_direct(&self, h: Hit, shading: V, face: V, interface: &Interface) -> V {
+        let samples = self.direct_emissive_samples;
+        let axis = if shading.x.abs() < 0.9 { V::X } else { V::Y };
+        let tangent = (axis - shading * shading.dot(axis)).normalize();
+        let bitangent = shading.cross(tangent);
+        let origin = h.point + face * BIAS;
+        let mut sum = V::ZERO;
+        for i in 0..samples {
+            let u = (f64::from(i) + 0.5) / f64::from(samples);
+            let phi = std::f64::consts::TAU * f64::from(i.reverse_bits()) / 4_294_967_296.;
+            let direction = tangent * (u.sqrt() * phi.cos())
+                + bitangent * (u.sqrt() * phi.sin())
+                + shading * (1. - u).sqrt();
+            // The shading hemisphere may lean below the geometric polygon.
+            // That sample contributes zero, without conditional renormalization.
+            if direction.dot(face) <= 0. {
+                continue;
+            }
+            let ray = Ray { origin, direction };
+            if let Some(first) = self.hit(ray, BIAS, f64::INFINITY) {
+                let base = &self.objects[first.object].surface;
+                if !base.two_sided && direction.dot(first.outward) >= 0. {
+                    continue;
+                }
+                // Opaque-only admission guarantees no alpha-layer fallback.
+                // Texture emission uses the same scene/material lookup as shade.
+                let seen = self.seen(&first, direction);
+                let emission = seen
+                    .as_ref()
+                    .map_or(base.emission, |seen| seen.surface.emission);
+                sum += interface.reflect(direction) * emission;
+            }
+        }
+        sum * (std::f64::consts::PI / f64::from(samples))
+    }
+
     /// `n` shades, `smooth` does without the relief, and `face` is the
     /// geometric normal on the same side, from which shadow rays leave. The
     /// light that a coat sends comes apart.
@@ -761,6 +800,9 @@ impl Scene {
             if let Some(coat) = &coat {
                 over += coat.around(around) * *share;
             }
+        }
+        if self.direct_emissive_samples != 0 {
+            sum += self.emissive_direct(h, n, face, &interface);
         }
         (sum, over)
     }
@@ -1409,3 +1451,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "emissive_integration_tests.rs"]
+mod emissive_integration_tests;

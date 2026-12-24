@@ -319,7 +319,11 @@ impl Scene {
                 };
                 // Secondary paths and mixed coverage do not track a single
                 // surface. Exclude these pixels from both halves of reprojection.
-                if uniform && self.crossed.none() && !self.relies(hit.object) {
+                if self.direct_emissive_samples == 0
+                    && uniform
+                    && self.crossed.none()
+                    && !self.relies(hit.object)
+                {
                     history_mask[i] = 1.;
                 }
                 frame.depth[i] = (hit.t * cosine) as f32;
@@ -509,6 +513,59 @@ impl Renderer {
         reset: bool,
         samples: u32,
     ) -> Result<Vec<u8>, String> {
+        self.render_native_options(source, width, height, history_weight, reset, samples, 0)
+    }
+
+    /// Native CPU direct illumination by visible emitting surfaces. Opt-in
+    /// only; zero selects the historical renderer, including on WASM.
+    /// `quality`: 32,64,128,256 or 512 hemisphere samples per colour sample.
+    /// `max_secondary_rays`: caller's worst-case additional nearest-hit budget,
+    /// at most 16,777,216 per frame. Nonzero quality never selects GPU/WASM.
+    /// Temporal reuse and post effects are not qualified for this mode.
+    pub fn render_with_direct_emissive(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+    ) -> Result<Vec<u8>, String> {
+        validate_canvas(width, height)?;
+        if !matches!(samples, 1 | 4) {
+            return Err("samples must be 1 or 4".into());
+        }
+        if quality != 0 {
+            if cfg!(target_arch = "wasm32") {
+                return Err("direct emissive mode is native CPU only".into());
+            }
+            let cost =
+                u64::from(width) * u64::from(height) * u64::from(samples) * u64::from(quality);
+            if !(32..=512).contains(&quality)
+                || !quality.is_power_of_two()
+                || max_secondary_rays > 16_777_216
+                || cost > max_secondary_rays
+            {
+                return Err("direct emissive quality/ray budget exceeded".into());
+            }
+        }
+        self.render_native_options(source, width, height, 0., false, samples, quality)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "native renderer options carried together"
+    )]
+    fn render_native_options(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+        direct_emissive_samples: u32,
+    ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
@@ -517,6 +574,43 @@ impl Renderer {
             return Err("invalid history weight".into());
         }
         let mut scene = Scene::parse_with_assets(source, &mut self.meshes, self.assets.as_ref())?;
+        if direct_emissive_samples != 0 {
+            // Exclude paths for which the new BRDF integral would overlap
+            // an existing reflected/refracted secondary path or a coating.
+            // Opaque base/emissive textures keep the ordinary material path.
+            if !scene.unrendered.is_empty()
+                || scene.air.fog.is_some()
+                || !scene.effects.is_empty()
+                || scene.post.draws()
+                || scene.objects.iter().any(|o| {
+                    let m = &o.surface;
+                    m.transmit != 0.
+                        || m.opacity != 1.
+                        || m.metal != 0.
+                        || m.roughness < 0.25
+                        || m.skin.is_some_and(|k| {
+                            let skin = &scene.skins[usize::from(k)];
+                            skin.holed()
+                                || skin.fades()
+                                || skin.relief.is_some()
+                                || skin.metallic.is_some()
+                                || skin.roughness.is_some()
+                                || skin.layers.coat.is_some()
+                                || skin.layers.sheen.is_some()
+                        })
+                })
+            {
+                return Err("direct emissive mode requires opaque rough uncoated dielectric surfaces, no normal/roughness/metal textures, fog, effects or post".into());
+            }
+        }
+        // Switching quality invalidates old motion/colour history; while
+        // enabled, any moving external occluder can change any pixel.
+        let reset = reset
+            || self
+                .scene
+                .as_ref()
+                .is_some_and(|s| s.direct_emissive_samples != direct_emissive_samples);
+        scene.direct_emissive_samples = direct_emissive_samples;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
         if reset {
