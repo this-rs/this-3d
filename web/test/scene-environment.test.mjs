@@ -97,23 +97,21 @@ test('a lamp casts shadows in a box around the origin, and has their edge as wid
     const built = buildSceneV2(doc({nodes:[{id:'a', receivesShadow:true, primitive:{kind:'box'}}, {id:'b', material:'own', primitive:{kind:'box'}}], materials:[{id:'own'}], lights:[{kind:'directional', direction:[0,-3,0], castsShadow:true, ...light}]}), {quality}), lamp = built.scene.children.at(-1).children.find(x => x.isDirectionalLight), {left, right, top, bottom, near, far} = lamp.shadow.camera;
     return {built, lamp, square:[left, right, bottom, top], deep:[near - lamp.position.y, far - lamp.position.y], soft:lamp.userData.soft};
   };
-  // As far above the origin as under it.
-  const plain = lit({});
-  deepEqual([plain.square, plain.deep, plain.soft], [[-8,8,-8,8], [-42,42], undefined]);
-  equal(plain.built.objects.get('a').material.customProgramCacheKey(), plain.built.objects.get('b').material.customProgramCacheKey());
+  // As far above the origin as under it. What receives its shadow looks for it by our own law, and nothing else does.
+  const plain = lit({}), worn = ({built}) => ['a', 'b'].map(id => /shade \d+$/.exec(built.objects.get(id).material.customProgramCacheKey())?.[0]);
+  deepEqual([plain.square, plain.deep, plain.soft, plain.lamp.shadow.radius, plain.lamp.shadow.normalBias], [[-8,8,-8,8], [-42,42], undefined, 1, 0]);
+  deepEqual([worn(plain), worn(lit({castsShadow:undefined}))], [['shade 16', undefined], [undefined, undefined]]);
   deepEqual([lit({shadowExtent:2}).square, lit({shadowExtent:2}).deep], [[-2,2,-2,2], [-18,18]]);
   // Sixteen parts of a map of 256 over sixteen metres, or of 1,024 where the document asks for none, whatever is drawn.
   for (const [shadow, quality, soft, radius] of [[{softness:16, mapSize:256}, undefined, 1, 16], [{softness:4}, undefined, .0625, 4], [{softness:4}, 'high', .0625, 8], [{softness:4, mapSize:512}, 'high', .125, 4]]) {
-    const {built, lamp, soft:wide} = lit({shadow}, quality);
-    deepEqual([wide, lamp.shadow.radius, lamp.shadow.normalBias], [soft, radius, 0]);
-    // What receives it wears our own edge, and nothing else does.
-    deepEqual(['a', 'b'].map(id => built.objects.get(id).material.customProgramCacheKey().endsWith('/soft')), [true, false]);
+    const scene = lit({shadow}, quality), {built, lamp, soft:wide} = scene;
+    deepEqual([wide, lamp.shadow.radius, worn(scene)[0]], [soft, radius, 'shade 64']);
     const shader = {uniforms:{}, fragmentShader:'#include <shadowmap_pars_fragment>'};
     built.objects.get('a').material.onBeforeCompile(shader);
-    ok(shader.fragmentShader.includes('getShadowOfThree') && shader.fragmentShader.includes('k < 64') && !shader.fragmentShader.includes('#include'));
+    ok(shader.fragmentShader.includes('getShadowOfThree') && shader.fragmentShader.includes('#define SH_PLACES 64') && !shader.fragmentShader.includes('#include'));
     throws(() => built.objects.get('a').material.onBeforeCompile({uniforms:{}, fragmentShader:''}), /another way/);
     built.dispose();
   }
-  // Where clear bodies gather the light it is sharp, and one that is told as nothing is what it was.
-  for (const shadow of [{softness:4, caustics:true}, {softness:0}]) equal(lit({shadow}).soft, undefined);
+  // Where clear bodies gather the light its edge is sharp, a part of the map wide, as where none is asked for.
+  for (const shadow of [{softness:4, caustics:true}, {softness:0}, {}]) { const scene = lit({shadow}); deepEqual([scene.soft, scene.lamp.shadow.radius, worn(scene)[0]], [undefined, 1, 'shade 16']); }
 });
