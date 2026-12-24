@@ -106,7 +106,8 @@ impl PreparedCpuMipAssets {
         self.png_peak_envelope_bytes
     }
 
-    /// Fresh native renderer; only a single opaque base-colour mesh is admitted.
+    /// Fresh native renderer; meshes sharing the admitted base-colour image,
+    /// and ordinary untextured opaque matte objects. No secondary colour rays.
     pub fn render(&self, source: &str, width: u32, height: u32, samples: u32) -> Result<Vec<u8>> {
         let mut renderer = crate::Renderer::default();
         renderer.set_assets(self.inner.clone());
@@ -2066,6 +2067,144 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn cpu_primary_mip_multi_object_bindings_keep_real_mips_and_plain_shading() {
+        let pixels: Vec<_> = (0..64)
+            .flat_map(|i| {
+                let c = if (i / 8 + i % 8) % 2 == 0 { 0 } else { 255 };
+                [c, c, c, 255]
+            })
+            .collect();
+        let base = bitmap_quad_size(8, 8, &pixels);
+        let prepared = prepare_mip(&mip_row(&base, 9987));
+        let grey = PreparedStaticAssets::new(&records(&[mip_row(
+            &bitmap_quad(&[188, 188, 188, 255].repeat(4).try_into().unwrap()),
+            9729,
+        )]))
+        .unwrap();
+        let resident = prepared.retained_texture_bytes();
+        let mut doc: Value = serde_json::from_str(&mip_scene(false, 0.)).unwrap();
+        doc["camera"] = json!({"kind":"orthographic","position":[0.125,0.125,4],
+            "target":[0.125,0.125,0],"left":-4,"right":4,"bottom":-4,"top":4});
+        doc["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"matte","baseColor":[1,0,0],"roughness":1}));
+        doc["nodes"] = json!([
+            {"id":"a-left","asset":"bitmap","position":[-1.25,0,0]},
+            {"id":"b-right","asset":"bitmap","position":[1.25,0,0]},
+            {"id":"c-mask","primitive":{"kind":"sphere","radius":0.45},"material":"matte","position":[0.6,0,0.5]}
+        ]);
+        let input = doc.to_string();
+        for samples in [1, 4] {
+            let mut r = Renderer::default();
+            r.set_assets(prepared.inner.clone());
+            let actual = r
+                .render_with_primary_mip(&input, 16, 16, samples, &prepared.pyramid)
+                .unwrap();
+            assert_eq!(actual, prepared.render(&input, 16, 16, samples).unwrap());
+            let mut reference = Renderer::default();
+            reference.set_assets(grey.clone());
+            reference
+                .render_with_samples(&input, 16, 16, 0., true, samples)
+                .unwrap();
+            let a = r.guides().unwrap();
+            let b = reference.guides().unwrap();
+            assert_eq!(a.ids, b.ids);
+            assert_eq!(a.depth, b.depth);
+            let mut count = [0; 4];
+            let mut checked_plain = 0;
+            for y in 1..15 {
+                for x in 1..15 {
+                    let i = y * 16 + x;
+                    let id = a.ids[i] as usize;
+                    count[id] += 1;
+                    // At edges the centre-ID does not attest all four rays.
+                    // Check only 3x3 centre coverage of the same owner.
+                    let inner = (-1..=1).all(|dy| {
+                        (-1..=1)
+                            .all(|dx| a.ids[(i as isize + 16 * dy + dx) as usize] as usize == id)
+                    });
+                    if inner && id != 0 {
+                        for (aa, bb) in a.color[i].into_iter().zip(b.color[i]) {
+                            assert!((aa - bb).abs() < 0.01, "owner {id}");
+                        }
+                    }
+                    if id == 3 && samples == 1 {
+                        assert_eq!(a.color[i], b.color[i]);
+                        checked_plain += 1;
+                    }
+                }
+            }
+            assert!(count[1] > 0 && count[2] > 0 && count[3] > 0);
+            if samples == 1 {
+                assert!(checked_plain > 0);
+            }
+        }
+        assert_eq!(resident, prepared.retained_texture_bytes());
+        // Negative: plan from exact asset identity cannot be reused with a
+        // visually similar ordinary GLB or another owner binding.
+        let scene =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&prepared.inner))
+                .unwrap();
+        let bindings = scene.admit_primary_mip(&prepared.pyramid).unwrap();
+        let view = scene.view(16, 16);
+        let mut mip_hits = 0;
+        let mut matte_hits = 0;
+        for y in 0..16 {
+            for x in 0..16 {
+                if let (_, _, Some(hit)) =
+                    scene.primary(x as f64 + 0.5 - 8., 8. - y as f64 - 0.5, view)
+                {
+                    if bindings.select(&scene, hit).unwrap().is_some() {
+                        mip_hits += 1;
+                    } else {
+                        matte_hits += 1;
+                    }
+                }
+            }
+        }
+        assert!(mip_hits > 0 && matte_hits > 0);
+        let wrong =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&grey)).unwrap();
+        let mut mismatch = 0;
+        for y in 0..16 {
+            for x in 0..16 {
+                if let (_, _, Some(hit)) =
+                    wrong.primary(x as f64 + 0.5 - 8., 8. - y as f64 - 0.5, view)
+                    && bindings.select(&wrong, hit).is_err()
+                {
+                    mismatch += 1;
+                }
+            }
+        }
+        assert_eq!(mismatch, mip_hits);
+        // Missing mip use and non-matte object off camera must both refuse,
+        // not be silently ignored because their pixels are invisible.
+        let plain = doc["nodes"][2].clone();
+        let mut none = doc.clone();
+        none["nodes"] = json!([plain]);
+        assert!(
+            prepared
+                .render(&none.to_string(), 16, 16, 1)
+                .unwrap_err()
+                .contains("does not reference")
+        );
+        doc["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"mirror","metallic":1.}));
+        doc["nodes"][2]["material"] = json!("mirror");
+        doc["nodes"][2]["position"] = json!([100., 0., 0.]);
+        assert!(
+            prepared
+                .render(&doc.to_string(), 16, 16, 1)
+                .unwrap_err()
+                .contains("opaque matte")
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn cpu_primary_mip_npot_budget_refusals_and_transaction() {
         let base = bitmap_quad_size(3, 1, &[0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255]);
         let row = mip_row(&base, 9987);
@@ -2102,7 +2241,20 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"id":"extra","primitive":{"kind":"sphere","radius":0.1}}));
-        assert!(prepared.render(&two.to_string(), 3, 3, 1).is_err());
+        // Ordinary opaque untextured geometry now belongs to the narrow
+        // multi-object profile; replacing it by a mirror must still refuse.
+        assert!(prepared.render(&two.to_string(), 3, 3, 1).is_ok());
+        two["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"mirror","metallic":1.}));
+        two["nodes"][1]["material"] = json!("mirror");
+        assert!(
+            prepared
+                .render(&two.to_string(), 3, 3, 1)
+                .unwrap_err()
+                .contains("opaque matte")
+        );
         let mut r = Renderer::default();
         r.set_assets(prepared.inner.clone());
         let bytes = r

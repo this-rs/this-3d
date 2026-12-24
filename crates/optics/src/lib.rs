@@ -286,7 +286,7 @@ impl Scene {
         previous: Option<&Self>,
         samples: u32,
         mut check: Option<&mut PrimaryCheck<'_>>,
-        mip: Option<&texture::mipmap::MipPyramid>,
+        bindings: Option<&trace::PrimaryMipBindings<'_>>,
     ) -> Result<(Frame, Vec<f32>), String> {
         let n = (width * height) as usize;
         let mut frame = Frame::empty(width, height);
@@ -298,6 +298,10 @@ impl Scene {
         let mut sees = |ray: Ray, hit: Option<trace::Hit>, place: [u32; 3], px, py| {
             let beside = || self.beside(px, py, [place[0], place[1]], view);
             // Evaluate the same native neighbours at most once for this checked sample.
+            let mip = match (hit, bindings) {
+                (Some(h), Some(bindings)) => bindings.select(self, h)?,
+                _ => None,
+            };
             if let Some(h) = hit.filter(|_| check.is_some() || mip.is_some()) {
                 let neighbours = beside();
                 if let Some(probe) = check.as_deref_mut() {
@@ -602,9 +606,7 @@ impl Renderer {
         let mut scene = Scene::parse_with_assets(source, &mut self.meshes, self.assets.as_ref())?;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
-        if let Some(mip) = mip {
-            scene.admit_primary_mip(mip)?;
-        }
+        let bindings = mip.map(|m| scene.admit_primary_mip(m)).transpose()?;
         // Only a checked path can refuse within trace. Stage effects memory so
         // that a rejected sample cannot partially commit a trail or reset.
         let mut staged = (check.is_some() || mip.is_some()).then(|| {
@@ -630,7 +632,8 @@ impl Renderer {
             .scene
             .as_ref()
             .filter(|s| !reset && same_size && self.last_samples == samples && scene.compatible(s));
-        let (frame, mask) = scene.trace(width, height, previous, samples, check, mip)?;
+        let (frame, mask) =
+            scene.trace(width, height, previous, samples, check, bindings.as_ref())?;
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
         if let Some(memory) = staged {
             self.memory = memory;

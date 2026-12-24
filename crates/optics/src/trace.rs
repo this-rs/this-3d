@@ -53,6 +53,40 @@ impl Hit {
     }
 }
 
+/// Scene-local handle: phase admission binds object index to the sole shared
+/// pyramid. Texture identity is rechecked on selection; a stale plan cannot
+/// silently send a mip-covered hit through ordinary level zero.
+pub(crate) struct PrimaryMipBindings<'a> {
+    mip: &'a crate::texture::mipmap::MipPyramid,
+    by_object: Vec<bool>,
+}
+impl<'a> PrimaryMipBindings<'a> {
+    pub(crate) fn select(
+        &self,
+        scene: &Scene,
+        h: Hit,
+    ) -> Result<Option<&'a crate::texture::mipmap::MipPyramid>, String> {
+        let expected = *self
+            .by_object
+            .get(h.object)
+            .ok_or("CPU mip object binding missing")?;
+        let object = scene
+            .objects
+            .get(h.object)
+            .ok_or("CPU mip object missing")?;
+        let skin = object
+            .surface
+            .skin
+            .and_then(|k| scene.skins.get(usize::from(k)));
+        let matched = skin
+            .and_then(|s| s.base.as_ref())
+            .is_some_and(|t| self.mip.is_base(t));
+        if matched != expected || (!expected && object.surface.skin.is_some()) {
+            return Err("CPU mip object binding identity mismatch".into());
+        }
+        Ok(expected.then_some(self.mip))
+    }
+}
 /// One surface crossing: parameter, geometric normal, shading normal, and where it is on a mesh.
 #[derive(Clone, Copy)]
 pub(crate) struct Contact {
@@ -508,48 +542,63 @@ impl Scene {
         }
         Ok(delta)
     }
-    /// Validate the complete narrow profile before tracing. With exactly one
-    /// opaque matte mesh and no effects, no secondary colour ray can sample a
-    /// mip texture without a differential. The catalogue itself is opaque.
-    pub(crate) fn admit_primary_mip(
+    /// One opaque base mip source may be referenced by multiple visible nodes.
+    /// Additional ordinary untextured matte meshes/primitives are allowed.
+    /// No secondary colour ray can reach a mip texture without a differential.
+    pub(crate) fn admit_primary_mip<'a>(
         &self,
-        mip: &crate::texture::mipmap::MipPyramid,
-    ) -> Result<(), String> {
-        if self.objects.len() != 1
+        mip: &'a crate::texture::mipmap::MipPyramid,
+    ) -> Result<PrimaryMipBindings<'a>, String> {
+        if self.objects.is_empty()
+            || self.objects.len() > crate::scene::MAX_OBJECTS
             || !self.effects.is_empty()
             || self.post.draws()
             || !self.unrendered.is_empty()
         {
             return Err(
-                "CPU mip profile requires one mesh and no effects/unrendered fields".into(),
+                "CPU mip profile requires bounded geometry and no effects/unrendered fields".into(),
             );
         }
-        let object = &self.objects[0];
-        let m = &object.surface;
-        if !matches!(object.shape, Shape::Mesh)
-            || m.metal != 0.
-            || m.transmit != 0.
-            || m.opacity != 1.
-        {
-            return Err("CPU mip profile requires opaque matte mesh".into());
+        let mut by_object = Vec::new();
+        by_object
+            .try_reserve_exact(self.objects.len())
+            .map_err(|_| "CPU mip binding allocation failed")?;
+        let mut used = false;
+        for object in &self.objects {
+            let m = &object.surface;
+            if m.metal != 0. || m.transmit != 0. || m.opacity != 1. {
+                return Err("CPU mip profile requires only opaque matte objects".into());
+            }
+            if m.skin.is_none() && !m.textured && !m.triplanar && !m.vertex_colors {
+                by_object.push(false);
+                continue;
+            }
+            let skin = m
+                .skin
+                .and_then(|k| self.skins.get(usize::from(k)))
+                .ok_or("CPU mip profile ordinary objects must be untextured")?;
+            if !matches!(object.shape, Shape::Mesh)
+                || !skin.base.as_ref().is_some_and(|t| mip.is_base(t))
+                || skin.fades()
+                || skin.holed()
+                || skin.triplanar.is_some()
+                || skin.emissive.is_some()
+                || skin.roughness.is_some()
+                || skin.metallic.is_some()
+                || skin.relief.is_some()
+                || skin.layers != Layers::NONE
+            {
+                return Err(
+                    "CPU mip profile requires untextured matte or its exact baseColor alone".into(),
+                );
+            }
+            by_object.push(true);
+            used = true;
         }
-        let skin = m
-            .skin
-            .and_then(|k| self.skins.get(usize::from(k)))
-            .ok_or("CPU mip profile requires its prepared base texture")?;
-        if !skin.base.as_ref().is_some_and(|t| mip.is_base(t))
-            || skin.fades()
-            || skin.holed()
-            || skin.triplanar.is_some()
-            || skin.emissive.is_some()
-            || skin.roughness.is_some()
-            || skin.metallic.is_some()
-            || skin.relief.is_some()
-            || skin.layers != Layers::NONE
-        {
-            return Err("CPU mip profile requires its exact baseColor alone".into());
+        if !used {
+            return Err("CPU mip scene does not reference its prepared texture".into());
         }
-        Ok(())
+        Ok(PrimaryMipBindings { mip, by_object })
     }
 
     /// Sample actual authored UV and the checked native per-sample footprint.
