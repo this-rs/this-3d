@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
   graphics-processor:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
-    if: ${{ !contains(inputs.only, 'windows') }}
+    if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
     runs-on: macos-26
     timeout-minutes: 100
     steps:
@@ -159,3 +159,14 @@ jobs:
         run: |
           node scripts/same-picture-browser.mjs blink --only=none --cost
           node scripts/same-picture-browser.mjs blink
+  cook:
+    # What it takes to cut a surface of fifty million triangles needs more memory than a small machine has.
+    if: ${{ inputs.only == 'cook' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; nproc; free -g | head -2
+          cargo run --release --locked --quiet -p this-3d-clusters --example cost -- 1 10 50

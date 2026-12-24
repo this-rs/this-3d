@@ -146,7 +146,7 @@ export function tree(at = root) {
   const text = path => { const file = join(at, path); return existsSync(file) ? readFileSync(file, 'utf8') : null; }, json = path => JSON.parse(text(path));
   const flows = ['ci', 'browser-engines', 'graphics-processor', 'consumer-contract', 'native-conformance', 'world', 'fluid3d'].map(name => text(`.github/workflows/${name}.yml`) ?? ''), scripts = json('web/package.json').scripts, all = [...flows, ...Object.values(scripts)].join('\n');
   const members = text('Cargo.toml').match(/members\s*=\s*\[([^\]]*)\]/)?.[1].match(/"([^"]+)"/g).map(name => name.slice(1, -1)) ?? [], named = path => text(path)?.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
-  const crates = ['Cargo.toml', ...members.map(member => member === '.' ? 'Cargo.toml' : `${member}/Cargo.toml`), 'crates/leptos/Cargo.toml'].map(named).filter(Boolean);
+  const crates = ['Cargo.toml', ...members.map(member => member === '.' ? 'Cargo.toml' : `${member}/Cargo.toml`), 'crates/leptos/Cargo.toml', 'crates/clusters-gpu/Cargo.toml'].map(named).filter(Boolean);
   return {exports: json('package.json').exports, defects: json('scripts/controlled-defects.json').defects, crates: [...new Set(crates)], read: text,
     // The tests of the web package run all together, those of a crate with it; a page is run by its name.
     ran: file => /^web\/test\/[^/]+\.test\.mjs$/.test(file) ? /npm test|node --test/.test(all) : /^(crates\/[^/]+\/)?(tests|src|examples)\//.test(file) || all.includes(file.split('/').at(-1))};
