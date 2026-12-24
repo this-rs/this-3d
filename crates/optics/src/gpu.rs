@@ -1144,9 +1144,17 @@ mod tests {
         ] {
             // Some before the eye and behind it, and some as far as others.
             let mut sign = |k: usize| {
-                let size = if k % 32 == 0 { 6. } else { between(0.02, 1.) };
+                let size = if k.is_multiple_of(32) {
+                    6.
+                } else {
+                    between(0.02, 1.)
+                };
                 let far = between(-6., 6.);
-                let far = if k % 3 == 0 { far.round() } else { far };
+                let far = if k.is_multiple_of(3) {
+                    far.round()
+                } else {
+                    far
+                };
                 let at = [between(-5., 5.), between(-4., 4.), far];
                 json!({"id": format!("s{k}"), "kind": "billboards", "icon": "star", "size": size, "position": at})
             };
