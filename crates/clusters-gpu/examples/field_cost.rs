@@ -54,6 +54,18 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
     }
 }
 
+/// One way of walking through it.
+#[derive(Clone, Copy)]
+struct Asked {
+    name: &'static str,
+    size: [u32; 2],
+    share: f64,
+    error: f32,
+    seconds: f32,
+    shadow: bool,
+    steady: bool,
+}
+
 fn step(walk: &[P], share: f32) -> (P, P) {
     let place = |share: f32| -> P {
         let at = share.clamp(0., 0.99999) * (walk.len() - 1) as f32;
@@ -171,15 +183,80 @@ fn main() {
         .collect();
     let names: Vec<String> = drawing.passes().into_iter().map(String::from).collect();
     // The whole walk takes a minute as one walks. In six seconds, ten times as much comes into sight from one frame to the next.
-    for (width, height, error, seconds, shadow) in [
-        (1280, 720, 1., 60., true),
-        (1280, 720, 1., 60., false),
-        (1280, 720, 1., 6., true),
-        (1280, 720, 0.5, 60., true),
-        (1920, 1080, 1., 60., true),
-        (3840, 2160, 1., 60., true),
-    ] {
-        drawing.resize(&device, width, height, 1.);
+    let walked = Asked {
+        name: "1280 × 720",
+        size: [1280, 720],
+        share: 1.,
+        error: 1.,
+        seconds: 60.,
+        shadow: true,
+        steady: false,
+    };
+    let large = Asked {
+        name: "1920 × 1080",
+        size: [1920, 1080],
+        ..walked
+    };
+    let vast = Asked {
+        name: "3840 × 2160",
+        size: [3840, 2160],
+        ..walked
+    };
+    let asked = [
+        walked,
+        Asked {
+            name: "1280 × 720, no shadow",
+            shadow: false,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, from many frames",
+            steady: true,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, ten times as fast",
+            seconds: 6.,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, half a pixel off",
+            error: 0.5,
+            ..walked
+        },
+        large,
+        Asked {
+            name: "1920 × 1080, from many frames",
+            steady: true,
+            ..large
+        },
+        Asked {
+            name: "1920 × 1080, a quarter drawn",
+            steady: true,
+            share: 0.5,
+            ..large
+        },
+        vast,
+        Asked {
+            name: "3840 × 2160, a quarter drawn",
+            steady: true,
+            share: 0.5,
+            ..vast
+        },
+    ];
+    // All of them again and again: what else the machine does falls on each alike, and the quickest was the least disturbed.
+    let mut all = vec![Vec::new(); asked.len()];
+    for (k, own) in (0..3).flat_map(|_| asked.iter().enumerate()) {
+        let Asked {
+            size: [width, height],
+            share: part,
+            error,
+            seconds,
+            shadow,
+            steady,
+            ..
+        } = *own;
+        drawing.resize(&device, width, height, part);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen"),
             size: wgpu::Extent3d {
@@ -201,6 +278,7 @@ fn main() {
             let mut own = view(eye, at, width, height);
             own.focal /= error;
             own.shadow = shadow;
+            own.steady = steady;
             own
         };
         let start = Instant::now();
@@ -287,15 +365,17 @@ fn main() {
                 .copied()
                 .unwrap_or(f64::NAN)
         };
+        let mean = |list: &[u32]| list.iter().map(|x| *x as usize).sum::<usize>() / steps;
+        all[k].push([through, share(&alone, 0.5), share(&alone, 0.95)]);
         println!(
-            "{width} × {height}, {error} of a pixel off, the walk in {seconds} s{}: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters and {} pages of the shadow on the average{}",
-            if shadow { "" } else { ", no shadow" },
+            "{}: {through:.2} ms a frame, two on the way; one at a time {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters, {} pages of the shadow{}",
+            own.name,
             share(&alone, 0.5),
             share(&alone, 0.95),
             share(&alone, 1.),
-            triangles.iter().sum::<u32>() as usize / steps,
-            visible.iter().sum::<u32>() as usize / steps,
-            pages.iter().sum::<u32>() as usize / steps,
+            mean(&triangles),
+            mean(&visible),
+            mean(&pages),
             if short.is_empty() {
                 String::new()
             } else {
@@ -313,5 +393,16 @@ fn main() {
                 list.join(", ")
             );
         }
+    }
+    println!("\n| | ms a frame, two on the way | ms, one at a time |\n| --- | --- | --- |");
+    for (own, told) in asked.iter().zip(&all) {
+        let span = |i: usize| {
+            let (mut least, mut most) = (f64::MAX, 0_f64);
+            for one in told {
+                (least, most) = (least.min(one[i]), most.max(one[i]));
+            }
+            format!("{least:.1} to {most:.1}")
+        };
+        println!("| {} | {} | {} |", own.name, span(0), span(1));
     }
 }

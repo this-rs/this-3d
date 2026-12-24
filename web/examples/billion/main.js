@@ -42,13 +42,10 @@ async function start() {
   drawing.stand(field.things);
   const context = canvas.getContext('webgpu');
   context.configure({device, format, alphaMode: 'opaque'});
-  let before = null;
-  const size = (width, height) => { canvas.width = width; canvas.height = height; drawing.resize(width, height); before = null; };
+  const size = (width, height, share = 1) => { canvas.width = width; canvas.height = height; drawing.resize(width, height, share); };
   /** One frame of a view, on a screen; `more` is what is asked of it besides. */
   function frame(view, screen, more = {}, times = null) {
     const own = {...lights, ...virtualView({...view, error: more.error ?? 1}, canvas.width, canvas.height), ...more};
-    own.before = before ?? own.clip;
-    before = own.clip;
     const encoder = device.createCommandEncoder();
     drawing.draw(encoder, own, screen.createView(), times);
     return encoder;
@@ -71,9 +68,9 @@ const next = () => new Promise(requestAnimationFrame);
  * What the walk costs: how regularly its frames come on the screen; how many the graphics processor does when none waits for a
  * screen; and what each pass takes, where that can be asked.
  */
-async function measure(own, {width = 1280, height = 720, seconds = 6, from: start = 0, to: end = 1, more = {}, steps = 180, shown = true} = {}) {
+async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, steps = 180, shown = true} = {}) {
   const {device, drawing, context, format, timed} = own;
-  own.size(width, height);
+  own.size(width, height, part);
   // Where one is after so many seconds, from one share of the walk to another.
   const at = time => own.walk(start + (end - start) * Math.min(1, time / seconds));
   // On the screen.
@@ -128,7 +125,7 @@ async function measure(own, {width = 1280, height = 720, seconds = 6, from: star
   const share = (list, p) => list.slice().sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * p))];
   const round = x => Math.round(x * 1000) / 1000;
   const mean = pick => Math.round(counts.reduce((all, count) => all + pick(count), 0) / counts.length);
-  return {width, height, more, walk: [start, end, seconds], ...shown && {frames: gaps.length, perSecond: round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0)),
+  return {width, height, part, more, walk: [start, end, seconds], ...shown && {frames: gaps.length, perSecond: round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0)),
     gap: {middle: round(middle(gaps)), p95: round(share(gaps, 0.95)), worst: round(Math.max(...gaps))}, submit: round(middle(work))},
     through: round(through), alone: {middle: round(middle(each)), p95: round(share(each, 0.95)), worst: round(Math.max(...each))},
     passes: set ? Object.fromEntries(Object.entries(passes).map(([name, list]) => [name, round(middle(list))])) : null,
@@ -149,7 +146,7 @@ if (!options.has('bench')) {
     addEventListener('keydown', event => { if ('0123'.includes(event.key)) show = Number(event.key); });
     for (;;) {
       const now = await next(), share = (now / 60_000) % 2;
-      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show}).finish()]);
+      own.device.queue.submit([own.frame(own.walk(share < 1 ? share : 2 - share), own.context.getCurrentTexture(), {show, steady: !show}).finish()]);
       frames++;
       if (now - since > 1000) {
         const {triangles, visible} = await own.drawing.tell();
