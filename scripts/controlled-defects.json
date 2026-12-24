@@ -21754,6 +21754,48 @@
    "fails": [
     "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
    ]
+  },
+  {
+   "id": "actor-closest-point-of-another-height",
+   "issue": 178,
+   "why": "An actor takes the closest point to a place for that of the place above it.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(Object.is(one.y,y)&&Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "replace": "if(Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-asks-again",
+   "issue": 178,
+   "why": "An actor asks the backend about the same place each time that it looks from there.",
+   "file": "web/src/actor-motion.js",
+   "find": "  asked.push(one);\n",
+   "replace": "",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "while it looks for its way an actor asks the backend about a place once, whatever stands around it"
+   ]
+  },
+  {
+   "id": "actors-seen-where-they-were-born",
+   "issue": 178,
+   "why": "Where the others are is read once for all, not once a tick.",
+   "file": "web/src/physics.js",
+   "find": "petPlaces(){return Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "replace": "petPlaces(){return this.seen??=Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor that has left the place where it was born is met where it is now, and not where it was"
+   ]
   }
  ]
 }
