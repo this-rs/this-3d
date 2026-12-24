@@ -159,13 +159,16 @@ scenes are mounted and taken down: the picture is the same, and nothing is left
 alive.
 
 **On a graphics processor**, that of an Apple M1 through Metal, all of it passed on
-2026-12-23 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and
-one engine's figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle
-and 2.9 at most; 26 pixels of the ripples beyond; 32, 205 and 91 of the ball, the
-block and the rod; the gathered light 0.4 to 0.9 % in the middle, 4.2 % at most.
-[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
-that fill 1080 × 720, where one thickness takes 4; 15 for three bodies of glass, for
-4.5.
+2026-12-24 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and in
+Chrome through Direct3D 11 on Windows, by its software device (WARP). One engine's
+figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle and 2.9 at most;
+26 or 27 pixels of the ripples beyond; 17 of the ball, 92 to 98 of the block and 6 to 11
+of the rod; one of their floor, and 19 of the other; the gathered light 0.4 to 0.8 % in
+the middle, 2.5 % at most. Firefox on that Mac does not draw a view twice to the last
+byte, whether its context was lost meanwhile or not: a few pixels are out by one or two.
+[What a frame costs](liquid-costs.md#to-draw-it) there: COUT1 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 4; COUT2 for three bodies of glass, for
+COUT3.
 
 37 controlled defects are kept with this page
 (`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends
