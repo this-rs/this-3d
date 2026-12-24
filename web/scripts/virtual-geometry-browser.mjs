@@ -35,7 +35,10 @@ const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.12, 0.2, 0.07], roughness: 0.95}, {baseColor: [0.4, 0.3, 0.2], roughness: 0.7},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
-const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, light: lights, 
+// Some of them soft, every third a cone, and one that casts no shadow.
+const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), chance(-1.5, 3), chance(-26, 26)], color: [chance(0.3, 1), chance(0.3, 1), chance(0.3, 1)],
+  intensity: 30, distance: chance(6, 12), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
+const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false}, view])};
 // And a walk, of which each frame goes on from the one before.
 for (const share of [1, 0.5]) for (let k = 0; k < 10; k++) {
@@ -75,6 +78,7 @@ async function draw(scene) {
   await drawing.ready();
   drawing.stand(scene.things);
   drawing.make(scene.matters);
+  drawing.shine(scene.lamps);
   const screen = device.createTexture({size: [width, height], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
   const read = async (size, copyOf) => {
     const copy = device.createBuffer({size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ}), encoder = device.createCommandEncoder();

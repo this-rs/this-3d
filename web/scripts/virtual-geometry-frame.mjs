@@ -42,7 +42,7 @@ const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
 // The shadow goes down the same trees, with counts of its own, in the lists that the eye has done with.
 const castSteps = Array.from({length: DEEPEST + 1}, (_, k) => count(k % 2 ? 'cast, odd' : 'cast, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps'));
 const castClusters = count('cast, clusters', 'clusters'), casting = tally('casting', [64, 0, 1, 0, 0, room('casts'), 0, 0]);
-const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, doubt = {buffer: 'doubt'}, atlas = {buffer: 'atlas'};
+const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, atlas = {buffer: 'atlas'}, lamps = {buffer: 'lamps'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
 
@@ -68,20 +68,26 @@ passes.push(
   draw('draw, later', 1),
   levels('pyramid, later'),
   {name: 'shadow, pages', compute: [
-    {program: 'wipe', groups: [192], binds: {0: book, 3: freshPages, 4: doubt}},
+    {program: 'share_lamps', groups: [54], if: 'lamps', binds: {0: lamps}},
+    {program: 'wipe', groups: [192], binds: {0: book, 3: freshPages}},
+    {program: 'wipe_lamps', times: 'lamps', each: 1248, by: 256, binds: {4: lamps}},
     {program: 'stir', times: 'things', by: 64, high: 12, binds: {0: book}},
+    {program: 'stir_lamps', times: 'things', by: 64, high: 'lamps', binds: {0: book, 4: lamps}},
     {program: 'want', times: 'pixels', by: 8, binds: {0: book, 2: {texture: 'depth'}}},
-    {program: 'keep', groups: [64], binds: {0: book, 1: pages, 3: freshPages}},
-    {program: 'take', groups: [24], binds: {0: book, 1: pages, 3: freshPages}}]},
+    {program: 'want_lamps', times: 'pixels', by: 8, if: 'lamps', binds: {0: book, 2: {texture: 'depth'}, 4: lamps}},
+    {program: 'keep', groups: [64], binds: {0: book, 1: pages, 3: freshPages, 4: lamps}},
+    {program: 'take', groups: [24], binds: {0: book, 1: pages, 3: freshPages, 4: lamps}},
+    {program: 'take_lamps', times: 'lamps', each: 396, by: 64, binds: {0: book, 1: pages, 3: freshPages, 4: lamps}}]},
   {name: 'shadow, choose', compute: [
-    {program: 'stand_cast', times: 'things', by: 64, high: 12, binds: {0: lists_, 2: castSteps[0], 4: book, 6: doubt}},
-    ...castSteps.slice(0, -1).map((now, step) => ({program: 'descend_cast', step, indirect: now, binds: {0: lists_, 1: now, 2: castSteps[step + 1], 3: castClusters, 4: book, 6: doubt}})),
-    {program: 'choose_cast', indirect: castClusters, binds: {0: lists_, 1: castClusters, 2: casting, 4: book, 5: casts, 6: doubt}}]},
+    {program: 'stand_cast', times: 'things', by: 64, high: 12, binds: {0: lists_, 2: castSteps[0], 4: book, 6: lamps}},
+    {program: 'stand_lamps', times: 'things', by: 64, high: 'lamps', binds: {0: lists_, 2: castSteps[0], 4: book, 6: lamps}},
+    ...castSteps.slice(0, -1).map((now, step) => ({program: 'descend_cast', step, indirect: now, binds: {0: lists_, 1: now, 2: castSteps[step + 1], 3: castClusters, 4: book, 6: lamps}})),
+    {program: 'choose_cast', indirect: castClusters, binds: {0: lists_, 1: castClusters, 2: casting, 4: book, 5: casts, 6: lamps}}]},
   {name: 'shadow, draw', compute: [
     {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},
     {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
-    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}}, color: ['light', 'moved', 'lit']}},
+    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}, 8: lamps}, color: ['light', 'moved', 'lit']}},
   {name: 'steady', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'},
     3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'},
     5: {texture: 'lit'}, 6: {texture: 'lit', before: true}}, color: ['steady']}},
@@ -91,8 +97,9 @@ const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.spl
 /** What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; and `twice`, as it is and as it was in the frame before. */
 const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
   lit: {format: 'rg8unorm', twice: true},  steady: {format: 'rgba16float', outer: true, twice: true}};
-/** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each. */
-const buffers = {book: {words: 53784}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'}, doubt: {words: 1}};
+/** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
+const buffers = {book: {words: 53784}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
+  lamps: {words: 14044, each: 'lamps', head: 16}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
@@ -137,17 +144,15 @@ export const frame = {
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: ['seen'], depth: true},
-    wipe: program('sun.wgsl pages.wgsl', 'wipe', {0: 'write', 3: 'write', 4: 'write'}),
-    stir: program('sun.wgsl pages.wgsl', 'stir', {0: 'write'}),
-    want: program('sun.wgsl pages.wgsl', 'want', {0: 'write', 2: 'depth'}),
-    keep: program('sun.wgsl pages.wgsl', 'keep', {0: 'write', 1: 'write', 3: 'write'}),
-    take: program('sun.wgsl pages.wgsl', 'take', {0: 'write', 1: 'write', 3: 'write'}),
-    stand_cast: program('sun.wgsl cast.wgsl', 'stand_cast', {0: 'write', 2: 'write', 4: 'read', 6: 'write'}),
-    descend_cast: program('sun.wgsl cast.wgsl', 'descend_cast', {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'read', 6: 'write'}),
-    choose_cast: program('sun.wgsl cast.wgsl', 'choose_cast', {0: 'write', 1: 'read', 2: 'write', 4: 'read', 5: 'write', 6: 'write'}),
+    share_lamps: program('sun.wgsl lamps.wgsl share.wgsl', 'share_lamps', {0: 'write'}),
+    ...Object.fromEntries(Object.entries({wipe: [0, 3], wipe_lamps: [4], stir: [0], stir_lamps: [0, 4], want: [0, 2], want_lamps: [0, 2, 4],
+      keep: [0, 1, 3, 4], take: [0, 1, 3, 4], take_lamps: [0, 1, 3, 4]}).map(([name, keys]) => [name,
+      program('sun.wgsl lamps.wgsl pages.wgsl', name, Object.fromEntries(keys.map(key => [key, key === 2 ? 'depth' : 'write'])))])),
+    ...Object.fromEntries(Object.entries({stand_cast: [0, 2, 4, 6], stand_lamps: [0, 2, 4, 6], descend_cast: [0, 1, 2, 3, 4, 6], choose_cast: [0, 1, 2, 4, 5, 6]}).map(([name, keys]) => [name,
+      program('sun.wgsl lamps.wgsl cast.wgsl', name, Object.fromEntries(keys.map(key => [key, key === 1 || key === 6 ? 'read' : 'write'])))])),
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
-    shade: {...program('light.wgsl sun.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth'}), color: ['light', 'moved', 'lit']},
+    shade: {...program('light.wgsl sun.wgsl lamps.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth', 8: 'read'}), color: ['light', 'moved', 'lit']},
     steady: {...program('steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady']},
     show: {...program('show.wgsl', ['whole', 'show'], {0: 'light'}), color: ['screen']},
   },

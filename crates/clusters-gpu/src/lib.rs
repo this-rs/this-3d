@@ -20,6 +20,8 @@ pub enum Refused {
     Deep(usize),
     /// More than the graphics processor takes in one buffer.
     Large { bytes: u64, most: u64 },
+    /// More lamps than a pair of numbers has the bits to tell apart.
+    Lamps(u32),
 }
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -29,6 +31,10 @@ impl fmt::Display for Refused {
                 "surface {k} is not a file of clusters that this edition reads"
             ),
             Self::Deep(k) => write!(f, "the tree of surface {k} is deeper than {DEEPEST}"),
+            Self::Lamps(many) => write!(
+                f,
+                "there is no room for {many} lamps: {MOST_LAMPS} are the most"
+            ),
             Self::Large { bytes, most } => {
                 write!(
                     f,
@@ -39,6 +45,10 @@ impl fmt::Display for Refused {
     }
 }
 impl std::error::Error for Refused {}
+
+/// How many lamps, and how many things, a pair of numbers has the bits to tell apart.
+const MOST_LAMPS: u32 = 576;
+const MOST_THINGS: usize = 1 << 17;
 
 /// How many of each there is room for in a frame.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +61,8 @@ pub struct Rooms {
     pub pages: u32,
     /// Clusters that stand in the light of a page that is to be drawn.
     pub casts: u32,
+    /// Lamps, by thirty-twos.
+    pub lamps: u32,
 }
 impl Default for Rooms {
     fn default() -> Self {
@@ -61,6 +73,7 @@ impl Default for Rooms {
             triangles: 1 << 21,
             pages: 1 << 10,
             casts: 1 << 16,
+            lamps: 256,
         }
     }
 }
@@ -72,6 +85,7 @@ impl Rooms {
             "visible" => self.visible,
             "pages" => self.pages,
             "casts" => self.casts,
+            "lamps" => self.lamps.next_multiple_of(32),
             _ => self.triangles,
         }
     }
@@ -132,6 +146,93 @@ impl Default for Matter {
             metallic: 0.,
             ior: 1.5,
         }
+    }
+}
+
+/// What shines besides the sun, named as in a scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamp {
+    pub position: [f32; 3],
+    /// Light as it is, which `intensity` makes so many times as strong.
+    pub color: [f32; 3],
+    pub intensity: f32,
+    /// From where on there is nothing of it; 0: it goes on for ever.
+    pub distance: f32,
+    pub decay: f32,
+    /// None shines all around.
+    pub cone: Option<Cone>,
+    /// Half as wide as what shines: the edges of its shadow are as soft.
+    pub radius: f32,
+    pub casts_shadow: bool,
+}
+/// Which way a lamp shines, half the angle that it shines in, in degrees, and in how much of that it fades.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    pub direction: [f32; 3],
+    pub angle: f32,
+    pub penumbra: f32,
+}
+impl Default for Lamp {
+    fn default() -> Self {
+        Self {
+            position: [0.; 3],
+            color: [1.; 3],
+            intensity: 1.,
+            distance: 0.,
+            decay: 2.,
+            cone: None,
+            radius: 0.,
+            casts_shadow: false,
+        }
+    }
+}
+impl Lamp {
+    fn stands(&self, before: Option<&Self>) -> bool {
+        before.is_some_and(|other| {
+            (self.position, self.distance, self.casts_shadow)
+                == (other.position, other.distance, other.casts_shadow)
+        })
+    }
+    /// As `lamps.wgsl` lays it out.
+    fn words(&self, stands: bool) -> [u32; 16] {
+        let (along, ends, full) = self.cone.map_or(([0.; 3], -2., -2.), |cone| {
+            let long = cone.direction.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let cos = |degrees: f32| degrees.to_radians().cos();
+            (
+                cone.direction.map(|x| x / long),
+                cos(cone.angle),
+                cos(cone.angle * (1. - cone.penumbra)),
+            )
+        });
+        let far = if self.distance > 0. {
+            self.distance
+        } else {
+            1e18
+        };
+        let [x, y, z] = self.position;
+        let [r, g, b] = self.color.map(|c| c * self.intensity);
+        let numbers = [
+            x,
+            y,
+            z,
+            far,
+            r,
+            g,
+            b,
+            self.decay,
+            along[0],
+            along[1],
+            along[2],
+            ends,
+            full,
+            self.radius,
+        ];
+        let mut words = [0; 16];
+        for (word, x) in words.iter_mut().zip(numbers) {
+            *word = x.to_bits();
+        }
+        words[14] = u32::from(self.casts_shadow) | (u32::from(!stands) << 1);
+        words
     }
 }
 
@@ -208,8 +309,16 @@ pub struct Drawing {
     stood: Vec<Thing>,
     moved: bool,
     drawn: bool,
+    /// The lamps, those of the last frame, and whether any of them stands elsewhere now.
+    shining: Vec<Lamp>,
+    seen: Vec<Lamp>,
+    turned: bool,
+    room_for_lamps: u32,
 }
 
+fn bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
 fn whole(value: &Value) -> u64 {
     value.as_u64().expect("a whole number of the frame")
 }
@@ -273,15 +382,12 @@ impl Drawing {
                 most,
             });
         }
+        if rooms.of("lamps") > MOST_LAMPS {
+            return Err(Refused::Lamps(rooms.lamps));
+        }
         let storage = wgpu::BufferUsages::STORAGE;
         let mut buffers = BTreeMap::new();
         let held = buffer(device, "words", 4 * words, storage);
-        let bytes = |words: &[u32]| {
-            words
-                .iter()
-                .flat_map(|w| w.to_le_bytes())
-                .collect::<Vec<u8>>()
-        };
         queue.write_buffer(&held, 0, &bytes(&table));
         for (surface, at) in surfaces.iter().zip(&table) {
             // In parts, so that a copy of it is never held twice.
@@ -313,7 +419,12 @@ impl Drawing {
             .iter()
             .map(|x| (x.as_f64().expect("a number of the frame") as f32).to_bits())
             .collect();
-        let held = buffer(device, "table", 4 * table.len() as u64, storage);
+        let held = buffer(
+            device,
+            "table",
+            4 * table.len() as u64,
+            storage | wgpu::BufferUsages::UNIFORM,
+        );
         queue.write_buffer(&held, 0, &bytes(&table));
         buffers.insert("table".to_string(), held);
         buffers.insert(
@@ -322,7 +433,8 @@ impl Drawing {
         );
         for (name, own) in pairs(&frame["buffers"]) {
             let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
-            let size = 4 * whole(&own["words"]) * u64::from(each);
+            let head = own.get("head").map_or(0, whole);
+            let size = 4 * (head + whole(&own["words"]) * u64::from(each));
             buffers.insert(name.clone(), buffer(device, name, size, storage));
         }
 
@@ -398,6 +510,8 @@ impl Drawing {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
+        let room_for_lamps = rooms.of("lamps");
+        queue.write_buffer(&buffers["lamps"], 0, &bytes(&[room_for_lamps, 0]));
         Ok(Self {
             programs,
             smooth,
@@ -416,6 +530,10 @@ impl Drawing {
             stood: Vec::new(),
             moved: false,
             drawn: false,
+            shining: Vec::new(),
+            seen: Vec::new(),
+            turned: false,
+            room_for_lamps,
             frame,
         })
     }
@@ -546,6 +664,10 @@ impl Drawing {
     /// What stands in the world from now on. A thing is known by its place in the list: where it was before is where it was told to
     /// be last, unless `before` says otherwise.
     pub fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, things: &[Thing]) {
+        assert!(
+            things.len() <= MOST_THINGS,
+            "there is no room for more than {MOST_THINGS} things"
+        );
         self.anew |= self.stood.len() != things.len();
         self.moved = false;
         let mut stood = Vec::with_capacity(things.len());
@@ -592,6 +714,29 @@ impl Drawing {
         queue.write_buffer(&self.buffers["things"], 0, &bytes);
     }
 
+    /// What shines besides the sun. A lamp is known by its place in the list.
+    pub fn shine(&mut self, queue: &wgpu::Queue, lamps: &[Lamp]) {
+        assert!(
+            lamps.len() <= self.room_for_lamps as usize,
+            "there is room for {} lamps, and not for {}",
+            self.room_for_lamps,
+            lamps.len()
+        );
+        // The shadow of one is another if it stands elsewhere, reaches as far as it did not, or casts one only now.
+        self.turned = (lamps.iter().enumerate()).any(|(k, lamp)| !lamp.stands(self.seen.get(k)));
+        self.shining = lamps.to_vec();
+        self.tell_lamps(queue, &self.seen);
+    }
+    fn tell_lamps(&self, queue: &wgpu::Queue, before: &[Lamp]) {
+        let mut words = vec![0_u32; 16];
+        words[0] = self.room_for_lamps;
+        words[1] = self.shining.len() as u32;
+        for (k, lamp) in self.shining.iter().enumerate() {
+            words.extend(lamp.words(lamp.stands(before.get(k))));
+        }
+        queue.write_buffer(&self.buffers["lamps"], 0, &bytes(&words));
+    }
+
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
     pub fn draw<'a>(
         &mut self,
@@ -611,6 +756,12 @@ impl Drawing {
             self.moved = false;
         }
         self.drawn = true;
+        // So have the lamps.
+        if self.turned && self.seen == self.shining {
+            self.turned = false;
+            self.tell_lamps(queue, &self.seen);
+        }
+        self.seen.clone_from(&self.shining);
         let screen = self
             .screen
             .as_ref()
@@ -705,6 +856,12 @@ impl Drawing {
                     if step.get("step").is_some_and(|k| whole(k) >= self.deep) {
                         continue;
                     }
+                    let lamps = self.shining.len() as u32;
+                    let by_lamps =
+                        |key: &str| step.get(key).and_then(Value::as_str) == Some("lamps");
+                    if lamps == 0 && ["if", "times", "high"].into_iter().any(by_lamps) {
+                        continue;
+                    }
                     let Pipeline::Compute(pipeline) =
                         &self.programs[text(&step["program"])].pipeline
                     else {
@@ -722,8 +879,15 @@ impl Drawing {
                         if text(&step["times"]) == "pixels" {
                             let [w, h] = screen.size;
                             compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
+                        } else if by_lamps("times") {
+                            let each = whole(&step["each"]) as u32;
+                            compute.dispatch_workgroups((lamps * each).div_ceil(by), 1, 1);
                         } else {
-                            let high = step.get("high").map_or(1, whole) as u32;
+                            let high = if by_lamps("high") {
+                                lamps
+                            } else {
+                                step.get("high").map_or(1, whole) as u32
+                            };
                             compute.dispatch_workgroups(
                                 (self.stood.len() as u32).div_ceil(by),
                                 high,
@@ -991,6 +1155,11 @@ fn program(
             ty: match text(kind) {
                 "read" => stored(true),
                 "write" => stored(false),
+                "uniform" => wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 "sampler" => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 kind => wgpu::BindingType::Texture {
                     sample_type: match kind {

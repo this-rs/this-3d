@@ -2,7 +2,7 @@
 
 @group(1) @binding(0) var<storage, read> drawn: array<Drawn>;
 @group(1) @binding(1) var seen: texture_2d<u32>;
-@group(1) @binding(2) var<storage, read> table: array<vec2<f32>>;
+@group(1) @binding(2) var<uniform> table: array<vec4<f32>, 128>;
 @group(1) @binding(3) var<storage, read> matters: array<Matter>;
 @group(1) @binding(4) var<storage, read> fronts: array<mat3x4<f32>>;
 struct Book {
@@ -13,7 +13,8 @@ struct Book {
   idle: u32,
   used: u32,
   taken: u32,
-  spare: vec2<u32>,
+  doubt: u32,
+  spare: u32,
   many: array<u32, 12>,
   wanted: array<u32, 1536>,
   stirred: array<u32, 1536>,
@@ -23,6 +24,10 @@ struct Book {
 @group(1) @binding(5) var<storage, read> book: Book;
 @group(1) @binding(6) var<storage, read> atlas: array<u32>;
 @group(1) @binding(7) var depth: texture_depth_2d;
+@group(1) @binding(8) var<storage, read> lamps: array<u32>;
+fn lamp_word(at: u32) -> u32 {
+  return lamps[at];
+}
 
 @vertex
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
@@ -140,10 +145,90 @@ fn is_stirred(pixel: vec2<f32>, deep: f32) -> bool {
   let level = level_at(deep, book.coarser);
   let at = from_sun(sun, spot_at(pixel, deep)).xy;
   let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
-  if (book.anew == 1u || any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+  if ((book.anew & 1u) != 0u || any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
     return true;
   }
   return (book.stirred[word_of(level, vec2<u32>(page))] & bit_of(vec2<u32>(page))) != 0u;
+}
+
+// A place that a lamp may light, as a face of the cube around it has it: where it is on the texels of a level, from the corner of the
+// face; how near it is, one divided by how far; and by how much more for each texel that one goes on the face that is seen there.
+struct Nook {
+  lamp: u32,
+  face: u32,
+  // From the middle of the face, in halves of it, and straight out.
+  at: vec3<f32>,
+  // What of the plane that is seen there goes with x, with y, and with neither.
+  plane: vec3<f32>,
+  steep: f32,
+}
+// Four by four texels of a level around it, as for the sun.
+fn looked_at_by(nook: Nook, level: u32) -> vec4<f32> {
+  let wide = texels_of_lamp(level);
+  let spot = clamp((nook.at.xy / nook.at.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
+  let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
+  let held = lamps[block_of(nook.lamp) + HELD + lamp_row(nook.face, level, page.y) * 32u + page.x];
+  if (held == 0u) {
+    return vec4<f32>(0.0);
+  }
+  let place = spot - vec2<f32>(page * OWN) + f32(RIM) - 0.5;
+  let first = floor(place);
+  let part = place - first;
+  let x = vec4<f32>(1.0 - part.x, 1.0, 1.0, part.x);
+  let y = vec4<f32>(1.0 - part.y, 1.0, 1.0, part.y);
+  let start = (held - 1u) * WIDE * WIDE + (u32(first.y) - 1u) * WIDE + u32(first.x) - 1u;
+  let near = 1.0 / nook.at.z;
+  let slope = nook.plane.xy * 2.0 / wide;
+  // What casts the shadow and what is seen are both off by a little: a texel and a half, and as much more as the face leans.
+  let slack = near * 3.0 / wide * nook.steep;
+  var sum = vec3<f32>(0.0);
+  for (var v = 0u; v < 4u; v++) {
+    for (var u = 0u; u < 4u; u++) {
+      let height = near + dot(slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part);
+      let above = bitcast<f32>(atlas[start + v * WIDE + u]) - height;
+      let weight = x[u] * y[v];
+      sum += select(vec3<f32>(weight, 0.0, 0.0), vec3<f32>(0.0, weight, weight * above), above > slack);
+    }
+  }
+  return vec4<f32>(sum / 9.0, 1.0);
+}
+
+// How much of a lamp gets to a pixel, past all that stands in its way. `way` leads there from the lamp, `face` is what the surface is
+// across, and `pixel` how large a pixel is there.
+fn lamplight(k: u32, lamp: Lamp, way: vec3<f32>, face: vec3<f32>, pixel: f32) -> f32 {
+  let which = face_of(way);
+  let at = on_face(which, way);
+  let turned_ = on_face(which, face);
+  let far = length(way);
+  // How far the lamp is over the plane of what is seen: next to nothing where its light only grazes it.
+  let over = -max(abs(dot(way, face)), 0.08 * far) * select(-1.0, 1.0, dot(way, face) < 0.0);
+  let nook = Nook(k, which, at, turned_ / over, far / abs(over));
+  var level = level_of_lamp(at.z, pixel, book.coarser);
+  var soft = 0.0;
+  if (lamp.size > 0.0) {
+    // As wide as what shines is, seen from there past what is in its way.
+    let search = search_of_lamp(lamp, at.z, level);
+    let last = min(u32(search) + 1u, STEPS_OF_LAMP - 1u);
+    let around = mix(looked_at_by(nook, u32(search)), looked_at_by(nook, last), fract(search));
+    if (around.y > 0.0) {
+      let wide = lamp.size * around.z / around.y * at.z;
+      soft = clamp(log2(max(wide * texels_of_lamp(level) / (4.0 * at.z), 1.0)), 0.0, search - f32(level));
+    }
+  }
+  level += u32(soft);
+  for (; level < STEPS_OF_LAMP; level++) {
+    let seen = looked_at_by(nook, level);
+    if (seen.w == 0.0) {
+      continue;
+    }
+    let part = fract(soft);
+    if (part == 0.0 || level + 1u >= STEPS_OF_LAMP) {
+      return seen.x;
+    }
+    let next = looked_at_by(nook, level + 1u);
+    return select(seen.x, mix(seen.x, next.x, part), next.w > 0.0);
+  }
+  return 1.0;
 }
 
 // What is seen, how far on the screen it has gone since the frame before, and how much of the sun gets there, with whether something
@@ -222,6 +307,43 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
   let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
   let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
-  let sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
+  var sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
+  if (lamp_count() > 0u) {
+    let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
+    // Where the shadows are looked for is where they were asked for: from how deep it is.
+    let place = spot_at(at.xy, deep);
+    let across = normalize(cross(face.world[1] - face.world[0], face.world[2] - face.world[0]));
+    let part = part_at(part_of(at.xy, deep));
+    for (var w = 0u; w * 32u < lamp_count(); w++) {
+      var bits = lamps[part + w];
+      while (bits != 0u) {
+        let k = w * 32u + countTrailingZeros(bits);
+        bits &= bits - 1u;
+        let lamp = lamp_of(k);
+        let way = place - lamp.at;
+        let far = length(way);
+        var share = sent(lamp, -way, far);
+        if (share <= 0.0) {
+          continue;
+        }
+        let to = -way / far;
+        let slant = lit_by(normal, eye, to, agree);
+        if (slant <= 0.0) {
+          continue;
+        }
+        if ((lamp.flags & CASTS) != 0u && (view.flags & BRIGHT) == 0u) {
+          // What looks away from a lamp is in its own shadow.
+          if (dot(across, to) <= 0.0) {
+            continue;
+          }
+          share *= lamplight(k, lamp, way, across, pixel_at(deep));
+          if (share <= 0.0) {
+            continue;
+          }
+        }
+        sum += reflected(told, to, slant) * lamp.light * share * slant;
+      }
+    }
+  }
   return Told(vec4<f32>(sum, 1.0), moved, lit);
 }

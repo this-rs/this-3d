@@ -102,6 +102,26 @@ export interface Thing {
 /** As the material of a scene, without its pictures. */
 export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
 
+/**
+ * What shines besides the sun, named as in a scene: a point, or, with a `direction`, a cone. Colours are light as it is, which
+ * `intensity` makes so many times as strong.
+ */
+export interface Lamp {
+  position: Triple;
+  color?: Triple;
+  intensity?: number;
+  /** From where on there is nothing of it (default 0: it goes on for ever). How it fades until there goes by `decay` (default 2). */
+  distance?: number;
+  decay?: number;
+  /** Which way it shines, half the angle that it shines in, in degrees (default 45), and in how much of that it fades (default 0). */
+  direction?: Triple;
+  angle?: number;
+  penumbra?: number;
+  /** Half as wide as what shines (default 0): the edges of its shadow are as soft. */
+  radius?: number;
+  castsShadow?: boolean;
+}
+
 /** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
 export interface Rooms {
   nodes?: number; clusters?: number; visible?: number; triangles?: number;
@@ -109,6 +129,8 @@ export interface Rooms {
   pages?: number;
   /** Clusters that stand in the light of the pages that a frame draws. */
   casts?: number;
+  /** Lamps, by thirty-twos (default 256, and 576 at the most). */
+  lamps?: number;
 }
 
 export interface Told {
@@ -121,7 +143,7 @@ export interface Told {
   /** Pages of the shadow that were drawn, and how many clusters stood in their light. */
   shadow: {pages: number; clusters: number};
   /** Which of `rooms` was too small. Such a frame lacks something. */
-  short: (keyof Rooms)[];
+  short: Exclude<keyof Rooms, 'lamps'>[];
 }
 
 export interface VirtualGeometry {
@@ -134,6 +156,8 @@ export interface VirtualGeometry {
   resize(width: number, height: number, share?: number): void;
   stand(things: readonly Thing[]): void;
   make(matters: readonly Matter[]): void;
+  /** Tells all the lamps there are. One is known by its place in the list: what does not move keeps its shadow. */
+  shine(lamps: readonly Lamp[]): void;
   /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
   draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;
   /** What the last frame counted. It waits for the frame. */

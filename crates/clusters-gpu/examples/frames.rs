@@ -2,7 +2,7 @@
 //! pixel, which clusters were drawn, and what was counted. `cargo run --release --example frames -- scene.json folder`.
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use this_3d_clusters_gpu::{Drawing, Matter, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{Cone, Drawing, Lamp, Matter, Rooms, Thing, View, pixels, read, wait};
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
     let list = from.as_array().expect("a list of numbers");
@@ -78,6 +78,30 @@ fn main() {
     if !matters.is_empty() {
         drawing.make(&device, &queue, &matters);
     }
+    let lamps: Vec<Lamp> = scene["lamps"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|own| {
+            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+            let none = Lamp::default();
+            Lamp {
+                position: numbers(&own["position"]),
+                color: own.get("color").map_or(none.color, numbers),
+                intensity: one("intensity", none.intensity),
+                distance: one("distance", none.distance),
+                decay: one("decay", none.decay),
+                cone: own.get("direction").map(|direction| Cone {
+                    direction: numbers(direction),
+                    angle: one("angle", 45.),
+                    penumbra: one("penumbra", 0.),
+                }),
+                radius: one("radius", none.radius),
+                casts_shadow: own["castsShadow"].as_bool().unwrap_or(none.casts_shadow),
+            }
+        })
+        .collect();
+    drawing.shine(&queue, &lamps);
     let screen = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("screen"),
         size: wgpu::Extent3d {

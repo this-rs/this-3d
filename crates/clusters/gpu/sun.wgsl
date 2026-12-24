@@ -13,6 +13,8 @@ const LEVELS = 12u;
 const FINEST = 0.00048828125;
 // How many levels coarser the shadow is looked at, where its edge is soft.
 const SOFTER = 3u;
+// Nearer than this to a lamp nothing casts a shadow, in metres.
+const TOO_NEAR = 0.01;
 // Words of a bit for each page of a level.
 const BITS = 128u;
 

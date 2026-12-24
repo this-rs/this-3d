@@ -2,8 +2,8 @@ import {frame, modules} from './virtual-geometry-program.js';
 
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
-/** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
-const VIEW = 272, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48;
+/** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
+const VIEW = 272, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -54,7 +54,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   const files = surfaces.map(readClusters), table = new Uint32Array(files.length), deep = Math.max(0, ...files.map(({depth}) => depth));
   let words = files.length;
   files.forEach((file, k) => { table[k] = words; words += file.words.length; });
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 16, ...rooms};
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 16, lamps: 256, ...rooms};
+  // A word has a bit for each of thirty-two lamps, and a pair of numbers has so many bits to say which lamp it is of.
+  held.lamps = Math.ceil(held.lamps / 32) * 32;
+  if (held.lamps > MOST_LAMPS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_LAMPS} lamps`);
   const usage = GPUBufferUsage, stage = GPUShaderStage;
   const buffer = (label, size, more = 0) => device.createBuffer({label, size: Math.max(16, Math.ceil(size / 4) * 4),
     usage: usage.STORAGE | usage.COPY_DST | usage.COPY_SRC | more});
@@ -63,9 +66,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     view: device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST}),
     words: buffer('words', 4 * words),
     corners: buffer('corners', 12 * held.triangles, usage.INDEX),
-    table: buffer('table', 4 * frame.table.length),
+    table: buffer('table', 4 * frame.table.length, usage.UNIFORM),
   };
-  for (const [name, {words: long, each}] of Object.entries(frame.buffers)) buffers[name] = buffer(name, 4 * long * (each ? held[each] : 1));
+  for (const [name, {words: long, each, head = 0}] of Object.entries(frame.buffers)) buffers[name] = buffer(name, 4 * (head + long * (each ? held[each] : 1)));
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   device.queue.writeBuffer(buffers.words, 0, table);
   files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file.words));
@@ -101,7 +104,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     {binding: 0, visibility: everywhere, buffer: {type: 'uniform'}},
     {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
     {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
-  const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}},
+  const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}}, uniform: {buffer: {type: 'uniform'}},
     depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}};
   const formatOf = name => name === 'screen' ? format : frame.textures[name].format, smooth = device.createSampler({magFilter: 'linear', minFilter: 'linear'});
   const programs = Object.fromEntries(Object.entries(frame.programs).map(([name, program]) => {
@@ -152,6 +155,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
    * known by its place in the list: where it was before is where it was told to be last, unless `before` says otherwise.
    */
   function stand(list) {
+    if (list.length > MOST_THINGS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_THINGS} things`);
     const data = new ArrayBuffer(THING * Math.max(1, list.length)), before = stood && new Float32Array(stood), kinds = stood && new Uint32Array(stood);
     if (!stood || stood.byteLength !== data.byteLength || list.length !== things) anew = true;
     moved = false;
@@ -205,6 +209,34 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   }
   make([{}]);
 
+  // The lamps as they were told, as the device has them, and as the last frame had them.
+  let lamps = 0, shining = new ArrayBuffer(0), seen = new ArrayBuffer(0), turned = false;
+  /**
+   * What shines besides the sun, named as in a scene: `{position, color, intensity, distance, decay, castsShadow}` is a point, and one
+   * with a `direction` a cone, with its `angle` and its `penumbra`. `radius` is half as wide as what shines: the edges of its shadow
+   * are as soft. A lamp is known by its place in the list.
+   */
+  function shine(list) {
+    if (list.length > held.lamps) throw new TypeError(`Virtual geometry: there is room for ${held.lamps} lamps, and not for ${list.length}`);
+    const data = new ArrayBuffer(LAMP * list.length), old = new Float32Array(seen), flags = new Uint32Array(seen);
+    turned = false;
+    list.forEach(({position, color = [1, 1, 1], intensity = 1, distance = 0, decay = 2, direction, angle = 45, penumbra = 0, radius = 0, castsShadow = false}, k) => {
+      const f = new Float32Array(data, k * LAMP, LAMP / 4), u = new Uint32Array(data, k * LAMP, LAMP / 4), at = k * LAMP / 4, turn = Math.PI / 180;
+      f.set([...position, distance || 1e18, ...color.map(x => x * intensity), decay], 0);
+      f.set(direction ? [...unit(direction), Math.cos(angle * turn), Math.cos(angle * (1 - penumbra) * turn)] : [0, 0, 0, -2, -2], 8);
+      f[13] = radius;
+      // Its shadow is another if it stands elsewhere, reaches as far as it did not, or casts one only now.
+      const same = at < old.length && [0, 1, 2, 3].every(i => f[i] === old[at + i]) && !!(flags[at + 14] & 1) === castsShadow;
+      u[14] = (castsShadow ? 1 : 0) | (same ? 0 : 2);
+      if (!same) turned = true;
+    });
+    lamps = list.length;
+    shining = data;
+    device.queue.writeBuffer(buffers.lamps, 0, new Uint32Array([held.lamps, lamps]));
+    if (lamps) device.queue.writeBuffer(buffers.lamps, 64, data);
+  }
+  shine([]);
+
   // Of what there is twice, a frame draws on one and looks at the other.
   const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
   const bound = (name, binds, turn) => device.createBindGroup({label: name, layout: programs[name].group,
@@ -245,6 +277,14 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.behind ?? view.above, 60);
     device.queue.writeBuffer(buffers.view, 0, uniform);
     if (moved && drawn) settle();
+    if (seen !== shining) seen = shining;
+    else if (turned) {
+      // Those that stood elsewhere in the last frame stand still now.
+      const flags = new Uint32Array(shining);
+      for (let at = 14; at < flags.length; at += LAMP / 4) flags[at] &= ~2;
+      device.queue.writeBuffer(buffers.lamps, 64, shining);
+      turned = false;
+    }
     fresh = anew = false;
     drawn = true;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
@@ -259,14 +299,15 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
         compute.setBindGroup(0, shared);
         let last = null;
         pass.compute.forEach((step, i) => {
-          if (step.step >= deep) return;
+          if (step.step >= deep || !lamps && [step.if, step.times, step.high].includes('lamps')) return;
           if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
           last = step.program;
           compute.setBindGroup(1, groups[turn][k][i]);
           if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
           else if (step.groups) compute.dispatchWorkgroups(...step.groups);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
-          else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high ?? 1);
+          else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
+          else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high === 'lamps' ? lamps : step.high ?? 1);
         });
         compute.end();
       } else {
@@ -314,7 +355,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shadow: {pages: sum('fresh pages', 3), clusters: sum('casting', 3)}, short: [...short].sort()};
   }
 
-  return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
+  return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
       release();

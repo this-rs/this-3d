@@ -5,11 +5,11 @@
 #[path = "../../clusters/tests/support/mod.rs"]
 mod support;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use this_3d_clusters::{Options, Source, cook};
-use this_3d_clusters_gpu::{Drawing, Matter, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{Cone, Drawing, Lamp, Matter, Rooms, Thing, View, pixels, read, wait};
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
 
 fn dot(a: P, b: P) -> f32 {
@@ -1382,5 +1382,530 @@ fn what_goes_by_leaves_nothing_behind() {
         println!("{speed} a frame, itself: {single:?}, steady {after:?}");
         assert!(after.0 < single.0, "{single:?} {after:?}");
         assert!(after.1 < 0.4 * single.1, "{single:?} {after:?}");
+    }
+}
+
+/// Whether a way is free, by a tree of boxes over triangles: a reference of its own, that has nothing of what it is held to.
+struct Ways {
+    triangles: Vec<[P; 3]>,
+    /// The corners of a box, and what is in it: two boxes that follow, or, if the second is not nothing, so many triangles.
+    boxes: Vec<(P, P, usize, usize)>,
+}
+impl Ways {
+    fn new(p: &[P], t: &[[u32; 3]]) -> Self {
+        let triangles = t.iter().map(|t| t.map(|v| p[v as usize])).collect();
+        let mut own = Self {
+            triangles,
+            boxes: vec![([0.; 3], [0.; 3], 0, 0)],
+        };
+        own.split(0, 0, t.len());
+        own
+    }
+    fn split(&mut self, at: usize, from: usize, many: usize) {
+        let own = &mut self.triangles[from..from + many];
+        let all = || own.iter().flatten();
+        let low = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MAX, f32::min));
+        let high = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MIN, f32::max));
+        if many <= 4 {
+            self.boxes[at] = (low, high, from, many);
+            return;
+        }
+        let k = (0..3)
+            .max_by(|a, b| (high[*a] - low[*a]).total_cmp(&(high[*b] - low[*b])))
+            .unwrap_or(0);
+        let middle = |t: &[P; 3]| t[0][k] + t[1][k] + t[2][k];
+        own.select_nth_unstable_by(many / 2, |a, b| middle(a).total_cmp(&middle(b)));
+        let next = self.boxes.len();
+        self.boxes[at] = (low, high, next, 0);
+        self.boxes.extend([([0.; 3], [0.; 3], 0, 0); 2]);
+        self.split(next, from, many / 2);
+        self.split(next + 1, from + many / 2, many - many / 2);
+    }
+    /// From one place to another, but for `slack` at the beginning.
+    fn free(&self, from: P, to: P, slack: f32) -> bool {
+        let way = [0, 1, 2].map(|k| to[k] - from[k]);
+        let begin = slack / dot(way, way).sqrt();
+        let mut left = vec![0];
+        while let Some(at) = left.pop() {
+            let (low, high, first, many) = self.boxes[at];
+            let (mut enter, mut leave) = (begin, 1_f32);
+            for k in 0..3 {
+                let (a, b) = ((low[k] - from[k]) / way[k], (high[k] - from[k]) / way[k]);
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+            if enter > leave {
+                continue;
+            }
+            if many == 0 {
+                left.extend([first, first + 1]);
+                continue;
+            }
+            for [a, b, c] in &self.triangles[first..first + many] {
+                let (x, y) = (
+                    [0, 1, 2].map(|k| b[k] - a[k]),
+                    [0, 1, 2].map(|k| c[k] - a[k]),
+                );
+                let across = cross(way, y);
+                let det = dot(x, across);
+                let off = [0, 1, 2].map(|k| from[k] - a[k]);
+                let u = dot(off, across) / det;
+                let other = cross(off, x);
+                let v = dot(way, other) / det;
+                let far = dot(y, other) / det;
+                if u >= 0. && v >= 0. && u + v <= 1. && far > begin && far < 1. {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+/// A stone over a ground with hills, one surface of two pieces.
+fn stone_over_hills() -> Given {
+    let (mut p, mut t) = sheet(96, |x, z| {
+        0.12 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    });
+    let (stone, faces) = stone(48, 5);
+    let from = p.len() as u32;
+    p.extend((stone.iter()).map(|p| [0.45 * p[0] + 0.2, 0.45 * p[1] + 0.75, 0.45 * p[2] - 0.1]));
+    t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    round((p, t))
+}
+
+#[test]
+fn a_lamp_lights_as_that_of_the_tracer() {
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&stone_over_hills(), size, Rooms::default()) else {
+        return;
+    };
+    let near = Lamp {
+        position: [1.1, 1.5, 0.9],
+        color: [1., 0.8, 0.5],
+        intensity: 6.,
+        distance: 5.,
+        ..Lamp::default()
+    };
+    let cone = Some(Cone {
+        direction: [-0.4, -1., -0.3],
+        angle: 35.,
+        penumbra: 0.4,
+    });
+    let far = Lamp {
+        position: [-1.5, 2.5, 0.4],
+        color: [0.4, 0.6, 1.],
+        intensity: 9.,
+        decay: 1.,
+        ..Lamp::default()
+    };
+    for (name, lamps) in [
+        ("one that ends", vec![near]),
+        ("one that goes on for ever", vec![far]),
+        ("a cone", vec![Lamp { cone, ..near }]),
+        ("all of them", vec![near, far, Lamp { cone, ..far }]),
+    ] {
+        let eye = [1.5, 1.6, 2.4];
+        let view = View {
+            sunlight: [0.; 4],
+            above: [0.02, 0.02, 0.03, 0.],
+            below: [0.01, 0.01, 0.01, 0.],
+            ..alone.stage.view(eye, [0., 0.2, 0.])
+        };
+        let mut scene: Value =
+            serde_json::from_str(&alone.scene(&view, eye, [0., 0.2, 0.])).expect("a scene");
+        let list = scene["lights"].as_array_mut().expect("lights");
+        list.remove(0);
+        for lamp in &lamps {
+            let mut told = json!({"kind": "point", "position": lamp.position, "color": lamp.color, "intensity": lamp.intensity,
+                "distance": lamp.distance, "decay": lamp.decay});
+            if let Some(cone) = lamp.cone {
+                told["kind"] = "spot".into();
+                told["direction"] = json!(cone.direction);
+                told["angle"] = cone.angle.into();
+                told["penumbra"] = cone.penumbra.into();
+            }
+            list.push(told);
+        }
+        let truth = truth(&mut alone.tracer, &scene.to_string(), size);
+        alone.stage.drawing.shine(&alone.stage.queue, &lamps);
+        let drawn = alone.stage.whole(view);
+        let off = off(&drawn, &truth, size);
+        println!("{name}: {off:?}");
+    }
+}
+
+/// Where a pixel is in the world, from how deep it is.
+fn place_of(view: &View, size: [u32; 2], at: usize, deep: f32) -> P {
+    let axis = |k: usize| [0, 4, 8].map(|c| view.clip[c + k]);
+    let (x, y, z) = (axis(0), axis(1), axis(3));
+    let pixel = [at as u32 % size[0], at as u32 / size[0]].map(|k| k as f32 + 0.5);
+    let [u, v] = [
+        pixel[0] / size[0] as f32 * 2. - 1.,
+        1. - pixel[1] / size[1] as f32 * 2.,
+    ];
+    let far = view.near / deep;
+    [0, 1, 2].map(|k| view.eye[k] + far * (x[k] * u / dot(x, x) + y[k] * v / dot(y, y) + z[k]))
+}
+
+#[test]
+fn the_shadow_of_a_lamp_is_where_no_way_leads_to_it() {
+    let size = [480, 270];
+    let given = stone_over_hills();
+    let Some(mut alone) = Alone::new(&given, size, Rooms::default()) else {
+        return;
+    };
+    let ways = Ways::new(&given.0, &given.2);
+    let bare = Lamp {
+        intensity: 8.,
+        casts_shadow: true,
+        ..Lamp::default()
+    };
+    for (name, position, eye) in [
+        ("beside it", [1.1, 1.3, 0.9], [1.5, 1.6, 2.4]),
+        ("close to the ground", [-1.2, 0.35, 0.9], [1.5, 1.6, 2.4]),
+        ("over it", [0.2, 3., -0.1], [0.4, 0.6, 1.4]),
+        (
+            "behind it, and seen from far",
+            [-0.9, 1.4, -1.2],
+            [5., 4., 7.],
+        ),
+    ] {
+        let view = View {
+            sunlight: [0.; 4],
+            above: [0.; 4],
+            below: [0.; 4],
+            shadow: true,
+            ..alone.stage.view(eye, [0., 0.2, 0.])
+        };
+        let stage = &mut alone.stage;
+        (stage.drawing).shine(&stage.queue, &[Lamp { position, ..bare }]);
+        let open = stage.whole(View {
+            shadow: false,
+            ..view
+        });
+        let drawn = stage.whole(view);
+        let share = |at: usize| {
+            let light = |own: &Drawn| own.colour[at].iter().map(|c| linear(*c)).sum::<f32>();
+            (light(&open) > 0.02).then(|| light(&drawn) / light(&open))
+        };
+        let free: Vec<Option<bool>> = (0..open.who.len())
+            .map(|at| {
+                share(at)?;
+                let from = place_of(&view, size, at, open.depth[at]);
+                Some(ways.free(from, position, 0.004))
+            })
+            .collect();
+        let wide = size[0] as usize;
+        let (mut edge, mut inside, mut dark, mut wrong) = (0, 0, 0, 0);
+        for y in 2..size[1] as usize - 2 {
+            for x in 2..wide - 2 {
+                let at = y * wide + x;
+                let (Some(own), Some(lit)) = (share(at), free[at]) else {
+                    continue;
+                };
+                if (0..25).any(|k| free[at + (k / 5) * wide + k % 5 - 2 * wide - 2] != Some(lit)) {
+                    edge += 1;
+                    continue;
+                }
+                inside += 1;
+                dark += usize::from(!lit);
+                wrong += usize::from((own > 0.5) != lit);
+            }
+        }
+        println!(
+            "{name}: {inside} pixels, {dark} of them in the shadow, {wrong} otherwise, and {edge} near an edge; {:?}",
+            drawn.shadow
+        );
+        assert!(
+            wrong * 500 < inside && dark * 40 > inside,
+            "{name}: {wrong} of {inside}, {dark} in the shadow"
+        );
+    }
+}
+
+/// So many lamps, here and there over a square of so many metres on each side.
+fn lamps_about(many: usize, wide: f32, dice: &mut Dice) -> Vec<Lamp> {
+    (0..many)
+        .map(|k| {
+            let mut at = |half: f32| dice.between(-half, half);
+            Lamp {
+                position: [at(wide), 0.9 + at(0.6), at(wide)],
+                color: [0.6 + at(0.4), 0.6 + at(0.4), 0.6 + at(0.4)],
+                intensity: 2.,
+                distance: 1.6 + at(0.8),
+                cone: (k % 3 == 0).then_some(Cone {
+                    direction: [at(0.5), -1., at(0.5)],
+                    angle: 40.,
+                    penumbra: 0.3,
+                }),
+                casts_shadow: true,
+                ..Lamp::default()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn no_lamp_that_reaches_a_place_is_left_out() {
+    let ground = cooked(&round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    })));
+    let size = [480, 270];
+    let Some(mut stage) = Stage::new(&[&ground], size, Rooms::default()) else {
+        return;
+    };
+    let place = |x: f32, z: f32| Thing {
+        surface: 0,
+        rows: [8., 0., 0., x, 0., 8., 0., 0., 0., 0., 8., z],
+        before: None,
+        scale: 8.,
+        matter: 0,
+    };
+    let things = [
+        place(-16., -16.),
+        place(16., -16.),
+        place(-16., 16.),
+        place(16., 16.),
+    ];
+    stage.drawing.stand(&stage.device, &stage.queue, &things);
+    let lamps = lamps_about(200, 30., &mut Dice(5));
+    stage.drawing.shine(&stage.queue, &lamps);
+    for (eye, at) in [
+        ([0., 1.7, 28.], [0., 0., 0.]),
+        ([3., 12., 3.], [0., 0., 0.]),
+        ([-20., 0.6, -8.], [10., 0.9, 4.]),
+    ] {
+        let view = View {
+            shadow: true,
+            ..stage.view(eye, at)
+        };
+        let drawn = stage.whole(view);
+        let told = read(
+            &stage.device,
+            &stage.queue,
+            stage.drawing.buffer("lamps").expect("lamps"),
+        );
+        let word = |at: usize| {
+            u32::from_le_bytes([
+                told[4 * at],
+                told[4 * at + 1],
+                told[4 * at + 2],
+                told[4 * at + 3],
+            ])
+        };
+        let (room, parts) = (word(0) as usize, [16, 9]);
+        assert_eq!([word(0), word(1)], [256, 200]);
+        let (mut reached, mut asked, mut seen) = (0, 0, 0);
+        for (at, deep) in drawn
+            .depth
+            .iter()
+            .enumerate()
+            .filter(|(_, deep)| **deep > 0.)
+        {
+            let from = place_of(&view, size, at, *deep);
+            let pixel = [at as u32 % size[0], at as u32 / size[0]];
+            let [x, y] = [0, 1].map(|k| (pixel[k] as f32 + 0.5) / size[k] as f32 * parts[k] as f32);
+            let far = view.near / deep;
+            let slice = ((far.max(0.25) * 4.).log2() * 2.).clamp(0., 23.) as usize;
+            let begin = 16 + 16 * room + ((slice * 9 + y as usize) * 16 + x as usize) * (room / 32);
+            seen += 1;
+            for (k, lamp) in lamps.iter().enumerate() {
+                let to = [0, 1, 2].map(|i| lamp.position[i] - from[i]);
+                let there = dot(to, to).sqrt() < lamp.distance;
+                let bit = word(begin + k / 32) >> (k % 32) & 1 == 1;
+                assert!(bit || !there, "lamp {k} reaches {from:?}");
+                reached += usize::from(there);
+                asked += usize::from(bit);
+            }
+        }
+        println!(
+            "from {eye:?}: {:.2} lamps reach a pixel, {:.2} are asked for one; {:?}",
+            reached as f32 / seen as f32,
+            asked as f32 / seen as f32,
+            drawn.shadow
+        );
+        // Those that are asked in vain are what this costs.
+        assert!(asked < 4 * reached + 2 * seen);
+    }
+}
+
+#[test]
+fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
+    let ground = round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    }));
+    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
+    let files = [&files[0][..], &files[1][..]];
+    let size = [480, 270];
+    let things = |k: f32| {
+        let thing = |surface, scale: f32, at: P| Thing {
+            surface,
+            rows: [
+                scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
+            ],
+            before: None,
+            scale,
+            matter: 0,
+        };
+        [
+            thing(0, 3., [0.; 3]),
+            thing(1, 0.4, [-2. + 0.05 * k, 0.9, 0.3]),
+            thing(1, 0.5, [2.2, 0.7, -1.2]),
+        ]
+    };
+    let lamps = |k: f32| {
+        let mut lamps = lamps_about(24, 4., &mut Dice(9));
+        lamps[3].position[0] += 0.04 * k;
+        lamps[7].distance += 0.02 * k;
+        // This one goes out, and another one takes its place.
+        if k > 6. {
+            lamps.remove(11);
+        }
+        lamps
+    };
+    let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
+        return;
+    };
+    let view = View {
+        shadow: true,
+        sunlight: [0.1, 0.1, 0.1, 0.],
+        ..stage.view([1., 2.6, 5.5], [0., 0.2, 0.])
+    };
+    let tell = |stage: &mut Stage, thing: f32, lamp: f32| {
+        stage
+            .drawing
+            .stand(&stage.device, &stage.queue, &things(thing));
+        stage.drawing.shine(&stage.queue, &lamps(lamp));
+    };
+    tell(&mut stage, 0., 0.);
+    let first = stage.whole(view);
+    let still = stage.whole(view);
+    assert!(first.shadow[0] > 100, "{:?}", first.shadow);
+    // Nobody moved: nothing is drawn again.
+    assert_eq!(still.shadow, [0; 2]);
+    assert!(still.colour == first.colour);
+    for (thing, lamp) in [(1., 0.), (2., 1.), (3., 6.), (3., 7.), (40., 8.), (40., 3.)] {
+        tell(&mut stage, thing, lamp);
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        tell(&mut other, thing, lamp);
+        let anew = other.whole(view);
+        let off = (moved.colour.iter().zip(&anew.colour))
+            .filter(|(a, b)| a != b)
+            .count();
+        println!(
+            "{thing} {lamp}: {:?} pages, {:?} anew, {off} pixels otherwise",
+            moved.shadow, anew.shadow
+        );
+        assert_eq!(off, 0, "{off} pixels keep something of before");
+        assert!(
+            moved.shadow[0] < anew.shadow[0],
+            "{:?} for {:?}",
+            moved.shadow,
+            anew.shadow
+        );
+        assert_eq!(stage.whole(view).shadow, [0; 2]);
+    }
+}
+
+#[test]
+fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
+    // From the lamp some of it is ahead on a face of its cube, and the rest behind. Each is a surface of its own, for its places go to
+    // a grid that is as fine as its edges are long.
+    let blocks = [
+        ([0., -0.5, 0.], [30., 0.5, 30.]),
+        ([1.2, 0.5, 0.], [0.3, 0.5, 0.2]),
+        ([-1., 1.2, 1.4], [0.25, 0.1, 0.4]),
+        ([0.3, 0.25, -1.3], [0.2, 0.25, 0.6]),
+    ]
+    .map(|(middle, half)| round(block(middle, half)));
+    let files = blocks.each_ref().map(cooked);
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let size = [480, 270];
+    let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
+        return;
+    };
+    let things = [0, 1, 2, 3].map(|surface| Thing {
+        surface,
+        rows: ONE,
+        before: None,
+        scale: 1.,
+        matter: 0,
+    });
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    let (mut p, mut t) = (Vec::new(), Vec::new());
+    for (places, _, faces) in &blocks {
+        t.extend(faces.iter().map(|t| t.map(|v| v + p.len() as u32)));
+        p.extend(places);
+    }
+    let ways = Ways::new(&p, &t);
+    let position = [0.1, 0.8, 0.35];
+    for radius in [0., 0.05, 0.15] {
+        let lamp = Lamp {
+            position,
+            intensity: 3.,
+            radius,
+            casts_shadow: true,
+            ..Lamp::default()
+        };
+        stage.drawing.shine(&stage.queue, &[lamp]);
+        let view = View {
+            sunlight: [0.; 4],
+            above: [0.; 4],
+            below: [0.; 4],
+            shadow: true,
+            ..stage.view([0.4, 4.5, 3.2], [0., 0., 0.])
+        };
+        let open = stage.whole(View {
+            shadow: false,
+            ..view
+        });
+        let drawn = stage.whole(view);
+        let light = |own: &Drawn, at: usize| own.colour[at].iter().map(|c| linear(*c)).sum::<f32>();
+        let (mut sum, mut edge, mut wrong, mut inside) = (0., 0, 0, 0);
+        for at in 0..open.who.len() {
+            if light(&open, at) < 0.03 {
+                continue;
+            }
+            let from = place_of(&view, size, at, open.depth[at]);
+            // From there the lamp is a disc: how much of it is in sight.
+            let to = unit([0, 1, 2].map(|k| position[k] - from[k]));
+            let side = unit(cross(
+                to,
+                if to[1].abs() > 0.9 {
+                    [1., 0., 0.]
+                } else {
+                    [0., 1., 0.]
+                },
+            ));
+            let up = cross(side, to);
+            const MANY: usize = 64;
+            let free = (0..MANY).filter(|k| {
+                let far = radius * ((*k as f32 + 0.5) / MANY as f32).sqrt();
+                let (sin, cos) = (*k as f32 * 2.399_963).sin_cos();
+                let place = [0, 1, 2].map(|i| position[i] + far * (cos * side[i] + sin * up[i]));
+                ways.free(from, place, 0.02)
+            });
+            let truth = free.count() as f32 / MANY as f32;
+            let own = light(&drawn, at) / light(&open, at);
+            if truth > 0. && truth < 1. {
+                edge += 1;
+                sum += (own - truth).abs();
+            } else {
+                inside += 1;
+                wrong += usize::from((own - truth).abs() > 0.5);
+            }
+        }
+        println!(
+            "half as wide as {radius}: {inside} pixels, {wrong} otherwise, {edge} at an edge and {:.3} of the light off there; {:?}",
+            sum / edge as f32,
+            drawn.shadow
+        );
+        assert!(wrong * 500 < inside, "{wrong} of {inside}");
+        assert!(
+            radius == 0. || edge > 1000 && sum < 0.09 * edge as f32,
+            "{sum} of {edge}"
+        );
     }
 }

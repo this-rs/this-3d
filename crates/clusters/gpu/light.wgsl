@@ -24,7 +24,11 @@ fn bounced(roughness: f32, slant: f32) -> vec2<f32> {
   let k = min(vec2<u32>(at), vec2<u32>(14u));
   let t = at - vec2<f32>(k);
   let i = k.x * 16u + k.y;
-  return mix(mix(table[i], table[i + 1u], t.y), mix(table[i + 16u], table[i + 17u], t.y), t.x);
+  return mix(mix(lost(i), lost(i + 1u), t.y), mix(lost(i + 16u), lost(i + 17u), t.y), t.x);
+}
+fn lost(i: u32) -> vec2<f32> {
+  let two = table[i / 2u];
+  return select(two.xy, two.zw, i % 2u == 1u);
 }
 fn schlick(head_on: vec3<f32>, slant: f32) -> vec3<f32> {
   let k = 1.0 - clamp(slant, 0.0, 1.0);

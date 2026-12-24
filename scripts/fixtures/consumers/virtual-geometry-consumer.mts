@@ -2,7 +2,7 @@
 // docs/virtual-geometry.md, read, looked at from a camera, and drawn on a device that writes down what it is asked. Node has no
 // graphics processor: what comes on a screen is for a page (web/scripts/virtual-geometry-browser.mjs).
 import assert from 'node:assert/strict';
-import {createVirtualGeometry, readClusters, virtualView, type Clusters, type Lights, type Matter, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
+import {createVirtualGeometry, readClusters, virtualView, type Clusters, type Lamp, type Lights, type Matter, type Thing, type Told, type View, type VirtualGeometry} from '@this-rs/3d/virtual-geometry';
 
 /** One triangle in one cluster under one node: 32 words of head, 96 of nodes, 16 of a cluster, then its geometry. */
 function file(): Uint32Array {
@@ -34,7 +34,8 @@ const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file(
 await drawing.ready();
 drawing.resize(640, 360);
 const slate: Matter = {baseColor: [.2, .22, .25], roughness: .7}, things: Thing[] = Array.from({length: 70}, (_, k) => ({surface: 0, rows: [1, 0, 0, k, 0, 1, 0, 0, 0, 0, 1, 0]}));
-drawing.make([slate]); drawing.stand(things);
+const torch: Lamp = {position: [1, 2, 1], color: [1, .8, .5], intensity: 4, distance: 6, direction: [0, -1, 0], angle: 40, penumbra: .3, radius: .02, castsShadow: true};
+drawing.make([slate]); drawing.stand(things); drawing.shine([torch, {position: [0, 3, 0]}]);
 const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .5, .7, 0], below: [.2, .2, .2, 0]}, view: View = {...lights, ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 640, 360)};
 drawing.draw(encoder, view, {});
 // 70 things in groups of 64; what is drawn; its depths in boxes of 32 pixels, then of 1024; what was hidden; the light of a screen.
