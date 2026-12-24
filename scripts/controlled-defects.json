@@ -23607,6 +23607,20 @@
    "fails": [
     "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
    ]
+  },
+  {
+   "id": "script-that-nobody-read",
+   "issue": 165,
+   "why": "A script that only a browser runs declares a name twice, and is no script.",
+   "file": "web/scripts/open-country-browser.mjs",
+   "find": "const {memory} = report, [first] = memory,",
+   "replace": "const {memory} = report, [first] = memory, first = memory[0],",
+   "tests": [
+    "test/scripts-parse.test.mjs"
+   ],
+   "fails": [
+    "every module of the package, of its examples and of its scripts reads as one, whoever runs it"
+   ]
   }
  ]
 }
