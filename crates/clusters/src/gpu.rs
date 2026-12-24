@@ -1,0 +1,16 @@
+//! What a graphics processor does with a surface that was cut into clusters, as text: the programs, and the order in which they
+//! are given their work. A page carries it out through WebGPU, `crates/clusters-gpu` natively; neither adds anything to it.
+
+/// The passes of a frame, what each is given, and what counts the work of each: JSON, written by
+/// `web/scripts/virtual-geometry-frame.mjs`.
+pub const FRAME: &str = include_str!("../gpu/frame.json");
+
+/// The WGSL that the programs of the frame are made of, by name.
+pub const MODULES: [(&str, &str); 6] = [
+    ("common.wgsl", include_str!("../gpu/common.wgsl")),
+    ("cull.wgsl", include_str!("../gpu/cull.wgsl")),
+    ("triangles.wgsl", include_str!("../gpu/triangles.wgsl")),
+    ("pyramid.wgsl", include_str!("../gpu/pyramid.wgsl")),
+    ("draw.wgsl", include_str!("../gpu/draw.wgsl")),
+    ("shade.wgsl", include_str!("../gpu/shade.wgsl")),
+];

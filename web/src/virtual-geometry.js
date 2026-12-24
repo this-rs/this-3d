@@ -5,6 +5,23 @@ const MAGIC = 0x53554c43, EDITION = 1;
 /** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
 const VIEW = 256, THING = 112;
 
+const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => a.map(x => x / Math.hypot(...a));
+
+/**
+ * What a view is told by: the matrix of who stands at `eye` and looks `at` something, `fov` degrees from top to bottom, on a
+ * screen of `width` by `height`. `error` is how many pixels what is drawn may be off by.
+ */
+export function virtualView({eye, at, up = [0, 1, 0], fov = 50, near = 0.05, error = 1}, width, height) {
+  const back = unit([0, 1, 2].map(k => eye[k] - at[k])), right = unit(cross(up, back)), top = cross(back, right);
+  const tall = 1 / Math.tan(fov * Math.PI / 360), wide = tall * height / width;
+  const rows = [[...right.map(x => x * wide), -sum(right, eye) * wide], [...top.map(x => x * tall), -sum(top, eye) * tall],
+    [0, 0, 0, near], [...back.map(x => -x), sum(back, eye)]];
+  return {clip: [0, 1, 2, 3].flatMap(c => rows.map(row => Math.fround(row[c]))), eye: eye.map(Math.fround), near,
+    focal: tall * height / 2 / error};
+}
+
 /**
  * Draws surfaces of any number of triangles that were cut into clusters (`crates/clusters`): a view draws the triangles that
  * its pixels can show, whatever the surfaces have. What happens in a frame is told in `frame`, the same for this page and for
@@ -206,7 +223,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short};
   }
 
-  return {ready, resize, stand, draw, tell, buffers, first, get textures() { return textures; },
+  return {ready, resize, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
       if (textures) for (const texture of Object.values(textures)) texture.destroy();

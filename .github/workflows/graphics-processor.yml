@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -114,6 +114,13 @@ jobs:
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
           exit $failed
+      - name: A billion triangles in place, natively and in three engines, and what a walk through them costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink webkit gecko --gpu --study
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

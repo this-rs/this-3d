@@ -4,6 +4,7 @@
 mod build;
 mod cluster;
 mod geometry;
+pub mod gpu;
 mod pack;
 mod partition;
 mod simplify;

@@ -1,0 +1,762 @@
+//! Carries out a frame of `this_3d_clusters::gpu` through wgpu: the native twin of `web/src/virtual-geometry.js`. The programs, the
+//! passes and what counts them are data that both read; here there are only the buffers, and the order.
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fmt;
+use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
+
+/// Bytes of a view and of a thing, as `common.wgsl` lays them out.
+const VIEW: u64 = 256;
+const THING: usize = 112;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Not a file of clusters, or not of an edition that is read here.
+    File(usize),
+    /// A tree that is deeper than a frame goes down.
+    Deep(usize),
+    /// More than the graphics processor takes in one buffer.
+    Large { bytes: u64, most: u64 },
+}
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::File(k) => write!(f, "surface {k} is not a file of clusters that this edition reads"),
+            Self::Deep(k) => write!(f, "the tree of surface {k} is deeper than {DEEPEST}"),
+            Self::Large { bytes, most } => {
+                write!(f, "the surfaces are {bytes} bytes, and this graphics processor takes {most} at once")
+            }
+        }
+    }
+}
+impl std::error::Error for Refused {}
+
+/// How many of each there is room for in a frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Rooms {
+    pub nodes: u32,
+    pub clusters: u32,
+    pub visible: u32,
+    pub triangles: u32,
+}
+impl Default for Rooms {
+    fn default() -> Self {
+        Self {
+            nodes: 1 << 16,
+            clusters: 1 << 18,
+            visible: 1 << 16,
+            triangles: 1 << 21,
+        }
+    }
+}
+impl Rooms {
+    fn of(&self, name: &str) -> u32 {
+        match name {
+            "nodes" => self.nodes,
+            "clusters" => self.clusters,
+            "visible" => self.visible,
+            _ => self.triangles,
+        }
+    }
+}
+
+/// A thing in the world: which surface, the first three rows of the matrix that puts it there, now and in the frame before, and
+/// how much larger that makes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Thing {
+    pub surface: u32,
+    pub rows: [f32; 12],
+    pub before: [f32; 12],
+    pub scale: f32,
+    pub matter: u32,
+}
+
+/// From where the world is looked at, and by what light. The matrices are column after column.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub clip: [f32; 16],
+    pub before: [f32; 16],
+    pub eye: [f32; 3],
+    pub focal: f32,
+    pub near: f32,
+    pub fast: bool,
+    pub fine: bool,
+    pub show: u32,
+    pub sun: [f32; 4],
+    pub sunlight: [f32; 4],
+    pub above: [f32; 4],
+    pub below: [f32; 4],
+}
+
+/// What a frame counted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub nodes: u32,
+    pub clusters: u32,
+    pub late: [u32; 2],
+    pub visible: [u32; 2],
+    pub triangles: [u32; 2],
+    /// Of which there was no room for all.
+    pub short: Vec<String>,
+}
+
+struct Program {
+    group: wgpu::BindGroupLayout,
+    pipeline: Pipeline,
+}
+enum Pipeline {
+    Compute(wgpu::ComputePipeline),
+    Render(wgpu::RenderPipeline),
+}
+
+struct Screen {
+    size: [u32; 2],
+    seen: wgpu::Texture,
+    depth: wgpu::Texture,
+    pyramid: wgpu::Buffer,
+    /// The bindings of each step of each pass.
+    groups: Vec<Vec<wgpu::BindGroup>>,
+}
+
+pub struct Drawing {
+    frame: Value,
+    programs: BTreeMap<String, Program>,
+    common: wgpu::BindGroupLayout,
+    buffers: BTreeMap<String, wgpu::Buffer>,
+    shared: Option<wgpu::BindGroup>,
+    beginning: wgpu::Buffer,
+    counts: wgpu::Buffer,
+    /// The buffers that count: their name, where they are in what they begin with, and how long they are.
+    begins: Vec<(String, u64, u64)>,
+    screen: Option<Screen>,
+    things: u32,
+    deep: u64,
+    fresh: bool,
+}
+
+fn whole(value: &Value) -> u64 {
+    value.as_u64().expect("a whole number of the frame")
+}
+fn text(value: &Value) -> &str {
+    value.as_str().expect("a name of the frame")
+}
+fn list(value: &Value) -> &[Value] {
+    value.as_array().expect("a list of the frame")
+}
+fn pairs(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    value.as_object().expect("a table of the frame").iter()
+}
+
+fn buffer(device: &wgpu::Device, label: &str, size: u64, more: wgpu::BufferUsages) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size.next_multiple_of(4).max(16),
+        usage: more | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    })
+}
+
+fn stored(read_only: bool) -> wgpu::BindingType {
+    wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Storage { read_only },
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    }
+}
+
+impl Drawing {
+    /// Everything that does not depend on what is looked at. `format` is that of the screen that a frame ends on.
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        surfaces: &[&[u32]],
+        format: wgpu::TextureFormat,
+        rooms: Rooms,
+    ) -> Result<Self, Refused> {
+        let frame: Value = serde_json::from_str(gpu::FRAME).expect("the frame that this crate was built with");
+        let apart = whole(&frame["apart"]);
+        // All surfaces in one buffer, after a table that says where each begins.
+        let mut table = Vec::with_capacity(surfaces.len());
+        let (mut words, mut deep) = (surfaces.len() as u64, 0);
+        for (k, surface) in surfaces.iter().enumerate() {
+            if surface.len() < 32 || surface[0] != MAGIC || surface[1] != EDITION {
+                return Err(Refused::File(k));
+            }
+            if surface[11] > DEEPEST {
+                return Err(Refused::Deep(k));
+            }
+            deep = deep.max(u64::from(surface[11]));
+            table.push(words as u32);
+            words += surface.len() as u64;
+        }
+        let most = device.limits().max_storage_buffer_binding_size;
+        if 4 * words > most {
+            return Err(Refused::Large { bytes: 4 * words, most });
+        }
+        let storage = wgpu::BufferUsages::STORAGE;
+        let mut buffers = BTreeMap::new();
+        let held = buffer(device, "words", 4 * words, storage);
+        let bytes = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        queue.write_buffer(&held, 0, &bytes(&table));
+        for (surface, at) in surfaces.iter().zip(&table) {
+            // In parts, so that a copy of it is never held twice.
+            for (k, part) in surface.chunks(1 << 22).enumerate() {
+                queue.write_buffer(&held, 4 * (u64::from(*at) + ((k as u64) << 22)), &bytes(part));
+            }
+        }
+        buffers.insert("words".to_string(), held);
+        buffers.insert("view".to_string(), buffer(device, "view", VIEW, wgpu::BufferUsages::UNIFORM));
+        buffers.insert(
+            "triangles".to_string(),
+            buffer(device, "triangles", 4 * u64::from(rooms.triangles), storage),
+        );
+
+        // The lists, one after the other in one buffer; what counts them, and what each count begins with.
+        let mut first = BTreeMap::new();
+        let mut long = 0;
+        for name in LISTS {
+            first.insert(name, long);
+            long += rooms.of(text(&frame["lists"][name]));
+        }
+        buffers.insert("lists".to_string(), buffer(device, "lists", 8 * u64::from(long), storage));
+        let amount = |word: &Value| -> u32 {
+            if let Some(n) = word.as_u64() {
+                return n as u32;
+            }
+            if let Some(name) = word.get("first") {
+                return first[text(name)];
+            }
+            let name = text(&word["room"]);
+            rooms.of(frame["lists"].get(name).map_or(name, text))
+        };
+        let (mut begins, mut start) = (Vec::new(), Vec::new());
+        for (name, slots) in pairs(&frame["tallies"]) {
+            let at = 4 * start.len() as u64;
+            for slot in list(slots) {
+                let from = start.len();
+                start.extend(list(slot).iter().map(amount));
+                start.resize(from + (apart / 4) as usize, 0);
+            }
+            let size = 4 * start.len() as u64 - at;
+            buffers.insert(name.clone(), buffer(device, name, size, storage | wgpu::BufferUsages::INDIRECT));
+            begins.push((name.clone(), at, size));
+        }
+        let told = 4 * start.len() as u64;
+        let beginning = buffer(device, "what counts begin with", told, storage);
+        queue.write_buffer(&beginning, 0, &bytes(&start));
+        let counts = buffer(device, "counts", told, storage);
+
+        let common = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("common"),
+            entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: if binding == 0 {
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    }
+                } else {
+                    stored(true)
+                },
+                count: None,
+            }),
+        });
+        let programs = pairs(&frame["programs"])
+            .map(|(name, told)| (name.clone(), program(device, name, told, &common, format)))
+            .collect();
+        Ok(Self {
+            programs,
+            common,
+            buffers,
+            shared: None,
+            beginning,
+            counts,
+            begins,
+            screen: None,
+            things: 0,
+            deep,
+            fresh: true,
+            frame,
+        })
+    }
+
+    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self.screen.as_ref().is_some_and(|s| s.size == [width, height]) {
+            return;
+        }
+        let texture = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let boxes: u64 = (1..=10)
+            .map(|k| u64::from(width.div_ceil(1 << k)) * u64::from(height.div_ceil(1 << k)))
+            .sum();
+        let mut screen = Screen {
+            size: [width, height],
+            seen: texture("seen", wgpu::TextureFormat::R32Uint),
+            depth: texture("depth", wgpu::TextureFormat::Depth32Float),
+            pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
+            groups: Vec::new(),
+        };
+        let bound = |told: &Value| self.bound(device, &screen, told);
+        let groups = list(&self.frame["passes"])
+            .iter()
+            .map(|pass| match pass.get("compute") {
+                Some(steps) => list(steps).iter().map(bound).collect(),
+                None => vec![bound(&pass["render"])],
+            })
+            .collect();
+        screen.groups = groups;
+        self.screen = Some(screen);
+        self.fresh = true;
+    }
+
+    fn bound(&self, device: &wgpu::Device, screen: &Screen, step: &Value) -> wgpu::BindGroup {
+        let name = text(&step["program"]);
+        let views: BTreeMap<&str, wgpu::TextureView> = [("seen", &screen.seen), ("depth", &screen.depth)]
+            .map(|(name, t)| (name, t.create_view(&wgpu::TextureViewDescriptor::default())))
+            .into();
+        let entries: Vec<_> = pairs(&step["binds"])
+            .map(|(binding, what)| wgpu::BindGroupEntry {
+                binding: binding.parse().expect("the number of a binding"),
+                resource: if let Some(texture) = what.get("texture") {
+                    wgpu::BindingResource::TextureView(&views[text(texture)])
+                } else {
+                    let name = text(&what["buffer"]);
+                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: if name == "pyramid" {
+                            &screen.pyramid
+                        } else {
+                            &self.buffers[name]
+                        },
+                        offset: what.get("offset").map_or(0, whole),
+                        size: what.get("size").and_then(|size| whole(size).try_into().ok()),
+                    })
+                },
+            })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(name),
+            layout: &self.programs[name].group,
+            entries: &entries,
+        })
+    }
+
+    /// What stands in the world from now on.
+    pub fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, things: &[Thing]) {
+        let mut bytes = Vec::with_capacity(THING * things.len().max(1));
+        for thing in things {
+            for x in thing.rows.iter().chain(&thing.before) {
+                bytes.extend(x.to_le_bytes());
+            }
+            bytes.extend(thing.surface.to_le_bytes());
+            bytes.extend(thing.scale.to_le_bytes());
+            bytes.extend(thing.matter.to_le_bytes());
+            bytes.extend([0; 4]);
+        }
+        bytes.resize(THING * things.len().max(1), 0);
+        let long = bytes.len() as u64;
+        if self.buffers.get("things").is_none_or(|b| b.size() < long) {
+            let held = buffer(device, "things", long, wgpu::BufferUsages::STORAGE);
+            self.buffers.insert("things".to_string(), held);
+            self.shared = None;
+        }
+        queue.write_buffer(&self.buffers["things"], 0, &bytes);
+        self.things = things.len() as u32;
+    }
+
+    /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
+    pub fn draw<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &View,
+        target: &wgpu::TextureView,
+        times: impl Fn(&str) -> Option<(&'a wgpu::QuerySet, u32)>,
+    ) {
+        let screen = self.screen.as_ref().expect("a screen that was given its size");
+        let mut words = [0_u32; (VIEW / 4) as usize];
+        let mut put = |at: usize, numbers: &[f32]| {
+            for (word, x) in words[at..].iter_mut().zip(numbers) {
+                *word = x.to_bits();
+            }
+        };
+        put(0, &view.clip);
+        put(16, &view.before);
+        put(32, &view.eye);
+        put(35, &[view.focal]);
+        put(38, &[view.near]);
+        put(44, &view.sun);
+        put(48, &view.sunlight);
+        put(52, &view.above);
+        put(56, &view.below);
+        words[36..38].copy_from_slice(&screen.size);
+        words[39] = self.things;
+        words[40] = u32::from(view.fast && !self.fresh) | (u32::from(view.fine) << 1);
+        words[41] = view.show;
+        self.fresh = false;
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        queue.write_buffer(&self.buffers["view"], 0, &bytes);
+        let shared = self.shared.get_or_insert_with(|| {
+            let entries: Vec<_> = ["view", "words", "things"]
+                .iter()
+                .zip(0..)
+                .map(|(&name, binding)| wgpu::BindGroupEntry {
+                    binding,
+                    resource: self.buffers[name].as_entire_binding(),
+                })
+                .collect();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("common"),
+                layout: &self.common,
+                entries: &entries,
+            })
+        });
+        for (name, at, size) in &self.begins {
+            encoder.copy_buffer_to_buffer(&self.beginning, *at, &self.buffers[name], 0, Some(*size));
+        }
+        for (pass, groups) in list(&self.frame["passes"]).iter().zip(&screen.groups) {
+            let name = text(&pass["name"]);
+            let when = times(name);
+            if let Some(steps) = pass.get("compute") {
+                let mut compute = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some(name),
+                    timestamp_writes: when.map(|(query_set, k)| wgpu::ComputePassTimestampWrites {
+                        query_set,
+                        beginning_of_pass_write_index: Some(k),
+                        end_of_pass_write_index: Some(k + 1),
+                    }),
+                });
+                compute.set_bind_group(0, &*shared, &[]);
+                for (step, group) in list(steps).iter().zip(groups) {
+                    if step.get("step").is_some_and(|k| whole(k) >= self.deep) {
+                        continue;
+                    }
+                    let Pipeline::Compute(pipeline) = &self.programs[text(&step["program"])].pipeline else {
+                        unreachable!("a program that computes");
+                    };
+                    compute.set_pipeline(pipeline);
+                    compute.set_bind_group(1, group, &[]);
+                    if let Some(indirect) = step.get("indirect") {
+                        let from = &self.buffers[text(&indirect["buffer"])];
+                        compute.dispatch_workgroups_indirect(from, whole(&indirect["offset"]));
+                    } else {
+                        let by = whole(&step["by"]) as u32;
+                        if text(&step["times"]) == "pixels" {
+                            let [w, h] = screen.size;
+                            compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
+                        } else {
+                            compute.dispatch_workgroups(self.things.div_ceil(by), 1, 1);
+                        }
+                    }
+                }
+                continue;
+            }
+            let told = &pass["render"];
+            let load = told.get("load").and_then(Value::as_bool).unwrap_or(false);
+            let own = screen.seen.create_view(&wgpu::TextureViewDescriptor::default());
+            let depth = screen.depth.create_view(&wgpu::TextureViewDescriptor::default());
+            let to_screen = text(&told["color"]) == "screen";
+            let clear = wgpu::Color {
+                r: if to_screen { 0. } else { f64::from(u32::MAX) },
+                g: 0.,
+                b: 0.,
+                a: if to_screen { 1. } else { 0. },
+            };
+            let mut render = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(name),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: if to_screen { target } else { &own },
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: if load { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) },
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: told.get("depth").map(|_| wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: if load { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(0.) },
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: when.map(|(query_set, k)| wgpu::RenderPassTimestampWrites {
+                    query_set,
+                    beginning_of_pass_write_index: Some(k),
+                    end_of_pass_write_index: Some(k + 1),
+                }),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let Pipeline::Render(pipeline) = &self.programs[text(&told["program"])].pipeline else {
+                unreachable!("a program that draws");
+            };
+            render.set_pipeline(pipeline);
+            render.set_bind_group(0, &*shared, &[]);
+            render.set_bind_group(1, &groups[0], &[]);
+            if let Some(indirect) = told.get("indirect") {
+                render.draw_indirect(&self.buffers[text(&indirect["buffer"])], whole(&indirect["offset"]));
+            } else {
+                render.draw(0..whole(&told["corners"]) as u32, 0..1);
+            }
+        }
+        for (name, at, size) in &self.begins {
+            encoder.copy_buffer_to_buffer(&self.buffers[name], 0, &self.counts, *at, Some(*size));
+        }
+    }
+
+    /// The buffers and textures of a frame, for whoever wants to look at them.
+    pub fn buffer(&self, name: &str) -> Option<&wgpu::Buffer> {
+        self.buffers.get(name)
+    }
+    pub fn seen(&self) -> Option<&wgpu::Texture> {
+        self.screen.as_ref().map(|s| &s.seen)
+    }
+    pub fn depth(&self) -> Option<&wgpu::Texture> {
+        self.screen.as_ref().map(|s| &s.depth)
+    }
+
+    /// What the last frame counted. Waits for it.
+    pub fn tell(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Told {
+        let bytes = read(device, queue, &self.counts);
+        let words: Vec<u32> = bytes
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        let apart = whole(&self.frame["apart"]) as usize / 4;
+        let slots = |name: &str| -> Vec<&[u32]> {
+            let (_, at, size) = self.begins.iter().find(|b| b.0 == name).expect("what counts something");
+            words[(*at / 4) as usize..((at + size) / 4) as usize].chunks(apart).collect()
+        };
+        let sum = |name: &str| slots(name).iter().map(|s| s[3]).sum::<u32>();
+        let (chosen, drawing) = (slots("chosen"), slots("drawing"));
+        let short = self
+            .begins
+            .iter()
+            .filter(|(name, _, _)| {
+                name != "never"
+                    && slots(name).iter().any(|s| if name == "drawing" { s[4] > s[5] } else { s[3] > s[5] })
+            })
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        Told {
+            nodes: sum("even") + sum("odd"),
+            clusters: sum("clusters") + sum("later clusters"),
+            late: [sum("later nodes"), sum("later clusters")],
+            visible: [chosen[0][3], chosen[1][3]],
+            triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
+            short,
+        }
+    }
+}
+
+/// The lists in the order in which the frame has them: a JSON object of Rust has lost it.
+const LISTS: [&str; 7] = [
+    "nodes, even steps",
+    "nodes, odd steps",
+    "nodes, later",
+    "clusters",
+    "clusters, later",
+    "visible",
+    "visible, later",
+];
+
+fn program(
+    device: &wgpu::Device,
+    name: &str,
+    told: &Value,
+    common: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> Program {
+    let code: Vec<&str> = list(&told["modules"])
+        .iter()
+        .map(|module| {
+            gpu::MODULES
+                .iter()
+                .find(|(name, _)| *name == text(module))
+                .expect("a module that this crate was built with")
+                .1
+        })
+        .collect();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(name),
+        source: wgpu::ShaderSource::Wgsl(code.join("\n").into()),
+    });
+    let entry = &told["entry"];
+    let draws = entry.is_array();
+    let entries: Vec<_> = pairs(&told["binds"])
+        .map(|(binding, kind)| wgpu::BindGroupLayoutEntry {
+            binding: binding.parse().expect("the number of a binding"),
+            visibility: if draws {
+                wgpu::ShaderStages::VERTEX_FRAGMENT
+            } else {
+                wgpu::ShaderStages::COMPUTE
+            },
+            ty: match text(kind) {
+                "read" => stored(true),
+                "write" => stored(false),
+                kind => wgpu::BindingType::Texture {
+                    sample_type: if kind == "depth" {
+                        wgpu::TextureSampleType::Depth
+                    } else {
+                        wgpu::TextureSampleType::Uint
+                    },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            },
+            count: None,
+        })
+        .collect();
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(name),
+        entries: &entries,
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(name),
+        bind_group_layouts: &[Some(common), Some(&group)],
+        immediate_size: 0,
+    });
+    let pipeline = if draws {
+        let deep = told.get("depth").is_some();
+        Pipeline::Render(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(name),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(text(&entry[0])),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: deep.then_some(wgpu::Face::Back),
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: deep.then(|| wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(text(&entry[1])),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(
+                    if text(&told["color"]) == "screen" { format } else { wgpu::TextureFormat::R32Uint }.into(),
+                )],
+            }),
+            multiview_mask: None,
+            cache: None,
+        }))
+    } else {
+        Pipeline::Compute(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(name),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some(text(entry)),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        }))
+    };
+    Program { group, pipeline }
+}
+
+/// What a buffer holds, once everything that was asked before is done.
+pub fn read(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Buffer) -> Vec<u8> {
+    let copy = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("read"),
+        size: from.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_buffer_to_buffer(from, 0, &copy, 0, Some(from.size()));
+    queue.submit([encoder.finish()]);
+    mapped(device, &copy)
+}
+
+/// What a texture of four bytes a pixel holds.
+pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, from: &wgpu::Texture) -> Vec<u8> {
+    let (width, height) = (from.width(), from.height());
+    let row = (4 * width).next_multiple_of(256);
+    let copy = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("pixels"),
+        size: u64::from(row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: from,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: if from.format() == wgpu::TextureFormat::Depth32Float {
+                wgpu::TextureAspect::DepthOnly
+            } else {
+                wgpu::TextureAspect::All
+            },
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &copy,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        from.size(),
+    );
+    queue.submit([encoder.finish()]);
+    mapped(device, &copy)
+        .chunks_exact(row as usize)
+        .flat_map(|line| line[..4 * width as usize].to_vec())
+        .collect()
+}
+
+fn mapped(device: &wgpu::Device, copy: &wgpu::Buffer) -> Vec<u8> {
+    copy.slice(..).map_async(wgpu::MapMode::Read, |result| {
+        result.expect("a buffer that can be read");
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("a graphics processor that answers");
+    let out = copy.slice(..).get_mapped_range().expect("a buffer that was mapped").to_vec();
+    copy.unmap();
+    out
+}
+
+/// Waits for something that wgpu promises. Natively it is done, or it is done when asked again.
+pub fn wait<F: Future>(promise: F) -> F::Output {
+    let mut promise = std::pin::pin!(promise);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = promise.as_mut().poll(&mut context) {
+            return value;
+        }
+        std::thread::yield_now();
+    }
+}
