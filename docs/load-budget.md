@@ -95,7 +95,67 @@ On the bodies at 2×, one after the other, while the load goes on:
 - The first gate, a budget in a file for the bodies alone, is still there: `node
   --expose-gc examples/load-budget/run.mjs budget.json`.
 
-RESULTS
+## What came out
+
+24 December 2026, tree `7585bf0`, on the M1 that GitHub lends: 3 cores and 7 GB of a virtual
+machine, macOS 26, Node 24.24, Chrome 159, Firefox 162, Safari 27.2. **All five profiles
+pass** ([run](https://github.com/this-rs/this-3d/actions/runs/51586205916), whose
+`load-budgets` has every figure). Milliseconds.
+
+**A tick on a server**
+
+| Load | First ten seconds, p50 / p95 / p99 | Steady, p50 / p95 / p99 |
+| --- | --- | --- |
+| bodies 1× | 0.17 / 1.18 / 6.45 | 0.12 / 0.30 / 0.79 |
+| bodies 2× | 0.22 / 0.48 / 2.73 | 0.19 / 0.29 / 0.48 |
+| bodies 4× | 0.50 / 1.28 / 2.77 | 0.40 / 0.81 / 1.62 |
+| rigs 1× | 0.14 / 0.27 / 1.08 | 0.13 / 0.17 / 0.27 |
+| rigs 2× | 0.29 / 0.48 / 0.68 | 0.26 / 0.36 / 0.47 |
+| rigs 4× | 0.58 / 1.00 / 1.42 | 0.53 / 0.65 / 0.96 |
+| cells 1× | 0.07 / 0.30 / 1.35 | 0.05 / 0.12 / 0.35 |
+| cells 2× | 0.09 / 0.20 / 0.81 | 0.06 / 0.11 / 0.60 |
+| cells 4× | 0.15 / 0.41 / 1.36 | 0.13 / 0.32 / 1.03 |
+| worlds 1× | 0.14 / 0.26 / 0.39 | 0.11 / 0.20 / 0.25 |
+| worlds 2× | 0.34 / 0.77 / 1.99 | 0.24 / 0.45 / 0.76 |
+| worlds 4× | 0.53 / 1.10 / 1.81 | 0.43 / 0.80 / 1.36 |
+
+Four times as much costs 3.3 times the tick for the bodies, 4.1 for the rigs, 2.6 for the
+cells and 3.9 for the worlds. A world opens in 1 to 4 ms, a country in 12 to 44.
+
+**A frame on a page**: a tick, telling the frame, and both, 95th in a hundred; then, in
+bold, the graphics processor, middle one, where the page may ask
+
+| Load | Chrome | Firefox | Safari | Application |
+| --- | --- | --- | --- | --- |
+| bodies 1× | 0.93 · 0.67 · 1.50 · **2.38** | 1.66 · 1.14 · 2.88 | 1.34 · 1.12 · 2.44 | 1.34 · 1.20 · 2.50 |
+| bodies 2× | 1.26 · 1.09 · 2.35 · **2.36** | 1.86 · 1.86 · 3.58 | 1.80 · 1.48 · 3.22 | 1.82 · 1.80 · 3.50 |
+| bodies 4× | 1.79 · 1.78 · 3.42 · **2.66** | 2.62 · 2.76 · 5.02 | 2.20 · 1.90 · 4.60 | 2.26 · 1.94 · 4.14 |
+| instances 1× | 0.01 · 0.51 · 0.51 · **4.71** | 0.02 · 1.02 · 1.02 | 0.02 · 0.84 · 0.84 | 0.02 · 0.86 · 0.86 |
+| instances 2× | 0.01 · 0.49 · 0.50 · **6.75** | 0.02 · 1.04 · 1.06 | 0.01 · 0.76 · 0.76 | 0.02 · 1.10 · 1.12 |
+| instances 4× | 0.01 · 0.51 · 0.52 · **8.73** | 0.02 · 0.92 · 0.94 | 0.01 · 0.86 · 0.86 | 0.01 · 1.06 · 1.06 |
+| rigs 1× | 0.62 · 0.84 · 1.40 · **4.80** | 0.70 · 1.66 · 2.30 | 0.65 · 1.34 · 2.64 | 0.64 · 1.70 · 2.58 |
+| rigs 2× | 1.08 · 1.46 · 2.71 · **5.89** | 1.04 · 1.70 · 2.50 | 1.13 · 1.84 · 4.08 | 1.18 · 2.08 · 4.32 |
+| rigs 4× | 1.91 · 1.91 · 3.79 · **7.81** | 1.62 · 2.32 · 3.68 | 2.11 · 3.58 · 7.60 | 2.27 · 3.40 · 7.74 |
+| cells 1× | 0.66 · 0.45 · 1.16 · **1.52** | 1.14 · 0.92 · 1.94 | 0.86 · 0.82 · 2.26 | 0.89 · 0.74 · 1.78 |
+| cells 2× | 0.72 · 0.47 · 1.35 · **1.51** | 1.42 · 0.82 · 2.08 | 1.11 · 0.78 · 2.98 | 1.28 · 0.76 · 2.54 |
+| cells 4× | 1.14 · 0.48 · 1.48 · **1.50** | 1.65 · 0.74 · 2.20 | 1.63 · 0.82 · 4.32 | 1.85 · 0.72 · 4.14 |
+| worlds 1× | 0.92 · 0.90 · 1.90 · **1.98** | 1.66 · 1.48 · 3.38 | 1.14 · 1.00 · 2.24 | 1.40 · 1.30 · 2.74 |
+| worlds 2× | 1.38 · 1.35 · 2.71 | 2.02 · 1.84 · 3.70 | 1.78 · 1.52 · 3.14 | 1.46 · 1.72 · 3.14 |
+| worlds 4× | 1.80 · 2.15 · 3.81 | 2.42 · 1.94 · 3.82 | 2.00 · 2.30 · 4.50 | 2.82 · 3.04 · 5.84 |
+
+**Opened, asked too much, put to sleep, and closed**
+
+| | Chrome | Firefox | Safari | Application |
+| --- | --- | --- | --- | --- |
+| The browser's own first context | 231 | 3,315 | 641 | 400 |
+| The engine after it, its first picture included | 690 | 454 | 751 | 1,132 |
+| Every opening after that one | 94–279 | 98–235 | 84–253 | 128–393 |
+| Overload: ticks in a frame at most, frames until calm | 5, 1 | 4, 1 | 5, 1 | 4, 1 |
+| The first frame after a sleep: ticks, ms | 5, 2.0 | 5, 27.4 | 5, 6.3 | 5, 7.7 |
+| A lost context: ticks that went by, ms until a picture | 37, 51 | 36, 41 | 38, 72 | 37, 99 |
+| The world after all that: ticks, bits that differ | 901, 0 | 898, 0 | 912, 0 | 908, 0 |
+| Ten cycles: WebGL objects, their bytes, worlds and WebAssembly memory that are left | 0 | 0 | 0 | 0 |
+| All the processes of the browser at most, MB | 985 | 2,280 | 921 | 650 |
 
 ## What the first runs found
 
@@ -115,12 +175,14 @@ The limits were not met at first. Where the time went:
   | p50 / p95 of a tick, 96 bodies, M1 | Node 24 | Chrome 159 | Firefox 162 | Safari 27.2 |
   | --- | --- | --- | --- | --- |
   | before | 1.86 / 4.42 | 2.75 / 4.71 | 3.22 / 8.40 | 1.52 / 3.54 |
-  | after | 0.41 / 1.42 | 0.87 / 1.73 | 1.52 / 3.42 | 1.08 / 1.96 |
+  | after | 0.40 / 0.81 | 0.80 / 1.79 | 1.68 / 2.62 | 1.52 / 2.20 |
 
   A crowd of 128 walkers costs half of what it did. In passing: a world restored from a
   checkpoint left two kilobytes in the memory of the backend, and a box that changes size a
   vector; both are given back (`web/test/backend-objects.test.mjs` counts them).
-- **The first opening of Firefox**, 5.2 s for a limit of 1.5: CONTEXT
+- **The first opening of Firefox**, 5.2 s for a limit of 1.5: the browser itself takes 3.3 to 5.5 s
+  for the first WebGL context that it gives, whatever the page, and the engine 0.5 s after it.
+  The limit is on the engine; the other is told, and there is nothing to be done about it here.
 - **The graphics processor at 1× and 2×**, 3.9 ms for the bodies where 3 were allowed, and
   2.3 at 2×: more work took less time. A frame has as many pixels whatever is in it, and
   a processor with little to do goes slower. The limit is now that of 4× at every scale,
@@ -130,11 +192,19 @@ The limits were not met at first. Where the time went:
 - **The first frame after a sleep** takes 23 ms in Firefox, before as after the ticks were
   made shorter: five ticks at once, on a machine that has just been woken. It was allowed a
   sixtieth of a second and is allowed two.
+- **A load that opened slowly after another one**, 1.0 s for a limit of 1.0 in the application:
+  it waited for what the one before had left to draw. That is drawn and told now (`queued`)
+  before a load is closed. What it shows: at 1920 × 1080 in `high` quality, 2,048 and 4,096
+  instances are more than this processor draws in time. 0.2 and 0.8 s of drawing were left
+  after five seconds, and from there on the view handed out thirty frames a second. It does
+  not tell the time of its graphics processor, no limit holds that, and that load is **not
+  qualified** there.
 - **One round in which the machine did something else**: 19 ms for three frames of a load
   that had taken 7 in the run before. Hence the three rounds.
 
 The 0.88 MB that a checkpoint of 30 bodies was said to weigh in an earlier version of this page
-were an array of bytes written as text. It weighs 90 kB, 21 once compressed; 244 at 4×.
+were an array of bytes written as text. It weighs 101 kB, 20 once its physics is compressed;
+285 at 4×, and 63.
 
 ## Limits
 
