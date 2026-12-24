@@ -69,3 +69,10 @@ assert.match(spawnSync(exe,[],{input:invalid,encoding:'utf8'}).stderr,/unknown s
 assert.throws(()=>editMesh(invalid),/unknown stack operation/);
 console.log(JSON.stringify({catalogueQueries:4,fullBytes:Buffer.byteLength(whole),
   summaryBytes:Buffer.byteLength(summary),boxBytes:Buffer.byteLength(box)}));
+
+// A figure that is made even, cut, stroked sixty-eight times and cooked: the native editor and the WebAssembly one give the
+// same bytes.
+const {cookFigure}=await import('../web/examples/detailed-figure/cook.mjs'), {nativeEditor,wasmEditor}=await import('../web/support/mesh-editor.mjs');
+const [one,other]=await Promise.all([nativeEditor(exe),await wasmEditor()].map(edit=>cookFigure(edit,['far'])));
+assert.deepEqual(one.far.parts.map(({sha256})=>sha256),other.far.parts.map(({sha256})=>sha256));
+console.log(JSON.stringify({figure:one.far.triangles,sha256:one.far.parts[0].sha256}));

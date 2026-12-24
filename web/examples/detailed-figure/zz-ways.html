@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>zz</title><link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<canvas width="960" height="540"></canvas>
+<script type="module">
+import {threeWays} from './witness.mjs';
+import {catalogue, openWorkshop} from './stage.mjs';
+import {LEVELS, STROKES} from './figure.mjs';
+window.run = async () => { const shop = openWorkshop('/edit'), o = await shop.ask('open', {name: 'n', levels: [LEVELS.near]}); for (let k = 0; k < STROKES.length; k += 68) await shop.ask('stroke', {name: 'n', strokes: STROKES.slice(k, k + 68)}); const near = await shop.ask('cook', {name: 'n', level: 0}); const c = await catalogue({near: near.parts}); return threeWays(c, near.parts.map((_, k) => 'near-' + k), null, {samples: Number(new URLSearchParams(location.search).get('samples') ?? 4)}); };
+window.figure = {ready: true};
+</script>

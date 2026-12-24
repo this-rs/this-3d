@@ -96,6 +96,38 @@ Use a host-selected `revision` compatible with the catalog ID grammar. For
 repeat placement and LODs, use a stable visual parent in the scene consumer;
 the geometry may be replaced without recreating the world.
 
+## Strokes: several levels at once, a way back and a journal
+
+`createSculpt` (`@this-rs/3d/sculpt`) keeps a figure that is edited by hand. It asks the
+editor, wherever that is, holds what comes back, and shows nothing.
+
+```js
+import {createSculpt} from '@this-rs/3d/sculpt';
+
+const figure = await createSculpt({mesh, creases}, {edit, levels: [1, 2]});   // cut in four once, and twice
+await figure.stroke({op: 'sculpt', brush: 'grab', center: [.25, .57, .19], radius: .12, direction: [.09, .08, .03]});
+const [{bytes, sha256}] = await figure.cook(1);                              // for createAssetCatalog
+await figure.undo();                                                          // and redo()
+localStorage.figure = JSON.stringify(figure.journal());                       // {version, source, strokes}
+```
+
+`edit` takes a request, a string of JSON, and gives the answer: `editMesh` in a Worker, or
+the `mesh-edit` binary behind a server. A stroke is one of the `sculpt` brushes of the
+stack below. It moves points and makes none, so the faces and what they carry are those
+of the source, cut.
+
+- **All levels or none.** Each level is cut from the source and gets the same strokes. One
+  that is refused on the finest is made on none of them.
+- **Undo gives the bytes of before.** The points of the last eight strokes are held
+  (`keep`); before them, those that stay are made again from the source.
+- **The journal makes the figure again**, at the same levels or at others: the finest one
+  may be made once, at the end. It names its source by the SHA-256 of its points, faces
+  and creases, and is refused on another. Seventy strokes are 8 kB.
+- One thing at a time: a second stroke while one is under way is refused.
+
+[A detailed figure](detailed-figure.md) goes the whole way with it, from 2,006 triangles to
+200,832, in a page whose world does not stop.
+
 ## One editor: the operation stack
 
 `crates/mesh-edit` is the only mesh editor. Its model is the polygonal mesh
