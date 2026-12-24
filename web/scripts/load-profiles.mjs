@@ -3,17 +3,18 @@
 //   node scripts/load-profiles.mjs headless [--profile=headless-…]
 //   node scripts/load-profiles.mjs web [blink] [gecko] [webkit] [--gpu] [--profile=web-…]
 //   node scripts/load-profiles.mjs desktop [--profile=desktop-…]
-//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
+//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--elsewhere] [--out=DIR] [--serve]
 //
 // `desktop` is an application of its own that shows the page in the view of its system: `examples/load-budget/shell`, on a Mac.
 // Prints a report for each run, with the machine, the commit and what the profile says of it (`examples/load-budget/profiles.mjs`).
-// Exit code 1 when a limit is exceeded; with `--expect=fail`, when none is. `--fault` is what a gate has to see: `slow` waits
-// 25 ms in one tick out of twelve, `kept` does not release what every other cycle opened.
+// Exit code 1 when a limit is exceeded, 2 when a figure is missing or the machine is not the one that the profile names;
+// `--elsewhere` takes any machine, to look for a failure alone. `--fault` is what a gate has to see: `slow` waits 25 ms in one
+// tick out of twelve, `kept` does not release what every other cycle opened. With `--expect=fail`, 0 when that is what fails.
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {judge} from '../examples/load-budget/measure.mjs';
+import {judge, qualificationExit} from '../examples/load-budget/measure.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 import {machine, resident} from '../support/machine.mjs';
 import {LEDGER, openConsumer, run} from './support/consumer.mjs';
@@ -23,14 +24,16 @@ const root = fileURLToPath(new URL('../..', import.meta.url)), [kind, ...rest] =
 if (!['headless', 'web', 'desktop'].includes(kind)) throw new Error('headless, web or desktop');
 const profile = told('profile') ? PROFILES[told('profile')] : null, fault = told('fault'), out = told('out'), commit = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).stdout.trim() || null;
 if (told('profile') && profile?.kind !== kind) throw new Error(`${told('profile')} is no profile of ${kind}`);
+const expected = told('expect') === 'fail', elsewhere = rest.includes('--elsewhere');
+if (expected && (!profile || !['slow', 'kept'].includes(fault))) throw new Error('a failure that is expected is that of a profile and of a fault');
 
 const consumer = openConsumer('load', {three: kind !== 'headless'}), {staging, project, installed} = consumer, page = consumer.path('web/examples/load-budget/index.html'), instrument = LEDGER, serve = heard => consumer.serve(page, heard);
 
 const tidy = value => JSON.stringify(value, (_, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(1000 * v) / 1000 : v, 1), verdicts = [];
 /** Says what came out, holds it to the profile and keeps it. */
 function close(report) {
-  const here = machine(), row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
-  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
+  const here = {...machine(), platform: process.platform, arch: process.arch}, row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
+  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, engine: row.engine, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
   console.log(tidy(row));
   if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), tidy(row) + '\n'); }
 }
@@ -81,6 +84,5 @@ try {
     } finally { await browser?.close(); stop(); display?.close(); }
   }
 } finally { consumer.remove(); }
-const failed = verdicts.some(({verdict}) => verdict === 'fail'), expected = told('expect') === 'fail';
-for (const {profile, verdict, exceeded, missing} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`)].join('\n'));
-process.exit(failed !== expected ? 1 : 0);
+for (const {profile, verdict, exceeded, missing, invalid} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`), ...invalid.map(path => `  ${path} invalid measurement`)].join('\n'));
+process.exit(qualificationExit(verdicts, {qualify: !!profile, elsewhere, ...(expected ? {expectedFault: fault} : {})}));

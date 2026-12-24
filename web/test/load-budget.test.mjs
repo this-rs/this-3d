@@ -41,7 +41,7 @@ test('percentiles, spikes and the gate verdict follow an injected slowdown exact
   const calm=await measureRun({create:steady.wrap(book.create),source,ticks:200,warmup:20,now:steady.now});
   deepEqual((({p50,p95,p99,max,spikeCount,finalTick})=>({p50,p95,p99,max,spikeCount,finalTick}))(calm),
     {p50:1,p95:1,p99:1,max:1,spikeCount:0,finalTick:220});
-  equal(gate({run:calm},budget).verdict,'pass');
+  equal(gate({run:calm},budget,{matches:true}).verdict,'pass');
   // Every 12th steady tick costs 20 ms: 8% of samples, so p95 and p99 move.
   const slow=scripted(step=>step>=20&&step%12===0?20:1);
   const degraded=await measureRun({create:slow.wrap(book.create),source,ticks:200,warmup:20,now:slow.now});
@@ -85,7 +85,7 @@ test('an unreleased world and a growing heap both fail the gate',async t=>{
   let reading=5_000_000;
   const flat=await measureResidency({book:clean,source,cycles:6,ticks:5,heap:()=>reading});
   deepEqual(flat,{cycles:6,live:0,heapGrowthPerCycle:0});
-  equal(gate({residency:flat},budget).verdict,'pass');
+  equal(gate({residency:flat},budget,{matches:true}).verdict,'pass');
   // Defect 1: every third world ignores dispose.
   const kept=[];
   let made=0;
@@ -113,15 +113,15 @@ test('an unreleased world and a growing heap both fail the gate',async t=>{
 
 test('a budget cannot qualify without a named profile fixed in advance, and can always fail',()=>{
   const run={start:10,p95:1,p99:1.5,max:3};
-  equal(gate({run},{...named,p95Ms:2}).verdict,'pass');
-  equal(gate({run},{p95Ms:2}).verdict,'unqualified','no profile');
-  equal(gate({run},{profile:'laptop',fixedAt:'2026-12-21',p95Ms:2}).verdict,'unqualified','profile too vague to name hardware');
-  equal(gate({run},{profile:'synthetic clock, no hardware',fixedAt:'yesterday',p95Ms:2}).verdict,'unqualified');
-  equal(gate({run},{...named}).verdict,'unqualified','no limit at all');
-  equal(gate({run},{...named,p95Ms:2,liveWorlds:0}).verdict,'unqualified','a limit that was not measured');
+  equal(gate({run},{...named,p95Ms:2},{matches:true}).verdict,'pass');
+  equal(gate({run},{p95Ms:2},{matches:true}).verdict,'unqualified','no profile');
+  equal(gate({run},{profile:'laptop',fixedAt:'2026-12-21',p95Ms:2},{matches:true}).verdict,'unqualified','profile too vague to name hardware');
+  equal(gate({run},{profile:'synthetic clock, no hardware',fixedAt:'yesterday',p95Ms:2},{matches:true}).verdict,'unqualified');
+  equal(gate({run},{...named},{matches:true}).verdict,'unqualified','no limit at all');
+  equal(gate({run},{...named,p95Ms:2,liveWorlds:0},{matches:true}).verdict,'unqualified','a limit that was not measured');
   equal(gate({run},{p95Ms:.5}).verdict,'fail','an unnamed budget can still fail');
   equal(gate({run},{...named,p95Ms:2,maxMs:2.9}).verdict,'fail');
-  equal(gate({run},{...named,startMs:10,p99Ms:1.5,maxMs:3}).verdict,'pass','limits are inclusive');
+  equal(gate({run},{...named,startMs:10,p99Ms:1.5,maxMs:3},{matches:true}).verdict,'pass','limits are inclusive');
   for(const bad of [null,'budget'])throws(()=>gate({run},bad),TypeError);
   throws(()=>gate({run},{...named,p90Ms:1}),/unknown budget field p90Ms/);
   throws(()=>gate({run},{...named,p95Ms:-1}),RangeError);
@@ -171,13 +171,13 @@ test('what a runtime takes to compile is told apart from what it goes on costing
 test('a profile fails on one limit, and claims nothing that it has not measured or on another machine',()=>{
   const profile={name:'one',hardware:'a machine that is named',fixedAt:'2026-12-24',budget:{bodies:{4:{tick:{p95:6,p99:10}}},cycles:{worlds:0}}}, fine={bodies:{4:{tick:{p95:5,p99:10}}},cycles:{worlds:0}};
   deepEqual(limitsOf(profile.budget),[['bodies.4.tick.p95',6],['bodies.4.tick.p99',10],['cycles.worlds',0]]);
-  equal(judge(fine,profile).verdict,'pass');
+  equal(judge(fine,profile,{matches:true}).verdict,'pass');
   equal(judge(fine,profile,{matches:false}).verdict,'unqualified');
   const slow=judge({...fine,bodies:{4:{tick:{p95:6.1,p99:10}}}},profile,{matches:false});
   deepEqual([slow.verdict,slow.exceeded.map(({path,value})=>[path,value])],['fail',[['bodies.4.tick.p95',6.1]]],'over a limit wherever it ran');
   equal(judge({...fine,cycles:{worlds:1}},profile).verdict,'fail');
   for(const lacking of [{...fine,cycles:{}},{...fine,cycles:{worlds:null}},{...fine,cycles:{worlds:'unsupported'}}]){
-    const told=judge(lacking,profile);
+    const told=judge(lacking,profile,{matches:true});
     deepEqual([told.verdict,told.missing],['unqualified',['cycles.worlds']]);
   }
   for(const change of [{hardware:'fast'},{fixedAt:undefined},{fixedAt:'today'},{name:undefined}])throws(()=>judge(fine,{...profile,...change}),/profile/);

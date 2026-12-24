@@ -61,8 +61,12 @@ Everything is authored or seeded: the same run twice ends in the same state.
   that hands out thirty frames a second says nothing of the graphics processor.
 - **`queued`**: what the graphics processor still had to draw when a load was closed, in
   milliseconds. It is drawn before the next one is opened, which would wait for it.
-- **`held`**: heap, WebAssembly memory, worlds, and every WebGL object with its bytes.
-  `resident` is what the system counts for all the processes of the browser.
+- **`held`**: heap, WebAssembly memory, worlds, and the buffers, textures, programs and
+  vertex arrays that the page asked for and has not given back. Each is known by itself and
+  belongs to one context: what is given back twice does not make up for what is kept. The
+  bytes are those that the page put in its buffers. What a driver makes of all that, and what
+  goes with a context that is lost, are not known. `resident` is what the system counts for
+  all the processes of the browser.
 
 ## Asked too much, asleep, without a context
 
@@ -83,17 +87,24 @@ On the bodies at 2×, one after the other, while the load goes on:
 
 ## Rules of the gate
 
-- A limit that is exceeded fails, on any machine.
-- `pass` needs the machine that the profile names, and a measurement for every limit.
-  Anything less is `unqualified`: the figures are printed and nothing is claimed.
+- A limit that is exceeded fails, on any machine. So does a figure that cannot be: a tick
+  that took less than nothing, a count that is not a number. Only a slope may go down.
+- `pass` needs a measurement for every limit, and the machine that the profile names: its
+  processor, its cores, its memory, its Node, the browser and what draws there, as the report has
+  them, and not as they were asked for. Anything less is `unqualified`: the figures are
+  printed and nothing is claimed.
+- A command that is given a profile ends with 0 once it passes, 1 when it fails, 2 when it is
+  not qualified: a job is not green for having measured something else. `--elsewhere` takes any
+  machine, to look for a failure alone.
 - Limits are in `profiles.mjs` with the day that they were fixed. Those of the M1 were
   committed before the first run there (`2714481`). One that was exceeded is looked into:
   [what became of each](#what-the-first-runs-found).
 - `--fault=slow` waits 25 ms in one tick out of twelve and `--fault=kept` does not close
   one opening in three (one in two on a page): the gate fails on both, and CI checks that
-  it does (`--expect=fail`).
+  it does (`--expect=fail`), on a tick for the one and on what is left for the other. A
+  failure of something else is not it.
 - The first gate, a budget in a file for the bodies alone, is still there: `node
-  --expose-gc examples/load-budget/run.mjs budget.json`.
+  --expose-gc examples/load-budget/run.mjs budget.json`. It can fail and qualifies nothing.
 
 ## What came out
 
