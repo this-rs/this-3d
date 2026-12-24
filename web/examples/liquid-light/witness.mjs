@@ -128,7 +128,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const pixels = await show(scene, frame), plain = await show(scene, frame, {}), brighter = report.three < 186 ? 4 : 0, flat = 2 + brighter;
       for (const id of ['a-floor', ...frame.bodies]) {
         const row = compare(image, pixels, width, height, number(frame, id), {flat}), before = compare(image, plain, width, height, number(frame, id), {flat});
-        const most = id === 'a-floor' ? .02 : exact ? 0 : .3;
+        const most = id === 'a-floor' ? .001 : exact ? 0 : .3;
         ok(row.pixels > 150 && row.middle < (exact ? .5 : 1.5 + brighter) && row.beyond <= most * row.pixels, `${name}, ${id}: ${JSON.stringify(row)}`);
         // Three's own way is another picture, and this tells it: on a tenth of the body at least.
         if (id !== 'a-floor') ok(before.beyond > Math.max(.1 * before.pixels, 1.5 * row.beyond), `${name}, ${id}, one thickness: ${JSON.stringify(before)}`);
