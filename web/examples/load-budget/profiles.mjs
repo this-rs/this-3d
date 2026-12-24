@@ -6,7 +6,17 @@
 // How often a page is given a frame says nothing of its graphics processor: `interval` is told, and held to nothing. What the
 // graphics processor takes is held where a browser tells it, which only Chrome does; elsewhere it is not qualified.
 const each = (values, make) => Object.fromEntries([1, 2, 4].map((scale, k) => [scale, make(values.map(list => Array.isArray(list) ? list[k] : list))]));
-const M1 = {hardware: 'Apple M1, a Mac that GitHub hosts (macos-26): a virtual machine of three cores and 7 GB', matches: ({platform = process.platform, cpu, drawnBy}) => /darwin/.test(platform) && /Apple M1/.test(cpu) && !/swiftshader|llvmpipe|software/i.test(drawnBy ?? '')};
+// Who ran it is read in the report, and never in the name of the profile that was asked for. A report that does not say its
+// platform is that of a machine that is told by the rest; one that says another is refused.
+const is = (value, pattern) => typeof value === 'string' && pattern.test(value), node24 = ({node}) => is(node, /^v24\./);
+const SOFTWARE = /swiftshader|llvmpipe|software/i;
+const macM1 = row => is(row.name, /^GitHub-hosted macos-?26$/) && row.cpu === 'Apple M1 (Virtual)' && row.cores === 3 && row.memoryGB === 7 && node24(row) &&
+  (row.platform === undefined || is(row.platform, /^darwin(?: arm64)?$/)) && (row.arch === undefined || row.arch === 'arm64');
+const drawnByM1 = engine => row => macM1(row) && is(row.engine, engine) && is(row.drawnBy, /Apple GPU|ANGLE.*Metal Renderer: Apple/) && !SOFTWARE.test(row.drawnBy);
+const linux = row => is(row.name, /^GitHub-hosted ubuntu/i) && is(row.platform, /^linux(?: x64)?$/) && (row.arch === 'x64' || row.platform === 'linux x64') && node24(row);
+// WebKit says `Apple GPU` of every machine. That one has no graphics processor at all.
+const drawnBySoftware = row => is(row.engine, /^(?:chrome|chromium|firefox) /i) && is(row.drawnBy, SOFTWARE) || is(row.engine, /^(?:webkit(?:gtk)?|minibrowser) /i) && is(row.drawnBy, /^Apple GPU$|swiftshader|llvmpipe|software/i);
+const M1 = {hardware: 'Apple M1, a Mac that GitHub hosts (macos-26): a virtual machine of three cores and 7 GB'};
 
 // A server: ticks and nothing else, and as many worlds as it holds.
 const ticks = (tick95, tick99, start = 250) => each([tick95, tick99, start], ([p95, p99, start]) => ({start, tick: {p95, p99}}));
@@ -30,15 +40,15 @@ const page = ({graphics, cold = 1500, start = 600, resident, away = true}) => {
 };
 
 export const PROFILES = Object.freeze({
-  'headless-m1': {kind: 'headless', name: 'headless-m1', ...M1, fixedAt: '2026-12-24', budget: headless()},
+  'headless-m1': {kind: 'headless', name: 'headless-m1', ...M1, matches: macM1, fixedAt: '2026-12-24', budget: headless()},
   // What a pull request is held to: a shared machine, given three times as much.
-  'headless-ci': {kind: 'headless', name: 'headless-ci', hardware: 'GitHub-hosted ubuntu-latest, x64, Node 24, shared', matches: ({platform = process.platform}) => /linux/.test(platform) && !!process.env.GITHUB_ACTIONS, fixedAt: '2026-12-24', budget: {...headless(3), curve: {bodies: {tick: 7}, rigs: {tick: 7}, cells: {tick: 7}, worlds: {tick: 7}}}},
+  'headless-ci': {kind: 'headless', name: 'headless-ci', hardware: 'GitHub-hosted ubuntu-latest, x64, Node 24, shared', matches: linux, fixedAt: '2026-12-24', budget: {...headless(3), curve: {bodies: {tick: 7}, rigs: {tick: 7}, cells: {tick: 7}, worlds: {tick: 7}}}},
   // What a page is held to without a graphics processor: how many there are of each thing, and no time at all.
-  'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: ({platform = process.platform}) => /linux/.test(platform), fixedAt: '2026-12-24', plan: {width: 480, height: 270, rounds: 1, warm: 10, trouble: {stalled: 20, quiet: 20, seen: 20}, cycles: 6},
+  'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: row => linux(row) && drawnBySoftware(row), fixedAt: '2026-12-24', plan: {width: 480, height: 270, rounds: 1, warm: 10, trouble: {stalled: 20, quiet: 20, seen: 20}, cycles: 6},
     budget: {trouble: {overload: {steps: 5, rush: 1.1}, sleep: {first: 5, rush: 1.1}, context: {lost: 0, excess: 0}, world: {differs: 0}}, away: {first: 5, rush: 1.1}, cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, left: {buffers: 0, textures: 0, programs: 0, vertexArrays: 0, bufferBytes: 0}, wasmGrowth: 0}}},
-  'web-m1-chrome': {kind: 'web', name: 'web-m1-chrome', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({graphics: true, resident: 1.8e9})},
-  'web-m1-firefox': {kind: 'web', name: 'web-m1-firefox', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({resident: 3e9})},
-  'web-m1-safari': {kind: 'web', name: 'web-m1-safari', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({})},
+  'web-m1-chrome': {kind: 'web', name: 'web-m1-chrome', ...M1, matches: drawnByM1(/^chrome /i), fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({graphics: true, resident: 1.8e9})},
+  'web-m1-firefox': {kind: 'web', name: 'web-m1-firefox', ...M1, matches: drawnByM1(/^firefox /i), fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({resident: 3e9})},
+  'web-m1-safari': {kind: 'web', name: 'web-m1-safari', ...M1, matches: drawnByM1(/^Safari /i), fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({})},
   // An application that owns the screen: larger, finer, in the view that the system lends.
-  'desktop-m1': {kind: 'desktop', name: 'desktop-m1', ...M1, hardware: M1.hardware + ', in the WKWebView of an application', fixedAt: '2026-12-24', plan: {width: 1920, height: 1080, quality: 'high'}, budget: page({cold: 2500, start: 1000, away: false})},
+  'desktop-m1': {kind: 'desktop', name: 'desktop-m1', ...M1, matches: drawnByM1(/^WKWebView$/), hardware: M1.hardware + ', in the WKWebView of an application', fixedAt: '2026-12-24', plan: {width: 1920, height: 1080, quality: 'high'}, budget: page({cold: 2500, start: 1000, away: false})},
 });

@@ -2,17 +2,17 @@
 //
 // The headless side of the load budgets: every axis that has something to do without a picture, at one, two and four times, and
 // what is left after twelve worlds that were opened and closed. Prints one JSON report. With a profile, exit code 1 when a limit
-// is exceeded. With a budget in a file, the corpus of falling bodies alone is held to it, as it was before there were profiles.
+// is exceeded and 2 when it is not the machine that the profile names. With a budget in a file, the corpus of falling bodies alone is held to it, as it was before there were profiles.
 import {readFileSync} from 'node:fs';
 import {cpus, totalmem} from 'node:os';
 import {createWorld} from '@this-rs/3d/world';
 import {SCALES, corpusCounts, loadCorpus} from './corpus.mjs';
 import {AXES, COUNT, openLoad} from './loads.mjs';
-import {curveOf, gate, growth, judge, ledger, measureLoad, measureResidency, measureRun, middleOf} from './measure.mjs';
+import {curveOf, gate, growth, judge, ledger, measureLoad, measureResidency, measureRun, middleOf, qualificationExit} from './measure.mjs';
 import {PROFILES} from './profiles.mjs';
 
 const args = process.argv.slice(2), told = name => args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3), file = args.find(arg => !arg.startsWith('--')), collect = globalThis.gc, heap = collect ? () => { collect(); return process.memoryUsage().heapUsed; } : undefined;
-const machine = {node: process.version, platform: process.platform + ' ' + process.arch, cpu: cpus()[0].model.trim(), cores: cpus().length, memoryGB: Math.round(totalmem() / 2 ** 30), gc: Boolean(collect)};
+const machine = {name: process.env.GITHUB_ACTIONS ? 'GitHub-hosted ' + (process.env.ImageOS ?? 'runner') : 'local', node: process.version, platform: process.platform + ' ' + process.arch, cpu: cpus()[0].model.trim(), cores: cpus().length, memoryGB: Math.round(totalmem() / 2 ** 30), gc: Boolean(collect)};
 
 if (file) {
   const budget = JSON.parse(readFileSync(file, 'utf8')), rows = [];
@@ -27,7 +27,7 @@ if (file) {
 }
 
 const name = told('profile'), profile = name ? PROFILES[name] : null, fault = told('fault'), ticks = Number(told('ticks') ?? 600), rounds = Number(told('rounds') ?? 3), wanted = told('axis')?.split(',') ?? Object.keys(AXES).filter(axis => !AXES[axis].drawn);
-if (name && !profile) throw new Error('No profile ' + name + ': ' + Object.keys(PROFILES).join(', '));
+if (name && profile?.kind !== 'headless') throw new Error('No headless profile ' + name + ': ' + Object.keys(PROFILES).join(', '));
 const report = {...machine, ...(fault ? {fault} : {})}, turn = () => new Promise(done => setImmediate(done));
 // The physics is compiled once for all: its first world is told apart.
 { const since = performance.now(); (await createWorld(loadCorpus(1))).dispose(); report.engine = {start: performance.now() - since}; }
@@ -49,4 +49,4 @@ report.curve = curveOf(report, wanted);
 report.memory = {resident: process.memoryUsage().rss};
 if (profile) report.verdict = judge(report, profile, {matches: profile.matches(machine)});
 console.log(JSON.stringify(report, (_, value) => typeof value === 'number' && !Number.isInteger(value) ? Math.round(1000 * value) / 1000 : value, 1));
-if (report.verdict?.verdict === 'fail') process.exitCode = 1;
+if (profile) process.exitCode = qualificationExit([report.verdict], {qualify: true});
