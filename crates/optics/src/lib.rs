@@ -7,7 +7,7 @@ pub mod gpu;
 mod scissor;
 pub use color::{ColorRenderer, render_json_with_samples};
 #[cfg(not(target_arch = "wasm32"))]
-pub use scene::PreparedCpuHighDetailAssets;
+pub use scene::{PreparedCpuHighDetailAssets, PreparedCpuMipAssets};
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
 mod air;
@@ -36,6 +36,9 @@ mod approved;
 
 use scene::Scene;
 use trace::Ray;
+
+// Internal admission probe on the exact primary sample; no secondary-path claim.
+type PrimaryCheck<'a> = dyn FnMut(&Scene, trace::Hit, [Ray; 2]) -> Result<(), String> + 'a;
 
 /// Raw, unfiltered primary-surface evidence, row-major from the top left.
 /// Linear RGB is the spatial sample average and can exceed one. Depth, IDs
@@ -282,7 +285,9 @@ impl Scene {
         height: u32,
         previous: Option<&Self>,
         samples: u32,
-    ) -> (Frame, Vec<f32>) {
+        mut check: Option<&mut PrimaryCheck<'_>>,
+        mip: Option<&texture::mipmap::MipPyramid>,
+    ) -> Result<(Frame, Vec<f32>), String> {
         let n = (width * height) as usize;
         let mut frame = Frame::empty(width, height);
         let mut history_mask = vec![0.; n];
@@ -290,6 +295,28 @@ impl Scene {
         let cy = f64::from(height) * 0.5;
         let view = self.view(width, height);
         let primary = |px, py| self.primary(px, py, view);
+        let mut sees = |ray: Ray, hit: Option<trace::Hit>, place: [u32; 3], px, py| {
+            let beside = || self.beside(px, py, [place[0], place[1]], view);
+            // Evaluate the same native neighbours at most once for this checked sample.
+            if let Some(h) = hit.filter(|_| check.is_some() || mip.is_some()) {
+                let neighbours = beside();
+                if let Some(probe) = check.as_deref_mut() {
+                    probe(self, h, neighbours)?;
+                }
+                let primary = mip
+                    .map(|m| self.primary_mip_seen(h, ray.direction, neighbours, m))
+                    .transpose()?;
+                Ok::<_, String>(self.sees_with_primary_surface(
+                    ray,
+                    hit,
+                    place,
+                    || neighbours,
+                    primary,
+                ))
+            } else {
+                Ok(self.sees(ray, hit, place, beside))
+            }
+        };
         for y in 0..height {
             for x in 0..width {
                 let px = f64::from(x) + 0.5 - cx + self.aside[0];
@@ -305,15 +332,12 @@ impl Scene {
                         let (subray, _, subhit) = primary(px + dx, py + dy);
                         uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
                         let place = [x, y, k as u32 + 1];
-                        sum += self.sees(subray, subhit, place, || {
-                            self.beside(px + dx, py + dy, [x, y], view)
-                        });
+                        sum += sees(subray, subhit, place, px + dx, py + dy)?;
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
                 if samples == 1 {
-                    let beside = || self.beside(px, py, [x, y], view);
-                    let light = self.sees(ray, hit, [x, y, 0], beside);
+                    let light = sees(ray, hit, [x, y, 0], px, py)?;
                     frame.color[i] = light.as_vec3().to_array();
                 }
                 let Some(hit) = hit else {
@@ -348,7 +372,7 @@ impl Scene {
                 }
             }
         }
-        (frame, history_mask)
+        Ok((frame, history_mask))
     }
 }
 
@@ -511,6 +535,63 @@ impl Renderer {
         reset: bool,
         samples: u32,
     ) -> Result<Vec<u8>, String> {
+        self.render_with_primary_check(source, width, height, history_weight, reset, samples, None)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal checked renderer entry, same parameters and one probe"
+    )]
+    fn render_with_primary_check(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+        check: Option<&mut PrimaryCheck<'_>>,
+    ) -> Result<Vec<u8>, String> {
+        self.render_primary_impl(
+            source,
+            width,
+            height,
+            history_weight,
+            reset,
+            samples,
+            check,
+            None,
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn render_with_primary_mip(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        mip: &texture::mipmap::MipPyramid,
+    ) -> Result<Vec<u8>, String> {
+        // A fresh prepared catalogue renderer is the only public caller.
+        self.render_primary_impl(source, width, height, 0., true, samples, None, Some(mip))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "same native renderer options and primary checks"
+    )]
+    fn render_primary_impl(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        history_weight: f32,
+        reset: bool,
+        samples: u32,
+        check: Option<&mut PrimaryCheck<'_>>,
+        mip: Option<&texture::mipmap::MipPyramid>,
+    ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
@@ -521,10 +602,26 @@ impl Renderer {
         let mut scene = Scene::parse_with_assets(source, &mut self.meshes, self.assets.as_ref())?;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;
-        if reset {
-            self.memory.clear();
+        if let Some(mip) = mip {
+            scene.admit_primary_mip(mip)?;
         }
-        scene.moment(self.seconds, &mut self.memory);
+        // Only a checked path can refuse within trace. Stage effects memory so
+        // that a rejected sample cannot partially commit a trail or reset.
+        let mut staged = (check.is_some() || mip.is_some()).then(|| {
+            if reset {
+                layers::Memory::default()
+            } else {
+                self.memory.clone()
+            }
+        });
+        if let Some(memory) = &mut staged {
+            scene.moment(self.seconds, memory);
+        } else {
+            if reset {
+                self.memory.clear();
+            }
+            scene.moment(self.seconds, &mut self.memory);
+        }
         let same_size = self
             .last
             .as_ref()
@@ -533,8 +630,11 @@ impl Renderer {
             .scene
             .as_ref()
             .filter(|s| !reset && same_size && self.last_samples == samples && scene.compatible(s));
-        let (frame, mask) = scene.trace(width, height, previous, samples);
+        let (frame, mask) = scene.trace(width, height, previous, samples, check, mip)?;
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
+        if let Some(memory) = staged {
+            self.memory = memory;
+        }
         self.last_samples = samples;
         let look = scene.air.look;
         let bytes = if scene.post.draws() {
@@ -552,3 +652,6 @@ impl Renderer {
         Ok(bytes)
     }
 }
+
+#[cfg(test)]
+mod primary_footprint_tests;

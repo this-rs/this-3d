@@ -36,7 +36,7 @@ mod static_texture_budget;
 #[path = "unrendered.rs"]
 mod unrendered;
 #[cfg(not(target_arch = "wasm32"))]
-pub use static_assets::PreparedCpuHighDetailAssets;
+pub use static_assets::{PreparedCpuHighDetailAssets, PreparedCpuMipAssets};
 pub use static_assets::{PreparedStaticAssets, StaticAsset};
 
 /// Traceable objects: every node (256) or, for an instanced node, each of its

@@ -459,6 +459,129 @@ impl Scene {
         let skin = &self.skins[usize::from(object.surface.skin?)];
         skin.seen(object, &h.contact(), h.point, d)
     }
+    /// UV change of each native neighbouring ray on this exact primary mesh
+    /// triangle, extended only as a local differential across its edge.
+    /// No hit/UV from a different owner. This is not a coverage calculation.
+    pub(crate) fn primary_uv_footprint(
+        &self,
+        h: Hit,
+        neighbours: [Ray; 2],
+    ) -> Result<[glam::DVec2; 2], String> {
+        let object = &self.objects[h.object];
+        if !matches!(object.shape, Shape::Mesh) {
+            return Err("mipmap footprint requires a mesh chart".into());
+        }
+        let chart = object
+            .chart(&h.contact(), h.point)
+            .ok_or("mipmap footprint requires UV coordinates")?;
+        let lengths = chart.du.length() * chart.dv.length();
+        let rank = chart.du.cross(chart.dv).length();
+        if !chart.uv.is_finite()
+            || !lengths.is_finite()
+            || !rank.is_finite()
+            || lengths <= 0.
+            || rank <= 1e-12 * lengths
+        {
+            return Err("mipmap footprint requires a nondegenerate UV chart".into());
+        }
+        let mut delta = [glam::DVec2::ZERO; 2];
+        for (out, ray) in delta.iter_mut().zip(neighbours) {
+            // Perspective neighbours are not normalized by Scene::beside.
+            let scale = ray.direction.length() * h.outward.length();
+            let denom = ray.direction.dot(h.outward);
+            if !scale.is_finite()
+                || scale <= 0.
+                || !denom.is_finite()
+                || denom.abs() <= 1e-10 * scale
+            {
+                return Err("mipmap footprint neighbour is grazing".into());
+            }
+            let t = (h.point - ray.origin).dot(h.outward) / denom;
+            if !t.is_finite() || t <= 0. {
+                return Err("mipmap footprint has no forward plane intersection".into());
+            }
+            let change = ray.origin + ray.direction * t - h.point;
+            *out = glam::DVec2::new(chart.du.dot(change), chart.dv.dot(change));
+            if !out.is_finite() {
+                return Err("mipmap footprint is nonfinite".into());
+            }
+        }
+        Ok(delta)
+    }
+    /// Validate the complete narrow profile before tracing. With exactly one
+    /// opaque matte mesh and no effects, no secondary colour ray can sample a
+    /// mip texture without a differential. The catalogue itself is opaque.
+    pub(crate) fn admit_primary_mip(
+        &self,
+        mip: &crate::texture::mipmap::MipPyramid,
+    ) -> Result<(), String> {
+        if self.objects.len() != 1
+            || !self.effects.is_empty()
+            || self.post.draws()
+            || !self.unrendered.is_empty()
+        {
+            return Err(
+                "CPU mip profile requires one mesh and no effects/unrendered fields".into(),
+            );
+        }
+        let object = &self.objects[0];
+        let m = &object.surface;
+        if !matches!(object.shape, Shape::Mesh)
+            || m.metal != 0.
+            || m.transmit != 0.
+            || m.opacity != 1.
+        {
+            return Err("CPU mip profile requires opaque matte mesh".into());
+        }
+        let skin = m
+            .skin
+            .and_then(|k| self.skins.get(usize::from(k)))
+            .ok_or("CPU mip profile requires its prepared base texture")?;
+        if !skin.base.as_ref().is_some_and(|t| mip.is_base(t))
+            || skin.fades()
+            || skin.holed()
+            || skin.triplanar.is_some()
+            || skin.emissive.is_some()
+            || skin.roughness.is_some()
+            || skin.metallic.is_some()
+            || skin.relief.is_some()
+            || skin.layers != Layers::NONE
+        {
+            return Err("CPU mip profile requires its exact baseColor alone".into());
+        }
+        Ok(())
+    }
+
+    /// Sample actual authored UV and the checked native per-sample footprint.
+    /// Failure is distinct from a hole or ordinary material with no skin.
+    pub(crate) fn primary_mip_seen(
+        &self,
+        h: Hit,
+        d: V,
+        neighbours: [Ray; 2],
+        mip: &crate::texture::mipmap::MipPyramid,
+    ) -> Result<Seen, String> {
+        let object = &self.objects[h.object];
+        let contact = h.contact();
+        let skin = object
+            .surface
+            .skin
+            .and_then(|k| self.skins.get(usize::from(k)))
+            .ok_or("CPU mip primary lacks prepared material")?;
+        if !skin.base.as_ref().is_some_and(|t| mip.is_base(t)) {
+            return Err("CPU mip primary texture identity mismatch".into());
+        }
+        let chart = object
+            .chart(&contact, h.point)
+            .ok_or("CPU mip primary has no UV")?;
+        let delta = self.primary_uv_footprint(h, neighbours)?;
+        let base = mip
+            .sample_uv(chart.uv, delta)
+            .ok_or("CPU mip primary footprint invalid")?;
+        skin.seen_with_base(object, &contact, h.point, d, Some(base))
+            .ok_or_else(|| "CPU mip primary surface could not be sampled".into())
+    }
+
     /// What a curved surface turns by from a pixel to those beside it, along the axes of the view: the most of it. A page
     /// makes a surface rougher by that, so that a highlight narrower than a pixel does not come and go.
     fn bend(&self, h: &Hit, beside: impl FnOnce() -> [Ray; 2]) -> f64 {
@@ -774,8 +897,19 @@ impl Scene {
         place: [u32; 3],
         beside: impl FnOnce() -> [Ray; 2],
     ) -> V {
+        self.sees_with_primary_surface(ray, hit, place, beside, None)
+    }
+
+    pub(crate) fn sees_with_primary_surface(
+        &self,
+        ray: Ray,
+        hit: Option<Hit>,
+        place: [u32; 3],
+        beside: impl FnOnce() -> [Ray; 2],
+        primary: Option<Seen>,
+    ) -> V {
         let light = match hit {
-            Some(hit) => self.shade(ray, hit, place, beside),
+            Some(hit) => self.shade(ray, hit, place, beside, primary),
             None => self.air.sky.light(ray.direction),
         };
         let slant = ray.direction.dot(self.camera.forward);
@@ -798,7 +932,14 @@ impl Scene {
     /// `place` tells one ray from the next: the facets of rough clear bodies
     /// are drawn from it. `beside` are the rays of the pixels next to it, of
     /// any length.
-    fn shade(&self, ray: Ray, hit: Hit, place: [u32; 3], beside: impl FnOnce() -> [Ray; 2]) -> V {
+    fn shade(
+        &self,
+        ray: Ray,
+        hit: Hit,
+        place: [u32; 3],
+        beside: impl FnOnce() -> [Ray; 2],
+        primary: Option<Seen>,
+    ) -> V {
         // The clipped segment starts at the near plane. Keep hit.t measured
         // from the eye for the external depth guide.
         let start = self.camera.near / ray.direction.dot(self.camera.forward);
@@ -813,7 +954,16 @@ impl Scene {
             straight: true,
         };
         let way = Way::from(place);
-        self.radiance(ray.direction, clipped, BOUNCES, 1., way, trip, bend)
+        self.radiance(
+            ray.direction,
+            clipped,
+            BOUNCES,
+            1.,
+            way,
+            trip,
+            bend,
+            primary,
+        )
     }
 
     #[expect(
@@ -829,8 +979,9 @@ impl Scene {
         way: Way,
         trip: Trip,
         bend: f64,
+        primary: Option<Seen>,
     ) -> V {
-        let seen = self.seen(&h, d);
+        let seen = primary.or_else(|| self.seen(&h, d));
         let m = match &seen {
             Some(seen) => &seen.surface,
             None => &self.objects[h.object].surface,
@@ -868,7 +1019,9 @@ impl Scene {
             };
             let next = self.hit(ray, BIAS, f64::INFINITY);
             let light = match next {
-                Some(next) => self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0.),
+                Some(next) => {
+                    self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0., None)
+                }
                 None if side < 0. || inside || sun => self.air.sky.light(dir),
                 None => self.air.sky.even(dir),
             };
@@ -1368,6 +1521,7 @@ mod tests {
                         straight: true,
                     },
                     0.,
+                    None,
                 )
                 .x
                 .ln()
