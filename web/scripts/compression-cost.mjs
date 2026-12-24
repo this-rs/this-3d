@@ -12,24 +12,16 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync} from 'node:zlib';
 import {expandGlb} from '../authoring/glb-expand.js';
-import {cookStaticMeshGlb} from '../authoring/mesh-asset.js';
 import {makeProfileRig} from '../examples/loaded-glb-profile/rig.mjs';
 import {inspectLocalGlb} from '../src/asset-catalog.js';
 import {machine} from '../support/machine.mjs';
+import {relief} from '../support/relief.mjs';
 
 const tools = resolve(process.argv[2] ?? ''), need = createRequire(join(tools, 'here.js')), staging = mkdtempSync(join(tmpdir(), 'this-3d-codecs-'));
 const middle = list => [...list].sort((a, b) => a - b)[list.length >> 1];
 /** The middle one of fifteen, once it has been compiled. */
 async function cost(work) { const took = []; for (let k = 0; k < 20; k++) { const since = performance.now(); await work(); if (k >= 5) took.push(performance.now() - since); } return middle(took); }
 
-/** A ball in relief of `n` by `m` sides, the size of a head. */
-function relief(n, m) {
-  const positions = [], faces = [], far = (up, turn) => .2 * (1 + .12 * Math.sin(5 * turn) * Math.sin(up) ** 3 + .05 * Math.sin(17 * up) * Math.cos(9 * turn) * Math.sin(up)), at = (j, i) => 1 + (j - 1) * n + i % n;
-  const point = (j, i) => { const [up, turn] = [Math.PI * j / m, 2 * Math.PI * i / n], r = far(up, turn); return [r * Math.sin(up) * Math.sin(turn), r * Math.cos(up), r * Math.sin(up) * Math.cos(turn)]; };
-  positions.push(point(0, 0)); for (let j = 1; j < m; j++) for (let i = 0; i < n; i++) positions.push(point(j, i)); positions.push(point(m, 0));
-  for (let i = 0; i < n; i++) { faces.push([0, at(1, i), at(1, i + 1)]); for (let j = 1; j < m - 1; j++) faces.push([at(j, i), at(j + 1, i), at(j + 1, i + 1)], [at(j, i), at(j + 1, i + 1), at(j, i + 1)]); faces.push([at(m - 1, i), positions.length - 1, at(m - 1, i + 1)]); }
-  return cookStaticMeshGlb({positions, faces: faces.map(vertices => ({vertices}))});
-}
 const models = [['relief, no texture', relief(64, 99)], ['relief, no texture', relief(128, 197)], ['cloth of eight bones, a clip and a texture', (made => made.bytes ?? made)(makeProfileRig())]].map(([name, bytes]) => [name, Buffer.from(bytes)]);
 
 /** What a file has in it, as arrays. */

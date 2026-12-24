@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene levels figure load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -66,6 +66,10 @@ jobs:
           cargo build --locked --quiet -p this-3d-native-world --example one-scene
           cd web
           THIS_3D_NATIVE_HOST="$PWD/../target/debug/examples/one-scene" node scripts/one-scene-browser.mjs blink gecko webkit --gpu
+      - name: From how far a coarser level may stand for a model, and what a row of them costs with its levels and without
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'levels')) }}
+        working-directory: web
+        run: node scripts/level-distances.mjs blink gecko webkit --gpu
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
         with:
