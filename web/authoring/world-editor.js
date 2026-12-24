@@ -11,7 +11,7 @@ const SOURCES=['mesh','primitive','asset'];
 // What a node may say of itself besides its name, its parent and its transform.
 const NODE_FIELDS=[...SCENE_TABLE.fields.node.split(' ')].filter(field=>!['id','parent',...TRANSFORM].includes(field));
 const COMPONENTS={body:'bodies',actor:'actors',path:'paths'};
-const WORLD_FIELDS=['seed','gravity','terrain'], SCENE_FIELDS=['title','caption','camera','environment','post','effectLimits'];
+const SIMULATION_FIELDS=['gravity','terrain','solver'], WORLD_FIELDS=['seed',...SIMULATION_FIELDS], SCENE_FIELDS=['title','caption','camera','environment','post','effectLimits'];
 
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const freeze=value=>{
@@ -263,7 +263,7 @@ const COMMANDS={
   setWorld:{fields:WORLD_FIELDS,run(draft,command){
     if(!WORLD_FIELDS.some(field=>field in command))return ['','expected at least one of '+WORLD_FIELDS.join(', ')];
     write(draft,['seed'],command);
-    write(draft.simulation,['gravity','terrain'],command);
+    write(draft.simulation,SIMULATION_FIELDS,command);
   }},
   setScene:{fields:SCENE_FIELDS,run(draft,command){
     if(!SCENE_FIELDS.some(field=>field in command))return ['','expected at least one of '+SCENE_FIELDS.join(', ')];
@@ -319,7 +319,7 @@ function changesBetween(before,after){
   compare('effect',before.scene.effects,after.scene.effects);
   compareNameless('light','scene.lights',before.scene.lights,after.scene.lights);
   compareFields('world',['seed'],before,after);
-  compareFields('world',['gravity','terrain'],before.simulation,after.simulation);
+  compareFields('world',SIMULATION_FIELDS,before.simulation,after.simulation);
   compareFields('scene',SCENE_FIELDS,before.scene,after.scene);
   return out;
 }

@@ -46,6 +46,10 @@ Anything else is a document: `nodes`, `links`, `bends`, `faces`, `air`,
   over it. The wind is one velocity, or one for each face.
 - **Contact.** Nodes that no link joins are beads of a `radius`. Two that would
   meet within a tick are kept from it, without a bounce, and rub (`friction`).
+  Each pass limits the accumulated tangential impulse to the friction
+  coefficient times the current normal impulse. When another contact takes
+  the load, the first one gives up its grip. This also applies to a bead
+  in contact with a World body.
   A sheet whose beads have a radius of nearly half a link (0.45 of one in the
   tests) never goes through itself.
 - **Breaking.** A link breaks at the end of the tick in which its stretch first
@@ -70,7 +74,9 @@ order). `forces` hold for the tick, `impulses` are given in the middle of it,
 - **`ahead(input)`** says at what speeds the nodes are about to set out, before
   any impulse: whoever keeps them from something needs to know that, and
   nothing changes. The `step` that follows with the same input takes up where
-  it left.
+  it left. If any mid-step impulse is nonzero and the lattice has bead
+  contact, the solver checks the new velocities for contacts again before
+  moving the nodes. This costs a second search on those ticks.
 - **`rebase(by)`** tells every place from another zero.
 
 ## Every joule and every newton-second
@@ -117,6 +123,7 @@ too, 800 ticks and a tear later.
 | Tearing | The work done on a link that parts slowly is its toughness; a mass thrown at the end of one tears it if it has that much energy | 0.03001 J for 0.03; six in line, one parts and takes 1.026 of its own; thrown at 0.97 of the toughness it holds, at 1.03 it parts, at two stiffnesses |
 | A fold | Work of a constant moment beyond what the bend bears | what it keeps, to 1e-12; what that took, to 5e-5 J |
 | Contact | Two beads off centre: no bounce, the slip loses `friction` times as much, momentum kept; two hundred pairs at up to 30 m/s, each as if alone; a strip that heaps up on itself, looked at edge by triangle | to 1e-12; 84 met, to 1e-9 m; never nearer than 0.986 of two radii, and never through itself |
+| Mid-step collision | Two 1 kg beads, 5 cm radii, 20 cm apart. The first gets 30 N·s before a 10 ms drift. | 10 cm apart with speeds of 20 and 10 m/s. 450 J supplied and 200 J dissipated. |
 | Momentum | Direct sums | within 1e-13 over 3,000 ticks, free; force × time + `impulse` within 1e-12, hung |
 | Every joule | All of the above in one run of 1.5 s | 3.7e-12 J unaccounted for of 9.46 J moved; the error of the scheme, told apart, a quarter at half the step; what a damper took, against the closed form: 2.2e-4, 5.5e-5, 1.4e-5, 3.4e-6 J |
 | A piece that leaves | A twin that keeps it | the rest does not notice, to the bit; what it took along is what it had |
@@ -134,6 +141,11 @@ two virtual cores of an Intel Xeon at 2.10 GHz, Node 22. **M1**: an Apple M1 len
 by GitHub (virtual, macOS 26), Node 24, run
 [51239373562](https://github.com/this-rs/this-3d/actions/runs/51239373562).
 Nothing here uses more than one core.
+
+The solvers reuse three arrays for step rollback (72 bytes per node in
+total) and skip the rupture scan when no link can break. The JavaScript
+solver also reuses the contact grid. Only its bucket heads need clearing
+before the next search, since each grid entry is written before insertion.
 
 | One tick of a sheet | JavaScript, Xeon | JavaScript, M1 | Rust, Xeon | Rust, M1 |
 | --- | --- | --- | --- | --- |

@@ -65,6 +65,8 @@ jobs:
           cargo check --locked -p this-3d-lattice --target wasm32-unknown-unknown
           node scripts/check-lattice-parity.mjs
           cargo run --release --locked --quiet -p this-3d-lattice --example lattice_cost
+      - name: Static beam responses in Rust and JavaScript
+        run: node scripts/check-structures-parity.mjs
       - name: The tray of liquids, natively and as in JavaScript
         run: |
           cargo fmt -p this-3d-liquid -- --check

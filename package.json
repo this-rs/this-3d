@@ -306,6 +306,10 @@
       "types": "./web/src/porous-coupon.d.ts",
       "import": "./web/src/porous-coupon.js"
     },
+    "./structures": {
+      "types": "./web/src/structures.d.ts",
+      "import": "./web/src/structures.js"
+    },
     "./spring-lattice": {
       "types": "./web/src/spring-lattice.d.ts",
       "import": "./web/src/spring-lattice.js"

@@ -331,3 +331,14 @@ test('the search for the commands at fault is bounded, on a batch of any size',(
   const [lost]=half.validate(Array.from({length:MAX_COMMANDS},(_,i)=>({kind:'addEntity',node:{id:'late'+i,primitive:box(1,1,1)}}))).findings;
   deepEqual(lost,{command:null,path:'document',message:'nodes: expected at most 256 entries'});
 });
+
+test('the rigid solver profile is a reversible, validated document edit',()=>{
+  const editor=createWorldEditor(workshop);
+  const added=editor.commit(editor.revision,[{kind:'setWorld',solver:'precision'}]);
+  deepEqual(added.changes,[{kind:'world',id:'solver',change:'added'}]);
+  equal(editor.snapshot().simulation.solver,'precision');
+  editor.commit(editor.revision,[{kind:'setWorld',solver:null}]);
+  ok(!Object.hasOwn(editor.snapshot().simulation,'solver'));
+  editor.undo(editor.revision);
+  equal(editor.snapshot().simulation.solver,'precision');
+});

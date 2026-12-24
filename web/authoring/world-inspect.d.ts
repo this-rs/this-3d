@@ -48,7 +48,28 @@ export type TouchingPairs = {
   truncated: boolean;
 };
 
+export type RigidMomentum = {
+  /** Linear momentum in kg·m/s, in world axes. */
+  linearMomentum: [number,number,number];
+  /** Spin plus orbital angular momentum about the document origin, kg·m²/s. */
+  angularMomentum: [number,number,number];
+};
+/** Joules for all live dynamic bodies, including host copies. Centres use document coordinates. */
+export type RigidEnergy = RigidMomentum & {
+  tick: number;
+  translationJ: number;
+  rotationJ: number;
+  potentialJ: number;
+  totalJ: number;
+  bodies: (RigidMomentum & {id:string; generation:number; center:[number,number,number]; translationJ:number; rotationJ:number; potentialJ:number})[];
+};
+/** Same population on adjacent ticks. Throws for external torques. Residual includes unmeasured work. */
+export function rigidEnergyChange(before:RigidEnergy,receipt:TickReceipt,after:RigidEnergy): {
+  changeJ:number;forceWorkJ:number;motorWorkJ:number;residualJ:number;
+};
+
 export type CaptureRequest = {
+  energy?: boolean;
   entities?: boolean;
   contacts?: boolean;
   /** What the solver did with each contact, for a world created with `contacts: true`. */
@@ -60,6 +81,7 @@ export type CaptureRequest = {
 export type Capture = {
   status: 'ok';
   tick: number;
+  energy?: RigidEnergy;
   entities?: InspectedEntity[];
   contacts?: TouchingPairs;
   solver?: WorldContacts;

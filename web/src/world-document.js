@@ -1,7 +1,7 @@
 // A world document and what admits it: the source of a world as plain data,
 // judged without any physics. `createWorld` applies this very admission, and a
 // tool that edits documents needs nothing else of the engine.
-import {isRotation,validateCollisionGroups,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint} from './rigid-admission.js';
+import {isRotation,validateCollisionGroups,validateBodyMotion,validateMaterial,validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateRigidShape,validateSphericalJoint} from './rigid-admission.js';
 import {placed} from './document-place.js';
 import {isSceneId,validateSceneV2} from './scene-schema.js';
 import {MAX_SURFACES,readSurface} from './surfaces.js';
@@ -31,7 +31,9 @@ export function normalizeWorldDocument(source,assetCatalog){
   validateSceneV2(source.scene,{assetCatalog});
   const sceneNodes=new Map(source.scene.nodes.map(n=>[n.id,n]));
   const sim=source.simulation??{};
-  object(sim,['gravity','belowWorld','actors','bodies','joints','paths','terrain','surfaces'],'simulation');
+  object(sim,['gravity','solver','belowWorld','actors','bodies','joints','paths','terrain','surfaces'],'simulation');
+  const solver=sim.solver===undefined?'standard':sim.solver;
+  if(solver!=='standard'&&solver!=='precision')throw new TypeError('Expected solver standard or precision');
   // A body lower than this has left the world.
   const belowWorld=sim.belowWorld??-4;
   if(!finite(belowWorld,-1e6,0))throw new TypeError('belowWorld is a height in metres from -1000000 to 0');
@@ -63,7 +65,7 @@ export function normalizeWorldDocument(source,assetCatalog){
     entityIds.add(a.id);
   }));
   bodies.forEach((b,at)=>placed('simulation.bodies['+at+']',b?.id,()=>{
-    object(b,['id','mode','shape','velocity','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox','canSleep'],'body');
+    object(b,['id','mode','shape','velocity','spin','linearDamping','angularDamping','density','friction','restitution','collisionGroups','sensor','transit','activation','resizeBox','canSleep'],'body');
     if(b.canSleep!==undefined&&(b.canSleep!==false||b.mode!=='dynamic'))throw new TypeError('canSleep is false on a dynamic body, or absent');
     if(entityIds.has(b.id)||!sceneNodes.has(b.id)||sceneNodes.get(b.id).parent!==undefined||
        !BODY_MODES.includes(b.mode))throw new TypeError('Invalid body '+b.id);
@@ -124,6 +126,8 @@ export function normalizeWorldDocument(source,assetCatalog){
     colliderCount+=b.shape.kind==='surface'?1:validateRigidShape(b.shape,{
       fixedConvex:b.mode==='fixed'&&b.sensor===undefined&&b.velocity===undefined,
     }).parts.length;
+    validateMaterial(b);
+    validateBodyMotion(b,b.mode==='dynamic');
     if(colliderCount>MAX_COLLIDERS)throw new RangeError('World collision proxy budget exceeded');
     entityIds.add(b.id);bodySpecs.set(b.id,b);
   }));
@@ -204,7 +208,7 @@ export function normalizeWorldDocument(source,assetCatalog){
        !ix.length||ix.length%3||!ix.every(x=>int(x,0,v.length/3-1)))throw new TypeError('Invalid terrain mesh');
     terrain={vertices:Float32Array.from(v),triangles:Uint32Array.from(ix)};
   });
-  return {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount};
+  return {sceneNodes,actors,bodies,paths,joints,gravity,solver,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount};
 }
 export const validateJoint=(j,poses)=>j.kind==='revolute'?validateRevoluteJoint(j.anchorA,j.anchorB,j.axisA,j.axisB,...poses)
   :j.kind==='prismatic'?validatePrismaticJoint(j.anchorA,j.anchorB,j.axis,j.limits,...poses)

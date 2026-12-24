@@ -258,6 +258,41 @@ fn revolute_preflight_rejects_bad_axis_frames_and_unsupported_constraints() {
 }
 
 #[test]
+fn solver_and_initial_motion_follow_the_world_document_contract() {
+    for profile in [json!("precision"), json!("standard")] {
+        let mut d = document();
+        let sim = &mut d["world"]["simulation"];
+        sim["solver"] = profile;
+        sim["bodies"][0]["spin"] = json!([0, 0, 5]);
+        sim["bodies"][0]["linearDamping"] = json!(0.7);
+        sim["bodies"][0]["angularDamping"] = json!(0.3);
+        run(&serde_json::to_vec(&d).unwrap()).unwrap();
+    }
+    for invalid in [
+        json!("precise"),
+        json!(null),
+        json!(4),
+        json!({"precision":null}),
+    ] {
+        let mut d = document();
+        d["world"]["simulation"]["solver"] = invalid;
+        assert!(run(&serde_json::to_vec(&d).unwrap()).is_err());
+    }
+    for (index, field, invalid) in [
+        (0, "linearDamping", json!(-0.1)),
+        (0, "angularDamping", json!(1001)),
+        (0, "spin", json!([0, 1001, 0])),
+        (1, "spin", json!([1, 0, 0])),
+        (2, "linearDamping", json!(0)),
+    ] {
+        rejected(
+            |d| d["world"]["simulation"]["bodies"][index][field] = invalid,
+            "Invalid dynamic body spin or damping",
+        );
+    }
+}
+
+#[test]
 fn initial_velocity_is_bounded_by_speed_like_the_web_runtime() {
     // The limit is on the norm: each component alone may reach it.
     for velocity in [

@@ -138,9 +138,32 @@ enum Primitive {
     Box { width: f64, height: f64, depth: f64 },
     Sphere { radius: f64 },
 }
+#[derive(Default, Deserialize)]
+#[serde(try_from = "String")]
+enum Solver {
+    #[default]
+    Standard,
+    Precision,
+}
+
+// A string in the shared document. Serde also accepts tagged objects for
+// unit variants by default, which the Web reader rejects.
+impl TryFrom<String> for Solver {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "standard" => Ok(Self::Standard),
+            "precision" => Ok(Self::Precision),
+            _ => Err("Expected solver standard or precision"),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Simulation {
+    #[serde(default)]
+    solver: Solver,
     #[serde(default = "gravity")]
     gravity: [f64; 3],
     /// A body that may fall and is lower than this has left the world.
@@ -204,6 +227,12 @@ pub(crate) struct Body {
     shape: Shape,
     #[serde(default, deserialize_with = "present_array")]
     velocity: Option<[f64; 3]>,
+    #[serde(default, deserialize_with = "present_array")]
+    spin: Option<[f64; 3]>,
+    #[serde(default, rename = "linearDamping", deserialize_with = "present_value")]
+    linear_damping: Option<f64>,
+    #[serde(default, rename = "angularDamping", deserialize_with = "present_value")]
+    angular_damping: Option<f64>,
     #[serde(default = "density")]
     density: f64,
     #[serde(default = "friction")]
@@ -690,6 +719,22 @@ impl Document {
                     "Native canSleep is false on a dynamic body, or absent",
                 ));
             }
+            // Reserved bodies take their initial spin from the birth command.
+            if (b.spin.is_some() || b.linear_damping.is_some() || b.angular_damping.is_some())
+                && (b.mode != Mode::Dynamic
+                    || b.activation.is_some()
+                    || !within(b.spin.unwrap_or_default(), -host::MAX_SPIN, host::MAX_SPIN)
+                    || !within(
+                        [
+                            b.linear_damping.unwrap_or_default(),
+                            b.angular_damping.unwrap_or_default(),
+                        ],
+                        0.,
+                        1000.,
+                    ))
+            {
+                return Err(invalid("Invalid dynamic body spin or damping"));
+            }
             // What a host publishes: as `web/src/world-document.js` admits it.
             let plain = b.sensor.is_none() && b.velocity.is_none() && b.can_sleep.is_none();
             let admitted = match b.activation {
@@ -940,6 +985,14 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
     let mut physics = PhysicsWorld::new();
     physics.gravity = vec3(sim.gravity);
     physics.integration_parameters.dt = STEP as f32;
+    if matches!(sim.solver, Solver::Precision) {
+        // Match createWorld. The static contact spring and the outer step
+        // retain their defaults.
+        let params = &mut physics.integration_parameters;
+        params.num_solver_iterations = 12;
+        params.num_internal_pgs_iterations = 2;
+        params.contact_softness.natural_frequency = 120.;
+    }
     let (ground_body, ground) = physics.insert(RigidBodyBuilder::fixed(), ground.friction(0.95));
     // Born in the order of the document, moved in the order of their names.
     let mut random = Random::new(fixture.world.seed);
@@ -977,7 +1030,15 @@ pub fn run_with_cells(input: &[u8], cells: Option<&std::path::Path>) -> Result<T
             _ => None,
         };
         let awake = driven.contains(b.id.as_str());
-        let handle = insert(&mut physics, &mut watch, b, surface, node.pose, None, awake)?;
+        let handle = insert(
+            &mut physics,
+            &mut watch,
+            b,
+            surface,
+            node.pose,
+            b.spin,
+            awake,
+        )?;
         if b.mode == Mode::Dynamic {
             fresh.push(handle);
         }
@@ -1316,6 +1377,8 @@ fn insert(
         Mode::Kinematic => RigidBodyBuilder::kinematic_position_based(),
         Mode::Dynamic => RigidBodyBuilder::dynamic()
             .can_sleep(b.can_sleep.is_none() && !driven)
+            .linear_damping(b.linear_damping.unwrap_or_default() as f32)
+            .angular_damping(b.angular_damping.unwrap_or_default() as f32)
             .linvel(vec3(b.velocity.unwrap_or_default()))
             .angvel(vec3(spin.unwrap_or_default()))
             .ccd_enabled(true),
