@@ -186,7 +186,7 @@ async function samePicture(browser) {
 // Bodies by reference: the document has none of their points, and the tracer, its shader and Three draw them from the same bytes,
 // each held to what the tracer drew outside of any page. Then a revision of one, which the document knows nothing of.
 async function assets(browser) {
-  const {hold, judge, unpack} = await import('../../../web/examples/same-picture/witness.mjs');
+  const {hold, unpack} = await import('../../../web/examples/same-picture/witness.mjs');
   const stored = name => JSON.parse(readFileSync(resolve(root, 'crates/optics/tests/fixtures/'+name), 'utf8'));
   const {width, height, unit, frames, assets} = stored('same-picture-scenes.json'), tracer = stored('same-picture-tracer.json').frames, rows = [];
   const page = await browser.newPage({serviceWorkers:'block'}), errors = [];
@@ -217,11 +217,12 @@ async function assets(browser) {
     await ask('ahead', next);
     assert.match((await ask('draw', 'three', width, height, light)).status, /has not decoded this revision/, 'Three draws no other revision than Rust');
     await ask('admit', next);
-    for (const way of ['rust', 'gpu', 'three']) after[way] = (await ask('draw', way, width, height, light)).pixels;
-    for (const [way, pixels] of Object.entries(after)) assert.ok(judge(before, pixels).beyond.length > 60, 'The revision shows, by '+way);
+    // At one place of each pixel, whoever draws.
+    for (const way of ['rust', 'gpu', 'three']) after[way] = (await ask('draw', way, width, height, light, 1)).pixels;
     const off = (a, b, by) => a.filter((value, at) => Math.abs(value-b[at]) > by).length;
+    for (const [way, pixels] of Object.entries(after)) assert.ok(off(before.colour, pixels, 16) > 100, 'The revision shows, by '+way);
     assert.equal(off(after.rust, after.gpu, 1), 0, 'The revision, by the tracer and by its shader');
-    // An edge of a page is what covers the middle of a pixel, or two of its faces mixed.
+    // A corner that a rasteriser puts a sixteenth of a pixel away is of another face.
     assert.ok(off(after.rust, after.three, 24) < .02*after.rust.length, 'The revision, by the tracer and by Three');
     await ask('admit', assets);
     for (const way of ['rust', 'gpu']) hold(three, before, scene, (await ask('draw', way, width, height, light)).pixels, 'view', {width, name:'Back, '+way});
