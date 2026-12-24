@@ -6,50 +6,65 @@
 // fall, each with the light it holds over the surface it covers, and added up in a picture that the lit materials look at:
 // what falls on them is what comes straight from the lamp, where no clear body stands in the way, and what the picture says.
 import {
-  AddEquation, BufferAttribute, BufferGeometry, Color, CustomBlending, DoubleSide, Matrix4, Mesh, OneFactor, OrthographicCamera, Scene, ShaderChunk, ShaderMaterial, Sphere, Vector2, Vector3, Vector4,
+  AddEquation, BufferAttribute, BufferGeometry, Color, CustomBlending, DoubleSide, GLSL3, HalfFloatType, InstancedBufferGeometry, Matrix4, Mesh, NearestFilter, OneFactor, OrthographicCamera, Scene, ShaderChunk, ShaderMaterial, Sphere, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from 'three';
 import {FACING,PLACED,PLACES,SIDES,clearOf,meeting,photographer,swap} from './clear-light.js';
+import {solidOf} from './clear-solids.js';
 
 const fail=message=>{throw new TypeError('caustics: '+message);};
 /** How far around the bodies their light is looked for, in sizes of what the lamp sees of them. */
 const SPREAD=1.5;
 
-const FALLING=`
+// Each corner of a beam, followed to what it falls on. Where that is, in texels of the picture from its middle, by a whole number
+// and what is over it: a half float has eleven bits. What light it holds there, and how often it turned back inside, by one more;
+// nothing where it falls on nothing. The faces that it came in and out by, two numbers each.
+const CORNERS=`
 uniform sampler2D cbNear, cbNearDepth, cbFar, cbFarDepth, cbGroundDepth;
 uniform mat4 cbEye, cbEyeBack, cbMap, cbMapBack;
 uniform vec4 cbBall;
 uniform vec3 cbAbsorbs, cbTint, cbDown;
-uniform vec2 cbStep, cbTexelSize;
-uniform float cbIor;
-varying vec2 cbFrom;
-varying vec3 cbHeld, cbCame, cbLeft;
-varying vec2 cbWhole;
+uniform vec2 cbTexelSize;
+uniform float cbIor, cbSize, cbGrid;
+layout(location = 0) out vec4 cbWhere;
+layout(location = 1) out vec4 cbHeld;
+layout(location = 2) out vec4 cbFaces;
 #define CB_LOOKS 4
 ${FACING}
 ${meeting('Ground','cbGroundDepth','cbMap','cbMapBack')}
 ${SIDES}
+vec2 cbFold(vec3 n) {
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  return n.z >= 0. ? n.xy : (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.);
+}
 void main() {
-  gl_Position = vec4(2., 2., 2., 1.);
-  cbFrom = position.xy * cbStep;
-  cbHeld = cbCame = cbLeft = vec3(0.);
-  cbWhole = vec2(0.);
-  ivec2 t = ivec2(position.xy);
-  float depth = texelFetch(cbNearDepth, t, 0).r;
-  if (depth >= 1.) return;
-  vec4 side = texelFetch(cbNear, t, 0);
-  vec3 here = cbPlaceOf(cbEyeBack, t, vec2(textureSize(cbNearDepth, 0)), depth), n = normalize(side.xyz), along, bent, face, look;
-  if (dot(n, cbDown) > -1e-3) return;
-  here += cbDown * side.w / dot(n, cbDown);
+  cbWhere = cbHeld = cbFaces = vec4(0.);
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  vec3 here, n, along, bent, face, look;
   vec2 at;
+  #ifdef CB_SOLID
+    here = cbPlaceOf(cbEyeBack, t, vec2(cbGrid), 0.);
+    float far = cbCross(here, cbDown, 1., n), near = cbCross(here, cbDown, -1., n);
+    if (far <= near) return;
+    here += cbDown * near;
+  #else
+    float depth = texelFetch(cbNearDepth, t, 0).r;
+    if (depth >= 1.) return;
+    vec4 side = texelFetch(cbNear, t, 0);
+    here = cbPlaceOf(cbEyeBack, t, vec2(cbGrid), depth);
+    n = normalize(side.xyz);
+    here += cbDown * side.w / min(dot(n, cbDown), -1e-3);
+  #endif
+  if (dot(n, cbDown) > -1e-3) return;
   vec3 left = cbTint * (1. - cbFace(cbDown, n, 1., cbIor, along));
   // In the shade of something that lets nothing through, there is no light to bend.
   vec4 shown = cbMap * vec4(here, 1.);
   if (texelFetch(cbGroundDepth, cbTexel(cbMap, here, textureSize(cbGroundDepth, 0) - 1), 0).r < shown.z / shown.w * .5 + .5 - 1e-5) left = vec3(0.);
+  float turned = 0.;
   for (int turn = 0; turn < 3; turn++) {
     float far;
     cbLeave(here, along, far, face);
     float met = cbGroundMeet(here, along, at, look);
-    if (cbStands(met, far, max(cbTexelSize.x, cbTexelSize.y))) { here += along * met; left *= exp(-cbAbsorbs * met); face = vec3(1., 0., 0.); cbWhole = vec2(1., turn); break; }
+    if (cbStands(met, far, max(cbTexelSize.x, cbTexelSize.y))) { here += along * met; left *= exp(-cbAbsorbs * met); face = vec3(1., 0., 0.); turned = float(turn + 1); break; }
     here += along * far;
     left *= exp(-cbAbsorbs * far);
     float kept = cbFace(along, face, cbIor, 1., bent);
@@ -58,29 +73,90 @@ void main() {
       if (met < 0.) return;
       here += bent * met;
       left *= 1. - kept;
-      cbWhole = vec2(1., turn);
+      turned = float(turn + 1);
       break;
     }
     along = reflect(along, face);
   }
-  if (cbWhole.x == 0.) return;
+  if (turned == 0.) return;
   shown = cbMap * vec4(here, 1.);
-  gl_Position = vec4(shown.xy / shown.w, 0., 1.);
-  cbHeld = left;
-  cbCame = n;
-  cbLeft = face;
+  vec2 where = clamp(shown.xy / shown.w * .5 * cbSize, -2047., 2047.), whole = floor(where);
+  cbWhere = vec4(whole, where - whole);
+  cbHeld = vec4(left, turned);
+  cbFaces = vec4(cbFold(n), cbFold(face));
 }`;
-// The corners of a beam are in the varyings: what it covered before the body, over what it covers here.
-const HELD=`
-uniform vec2 cbTexelSize;
-varying vec2 cbFrom;
-varying vec3 cbHeld, cbCame, cbLeft;
-varying vec2 cbWhole;
+// A beam between four corners that came by the same faces is two triangles where it falls. Where they did not, each answers for the
+// quarter that is next to it, as wide as the beams beside it: crates/optics/src/caustics.rs does the same. Each piece is drawn on
+// all the texels that it touches, and each of these takes the part of its light that falls in it, so that none is lost between two
+// texels, however narrow it is, and none is told as more.
+const BEAMS=`
+uniform sampler2D cbWhere, cbHeld, cbFaces;
+uniform int cbGrid;
+uniform float cbSize, cbCell;
+flat varying vec4 cbFirst, cbLast;
+flat varying vec3 cbLight;
+flat varying vec2 cbLow;
+vec2 cbAt(ivec2 t) { vec4 p = texelFetch(cbWhere, t, 0); return p.xy + p.zw + .5 * cbSize; }
+vec3 cbUnfold(vec2 e) {
+  vec3 n = vec3(e, 1. - abs(e.x) - abs(e.y));
+  float under = max(-n.z, 0.);
+  return normalize(n - vec3(n.x < 0. ? -under : under, n.y < 0. ? -under : under, 0.));
+}
+bool cbThere(ivec2 t) { return all(greaterThanEqual(t, ivec2(0))) && all(lessThan(t, ivec2(cbGrid))) && texelFetch(cbHeld, t, 0).a > 0.; }
+bool cbOne(ivec2 a, ivec2 b) {
+  if (!cbThere(a) || !cbThere(b) || texelFetch(cbHeld, a, 0).a != texelFetch(cbHeld, b, 0).a) return false;
+  vec4 p = texelFetch(cbFaces, a, 0), q = texelFetch(cbFaces, b, 0);
+  return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;
+}
+bool cbWhole(ivec2 t) { return cbOne(t, t + ivec2(1, 0)) && cbOne(t, t + ivec2(0, 1)) && cbOne(t, t + 1); }
+// What the place of a corner grows by from one to the next that way, among those that are of one piece with it.
+vec2 cbGrows(ivec2 t, ivec2 way) {
+  vec2 sum = vec2(0.);
+  float among = 0.;
+  if (cbWhole(t) || cbWhole(t - way.yx)) { sum += cbAt(t + way) - cbAt(t); among++; }
+  if (cbWhole(t - way) || cbWhole(t - way - way.yx)) { sum += cbAt(t) - cbAt(t - way); among++; }
+  return sum / max(among, 1.);
+}
 void main() {
-  // Corners that came through different faces, or turned back inside more or less often, make no beam.
-  if (cbWhole.x < .999 || dot(cbCame, cbCame) < .97 || dot(cbLeft, cbLeft) < .97 || abs(fract(cbWhole.y + .5) - .5) > 1e-3) discard;
-  vec2 a = dFdx(cbFrom), b = dFdy(cbFrom);
-  gl_FragColor = vec4(cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4), 1.);
+  int side = cbGrid - 1, part = gl_InstanceID % 4, cell = gl_InstanceID / 4;
+  ivec2 t = ivec2(cell % side, cell / side);
+  vec2 a, b, c, d;
+  gl_Position = vec4(2., 2., 2., 1.);
+  cbFirst = cbLast = vec4(0.); cbLight = vec3(0.); cbLow = vec2(0.);
+  if (cbWhole(t)) {
+    if (part > 1) return;
+    ivec2 p = t + part, q = t + ivec2(1, 0), r = t + ivec2(0, 1);
+    a = cbAt(p); b = cbAt(q); c = d = cbAt(r);
+    cbLight = (texelFetch(cbHeld, p, 0).rgb + texelFetch(cbHeld, q, 0).rgb + texelFetch(cbHeld, r, 0).rgb) * (.5 / 3. * cbCell);
+  } else {
+    ivec2 corner = ivec2(part % 2, part / 2), own = t + corner;
+    if (!cbThere(own)) return;
+    vec2 inwards = .5 - vec2(corner), along = cbGrows(own, ivec2(1, 0)) * inwards.x, across = cbGrows(own, ivec2(0, 1)) * inwards.y;
+    a = cbAt(own); b = a + along; c = b + across; d = a + across;
+    cbLight = texelFetch(cbHeld, own, 0).rgb * (.25 * cbCell);
+  }
+  vec2 first = c - a, last = d - b, high = floor(max(max(a, b), max(c, d))) + 1.;
+  // At a fold it is of next to no width: as bright as single precision tells what a texel has of it.
+  cbLight /= max(.5 * abs(first.x * last.y - first.y * last.x), 8e-5 * (1. + max(dot(first, first), dot(last, last))));
+  cbLow = floor(min(min(a, b), min(c, d)));
+  cbFirst = vec4(a, b) - cbLow.xyxy; cbLast = vec4(c, d) - cbLow.xyxy;
+  gl_Position = vec4(mix(cbLow, high, position.xy) / cbSize * 2. - 1., 0., 1.);
+}`;
+const HELD=`
+flat varying vec4 cbFirst, cbLast;
+flat varying vec3 cbLight;
+flat varying vec2 cbLow;
+// How much of a texel is to the left of a side, over the height of that side in it.
+float cbSide(vec2 p, vec2 q) {
+  float low = clamp(p.y, 0., 1.), high = clamp(q.y, 0., 1.);
+  if (low == high) return 0.;
+  float from = p.x + (q.x - p.x) * (low - p.y) / (q.y - p.y), to = p.x + (q.x - p.x) * (high - p.y) / (q.y - p.y);
+  vec2 x = vec2(from, to), sum = mix(mix(.5 * x * x, x - .5, step(1., x)), vec2(0.), step(x, vec2(0.)));
+  return (high - low) * (abs(to - from) < 1e-3 ? clamp(.5 * (from + to), 0., 1.) : (sum.y - sum.x) / (to - from));
+}
+void main() {
+  vec2 o = floor(gl_FragCoord.xy) - cbLow, a = cbFirst.xy - o, b = cbFirst.zw - o, c = cbLast.xy - o, d = cbLast.zw - o;
+  gl_FragColor = vec4(cbLight * abs(cbSide(a, b) + cbSide(b, c) + cbSide(c, d) + cbSide(d, a)), 1.);
 }`;
 /** What comes from the lamp to a place, `vec3 cbFromLamp(vec3 place)`, for each unit it sends: straight where no clear body stands in the way, gathered where one bends it. */
 export const FROM_LAMP=`
@@ -100,23 +176,17 @@ vec3 cbFromLamp(vec3 place) {
     if (above) open += share;
     if (!above || depth >= 1.) gathers += share;
   }
-  // Where beams are narrower than a texel some fall between two: its neighbours make up for it.
-  vec2 half_ = .5 / vec2(last + 1);
-  vec3 sum = texture2D(cbGathered, at.xy - half_).rgb + texture2D(cbGathered, at.xy + half_).rgb + texture2D(cbGathered, at.xy + vec2(half_.x, -half_.y)).rgb + texture2D(cbGathered, at.xy + vec2(-half_.x, half_.y)).rgb;
-  return vec3(open) + gathers * .25 * sum;
+  return vec3(open) + gathers * texture2D(cbGathered, at.xy).rgb;
 }`;
 const SHADED='directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
 
-/** A grid of points `side` by `side`, told by their numbers, with two triangles between each four. */
-function net(side){
-  const points=new Float32Array(3*side*side), indices=new Uint32Array(6*(side-1)**2);
-  for(let k=0;k<side*side;k++){points[3*k]=k%side;points[3*k+1]=Math.floor(k/side);}
-  for(let j=0,at=0;j<side-1;j++)for(let i=0;i<side-1;i++){
-    const a=j*side+i;
-    for(const v of [a,a+1,a+side,a+side,a+1,a+side+1])indices[at++]=v;
-  }
-  return new BufferGeometry().setAttribute('position',new BufferAttribute(points,3)).setIndex(new BufferAttribute(indices,1));
+/** A square, as many times as there are pieces of beams between `side` by `side` corners. */
+function pieces(side){
+  const square=new InstancedBufferGeometry().setAttribute('position',new BufferAttribute(new Float32Array([0,0,0,1,0,0,0,1,0,1,1,0]),3)).setIndex([0,1,2,2,1,3]);
+  square.instanceCount=4*(side-1)**2;
+  return square;
 }
+const program=options=>new ShaderMaterial({depthTest:false,depthWrite:false,...options});
 
 /**
  * Lets the clear `meshes` of a scene bend the light of `lamp`, a directional light that casts shadows, on what receives
@@ -128,13 +198,16 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
   if(!renderer?.isWebGLRenderer||!scene?.isScene||!lamp?.isDirectionalLight||!Array.isArray(meshes))fail('expected a WebGL renderer, a scene, a directional light and meshes');
   if(!Number.isInteger(size)||size<64||size>4096||!Number.isInteger(grid)||grid<16||grid>1024)fail('size is 64 to 4096 texels, and grid 16 to 1024 beams');
   const taker=photographer(renderer,scene), gathered=taker.picture({width:size}), shade=taker.picture({width:size,exact:true}), ground=taker.picture({width:size,exact:true}), near=taker.picture({width:grid,exact:true}), far=taker.picture({width:grid,exact:true});
-  const points=net(grid), map=new OrthographicCamera(), eye=new OrthographicCamera(), black=new Color(0);
+  const corners=new WebGLRenderTarget(grid,grid,{count:3,type:HalfFloatType,minFilter:NearestFilter,magFilter:NearestFilter,depthBuffer:false}), map=new OrthographicCamera(), eye=new OrthographicCamera(), black=new Color(0);
   const uniforms={cbNear:{value:near.texture},cbNearDepth:{value:near.depthTexture},cbFar:{value:far.texture},cbFarDepth:{value:far.depthTexture},cbGroundDepth:{value:ground.depthTexture},
     cbEye:{value:new Matrix4()},cbEyeBack:{value:new Matrix4()},cbMap:{value:new Matrix4()},cbMapBack:{value:new Matrix4()},cbBall:{value:new Vector4()},cbAbsorbs:{value:new Vector3()},cbTint:{value:new Color()},
-    cbDown:{value:new Vector3()},cbStep:{value:new Vector2()},cbTexelSize:{value:new Vector2()},cbIor:{value:1}};
-  const beams=new ShaderMaterial({uniforms,vertexShader:FALLING,fragmentShader:HELD,side:DoubleSide,depthTest:false,depthWrite:false,transparent:true,blending:CustomBlending,blendEquation:AddEquation,blendSrc:OneFactor,blendDst:OneFactor});
-  const falls=new Mesh(points,beams), page=new Scene();
-  falls.frustumCulled=false;page.add(falls);
+    cbDown:{value:new Vector3()},cbTexelSize:{value:new Vector2()},cbIor:{value:1},cbSize:{value:size},cbGrid:{value:grid},cbBody:{value:new Matrix4()},cbHalf:{value:new Vector3()}};
+  const [cbWhere,cbHeld,cbFaces]=corners.textures.map(value=>({value})), cbCell={value:1};
+  // One for each shape that is known, and one for the others.
+  const following={}, followed=name=>following[name]??=program({uniforms,glslVersion:GLSL3,defines:name?{CB_SOLID:1,[name]:1}:{},vertexShader:'void main() { gl_Position = vec4(position.xy, 0., 1.); }',fragmentShader:CORNERS});
+  const falling=program({uniforms:{cbWhere,cbHeld,cbFaces,cbGrid:{value:grid},cbSize:uniforms.cbSize,cbCell},vertexShader:BEAMS,fragmentShader:HELD,side:DoubleSide,transparent:true,blending:CustomBlending,blendEquation:AddEquation,blendSrc:OneFactor,blendDst:OneFactor});
+  const screen=new BufferGeometry().setAttribute('position',new BufferAttribute(new Float32Array([-1,-1,0,3,-1,0,-1,3,0]),3)), beams=pieces(grid);
+  const page=(geometry,material)=>{const mesh=new Mesh(geometry,material), scene=new Scene();mesh.frustumCulled=false;scene.add(mesh);return scene;}, follows=page(screen,followed('')), falls=page(beams,falling);
   const bodies=meshes.map(mesh=>{
     if(!mesh?.isMesh||mesh.isInstancedMesh||!mesh.material?.isMeshPhysicalMaterial||!(mesh.material.transmission>0))fail('a clear mesh has one physical material that lets light through, and no instances');
     const cast=mesh.castShadow;
@@ -235,19 +308,25 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
         renderer.autoClear=false;
         for(const {mesh,clear:{ior,tint,share,keeps}} of bodies){
           if(!mesh.visible)continue;
-          const seen=extent(mesh,empty()), wide=[0,1,2].map(at=>1e-3*(seen[at][1]-seen[at][0])+1e-6);
+          // The beams go past its sides, by one.
+          const seen=extent(mesh,empty()), wide=[0,1,2].map(at=>(at<2?1/(grid-2):1e-3)*(seen[at][1]-seen[at][0])+1e-6);
           const box=seen.map(([low,high],at)=>[low-wide[at],high+wide[at]]);
           aim(eye,box,uniforms.cbEye.value,uniforms.cbEyeBack.value);
+          // A shape that is known is crossed where its sides are, and any other where two pictures of it show them.
+          const solid=solidOf(mesh.geometry);
           renderer.autoClear=true;
-          taker.alone(near,eye,[mesh],'near');taker.alone(far,eye,[mesh],'far');
+          if(solid){uniforms.cbBody.value.copy(mesh.matrixWorld).invert();uniforms.cbHalf.value.set(...solid.half);}
+          else{taker.alone(near,eye,[mesh],'near');taker.alone(far,eye,[mesh],'far');}
           renderer.autoClear=false;
+          follows.children[0].material=followed(solid?.name??'');
           if(!mesh.geometry.boundingSphere)mesh.geometry.computeBoundingSphere();
           sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
           uniforms.cbBall.value.set(...sphere.center.toArray(),sphere.radius);
-          uniforms.cbStep.value.set((box[0][1]-box[0][0])/grid,(box[1][1]-box[1][0])/grid);
+          // How many texels a beam covers before it comes to the body.
+          cbCell.value=(box[0][1]-box[0][0])*(box[1][1]-box[1][0])/grid**2/(uniforms.cbTexelSize.value.x*uniforms.cbTexelSize.value.y);
           uniforms.cbIor.value=ior;uniforms.cbAbsorbs.value.copy(keeps);uniforms.cbTint.value.copy(tint).multiplyScalar(share);
-          renderer.setRenderTarget(gathered);
-          renderer.render(page,map);
+          renderer.setRenderTarget(corners);renderer.render(follows,map);
+          renderer.setRenderTarget(gathered);renderer.render(falls,map);
         }
         renderer.setClearColor(color,alpha);
       });
@@ -256,7 +335,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
       if(gone)return;gone=true;
       for(const {mesh,cast} of bodies)mesh.castShadow=cast;
       for(const [material,own] of dressed){Object.assign(material,own);material.needsUpdate=true;}
-      points.dispose();beams.dispose();taker.dispose();
+      for(const own of [screen,beams,...Object.values(following),falling,corners,taker])own.dispose();
     },
   };
 }
