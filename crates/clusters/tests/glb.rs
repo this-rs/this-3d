@@ -216,9 +216,9 @@ fn whole_numbers_and_names_of_matters_are_read_as_they_are_meant() {
     assert_eq!(
         (
             moss.name.as_str(),
-            moss.color,
+            moss.base_color,
             moss.roughness,
-            moss.metalness
+            moss.metallic
         ),
         ("moss", [0.1, 0.2, 0.05], 0.9, 0.)
     );
@@ -227,8 +227,8 @@ fn whole_numbers_and_names_of_matters_are_read_as_they_are_meant() {
     assert_eq!(
         (
             read.matters.len(),
-            read.matters[1].metalness,
-            read.matters[1].color
+            read.matters[1].metallic,
+            read.matters[1].base_color
         ),
         (2, 1., [1.; 3])
     );

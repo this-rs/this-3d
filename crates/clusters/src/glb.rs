@@ -8,9 +8,9 @@ use serde_json::Value;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matter {
     pub name: String,
-    pub color: P,
+    pub base_color: P,
     pub roughness: f32,
-    pub metalness: f32,
+    pub metallic: f32,
     pub ior: f32,
     pub emissive: P,
 }
@@ -18,9 +18,9 @@ impl Default for Matter {
     fn default() -> Self {
         Self {
             name: String::new(),
-            color: [1.; 3],
+            base_color: [1.; 3],
             roughness: 1.,
-            metalness: 1.,
+            metallic: 1.,
             ior: 1.5,
             emissive: [0.; 3],
         }
@@ -331,9 +331,9 @@ impl<'a> File<'a> {
         );
         Matter {
             name: own["name"].as_str().unwrap_or("").to_owned(),
-            color: three(&told["baseColorFactor"], [1.; 3]),
+            base_color: three(&told["baseColorFactor"], [1.; 3]),
             roughness: one(&told["roughnessFactor"], 1.),
-            metalness: one(&told["metallicFactor"], 1.),
+            metallic: one(&told["metallicFactor"], 1.),
             ior: one(&extra["KHR_materials_ior"]["ior"], 1.5),
             emissive: three(&own["emissiveFactor"], [0.; 3]).map(|x| x * strength),
         }

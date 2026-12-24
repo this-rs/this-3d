@@ -33,7 +33,7 @@ const device = {
 const drawing: VirtualGeometry = createVirtualGeometry(device, {surfaces: [file()], format: 'rgba8unorm', rooms: {triangles: 1 << 12}});
 await drawing.ready();
 drawing.resize(640, 360);
-const slate: Matter = {color: [.2, .22, .25], roughness: .7}, things: Thing[] = Array.from({length: 70}, (_, k) => ({surface: 0, rows: [1, 0, 0, k, 0, 1, 0, 0, 0, 0, 1, 0]}));
+const slate: Matter = {baseColor: [.2, .22, .25], roughness: .7}, things: Thing[] = Array.from({length: 70}, (_, k) => ({surface: 0, rows: [1, 0, 0, k, 0, 1, 0, 0, 0, 0, 1, 0]}));
 drawing.make([slate]); drawing.stand(things);
 const lights: Lights = {sun: [0, 1, 0, 0], sunlight: [2, 2, 2, 0], above: [.4, .5, .7, 0], below: [.2, .2, .2, 0]}, view: View = {...lights, ...virtualView({eye: [0, 1, 5], at: [0, 0, 0]}, 640, 360)};
 drawing.draw(encoder, view, {});

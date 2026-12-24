@@ -158,13 +158,13 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   }
 
   /**
-   * What things are made of: `{color, roughness, metalness, ior, emissive}`, light as it is and not as a screen is told of it. A
+   * What things are made of: `{baseColor, roughness, metallic, ior, emissive}`, light as it is and not as a screen is told of it. A
    * thing begins at its `matter` in this list, and its surface says which of those that follow each of its parts is made of.
    */
   function make(list) {
     const data = new Float32Array(MATTER / 4 * Math.max(1, list.length));
-    list.forEach(({color = [0.8, 0.8, 0.8], roughness = 1, metalness = 0, ior = 1.5, emissive = [0, 0, 0]}, k) =>
-      data.set([...color, roughness, ...emissive, metalness, ior], k * MATTER / 4));
+    list.forEach(({baseColor = [0.8, 0.8, 0.8], roughness = 1, metallic = 0, ior = 1.5, emissive = [0, 0, 0]}, k) =>
+      data.set([...baseColor, roughness, ...emissive, metallic, ior], k * MATTER / 4));
     if (!buffers.matters || buffers.matters.size < data.byteLength) {
       buffers.matters?.destroy();
       buffers.matters = buffer('matters', data.byteLength);

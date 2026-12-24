@@ -127,7 +127,8 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let normal = normal_at(face, part);
   let agree = clamp(dot(face.agree, part), 0.0, 1.0);
-  var light = min(facing(dot(normal, view.sun.xyz), agree), 1.0);
+  let eye = normalize(view.eye - point);
+  var light = lit_by(normal, eye, view.sun.xyz, agree);
   if (light > 0.0 && (view.flags & BRIGHT) == 0u) {
     let across = cross(face.world[1] - face.world[0], face.world[2] - face.world[0]);
     light *= sunshine(at.xy, textureLoad(depth, vec2<u32>(at.xy), 0), normalize(across));
@@ -146,7 +147,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let up = abs((normal_at(face, shares(face, place + vec2<f32>(0.0, beside.y))) - normal) * axes);
   let turned = max(right, up);
   let matter = matters[things[it.thing].matter + (words[mesh.clusters + 16u * it.cluster + 14u] & 0xffffu)];
-  let told = surface_of(matter, normal, normalize(view.eye - point), max(turned.x, max(turned.y, turned.z)), agree);
+  let told = surface_of(matter, normal, eye, max(turned.x, max(turned.y, turned.z)), agree);
   let sky = mix(view.below.rgb, view.above.rgb, 0.5 * agree * normal.y + 0.5);
   let sum = reflected(told, view.sun.xyz, light) * view.sunlight.rgb * light + sky * told.ambient + matter.emission;
   return vec4<f32>(encoded(sum), 1.0);
