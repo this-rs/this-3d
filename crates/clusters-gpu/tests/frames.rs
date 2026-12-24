@@ -969,6 +969,15 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         );
     }
     assert!(again > 11, "{again} pages");
+    // From one place to another that has nothing of the first: it leaves none of its shadow here, and has all of it there.
+    for k in [60., 25., 11.] {
+        stand(&mut stage, k);
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, k);
+        let anew = other.whole(view);
+        assert!(moved.colour == anew.colour, "at {k}");
+    }
     // It has come to rest, without anybody telling so.
     assert_eq!(stage.whole(view).shadow, [0; 2]);
     // The eye goes on, and has most of what it needs.
@@ -1099,7 +1108,9 @@ fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
         println!(
             "a sun of {wide}: {many} pixels of an edge, {mean:.3} of its light off on the average, {near} less than 0.15"
         );
-        assert!(many > 250 && mean < 0.1 && near * 5 > many * 4);
+        // One that is wider than a few pixels is told more closely.
+        assert!(many > 250 && mean < if wide > 0.01 { 0.07 } else { 0.1 });
+        assert!(near * 5 > many * 4);
         edges.push(many);
     }
     // Far from what casts it an edge is as much wider as the sun is, and next to it as sharp as ever.
