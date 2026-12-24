@@ -190,7 +190,7 @@ law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a 
 
 - **It casts in a box** around the origin, turned to it: `shadowExtent` metres each way
   across its light (8 where that is not said), and four times that and 10 along it, up and
-  down. What is out of the box gets all of its light.
+  down. For a sharp shadow, a point outside the box gets all of its light. For a wider edge, each of the 64 places outside the box gets all of it.
 - **Without `softness` the edge is sharp.** The tracer has it where it is; the map of a
   page has it in parts of `2 × shadowExtent / mapSize` metres, and the materials of Three
   mix it over one of them each way.
