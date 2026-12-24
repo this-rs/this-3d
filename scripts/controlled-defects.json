@@ -22644,7 +22644,7 @@
    "issue": 15,
    "why": "A figure of a catalogue is looked for where it was when it was first drawn.",
    "file": "web/src/asset-three.js",
-   "find": "holdPictures(boundFigures(root))",
+   "find": "holdPictures(boundMeshes(root))",
    "replace": "holdPictures(root)",
    "command": [
     "node",

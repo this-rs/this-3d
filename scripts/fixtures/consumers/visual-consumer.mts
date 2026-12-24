@@ -15,7 +15,7 @@ import {createAssetCatalog} from '@this-rs/3d/assets';
 import {expandGlb, GLB_EXPANDED, type GlbExpandReport} from '@this-rs/3d/glb-expand';
 import {importGlb, type GlbImportReport} from '@this-rs/3d/glb-import';
 import {createHash} from 'node:crypto';
-import {boundFigures, createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
+import {boundMeshes, createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
 
 const model=validateGpuOpticsScene({version:'2', nodes:[{id:'bead',primitive:{kind:'sphere'}}]});
 const qualityView=buildSceneV2(model,{quality:'high'});
@@ -62,7 +62,7 @@ try {
   shape.setAttribute('skinWeight', new BufferAttribute(Float32Array.from({length: 4 * points}, (_, k) => k % 4 ? 0 : 1), 4));
   const figure = new SkinnedMesh(shape, new MeshBasicMaterial()), place = new Group().add(figure, bone);
   figure.bind(new Skeleton([bone]));
-  const bound: Group = boundFigures(place);
+  const bound: Group = boundMeshes(place);
   assert.equal(bound, place);
   for (const away of [0, 3]) {
     bone.position.x = away; place.updateMatrixWorld(true);

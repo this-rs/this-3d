@@ -27,8 +27,9 @@ This file starts on 24 December 2026. What came before is told by the
 - **The inspector says more** (`./world-inspect`): `capture({bounds: true})` gives the box around each body and
   actor, `capture({joints: true})` where each joint holds, how far its two ends are from there, and how
   far it has turned or slid.
-- **`boundFigures`** (`./three`): meshes that bones carry, or that take other shapes, are drawn, shaded and
-  found where they are. The assets of a catalogue have it by themselves.
+- **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
+  something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
+  of a catalogue and the batches of `instanceScenery` have it by themselves.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.

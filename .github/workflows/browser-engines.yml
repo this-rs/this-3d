@@ -55,7 +55,7 @@ jobs:
         run: node scripts/one-scene-browser.mjs blink gecko webkit
       - name: What is out of sight is not drawn, and nothing that is in sight is left out, in three engines
         working-directory: web
-        run: node scripts/out-of-sight-browser.mjs blink gecko webkit
+        run: node scripts/out-of-sight-browser.mjs blink gecko webkit --out=../pictures/out-of-sight
       - name: A box of sand and what falls on it, to the same bit and at the height that the numbers say, in three engines
         working-directory: web
         run: node scripts/sandbox-browser.mjs blink gecko webkit
@@ -67,6 +67,12 @@ jobs:
         run: |
           node scripts/load-profiles.mjs web blink gecko webkit --profile=web-ci --axis=bodies,worlds --frames=60
           node scripts/load-profiles.mjs web blink --profile=web-ci --axis=none --fault=kept --expect=fail > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-out-of-sight-${{ github.sha }}
+          path: pictures
+          retention-days: 30
   detailed-figure:
     # The editor, the cook and the tracer compiled to WebAssembly, and a figure that a page makes with them while its world runs.
     runs-on: ubuntu-24.04
@@ -92,4 +98,10 @@ jobs:
           sudo apt-get install --yes --no-install-recommends xvfb webkit2gtk-driver
       - name: A figure sculpted from 2,006 triangles to 200,832 while its world runs, in three engines
         working-directory: web
-        run: node scripts/detailed-figure-browser.mjs blink gecko webkit
+        run: node scripts/detailed-figure-browser.mjs blink gecko webkit --out=../pictures/detailed-figure
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-detailed-figure-${{ github.sha }}
+          path: pictures
+          retention-days: 30

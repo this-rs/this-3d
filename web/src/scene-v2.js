@@ -17,6 +17,7 @@ import {proceduralTexture} from './procedural-texture.js';
 import {castShadows,deepOf} from './shade.js';
 import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './scene-material.js';
 import {createInstancedMesh} from './scene-instances.js';
+import {boundMeshes} from './figure-bounds.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {catalogOf,meshesOf,placeAssets,showAsset,wear} from './scene-assets.js';
 import {residencyAdmission} from './assembled-residency.js';
@@ -196,7 +197,7 @@ function assemble(source,assets,high,measure=false){
       }
       geometries.add(geometry);
       const material=materials.get(spec.material??m?.material)??fallback;
-      visual=spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material);
+      visual=boundMeshes(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));
       visual.castShadow=spec.castsShadow??false;visual.receiveShadow=spec.receivesShadow??false;
       const shade=shades.get(spec.material??m?.material);if(shade)visual.customDepthMaterial=shade;
     }
