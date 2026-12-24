@@ -5,6 +5,10 @@ permissions:
 jobs:
   compare-worlds:
     runs-on: ubuntu-latest
+    # Each witness that is run says what became of it; the last steps read that for the matrix of capabilities.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/witness.sh {0}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -62,3 +66,12 @@ jobs:
           export THIS_3D_NATIVE_RUNNER="${{ github.workspace }}/target/debug/this-3d-native-world"
           node web/scripts/abi-runtime-witness.mjs
           node web/scripts/world-tools-browser.mjs blink
+      - name: What the witnesses of the matrix of capabilities said of themselves here
+        if: ${{ !cancelled() }}
+        run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: witnesses-${{ github.job }}
+          path: witnesses.json
+          retention-days: 90

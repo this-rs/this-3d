@@ -26,7 +26,16 @@ written, within the limits that are written. `experimental`: it may change witho
 node scripts/check-capabilities.mjs                  # every line holds
 node scripts/check-capabilities.mjs --write          # and the tables are written again
 node scripts/check-capabilities.mjs --installed DIR  # every entry opens where the package was installed, with the names that it declares
+node scripts/check-capabilities.mjs --ran DIR FILE   # what the witnesses that were just run said of themselves
+node scripts/check-capabilities.mjs --held FILE…     # every witness of the matrix was run on this tree, and held
 ```
+
+A level is written by hand, and held twice. The first check reads: the witness is a test that
+its file declares, or a line that a script says at its end, and somebody runs that file. It
+does not say that it was run. So each test, script and crate tells what became of it when it
+is (`scripts/witness.mjs`), one that was skipped was not run, and once a commit of `main` has
+gone through all who run witnesses the workflow *Every witness of the matrix, on one tree*
+passes if each of the 190 has held on that very tree, and on no other.
 
 A line is refused when its witness is not in the tree or nobody runs it, when nothing has
 ever made it fail ([controlled defects](controlled-defects.md)), when a level is claimed without a witness, or when a

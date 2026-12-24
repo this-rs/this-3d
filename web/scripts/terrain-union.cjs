@@ -218,6 +218,7 @@ async function main(){
     assert.deepEqual(leptosStatuses,mode==='lod-iso'?[200]:[]);
     ({union:verify,contact:verifyContact,replacement:verifyReplacement,brush:verifyBrush,lod:verifyLod,'lod-iso':verifyLodIso})[mode](result);
     console.log(JSON.stringify({version:browser.version(),wasm,sha256,three,...(mode==='union'?{}:{engine,rapier}),wasmStatuses,...(leptosBytes?{leptosStatuses,leptosSha256}:{}),...result},null,2));
+    console.log({union:'Terrain that is dug and joined: OK',contact:'Terrain under a body: OK',replacement:'Terrain replaced in one tick: OK',brush:'Terrain under a brush: OK',lod:'Terrain by levels: OK','lod-iso':'Terrain by levels, in Leptos: OK'}[mode]);
   }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

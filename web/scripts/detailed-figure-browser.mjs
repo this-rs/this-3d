@@ -142,3 +142,4 @@ for (const engine of engines.length ? engines : ['blink']) {
   reports.push(report);
 }
 console.log(JSON.stringify({machine: machine(), editor: native ? 'native' : 'WebAssembly', engines: reports.map(({engine}) => engine)}));
+console.log('A figure that is sculpted in a page: OK');

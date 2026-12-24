@@ -59,6 +59,14 @@ This file starts on 24 December 2026. What came before is told by the
 - A figure whose clip took it away from where it was first drawn vanished from the picture, from the
   shadows and from what a pointer finds, as soon as that first place was out of sight.
 - A figure whose points are written in centimetres was framed a hundred times too far.
+- The light that a clear body gathers fell, away from it, on the floor around it, whatever was there: on
+  a floor 40 cm lower a page drew four and a half times what there is. Each floor has its own now,
+  near and far, as the tracer has it.
+- `buildSceneV2` and `mountSceneV2` went on reading the document of whoever called them: what was written
+  in it afterwards changed the view. They have a copy, as those that wait for assets always had, and so
+  has `createAssetRevisions`.
+- `shadow.caustics` on a graphics processor that draws no half floats drew into a picture that was not
+  there; it is refused by name.
 - `./scene-v2` declared `alphaMode` and did not give it.
 - A world restored from a checkpoint left two kilobytes in the memory of the physics backend, and a box
   that changes size a vector.
