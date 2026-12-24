@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene levels figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight levels figure load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
