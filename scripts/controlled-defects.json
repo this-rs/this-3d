@@ -23340,6 +23340,110 @@
    "fails": [
     "worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them"
    ]
+  },
+  {
+   "id": "bounds-by-the-longest-side",
+   "issue": 15,
+   "why": "A corner of what is turned inside something longer one way is not drawn: its sphere is carried as Three does, by the longest side of a matrix.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  return more > 1 + 1e-9 ? more : 1;",
+   "replace": "  return 1;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-of-many-by-the-longest-side",
+   "issue": 15,
+   "why": "The sphere round many of a mesh is that of its node, whatever that node is turned in.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  get boundingSphere() { const {all} = of(this); return all ? wide(this, all) : null; }",
+   "replace": "  get boundingSphere() { return of(this).all ?? null; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-pointer-in-a-ball-too-small",
+   "issue": 15,
+   "why": "A corner is drawn and no pointer finds it: Three looks for it in the ball of its geometry.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (sphere === this.geometry.boundingSphere) super.raycast(raycaster, intersects); else within(this.geometry, sphere, () => super.raycast(raycaster, intersects));",
+   "replace": "    if (sphere) super.raycast(raycaster, intersects);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-pointer-one-of-many",
+   "issue": 15,
+   "why": "Of many that a long node turns, a pointer finds none by its corner.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (more === 1) { super.raycast(raycaster, intersects); return; }",
+   "replace": "    if (more) { super.raycast(raycaster, intersects); return; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-too-wide-for-anything",
+   "issue": 15,
+   "why": "Every sphere is ten times as wide as it is: nothing is left out of a picture.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= more;",
+   "replace": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= 10 * more;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "scene-nodes-in-the-ball-of-three",
+   "issue": 15,
+   "why": "The nodes of a scene are left out as Three does it, corner by corner.",
+   "file": "web/src/scene-v2.js",
+   "find": "visual=boundMeshes(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "replace": "visual=(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "scenery-in-the-ball-of-three",
+   "issue": 15,
+   "why": "A batch of scenery is left out as Three does it, corner by corner.",
+   "file": "web/src/three.js",
+   "find": "batch = boundMeshes(new InstancedMesh(first.geometry, first.material, group.length));",
+   "replace": "batch = new InstancedMesh(first.geometry, first.material, group.length);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
   }
  ]
 }
