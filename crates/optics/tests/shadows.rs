@@ -114,11 +114,20 @@ fn it_is_as_wide_whatever_casts_it_and_whatever_it_falls_on() {
 
 #[test]
 fn what_is_thinner_than_the_edge_is_not_lost() {
-    // A bar a tenth of a metre wide, across the middle of the disc: it hides a strip of it.
-    for turn in [0., 33., 71.] {
-        let bar = json!({"position":[0,1.5,0],"rotation":[0,turn,0],"primitive":{"kind":"box","width":0.1,"height":0.1,"depth":8}});
-        let seen = share(&soft(), 4., &[bar], [0., 0.]);
-        let told = 1. - 0.1 * 2. * 0.5 / (PI * 0.25);
+    // Things that stand about, so many that they are looked for under a tree.
+    let about = (0..80).map(|k| {
+        let (s, c) = (f64::from(k) * 0.4).sin_cos();
+        json!({"position":[2.5 * c, 1. + 0.1 * f64::from(k), 2.5 * s],"primitive":{"kind":"sphere","radius":0.1}})
+    });
+    let about: Vec<_> = about.collect();
+    assert_eq!(share(&soft(), 4., &about, [0., 0.]), 1.);
+    // A bar a tenth of a metre wide, across the disc three tenths from its middle: it hides a strip of it, and no ray from the
+    // middle meets it.
+    for turn in [0_f64, 33., 71.] {
+        let (s, c) = turn.to_radians().sin_cos();
+        let bar = json!({"position":[0.3 * c, 1.5, -0.3 * s],"rotation":[0,turn,0],"primitive":{"kind":"box","width":0.1,"height":0.1,"depth":4}});
+        let seen = share(&soft(), 4., &[&about[..], &[bar]].concat(), [0., 0.]);
+        let told = 1. - (past(0.7) - past(0.5));
         assert!(
             (seen - told).abs() < 0.04,
             "{turn} degrees: {seen} for {told}"

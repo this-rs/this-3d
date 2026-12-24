@@ -66,16 +66,21 @@ il y en a une, son repli et un defaut controle : voir
   `penumbra` 0-1, `distance`, `decay`, `color`, `intensity`.
 - `hemisphere` : `skyColor`, `groundColor`, `intensity`.
 - `directional` + `castsShadow` : `shadow {mapSize (puissance de 2, 256-4096),
-  softness 0-16, bias, cascades 1-4, caustics}`. `cascades` > 1 est valide mais
-  Three rend une seule carte d'ombre. `caustics: true` fait passer la lumiere de
+  softness 0-16, bias, cascades 1-4, caustics}`. Les ombres tombent dans une boite
+  autour de l'origine, `shadowExtent` metres de chaque cote en travers de la lumiere
+  (8 par defaut) et quatre fois autant plus 10 le long, au-dessus comme au-dessous.
+  `softness` etale leur bord sur autant de parts d'une carte de `mapSize` (1024 sans
+  precision) : la meme largeur quelle que soit la qualite du rendu, et le meme bord dans
+  le traceur Rust. Voir [same-picture.md](same-picture.md#the-shadow-of-the-lamp).
+  `cascades` > 1 est valide mais Three rend une seule carte d'ombre. `caustics: true` fait passer la lumiere de
   cette lampe a travers les corps clairs qui portent une ombre : voir
   [clear-bodies.md](clear-bodies.md).
 
 Limite totale inchangee : 16 lumieres, une seule ombre directionnelle.
 
 ## Rust tracer
-The tracer renders `environment`, `post`, every kind of light and the `caustics` of the
-`shadow` block. It validates the rest of that block without rendering it, and reports
-what is present in a scene through `unrendered()`; see
+The tracer renders `environment`, `post`, every kind of light and the `shadow` block, whose
+`bias` and `cascades` are settings of a map that it has none of. What it leaves out of a
+scene it reports through `unrendered()`; see
 [scene-materials.md](scene-materials.md#accepted-but-not-rendered). Its WebGL path
 (`Backend::RustGpu`) renders the same, but for the `caustics`, which it refuses.

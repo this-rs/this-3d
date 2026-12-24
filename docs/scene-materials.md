@@ -62,8 +62,9 @@ that Three draws, to a byte: see [same-picture.md](same-picture.md).
 | `environment.*` | the picture that Three draws, to a byte: skies, fogs, tones, the light of a sky; see [same-picture.md](same-picture.md#air) |
 | `post.*` | each finish by the law of the page, once the picture is drawn; a `grain` is of the moment that `Renderer::set_time` says; see [same-picture.md](same-picture.md#what-comes-after) |
 | `effects` | light over what is behind it, by the law of the page, in mirrors and through glass too, at the moment that `Renderer::set_time` says; a trail is along where its node was in the pictures before; see [scene-effects.md](scene-effects.md#what-an-effect-is). The `text` of a sign is not rendered; reported |
-| `shadow.softness`, `label` | not rendered; reported |
-| `shadow.mapSize`, `shadow.bias`, `shadow.cascades`, `shadowExtent`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
+| `castsShadow`, `shadowExtent`, `shadow.softness`, `shadow.mapSize` | shadows in the box of the lamp, sharp or with an edge as wide as a map of that size would have; see [same-picture.md](same-picture.md#the-shadow-of-the-lamp). With `shadow.caustics` a `softness` is not rendered; reported |
+| `label` | not rendered; reported |
+| `shadow.bias`, `shadow.cascades`, `thickness` | no effect and no report: settings of a shadow map, or of an approximation the tracer does not need (it measures the real path in glass) |
 
 The WebGL path (`Backend::RustGpu`, `mountGpuOptics`) draws all of the above by the same
 law, written in a shader: any number of solids, meshes, textures, clear bodies one in
@@ -153,7 +154,7 @@ one is named in a report the host can read:
   and `unrenderedByGpuOptics(scene)` from `@this-rs/3d/optics/gpu`.
 
 Each entry is one `path: reason` string, for example
-`lights[0].shadow.softness: accepted by the format, not rendered by this path` or
+`effects[0].text: accepted by the format, not rendered by this path` or
 `nodes.pill.label: accepted by the format, not rendered by this path`. An empty
 list means the traced image misses nothing the document asked for. A host can
 show the list, or keep the Three.js path for a scene whose list is not empty.
@@ -161,7 +162,7 @@ show the list, or keep the Three.js path for a scene whose list is not empty.
 | Reported entry | When |
 | --- | --- |
 | `effects[i].text` | a sign with letters, which are a picture that only a page has |
-| `lights[i].shadow.softness` | positive: traced shadows are hard |
+| `lights[i].shadow.softness` | positive, with `caustics`: the light that clear bodies gather has a sharp edge |
 | `nodes.<id>.label` | present |
 | `nodes.<id>.mesh` | triangles without area were left out |
 

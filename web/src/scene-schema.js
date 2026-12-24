@@ -80,10 +80,16 @@ function validateMaterial(m,textures){
   }
 }
 
+/** The fields that a document may have at its root, and those of its camera and of a lamp. */
+export const SCENE_FIELDS=Object.freeze({scene:'version title caption camera lights materials textures nodes environment post effects effectLimits',
+  camera:'kind position target up fov near far left right bottom top zoom',
+  light:'kind color intensity direction position distance decay castsShadow shadowExtent shadow angle penumbra skyColor groundColor'});
+export const LIGHT_KINDS=Object.freeze(['ambient','directional','point',...LIGHT_KINDS_EXTRA]);
+
 // A strict, network-free subset of PO's scene3d v2. Unsupported forms fail
 // explicitly. Catalog-only models are never resolved by URL.
 export function validateSceneV2(scene,{assetCatalog}={}) {
-  record(scene,keys('version title caption camera lights materials textures nodes environment post effects effectLimits'),'scene');
+  record(scene,keys(SCENE_FIELDS.scene),'scene');
   require(scene.version === '2','version','expected 2');
   field(scene.title,v => typeof v === 'string' && v.length <= 120,'title');
   field(scene.caption,v => typeof v === 'string' && v.length <= 300,'caption');
@@ -197,7 +203,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   }));
   if(scene.camera!==undefined)placed('scene.camera',undefined,()=>{
     const c=scene.camera;
-    record(c,keys('kind position target up fov near far left right bottom top zoom'),'camera');
+    record(c,keys(SCENE_FIELDS.camera),'camera');
     require(['perspective','orthographic'].includes(c.kind??'perspective'),'camera.kind','unsupported camera');
     for(const k of ['position','target','up']) field(c[k],v=>vec(v,3,-1000,1000),'camera.'+k);
     const eye=c.position??[4,3,6], [x,y,z]=(c.target??[0,0,0]).map((v,i)=>v-eye[i]);
@@ -217,8 +223,8 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   });
   let shadowLights=0;
   list(scene.lights??[],16,'lights').forEach((l,at)=>placed('scene.lights['+at+']',undefined,()=>{
-    record(l,keys('kind color intensity direction position distance decay castsShadow shadowExtent shadow angle penumbra skyColor groundColor'),'light');
-    require(['ambient','directional','point',...LIGHT_KINDS_EXTRA].includes(l.kind),'light.kind','unsupported light');
+    record(l,keys(SCENE_FIELDS.light),'light');
+    require(LIGHT_KINDS.includes(l.kind),'light.kind','unsupported light');
     field(l.color,isColor,'light.color');
     field(l.intensity,v=>num(v,0,100),'light.intensity');
     field(l.castsShadow,isBool,'light.castsShadow');

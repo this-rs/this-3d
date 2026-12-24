@@ -16,9 +16,10 @@
 // moves the edge of a bright one by a hair, which is up to four bytes. And one of the sixteen facets that a pixel looks through
 // a rough body by may leave it by the next side, for the same reason: up to eight. A contour tells a step from none, twenty times
 // as sharply as it rises, in light that the finishes before it kept in half precision: up to two. A rim follows how much a round
-// side is turned away, at the very place where triangles stand for it: up to eight.
-const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2}, RIMS = {strict: 8};
-const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS, 'effect-shell-of-an-arrow': RIMS}};
+// side is turned away, at the very place where triangles stand for it: up to eight. A soft shadow on what is hollow and leans is
+// cut as the parts of its map are: up to four.
+const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2}, RIMS = {strict: 8}, PARTS = {strict: 4};
+const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS, 'effect-rims': RIMS, 'effect-rims-level': RIMS, 'effect-shells': RIMS, 'effect-shell-of-an-arrow': RIMS, 'shade-soft-leans': PARTS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}, 'effect-rims-level': {strict: 12}}};
