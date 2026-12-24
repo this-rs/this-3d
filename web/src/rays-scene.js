@@ -5,6 +5,7 @@ import {ClampToEdgeWrapping, DataArrayTexture, Matrix4, NearestFilter, RGBAForma
 import {TEXTURE_SIZE, proceduralPixels} from './procedural-texture.js';
 import {writeLayers} from './rays-layers.js';
 import {sheet, tree} from './rays-sheet.js';
+import {meshesOf} from './scene-assets.js';
 import {TEXTURE_SLOTS} from './scene-material.js';
 
 const KINDS = {sphere: 0, box: 1, plane: 2, quad: 2, cylinder: 3, capsule: 4, arrow: 5}, SHEET = 2, CAPSULE = 4, ARROW = 5, MESH = 6, HEAD = 2.6, NECK = .34;
@@ -45,6 +46,10 @@ function pieces(out, geometry) {
   });
   return {root, middle, half, volume};
 }
+
+/** Whether a ray can meet a mesh of an asset: it stays as it is, and it wears a material of the document, or one that has no picture. */
+const met = (mesh, said) => !mesh.isSkinnedMesh && !Object.keys(mesh.geometry.morphAttributes).length && mesh.geometry.attributes.normal && mesh.material.isMeshStandardMaterial &&
+  (said || !Object.values(mesh.material).some(value => value?.isTexture));
 
 /** Half the size of a primitive, by its defaults: its frame is one high each way. */
 function own({kind, radius, width = 1, height = 1, depth = 1, halfHeight = .5, length = 1}) {
@@ -97,11 +102,22 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
     if (!layer.has(key)) { layer.set(key, layers.length); layers.push(proceduralPixels(definition, usage)); }
     return layer.get(key);
   };
-  const nodes = source.nodes.filter(node => objects.get(node.id)?.isMesh).sort((a, b) => a.id < b.id ? -1 : 1).map(node => {
-    const visual = objects.get(node.id), document = documents.get(node.material ?? node.mesh?.material), {geometry} = visual, kind = node.primitive && KINDS[node.primitive.kind];
+  const entry = (node, visual) => {
+    const document = documents.get(node.material ?? node.mesh?.material), {geometry} = visual, kind = node.primitive && KINDS[node.primitive.kind];
     return {id: node.id, visual, kind, half: node.primitive && own(node.primitive), upright: node.primitive?.kind === 'quad', geometry, version: geometry.attributes.position.version,
       slots: ['baseColorTexture', 'emissiveTexture', 'roughnessTexture', 'metallicTexture', 'normalTexture'].map(slot => pattern(document, slot)), across: document?.mapping === 'triplanar', scale: document?.mappingScale ?? 1};
-  });
+  };
+  // An asset may be shown by other meshes later on.
+  const [bodies, assets] = [false, true].map(asset => source.nodes.filter(node => (node.asset !== undefined) === asset)), drawn = () => assets.flatMap(node => meshesOf(objects.get(node.id)).map(mesh => [node, mesh]));
+  const plain = bodies.filter(node => objects.get(node.id)?.isMesh).map(node => entry(node, objects.get(node.id)));
+  let shows = [], nodes = [];
+  const list = () => {
+    const now = drawn();
+    if (nodes.length && now.length === shows.length && now.every(([, mesh], k) => mesh === shows[k][1])) return;
+    shows = now;
+    nodes = [...plain, ...now.filter(([node, mesh]) => met(mesh, documents.has(node.material))).map(([node, mesh]) => entry(node, mesh))].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  };
+  list();
   const patterns = layers.length ? new DataArrayTexture(new Uint8Array(4 * TEXTURE_SIZE ** 2 * layers.length), TEXTURE_SIZE, TEXTURE_SIZE, layers.length) : null;
   if (patterns) {
     layers.forEach((bytes, k) => patterns.image.data.set(bytes, bytes.length * k));
@@ -123,7 +139,7 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
   // A primitive is what the document says for as long as its points are where they were made.
   const known = ({kind, visual, geometry, version}) => kind !== undefined && visual.geometry === geometry && geometry.attributes.position.version === version;
   let last = null, cut = null, features = '', base = 0, turns = false;
-  const meshes = new Map(), firsts = new Map(), shells = new Map(), kinds = effects?.kinds ?? new Set(), rims = effects?.shells.filter(({parent}) => nodes.some(node => node.visual === parent)) ?? [];
+  const meshes = new Map(), firsts = new Map(), shells = new Map(), kinds = effects?.kinds ?? new Set();
   /** What effects are at this moment comes after all the rest. */
   const crossed = () => {
     if (!kinds.size) return;
@@ -133,10 +149,15 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
   };
   return {
     set,
+    /** The meshes that rays meet: those of the nodes, and of the assets that they show. */
+    get visuals() { return nodes.map(node => node.visual); },
     /** The number of the solid that a mesh is, that of its first instance. */
     first: visual => firsts.get(visual) ?? -1,
     /** The names of what is to be compiled for the scene, apart by spaces. */
     update() {
+      list();
+      // The shell that a rim is seen on is that of the node that it is around, or of all the meshes of its asset.
+      const rims = (effects?.shells ?? []).filter(({handle}) => shown(handle)).map(({handle, host, geometry}) => [handle, nodes.find(node => node.visual === host) ?? {visual: {geometry}}]);
       const here = nodes.filter(node => shown(node.visual)), lamps = lampsOf(scene, gathers), matters = new Map(), told = [];
       for (const node of here) {
         const {visual} = node, {geometry, material} = visual, {position, normal, uv, color} = geometry.attributes;
@@ -144,11 +165,11 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
         if (!matters.has(material)) { const said = matter(material, node); matters.set(material, {...said, number: matters.size}); told.push(...said.rows.flat(), said.flags); }
         told.push(visual.id, material.id, visual.castShadow ? 1 : 0, visual.receiveShadow ? 1 : 0, visual.isInstancedMesh ? visual.count : 1, visual.instanceMatrix?.version ?? 0, geometry.id, position.version, normal?.version ?? 0, uv?.version ?? 0, color?.version ?? 0, geometry.index?.version ?? 0, ...visual.matrixWorld.elements);
       }
-      told.push(...lamps.flat(2), ...rims.flatMap(rim => shown(rim) ? [rim.id, ...rim.matrixWorld.elements] : []), kinds.size);
+      told.push(...lamps.flat(2), ...rims.flatMap(([rim, {visual}]) => [rim.id, visual.geometry.id, ...rim.matrixWorld.elements]), kinds.size);
       if (last?.length === told.length && last.every((value, k) => value === told[k])) { crossed(); return features; }
       last = told;
       // The triangles are cut again only when those of one have moved.
-      const shapes = [...new Set(here.filter(node => !known(node)).map(node => node.visual.geometry))], key = shapes.map(({id, index, attributes}) => [id, index?.version, ...Object.values(attributes).map(a => a.version)].join()).join(';');
+      const shapes = [...new Set([...here, ...rims.map(([, node]) => node)].filter(node => !known(node)).map(node => node.visual.geometry))], key = shapes.map(({id, index, attributes}) => [id, index?.version, ...Object.values(attributes).map(a => a.version)].join()).join(';');
       if (key !== cut) {
         cut = key; still.clear(); meshes.clear();
         for (const geometry of shapes) meshes.set(geometry, pieces(still, geometry));
@@ -174,9 +195,9 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
           solid(node, {number, says, glass});
         }
       }
-      // The shell that a rim is seen on is a shape like the others, and no solid.
+      // Such a shell is a shape like the others, and no solid.
       const count = solids.length;
-      for (const rim of rims) if (shown(rim)) { shells.set(rim, {solid: solids.length}); whole.copy(rim.matrixWorld); solid(here.find(node => node.visual === rim.parent)); }
+      for (const [rim, node] of rims) { shells.set(rim, {solid: solids.length}); whole.copy(rim.matrixWorld); solid(node); }
       moving.clear();
       const low = new Float32Array(3 * solids.length), high = new Float32Array(3 * solids.length), first = moving.take(SOLID * solids.length);
       solids.forEach(({shape, says, cap, root, long, number, middle, half, place: e}, k) => {

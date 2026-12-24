@@ -6,7 +6,7 @@ const {readFileSync} = require('node:fs');
 const {chromium} = require('../../../web/node_modules/playwright-core');
 
 const root = resolve(__dirname, '../../..');
-const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|presentation|node_modules\/three\/build)\/[\w.-]+\.js|web\/(?:support\/tray-recipe|examples\/film-optics\/film)\.mjs|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|crates\/leptos\/(?:examples\/(?:(?:scene|lattice|liquid)\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
+const files = /^\/(?:web\/examples\/optics\/scene\.json|web\/(?:src|presentation|node_modules\/three\/build)\/[\w.-]+\.js|web\/(?:support\/tray-recipe|examples\/film-optics\/film)\.mjs|web\/node_modules\/three\/examples\/jsm\/(?:[\w-]+\/)*[\w.-]+\.js|web\/authoring\/mesh-asset\.js|crates\/leptos\/(?:examples\/(?:(?:scene|lattice|liquid|assets)\.html|benchmark\.js)|three(?:-optics)?\.js|target\/browser\/scene(?:\.js|_bg\.wasm)))$/;
 const mime = {'.json':'application/json','.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.wasm':'application/wasm'};
 
 // Compare the pixels stored by each graphics context after presentation.
@@ -168,6 +168,8 @@ async function samePicture(browser) {
     });
     for (const [k, frame] of frames.entries()) {
       const {name, scene, rays = 1, before} = frame;
+      // What shows assets is drawn by a view that has some: see `assets`.
+      if (scene.nodes.some(({asset}) => asset !== undefined)) continue;
       // A view keeps the picture before, and where the nodes that leave a trail have been.
       const anew = !!before || !!scene.post?.motionBlur;
       for (const [n, step] of steps(frame).entries()) await page.evaluate(told => window.show(...told), [step.scene, width, height, rays, step.time, anew && n === 0]);
@@ -178,6 +180,70 @@ async function samePicture(browser) {
     assert.deepEqual(errors, []);
     const worst = key => rows.reduce((a, b) => b[key] > a[key] ? b : a);
     console.log(`Leptos, Rust with a graphics processor ↔ the tracer: ${rows.length} scenes, ${rows.reduce((sum, row) => sum+row.pixels, 0)} pixels inside faces, ${worst('worst').worst} bytes at most (${worst('worst').frame}), ${worst('worstEdge').worstEdge} at an edge (${worst('worstEdge').frame})`);
+  } finally { await page.close(); }
+}
+
+// Bodies by reference: the document has none of their points, and the tracer, its shader and Three draw them from the same bytes,
+// each held to what the tracer drew outside of any page. Then a revision of one, which the document knows nothing of.
+async function assets(browser) {
+  const {hold, unpack} = await import('../../../web/examples/same-picture/witness.mjs');
+  const stored = name => JSON.parse(readFileSync(resolve(root, 'crates/optics/tests/fixtures/'+name), 'utf8'));
+  const {width, height, unit, frames, assets} = stored('same-picture-scenes.json'), tracer = stored('same-picture-tracer.json').frames, rows = [];
+  const page = await browser.newPage({serviceWorkers:'block'}), errors = [];
+  try {
+    page.on('pageerror', e => errors.push(e.message));
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/assets.html?witness');
+    await page.waitForFunction(() => window.witness);
+    const three = Number(await page.evaluate(async () => (await import('three')).REVISION)), ask = (name, ...told) => page.evaluate(([name, told]) => window.witness[name](...told), [name, told]);
+    const shown = [...frames.entries()].filter(([, {scene}]) => scene.nodes.some(({asset}) => asset !== undefined));
+    assert.ok(shown.length > 4, 'There are such scenes');
+    await ask('open', shown[0][1].scene, width, height);
+    // Without a catalogue there is nothing to draw, and that is said.
+    assert.match((await ask('draw', 'rust', width, height)).status, /not admitted/);
+    await ask('admit', assets);
+    for (const [k, {name, scene, light = 'screen', time = 0, samples}] of shown) {
+      await ask('show', scene, time);
+      for (const way of ['rust', 'gpu', 'three']) {
+        const {status, pixels} = await ask('draw', way, width, height, light, samples);
+        assert.equal(status, '', `${name}, ${way}`);
+        // The bytes of the tracer are the stored light, rounded.
+        rows.push({way, ...hold(three, unpack(tracer[k], unit), scene, pixels, way === 'three' ? light : 'view', {width, name:`${name}, ${way}`})});
+      }
+    }
+    // The first body becomes another: only its bytes have changed.
+    const [k, {scene, light}] = shown[0], before = unpack(tracer[k], unit), next = assets.map(row => row.id === 'bust' ? {...assets.find(({id}) => id === 'painted'), id:'bust'} : row), after = {};
+    await ask('show', scene);
+    await ask('ahead', next);
+    assert.match((await ask('draw', 'three', width, height, light)).status, /has not decoded this revision/, 'Three draws no other revision than Rust');
+    await ask('admit', next);
+    // At one place of each pixel, whoever draws.
+    for (const way of ['rust', 'gpu', 'three']) after[way] = (await ask('draw', way, width, height, light, 1)).pixels;
+    const off = (a, b, by) => a.filter((value, at) => Math.abs(value-b[at]) > by).length;
+    for (const [way, pixels] of Object.entries(after)) assert.ok(off(before.colour, pixels, 16) > 100, 'The revision shows, by '+way);
+    assert.equal(off(after.rust, after.gpu, 1), 0, 'The revision, by the tracer and by its shader');
+    // A corner that a rasteriser puts a sixteenth of a pixel away is of another face.
+    assert.ok(off(after.rust, after.three, 24) < .02*after.rust.length, 'The revision, by the tracer and by Three');
+    await ask('admit', assets);
+    for (const way of ['rust', 'gpu']) hold(three, before, scene, (await ask('draw', way, width, height, light)).pixels, 'view', {width, name:'Back, '+way});
+    assert.equal((await ask('close')).canvases, 0);
+
+    // The page as it is given to people: one document, whose figure is edited.
+    await page.goto('https://scene.test/crates/leptos/examples/assets.html');
+    const told = page.locator('#told'), canvas = page.locator('main canvas'), picture = async () => { await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); return canvas.evaluate(c => c.toDataURL()); };
+    await told.filter({hasText:'triangles'}).waitFor();
+    const first = [await told.textContent(), await picture()];
+    await page.locator('[data-ears="1"]').click();
+    await told.filter({hasNotText:first[0].match(/figure, (\w+)/)[1]}).waitFor();
+    assert.notEqual(await picture(), first[1], 'Its ears show');
+    await page.locator('[data-way="three"]').click(); await picture();
+    assert.equal(await page.locator('main [role=status]').textContent(), '');
+    await page.locator('[data-way="rust"]').click(); await page.locator('[data-ears="0"]').click();
+    await told.filter({hasText:first[0]}).waitFor();
+    assert.equal(await picture(), first[1], 'Back, the same picture');
+    assert.deepEqual(errors, []);
+    const worst = way => Math.max(...rows.filter(row => row.way === way).map(row => row.worst));
+    console.log(`Leptos, ${assets.length} assets by reference in ${shown.length} scenes: the tracer ${worst('rust')} byte, its shader ${worst('gpu')}, Three ${worst('three')} at most inside faces`);
   } finally { await page.close(); }
 }
 
@@ -330,6 +396,7 @@ async function main() {
     await check(browser,true);
     await check(browser,false);
     await samePicture(browser);
+    await assets(browser);
     await lattice(browser);
     await liquid(browser);
     await benchmark(browser);

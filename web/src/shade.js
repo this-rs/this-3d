@@ -44,22 +44,23 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
 }
 `;
 
-const given = new WeakMap();
+const given = new WeakMap(), shaded = new WeakSet();
 /** How a material has its program changed, but for the shadows that it receives here: they are those of any other. */
 export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? onBeforeCompile;
 
 /**
- * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
+ * Has every material of a scene, or of what was added to it since, that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
  * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen.
  */
 export function castShadows(scene, {userData: {soft}}, extent) {
-  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
+  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]};
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
-      if (dressed.has(material) || !material.isMeshStandardMaterial) continue;
-      dressed.add(material);
+      // Once, whatever else changed its program since.
+      if (shaded.has(material) || !material.isMeshStandardMaterial) continue;
+      shaded.add(material);
       const {onBeforeCompile, customProgramCacheKey} = material, key = customProgramCacheKey.call(material);
       material.onBeforeCompile = (shader, ...rest) => {
         onBeforeCompile.call(material, shader, ...rest);

@@ -254,26 +254,34 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
     return {mesh,cast,clear:clearOf(mesh.material)};
   });
   const clear=new Set(meshes), told={cbGathered:{value:gathered.texture},cbFarther:{value:farther.texture},cbShadeDepth:{value:shade.depthTexture},cbLamp:uniforms.cbMap}, dressed=new Map();
-  // Every material that receives shadows asks what comes from the lamp.
-  scene.traverse(mesh=>{
-    if(!mesh.isMesh||!mesh.receiveShadow||clear.has(mesh))return;
-    for(const material of [mesh.material].flat()){
-      if(dressed.has(material)||!material.lights&&!material.isMeshStandardMaterial)continue;
-      const {onBeforeCompile,customProgramCacheKey}=material, key=customProgramCacheKey.call(material);
-      dressed.set(material,{onBeforeCompile,customProgramCacheKey});
-      material.onBeforeCompile=(shader,...rest)=>{
-        onBeforeCompile.call(material,shader,...rest);
-        Object.assign(shader.uniforms,told);
-        if(!ShaderChunk.lights_fragment_begin.includes(SHADED))fail('this version of Three shades its lamps in another way');
-        swap(shader,'vertexShader','#include <common>','#include <common>'+PLACES);
-        swap(shader,'vertexShader','#include <project_vertex>',PLACED);
-        swap(shader,'fragmentShader','#include <common>','#include <common>'+PLACES+FROM_LAMP);
-        swap(shader,'fragmentShader','#include <lights_fragment_begin>',ShaderChunk.lights_fragment_begin.replace(SHADED,'if (receiveShadow) directLight.color *= cbFromLamp(cbWorld);\n'+SHADED));
-      };
-      material.customProgramCacheKey=()=>key+'/caustics';
-      material.needsUpdate=true;
-    }
-  });
+  // Every material that receives shadows asks what comes from the lamp: those that are worn now, whatever was put in the scene since.
+  const undress=(material,own)=>{Object.assign(material,own);material.needsUpdate=true;};
+  const dress=()=>{
+    const worn=new Set();
+    scene.traverse(mesh=>{
+      if(!mesh.isMesh||!mesh.receiveShadow||clear.has(mesh))return;
+      for(const material of [mesh.material].flat()){
+        if(!material.lights&&!material.isMeshStandardMaterial)continue;
+        worn.add(material);
+        if(dressed.has(material))continue;
+        const {onBeforeCompile,customProgramCacheKey}=material, key=customProgramCacheKey.call(material);
+        dressed.set(material,{onBeforeCompile,customProgramCacheKey});
+        material.onBeforeCompile=(shader,...rest)=>{
+          onBeforeCompile.call(material,shader,...rest);
+          Object.assign(shader.uniforms,told);
+          if(!ShaderChunk.lights_fragment_begin.includes(SHADED))fail('this version of Three shades its lamps in another way');
+          swap(shader,'vertexShader','#include <common>','#include <common>'+PLACES);
+          swap(shader,'vertexShader','#include <project_vertex>',PLACED);
+          swap(shader,'fragmentShader','#include <common>','#include <common>'+PLACES+FROM_LAMP);
+          swap(shader,'fragmentShader','#include <lights_fragment_begin>',ShaderChunk.lights_fragment_begin.replace(SHADED,'if (receiveShadow) directLight.color *= cbFromLamp(cbWorld);\n'+SHADED));
+        };
+        material.customProgramCacheKey=()=>key+'/caustics';
+        material.needsUpdate=true;
+      }
+    });
+    for(const [material,own] of dressed)if(!worn.has(material)){undress(material,own);dressed.delete(material);}
+  };
+  dress();
   const down=new Vector3(), across=[new Vector3(),new Vector3()], centre=new Vector3(), place=new Vector3(), other=new Vector3(), sphere=new Sphere();
   // What the lamp sees of a mesh: its extent on the two directions across the light, and along it.
   const extent=({geometry,matrixWorld},into)=>{
@@ -301,7 +309,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
     scene.traverseVisible(mesh=>{
       if(!mesh.isMesh||!(clear.has(mesh)||mesh.receiveShadow||mesh.castShadow))return;
       const {attributes:{position},index}=mesh.geometry;
-      now.push(mesh.id,mesh.geometry.id,position.version,position.count,index?.version??0,mesh.instanceMatrix?.version??0,mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length?++turns:0,...mesh.matrixWorld.elements);
+      now.push(mesh.id,mesh.geometry.id,...[mesh.material].flat().map(({id})=>id),position.version,position.count,index?.version??0,mesh.instanceMatrix?.version??0,mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length?++turns:0,...mesh.matrixWorld.elements);
     });
     return now;
   };
@@ -320,7 +328,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
       scene.updateMatrixWorld();lamp.updateMatrixWorld();lamp.target.updateMatrixWorld();
       const now=state();
       if(last?.length===now.length&&last.every((value,k)=>value===now[k]))return;
-      last=now;
+      last=now;dress();
       taker.session(()=>{
         down.setFromMatrixPosition(lamp.target.matrixWorld).sub(place.setFromMatrixPosition(lamp.matrixWorld)).normalize();
         // Across the light, along the axis of the world that is most so: beams that line up with what they fall on.
@@ -377,7 +385,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
     dispose(){
       if(gone)return;gone=true;
       for(const {mesh,cast} of bodies)mesh.castShadow=cast;
-      for(const [material,own] of dressed){Object.assign(material,own);material.needsUpdate=true;}
+      for(const [material,own] of dressed)undress(material,own);
       for(const own of [screen,beams,...Object.values(following),joining,falling,corners,joined,taker])own.dispose();
     },
   };

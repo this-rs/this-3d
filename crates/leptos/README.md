@@ -66,11 +66,10 @@ types.
   for matching glass and reflections. The raster adapter follows light through clear
   bodies like the Rust view, unless `createThreeMount({light: 'screen'})` asks for
   Three's own, cheaper way. A bundler or the
-  [example import map](examples/scene.html) resolves the modules. Asynchronous
-  catalog assets need a separate host integration. No JavaScript renderer is
-  loaded by the Rust-only view.
+  [example import map](examples/scene.html) resolves the modules. No
+  JavaScript renderer is loaded by the Rust-only view.
 - Synchronous signal writes are coalesced by the effect. Identical JSON,
-  size, sample count and backend skip rendering. A change to one of these
+  size, sample count, assets and backend skip rendering. A change to one of these
   inputs releases the previous adapter mount. The Rust view retains its
   Canvas 2D context and the tracer's colour buffer between updates. The optical
   Three adapter reuses its WebGL display across synchronous remounts on the
@@ -80,6 +79,34 @@ types.
   text. A custom mount that throws must free resources it allocated.
 - Native SSR emits a labeled placeholder without embedding the scene JSON.
   The included browser example uses client-side mounting (CSR).
+
+## Bodies by reference
+
+A document whose nodes show an `asset` has none of its points. The host brings the GLBs
+that its cooker wrote ([mesh authoring](../../docs/mesh-authoring.md)), each with the
+SHA-256 that it approved, and the three backends draw them:
+
+```rust
+use this_3d_leptos::{Assets, SceneView, StaticAsset};
+
+let first = Assets::new(&[StaticAsset { id: "figure", sha256: approved, glb: &bytes }])?;
+let assets = RwSignal::new(first);
+view! { <SceneView source=source assets=assets width=480u32 height=300u32 label="Figure" /> }
+// Another revision, for the same document: only what changed is decoded.
+assets.set(assets.get_untracked().revised(&[StaticAsset { id: "figure", sha256: next, glb: &edited }])?);
+```
+
+- They are verified and decoded where `Assets` is made, off the way of the view, or refused
+  there with a reason. A clone shares them, and an equal catalogue draws nothing again.
+- A mount of Three cannot wait for its loader. The page decodes the catalogue first,
+  `createThreeMount({assets: () => prepared})` with `prepared = await
+  prepareSceneAssets(catalog)`, then sets the signal. The view tells the mount which digests
+  it draws: one that the page has not decoded is an error, never another revision.
+- `examples/assets.html` shows three nodes and two revisions of one figure.
+  `examples/assets.html?witness` draws the scenes of [the same
+  picture](../../docs/same-picture.md#bodies-by-reference) by each backend: the browser check
+  holds them to what the native tracer stored, and a revision of a body to all three.
+- The [optical adapter](three-optics.js) and `traceScene` take no assets.
 
 ## A lattice as it moves
 

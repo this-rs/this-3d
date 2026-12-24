@@ -1,3 +1,4 @@
+import type {AssetCatalog} from './asset-catalog.js';
 import type {SceneV2} from './scene-schema.js';
 
 /** Map one linear Float32 guide channel to clamped sRGB8, using the renderer's transfer curve. */
@@ -12,6 +13,8 @@ export type OpticsOptions = {
   samples?: 1 | 4;
   /** The moment that the picture is of, in seconds. A `grain` changes with it. Default 0. */
   time?: number;
+  /** What the `asset` nodes of the scene show. Those of its assets that are the same as in the last picture are not read again. */
+  assetCatalog?: AssetCatalog;
 };
 
 export type OpticsGuides = {

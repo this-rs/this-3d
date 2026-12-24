@@ -7,10 +7,11 @@
 //! triangle is drawn as light in a target, and [`GpuScene::finishes`] are the
 //! passes from there to the canvas.
 use crate::{
+    PreparedStaticAssets,
     air::{Sky, Thickness, Tone},
     facets,
     layers::{Item, Kind, Memory},
-    scene::{Geometry, Light, Object, Scene, Shape, Skin, Surface},
+    scene::{Geometry, Light, MeshCache, Object, Scene, Shape, Skin, Surface},
     texture::{SIZE, Texels},
     tree, validate_canvas,
 };
@@ -252,6 +253,18 @@ impl GpuScene {
         seconds: f64,
         places: &mut Places,
     ) -> Result<Self, String> {
+        Self::with_assets(source, width, height, samples, seconds, places, None)
+    }
+    /// The same of a scene whose `asset` nodes are looked up in the catalogue that a host prepared.
+    pub fn with_assets(
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        seconds: f64,
+        places: &mut Places,
+        assets: Option<&PreparedStaticAssets>,
+    ) -> Result<Self, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
@@ -259,7 +272,7 @@ impl GpuScene {
         if !seconds.is_finite() {
             return Err("expected a time in seconds".into());
         }
-        let mut scene = Scene::parse(source)?;
+        let mut scene = Scene::parse_with_assets(source, &mut MeshCache::default(), assets)?;
         let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
         if scene.lights.iter().any(gathers) {
             return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
@@ -1100,6 +1113,18 @@ mod tests {
         let frame = frames.iter().find(|f| f["name"] == name);
         frame.expect("a scene")["scene"].clone()
     }
+    /// What the asset nodes of those scenes show.
+    fn catalogue(scenes: &Value) -> PreparedStaticAssets {
+        let rows = crate::approved::read(scenes);
+        let rows: Vec<_> = (rows.iter())
+            .map(|(id, sha256, glb)| crate::StaticAsset {
+                id,
+                sha256: *sha256,
+                glb,
+            })
+            .collect();
+        PreparedStaticAssets::new(&rows).unwrap()
+    }
     fn of(scene: &Value) -> GpuScene {
         GpuScene::parse(&scene.to_string(), 48, 36, 1).unwrap()
     }
@@ -1109,9 +1134,10 @@ mod tests {
         let frames = doc["frames"].as_array().unwrap();
         let frame = frames.iter().find(|f| f["name"] == name).expect("a scene");
         let (scene, time) = (&frame["scene"], frame["time"].as_f64().unwrap_or(0.));
-        let mut places = Places::default();
+        let (mut places, assets) = (Places::default(), catalogue(&doc));
         let mut draw = |scene: &Value, time| {
-            GpuScene::at(&scene.to_string(), 48, 36, 1, time, &mut places).unwrap()
+            let (source, assets) = (scene.to_string(), Some(&assets));
+            GpuScene::with_assets(&source, 48, 36, 1, time, &mut places, assets).unwrap()
         };
         let steps = match &frame["before"] {
             Value::Null => vec![],
