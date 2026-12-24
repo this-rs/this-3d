@@ -141,6 +141,14 @@ test('what is asked of a mount or of a body that is not clear is refused, and Th
   assert.deepEqual(clearOf(new MeshPhysicalMaterial({transmission: 1})).keeps.toArray(), [0, 0, 0]);
 });
 
+test('a graphics processor that draws no half floats is refused by name, before anything of the scene is touched', () => {
+  const only = (...there) => ({isWebGLRenderer: true, extensions: {has: name => there.includes(name)}}), scene = new Scene(), lamp = new DirectionalLight(), floor = Object.assign(new Mesh(new BoxGeometry(), new MeshStandardMaterial()), {receiveShadow: true});
+  const glass = Object.assign(new Mesh(new SphereGeometry(.5), new MeshPhysicalMaterial({transmission: 1})), {castShadow: true}), {onBeforeCompile, customProgramCacheKey, version} = floor.material; scene.add(lamp, glass, floor);
+  assert.throws(() => createCaustics(only('WEBGL_lose_context'), scene, lamp, [glass]), {name: 'TypeError', message: /draws no half floats.*shadow\.caustics/});
+  assert.ok(glass.castShadow); assert.deepEqual([floor.material.onBeforeCompile, floor.material.customProgramCacheKey, floor.material.version], [onBeforeCompile, customProgramCacheKey, version]);
+  for (const name of ['EXT_color_buffer_float', 'EXT_color_buffer_half_float']) { const caustics = createCaustics(only(name), scene, lamp, [glass]); assert.equal(glass.castShadow, false); caustics.dispose(); assert.ok(glass.castShadow, name); }
+});
+
 test('what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves', () => {
   const renderer = {isWebGLRenderer: true, extensions: {has: () => true}, shadowMap: {autoUpdate: true}, autoClear: true, clippingPlanes: [], getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
     getClearColor: color => color, getClearAlpha: () => 1, setRenderTarget() {}, setClearColor() {}, clear() {}, render() {}};

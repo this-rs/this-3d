@@ -34,9 +34,11 @@ export function validate(defects) {
 // Names of the top-level tests that failed, from node's TAP output.
 export const failed = output => [...output.matchAll(/^not ok \d+ - (.*)$/gm)].map(match => match[1]);
 
+// What is run here is broken on purpose: it is a witness of nothing (`witness.mjs`). And it is run as from a shell, whoever asks.
+const ALONE = {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined, WITNESSES: undefined, CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: undefined};
 function runWitness({tests, command}, only) {
   if (tests) return runTests(tests, only);
-  const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000});
+  const done = spawnSync(command[0] === 'node' ? process.execPath : command[0], command.slice(1), {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: ALONE});
   if (done.error) throw done.error;
   // A command has no test names: `fails` is looked for in what it printed.
   return {status: done.status, failures: [(done.stdout ?? '') + (done.stderr ?? '')]};
@@ -49,7 +51,7 @@ function runTests(tests, only = []) {
   // And run as from a shell: called from a test, node would skip the files.
   // A defect may leave its witness waiting for ever, which is a failure like another; without one, only the whole is limited.
   const limits = only.length ? ['--test-timeout=60000', '--test-force-exit'] : [];
-  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...limits, ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: {...process.env, NODE_TEST_CONTEXT: undefined}});
+  const done = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...limits, ...named, ...tests], {cwd: root + 'web', encoding: 'utf8', timeout: 300_000, env: ALONE});
   if (done.error) throw done.error;
   return {status: done.status, failures: failed(done.stdout ?? '')};
 }

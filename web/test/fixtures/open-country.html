@@ -88,7 +88,7 @@ async function run({journey,view,ground,workers=1,skirts=true,draw=4,check=60,pr
       seenNow=streams.pump().view;
       const whole=!seenNow.loading&&!seenNow.ready&&!seenNow.blocked;
       complete+=whole;
-      if(tick%check===0){due=true;memory.push({tick,wasm:wasm.bytes(),heap:(await readHeap())?.bytes??null});}
+      if(tick%check===0){due=true;memory.push({tick,wasm:wasm.bytes(),tiles:streams.stats().ground.peakResident,heap:(await readHeap())?.bytes??null});}
       if(!due)continue;
       // A page that runs faster than time does waits now and then for what it has asked for, so that there is all of it to look at.
       if(!whole){await streams.settled();continue;}

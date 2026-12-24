@@ -4,6 +4,7 @@ import {BufferGeometry,Float32BufferAttribute,Group,Matrix3,Matrix4,Mesh,Uint32B
 import {isAssetCatalog} from './asset-catalog.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
 import {disposeAssetRoots,lendAsset,lendMaterial} from './asset-scene-resources.js';
+import {boundMeshes} from './figure-bounds.js';
 
 const fail=message=>{throw new TypeError('scene assets: '+message);};
 const shown=new WeakMap();
@@ -69,7 +70,7 @@ export function wear(root,material){
     const geometry=joined(root,meshes),{name}=meshes[0];
     disposeAssetRoots([root]);
     root.clear();
-    root.add(Object.assign(new Mesh(geometry),{name}));
+    root.add(boundMeshes(Object.assign(new Mesh(geometry),{name})));
   }
   lendMaterial(root,material);
 }
@@ -100,7 +101,7 @@ export async function prepareSceneAssets(assetCatalog,{ids,signal,decodePool}={}
   const wholes=new Map(),whole=id=>{
     if(!wholes.has(id)){
       const root=roots.get(id),meshes=meshesUnder(root),one=new Group();
-      if(meshes.length>1){one.add(Object.assign(new Mesh(joined(root,meshes),meshes[0].material),{name:meshes[0].name}));back.push(lendAsset(one));}
+      if(meshes.length>1){one.add(boundMeshes(Object.assign(new Mesh(joined(root,meshes),meshes[0].material),{name:meshes[0].name})));back.push(lendAsset(one));}
       wholes.set(id,meshes.length>1?one:root);
     }
     return wholes.get(id);

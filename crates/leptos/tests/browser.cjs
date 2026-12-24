@@ -212,19 +212,22 @@ async function assets(browser) {
       }
     }
     // The first body becomes another: only its bytes have changed.
-    const [k, {scene, light}] = shown[0], before = unpack(tracer[k], unit), next = assets.map(row => row.id === 'bust' ? {...assets.find(({id}) => id === 'painted'), id:'bust'} : row), after = {};
+    const [k, {scene, light}] = shown[0], before = unpack(tracer[k], unit), same = {}, back = {}, next = assets.map(row => row.id === 'bust' ? {...assets.find(({id}) => id === 'painted'), id:'bust'} : row), after = {};
     await ask('show', scene);
+    // At one place of each pixel, whoever draws: the figure as it is, as another, and as it is again, in the very same way.
+    const ways = ['rust', 'gpu', 'three'], all = async into => { for (const way of ways) into[way] = (await ask('draw', way, width, height, light, 1)).pixels; };
+    await all(same);
     await ask('ahead', next);
     assert.match((await ask('draw', 'three', width, height, light)).status, /has not decoded this revision/, 'Three draws no other revision than Rust');
-    await ask('admit', next);
-    // At one place of each pixel, whoever draws.
-    for (const way of ['rust', 'gpu', 'three']) after[way] = (await ask('draw', way, width, height, light, 1)).pixels;
+    await ask('admit', next); await all(after);
     const off = (a, b, by) => a.filter((value, at) => Math.abs(value-b[at]) > by).length;
-    for (const [way, pixels] of Object.entries(after)) assert.ok(off(before.colour, pixels, 16) > 100, 'The revision shows, by '+way);
+    for (const way of ways) assert.ok(off(same[way], after[way], 16) > 100, 'The revision shows, by '+way);
     assert.equal(off(after.rust, after.gpu, 1), 0, 'The revision, by the tracer and by its shader');
     // A corner that a rasteriser puts a sixteenth of a pixel away is of another face.
     assert.ok(off(after.rust, after.three, 24) < .02*after.rust.length, 'The revision, by the tracer and by Three');
-    await ask('admit', assets);
+    await ask('admit', assets); await all(back);
+    // What was not revised is the same picture: what changed above is the figure, and not the way that it is drawn.
+    for (const way of ways) assert.equal(off(same[way], back[way], 0), 0, 'Nothing else shows, by '+way);
     for (const way of ['rust', 'gpu']) hold(three, before, scene, (await ask('draw', way, width, height, light)).pixels, 'view', {width, name:'Back, '+way});
     assert.equal((await ask('close')).canvases, 0);
 
@@ -432,6 +435,7 @@ async function main() {
     await lattice(browser);
     await liquid(browser);
     await benchmark(browser);
+    console.log('Leptos, every document by each of its ways to draw: OK');
   } finally { await browser.close(); }
 }
 

@@ -1,4 +1,5 @@
 name: Shallow-water outlet receivers witness
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   pull_request:
     paths:
@@ -7,11 +8,15 @@ on:
       - 'web/src/checkpoint-producer-generated.js'
       - '.github/workflows/outlet-receivers-witness.yml'
   push:
+    branches: [main]
     paths:
       - 'examples/outlet-receivers/**'
       - 'web/src/shallow-water-2d.js'
       - 'web/src/checkpoint-producer-generated.js'
       - '.github/workflows/outlet-receivers-witness.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
