@@ -575,6 +575,20 @@ restore, keep the original authored options (including initial `depth` and
 clone; for JSON, explicitly encode its water typed arrays as arrays and
 rehydrate them. See the [plate model and checkpoint notes](docs/hydrostatic-plate-1d.md).
 
+## Ocean studio
+
+The [ocean studio](web/examples/ocean-studio/index.html) shows a directional sea
+under three skies. Scrub to a wave, switch between the shaded, surface and
+foam views, or change the wind and export a PNG. With dependencies installed
+in `web/`, run `npm --prefix web run ocean:offline -- "$PWD/ocean.html"`
+to create a standalone copy.
+
+The [swell model](docs/ocean.md) provides the same position, normal, particle
+velocity and horizontal compression queries in Rust and JavaScript. The
+Three.js renderer uses the same spectrum, filtering out unresolved short
+waves in the distance. Use the [free-surface tank](docs/free-surface.md)
+for liquid impacts and splashes.
+
 ## Combustion
 
 [The combustion model](docs/combustion.md) measures oxygen demand, dry fuel
