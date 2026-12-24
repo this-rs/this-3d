@@ -17,6 +17,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
+      - name: The matrix of capabilities, each line held to its witness and to a defect that its witness has seen
+        run: |
+          node scripts/check-capabilities.mjs
+          node --test scripts/check-capabilities.test.mjs
       - name: Engine backlog qualification snapshot
         run: |
           node scripts/check-engine-backlog-qualification.mjs

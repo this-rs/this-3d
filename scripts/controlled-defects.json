@@ -21796,6 +21796,237 @@
    "fails": [
     "an actor that has left the place where it was born is met where it is now, and not where it was"
    ]
+  },
+  {
+   "id": "clock-loses-what-is-left",
+   "issue": 15,
+   "why": "What is left of a frame is lost instead of being kept for the next.",
+   "file": "web/src/motion.js",
+   "find": "  const remainder = Math.max(0, total - steps * MOTION_STEP);",
+   "replace": "  const remainder = 0;",
+   "tests": [
+    "test/simulation.test.mjs"
+   ],
+   "fails": [
+    "fixed simulation ticks and interpolated poses are different responsibilities"
+   ]
+  },
+  {
+   "id": "decision-out-of-date-taken",
+   "issue": 15,
+   "why": "An answer that comes after its time is taken as if it were fresh.",
+   "file": "web/src/decision-scheduler.js",
+   "find": "if(initial&&world.tick-row.observation.tick>maxAgeTicks)return 'expired';",
+   "replace": "",
+   "tests": [
+    "test/decisions.test.mjs"
+   ],
+   "fails": [
+    "stale, overridden, target-changed and duplicate decisions do not issue commands"
+   ]
+  },
+  {
+   "id": "trial-both-arms-treated",
+   "issue": 15,
+   "why": "The control of a paired experiment is given the treatment.",
+   "file": "web/src/lab.js",
+   "find": "runTrial({...config,seed,observe:control},{capture,signal})",
+   "replace": "runTrial({...config,seed,observe:treatment},{capture,signal})",
+   "tests": [
+    "test/lab.test.mjs"
+   ],
+   "fails": [
+    "seed-paired experiment changes only the supplied sensor and records matched replay"
+   ]
+  },
+  {
+   "id": "simulation-without-the-tick-before",
+   "issue": 15,
+   "why": "Between two ticks a scene shows the later one.",
+   "file": "web/src/simulation.js",
+   "find": "t.prior=t.current;t.current=pose;",
+   "replace": "t.prior=pose;t.current=pose;",
+   "tests": [
+    "test/simulation.test.mjs"
+   ],
+   "fails": [
+    "fixed simulation ticks and interpolated poses are different responsibilities"
+   ]
+  },
+  {
+   "id": "grip-of-any-strength",
+   "issue": 15,
+   "why": "What is carried is pulled with any force.",
+   "file": "web/src/grip.js",
+   "find": "norm?spring.maxForce/norm:1",
+   "replace": "1",
+   "tests": [
+    "test/grip.test.mjs"
+   ],
+   "fails": [
+    "off-centre grip caps the combined force and moment without changing the lever"
+   ]
+  },
+  {
+   "id": "motor-of-any-torque",
+   "issue": 14,
+   "why": "A motor gives whatever torque its law asks, beyond its own.",
+   "file": "web/src/world.js",
+   "find": "torque=Math.max(-maxForce,Math.min(maxForce,law));",
+   "replace": "torque=law;",
+   "tests": [
+    "test/world-hinge-motor.test.mjs"
+   ],
+   "fails": [
+    "a velocity motor follows its stated law: implicit ramp, torque cap, both directions and axes"
+   ]
+  },
+  {
+   "id": "drag-that-pushes",
+   "issue": 14,
+   "why": "The drag of a fluid pushes a body the way it goes.",
+   "file": "web/src/prescribed-fluid.js",
+   "find": "scale(relativeVelocity,-dragMagnitude/speed)",
+   "replace": "scale(relativeVelocity,dragMagnitude/speed)",
+   "tests": [
+    "test/prescribed-fluid.test.mjs"
+   ],
+   "fails": [
+    "drag responds to point velocity, current and submerged fraction; cap bounds magnitude"
+   ]
+  },
+  {
+   "id": "projection-of-half-a-gradient",
+   "issue": 14,
+   "why": "The projection takes half of the gradient of pressure from a velocity.",
+   "file": "src/fluid3d.rs",
+   "find": "input[self.face_index(axis, pos)] - (p[c] - p[prev]) / self.h;",
+   "replace": "input[self.face_index(axis, pos)] - 0.5 * (p[c] - p[prev]) / self.h;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "fluid3d_projection"
+   ],
+   "fails": [
+    "periodic_projection_reduces_divergence_and_preserves_mean_momentum"
+   ]
+  },
+  {
+   "id": "beam-without-its-own-weight",
+   "issue": 14,
+   "why": "A beam is loaded by what stands on it and not by its own weight.",
+   "file": "src/structures.rs",
+   "find": "let moment = (weight / 8.0 + midspan_load.0 / 4.0) * beam.span_m;",
+   "replace": "let moment = (0.0 * weight + midspan_load.0 / 4.0) * beam.span_m;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d",
+    "--test",
+    "structures"
+   ],
+   "fails": [
+    "bending_includes_self_weight_and_midspan_force"
+   ]
+  },
+  {
+   "id": "school-that-one-half-hears",
+   "issue": 14,
+   "why": "Of two that swim together one alone follows the other.",
+   "file": "web/src/school.js",
+   "find": "a.relative[k]+=response;b.relative[k]-=response;",
+   "replace": "a.relative[k]+=response;",
+   "tests": [
+    "test/school.test.mjs"
+   ],
+   "fails": [
+    "pairs separate, cohere and match velocities in 3D, ignoring distant neighbours"
+   ]
+  },
+  {
+   "id": "terrain-coarse-tile-unsewn",
+   "issue": 15,
+   "why": "A coarse tile leaves out the points of its border that a fine neighbour has.",
+   "file": "crates/world/src/terrain_lod.rs",
+   "find": "                if x == 0 {\n                    push(point(x, z + 1));\n                }\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--locked",
+    "-p",
+    "this-3d-world",
+    "--test",
+    "terrain_lod"
+   ],
+   "fails": [
+    "sewn_coarse_indices_are_manifold_and_preserve_every_fine_boundary_edge"
+   ]
+  },
+  {
+   "id": "replacement-late-candidate-kept",
+   "issue": 15,
+   "why": "A candidate that comes too late is refused and never released.",
+   "file": "web/support/staged-replacement.js",
+   "find": "}catch(error){stage.candidate.dispose();throw error;}",
+   "replace": "}catch(error){throw error;}",
+   "tests": [
+    "test/terrain-replacement.test.mjs"
+   ],
+   "fails": [
+    "pending rollback and stale commit dispose candidate only, exactly once"
+   ]
+  },
+  {
+   "id": "catalog-takes-any-bytes",
+   "issue": 6,
+   "why": "An asset is admitted whatever its bytes are, under the digest that was approved.",
+   "file": "web/src/asset-catalog.js",
+   "find": "    if(actual!==sha256)fail('asset hash mismatch');\n",
+   "replace": "",
+   "tests": [
+    "test/assets.test.mjs"
+   ],
+   "fails": [
+    "rejects a wrong digest before deep parsing but applies byte budgets before hashing"
+   ]
+  },
+  {
+   "id": "lod-without-its-band",
+   "issue": 6,
+   "why": "A level of detail is left at the very distance where it was taken: it flickers there.",
+   "file": "web/src/asset-lod.js",
+   "find": "distance<rows[next].from-hysteresis",
+   "replace": "distance<rows[next].from",
+   "tests": [
+    "test/asset-lod.test.mjs"
+   ],
+   "fails": [
+    "view LOD uses a hysteresis band and never changes identity or world transform"
+   ]
+  },
+  {
+   "id": "cinematic-event-told-twice",
+   "issue": 15,
+   "why": "What happens at the end of a window is told again at the start of the next.",
+   "file": "web/src/cinematic.js",
+   "find": "if ((event.at > t0 ||",
+   "replace": "if ((event.at >= t0 ||",
+   "tests": [
+    "test/cinematic-sequencer.test.mjs"
+   ],
+   "fails": [
+    "eventsBetween is half-open on the left and ordered by time, track, then position"
+   ]
   }
  ]
 }

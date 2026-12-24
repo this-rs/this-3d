@@ -25,6 +25,13 @@ export function fileOf(exports, entry) {
   return value?.replace(/^\.\//, '');
 }
 
+/** The modules that these files are made of, themselves among them, by what they import. */
+export function madeOf(files, read) {
+  const all = new Set(files);
+  for (const file of all) for (const [, from] of (read(file) ?? '').matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) { const path = join(file, '..', from); if (read(path) !== null) all.add(path); }
+  return all;
+}
+
 /**
  * Holds every line to the tree it speaks of. `tree` is `{exports, defects, crates, read, ran}`: the `exports` of the package, the
  * controlled defects, the crates by name, `read(path)` for the text of a file or null, and `ran`, the text of everything that CI runs.
@@ -45,7 +52,7 @@ export function verifyCapabilities(document, {exports, defects, crates, read, ra
     for (const crate of row.crates) if (!crates.includes(crate)) bad(row, `${crate} is no crate`);
     if (read(`docs/${row.doc}.md`) === null) bad(row, 'no page of its own');
     if (Object.keys(row.levels ?? {}).join() !== BACKENDS.join() || !Object.values(row.levels).every(level => LEVELS.includes(level))) bad(row, `a level for each of ${BACKENDS.join(', ')}`);
-    const files = row.entries.map(entry => fileOf(exports, entry)), seen = Object.entries(row.levels).filter(([, level]) => level === 'verified').map(([backend]) => backend);
+    const files = madeOf(row.entries.map(entry => fileOf(exports, entry)), read), seen = Object.entries(row.levels).filter(([, level]) => level === 'verified').map(([backend]) => backend);
     if (!seen.length) bad(row, 'verified nowhere');
     for (const backend of Object.keys(row.witnesses ?? {})) if (!['verified', 'isolated'].includes(row.levels[backend])) bad(row, `${backend} is ${row.levels[backend]} and has a witness`);
     for (const [backend, level] of Object.entries(row.levels)) {
@@ -72,7 +79,7 @@ export function verifyCapabilities(document, {exports, defects, crates, read, ra
     for (const id of row.negative) {
       const defect = byId.get(id);
       if (!defect) bad(row, `no defect ${id}`);
-      const own = files.includes(defect.file) || row.crates.some(crate => crate === 'this-3d' ? /^src\//.test(defect.file) : defect.file.startsWith(`crates/${crate.slice('this-3d-'.length)}/`));
+      const own = files.has(defect.file) || row.crates.some(crate => crate === 'this-3d' ? /^src\//.test(defect.file) : defect.file.startsWith(`crates/${crate.slice('this-3d-'.length)}/`));
       if (!own && ![...(defect.tests ?? []), ...(defect.command ?? [])].some(file => tests.has(file))) bad(row, `${id} is neither in it nor seen by its witnesses`);
     }
   }

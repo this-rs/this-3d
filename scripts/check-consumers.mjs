@@ -3,6 +3,7 @@ import {copyFileSync,mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {tree,verifyInstalled} from './check-capabilities.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const staging=mkdtempSync(join(tmpdir(),'this-3d-consumers-'));
@@ -39,6 +40,13 @@ try{
   npmConsumer('lattice-consumer',[tarball],{headless:true});
   npmConsumer('liquids-consumer',[tarball],{headless:true});
   npmConsumer('visual-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
+  npmConsumer('capabilities-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
+  // Every entry opens from where it was installed, with the names that it declares; without Three, all but those that draw.
+  for(const name of ['headless-consumer','capabilities-consumer']){
+    const {entries,opened,names}=await verifyInstalled(join(staging,name),tree().exports);
+    console.log('Installed in '+name+': '+opened+' of '+entries+' entries open, '+names+' names.');
+    if(name==='capabilities-consumer'&&opened!==entries)throw new Error('With Three, an entry does not open');
+  }
 
   const rust=join(staging,'rust');
   mkdirSync(join(rust,'src'),{recursive:true});
