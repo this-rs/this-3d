@@ -163,6 +163,9 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
     async close() {
       if (closed) return;
       closed = true; await next();
+      // What the graphics processor still has to draw of this load is told, and is not left for the next one to wait for.
+      const since = performance.now(); if (!gls.some(gl => gl.isContextLost())) for (const gl of gls) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      run.queued = performance.now() - since;
       for (const timer of timers) timer.dispose();
       dispose?.();
       if (!fault.kept) { for (const view of views) view.dispose(); load.dispose(); }

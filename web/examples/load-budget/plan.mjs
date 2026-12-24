@@ -15,8 +15,8 @@ export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES,
     report.cold ??= {context: bench.context ?? null, start, picture};
     // What a page runs often is compiled during the first round.
     const {early, interval, tick, submit, work, graphics, held} = await bench.steady(frames, round ? Math.min(60, warm) : warm);
-    ((seen[axis] ??= {})[scale] ??= []).push({count: COUNT(axis, scale), start, picture, ...(round ? {} : {early}), interval, tick, submit, work, graphics, held});
-    await bench.close();
+    const {queued} = await bench.close();
+    ((seen[axis] ??= {})[scale] ??= []).push({count: COUNT(axis, scale), start, picture, ...(round ? {} : {early}), interval, tick, submit, work, graphics, queued, held});
   }
   for (const axis of axes) report[axis] = Object.fromEntries(scales.map(scale => { const all = seen[axis][scale], {early, ...first} = all[0]; return [scale, {...middleOf([first, ...all.slice(1)]), early, rounds: all.map(({work, tick}) => [tick.p95, work.p95, work.p99])}]; }));
   report.curve = curveOf(report, axes);

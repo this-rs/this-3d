@@ -31,7 +31,7 @@ window.bench = {ready: true, ledger, context,
   steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: (...told) => run.sleep(...told), lose: (...told) => run.lose(...told), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
   /** What the world is after its ticks, for who compares it with one that nobody drew. */
   world: () => run.load.world ? {tick: run.load.world.tick, checkpoint: JSON.stringify(run.load.world.checkpoint())} : null,
-  async close() { await run?.close(); run = null; return ledger?.live() ?? null; },
+  async close() { await run?.close(); const queued = run?.queued ?? null; run = null; return {queued, gl: ledger?.live() ?? null}; },
   cycle: (axis, scale, count, options = {}) => { show(axis, scale, options); return cycle(axis, scale, canvases, count, {...options, ledger}); }};
 /** The whole plan of a profile, by itself: how far it is, and what came out of it. */
 window.bench.plan = options => { window.under = 'opened'; window.outcome = null; import('./plan.mjs').then(({runPlan}) => runPlan(window.bench, options, name => { window.under = name; })).then(report => { window.outcome = {report}; }, error => { window.outcome = {error: String(error?.stack ?? error)}; }); };
