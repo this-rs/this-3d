@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight levels figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -70,6 +70,13 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sight')) }}
         working-directory: web
         run: node scripts/out-of-sight-browser.mjs blink gecko webkit --gpu
+      - name: A box of sand and what falls on it, and what a step of it takes
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sand')) }}
+        working-directory: web
+        run: |
+          node support/granular-study.mjs speed
+          node support/soft-ground-study.mjs speed
+          node scripts/sandbox-browser.mjs blink gecko webkit --gpu
       - name: From how far a coarser level may stand for a model, and what a row of them costs with its levels and without
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'levels')) }}
         working-directory: web
