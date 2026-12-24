@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion, or windows, or cook; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -125,13 +125,14 @@ jobs:
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
           cd web
           node scripts/billion-browser.mjs blink webkit gecko --gpu --study
-      - name: The same field in Three, Babylon and PlayCanvas, told as whole meshes from fine to coarse
-        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+      - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
         run: |
+          [ -e web/examples/billion/field/field.json ] || cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- web/examples/billion/field
           cd experiments/engines
           npm ci --ignore-scripts
-          node run.mjs --gpu
+          node run.mjs --gpu --rounds=3
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

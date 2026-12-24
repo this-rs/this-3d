@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {check, failed, validate} from './check-controlled-defects.mjs';
+import {check, failed, shared, validate} from './check-controlled-defects.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('controlled-defects.json', import.meta.url), 'utf8'));
 const sample = {id: 'sample', issue: 1, why: 'x', file: 'docs/scene-primitives.md', find: 'a', replace: 'b', tests: ['t'], fails: ['n']};
@@ -20,12 +20,33 @@ test('the manifest is well formed and every entry names an issue, a reason and a
 });
 
 test('what one job leaves out another one runs', () => {
-  const ran = ['ci.yml', 'browser-engines.yml'].flatMap(file => [...readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8').matchAll(/check-controlled-defects\.mjs(?: --(but-)?issue (\d+))?$/gm)]);
+  const ran = ['ci.yml', 'browser-engines.yml'].flatMap(file => [...readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8').matchAll(/check-controlled-defects\.mjs(?: --(but-)?issue (\d+))?(?: --part \S+ matrix\.part \S+)?$/gm)]);
   const out = ran.filter(([, but]) => but).map(([, , issue]) => issue), own = ran.filter(([, but, issue]) => !but && issue).map(([, , issue]) => issue);
   a.equal(ran.length, out.length + own.length + ran.filter(([, , issue]) => !issue).length);
   a.ok(ran.length > own.length, 'one of them runs all, or all but some');
   a.deepEqual(out.sort(), own.sort());
   for (const issue of own) a.ok(manifest.defects.some(defect => defect.issue === Number(issue)), `there is none of ${issue}`);
+});
+
+test('several machines have all of them between them, none twice, and a witness with all of its own', () => {
+  for (const many of [1, 4, 6, 9]) {
+    const parts = Array.from({length: many}, (_, k) => shared(manifest.defects, k + 1, many)), all = parts.flat();
+    a.equal(all.length, manifest.defects.length);
+    a.equal(new Set(all).size, all.length);
+    const where = new Map();
+    for (const [k, part] of parts.entries()) for (const {tests, command} of part) {
+      const key = (tests ?? command).join(' ');
+      a.equal(where.get(key) ?? k, k, key);
+      where.set(key, k);
+    }
+  }
+  for (const [which, many] of [[0, 6], [7, 6], [1.5, 6], [1, 0], [1, NaN]]) a.throws(() => shared(manifest.defects, which, many), TypeError);
+});
+
+test('CI runs every part, and no more', () => {
+  const [, list] = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').match(/part: \[([\d, ]+)\]/);
+  const [, many] = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').match(/--part \$\{\{ matrix\.part \}\}\/(\d+)/);
+  a.deepEqual(list.split(',').map(Number), Array.from({length: Number(many)}, (_, k) => k + 1));
 });
 
 test('failed test names are read from the TAP output, top level only', () => {

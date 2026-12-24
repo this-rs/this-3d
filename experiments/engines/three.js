@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import * as GPU from 'three/webgpu';
-import {FAR, FOV, NEAR, lights} from './scene.js';
+import {FAR, FOV, NEAR, fence, lights} from './scene.js';
 
 /** Three, through WebGL or through WebGPU: one instanced mesh for each level of each surface. */
 export async function open(canvas, {surfaces}, batches, {webgpu}) {
@@ -30,7 +30,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
     scene.add(mesh);
     return mesh;
   }));
-  const gl = webgpu ? null : renderer.getContext(), pixel = new Uint8Array(4);
+  const gl = webgpu ? null : renderer.getContext();
   return {
     name: `Three ${T.REVISION}, ${webgpu ? 'WebGPU' : 'WebGL'}`,
     draw({eye, at}) {
@@ -48,9 +48,6 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
       }));
       renderer.render(scene, camera);
     },
-    async done() {
-      if (webgpu) await renderer.backend.device.queue.onSubmittedWorkDone();
-      else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    },
+    done: () => webgpu ? renderer.backend.device.queue.onSubmittedWorkDone() : fence(gl),
   };
 }

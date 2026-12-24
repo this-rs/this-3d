@@ -3,13 +3,14 @@
 //   node scripts/load-profiles.mjs headless [--profile=headless-…]
 //   node scripts/load-profiles.mjs web [blink] [gecko] [webkit] [--gpu] [--profile=web-…]
 //   node scripts/load-profiles.mjs desktop [--profile=desktop-…]
-//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--elsewhere] [--out=DIR] [--serve]
+//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept|waiting] [--expect=fail] [--elsewhere] [--out=DIR] [--serve]
 //
 // `desktop` is an application of its own that shows the page in the view of its system: `examples/load-budget/shell`, on a Mac.
 // Prints a report for each run, with the machine, the commit and what the profile says of it (`examples/load-budget/profiles.mjs`).
 // Exit code 1 when a limit is exceeded, 2 when a figure is missing or the machine is not the one that the profile names;
 // `--elsewhere` takes any machine, to look for a failure alone. `--fault` is what a gate has to see: `slow` waits 25 ms in one
-// tick out of twelve, `kept` does not release what every other cycle opened. With `--expect=fail`, 0 when that is what fails.
+// tick out of twelve, `kept` does not release what every other cycle opened, `waiting` has the worlds of a server take turns. With
+// `--expect=fail`, 0 when that is what fails.
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -25,7 +26,7 @@ if (!['headless', 'web', 'desktop'].includes(kind)) throw new Error('headless, w
 const profile = told('profile') ? PROFILES[told('profile')] : null, fault = told('fault'), out = told('out'), commit = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).stdout.trim() || null;
 if (told('profile') && profile?.kind !== kind) throw new Error(`${told('profile')} is no profile of ${kind}`);
 const expected = told('expect') === 'fail', elsewhere = rest.includes('--elsewhere');
-if (expected && (!profile || !['slow', 'kept'].includes(fault))) throw new Error('a failure that is expected is that of a profile and of a fault');
+if (expected && (!profile || !['slow', 'kept', 'waiting'].includes(fault))) throw new Error('a failure that is expected is that of a profile and of a fault');
 
 const consumer = openConsumer('load', {three: kind !== 'headless'}), {staging, project, installed} = consumer, page = consumer.path('web/examples/load-budget/index.html'), instrument = LEDGER, serve = heard => consumer.serve(page, heard);
 
