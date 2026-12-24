@@ -71,6 +71,18 @@ for (const engine of names.length ? names : ['blink']) {
         const least = pick => Math.min(...list.map(pick)).toFixed(1), most = pick => Math.max(...list.map(pick)).toFixed(1);
         console.log(`| ${label} | ${list[0].perSecond ?? ''} | ${least(own => own.through)} to ${most(own => own.through)} | ${least(own => own.alone.middle)} to ${most(own => own.alone.middle)} | ${list[0].counts.triangles.toLocaleString('en-US')} |`);
       }
+      // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all
+      // that come after.
+      const names = await browser.evaluate(() => window.own.drawing.passes);
+      console.log(`\n| | ${names.join(' | ')} |\n| --- |${' --- |'.repeat(names.length)}`);
+      for (const [label, options] of [['720, as one walks', walked], ['1080, from many frames', {...walked, ...large, more: {steady: true}}]]) {
+        const took = Array(names.length + 1).fill(Infinity);
+        for (let round = 0; round < 3; round++) for (let until = 0; until <= names.length; until++) {
+          const {through} = await browser.evaluate(options => window.billion.measure(window.own, options), {...options, shown: false, until});
+          took[until] = Math.min(took[until], through);
+        }
+        console.log(`| ${label} | ${took.slice(1).map((all, k) => (all - took[k]).toFixed(2)).join(' | ')} |`);
+      }
       console.log('');
     }
   } catch (error) { failed++; console.log(`${engine}: ${error.message}`); } finally { await browser?.close(); display?.close(); }

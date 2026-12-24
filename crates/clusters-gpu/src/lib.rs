@@ -208,6 +208,7 @@ pub struct Drawing {
     stood: Vec<Thing>,
     moved: bool,
     drawn: bool,
+    until: usize,
 }
 
 fn whole(value: &Value) -> u64 {
@@ -416,6 +417,7 @@ impl Drawing {
             stood: Vec::new(),
             moved: false,
             drawn: false,
+            until: usize::MAX,
             frame,
         })
     }
@@ -688,7 +690,8 @@ impl Drawing {
                 Some(*size),
             );
         }
-        for (pass, groups) in list(&self.frame["passes"]).iter().zip(&screen.groups[turn]) {
+        let passes = list(&self.frame["passes"]).iter().zip(&screen.groups[turn]);
+        for (pass, groups) in passes.take(self.until) {
             let name = text(&pass["name"]);
             let when = times(name);
             if let Some(steps) = pass.get("compute") {
@@ -823,6 +826,11 @@ impl Drawing {
     pub fn passes(&self) -> Vec<&str> {
         let passes = list(&self.frame["passes"]).iter();
         passes.map(|pass| text(&pass["name"])).collect()
+    }
+
+    /// Carries out the first so many passes of a frame and no more, for whoever measures what each of them takes.
+    pub fn only(&mut self, passes: usize) {
+        self.until = passes;
     }
 
     /// The buffers and textures of a frame, for whoever wants to look at them.
