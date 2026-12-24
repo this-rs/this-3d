@@ -549,6 +549,10 @@ For a reduced one-way hydrostatics and current model, see the [prescribed-fluid 
 
 ## Experimental fluid flow
 
+The [native water solvers](docs/native-liquids.md#shallow-water-and-viscous-flow)
+use the same first- and second-order schemes as the web solvers for reaches
+and rectangular basins. The crate also includes viscous channel flow.
+
 For reduced bidirectional backpressure between constant-area reservoirs, see
 [the submerged-orifice operator](docs/submerged-reservoir-link.md).
 
@@ -574,6 +578,9 @@ Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas 
 La parite testee avec `scripts/chimie-parity.mjs` porte sur les cas echantillonnes seulement ; ce n’est pas une parite exhaustive. Si un gaz reactif est deja present, Rust le conserve dans la charge alors que la reference JS l’en retire ; les seuils de residus solides different egalement (1e-12 contre 1e-9 kg).
 
 ## Rust 3D incompressible fluid (`this_3d::fluid3d`)
+
+Use [`@this-rs/3d/fluid3d`](docs/fluid3d-web.md) to run the same Rust kernel
+in WebAssembly and copy velocities or a passive volume fraction into Three.js.
 
 A fully filled, constant-density MAC grid with caller-owned `f64` face velocities.
 `Grid::new` is periodic. With `Grid::with_boundaries`, each non-periodic axis
