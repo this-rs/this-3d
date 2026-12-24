@@ -33,16 +33,29 @@ voir [same-picture.md](same-picture.md#air).
   l'exposition et les tonalites comme le reste.
 
 ## `post`
-Un bloc present active l'effet (`{}` = valeurs par defaut). Ordre d'execution :
-`ssao` (GTAO), `dof` (Bokeh), `bloom` (UnrealBloom), `motionBlur`
-(AfterimagePass : persistance, pas un vrai flou de vitesse), tone mapping
-(OutputPass), puis une passe d'affinage : `outline` (contour Sobel sur la
-luminance), `grading`, `vignette`, `grain`. Bornes : voir le validateur.
+Un bloc present active l'effet (`{}` = valeurs par defaut). Dans cet ordre, sur la
+lumiere : `ssao`, `dof`, `bloom`, `motionBlur` ; puis les tonalites ; puis, sur les
+couleurs de l'ecran : `outline`, `grading`, `vignette`, `grain`. Bornes : voir le
+validateur.
+
+| Champ | Ce qu'il fait |
+|---|---|
+| `ssao` | ombre ce qui est cache du ciel par ce qui est a moins de `radius` metres, d'apres ce que l'image en montre ; `samples` places regardees par pixel, le grain est lisse ensuite |
+| `dof` | net a `focus` metres, de plus en plus flou de part et d'autre : la moyenne de 41 places autour du pixel, jusqu'a `maxBlur` de la largeur de l'image |
+| `bloom` | ce qui est plus clair que `threshold` se repand, sur cinq images de plus en plus petites |
+| `motionBlur` | ce qui etait la s'efface peu a peu : une trainee, pas un vrai flou de vitesse |
+| `outline` | un contour de `width` pixels la ou la luminance de l'ecran saute, de la couleur donnee |
+| `grain` | un tirage par pixel et par 240e de seconde, le meme sur toutes les machines |
+
+Ce sont nos propres passes (`web/src/finish-shader.js`), les memes quelle que soit la
+version de Three, et le traceur Rust suit la meme loi (`crates/optics/src/finish.rs`) :
+voir [same-picture.md](same-picture.md#what-comes-after).
 
 Avec une passe, l'image est dessinee dans une cible lineaire a quatre
 echantillons par pixel ; sans passe, directement sur le canvas, sauf s'il y a un
 brouillard ou un voile, qui se melangent en lumiere. Le fond, les tonalites et les
-bords lisses sont les memes dans les deux cas.
+bords lisses sont les memes dans les deux cas. `mountSceneV2(..., {samples: 1})`
+regarde une seule place par pixel, comme le traceur par defaut.
 
 Chaque champ de `environment` et de `post` a sa scene temoin, sa formule quand
 il y en a une, son repli et un defaut controle : voir
@@ -61,8 +74,8 @@ il y en a une, son repli et un defaut controle : voir
 Limite totale inchangee : 16 lumieres, une seule ombre directionnelle.
 
 ## Rust tracer
-The tracer renders `environment`, every kind of light and the `caustics` of the
-`shadow` block. It validates `post` and the rest of that block without rendering
-them, and reports each one present in a scene through `unrendered()`; see
+The tracer renders `environment`, `post`, every kind of light and the `caustics` of the
+`shadow` block. It validates the rest of that block without rendering it, and reports
+what is present in a scene through `unrendered()`; see
 [scene-materials.md](scene-materials.md#accepted-but-not-rendered). Its WebGL path
 (`Backend::RustGpu`) renders the same, but for the `caustics`, which it refuses.

@@ -5,7 +5,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {proceduralPixels} from '../../src/procedural-texture.js';
 import {createRays} from '../../src/rays-scene.js';
-import {toldOf} from '../../src/rays-view.js';
+import {finishesOf, toldOf} from '../../src/rays-view.js';
 import {buildSceneV2} from '../../src/scene-v2.js';
 import {skyLight, skyOf, sunLamp} from '../../src/sky.js';
 import {toneCurve} from '../../src/tone-curve.js';
@@ -29,17 +29,18 @@ export function airText() {
   return JSON.stringify({skies: said('sky').filter(skyOf).map(sky), tones: said('toneMapping').map(tone)}) + '\n';
 }
 
-/** Some of those scenes as `rays-shader.js` reads them: every solid, every matter and every lamp, four numbers a row, and what a view of them is told. */
-const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense'];
+/** Some of those scenes as `rays-shader.js` reads them: every solid, every matter and every lamp, four numbers a row, what a view of them is told, and each pass of their finishes. */
+const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense', 'finish-all', 'finish-trail', 'finish-occlusion-level'];
 export function raysText() {
-  const written = ({name, scene}) => {
+  const written = ({name, scene, time}) => {
     const built = buildSceneV2(scene);
     built.scene.updateMatrixWorld(true); built.camera.updateMatrixWorld(true);
-    const short = value => Number(value.toPrecision(8)), rays = createRays(scene, built.objects, built.scene), features = rays.update(), {raData, raFrom, raMany, raClear} = rays.set, {data} = raData.value.image;
+    const short = value => Number(value.toPrecision(8)), rays = createRays(scene, built.objects, built.scene), features = rays.update(), view = toldOf(scene, built, rays, {width: WIDTH, height: HEIGHT}), list = value => typeof value === 'number' ? [short(value)] : Array.from(value, short), {raData, raFrom, raMany, raClear} = rays.set, {data} = raData.value.image;
     const [solids, , matters, lamps] = raFrom.value, [count, clear, lit] = raMany.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), short));
     const told = {name, features, solids: rows(solids, 7 * count), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear),
       // Where each list starts is each one's own.
-      uniforms: toldOf(scene, built, rays, {width: WIDTH, height: HEIGHT}).filter(([name]) => name !== 'raFrom' && name !== 'raClear').map(([name, value]) => [name, typeof value === 'number' ? [short(value)] : Array.from(value, name === 'raEven' ? Number : short)])};
+      uniforms: view.filter(([name]) => name !== 'raFrom' && name !== 'raClear').map(([name, value]) => [name, name === 'raEven' ? Array.from(value) : list(value)]),
+      passes: finishesOf(scene, view, {width: WIDTH, height: HEIGHT, seconds: time}).map(({program, reads, told, writes, size}) => ({program, reads: Object.entries(reads), told: told.map(([name, value]) => [name, list(value)]), writes, size}))};
     rays.dispose(); built.dispose();
     return told;
   };

@@ -1,6 +1,7 @@
 //! Stateless colour evaluation and conservative reuse for a retained viewport.
-//! Neither path allocates a temporal history, depth or motion buffers.
-use crate::{PreparedStaticAssets, QUARTERS, Scene, validate_canvas};
+//! Neither path allocates a temporal history or motion buffers, nor light and
+//! depth but for a scene that has finishes: these are drawn over the whole of it.
+use crate::{Frame, PreparedStaticAssets, QUARTERS, Scene, screen_bytes, validate_canvas};
 use glam::DVec3;
 
 #[derive(Default)]
@@ -11,9 +12,22 @@ pub struct ColorRenderer {
     secondary: Vec<bool>,
     traced: usize,
     meshes: crate::scene::MeshCache,
+    /// The picture before its finishes, and the moment that it was last shown at.
+    raw: Option<(Frame, f64)>,
+    trail: Vec<DVec3>,
+    seconds: f64,
 }
 
 impl ColorRenderer {
+    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it.
+    pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() {
+            return Err("expected a time in seconds".into());
+        }
+        self.seconds = seconds;
+        Ok(())
+    }
+
     /// Borrow the RGBA8 output until the next render. Invalid input leaves it intact.
     pub fn render(&mut self, source: &str, width: u32, height: u32) -> Result<&[u8], String> {
         self.render_with_samples(source, width, height, 1)
@@ -75,11 +89,24 @@ impl ColorRenderer {
         let dirty = self
             .prior
             .as_ref()
-            .filter(|_| self.layout == layout)
+            // Under a finish it is light that is kept, and bytes without.
+            .filter(|_| self.layout == layout && self.raw.is_some() == scene.post.draws())
             .and_then(|old| damage(old, &scene));
         self.traced = 0;
         if dirty == Some(EMPTY) {
-            return Ok(());
+            // A trail fades from a picture to the next, and a grain from a moment to the next.
+            let same = |old: &Scene| old.post == scene.post && scene.post.trail.is_none();
+            let shown = |(_, at): &(Frame, f64)| at.to_bits() == self.seconds.to_bits();
+            if self.prior.as_ref().is_some_and(same) && self.raw.as_ref().is_none_or(shown) {
+                return Ok(());
+            }
+        }
+        if !scene.post.draws() || self.layout != layout {
+            self.raw = None;
+        }
+        if scene.post.draws() && self.raw.is_none() {
+            self.trail.clear();
+            self.raw = Some((Frame::empty(width, height), 0.));
         }
         self.layout = layout;
         self.pixels.resize(n * 4, 0);
@@ -133,7 +160,18 @@ impl ColorRenderer {
             if retain {
                 self.secondary[i] = secondary;
             }
-            pixel.copy_from_slice(&scene.air.look.bytes(linear));
+            if let Some((raw, _)) = &mut self.raw {
+                raw.color[i] = linear.as_vec3().to_array();
+                let (_, cosine, hit) = scene.primary(x - cx, cy - y, view);
+                raw.depth[i] = hit.map_or(0., |hit| (hit.t * cosine) as f32);
+            } else {
+                pixel.copy_from_slice(&scene.air.look.bytes(linear));
+            }
+        }
+        if let Some((raw, at)) = &mut self.raw {
+            *at = self.seconds;
+            let shown = scene.finish(raw, &raw.color, self.seconds, &mut self.trail);
+            self.pixels = screen_bytes(&shown);
         }
         self.prior = Some(scene);
         Ok(())

@@ -48,14 +48,16 @@ export async function createOpticsRenderer(wasm) {
       if (![width,height].every(x => Number.isInteger(x) && x >= 1 && x <= 4096) ||
           width * height > 1048576) throw new RangeError('Invalid optics dimensions');
       if (!options || Object.getPrototypeOf(options) !== Object.prototype ||
-          Object.keys(options).some(k => k !== 'historyWeight' && k !== 'reset' && k !== 'samples'))
+          Object.keys(options).some(k => !['historyWeight', 'reset', 'samples', 'time'].includes(k)))
         throw new TypeError('Invalid optics options');
-      const {historyWeight = 0, reset = false, samples = 1} = options;
+      const {historyWeight = 0, reset = false, samples = 1, time = 0} = options;
       if (samples !== 1 && samples !== 4) throw new RangeError('Optics samples must be 1 or 4');
       if (samples === 4 && typeof api.optics_render_samples_v1 !== 'function')
         throw new Error('Optics WASM lacks 4× sampling support. Rebuild optics.wasm.');
       if (!Number.isFinite(historyWeight) || historyWeight < 0 || historyWeight > .95 ||
           typeof reset !== 'boolean') throw new RangeError('Invalid optics history parameters');
+      if (!Number.isFinite(time)) throw new RangeError('Invalid optics time');
+      if (time !== 0 && typeof api.optics_time !== 'function') throw new Error('Optics WASM lacks a clock. Rebuild optics.wasm.');
 
       // Capture host getters once so validation and rendering see identical data.
       const source = validateSceneV2(structuredClone(scene));
@@ -64,6 +66,7 @@ export async function createOpticsRenderer(wasm) {
       const ptr = api.optics_input(bytes.length);
       if (!ptr) failed();
       new Uint8Array(api.memory.buffer, ptr, bytes.length).set(bytes);
+      api.optics_time?.(time);
       const rgba = samples === 1
         ? api.optics_render(width, height, historyWeight, Number(reset))
         : api.optics_render_samples_v1(width, height, historyWeight, Number(reset), samples);

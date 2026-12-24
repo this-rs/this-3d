@@ -8855,22 +8855,6 @@
    ]
   },
   {
-   "id": "post-background-encoded-twice",
-   "issue": 318,
-   "why": "With any pass after the picture, the empty background is washed out.",
-   "file": "web/src/scene-post.js",
-   "find": "    renderer.setClearColor(renderer.getClearColor(clear), renderer.getClearAlpha());\n",
-   "replace": "",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:fog-as-light"
-   ],
-   "fails": [
-    "fog-as-light against its formula"
-   ]
-  },
-  {
    "id": "tone-exposure-dropped",
    "issue": 318,
    "why": "The exposure of a scene is not handed to the renderer.",
@@ -8932,150 +8916,6 @@
    ],
    "fails": [
     "sky-light against its formula"
-   ]
-  },
-  {
-   "id": "post-grading-keeps-its-colours",
-   "issue": 318,
-   "why": "The saturation asked of the grading is ignored.",
-   "file": "web/src/scene-post.js",
-   "find": "u.saturation.value = g.saturation ?? 1;",
-   "replace": "u.saturation.value = 1;",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:grading"
-   ],
-   "fails": [
-    "grading against its formula"
-   ]
-  },
-  {
-   "id": "post-vignette-of-one-strength",
-   "issue": 318,
-   "why": "Every vignette has the same strength.",
-   "file": "web/src/scene-post.js",
-   "find": "(post.vignette.strength ?? .4)",
-   "replace": ".4",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:vignette"
-   ],
-   "fails": [
-    "vignette against its formula"
-   ]
-  },
-  {
-   "id": "post-grain-frozen",
-   "issue": 318,
-   "why": "The grain is the same at every moment.",
-   "file": "web/src/scene-post.js",
-   "find": "passes.finish.uniforms.time.value = (seconds % 1 + 1) % 1;",
-   "replace": "passes.finish.uniforms.time.value = 0;",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:grain"
-   ],
-   "fails": [
-    "and another at another"
-   ]
-  },
-  {
-   "id": "post-outline-black",
-   "issue": 318,
-   "why": "An outline is black whatever its colour.",
-   "file": "web/src/scene-post.js",
-   "find": "u.outlineColor.value.copy(hex(post.outline.color));",
-   "replace": "",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:outline"
-   ],
-   "fails": [
-    "the outline is on the edges"
-   ]
-  },
-  {
-   "id": "post-bloom-without-strength",
-   "issue": 318,
-   "why": "Bloom is computed and adds nothing.",
-   "file": "web/src/scene-post.js",
-   "find": "b.strength ?? .6, b.radius",
-   "replace": "0, b.radius",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:bloom"
-   ],
-   "fails": [
-    "bloom adds light"
-   ]
-  },
-  {
-   "id": "post-occlusion-at-its-default",
-   "issue": 318,
-   "why": "The radius asked of the occlusion is ignored.",
-   "file": "web/src/scene-post.js",
-   "find": "radius: b.radius ?? .25,",
-   "replace": "radius: .02,",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:ssao"
-   ],
-   "fails": [
-    "occlusion darkens where things meet"
-   ]
-  },
-  {
-   "id": "post-focus-everywhere",
-   "issue": 318,
-   "why": "Depth of field has no aperture: all is in focus.",
-   "file": "web/src/scene-post.js",
-   "find": "aperture: b.aperture ?? .0002,",
-   "replace": "aperture: 0,",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:dof"
-   ],
-   "fails": [
-    "depth of field"
-   ]
-  },
-  {
-   "id": "post-trail-forgotten",
-   "issue": 318,
-   "why": "What has moved leaves no trace, with a motion blur asked for.",
-   "file": "web/src/scene-post.js",
-   "find": "new AfterimagePass(Math.min(.98, (post.motionBlur.strength ?? .5) * .9))",
-   "replace": "new AfterimagePass(0)",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:motionBlur"
-   ],
-   "fails": [
-    "the ball leaves a ghost"
-   ]
-  },
-  {
-   "id": "post-edges-jagged",
-   "issue": 318,
-   "why": "A pass after the picture draws it with one sample a pixel: every edge is jagged.",
-   "file": "web/src/scene-post.js",
-   "find": "samples: 4}));",
-   "replace": "samples: 0}));",
-   "command": [
-    "node",
-    "scripts/render-colour-browser.mjs",
-    "--only=finishes:nothing"
-   ],
-   "fails": [
-    "leaves the edges smooth"
    ]
   },
   {
@@ -17904,40 +17744,6 @@
    ]
   },
   {
-   "id": "view-exposure-forgotten",
-   "issue": 364,
-   "why": "A view is as bright whatever the exposure of its scene.",
-   "file": "web/src/rays-view.js",
-   "find": "  vec3 c = light * raExposure;",
-   "replace": "  vec3 c = light;",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=tones-linear",
-    "--ways=view"
-   ],
-   "fails": [
-    "{\"frame\":\"tones-linear, by the view"
-   ]
-  },
-  {
-   "id": "view-tones-of-another-curve",
-   "issue": 364,
-   "why": "A view shows light by the curve of Reinhard for that of ACES.",
-   "file": "web/src/rays-view.js",
-   "find": "raTone == 3 ? raAces(c)",
-   "replace": "raTone == 3 ? c / (1. + c)",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=tones-aces",
-    "--ways=view"
-   ],
-   "fails": [
-    "{\"frame\":\"tones-aces, by the view"
-   ]
-  },
-  {
    "id": "view-light-of-the-sky-with-its-sun",
    "issue": 364,
    "why": "The map of what a sky sends holds the sun, that is a lamp as well.",
@@ -18088,6 +17894,753 @@
    ],
    "fails": [
     "{\"frame\":\"placed, traced"
+   ]
+  },
+  {
+   "id": "finish-grey-of-three-equal-parts",
+   "issue": 364,
+   "why": "A picture that loses its colours is as bright in blue as in green.",
+   "file": "web/src/finish-shader.js",
+   "find": "  c = mix(vec3(fnLuma(c)), c, fnSaturation);",
+   "replace": "  c = mix(vec3(dot(c, vec3(1. / 3.))), c, fnSaturation);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-colours",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-colours\""
+   ]
+  },
+  {
+   "id": "finish-vignette-as-wide-as-the-picture",
+   "issue": 364,
+   "why": "The corners of a picture are dimmed further out.",
+   "file": "web/src/finish-shader.js",
+   "find": "smoothstep(.25, .85, length(place - .5) * 1.2)",
+   "replace": "smoothstep(.25, .85, length(place - .5))",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-colours",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-colours, by the view"
+   ]
+  },
+  {
+   "id": "finish-grain-that-stands-still",
+   "issue": 364,
+   "why": "The grain of a picture is the same at every moment.",
+   "file": "web/src/finish-shader.js",
+   "find": "fnMixed(uint(fnTick))",
+   "replace": "fnMixed(0u)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-grain",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-grain\""
+   ]
+  },
+  {
+   "id": "finish-contour-of-two-columns",
+   "issue": 364,
+   "why": "A contour looks at the corners beside a pixel as much as at its sides.",
+   "file": "web/src/finish-shader.js",
+   "find": "l[2] + 2. * l[5] + l[8] - l[0] - 2. * l[3] - l[6]",
+   "replace": "l[2] + l[5] + l[8] - l[0] - l[3] - l[6]",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-contour",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-contour\""
+   ]
+  },
+  {
+   "id": "finish-bloom-of-everything",
+   "issue": 364,
+   "why": "What is dim glows too.",
+   "file": "web/src/finish-shader.js",
+   "find": "c * smoothstep(fnFrom, fnFrom + .01, fnLuma(c))",
+   "replace": "c",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-bloom",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-bloom, by the view"
+   ]
+  },
+  {
+   "id": "finish-bloom-that-its-radius-does-not-change",
+   "issue": 364,
+   "why": "The wide glows count for as little whatever the radius of a bloom.",
+   "file": "web/src/finish-shader.js",
+   "find": "float fnShare(float share) { return mix(share, 1.2 - share, fnRadius); }",
+   "replace": "float fnShare(float share) { return share; }",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-bloom",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-bloom\""
+   ]
+  },
+  {
+   "id": "finish-shade-of-what-is-far-behind",
+   "issue": 364,
+   "why": "A thing before a wall that is metres behind it darkens the wall.",
+   "file": "web/src/finish-shader.js",
+   "find": "if (abs(to.z) < 1.) high[k]",
+   "replace": "high[k]",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion\""
+   ]
+  },
+  {
+   "id": "finish-shade-with-its-grain",
+   "issue": 364,
+   "why": "The shade of what is near keeps the grain of the lines it is looked for along.",
+   "file": "web/src/finish-shader.js",
+   "find": "sum += share * texelFetch(fnOther, there, 0).r;",
+   "replace": "sum += share * texelFetch(fnOther, at, 0).r;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion, by the view"
+   ]
+  },
+  {
+   "id": "finish-shade-as-if-rays-met",
+   "issue": 364,
+   "why": "To the shade of what is near a camera of level rays has a perspective.",
+   "file": "web/src/finish-shader.js",
+   "find": "* fnEye.z * (fnEye.w > 0. ? 1. : far), -far);",
+   "replace": "* fnEye.z * far, -far);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion-level",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion-level\""
+   ]
+  },
+  {
+   "id": "finish-facing-across-an-edge",
+   "issue": 364,
+   "why": "Which way a surface looks is taken across the edge of another.",
+   "file": "web/src/finish-shader.js",
+   "find": "left = a < 1. ? left * left + 1e-20 : 1e20; right = b < 1. ? right * right + 1e-20 : 1e20;",
+   "replace": "left = a < 1. ? 1. : 1e20; right = b < 1. ? 1. : 1e20;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion, by the view"
+   ]
+  },
+  {
+   "id": "finish-focus-that-spares-what-is-near",
+   "issue": 364,
+   "why": "What is nearer than what is sharp is sharp.",
+   "file": "web/src/finish-shader.js",
+   "find": "* fnFocus.y, -fnFocus.z, fnFocus.z);",
+   "replace": "* fnFocus.y, -fnFocus.z, 0.);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-focus",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-focus\""
+   ]
+  },
+  {
+   "id": "finish-focus-as-tall-as-the-picture",
+   "issue": 364,
+   "why": "What is out of focus spreads less from top to bottom.",
+   "file": "web/src/finish-shader.js",
+   "find": "wide * vec2(1., size.x / size.y)",
+   "replace": "wide * vec2(1.)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-focus",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-focus, by the view"
+   ]
+  },
+  {
+   "id": "finish-trail-that-does-not-fade",
+   "issue": 364,
+   "why": "What was there stays.",
+   "file": "web/src/finish-shader.js",
+   "find": "was * fnStrength * vec3",
+   "replace": "was * vec3",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-trail",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-trail\""
+   ]
+  },
+  {
+   "id": "finish-outline-of-a-colour-of-light",
+   "issue": 364,
+   "why": "A contour is drawn with a colour as light, for a screen.",
+   "file": "web/src/finish.js",
+   "find": ".map(v => v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055)",
+   "replace": "",
+   "tests": [
+    "test/finish.test.mjs"
+   ],
+   "fails": [
+    "each is told what the document says of it"
+   ]
+  },
+  {
+   "id": "finish-glows-spread-one-way",
+   "issue": 364,
+   "why": "A bloom spreads twice from side to side.",
+   "file": "web/src/finish.js",
+   "find": "[['across', [1 / size[0], 0]], ['up', [0, 1 / size[1]]]]",
+   "replace": "[['across', [1 / size[0], 0]], ['up', [1 / size[0], 0]]]",
+   "tests": [
+    "test/finish.test.mjs"
+   ],
+   "fails": [
+    "each is told what the document says of it"
+   ]
+  },
+  {
+   "id": "page-finishes-forget-the-picture-before",
+   "issue": 364,
+   "why": "On the page nothing is left of the picture before.",
+   "file": "web/src/scene-post.js",
+   "find": "if (targets.has('trail')) {",
+   "replace": "if (false) {",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-trail",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-trail\""
+   ]
+  },
+  {
+   "id": "page-finishes-with-the-depth-of-another-lens",
+   "issue": 364,
+   "why": "On the page the passes of a finish take a pixel for twice as wide.",
+   "file": "web/src/scene-post.js",
+   "find": "2 / (camera.projectionMatrix.elements[5] * size.y)",
+   "replace": "1 / (camera.projectionMatrix.elements[5] * size.y)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion\""
+   ]
+  },
+  {
+   "id": "traced-finishes-by-the-depth-of-triangles",
+   "issue": 364,
+   "why": "On the page the rays do not say how far what they meet is.",
+   "file": "web/src/rays-three.js",
+   "find": "    gl_FragDepth = isOrthographic",
+   "replace": "    gl_FragDepth = gl_FragCoord.z + 0. * isOrthographic",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-occlusion",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-occlusion, traced"
+   ]
+  },
+  {
+   "id": "view-finishes-forget-the-picture-before",
+   "issue": 364,
+   "why": "In a view nothing is left of the picture before.",
+   "file": "web/src/optics-gpu.js",
+   "find": "      if (trail) {",
+   "replace": "      if (false) {",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-trail",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-trail, by the view"
+   ]
+  },
+  {
+   "id": "view-finishes-of-the-last-ray",
+   "issue": 364,
+   "why": "By four rays a pixel, how far things are is what the fourth of them meets.",
+   "file": "web/src/rays-view.js",
+   "find": "    if (raSamples > 1) rays++;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-by-four",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-by-four, by the view"
+   ]
+  },
+  {
+   "id": "view-light-that-is-ready-for-the-screen",
+   "issue": 364,
+   "why": "A view hands its finishes a picture that is ready for the screen.",
+   "file": "web/src/rays-view.js",
+   "find": "    raPixel = vec4(sum, 1.);",
+   "replace": "    raPixel = vec4(sqrt(sum), 1.);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=finish-grain",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"finish-grain, by the view"
+   ]
+  },
+  {
+   "id": "rust-gpu-finishes-at-another-size",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path rounds the size of a glow down.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "size.map(|side| side.div_ceil(2).max(1))",
+   "replace": "size.map(|side| (side / 2).max(1))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-finishes-of-no-moment",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not say of which moment a grain is.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "finish::tick(seconds)",
+   "replace": "finish::tick(0. * seconds)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "tracer-grades-after-it-dims",
+   "issue": 364,
+   "why": "The tracer shows the corners of a picture before they lose their colours, and dims them before.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "        c = V::splat(luma(c)).lerp(c, l.saturation);\n",
+   "replace": "",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "the_colours_of_the_screen_are_graded_and_dimmed_by_their_formula"
+   ]
+  },
+  {
+   "id": "tracer-contour-as-wide-as-one-pixel",
+   "issue": 364,
+   "why": "The contours of the tracer are one pixel wide.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "DVec2::new(x, y) * wide / size",
+   "replace": "DVec2::new(x, y) / size",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "a_contour_is_where_the_brightness_of_the_screen_steps"
+   ]
+  },
+  {
+   "id": "tracer-grain-to-one-side",
+   "issue": 364,
+   "why": "The grain of the tracer only brightens.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "/ 16_777_216. - 0.5) * l.grain",
+   "replace": "/ 16_777_216.) * l.grain",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "a_grain_is_even_and_of_its_moment"
+   ]
+  },
+  {
+   "id": "tracer-bloom-once-as-strong",
+   "issue": 364,
+   "why": "The glows of the tracer are a third of what they are.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "let share = 3. * b.strength",
+   "replace": "let share = b.strength",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "a_bloom_adds_what_its_bells_gather"
+   ]
+  },
+  {
+   "id": "tracer-focus-that-loses-light",
+   "issue": 364,
+   "why": "What is out of focus gets darker in the tracer.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "        sum / 41.",
+   "replace": "        sum / 43.",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "what_is_out_of_focus_spreads_and_loses_nothing"
+   ]
+  },
+  {
+   "id": "tracer-trail-of-what-is-dim",
+   "issue": 364,
+   "why": "The tracer leaves a trail of what is a tenth and less.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "was.cmpgt(V::splat(0.1))",
+   "replace": "was.cmpgt(V::splat(0.01))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "a_trail_is_what_was_there_fading"
+   ]
+  },
+  {
+   "id": "tracer-keeps-what-is-finished",
+   "issue": 364,
+   "why": "The tracer finishes again a picture that is finished.",
+   "file": "crates/optics/src/color.rs",
+   "find": "self.raw.is_some() == scene.post.draws()",
+   "replace": "(self.raw.is_some() == scene.post.draws() || true)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "finishes"
+   ],
+   "fails": [
+    "a_view_that_is_kept_finishes_as_one_that_is_drawn_anew"
+   ]
+  },
+  {
+   "id": "finish-focus-that-is-lost",
+   "issue": 364,
+   "why": "What is out of focus is worked out, and the picture goes on without it.",
+   "file": "web/src/finish.js",
+   "find": "    light = add('focused', {",
+   "replace": "    add('focused', {",
+   "tests": [
+    "test/finish.test.mjs"
+   ],
+   "fails": [
+    "each finish is a pass over what the one before left"
+   ]
+  },
+  {
+   "id": "tracer-shade-twice-over",
+   "issue": 364,
+   "why": "The shade of the tracer is twice as strong as it was asked for.",
+   "file": "crates/optics/src/finish.rs",
+   "find": "(1. + (sum / whole - 1.) * o.intensity).max(0.)",
+   "replace": "(1. + (sum / whole - 1.) * 2. * o.intensity).max(0.)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "same_picture"
+   ],
+   "fails": [
+    "the_stored_pictures_are_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "post-grading-keeps-its-colours",
+   "issue": 318,
+   "why": "The saturation asked of the grading is ignored.",
+   "file": "web/src/finish.js",
+   "find": "['fnSaturation', saturation]",
+   "replace": "['fnSaturation', 1]",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:grading"
+   ],
+   "fails": [
+    "grading against its formula"
+   ]
+  },
+  {
+   "id": "post-vignette-of-one-strength",
+   "issue": 318,
+   "why": "Every vignette has the same strength.",
+   "file": "web/src/finish.js",
+   "find": "post.vignette.strength ?? .4",
+   "replace": ".4",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:vignette"
+   ],
+   "fails": [
+    "vignette against its formula"
+   ]
+  },
+  {
+   "id": "post-grain-frozen",
+   "issue": 318,
+   "why": "The grain is the same at every moment.",
+   "file": "web/src/finish.js",
+   "find": "['fnTick', tickOf(seconds), 'i']",
+   "replace": "['fnTick', 0, 'i']",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:grain"
+   ],
+   "fails": [
+    "and another at another"
+   ]
+  },
+  {
+   "id": "post-outline-black",
+   "issue": 318,
+   "why": "An outline is black whatever its colour.",
+   "file": "web/src/finish.js",
+   "find": "['fnOutline', [...drawn,",
+   "replace": "['fnOutline', [0, 0, 0,",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:outline"
+   ],
+   "fails": [
+    "the outline is on the edges"
+   ]
+  },
+  {
+   "id": "post-bloom-without-strength",
+   "issue": 318,
+   "why": "Bloom is computed and adds nothing.",
+   "file": "web/src/finish.js",
+   "find": "told: [['fnStrength', strength], ['fnRadius', radius]]",
+   "replace": "told: [['fnStrength', 0], ['fnRadius', radius]]",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:bloom"
+   ],
+   "fails": [
+    "bloom adds light"
+   ]
+  },
+  {
+   "id": "post-occlusion-at-its-default",
+   "issue": 318,
+   "why": "The radius asked of the occlusion is ignored.",
+   "file": "web/src/finish.js",
+   "find": "const {radius = .25, intensity = 1, samples = 16} = post.ssao;",
+   "replace": "const {intensity = 1, samples = 16} = post.ssao, radius = .02;",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:ssao"
+   ],
+   "fails": [
+    "occlusion darkens where things meet"
+   ]
+  },
+  {
+   "id": "post-focus-everywhere",
+   "issue": 318,
+   "why": "Depth of field has no aperture: all is in focus.",
+   "file": "web/src/finish.js",
+   "find": "['fnFocus', [focus, aperture, maxBlur]]",
+   "replace": "['fnFocus', [focus, 0, maxBlur]]",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:dof"
+   ],
+   "fails": [
+    "depth of field"
+   ]
+  },
+  {
+   "id": "post-trail-forgotten",
+   "issue": 318,
+   "why": "What has moved leaves no trace, with a motion blur asked for.",
+   "file": "web/src/finish.js",
+   "find": "['fnStrength', Math.min(.98, (post.motionBlur.strength ?? .5) * .9)]",
+   "replace": "['fnStrength', 0]",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:motionBlur"
+   ],
+   "fails": [
+    "the ball leaves a ghost"
+   ]
+  },
+  {
+   "id": "post-edges-jagged",
+   "issue": 318,
+   "why": "A pass after the picture draws it with one sample a pixel: every edge is jagged.",
+   "file": "web/src/scene-post.js",
+   "find": "samples: samples > 1 ? samples : 0",
+   "replace": "samples: 0",
+   "command": [
+    "node",
+    "scripts/render-colour-browser.mjs",
+    "--only=finishes:nothing"
+   ],
+   "fails": [
+    "leaves the edges smooth"
+   ]
+  },
+  {
+   "id": "view-exposure-forgotten",
+   "issue": 364,
+   "why": "A view is as bright whatever the exposure of its scene.",
+   "file": "web/src/finish-shader.js",
+   "find": "  vec3 c = light * fnExposure;",
+   "replace": "  vec3 c = light;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=tones-linear",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"tones-linear, by the view"
+   ]
+  },
+  {
+   "id": "view-tones-of-another-curve",
+   "issue": 364,
+   "why": "A view shows light by the curve of Reinhard for that of ACES.",
+   "file": "web/src/finish-shader.js",
+   "find": "fnTone == 3 ? fnAces(c)",
+   "replace": "fnTone == 3 ? c / (1. + c)",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=tones-aces",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"tones-aces, by the view"
    ]
   }
  ]

@@ -3,7 +3,7 @@
 //! back or uploaded here.
 use js_sys::Float32Array;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-use this_3d_optics::gpu::{Around, GpuScene, Texture, Uniform};
+use this_3d_optics::gpu::{Around, GpuScene, Pass, Texture, Uniform};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
     Event, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes,
@@ -195,12 +195,17 @@ impl Drop for Target {
     }
 }
 
-/// The light of a sky from all around: a cube, a level for each degree of roughness.
-fn light(gl: &Gl, around: &Around<'_>) -> Result<Held, String> {
+/// Whether a target may hold light here, four numbers of half precision a texel.
+fn holds_light(gl: &Gl) -> Result<(), String> {
     let has = |name| gl.get_extension(name).ok().flatten().is_some();
     if !has("EXT_color_buffer_float") && !has("EXT_color_buffer_half_float") {
-        return Err("WebGL ne sait pas dessiner la lumière d'un ciel ici.".into());
+        return Err("WebGL ne sait pas dessiner de lumière dans une cible ici.".into());
     }
+    Ok(())
+}
+/// The light of a sky from all around: a cube, a level for each degree of roughness.
+fn light(gl: &Gl, around: &Around<'_>) -> Result<Held, String> {
+    holds_light(gl)?;
     let cube = |levels: u32| -> Result<Held, String> {
         let held = Held::new(gl)?;
         gl.bind_texture(Gl::TEXTURE_CUBE_MAP, Some(&held.handle));
@@ -255,12 +260,139 @@ fn light(gl: &Gl, around: &Around<'_>) -> Result<Held, String> {
     Ok(maps)
 }
 
+/// A picture before its finishes, and what each pass of these leaves to the next.
+struct Finisher {
+    gl: Gl,
+    target: Target,
+    programs: BTreeMap<&'static str, Program>,
+    held: BTreeMap<String, (Held, [u32; 2])>,
+}
+impl Finisher {
+    fn new(gl: &Gl) -> Result<Self, String> {
+        holds_light(gl)?;
+        let frame = gl
+            .create_framebuffer()
+            .ok_or("Cible de rendu WebGL indisponible.")?;
+        Ok(Self {
+            gl: gl.clone(),
+            target: Target(gl.clone(), frame),
+            programs: BTreeMap::new(),
+            held: BTreeMap::new(),
+        })
+    }
+
+    /// A texture of that name and size, new if there is none yet.
+    fn texture(&mut self, name: &str, size: [u32; 2]) -> Result<WebGlTexture, String> {
+        if self.held.get(name).is_none_or(|(_, held)| *held != size) {
+            let gl = &self.gl;
+            let new = Held::new(gl)?;
+            gl.bind_texture(Gl::TEXTURE_2D, Some(&new.handle));
+            let (format, filter) = if name == "deep" {
+                (Gl::DEPTH_COMPONENT32F, Gl::NEAREST)
+            } else {
+                (Gl::RGBA16F, Gl::LINEAR)
+            };
+            let [width, height] = size.map(|side| side as i32);
+            gl.tex_storage_2d(Gl::TEXTURE_2D, 1, format, width, height);
+            for (side, value) in [
+                (Gl::TEXTURE_MIN_FILTER, filter),
+                (Gl::TEXTURE_MAG_FILTER, filter),
+                (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+                (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameteri(Gl::TEXTURE_2D, side, value as i32);
+            }
+            self.held.insert(name.to_owned(), (new, size));
+        }
+        Ok(self.held[name].0.handle.clone())
+    }
+
+    fn onto(&self, light: &WebGlTexture, deep: Option<&WebGlTexture>) {
+        for (place, texture) in [
+            (Gl::COLOR_ATTACHMENT0, Some(light)),
+            (Gl::DEPTH_ATTACHMENT, deep),
+        ] {
+            self.gl
+                .framebuffer_texture_2d(Gl::FRAMEBUFFER, place, Gl::TEXTURE_2D, texture, 0);
+        }
+    }
+
+    /// What is drawn next is the picture.
+    fn begin(&mut self, size: [u32; 2]) -> Result<(), String> {
+        self.gl.active_texture(Gl::TEXTURE0);
+        let (light, deep) = (self.texture("light", size)?, self.texture("deep", size)?);
+        self.gl
+            .bind_framebuffer(Gl::FRAMEBUFFER, Some(&self.target.1));
+        self.onto(&light, Some(&deep));
+        self.gl.enable(Gl::DEPTH_TEST);
+        self.gl.depth_func(Gl::ALWAYS);
+        self.gl.depth_mask(true);
+        Ok(())
+    }
+
+    /// From there to the canvas.
+    fn run(&mut self, passes: &[Pass]) -> Result<(), String> {
+        let gl = self.gl.clone();
+        gl.disable(Gl::DEPTH_TEST);
+        gl.disable(Gl::SCISSOR_TEST);
+        for pass in passes {
+            gl.active_texture(Gl::TEXTURE0);
+            let from = pass
+                .reads
+                .iter()
+                .map(|(sampler, from)| {
+                    // What an earlier pass left, or nothing yet of the picture before.
+                    let size = self.held.get(from).map_or(pass.size, |held| held.1);
+                    Ok((*sampler, self.texture(from, size)?))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let into = match &pass.writes {
+                Some(name) => Some(self.texture(name, pass.size)?),
+                None => None,
+            };
+            if !self.programs.contains_key(pass.program) {
+                let program = Program::new(&gl, &pass.fragment_shader())?;
+                self.programs.insert(pass.program, program);
+            }
+            let program = self.programs.get_mut(pass.program).expect("just made");
+            gl.use_program(Some(&program.handle));
+            for (unit, (sampler, texture)) in from.iter().enumerate() {
+                gl.active_texture(Gl::TEXTURE0 + unit as u32);
+                gl.bind_texture(Gl::TEXTURE_2D, Some(texture));
+                program.tell(sampler, Uniform::Int(unit as i32));
+            }
+            for (name, value) in &pass.told {
+                program.tell(name, value.uniform());
+            }
+            let frame = into.as_ref().map(|_| &self.target.1);
+            gl.bind_framebuffer(Gl::FRAMEBUFFER, frame);
+            if let Some(texture) = &into {
+                self.onto(texture, None);
+            }
+            gl.viewport(0, 0, pass.size[0] as i32, pass.size[1] as i32);
+            gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+        }
+        // What there is now is what there was, for the next picture.
+        if let Some(trail) = self.held.remove("trail") {
+            if let Some(was) = self.held.remove("was") {
+                self.held.insert("trail".to_owned(), was);
+            }
+            self.held.insert("was".to_owned(), trail);
+        } else {
+            self.held.remove("was");
+        }
+        gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
+        Ok(())
+    }
+}
+
 /// Everything that a context holds for a scene.
 struct Drawing {
     gl: Gl,
     program: Program,
     held: BTreeMap<&'static str, Held>,
     sky: Option<Held>,
+    finisher: Option<Finisher>,
 }
 impl Drawing {
     fn new(gl: &Gl, scene: &GpuScene) -> Result<Self, String> {
@@ -270,21 +402,24 @@ impl Drawing {
             program: Program::new(gl, &scene.fragment_shader())?,
             held: BTreeMap::new(),
             sky: None,
+            finisher: None,
         })
     }
 
+    /// `time` is the moment that the picture is of, in seconds, and that of the one before.
     fn draw(
         &mut self,
         scene: &GpuScene,
         previous: Option<&GpuScene>,
         size: (u32, u32),
+        time: [f64; 2],
     ) -> Result<(), String> {
         let (width, height) = (size.0 as i32, size.1 as i32);
         if self.gl.drawing_buffer_width() != width || self.gl.drawing_buffer_height() != height {
             return Err("Dimensions du tampon WebGL incompatibles.".into());
         }
         let regions = scene.regions(previous);
-        if regions.is_empty() {
+        if regions.is_empty() && !(scene.finished() && time[0] != time[1]) {
             return Ok(());
         }
         let around = scene.around();
@@ -322,6 +457,20 @@ impl Drawing {
         }
         scene.uniforms(|name, value| program.tell(name, value));
         gl.viewport(0, 0, width, height);
+        if scene.finished() {
+            if self.finisher.is_none() {
+                self.finisher = Some(Finisher::new(gl)?);
+            }
+            let finisher = self.finisher.as_mut().expect("just made");
+            finisher.begin([size.0, size.1])?;
+            // Its own textures were made on the first unit, where the numbers of the scene are.
+            let first = held.get("raData").map(|numbers| &numbers.handle);
+            gl.active_texture(Gl::TEXTURE0);
+            gl.bind_texture(Gl::TEXTURE_2D, first);
+            gl.disable(Gl::SCISSOR_TEST);
+            gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+            return finisher.run(&scene.finishes(time[0]));
+        }
         gl.enable(Gl::SCISSOR_TEST);
         for [x, y, w, h] in regions {
             gl.scissor(x, y, w, h);
@@ -338,11 +487,12 @@ struct State {
     drawing: Option<Drawing>,
     current: Option<GpuScene>,
     size: (u32, u32),
+    time: f64,
     on_restore: Option<Restore>,
 }
 
 impl State {
-    fn render(&mut self, scene: GpuScene, size: (u32, u32)) -> Result<(), String> {
+    fn render(&mut self, scene: GpuScene, size: (u32, u32), time: f64) -> Result<(), String> {
         // While lost, queue only the last valid scene. A restored program must
         // upload all uniforms and repaint the entire canvas, even when idle.
         let prior = self.current.take();
@@ -353,10 +503,11 @@ impl State {
         let result = if self.gl.is_context_lost() {
             Ok(())
         } else if let Some(drawing) = &mut self.drawing {
-            drawing.draw(&scene, prior.as_ref().filter(|_| self.size == size), size)
+            let prior = prior.as_ref().filter(|_| self.size == size);
+            drawing.draw(&scene, prior, size, [time, self.time])
         } else {
             Drawing::new(&self.gl, &scene).and_then(|mut drawing| {
-                drawing.draw(&scene, None, size)?;
+                drawing.draw(&scene, None, size, [time; 2])?;
                 self.drawing = Some(drawing);
                 Ok(())
             })
@@ -368,6 +519,7 @@ impl State {
             result?;
         }
         self.size = size;
+        self.time = time;
         self.current = Some(scene);
         Ok(())
     }
@@ -375,7 +527,7 @@ impl State {
     fn restore(&mut self) -> Result<(), String> {
         self.drawing = None;
         if let Some(scene) = self.current.take() {
-            self.render(scene, self.size)?;
+            self.render(scene, self.size, self.time)?;
         }
         Ok(())
     }
@@ -414,6 +566,7 @@ impl GpuView {
             drawing: None,
             current: None,
             size: (0, 0),
+            time: 0.,
             on_restore: None,
         }));
         let lost_state = state.clone();
@@ -461,9 +614,10 @@ impl GpuView {
         width: u32,
         height: u32,
         samples: u32,
+        time: f64,
     ) -> Result<(), String> {
         let scene = GpuScene::parse(source, width, height, samples)?;
-        self.state.borrow_mut().render(scene, (width, height))
+        self.state.borrow_mut().render(scene, (width, height), time)
     }
 }
 

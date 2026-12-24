@@ -2,7 +2,7 @@
 // by the law that `rays-view.js` holds. For a canvas without Three (`optics-gpu.js`), and for one whose Three lays that light out
 // on a sheet, coarser than the tracer's, as it did before its version 187.
 import {CubeTexture} from 'three';
-import {programOf, tell} from './gl-draw.js';
+import {holdsLight, programOf, tell} from './gl-draw.js';
 import {HEAD, LAST, MAPS, toldOfSky} from './rays-view.js';
 import {DAY, SLOPE} from './sky-shader.js';
 
@@ -13,7 +13,7 @@ export const lawOf = sky => sky ? sky.day ? DAY : SLOPE : '';
 
 /** The texture of that light. `sky` is read by `skyOf`, and `plain` is the colour of one that has no other. */
 export function mapsOf(gl, sky, plain) {
-  if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('GPU optics cannot draw the light of a sky here: no target holds light');
+  holdsLight(gl);
   const law = sky ? lawOf(sky) : 'uniform vec3 skyPlain;\nvec3 skyLight(vec3 way, float disc) { return skyPlain; }\n', drawn = programOf(gl, HEAD + law + MAPS), frame = gl.createFramebuffer();
   const cube = levels => {
     const texture = gl.createTexture();

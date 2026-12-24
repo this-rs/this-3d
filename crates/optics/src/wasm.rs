@@ -69,6 +69,15 @@ pub extern "C" fn optics_render_samples_v1(
     })
 }
 
+/// Optional extension of ABI 1: the moment that the pictures to come are of, in
+/// seconds. One that is not a number is left out.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_time(seconds: f64) {
+    STATE.with_borrow_mut(|s| {
+        let _ = s.renderer.set_time(seconds);
+    });
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn optics_error() -> *const u8 {
     STATE.with_borrow(|s| s.error.as_ptr())

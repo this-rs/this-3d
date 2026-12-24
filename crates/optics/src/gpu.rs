@@ -3,7 +3,9 @@
 //! law reads it. No browser dependency. A host compiles [`GpuScene::fragment_shader`],
 //! holds [`GpuScene::textures`] and [`GpuScene::uniforms`], and draws one
 //! triangle over its canvas. A page writes the same from what Three has of a
-//! document (`web/src/rays-scene.js`).
+//! document (`web/src/rays-scene.js`). Where the document has finishes that
+//! triangle is drawn as light in a target, and [`GpuScene::finishes`] are the
+//! passes from there to the canvas.
 use crate::{
     air::{Sky, Thickness, Tone},
     facets,
@@ -54,6 +56,9 @@ fn view(name: &str) -> &'static str {
 fn air(name: &str) -> &'static str {
     glsl(include_str!("../../../web/src/sky-shader.js"), name)
 }
+fn after(name: &str) -> &'static str {
+    glsl(include_str!("../../../web/src/finish-shader.js"), name)
+}
 /// The light of a background of one colour, for the maps of what it sends from all around.
 const PLAIN: &str =
     "uniform vec3 skyPlain;\nvec3 skyLight(vec3 way, float disc) { return skyPlain; }\n";
@@ -85,6 +90,57 @@ pub enum Texture<'a> {
         count: u32,
         data: &'a [u8],
     },
+}
+
+/// A number that a pass is told.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Told {
+    Int(i32),
+    Float(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Vec4([f32; 4]),
+}
+impl Told {
+    pub fn uniform(&self) -> Uniform<'_> {
+        match *self {
+            Self::Int(v) => Uniform::Int(v),
+            Self::Float(v) => Uniform::Float(v),
+            Self::Vec2(v) => Uniform::Vec2(v),
+            Self::Vec3(v) => Uniform::Vec3(v),
+            Self::Vec4(v) => Uniform::Vec4(v),
+        }
+    }
+}
+/// One pass of the finishes of a scene, over the whole of its picture.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pass {
+    /// The name of its program: [`Pass::fragment_shader`].
+    pub program: &'static str,
+    /// What each of its samplers looks up: `light`, the picture; `deep`, how far what shows is, as a rasteriser stores it;
+    /// what an earlier pass wrote, by its name; or `was`, what was written in `trail` for the picture before, nothing at first.
+    pub reads: Vec<(&'static str, String)>,
+    pub told: Vec<(&'static str, Told)>,
+    /// The name of the texture that it writes, light of half precision looked up between its texels, or the canvas.
+    pub writes: Option<String>,
+    pub size: [u32; 2],
+}
+impl Pass {
+    /// Its fragment shader, but for the line that says its version (`300 es`).
+    pub fn fragment_shader(&self) -> String {
+        let parts: &[&str] = match self.program {
+            "occluded" => &["HEAD", "EYE", "OCCLUDED"],
+            "shaded" => &["HEAD", "EYE", "SHADED"],
+            "focused" => &["HEAD", "EYE", "FOCUSED"],
+            "bright" => &["HEAD", "BRIGHT"],
+            "spread" => &["HEAD", "SPREAD"],
+            "glows" => &["HEAD", "GLOWS"],
+            "trailed" => &["HEAD", "TRAILED"],
+            "shown" => &["HEAD", "SCREEN", "SHOWN"],
+            _ => &["HEAD", "FINISHED"],
+        };
+        parts.iter().map(|part| after(part)).collect()
+    }
 }
 
 /// Texels of four numbers, one after the other.
@@ -273,6 +329,7 @@ impl GpuScene {
             ("RA_SKY", !matches!(scene.air.sky, Sky::Plain(_))),
             ("RA_FOG", scene.air.fog.is_some()),
             ("RA_AROUND", scene.around.is_some()),
+            ("RA_LIGHT", scene.post.draws()),
         ] {
             if on {
                 writeln!(defines, "#define {name}").expect("a string");
@@ -317,15 +374,153 @@ impl GpuScene {
         } else {
             ""
         };
+        let screen = if self.finished() { "" } else { after("SCREEN") };
         [
             view("HEAD"),
             &self.defines,
             self.sky(),
             law(),
             around,
+            screen,
             view("VIEW"),
         ]
         .concat()
+    }
+
+    /// Whether its picture is light, in a target with a depth of its own, that [`finishes`](Self::finishes) lead to the canvas.
+    pub fn finished(&self) -> bool {
+        self.scene.post.draws()
+    }
+    /// The passes that follow its picture, in their order; none if it asks for no finish. `seconds` is the moment it is of.
+    pub fn finishes(&self, seconds: f64) -> Vec<Pass> {
+        use Told::*;
+        let mut passes = Vec::new();
+        if !self.finished() {
+            return passes;
+        }
+        let (post, whole) = (&self.scene.post, [self.width, self.height]);
+        let mut add = |program: &'static str,
+                       light: &str,
+                       reads: Vec<(&'static str, String)>,
+                       told: Vec<(&'static str, Told)>,
+                       to: Option<&str>,
+                       size: [u32; 2]| {
+            let mut all = vec![("fnLight", light.to_owned())];
+            all.extend(reads);
+            passes.push(Pass {
+                program,
+                reads: all,
+                told,
+                writes: to.map(str::to_owned),
+                size,
+            });
+            to.unwrap_or_default().to_owned()
+        };
+        let mut light = "light".to_owned();
+        let eye = self.scene.eye(self.width, self.height);
+        let level = if eye.level { 1. } else { 0. };
+        let seen = [eye.near, eye.far, eye.unit, level].map(|v| v as f32);
+        let deep = || ("fnDeep", "deep".to_owned());
+        if let Some(o) = &post.occlusion {
+            let radius = Float(o.radius as f32);
+            let told = vec![
+                ("fnEye", Vec4(seen)),
+                ("fnRadius", radius),
+                ("fnSamples", Int(o.samples)),
+            ];
+            let open = add(
+                "occluded",
+                &light,
+                vec![deep()],
+                told,
+                Some("occluded"),
+                whole,
+            );
+            let told = vec![
+                ("fnEye", Vec4(seen)),
+                ("fnRadius", radius),
+                ("fnStrength", Float(o.intensity as f32)),
+            ];
+            let reads = vec![deep(), ("fnOther", open)];
+            light = add("shaded", &light, reads, told, Some("shaded"), whole);
+        }
+        if let Some(f) = &post.focus {
+            let focus = [f.far, f.aperture, f.most].map(|v| v as f32);
+            let told = vec![("fnEye", Vec4(seen)), ("fnFocus", Vec3(focus))];
+            light = add(
+                "focused",
+                &light,
+                vec![deep()],
+                told,
+                Some("focused"),
+                whole,
+            );
+        }
+        if let Some(b) = &post.bloom {
+            let halved = |size: [u32; 2]| size.map(|side| side.div_ceil(2).max(1));
+            let pixels = |size: [u32; 2]| Vec2(size.map(|side| side as f32));
+            let mut size = halved(whole);
+            let told = vec![
+                ("fnSize", pixels(size)),
+                ("fnFrom", Float(b.threshold as f32)),
+            ];
+            let mut spread = add("bright", &light, vec![], told, Some("bright"), size);
+            let names = [
+                "fnSpread0",
+                "fnSpread1",
+                "fnSpread2",
+                "fnSpread3",
+                "fnSpread4",
+            ];
+            let mut reads = Vec::new();
+            for (k, reach) in crate::finish::REACH.into_iter().enumerate() {
+                let across = [1. / size[0] as f32, 0.];
+                for (way, step) in [("across", across), ("up", [0., 1. / size[1] as f32])] {
+                    let told = vec![
+                        ("fnSize", pixels(size)),
+                        ("fnStep", Vec2(step)),
+                        ("fnReach", Int(reach)),
+                    ];
+                    let to = format!("{way}{k}");
+                    spread = add("spread", &spread, vec![], told, Some(&to), size);
+                }
+                reads.push((names[k], spread.clone()));
+                size = halved(size);
+            }
+            let told = vec![
+                ("fnStrength", Float(b.strength as f32)),
+                ("fnRadius", Float(b.radius as f32)),
+            ];
+            light = add("glows", &light, reads, told, Some("glows"), whole);
+        }
+        if let Some(stays) = post.trail {
+            let (reads, told) = (
+                vec![("fnOther", "was".to_owned())],
+                vec![("fnStrength", Float(stays as f32))],
+            );
+            light = add("trailed", &light, reads, told, Some("trail"), whole);
+        }
+        let look = &self.scene.air.look;
+        let told = vec![
+            ("fnTone", Int(tone(look.tone))),
+            ("fnExposure", Float(look.exposure as f32)),
+        ];
+        let to = post.last.map(|_| "shown");
+        light = add("shown", &light, vec![], told, to, whole);
+        if let Some(l) = &post.last {
+            let (color, wide) = l.outline;
+            let told = vec![
+                ("fnOutline", Vec4(color.extend(wide).as_vec4().to_array())),
+                ("fnShift", Vec3(l.shift.as_vec3().to_array())),
+                ("fnContrast", Float(l.contrast as f32)),
+                ("fnSaturation", Float(l.saturation as f32)),
+                ("fnDim", Float(l.dim as f32)),
+                ("fnGrain", Float(l.grain as f32)),
+                ("fnTick", Int(crate::finish::tick(seconds) as i32)),
+            ];
+            add("finished", &light, vec![], told, None, whole);
+        }
+        passes
     }
 
     /// The light of its sky from all around, if that lights it.
@@ -335,12 +530,20 @@ impl GpuScene {
 
     /// The caller can only supply the last successfully presented frame on this canvas.
     pub fn regions(&self, previous: Option<&Self>) -> Vec<[i32; 4]> {
+        let whole = vec![[0, 0, self.width as i32, self.height as i32]];
         if let Some(old) = previous
             && (old.width, old.height, old.samples) == (self.width, self.height, self.samples)
         {
-            return crate::scissor::regions(&old.scene, &self.scene, self.width, self.height);
+            let regions = crate::scissor::regions(&old.scene, &self.scene, self.width, self.height);
+            let (post, was) = (&self.scene.post, &old.scene.post);
+            // A finish may lead what one pixel shows to any other, and a trail fades by itself.
+            if !post.draws() && !was.draws()
+                || regions.is_empty() && post == was && post.trail.is_none()
+            {
+                return regions;
+            }
         }
-        vec![[0, 0, self.width as i32, self.height as i32]]
+        whole
     }
 
     /// What the shader looks up, by the names of its samplers.
@@ -391,16 +594,10 @@ impl GpuScene {
         send("raView", Vec4(view.map(|v| v as f32)));
         send("raClip", Vec2([c.near as f32, c.far as f32]));
         send("raSamples", Int(self.samples as i32));
-        let tone = match s.air.look.tone {
-            Tone::None => 0,
-            Tone::Linear => 1,
-            Tone::Reinhard => 2,
-            Tone::Aces => 3,
-            Tone::Neutral => 4,
-            Tone::Agx => 5,
-        };
-        send("raTone", Int(tone));
-        send("raExposure", Float(s.air.look.exposure as f32));
+        if !self.finished() {
+            send("fnTone", Int(tone(s.air.look.tone)));
+            send("fnExposure", Float(s.air.look.exposure as f32));
+        }
         if let Sky::Plain(light) = s.air.sky {
             send("raEmpty", triple(light));
         }
@@ -417,6 +614,18 @@ impl GpuScene {
             send("raSkyLast", Float(Around::LAST as f32));
             send("raLit", Float(*share as f32));
         }
+    }
+}
+
+/// The curves of tones, by the number that the shaders know them by.
+fn tone(tone: Tone) -> i32 {
+    match tone {
+        Tone::None => 0,
+        Tone::Linear => 1,
+        Tone::Reinhard => 2,
+        Tone::Aces => 3,
+        Tone::Neutral => 4,
+        Tone::Agx => 5,
     }
 }
 
@@ -671,16 +880,7 @@ mod tests {
             // A view of it is told the same, by the same names; where each list starts is each one's own.
             let mut ours = BTreeMap::new();
             scene.uniforms(|name, value| {
-                let list: Vec<f64> = match value {
-                    Uniform::Int(v) => vec![v.into()],
-                    Uniform::Ints(v) => v.iter().map(|&v| v.into()).collect(),
-                    Uniform::Words(v) => v.iter().map(|&v| v.into()).collect(),
-                    Uniform::Float(v) => vec![v.into()],
-                    Uniform::Vec2(v) => v.map(f64::from).to_vec(),
-                    Uniform::Vec3(v) => v.map(f64::from).to_vec(),
-                    Uniform::Vec4(v) => v.map(f64::from).to_vec(),
-                };
-                ours.insert(name.to_owned(), list);
+                ours.insert(name.to_owned(), numbers(value));
             });
             ours.retain(|name, _| name != "raFrom" && name != "raClear");
             let theirs: Vec<(String, Vec<f64>)> =
@@ -688,14 +888,64 @@ mod tests {
             let names: BTreeSet<_> = theirs.iter().map(|(name, _)| name).collect();
             assert_eq!(ours.keys().collect::<BTreeSet<_>>(), names, "{name}");
             for (uniform, theirs) in &theirs {
-                let ours = &ours[uniform];
-                let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 2e-6 * b.abs().max(1.);
-                assert!(
-                    ours.len() == theirs.len() && ours.iter().zip(theirs).all(near),
-                    "{name}, {uniform}: {ours:?} for {theirs:?}"
+                same(&ours[uniform], theirs, &format!("{name}, {uniform}"));
+            }
+            // And each pass of its finishes.
+            let theirs = told["passes"].as_array().unwrap();
+            let time = moment(name);
+            let ours = scene.finishes(time);
+            assert_eq!(ours.len(), theirs.len(), "{name}");
+            assert_eq!(scene.finished(), !theirs.is_empty(), "{name}");
+            for (ours, theirs) in ours.iter().zip(theirs) {
+                let reads = json!(ours.reads);
+                assert_eq!(
+                    json!([ours.program, reads, ours.writes, ours.size]),
+                    json!([
+                        theirs["program"],
+                        theirs["reads"],
+                        theirs["writes"],
+                        theirs["size"]
+                    ])
                 );
+                let told: Vec<(String, Vec<f64>)> =
+                    serde_json::from_value(theirs["told"].clone()).unwrap();
+                assert_eq!(ours.told.len(), told.len());
+                for ((name, value), (theirs, list)) in ours.told.iter().zip(&told) {
+                    assert_eq!(name, theirs);
+                    same(&numbers(value.uniform()), list, name);
+                }
+                let text = ours.fragment_shader();
+                let asked = ours.reads.iter().map(|(name, _)| name);
+                for name in asked.chain(ours.told.iter().map(|(name, _)| name)) {
+                    assert!(text.contains(name), "{name} in {}", ours.program);
+                }
             }
         }
+    }
+    fn numbers(value: Uniform<'_>) -> Vec<f64> {
+        match value {
+            Uniform::Int(v) => vec![v.into()],
+            Uniform::Ints(v) => v.iter().map(|&v| v.into()).collect(),
+            Uniform::Words(v) => v.iter().map(|&v| v.into()).collect(),
+            Uniform::Float(v) => vec![v.into()],
+            Uniform::Vec2(v) => v.map(f64::from).to_vec(),
+            Uniform::Vec3(v) => v.map(f64::from).to_vec(),
+            Uniform::Vec4(v) => v.map(f64::from).to_vec(),
+        }
+    }
+    fn same(ours: &[f64], theirs: &[f64], what: &str) {
+        let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 2e-6 * b.abs().max(1.);
+        assert!(
+            ours.len() == theirs.len() && ours.iter().zip(theirs).all(near),
+            "{what}: {ours:?} for {theirs:?}"
+        );
+    }
+    /// The moment that a scene is drawn at.
+    fn moment(name: &str) -> f64 {
+        let doc: Value = serde_json::from_str(SCENES).unwrap();
+        let frames = doc["frames"].as_array().unwrap();
+        let frame = frames.iter().find(|f| f["name"] == name);
+        frame.expect("a scene")["time"].as_f64().unwrap_or(0.)
     }
 
     /// The items under a tree, each box holding what is under it, and how deep it goes.

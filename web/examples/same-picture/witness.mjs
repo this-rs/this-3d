@@ -14,15 +14,16 @@
 //
 // Clouds are carved out of a noise whose hash is taken in single precision: a graphics processor that rounds it another way
 // moves the edge of a bright one by a hair, which is up to four bytes. And one of the sixteen facets that a pixel looks through
-// a rough body by may leave it by the next side, for the same reason: up to eight.
-const CLOUDS = {strict: 4}, FACETS = {strict: 8};
+// a rough body by may leave it by the next side, for the same reason: up to eight. A contour tells a step from none, twenty times
+// as sharply as it rises, in light that the finishes before it kept in half precision: up to two.
+const CLOUDS = {strict: 4}, FACETS = {strict: 8}, STEPS = {strict: 2};
 const SINCE_186 = {strict: 2, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'clear-rough': FACETS, 'clear-rough-capsule': FACETS}};
 // Before its version 186 Three diffused what a surface mirrors, and lost what the facets of a rough metal send one another:
 // it did not draw the same picture, and what follows is declared, not wanted.
 const BEFORE_186 = {strict: 8, edge: 24, stray: .01, middle: 4, on: {matters: {strict: 38}, 'lit-by-day': {strict: 12}, 'lit-metal': {strict: 18}, 'lit-metal-by-day': {strict: 26}}};
 // The law of rays is the tracer's own, whatever the version of Three: a byte of rounding. Where triangles stand for a round
 // side they stop before it, as above; a view has none, and its edges are where the tracer's are.
-const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
+const TRACED = {strict: 1, edge: 24, stray: .01, middle: .5, on: {'sky-day': CLOUDS, 'sky-day-away': CLOUDS, 'sky-evening': CLOUDS, 'finish-all': STEPS}}, VIEWED = {...TRACED, edge: 1, stray: 0};
 /** What a frame may be out by: drawn by the materials of Three, `traced`, or by the `view` that has no Three. */
 export const limitsOf = (three, name, way = 'screen') => { const {on, ...limits} = way === 'traced' ? TRACED : way === 'view' ? VIEWED : three < 186 ? BEFORE_186 : SINCE_186; return {...limits, ...on[name]}; };
 
@@ -64,7 +65,10 @@ export function judge(traced, pixels, {strict, edge} = SINCE_186, everywhere = f
  * of Three, `traced` and `view`. `gpu` refuses a software rasteriser. Throws at the first frame beyond its limits; returns what
  * each measured.
  */
-export async function samePictureWitness(call, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
+export async function samePictureWitness(ask, {scenes, tracer, changed}, {only, ways = ['screen', 'traced', 'view'], gpu = false} = {}) {
+  // What goes wrong in a page is told by the scene that was drawn.
+  let drawing = 'before any scene';
+  const call = async (...asked) => { try { return await ask(...asked); } catch (error) { throw new Error(`${drawing}: ${error.message}`, {cause: error}); } };
   const three = await call('three'), {width, height, unit} = scenes, report = {three, frames: []};
   const drawn = [];
   const held = (traced, scene, pixels, way, name = traced.name) => {
@@ -72,18 +76,31 @@ export async function samePictureWitness(call, {scenes, tracer, changed}, {only,
     report.frames.push(row);
     ok(row.beyond === 0 && row.stray <= (limits.stray && Math.max(2, limits.stray * row.edges)) && row.middle <= limits.middle, `${JSON.stringify(row)}; the first: ${[...beyond, ...stray].slice(0, 4).map(at => `${at % width},${at / width | 0}`).join(' ')}`);
   };
-  for (const [index, {name, again, light, scene}] of scenes.frames.entries()) {
+  for (const [index, {name, again, light, samples, time = 0, before, rays = 1, scene}] of scenes.frames.entries()) {
     if (only && !only.some(asked => name.startsWith(asked))) continue;
+    drawing = name;
     const traced = unpack(tracer.frames[index], unit), way = light === 'traced' ? 'traced' : 'screen';
     ok(traced.name === name, name + ' is drawn by both');
     const mount = async (way, more = {}) => {
-      const {pixels, renderer, lost} = await call('mount', {...scene, ...more}, width, height, {light: way === 'traced' ? way : light});
+      let shot = await call('mount', {...scene, ...more}, width, height, {light: way === 'traced' ? way : light, samples}, time);
+      const {renderer, lost} = shot;
       ok(!lost, name + ' has its context');
       report.renderer = renderer;
       if (gpu) ok(!/swiftshader|llvmpipe|software|basic render/i.test(renderer), 'a graphics processor was asked for: ' + renderer);
-      return pixels;
+      if (before) {
+        // It was somewhere else, and comes back.
+        const {id, ...was} = before, {position} = scene.nodes.find(node => node.id === id);
+        await call('change', {nodes: {[id]: was}}); await call('capture', time);
+        await call('change', {nodes: {[id]: {position}}}); shot = await call('capture', time);
+      }
+      return shot.pixels;
     };
-    if (ways.includes('view')) { const {pixels} = await call('trace', scene, width, height); held(traced, scene, pixels, 'view', name + ', by the view'); if (!ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels}); }
+    if (ways.includes('view')) {
+      if (before) await call('trace', {...scene, nodes: scene.nodes.map(node => node.id === before.id ? {...node, ...before} : node)}, width, height, rays, time, true);
+      const {pixels} = await call('trace', scene, width, height, rays, time, !before);
+      held(traced, scene, pixels, 'view', name + ', by the view'); if (rays > 1 || !ways.includes(way) && !ways.includes('traced')) drawn.push({traced, pixels});
+    }
+    if (rays > 1) continue;
     if (way !== 'traced' && ways.includes('traced')) {
       const pixels = await mount('traced');
       held(traced, scene, pixels, 'traced', name + ', traced');

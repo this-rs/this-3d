@@ -708,10 +708,10 @@ void raAdd(RaPath p) { if (p.left > 0 && raMost(p.worth) > RA_FAINT && raCount <
 uniform int raShade;
 /**
  * The light that comes to 'eye' along a ray, from 'low' to 'high'. What it meets first is 'first' where that is 'given', and is
- * told by it otherwise. 'pixel' is what its facets are moved by. Nothing comes, and 'hole' is true, where what is given is a
- * hole of a texture.
+ * told by it otherwise; 'only' asks for no more than that. 'pixel' is what its facets are moved by. Nothing comes, and 'hole'
+ * is true, where what is given is a hole of a texture.
  */
-vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool given, inout RaHit first, uint pixel, out bool hole) {
+vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool given, bool only, inout RaHit first, uint pixel, out bool hole) {
   vec3 light = vec3(0.), left = vec3(1.);
   float slant = dot(along, raFront);
   #ifdef RA_CLEAR
@@ -737,6 +737,7 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
     if (!shade) {
       h = found;
       if (seen) first = found;
+      if (only) return light;
       if (!met) { if (p.beyond > 0) light += p.worth * raBeyond(p.ray.along, p.beyond > 1 ? 1. : 0.); continue; }
       int flags = int(raGet(raFrom.x + 7 * h.solid + 3).y);
       bool entering = dot(p.ray.along, h.outward) < 0.;

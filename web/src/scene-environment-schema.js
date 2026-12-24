@@ -74,9 +74,11 @@ const POST = {
   dof: {focus: [0.1, 1000], aperture: [0, 0.01], maxBlur: [0, 0.05]},
   motionBlur: {strength: [0, 1]},
 };
+/** What each finish may say. Both engines are compared on every one of them (examples/same-picture). */
+export const POST_FIELDS = Object.freeze({...Object.fromEntries(Object.entries(POST).map(([name, spec]) => [name, Object.keys(spec).join(' ')])), outline: 'color width'});
 export function validatePost(post) {
   if (post === undefined) return;
-  record(post, keys(Object.keys(POST).join(' ') + ' outline'), 'post');
+  record(post, keys(Object.keys(POST_FIELDS).join(' ')), 'post');
   for (const [name, spec] of Object.entries(POST)) {
     const block = post[name];
     if (block === undefined) continue;
@@ -87,7 +89,7 @@ export function validatePost(post) {
     }
   }
   if (post.outline !== undefined) {
-    record(post.outline, keys('color width'), 'post.outline');
+    record(post.outline, keys(POST_FIELDS.outline), 'post.outline');
     field(post.outline.color, isColor, 'post.outline.color');
     field(post.outline.width, range(0.5, 8), 'post.outline.width');
   }

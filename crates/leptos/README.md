@@ -40,7 +40,8 @@ pub fn scene(
 ```
 
 Set `backend.set(Backend::Three)` or `backend.set(Backend::Rust)` to switch
-renderers. Width, height and `samples` also accept signals. The host supplies
+renderers. Width, height, `samples` and `time` also accept signals: `time`, in seconds, is
+the moment that the picture is of, for a document whose `post` has a `grain`. The host supplies
 the JSON string, for example from a scene selected in a `this-rs` app. The
 component does not subscribe to a particular data source or register descriptor
 types.
@@ -138,7 +139,8 @@ geometry and materials, then traces that snapshot with Rust. It displays
 the newly computed RGBA frame through WebGL 2. Both optical paths
 support one sample per pixel (default) or four spatial samples per pixel
 (`samples=4u32`), with no temporal history and the same physical dimensions.
-The four-sample option passes `4` as a fifth argument to the mount callback.
+The four-sample option passes `4` as a fifth argument to the mount callback, and the
+moment as a sixth.
 Custom adapters must honor the requested count or throw if unsupported.
 The Rust view reuses pixels outside the region affected by a change when
 the tracer can prove they are unchanged. The Three fixture recomputes its

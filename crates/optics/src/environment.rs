@@ -1,9 +1,10 @@
 //! Admission of the atmosphere, post-processing and extra-light blocks of
 //! scene v2, with the same bounds as web/src/scene-environment-schema.js.
-//! `environment` and every kind of light are traced. `post` and the settings
-//! of a shadow map are not: `unrendered.rs` reports them to the host.
+//! `environment`, `post` and every kind of light are drawn. The settings of a
+//! shadow map are not: `unrendered.rs` reports to the host what that changes.
 use super::{Result, V, check, color, number, object, scalar, xyz};
 use crate::air::{Air, Day, Fog, Look, Sky, Thickness, Tone};
+use crate::finish::{Bloom, Focus, Last, Occlusion, Post, transfer};
 use serde_json::{Value, json};
 
 fn bounded(v: &Value, key: &str, path: &str, lo: f64, hi: f64) -> Result<()> {
@@ -186,9 +187,64 @@ pub(crate) fn environment(doc: &Value) -> Result<Air> {
     air(env)
 }
 
-pub(crate) fn post(doc: &Value) -> Result<()> {
+/// What the block says once it is admitted, with the defaults of the page: a
+/// field that is there, even empty, asks for its finish.
+fn finishes(post: &Value) -> Result<Post> {
+    let wide = f64::INFINITY;
+    let told = |block: &Value, key: &str, usual: f64| scalar(block, key, usual, -wide, wide);
+    let mut out = Post::default();
+    if let Some(b) = post.get("ssao") {
+        out.occlusion = Some(Occlusion {
+            radius: told(b, "radius", 0.25)?,
+            intensity: told(b, "intensity", 1.)?,
+            samples: told(b, "samples", 16.)? as i32,
+        });
+    }
+    if let Some(b) = post.get("dof") {
+        out.focus = Some(Focus {
+            far: told(b, "focus", 10.)?,
+            aperture: told(b, "aperture", 0.0002)?,
+            most: told(b, "maxBlur", 0.01)?,
+        });
+    }
+    if let Some(b) = post.get("bloom") {
+        out.bloom = Some(Bloom {
+            strength: told(b, "strength", 0.6)?,
+            radius: told(b, "radius", 0.4)?,
+            threshold: told(b, "threshold", 0.85)?,
+        });
+    }
+    if let Some(b) = post.get("motionBlur") {
+        out.trail = Some((told(b, "strength", 0.5)? * 0.9).min(0.98));
+    }
+    let mut last = Last::default();
+    if let Some(b) = post.get("outline") {
+        // A colour of the screen, as it was given.
+        let drawn = color(b, "color", V::ZERO)?.to_array().map(transfer);
+        last.outline = (V::from(drawn), told(b, "width", 1.)?);
+    }
+    if let Some(b) = post.get("grading") {
+        let (warm, tint) = (told(b, "temperature", 0.)?, told(b, "tint", 0.)?);
+        last.shift = V::new(warm * 0.1, tint * 0.05, -warm * 0.1) + told(b, "brightness", 0.)?;
+        last.contrast = told(b, "contrast", 1.)?;
+        last.saturation = told(b, "saturation", 1.)?;
+    }
+    if let Some(b) = post.get("vignette") {
+        last.dim = told(b, "strength", 0.4)?;
+    }
+    if let Some(b) = post.get("grain") {
+        last.grain = told(b, "strength", 0.08)?;
+    }
+    let any = ["outline", "grading", "vignette", "grain"];
+    if any.iter().any(|name| post.get(name).is_some()) {
+        out.last = Some(last);
+    }
+    Ok(out)
+}
+
+pub(crate) fn post(doc: &Value) -> Result<Post> {
     let Some(post) = doc.get("post") else {
-        return Ok(());
+        return Ok(Post::default());
     };
     object(
         post,
@@ -260,7 +316,7 @@ pub(crate) fn post(doc: &Value) -> Result<()> {
         colors(o, &["color"], "post.outline")?;
         bounded(o, "width", "post.outline", 0.5, 8.)?;
     }
-    Ok(())
+    finishes(post)
 }
 
 /// Validates the spot/hemisphere kinds and the directional `shadow` block.
@@ -323,7 +379,9 @@ pub(crate) fn shadow(l: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::air::Air;
+    use crate::finish::Post;
     use crate::scene::Scene;
+    use glam::DVec3 as V;
     use serde_json::{Value, json};
 
     fn doc(extra: Value) -> String {
@@ -339,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_the_full_blocks_traces_every_light_and_reports_the_rest() {
+    fn accepts_the_full_blocks_draws_them_and_reports_the_rest() {
         let plain = Scene::parse(&doc(json!({"lights":[{"kind":"ambient"}]}))).unwrap();
         let full = Scene::parse(&doc(json!({
             "environment":{"sky":{"mode":"procedural","turbidity":4,"sunDirection":[1,2,3]},
@@ -361,17 +419,36 @@ mod tests {
         assert!(plain.around.is_none() && plain.air == Air::default());
         assert!(plain.unrendered.is_empty());
         let skipped = "accepted by the format, not rendered by this path";
-        let expected = [
-            "post.bloom",
-            "post.dof",
-            "post.grading",
-            "post.motionBlur",
-            "post.outline",
-            "post.ssao",
-            "lights[3].shadow.softness",
-        ]
-        .map(|path| format!("{path}: {skipped}"));
+        let expected = [format!("lights[3].shadow.softness: {skipped}")];
         assert_eq!(full.unrendered, expected);
+        // Each finish that is asked for, with the defaults of the page for what is left out; none is there otherwise.
+        assert!(plain.post == Post::default() && !plain.post.draws());
+        let post = full.post;
+        let last = post.last.unwrap();
+        assert_eq!(
+            post.occlusion.map(|o| (o.radius, o.samples)),
+            Some((0.25, 8))
+        );
+        assert_eq!(
+            post.focus.map(|f| (f.far, f.aperture, f.most)),
+            Some((5., 0.0002, 0.01))
+        );
+        assert_eq!(
+            post.bloom.map(|b| (b.strength, b.radius, b.threshold)),
+            Some((1., 0.4, 0.85))
+        );
+        assert_eq!(post.trail, Some(0.27));
+        assert_eq!(
+            (last.outline, last.dim, last.grain),
+            ((V::ZERO, 2.), 0., 0.)
+        );
+        assert_eq!(
+            (last.shift, last.contrast),
+            (V::new(0.2 * 0.1, 0., -0.2 * 0.1), 1.)
+        );
+        let empty = Scene::parse(&doc(json!({"post":{"vignette":{},"grain":{}}}))).unwrap();
+        let last = empty.post.last.unwrap();
+        assert_eq!((last.dim, last.grain, last.outline.1), (0.4, 0.08, 0.));
     }
 
     #[test]

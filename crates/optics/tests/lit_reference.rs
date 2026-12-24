@@ -306,28 +306,31 @@ fn the_bytes_of_a_picture_are_what_is_shown() {
 }
 
 #[test]
-fn a_finish_is_said_not_to_be_drawn_and_one_that_does_not_exist_is_refused() {
+fn a_finish_is_drawn_over_the_same_light_and_one_that_does_not_exist_is_refused() {
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let (width, height) = size(&doc);
     let finishes = doc["finishes"].as_array().unwrap();
     assert!(finishes.len() >= 19);
     for finish in finishes {
         let (name, scene) = (finish["name"].as_str().unwrap(), &finish["scene"]);
-        let report = unrendered(&scene.to_string()).unwrap();
-        let passes: Vec<_> = scene["post"].as_object().into_iter().flatten().collect();
-        // What is done to a picture is named, and that alone: what is between the surfaces and the eye is drawn.
-        assert_eq!(report.len(), passes.len(), "{name}: {report:?}");
-        for (key, _) in passes {
-            let said = |line: &String| line.starts_with(&format!("post.{key}: "));
-            assert!(report.iter().any(said), "{name}: {key} in {report:?}");
-        }
+        // Nothing is left out of it.
+        assert_eq!(unrendered(&scene.to_string()).unwrap(), [""; 0], "{name}");
         let mut without = scene.clone();
         without.as_object_mut().unwrap().remove("post");
-        // The picture is the scene without it, exactly.
-        assert!(unrendered(&without.to_string()).unwrap().is_empty());
+        // The light under it is that of the scene without it, exactly.
         let (image, plain) = (trace(scene, width, height), trace(&without, width, height));
         assert_eq!(image.color, plain.color, "{name}");
         assert_eq!(image.depth, plain.depth, "{name}");
+        // What is shown is not, but for a finish that asks for nothing, or for what was there before.
+        let shown = |scene: &Value| {
+            let mut renderer = Renderer::default();
+            let source = scene.to_string();
+            renderer.render(&source, width, height, 0., true).unwrap()
+        };
+        let changes = scene.get("post").is_some_and(|post| {
+            post["vignette"]["strength"] != 0 && post.get("motionBlur").is_none()
+        });
+        assert_eq!(shown(scene) != shown(&without), changes, "{name}");
     }
     let base = &doc["effects"]["base"];
     let absent = doc["absent"].as_array().unwrap();

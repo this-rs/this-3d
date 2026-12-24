@@ -8,7 +8,7 @@ import {airText, airUrl, raysText, raysUrl, scenesText, scenesUrl} from '../exam
 import {PATTERNS, UNIT, WIDTH, frames} from '../examples/same-picture/scenes.mjs';
 import {ASIDE, judge, limitsOf, moved, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
-import {ENVIRONMENT_FIELDS, FOG_MODES, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
+import {ENVIRONMENT_FIELDS, FOG_MODES, POST_EFFECTS, POST_FIELDS, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 
 const read = url => JSON.parse(readFileSync(url, 'utf8'));
@@ -36,6 +36,15 @@ test('they say everything that a document can say of what is around its surfaces
   assert.deepEqual(unsaid, ['heightFalloff']);
   const unseen = (all, name, field, usual) => all.filter(value => !blocks[name].some(block => (block[field] ?? usual) === value));
   assert.deepEqual([unseen(SKY_MODES, 'sky', 'mode', 'gradient'), unseen(TONE_MAPPINGS, 'environment', 'toneMapping', 'none'), unseen(FOG_MODES, 'fog', 'mode'), unseen(['sky'], 'environmentLighting', 'source')], [[], [], ['none', 'exp', 'height'], []]);
+});
+
+test('they say everything that a document can say of what comes after its picture', () => {
+  const posts = frames().map(({scene}) => scene.post).filter(Boolean);
+  assert.deepEqual(Object.keys(POST_FIELDS).sort(), [...POST_EFFECTS].sort());
+  assert.deepEqual(Object.entries(POST_FIELDS).flatMap(([name, fields]) => fields.split(' ').filter(field => !posts.some(post => post[name]?.[field] !== undefined)).map(field => `${name}.${field}`)), []);
+  // Each by itself, so that none hides what another does, and all of them at once.
+  const many = posts.map(post => Object.keys(post).length);
+  assert.ok(Math.max(...many) === POST_EFFECTS.length && POST_EFFECTS.every(name => posts.some(post => post[name] && Object.keys(post).length <= 2)));
 });
 
 test('the measure of a picture against another: what the tracer drew passes, a pixel aside or a byte too many does not', () => {

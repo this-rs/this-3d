@@ -53,12 +53,12 @@ export function createStage(view, second) {
     /** The version of Three that draws. */
     three: () => Number.parseInt(REVISION, 10),
     /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. */
-    mount(scene, width, height, options = {}) {
+    mount(scene, width, height, options = {}, seconds = 0) {
       mounted?.dispose();
       mounted = mountSceneV2(view, scene, options);
       mounted.resize(width, height, 1);
       size = [width, height];
-      return this.capture();
+      return this.capture(seconds);
     },
     capture(seconds = 0) {
       mounted.render(seconds);
@@ -66,10 +66,10 @@ export function createStage(view, second) {
       return {pixels: read(gl, ...size), lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
-    /** The same document by the view that has no Three, `samples` rays for each pixel. */
-    trace(scene, width, height, samples = 1) {
+    /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */
+    trace(scene, width, height, samples = 1, time = 0, reset = true) {
       traced ??= mountGpuOptics(own);
-      traced.render(scene, width, height, {samples});
+      traced.render(scene, width, height, {samples, time, reset});
       const seen = traced.readPixels();
       return {pixels: Array.from({length: 3 * width * height}, (_, k) => seen[4 * (k / 3 | 0) + k % 3])};
     },
