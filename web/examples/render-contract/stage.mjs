@@ -63,6 +63,22 @@ export function createStage(view, second) {
       size = [width, height];
       return this.capture(seconds);
     },
+    corners() {
+      const {renderer, corners, uniforms} = globalThis.cbProbe, {width, height} = corners, value = h => { const e = h >> 10 & 31, m = h & 1023; return (h & 32768 ? -1 : 1) * (e === 0 ? m * 2 ** -24 : e === 31 ? NaN : (1 + m / 1024) * 2 ** (e - 15)); };
+      const all = [0, 1, 2].map(k => { const half = new Uint16Array(4 * width * height); renderer.readRenderTargetPixels(corners, 0, 0, width, height, half, undefined, k); return Float32Array.from(half, value); });
+      const unfold = (x, y) => { let n = [x, y, 1 - Math.abs(x) - Math.abs(y)]; const under = Math.max(-n[2], 0); n[0] += n[0] < 0 ? under : -under; n[1] += n[1] < 0 ? under : -under; const l = Math.hypot(...n); return n.map(v => v / l); }, kind = n => n[1] > .7 ? 'haut' : n[1] < -.7 ? 'bas' : 'côté';
+      const groups = {}; const size = uniforms.cbSize.value;
+      for (let k = 0; k < width * height; k++) { const turned = all[1][4 * k + 3]; if (!(turned > 0)) continue; const x = all[0][4 * k] + all[0][4 * k + 2] + size / 2, y = all[0][4 * k + 1] + all[0][4 * k + 3] + size / 2, a = unfold(all[2][4 * k], all[2][4 * k + 1]), b = unfold(all[2][4 * k + 2], all[2][4 * k + 3]).map(v => -v), name = `${turned} ${kind(a)}>${kind(b)}`;
+        const g = groups[name] ??= {n: 0, x: [1e9, -1e9], y: [1e9, -1e9], light: 0, far: []}; g.n++; g.x = [Math.min(g.x[0], x), Math.max(g.x[1], x)]; g.y = [Math.min(g.y[0], y), Math.max(g.y[1], y)]; g.light += all[1][4 * k + 1]; (g.all ??= []).push([k % width, k / width | 0, Math.round(x), Math.round(y), a.map(v => Number(v.toFixed(3))), b.map(v => Number(v.toFixed(3))), Number(all[1][4 * k + 1].toFixed(3))]); }
+      for (const g of Object.values(groups)) { const mid = q => { const l = g.all.map(r => r[q]).sort((a, b) => a - b); return l[l.length >> 1]; }, mx = mid(2), my = mid(3); g.far = g.all.sort((p, q) => Math.hypot(q[2] - mx, q[3] - my) - Math.hypot(p[2] - mx, p[3] - my)).slice(0, 6); delete g.all; g.light = Math.round(g.light); g.x = g.x.map(Math.round); g.y = g.y.map(Math.round); }
+      return {map: Array.from(uniforms.cbMap.value.elements, v => Number(v.toPrecision(6))), groups};
+    },
+    probe() {
+      const {renderer, gathered} = globalThis.cbProbe, {width, height} = gathered, half = new Uint16Array(4 * width * height); renderer.readRenderTargetPixels(gathered, 0, 0, width, height, half);
+      const value = h => { const e = h >> 10 & 31, m = h & 1023; return e === 0 ? m * 2 ** -24 : e === 31 ? NaN : (1 + m / 1024) * 2 ** (e - 15); };
+      const out = [0, 0, 0]; let most = 0, bad = 0; for (let k = 0; k < half.length; k++) { const v = value(half[k]); if (Number.isNaN(v)) bad++; else if (k % 4 < 3) { out[k % 4] += v; most = Math.max(most, v); } }
+      return {sum: out.map(Math.round), most: Math.round(most), bad};
+    },
     capture(seconds = 0) {
       const gl = view.getContext('webgl2');
       // What went wrong before is not of this picture: a lost context leaves things that the next one does not know.
