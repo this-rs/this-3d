@@ -61,6 +61,12 @@ fn stored(tick: u64) -> Value {
     frame["scene"].clone()
 }
 
+/// Why nothing came of it. What did come of it would be a megabyte of text.
+fn why<T, E: ToString>(outcome: Result<T, E>) -> String {
+    let refused = outcome.err().expect("it is refused");
+    refused.to_string()
+}
+
 #[test]
 fn a_native_program_reads_runs_and_draws_what_a_page_does() {
     let told = told();
@@ -147,7 +153,7 @@ fn it_is_the_same_beside_others_and_once_its_assets_are_given_back() {
     // Without what it shows, a scene is neither run nor drawn; nor with bytes that nobody approved.
     renderer.clear();
     assert!(host::picture(&mut renderer, &scene, SIZE).is_err());
-    let refused = host::trace(&told["fixture"], &Renderer::default()).unwrap_err();
+    let refused = why(host::trace(&told["fixture"], &Renderer::default()));
     assert!(refused.contains("asset"), "{refused}");
     let mut other = told.clone();
     other["assets"][0]["sha256"] = "0".repeat(64).into();
@@ -159,15 +165,15 @@ fn it_is_the_same_beside_others_and_once_its_assets_are_given_back() {
 #[test]
 fn a_scene_is_read_whole_only_when_somebody_admits_it() {
     let input = told()["fixture"].to_string();
-    let refused = run(input.as_bytes()).unwrap_err().to_string();
+    let refused = why(run(input.as_bytes()));
     assert!(refused.contains("unknown field"), "{refused}");
     let refused = run_admitted(input.as_bytes(), |_| Err("not by me".into()));
-    assert_eq!(refused.unwrap_err().to_string(), "not by me");
+    assert_eq!(why(refused), "not by me");
     // A place without a solid is no node for the runner alone.
     let bare = json!({"format": "this-3d.native-conformance/1", "ticks": 1, "world": {
         "format": "this.world/1", "simulation": {},
         "scene": {"version": "2", "nodes": [{"id": "a"}]},
     }});
-    let refused = run(bare.to_string().as_bytes()).unwrap_err().to_string();
+    let refused = why(run(bare.to_string().as_bytes()));
     assert!(refused.contains("native node: a"), "{refused}");
 }
