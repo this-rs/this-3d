@@ -30,8 +30,8 @@ drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);  
 const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};
 const view = virtualView({eye: [0, 2, 8], at: [0, 1, 0]}, canvas.width, canvas.height);
 const encoder = device.createCommandEncoder();
-drawing.draw(encoder, {...lights, ...view}, context.getCurrentTexture().createView());
-device.queue.submit([encoder.finish()]);
+drawing.draw(encoder, {...lights, ...view, steady: true}, context.getCurrentTexture().createView());
+device.queue.submit([encoder.finish()]);                                                // and so for each frame
 ```
 
 `web/examples/billion` walks through a billion triangles in place, ten million of them unlike one
@@ -58,6 +58,11 @@ writes them, and any server of files shows the page.
   the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
   is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
   What was kept is, to the last bit, what would be drawn anew.
+- **A picture told from many frames**, if `steady` is asked for. Each frame looks at another place within
+  its pixels and goes on from what was seen before, looked for where it was. Edges are smooth, what is
+  smaller than a pixel stays where it is, and what goes by leaves nothing behind: neither of itself nor
+  of its shadow. `resize(width, height, 0.5)` draws a quarter of the pixels, and the others are told by
+  the frames before. `cut: true` says that a frame looks at another place altogether.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -97,6 +102,14 @@ steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of 
 there. For a sun that is no point it first looks three levels coarser at how far above it is what stands
 in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
 for all pages, all is told a level coarser, until it is large enough.
+
+**Over time**. A frame is put aside by up to half a pixel, another way each of sixteen times. For each
+pixel of the screen, what was seen before is looked up where it was: by the way that the point has
+gone, of the thing that is seen or, along an edge, of the nearest beside it. It is believed as far
+as it lies among the nine pixels that are seen there now, and weighs up to thirty-two frames, or five where
+something passes. A shadow goes over what stands still, and no way that anything has gone tells of
+that: where something moved in the light of a page, how much of the sun gets there is held to what it was
+in the frame before, and an edge that has gone on begins anew.
 
 It was made after Nanite (Karis, Stubbe and Wihlidal 2021), whose ideas these are: clusters, groups
 with a locked border, an error for each, two passes against what is hidden, a buffer of who is seen;
@@ -147,6 +160,18 @@ than one pixel from that of the whole surface. On a walk towards the stone, of 0
 8 × 8 pixels changes at once by more than the walk changes some patch where every triangle is
 drawn: 5.6 and 4.9 of 255 at the most.
 
+**From many frames**, against 36 rays to a pixel: how far a pixel is off on the average, of 255, and how
+many are off by a tenth or more.
+
+| | one look | from many | from many, a quarter of the pixels drawn |
+| --- | --- | --- | --- |
+| A stone that fills the picture, 16 frames | 2.6, 1.3 % | 1.7, 0.08 % | 2.8, 1.2 % |
+| The same from further away, 32 frames | 5.4, 3.0 % | 3.6, 0.2 % | 5.5, 2.6 % |
+
+On a walk around it, what is wrong with a picture changes from one frame to the next by 1.06 of 255 and not by
+1.74. Where a stone and its shadow go over a ground, at 0.3, 1 and 4 pixels a frame, the places that they
+leave or come to are within 10 of 255 of what they would be if it had always stood there.
+
 **The cut**, on four processors of a Xeon 6975P-C:
 
 | Triangles | Time | Memory at the most, the source with it | File |
@@ -165,7 +190,8 @@ drawn: 5.6 and 4.9 of 255 at the most.
 - **One sun, a sky and a ground.** There are no lamps, the sky is in nobody's shade, and nothing lights
   its neighbour. What moves is drawn again wherever its box stands in the light, and with the sun itself
   all moves.
-- **Lit once a pixel**, and not smoothed over time: edges are as sharp as the pixels are.
+- **What changes without moving** is only known for the shadow of the sun. A light that goes out, or a
+  matter that becomes another, is seen to fade for some frames where a picture is `steady`.
 - **All in memory.** A file is loaded whole; nothing comes by parts from the network.
 - **All one scale.** `rows` turns, moves and grows alike all ways.
 

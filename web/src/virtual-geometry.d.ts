@@ -72,9 +72,11 @@ export interface View extends Seen, Lights {
   before?: number[];
   /**
    * Whether the picture is told from many frames, each of which looks at another place within a pixel (default false): edges are
-   * smooth, and what is smaller than a pixel stays where it is. A frame by itself is the same, once.
+   * smooth, and what is smaller than a pixel stays where it is.
    */
   steady?: boolean;
+  /** Whether the frame before looked at another place altogether (default false): nothing that was seen in it is of use. */
+  cut?: boolean;
   /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
   fast?: boolean;
   /** Whether triangles that no pixel can show are left out (default true). The picture is the same without. */
@@ -125,7 +127,10 @@ export interface Told {
 export interface VirtualGeometry {
   /** To be awaited before the first `draw`: the programs are made ready. */
   ready(): Promise<void>;
-  /** In pixels of the screen. To be called before the first `draw`. */
+  /**
+   * In pixels of the screen. To be called before the first `draw`. Of each side of it, `share` is drawn (default 1): the rest is told
+   * by the frames before, if a view is `steady`.
+   */
   resize(width: number, height: number, share?: number): void;
   stand(things: readonly Thing[]): void;
   make(matters: readonly Matter[]): void;

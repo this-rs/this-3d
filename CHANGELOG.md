@@ -41,7 +41,8 @@ This file starts on 24 December 2026. What came before is told by the
   `this-3d-clusters` and its command cut a GLB into clusters, `./virtual-geometry` draws them through WebGPU and the
   crate `this-3d-clusters-gpu` natively, with the same frame. What is drawn goes by the pixels: a billion triangles
   in place at 60 pictures a second on an Apple M1. The sun casts
-  a shadow as fine as the pixels, soft where what casts it is far. Experimental: no lamps, no pictures on surfaces yet.
+  a shadow as fine as the pixels, soft where what casts it is far. A picture that is told from many frames has
+  smooth edges, and is as good with a quarter of its pixels drawn. Experimental: no lamps, no pictures on surfaces yet.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.
