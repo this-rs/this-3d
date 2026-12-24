@@ -136,8 +136,8 @@ try {
     [createCaustics(renderer, built.scene, lamp, meshes, {size: 512}), createClearBodies(renderer, built.scene, built.camera, meshes, {facets: 32})];
   const way: MountedSceneOptions = {light: 'followed', facets: 32};
   assert.deepEqual([typeof follow, way.light], ['function', 'followed']);
-  // @ts-expect-error there are two ways of drawing them
-  const other: MountedSceneOptions = {light: 'traced'};
+  // @ts-expect-error there are three ways of drawing them: Three's own, that one, and 'traced'
+  const other: MountedSceneOptions = {light: 'drawn'};
   assert.ok(other); built.dispose();
 }
 console.log('Installed strict TypeScript visual consumer: SceneV2 and picking through optional Three.js.');

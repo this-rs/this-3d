@@ -9,20 +9,19 @@
 //! Only `+ - * /`, `sqrt` and comparisons are used here, in a fixed order:
 //! the build and the traversal give the same bits natively and on wasm32.
 use super::{Result, check};
+use crate::air::Sky;
+use crate::around::Around;
 use crate::texture::{Spec, Texels, Usage};
+use crate::tree::{self, Node};
 use glam::{DVec2, DVec3 as V};
 use std::sync::{Arc, OnceLock};
 
 /// Largest leaf. Smaller leaves cost more nodes than they save tests.
 const LEAF: usize = 4;
-const BINS: usize = 16;
 /// Past this depth a node is halved by count, which bounds the tree height
 /// (and the traversal stack) for any input: 32 + log2(131072) < STACK.
 const SAH_DEPTH: usize = 32;
 const STACK: usize = 64;
-/// Node boxes are padded in the unit frame so that a rounded slab test never
-/// rejects a triangle lying on a box face.
-const PAD: f64 = 1e-9;
 /// Triangles below this squared unit-frame normal length have no area a ray
 /// could meet and no direction to shade with.
 const MIN_NORMAL: f64 = 1e-40;
@@ -39,16 +38,6 @@ pub(crate) struct Source {
     pub uvs: Option<Vec<f64>>,
     pub colors: Option<Vec<f64>>,
     pub clockwise: bool,
-}
-
-struct Node {
-    lo: V,
-    hi: V,
-    /// Leaf: first triangle. Inner node: right child (the left one follows).
-    start: u32,
-    /// Zero for an inner node.
-    count: u32,
-    axis: u32,
 }
 
 pub(crate) struct Mesh {
@@ -80,117 +69,6 @@ pub(crate) struct TriangleHit {
     pub normal: V,
     pub shading: V,
     pub front: bool,
-}
-
-fn area(lo: V, hi: V) -> f64 {
-    let v = hi - lo;
-    v.x * (v.y + v.z) + v.y * v.z
-}
-
-fn split(
-    nodes: &mut Vec<Node>,
-    bounds: &[(V, V)],
-    order: &mut [u32],
-    start: usize,
-    end: usize,
-    depth: usize,
-) {
-    let here = nodes.len();
-    let (mut lo, mut hi) = (V::splat(f64::INFINITY), V::splat(f64::NEG_INFINITY));
-    let (mut clo, mut chi) = (lo, hi);
-    for &i in &order[start..end] {
-        let (a, b) = bounds[i as usize];
-        (lo, hi) = (lo.min(a), hi.max(b));
-        (clo, chi) = (clo.min(a + b), chi.max(a + b));
-    }
-    nodes.push(Node {
-        lo: lo - PAD,
-        hi: hi + PAD,
-        start: start as u32,
-        count: (end - start) as u32,
-        axis: 0,
-    });
-    let n = end - start;
-    if n <= LEAF {
-        return;
-    }
-    // Twice the centroid, binned along each axis.
-    let bin = |i: u32, k: usize| {
-        let (a, b) = bounds[i as usize];
-        let scale = BINS as f64 / (chi[k] - clo[k]);
-        (((a[k] + b[k] - clo[k]) * scale) as usize).min(BINS - 1)
-    };
-    let mut best = (f64::INFINITY, 0, 0);
-    if depth < SAH_DEPTH {
-        for k in 0..3 {
-            if chi[k] <= clo[k] {
-                continue;
-            }
-            let mut count = [0usize; BINS];
-            let mut boxes = [(V::splat(f64::INFINITY), V::splat(f64::NEG_INFINITY)); BINS];
-            for &i in &order[start..end] {
-                let b = bin(i, k);
-                let (a, c) = bounds[i as usize];
-                count[b] += 1;
-                boxes[b] = (boxes[b].0.min(a), boxes[b].1.max(c));
-            }
-            // Cost of the triangles at or after each bin, then a forward sweep.
-            let mut right = [(0., 0usize); BINS];
-            let mut acc = (V::splat(f64::INFINITY), V::splat(f64::NEG_INFINITY));
-            let mut total = 0;
-            for b in (1..BINS).rev() {
-                acc = (acc.0.min(boxes[b].0), acc.1.max(boxes[b].1));
-                total += count[b];
-                if total > 0 {
-                    right[b] = (area(acc.0, acc.1) * total as f64, total);
-                }
-            }
-            acc = (V::splat(f64::INFINITY), V::splat(f64::NEG_INFINITY));
-            total = 0;
-            for b in 0..BINS - 1 {
-                acc = (acc.0.min(boxes[b].0), acc.1.max(boxes[b].1));
-                total += count[b];
-                if total == 0 || right[b + 1].1 == 0 {
-                    continue;
-                }
-                let cost = area(acc.0, acc.1) * total as f64 + right[b + 1].0;
-                if cost < best.0 {
-                    best = (cost, k, b + 1);
-                }
-            }
-        }
-    }
-    let (mut mid, mut axis) = (start, best.1);
-    if best.0.is_finite() {
-        let (_, k, cut) = best;
-        for j in start..end {
-            if bin(order[j], k) < cut {
-                order.swap(mid, j);
-                mid += 1;
-            }
-        }
-    }
-    if mid == start || mid == end {
-        // Coincident centroids or a very deep branch: halve by count.
-        let extent = chi - clo;
-        axis = if extent.x >= extent.y && extent.x >= extent.z {
-            0
-        } else if extent.y >= extent.z {
-            1
-        } else {
-            2
-        };
-        let centre = |i: u32| bounds[i as usize].0[axis] + bounds[i as usize].1[axis];
-        order[start..end]
-            .sort_unstable_by(|&a, &b| centre(a).total_cmp(&centre(b)).then(a.cmp(&b)));
-        mid = start + n / 2;
-    }
-    split(nodes, bounds, order, start, mid, depth + 1);
-    let right = nodes.len();
-    split(nodes, bounds, order, mid, end, depth + 1);
-    nodes[here].start = right as u32;
-    nodes[here].count = 0;
-    nodes[here].axis = axis as u32;
 }
 
 impl Mesh {
@@ -255,9 +133,7 @@ impl Mesh {
             !faces.is_empty(),
             "mesh.indices: no triangle with a nonzero area",
         )?;
-        let mut order: Vec<u32> = (0..faces.len() as u32).collect();
-        let mut nodes = Vec::with_capacity(faces.len());
-        split(&mut nodes, &bounds, &mut order, 0, faces.len(), 0);
+        let (nodes, order) = tree::build(&bounds, LEAF, SAH_DEPTH);
         let faces: Vec<_> = order.iter().map(|&i| faces[i as usize]).collect();
         let triangles: Vec<_> = faces.iter().map(|f| f.map(|i| unit[i as usize])).collect();
         Ok(Self {
@@ -280,6 +156,34 @@ impl Mesh {
 
     pub fn triangles(&self) -> usize {
         self.triangles.len()
+    }
+    /// Its hierarchy for a graphics processor, no leaf further than `deep` from the root, and the triangles in the order of its leaves.
+    #[cfg(feature = "gpu")]
+    pub fn tree(&self, deep: usize) -> (Vec<Node>, Vec<u32>) {
+        if tree::height(&self.nodes) <= deep {
+            return (
+                self.nodes.clone(),
+                (0..self.triangles.len() as u32).collect(),
+            );
+        }
+        let bounds = |[a, b, c]: &[V; 3]| (a.min(*b).min(*c), a.max(*b).max(*c));
+        let bounds: Vec<_> = self.triangles.iter().map(bounds).collect();
+        tree::shallow(&bounds, LEAF, deep)
+    }
+    /// Of one triangle: its corners and their normals in the unit frame, their texture coordinates, two by two, and their colours.
+    #[cfg(feature = "gpu")]
+    pub fn piece(&self, triangle: u32) -> ([V; 3], [V; 3], [f64; 6], [V; 3]) {
+        let i = triangle as usize;
+        let wraps = std::array::from_fn(|k| {
+            let at = 2 * self.faces[i][k / 2] as usize + k % 2;
+            self.source.uvs.as_ref().map_or(0., |uvs| uvs[at])
+        });
+        let paint = self.faces[i].map(|v| {
+            let at = 3 * v as usize;
+            let own = |colors: &Vec<f64>| V::from_slice(&colors[at..at + 3]);
+            self.source.colors.as_ref().map_or(V::ONE, own)
+        });
+        (self.triangles[i], self.normals[i], wraps, paint)
     }
 
     /// Unit-frame volume enclosed by a closed, outward-facing mesh.
@@ -501,7 +405,7 @@ impl std::fmt::Debug for Geometry {
     }
 }
 impl Geometry {
-    #[cfg(test)]
+    #[cfg(any(feature = "gpu", test))]
     pub fn shares(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -517,6 +421,8 @@ pub(crate) struct MeshCache {
     /// The textures of the last admitted scene, and those of the one that is being read.
     worn: Vec<Arc<Texels>>,
     wearing: Vec<Arc<Texels>>,
+    /// The light of the last sky that lit a scene.
+    around: Option<Arc<Around>>,
     /// Hierarchies built since creation.
     pub builds: usize,
 }
@@ -529,6 +435,12 @@ impl MeshCache {
     pub fn commit(&mut self) {
         self.kept = std::mem::take(&mut self.live);
         self.worn = std::mem::take(&mut self.wearing);
+    }
+    /// The light of a sky from all around, worked out once for as long as it is the same.
+    pub fn around(&mut self, sky: &Sky) -> Arc<Around> {
+        let same = self.around.take().filter(|around| around.is(sky));
+        let around = same.unwrap_or_else(|| Arc::new(Around::new(*sky)));
+        self.around.insert(around).clone()
     }
     /// The texels of a texture as one kind of reader has them, made once.
     pub fn texels(&mut self, spec: Spec, usage: Usage) -> Arc<Texels> {

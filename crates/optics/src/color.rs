@@ -1,6 +1,6 @@
 //! Stateless colour evaluation and conservative reuse for a retained viewport.
 //! Neither path allocates a temporal history, depth or motion buffers.
-use crate::{PreparedStaticAssets, QUARTERS, Scene, encode_pixel, trace, validate_canvas};
+use crate::{PreparedStaticAssets, QUARTERS, Scene, validate_canvas};
 use glam::DVec3;
 
 #[derive(Default)]
@@ -113,7 +113,7 @@ impl ColorRenderer {
             let mut sample = |[dx, dy]: [f64; 2], k: u32| {
                 let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, view);
                 let Some(hit) = hit else {
-                    return trace::sky();
+                    return scene.air.sky.light(ray.direction);
                 };
                 secondary |= scene.relies(hit.object);
                 let at = [i as u32 % width, i as u32 / width];
@@ -133,7 +133,7 @@ impl ColorRenderer {
             if retain {
                 self.secondary[i] = secondary;
             }
-            pixel.copy_from_slice(&encode_pixel(linear.as_vec3().to_array()));
+            pixel.copy_from_slice(&scene.air.look.bytes(linear));
         }
         self.prior = Some(scene);
         Ok(())
@@ -156,6 +156,7 @@ pub(crate) fn damage(old: &Scene, scene: &Scene) -> Option<[f64; 4]> {
     if old.camera != scene.camera
         || old.lights != scene.lights
         || old.skins != scene.skins
+        || old.air != scene.air
         || old.objects.len() != scene.objects.len()
     {
         return None;

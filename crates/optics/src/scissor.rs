@@ -161,11 +161,11 @@ pub(crate) fn regions(old: &Scene, scene: &Scene, width: u32, height: u32) -> Ve
             rects.push(rect);
         }
     };
-    for (before, after) in old.objects.iter().zip(&scene.objects) {
+    for (k, (before, after)) in old.objects.iter().zip(&scene.objects).enumerate() {
         if before != after {
             add(before);
             add(after);
-        } else if after.surface.metal > 0. || after.surface.transmit > 0. {
+        } else if scene.relies(k) {
             add(after);
         }
     }

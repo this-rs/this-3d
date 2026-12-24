@@ -8,6 +8,8 @@ mod scissor;
 pub use color::{ColorRenderer, render_json_with_samples};
 pub use scene::{PreparedStaticAssets, StaticAsset};
 pub use this_3d_cinematic::{check_cinematic, validate_cinematic};
+mod air;
+mod around;
 mod caustics;
 mod chart;
 mod facets;
@@ -16,6 +18,7 @@ mod scene;
 pub mod temporal;
 mod texture;
 mod trace;
+mod tree;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod wasm;
 
@@ -70,6 +73,13 @@ const SRGB_THRESHOLDS: [f32; 255] = {
     }
     result
 };
+
+impl air::Look {
+    /// Light as the bytes of a screen.
+    fn bytes(&self, light: glam::DVec3) -> [u8; 4] {
+        encode_pixel(self.show(light).as_vec3().to_array())
+    }
+}
 
 /// Convert linear RGB into clamped sRGB RGBA8 for a canvas or image encoder.
 pub fn rgba8(color: &[[f32; 3]]) -> Vec<u8> {
@@ -164,6 +174,7 @@ impl Scene {
 
     fn compatible(&self, old: &Scene) -> bool {
         self.lights == old.lights
+            && self.air == old.air
             && self.skins == old.skins
             && self.objects.len() == old.objects.len()
             && self.objects.iter().zip(&old.objects).all(|(a, b)| {
@@ -186,7 +197,7 @@ impl Scene {
         let mut frame = Frame {
             width,
             height,
-            color: vec![trace::sky().as_vec3().to_array(); n],
+            color: vec![[0.; 3]; n],
             depth: vec![0.; n],
             ids: vec![0; n],
             motion: vec![[0.; 2]; n],
@@ -212,14 +223,19 @@ impl Scene {
                         let (subray, _, subhit) = primary(px + dx, py + dy);
                         uniform &= hit.map(|h| h.object) == subhit.map(|h| h.object);
                         let place = [x, y, k as u32 + 1];
-                        sum += subhit.map_or_else(trace::sky, |h| {
-                            let beside = || self.beside(px + dx, py + dy, [x, y], view);
-                            self.shade(subray, h, place, beside)
-                        });
+                        sum += match subhit {
+                            Some(h) => self.shade(subray, h, place, || {
+                                self.beside(px + dx, py + dy, [x, y], view)
+                            }),
+                            None => self.air.sky.light(subray.direction),
+                        };
                     }
                     frame.color[i] = (sum * 0.25).as_vec3().to_array();
                 }
                 let Some(hit) = hit else {
+                    if samples == 1 {
+                        frame.color[i] = self.air.sky.light(ray.direction).as_vec3().to_array();
+                    }
                     continue;
                 };
                 if samples == 1 {
@@ -333,6 +349,26 @@ impl Renderer {
         self.last.as_ref()
     }
 
+    /// The last picture as a screen shows it, from zero to one, before it is
+    /// rounded to bytes.
+    #[doc(hidden)]
+    pub fn shown(&self) -> Vec<[f64; 3]> {
+        let transfer = |v: f64| {
+            let v = v.clamp(0., 1.);
+            if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            }
+        };
+        let (Some(scene), Some(frame)) = (&self.scene, &self.last) else {
+            return Vec::new();
+        };
+        let look = scene.air.look;
+        let shown = |light: &[f32; 3]| look.show(light.map(f64::from).into()).to_array();
+        frame.color.iter().map(|c| shown(c).map(transfer)).collect()
+    }
+
     /// Fields of the last rendered scene that this path did not draw. See
     /// [`unrendered`].
     pub fn unrendered(&self) -> &[String] {
@@ -389,8 +425,10 @@ impl Renderer {
         let (frame, mask) = scene.trace(width, height, previous, samples);
         let resolved = self.history.resolve(&frame, history_weight, Some(&mask))?;
         self.last_samples = samples;
+        let look = scene.air.look;
         self.scene = Some(scene);
         self.last = Some(frame);
-        Ok(rgba8(&resolved))
+        let bytes = |light: [f32; 3]| look.bytes(light.map(f64::from).into());
+        Ok(resolved.into_iter().flat_map(bytes).collect())
     }
 }

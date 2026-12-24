@@ -50,7 +50,7 @@ perspective document and renders exactly as before.
 | --- | --- |
 | Three/WebGL raster (`buildSceneV2`, `mountSceneV2`) | rendered; resize keeps the contain fit; shadows, `projectScenePoint`, `rayFromClientPoint` and `pickSceneObject` take the camera as it is |
 | CPU tracer (`this-3d-optics`: `render_json`, `Renderer`, `ColorRenderer`, `primary_surfaces`, the WebAssembly renderer) | rendered: colour, depth (distance along the view direction), IDs, motion and previous depth; retained redraws stay exact |
-| WebGL optics shader (`mountGpuOptics`, `gpu::GpuScene`) | rendered: `uView.w` carries world units per pixel (0 selects the perspective path) and `uEye` the origin of the central ray; dirty rectangles follow the parallel projection |
+| WebGL optics shader (`mountGpuOptics`, `gpu::GpuScene`) | rendered: `raView.w` carries metres per pixel (0 selects the perspective path) and `raEye` the origin of the central ray; dirty rectangles follow the parallel projection |
 | Live capture (`captureOpticsScene`) | the live frustum and zoom are captured as they stand |
 
 Auto-framing (`mountSceneV2(..., {autoFrame:true})`) and the orbit control

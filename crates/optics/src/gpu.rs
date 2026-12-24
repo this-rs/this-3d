@@ -1,125 +1,336 @@
-//! Typed scene input for the shared WebGL 2 ray shader. No browser dependency.
+//! What the tracer draws, for a graphics processor: the law of rays that a
+//! page draws with (`web/src/rays-shader.js`), and a scene written where that
+//! law reads it. No browser dependency. A host compiles [`GpuScene::fragment_shader`],
+//! holds [`GpuScene::textures`] and [`GpuScene::uniforms`], and draws one
+//! triangle over its canvas. A page writes the same from what Three has of a
+//! document (`web/src/rays-scene.js`).
 use crate::{
-    scene::{Light, Scene, Shape},
-    validate_canvas,
+    air::{Sky, Thickness, Tone},
+    facets,
+    scene::{Geometry, Light, Object, Scene, Shape, Skin, Surface},
+    texture::{SIZE, Texels},
+    tree, validate_canvas,
 };
-use glam::DVec3;
+use glam::DVec3 as V;
+use std::{fmt::Write, sync::Arc};
 
-const OBJECTS: usize = 24;
-const LIGHTS: usize = 8;
+/// Texels of a row of numbers.
+const WIDE: usize = 1024;
+/// Texels of a solid, of a triangle, of a matter and of a lamp.
+const SOLID: usize = 7;
+const PIECE: usize = 9;
+const MATTER: usize = 8;
+const LAMP: usize = 4;
+/// Further from the root than this, the tree of a mesh would not fit in what a ray keeps in mind.
+const DEEP: usize = 30;
 
-/// Embedded at build time. Browser module users import the very same literal.
-pub fn fragment_shader() -> &'static str {
-    let source = include_str!("../../../web/src/optics-shader.js");
+const CASTS: u32 = 1;
+const RECEIVES: u32 = 2;
+const BOTH: u32 = 4;
+const UPRIGHT: u32 = 8;
+const GLASS: u32 = 16;
+const HOLED: u32 = 32;
+const FADES: u32 = 1;
+const HOLES: u32 = 2;
+const PAINTED: u32 = 4;
+const ACROSS: u32 = 8;
+const CHARTED: u32 = 16;
+
+/// A shader that a page declares, embedded at build time: the very same text.
+fn glsl(source: &'static str, name: &str) -> &'static str {
+    let start = format!("export const {name} = String.raw`");
     source
-        .split_once("String.raw`")
-        .and_then(|(_, s)| s.trim_end().strip_suffix("`;"))
-        .expect("optics shader template")
+        .split_once(start.as_str())
+        .and_then(|(_, rest)| rest.split_once("`;"))
+        .map(|(text, _)| text)
+        .expect("a shader of the page")
+}
+fn law() -> &'static str {
+    glsl(include_str!("../../../web/src/rays-shader.js"), "RAYS")
+}
+fn view(name: &str) -> &'static str {
+    glsl(include_str!("../../../web/src/rays-view.js"), name)
+}
+fn air(name: &str) -> &'static str {
+    glsl(include_str!("../../../web/src/sky-shader.js"), name)
+}
+/// The light of a background of one colour, for the maps of what it sends from all around.
+const PLAIN: &str =
+    "uniform vec3 skyPlain;\nvec3 skyLight(vec3 way, float disc) { return skyPlain; }\n";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Uniform<'a> {
+    Int(i32),
+    /// Three of them, or four.
+    Ints(&'a [i32]),
+    /// Vectors of four.
+    Words(&'a [u32]),
+    Float(f32),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Vec4([f32; 4]),
+}
+/// What a shader looks up texel by texel, with no filter.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Texture<'a> {
+    /// Four numbers a texel, `RGBA32F`.
+    Numbers {
+        width: u32,
+        height: u32,
+        data: &'a [f32],
+    },
+    /// Four bytes a texel, `RGBA8`, in layers of `side` by `side`.
+    Layers {
+        side: u32,
+        count: u32,
+        data: &'a [u8],
+    },
 }
 
+/// Texels of four numbers, one after the other.
+#[derive(Default, PartialEq)]
+struct Sheet(Vec<f32>);
+impl Sheet {
+    fn len(&self) -> usize {
+        self.0.len() / 4
+    }
+    /// Room for that many: where they start.
+    fn take(&mut self, count: usize) -> usize {
+        let at = self.len();
+        self.0.resize(4 * (at + count), 0.);
+        at
+    }
+    fn put(&mut self, at: usize, texel: [f64; 4]) {
+        self.0[4 * at..4 * at + 4].copy_from_slice(&texel.map(|v| v as f32));
+    }
+    fn row(&mut self, at: usize, v: V, w: f64) {
+        self.put(at, [v.x, v.y, v.z, w]);
+    }
+    /// Whole rows of them, as a texture has.
+    fn whole(mut self) -> Self {
+        let rows = self.len().div_ceil(WIDE).max(1);
+        self.0.resize(4 * WIDE * rows, 0.);
+        self
+    }
+    fn texture(&self) -> Texture<'_> {
+        Texture::Numbers {
+            width: WIDE as u32,
+            height: (self.len() / WIDE) as u32,
+            data: &self.0,
+        }
+    }
+    /// A tree over boxes: its nodes two by two, each its box and where what is under it starts. `leaf` says that of the items
+    /// that it is given.
+    fn tree(
+        &mut self,
+        nodes: &[tree::Node],
+        mut leaf: impl FnMut(&mut Self, &[u32]) -> usize,
+        order: &[u32],
+    ) -> usize {
+        let root = self.take(2);
+        let mut jobs = vec![(0, root)];
+        while let Some((k, at)) = jobs.pop() {
+            let node = &nodes[k];
+            let (first, says) = if node.count > 0 {
+                let start = node.start as usize;
+                let items = &order[start..start + node.count as usize];
+                (leaf(self, items), f64::from(node.count))
+            } else {
+                let under = self.take(4);
+                jobs.push((node.start as usize, under + 2));
+                jobs.push((k + 1, under));
+                (under, -f64::from(node.axis))
+            };
+            // A little wider than what it holds: single precision rounds either way.
+            let far = node.lo.abs().max(node.hi.abs()).max_element().max(1e-3);
+            self.row(at, node.lo - 1e-6 * far, first as f64);
+            self.row(at + 1, node.hi + 1e-6 * far, says);
+        }
+        root
+    }
+}
+
+/// A scene as a graphics processor has it. It is told by the document alone.
 pub struct GpuScene {
     scene: Scene,
     width: u32,
     height: u32,
     samples: u32,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Uniform<'a> {
-    Int(i32),
-    Vec2([f32; 2]),
-    Vec3([f32; 3]),
-    Vec4(&'a [f32]),
+    defines: String,
+    solids: Sheet,
+    meshes: Sheet,
+    patterns: Vec<u8>,
+    from: [i32; 4],
+    clear: i32,
+    many: [i32; 3],
 }
 
 impl GpuScene {
-    /// Validate through the Rust parser before limiting the WebGL uniform budget.
+    /// Validate through the Rust parser, then refuse what this path would draw otherwise.
     pub fn parse(source: &str, width: u32, height: u32, samples: u32) -> Result<Self, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let mut scene = Scene::parse(source)?;
-        // It samples no image: a texture is its mean there.
-        for object in &mut scene.objects {
-            if let Some(skin) = object.surface.skin.take() {
-                object.surface = scene.skins[usize::from(skin)].flat(&object.surface);
-            }
-        }
-        scene.unrendered.append(&mut scene.unsampled);
-        // The shader knows ambient, directional and point lights and opaque
-        // or refractive surfaces. What it leaves out is reported, not drawn.
-        let lights = scene.lights.len();
-        scene
-            .lights
-            .retain(|l| !matches!(l, Light::Spot { .. } | Light::Hemisphere { .. }));
-        if scene.lights.len() < lights {
-            scene
-                .unrendered
-                .push("lights: spot and hemisphere lights are not rendered by WebGL optics".into());
-        }
-        if scene.objects.iter().any(|o| o.surface.opacity < 1.) {
-            scene
-                .unrendered
-                .push("materials: opacity is not rendered by WebGL optics".into());
-        }
+        let scene = Scene::parse(source)?;
         let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
         if scene.lights.iter().any(gathers) {
-            scene
-                .unrendered
-                .push("lights: caustics are not rendered by WebGL optics".into());
+            return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
         }
-        if scene
-            .media
-            .iter()
-            .any(|&i| scene.objects[i].surface.rough())
-        {
-            scene.unrendered.push(
-                "materials: a rough clear body is rendered as a smooth one by WebGL optics".into(),
-            );
+        Ok(Self::write(scene, width, height, samples))
+    }
+
+    fn write(scene: Scene, width: u32, height: u32, samples: u32) -> Self {
+        let (mut solids, mut meshes) = (Sheet::default(), Sheet::default());
+        // The texels of the skins, a layer for each: a texture that two materials wear the same way is one.
+        let mut worn: Vec<*const Texels> = Vec::new();
+        let mut patterns = Vec::new();
+        let mut layer = |t: Option<&Arc<Texels>>| {
+            let Some(t) = t else { return -1. };
+            let at = Arc::as_ptr(t);
+            let found = worn.iter().position(|&w| w == at);
+            found.unwrap_or_else(|| {
+                worn.push(at);
+                patterns.extend_from_slice(t.bytes().as_flattened());
+                worn.len() - 1
+            }) as f64
+        };
+        let mut matters: Vec<(Surface, u32)> = Vec::new();
+        let mut said = Vec::new();
+        let mut cut: Vec<(Geometry, usize)> = Vec::new();
+        let first = solids.take(SOLID * scene.objects.len());
+        for (k, o) in scene.objects.iter().enumerate() {
+            let skin = o.surface.skin.map(|k| &scene.skins[usize::from(k)]);
+            let known = matters
+                .iter()
+                .position(|(surface, _)| *surface == o.surface);
+            let number = known.unwrap_or_else(|| {
+                let (rows, flags) = matter(&o.surface, skin, &mut layer);
+                matters.push((o.surface, flags));
+                said.extend(rows);
+                matters.len() - 1
+            });
+            let mut flags = matters[number].1;
+            for (flag, on) in [
+                (CASTS, o.casts),
+                (RECEIVES, o.receives),
+                (UPRIGHT, o.upright),
+            ] {
+                flags |= if on { flag } else { 0 };
+            }
+            let root = o.mesh.as_ref().map_or(0, |mesh| {
+                let known = cut.iter().find(|(kept, _)| kept.shares(mesh));
+                known.map(|&(_, root)| root).unwrap_or_else(|| {
+                    let root = pieces(&mut meshes, mesh);
+                    cut.push((mesh.clone(), root));
+                    root
+                })
+            });
+            let (shape, cap) = match o.shape {
+                Shape::Sphere => (0., 0.),
+                Shape::Box => (1., 0.),
+                Shape::Plane => (2., 0.),
+                Shape::Cylinder => (3., 0.),
+                Shape::Capsule(cap) => (4., cap),
+                Shape::Arrow => (5., 0.),
+                Shape::Mesh => (6., 0.),
+            };
+            let at = first + SOLID * k;
+            for (row, axis) in [V::X, V::Y, V::Z].into_iter().enumerate() {
+                solids.row(at + row, o.rotate(axis) / o.half[row], o.position[row]);
+            }
+            solids.put(at + 3, [shape, f64::from(flags), cap, root as f64]);
+            solids.row(at + 4, o.half, number as f64);
+            solids.row(at + 5, o.origin, 0.);
+            solids.row(at + 6, o.own, 0.);
         }
-        if scene.objects.iter().any(|o| o.shape == Shape::Mesh) {
-            // The shader has analytic kernels only. A bounding box in place
-            // of the triangles would be a wrong image, not an approximation.
-            return Err("WebGL optics does not trace triangle meshes; use the CPU tracer".into());
+        let clear = solids.take(scene.media.len().div_ceil(4));
+        for (k, row) in scene.media.chunks(4).enumerate() {
+            let listed = std::array::from_fn(|e| row.get(e).map_or(-1., |&i| i as f64));
+            solids.put(clear + k, listed);
         }
-        if scene
-            .media
-            .iter()
-            .any(|&i| scene.objects[i].shape == Shape::Arrow)
-        {
-            // The shader finds the far side of the glass from outside, which
-            // takes a convex volume.
-            return Err("WebGL optics needs a convex glass volume; use the CPU tracer".into());
+        let boxes: Vec<_> = scene.objects.iter().map(bounds).collect();
+        let (nodes, order) = tree::shallow(&boxes, 1, DEEP);
+        let over = solids.tree(&nodes, |_, items| items[0] as usize, &order);
+        let mut list = |rows: Vec<[f64; 4]>| {
+            let at = solids.take(rows.len());
+            for (k, row) in rows.into_iter().enumerate() {
+                solids.put(at + k, row);
+            }
+            at
+        };
+        let (said, lit) = (
+            list(said),
+            list(scene.lights.iter().flat_map(lamp).collect()),
+        );
+        let mut defines = format!("#define RA_FACETS {}\n", scene.facets);
+        let has = |shape: Shape| scene.objects.iter().any(|o| o.shape == shape);
+        for (name, on) in [
+            ("RA_MESHES", has(Shape::Mesh)),
+            ("RA_ARROWS", has(Shape::Arrow)),
+            ("RA_PATTERNS", !patterns.is_empty()),
+            ("RA_CLEAR", !scene.media.is_empty()),
+            ("RA_SKY", !matches!(scene.air.sky, Sky::Plain(_))),
+            ("RA_FOG", scene.air.fog.is_some()),
+            ("RA_AROUND", scene.around.is_some()),
+        ] {
+            if on {
+                writeln!(defines, "#define {name}").expect("a string");
+            }
         }
-        if scene.objects.len() > OBJECTS || scene.lights.len() > LIGHTS || scene.media.len() > 1 {
-            return Err(
-                "WebGL optics supports 24 visible objects, 8 lights and 1 glass volume".into(),
-            );
-        }
-        Ok(Self {
-            scene,
+        Self {
             width,
             height,
             samples,
-        })
+            defines,
+            from: [first, over, said, lit].map(|at| at as i32),
+            clear: clear as i32,
+            many: [scene.objects.len(), scene.media.len(), scene.lights.len()].map(|n| n as i32),
+            solids: solids.whole(),
+            meshes: meshes.whole(),
+            patterns,
+            scene,
+        }
     }
 
-    /// Authored fields the WebGL path does not draw: the list of
-    /// [`crate::unrendered`] and what the shader itself leaves out.
+    /// Authored fields that are not drawn: those of [`crate::unrendered`].
     pub fn unrendered(&self) -> &[String] {
         &self.scene.unrendered
     }
 
-    /// Lines the host puts before [`fragment_shader`] for this scene: the
-    /// kernels of capsules and arrows are compiled only where they are needed.
-    pub fn defines(&self) -> &'static str {
-        let round = |o: &crate::scene::Object| matches!(o.shape, Shape::Capsule(_) | Shape::Arrow);
-        if self.scene.objects.iter().any(round) {
-            "#define CAPSULE_ARROW\n"
+    /// Whether the program that draws another scene draws this one.
+    pub fn alike(&self, other: &Self) -> bool {
+        self.defines == other.defines && self.sky() == other.sky()
+    }
+    fn sky(&self) -> &'static str {
+        match self.scene.air.sky {
+            Sky::Plain(_) => "",
+            Sky::Gradient { .. } => air("SLOPE"),
+            Sky::Day(_) => air("DAY"),
+        }
+    }
+    /// The fragment shader that draws it, but for the line that says its version (`300 es`). What the scene has none of is not
+    /// compiled.
+    pub fn fragment_shader(&self) -> String {
+        let around = if self.scene.around.is_some() {
+            view("AROUND")
         } else {
             ""
-        }
+        };
+        [
+            view("HEAD"),
+            &self.defines,
+            self.sky(),
+            law(),
+            around,
+            view("VIEW"),
+        ]
+        .concat()
+    }
+
+    /// The light of its sky from all around, if that lights it.
+    pub fn around(&self) -> Option<Around<'_>> {
+        self.scene.around.is_some().then_some(Around(self))
     }
 
     /// The caller can only supply the last successfully presented frame on this canvas.
@@ -132,106 +343,262 @@ impl GpuScene {
         vec![[0, 0, self.width as i32, self.height as i32]]
     }
 
-    /// Pack flat vec4 arrays on the stack, with no JS scene graph or per-object calls.
+    /// What the shader looks up, by the names of its samplers.
+    pub fn textures(&self, mut send: impl FnMut(&'static str, Texture<'_>)) {
+        send("raData", self.solids.texture());
+        if self.scene.objects.iter().any(|o| o.shape == Shape::Mesh) {
+            send("raMeshes", self.meshes.texture());
+        }
+        if !self.patterns.is_empty() {
+            let layers = Texture::Layers {
+                side: SIZE as u32,
+                count: (self.patterns.len() / (4 * SIZE * SIZE)) as u32,
+                data: &self.patterns,
+            };
+            send("raPatterns", layers);
+        }
+    }
+
     pub fn uniforms(&self, mut send: impl FnMut(&'static str, Uniform<'_>)) {
         use Uniform::*;
-        let s = &self.scene;
-        let c = &s.camera;
-        let cy = f64::from(self.height) * 0.5;
-        send("uEye", Vec3(c.eye.as_vec3().to_array()));
-        send("uFront", Vec3(c.forward.as_vec3().to_array()));
-        send("uRight", Vec3(c.right.as_vec3().to_array()));
-        send("uUp", Vec3(c.up.as_vec3().to_array()));
-        // uView.w is world units per pixel for parallel rays, 0 in perspective.
+        let (s, c) = (&self.scene, &self.scene.camera);
+        let triple = |v: V| Vec3(v.as_vec3().to_array());
+        send("raFrom", Ints(&self.from));
+        send("raMany", Ints(&self.many));
+        // The one lamp that casts shadows, if there is one.
+        let shades = |l: &Light| matches!(l, Light::Directional { shadow: true, .. });
+        let shade = s.lights.iter().position(shades);
+        send("raShade", Int(shade.map_or(-1, |k| k as i32)));
+        if !s.media.is_empty() {
+            send("raClear", Int(self.clear));
+            let even: Vec<_> = (0..s.facets).flat_map(facets::even).collect();
+            send("raEven", Words(&even));
+        }
+        for (name, axis) in [
+            ("raEye", c.eye),
+            ("raFront", c.forward),
+            ("raRight", c.right),
+            ("raUp", c.up),
+        ] {
+            send(name, triple(axis));
+        }
+        let half = f64::from(self.height) * 0.5;
+        // How many metres a pixel is where rays are level, nothing in perspective.
         let unit = c
             .ortho
-            .map_or(0., |[_, half]| half * c.fit(self.width, self.height) / cy);
-        send(
-            "uView",
-            Vec4(&[
-                self.width as f32 * 0.5,
-                cy as f32,
-                (cy / c.tan) as f32,
-                unit as f32,
-            ]),
-        );
-        send("uClip", Vec2([c.near as f32, c.far as f32]));
-        send("uSamples", Int(self.samples as i32));
-        send("uGlass", Int(s.media.first().map_or(-1, |&i| i as i32)));
-        send("uCount", Int(s.objects.len() as i32));
-        send("uLights", Int(s.lights.len() as i32));
-
-        let row = |v: DVec3, w: f64| v.extend(w).as_vec4().to_array();
-        let mut objects = [[[0_f32; 4]; OBJECTS]; 7];
-        for (i, o) in s.objects.iter().enumerate() {
-            let m = &o.surface;
-            let kind = match o.shape {
-                Shape::Sphere => 0.,
-                Shape::Box => 1.,
-                Shape::Plane => 2.,
-                Shape::Cylinder => 3.,
-                Shape::Capsule(_) => 4.,
-                Shape::Arrow => 5.,
-                Shape::Mesh => unreachable!("refused by parse"),
-            };
-            let cap = match o.shape {
-                Shape::Capsule(cap) => cap,
-                _ => 0.,
-            };
-            objects[0][i] = row(o.position, kind);
-            objects[1][i] = row(o.half, f64::from(m.two_sided));
-            objects[2][i] = o.rotation.to_array().map(|x| x as f32);
-            objects[3][i] = row(m.color, m.metal);
-            objects[4][i] = row(m.emission, m.roughness);
-            objects[5][i] = row(m.absorption.min(DVec3::splat(1e20)), m.ior);
-            objects[6][i] = [
-                m.transmit as f32,
-                f32::from(o.casts),
-                f32::from(o.receives),
-                cap as f32,
-            ];
+            .map_or(0., |[_, tall]| tall * c.fit(self.width, self.height) / half);
+        let view = [f64::from(self.width) * 0.5, half, half / c.tan, unit];
+        send("raView", Vec4(view.map(|v| v as f32)));
+        send("raClip", Vec2([c.near as f32, c.far as f32]));
+        send("raSamples", Int(self.samples as i32));
+        let tone = match s.air.look.tone {
+            Tone::None => 0,
+            Tone::Linear => 1,
+            Tone::Reinhard => 2,
+            Tone::Aces => 3,
+            Tone::Neutral => 4,
+            Tone::Agx => 5,
+        };
+        send("raTone", Int(tone));
+        send("raExposure", Float(s.air.look.exposure as f32));
+        if let Sky::Plain(light) = s.air.sky {
+            send("raEmpty", triple(light));
         }
-        let names = [
-            "uCenter",
-            "uSize",
-            "uRotation",
-            "uBase",
-            "uEmission",
-            "uAbsorption",
-            "uProperties",
-        ];
-        for (name, data) in names.into_iter().zip(&objects) {
-            send(name, Vec4(data[..s.objects.len().max(1)].as_flattened()));
+        sky(&s.air.sky, &mut send);
+        if let Some(fog) = &s.air.fog {
+            let by = match fog.by {
+                Thickness::Between(near, far) => [near, far],
+                Thickness::Dense(density) => [density, 0.],
+            };
+            send("raFogColour", triple(fog.color));
+            send("raFogBy", Vec2(by.map(|v| v as f32)));
         }
+        if let Some((_, share)) = &s.around {
+            send("raSkyLast", Float(Around::LAST as f32));
+            send("raLit", Float(*share as f32));
+        }
+    }
+}
 
-        let mut lights = [[[0_f32; 4]; LIGHTS]; 3];
-        for (i, l) in s.lights.iter().enumerate() {
-            match *l {
-                Light::Ambient(power) => lights[1][i] = row(power, 0.),
-                Light::Directional {
-                    toward,
-                    power,
-                    shadow,
-                    ..
-                } => {
-                    lights[0][i] = row(toward, 1.);
-                    lights[1][i] = row(power, f64::from(shadow));
-                }
-                Light::Point {
-                    position,
-                    power,
-                    distance,
-                    decay,
-                } => {
-                    lights[0][i] = row(position, 2.);
-                    lights[1][i] = row(power, 0.);
-                    lights[2][i] = [distance as f32, decay as f32, 0., 0.];
-                }
-                Light::Spot { .. } | Light::Hemisphere { .. } => unreachable!("removed by parse"),
+/// What a sky that is not of one colour is told by.
+fn sky(sky: &Sky, send: &mut impl FnMut(&'static str, Uniform<'_>)) {
+    let mut triple = |name, v: V| send(name, Uniform::Vec3(v.as_vec3().to_array()));
+    match sky {
+        Sky::Plain(_) => {}
+        Sky::Gradient {
+            zenith,
+            horizon,
+            ground,
+        } => {
+            triple("skyZenith", *zenith);
+            triple("skyHorizon", *horizon);
+            triple("skyGround", *ground);
+        }
+        Sky::Day(day) => {
+            let (sun, molecules, haze, bright) = day.told();
+            triple("skySun", sun);
+            triple("skyMolecules", molecules);
+            triple("skyHaze", haze);
+            send("skyBright", Uniform::Float(bright as f32));
+        }
+    }
+}
+
+/// The light of a sky from all around, that a host draws once for as long as the sky is the same: `raSky`, a cube of `RGBA16F`,
+/// [`WIDE`](Self::WIDE) texels wide with [`LAST`](Self::LAST) more levels, and another of the sky itself, with all of its own.
+/// With `mpLevel` at −1 the program draws the sky on the first level of that other one; once its mipmaps are made, with
+/// `mpSource` on it, `mpLevel` is each level of `raSky` in turn. `mpFace` is the face, `mpSide` how wide it is.
+pub struct Around<'a>(&'a GpuScene);
+impl Around<'_> {
+    pub const WIDE: u32 = 256;
+    pub const LAST: u32 = 5;
+    /// Whether it is that of another scene.
+    pub fn alike(&self, other: &GpuScene) -> bool {
+        other.scene.around.is_some() && self.0.scene.air.sky == other.scene.air.sky
+    }
+    pub fn fragment_shader(&self) -> String {
+        let sky = match self.0.scene.air.sky {
+            Sky::Plain(_) => PLAIN,
+            _ => self.0.sky(),
+        };
+        [view("HEAD"), sky, view("MAPS")].concat()
+    }
+    pub fn uniforms(&self, mut send: impl FnMut(&'static str, Uniform<'_>)) {
+        if let Sky::Plain(light) = self.0.scene.air.sky {
+            send("skyPlain", Uniform::Vec3(light.as_vec3().to_array()));
+        }
+        sky(&self.0.scene.air.sky, &mut send);
+    }
+}
+
+/// The corners of the box, along the axes of the world, that holds an object.
+fn bounds(o: &Object) -> (V, V) {
+    let half = if o.shape == Shape::Plane {
+        o.half * V::new(1., 0., 1.)
+    } else {
+        o.half
+    };
+    let axes = [V::X, V::Y, V::Z].map(|axis| o.rotate(axis).abs() * axis.dot(half));
+    let wide = axes[0] + axes[1] + axes[2];
+    (o.position - wide, o.position + wide)
+}
+
+/// The triangles of a mesh, in the order of the leaves of its tree: where that starts.
+fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
+    let (nodes, order) = mesh.tree(DEEP);
+    let leaf = |out: &mut Sheet, items: &[u32]| {
+        let first = out.take(PIECE * items.len());
+        for (k, &item) in items.iter().enumerate() {
+            let (corners, normals, wraps, paint) = mesh.piece(item);
+            let at = first + PIECE * k;
+            for e in 0..3 {
+                out.row(at + e, corners[e], wraps[e]);
+                out.row(at + 3 + e, normals[e], wraps[3 + e]);
+                out.row(at + 6 + e, paint[e], 0.);
             }
         }
-        for (name, data) in ["uLight", "uPower", "uFalloff"].into_iter().zip(&lights) {
-            send(name, Vec4(data[..s.lights.len().max(1)].as_flattened()));
+        first
+    };
+    out.tree(&nodes, leaf, &order)
+}
+
+/// What a surface says, and how its solids are flagged for it.
+fn matter(
+    m: &Surface,
+    skin: Option<&Skin>,
+    layer: &mut impl FnMut(Option<&Arc<Texels>>) -> f64,
+) -> ([[f64; 4]; MATTER], u32) {
+    let row = |v: V, w: f64| [v.x, v.y, v.z, w];
+    let slots = skin.map_or([-1.; 5], |s| {
+        [
+            s.base.as_ref(),
+            s.emissive.as_ref(),
+            s.roughness.as_ref(),
+            s.metallic.as_ref(),
+            s.relief.as_ref().map(|(t, _)| t),
+        ]
+        .map(&mut *layer)
+    });
+    let textured = slots.iter().any(|&k| k >= 0.);
+    let (holed, fades, painted) = skin.map_or((false, false, false), |s| {
+        (s.holed(), s.fades, s.vertex_colors)
+    });
+    let across = skin.and_then(|s| s.triplanar);
+    let layers = skin.map_or(crate::scene::Layers::NONE, |s| s.layers);
+    let (coat, coat_rough) = layers.coat.unwrap_or_default();
+    let (sheen, sheen_rough) = layers.sheen.unwrap_or((V::ZERO, 1.));
+    let of = |list: &[(u32, bool)]| list.iter().map(|&(k, on)| if on { k } else { 0 }).sum();
+    let says: u32 = of(&[
+        (FADES, fades || m.opacity < 1.),
+        (HOLES, holed),
+        (PAINTED, painted),
+        (ACROSS, textured && across.is_some()),
+        (CHARTED, textured && across.is_none()),
+    ]);
+    let flags = of(&[
+        (BOTH, m.two_sided),
+        (GLASS, m.transmit > 0.),
+        (HOLED, holed),
+    ]);
+    let cutoff = skin.map_or(0., |s| s.cutoff);
+    let strength = skin.and_then(|s| s.relief.as_ref()).map_or(1., |r| r.1);
+    let rows = [
+        row(m.color, m.metal),
+        row(m.emission, m.roughness),
+        row(m.absorption.min(V::splat(1e20)), m.ior),
+        [m.transmit, m.opacity, cutoff, f64::from(says)],
+        [slots[0], slots[1], slots[2], slots[3]],
+        [slots[4], strength, across.unwrap_or(1.), 0.],
+        [coat, coat_rough, sheen_rough, 0.],
+        row(sheen, 0.),
+    ];
+    (rows, flags)
+}
+
+/// A lamp: its kind and its shadow, where it is, its light, where it looks.
+fn lamp(light: &Light) -> [[f64; 4]; LAMP] {
+    let row = |v: V, w: f64| [v.x, v.y, v.z, w];
+    const NONE: [f64; 4] = [0.; 4];
+    match *light {
+        Light::Ambient(power) => [NONE, NONE, row(power, 0.), NONE],
+        Light::Directional {
+            toward,
+            power,
+            shadow,
+            ..
+        } => [
+            [1., f64::from(shadow), 0., 0.],
+            row(toward, 0.),
+            row(power, 0.),
+            NONE,
+        ],
+        Light::Point {
+            position,
+            power,
+            distance,
+            decay,
+        } => [
+            [2., 0., 0., 0.],
+            row(position, distance),
+            row(power, decay),
+            NONE,
+        ],
+        Light::Spot {
+            position,
+            axis,
+            power,
+            distance,
+            decay,
+            cone,
+            inner,
+        } => [
+            [3., 0., 0., inner],
+            row(position, distance),
+            row(power, decay),
+            row(axis, cone),
+        ],
+        Light::Hemisphere { sky, ground } => {
+            [[4., 0., 0., 0.], NONE, row(sky, 0.), row(ground, 0.)]
         }
     }
 }
@@ -239,155 +606,299 @@ impl GpuScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+    use std::collections::{BTreeMap, BTreeSet};
+
     const DEMO: &str = include_str!("../../../web/examples/optics/scene.json");
+    const SCENES: &str = include_str!("../tests/fixtures/same-picture-scenes.json");
+    /// Written by `web/examples/same-picture/generate.mjs`: some of those scenes, as the page writes them.
+    const PAGE: &str = include_str!("../tests/fixtures/rays-reference.json");
+
+    fn named(name: &str) -> Value {
+        let doc: Value = serde_json::from_str(SCENES).unwrap();
+        let frames = doc["frames"].as_array().unwrap();
+        let frame = frames.iter().find(|f| f["name"] == name);
+        frame.expect("a scene")["scene"].clone()
+    }
+    fn of(scene: &Value) -> GpuScene {
+        GpuScene::parse(&scene.to_string(), 48, 36, 1).unwrap()
+    }
+    fn texel(data: &[f32], at: usize) -> [f32; 4] {
+        std::array::from_fn(|k| data[4 * at + k])
+    }
+
     #[test]
-    fn bindings_match_shared_source_and_layout_changes_redraw() {
-        let shader = fragment_shader();
-        assert!(shader.contains(&format!("uCenter[{OBJECTS}]")));
-        assert!(shader.contains(&format!("uLight[{LIGHTS}]")));
-        assert!(!shader.contains("${"));
-        let scene = GpuScene::parse(DEMO, 600, 400, 4).unwrap();
-        let mut count = 0;
-        scene.uniforms(|name, value| {
-            assert!(shader.contains(name));
-            match name {
-                "uGlass" => assert_eq!(value, Uniform::Int(2)),
-                "uView" => assert!(matches!(value, Uniform::Vec4([300., 200., _, 0.]))),
-                "uSamples" => assert_eq!(value, Uniform::Int(4)),
-                _ => {}
+    fn a_scene_is_written_as_a_page_writes_it() {
+        let page: Value = serde_json::from_str(PAGE).unwrap();
+        for told in page["scenes"].as_array().unwrap() {
+            let name = told["name"].as_str().unwrap();
+            let scene = of(&named(name));
+            let row = |v: &Value| -> [f64; 4] { std::array::from_fn(|k| v[k].as_f64().unwrap()) };
+            let [solids, _, matters, lamps] = scene.from.map(|at| at as usize);
+            for (kind, first) in [("solids", solids), ("matters", matters), ("lamps", lamps)] {
+                let rows = told[kind].as_array().unwrap();
+                for (k, theirs) in rows.iter().map(row).enumerate() {
+                    let ours = texel(&scene.solids.0, first + k).map(f64::from);
+                    // Which triangles are under a tree is each one's own: a mesh is told apart by where that starts.
+                    let tree = kind == "solids" && k % SOLID == 3;
+                    for c in 0..if tree { 3 } else { 4 } {
+                        let far = (ours[c] - theirs[c]).abs();
+                        assert!(
+                            far <= 2e-6 * theirs[c].abs().max(1.),
+                            "{name}, {kind} {k}: {ours:?} for {theirs:?}"
+                        );
+                    }
+                }
+                let many = match kind {
+                    "solids" => SOLID * scene.many[0] as usize,
+                    "matters" => lamps - matters,
+                    _ => LAMP * scene.many[2] as usize,
+                };
+                assert_eq!(rows.len(), many, "{name}, {kind}");
             }
-            count += 1;
-        });
-        assert_eq!(count, 20);
+            let clear: Vec<_> = (0..scene.many[1] as usize)
+                .map(|k| f64::from(scene.solids.0[4 * scene.clear as usize + k]))
+                .collect();
+            let theirs = told["clear"].as_array().unwrap();
+            let theirs: Vec<_> = theirs.iter().map(|k| k.as_f64().unwrap()).collect();
+            assert_eq!(clear, theirs, "{name}");
+            let has = |name: &str| scene.defines.contains(&format!("#define {name}\n"));
+            let features = told["features"].as_str().unwrap();
+            let features: BTreeSet<_> = features.split_whitespace().collect();
+            for name in ["RA_MESHES", "RA_ARROWS", "RA_PATTERNS", "RA_CLEAR"] {
+                assert_eq!(has(name), features.contains(name), "{name}");
+            }
+            // A view of it is told the same, by the same names; where each list starts is each one's own.
+            let mut ours = BTreeMap::new();
+            scene.uniforms(|name, value| {
+                let list: Vec<f64> = match value {
+                    Uniform::Int(v) => vec![v.into()],
+                    Uniform::Ints(v) => v.iter().map(|&v| v.into()).collect(),
+                    Uniform::Words(v) => v.iter().map(|&v| v.into()).collect(),
+                    Uniform::Float(v) => vec![v.into()],
+                    Uniform::Vec2(v) => v.map(f64::from).to_vec(),
+                    Uniform::Vec3(v) => v.map(f64::from).to_vec(),
+                    Uniform::Vec4(v) => v.map(f64::from).to_vec(),
+                };
+                ours.insert(name.to_owned(), list);
+            });
+            ours.retain(|name, _| name != "raFrom" && name != "raClear");
+            let theirs: Vec<(String, Vec<f64>)> =
+                serde_json::from_value(told["uniforms"].clone()).unwrap();
+            let names: BTreeSet<_> = theirs.iter().map(|(name, _)| name).collect();
+            assert_eq!(ours.keys().collect::<BTreeSet<_>>(), names, "{name}");
+            for (uniform, theirs) in &theirs {
+                let ours = &ours[uniform];
+                let near = |(a, b): (&f64, &f64)| (a - b).abs() <= 2e-6 * b.abs().max(1.);
+                assert!(
+                    ours.len() == theirs.len() && ours.iter().zip(theirs).all(near),
+                    "{name}, {uniform}: {ours:?} for {theirs:?}"
+                );
+            }
+        }
+    }
+
+    /// The items under a tree, each box holding what is under it, and how deep it goes.
+    fn under(data: &[f32], root: usize, step: usize) -> (Vec<usize>, usize) {
+        let (mut items, mut most, mut jobs) = (Vec::new(), 0, vec![(root, 0, None)]);
+        while let Some((at, deep, over)) = jobs.pop() {
+            let (low, high) = (texel(data, at), texel(data, at + 1));
+            if let Some((a, b)) = over {
+                let (a, b): ([f32; 4], [f32; 4]) = (a, b);
+                assert!((0..3).all(|k| low[k] >= a[k] - 1e-5 && high[k] <= b[k] + 1e-5));
+            }
+            most = most.max(deep);
+            let link = low[3] as usize;
+            if high[3] > 0. {
+                items.extend((0..high[3] as usize).map(|k| link + step * k));
+            } else {
+                for child in [link, link + 2] {
+                    jobs.push((child, deep + 1, Some((low, high))));
+                }
+            }
+        }
+        (items, most)
+    }
+
+    #[test]
+    fn a_tree_holds_everything_once_and_no_deeper_than_a_ray_remembers() {
+        let scene = of(&named("painted-front"));
+        let (solids, _) = under(&scene.solids.0, scene.from[1] as usize, 1);
+        assert_eq!(solids, [0]);
+        // Its triangles, wherever they went: their corners are those of the sheet, in its own box.
+        let root = texel(&scene.solids.0, scene.from[0] as usize + 3)[3] as usize;
+        let (pieces, deep) = under(&scene.meshes.0, root, PIECE);
+        let mesh = scene.scene.objects[0].mesh.as_ref().unwrap();
+        assert_eq!(pieces.len(), mesh.triangles());
+        assert_eq!(pieces.iter().collect::<BTreeSet<_>>().len(), pieces.len());
+        assert!(deep <= DEEP);
+        let key = |v: V| v.as_vec3().to_array().map(f32::to_bits);
+        let mut theirs: Vec<_> = (0..mesh.triangles() as u32)
+            .map(|k| mesh.piece(k).0.map(key))
+            .collect();
+        let corner = |at: usize| {
+            let [x, y, z, _] = texel(&scene.meshes.0, at);
+            [x, y, z].map(f32::to_bits)
+        };
+        let mut ours: Vec<_> = pieces
+            .iter()
+            .map(|&at| [corner(at), corner(at + 1), corner(at + 2)])
+            .collect();
+        ours.sort_unstable();
+        theirs.sort_unstable();
+        assert_eq!(ours, theirs);
+        // Boxes so nested that the best cut takes one away at a time: halved in time all the same.
+        let nested: Vec<_> = (0..4096)
+            .map(|k| {
+                let far = 1.5f64.powi(k / 16) + f64::from(k % 16) * 1e-9;
+                (V::splat(-far), V::splat(far * 1.01))
+            })
+            .collect();
+        let (nodes, order) = tree::shallow(&nested, 1, 12);
+        assert_eq!(tree::height(&nodes), 12);
+        assert_eq!(order.iter().collect::<BTreeSet<_>>().len(), nested.len());
+        assert!(tree::height(&tree::build(&nested, 1, 32).0) > 12);
+    }
+
+    #[test]
+    fn what_is_told_is_what_its_shader_asks_and_nothing_else() {
+        let mut programs = BTreeSet::new();
+        for name in [
+            "patterns",
+            "cut",
+            "layered",
+            "fog-between",
+            "sky-slope",
+            "lit-by-day",
+            "clear-rough",
+        ] {
+            let scene = of(&named(name));
+            let text = scene.fragment_shader();
+            assert!(!text.contains("${") && !text.contains("export"), "{name}");
+            // Of its uniforms, those of a feature that the scene has none of are behind their condition.
+            let mut told = BTreeSet::new();
+            scene.uniforms(|name, _| {
+                assert!(text.contains(name), "{name}");
+                assert!(told.insert(name), "{name} is told twice");
+            });
+            scene.textures(|name, texture| {
+                assert!(text.contains(name) && told.insert(name));
+                let (texels, data) = match texture {
+                    Texture::Numbers {
+                        width,
+                        height,
+                        data,
+                    } => (width * height, data.len()),
+                    Texture::Layers { side, count, data } => (side * side * count, data.len()),
+                };
+                assert_eq!(4 * texels as usize, data);
+            });
+            assert_eq!(
+                told.contains("raMeshes"),
+                text.contains("#define RA_MESHES")
+            );
+            assert_eq!(
+                told.contains("raPatterns"),
+                text.contains("#define RA_PATTERNS")
+            );
+            assert_eq!(told.contains("raEven"), text.contains("#define RA_CLEAR"));
+            assert_eq!(told.contains("raFogBy"), text.contains("#define RA_FOG"));
+            assert_eq!(
+                told.contains("skySun"),
+                text.contains("uniform vec3 skySun")
+            );
+            assert_eq!(told.contains("raLit"), scene.around().is_some());
+            programs.insert(text);
+        }
+        assert!(programs.len() > 4);
+        let (a, b) = (of(&named("tones-aces")), of(&named("tones-agx")));
+        assert!(a.alike(&b) && !a.alike(&of(&named("sky-slope"))));
+        assert!(!of(&named("sky-slope")).alike(&of(&named("sky-day"))));
+    }
+
+    #[test]
+    fn the_light_of_a_sky_is_drawn_again_only_for_another_sky() {
+        let (slope, day) = (of(&named("lit-by-slope")), of(&named("lit-by-day")));
+        let around = slope.around().unwrap();
+        assert!(around.alike(&slope) && !around.alike(&day));
+        assert!(!around.alike(&of(&named("sky-slope"))));
+        assert!(of(&named("sky-slope")).around().is_none());
+        let plain = of(&named("lit-by-one-colour"));
+        for scene in [&slope, &day, &plain] {
+            let around = scene.around().unwrap();
+            let text = around.fragment_shader();
+            assert!(text.contains("vec3 skyLight(") && text.contains("mpLight"));
+            around.uniforms(|name, _| assert!(text.contains(name), "{name}"));
+        }
+    }
+
+    #[test]
+    fn the_view_is_that_of_the_camera() {
+        let scene = GpuScene::parse(DEMO, 600, 400, 4).unwrap();
+        let told = |scene: &GpuScene, wanted: &str| {
+            let mut found = Vec::new();
+            scene.uniforms(|name, value| {
+                if name == wanted {
+                    found = match value {
+                        Uniform::Int(v) => vec![v as f32],
+                        Uniform::Vec4(v) => v.to_vec(),
+                        _ => Vec::new(),
+                    };
+                }
+            });
+            found
+        };
+        assert_eq!(told(&scene, "raSamples"), [4.]);
+        let view = told(&scene, "raView");
+        assert_eq!([view[0], view[1], view[3]], [300., 200., 0.]);
+        let mut level: Value = serde_json::from_str(DEMO).unwrap();
+        level["camera"] = json!({"kind": "orthographic", "position": [0, 0, 9], "target": [0, 0, 0],
+            "left": -3, "right": 3, "top": 3, "bottom": -3});
+        let level = GpuScene::parse(&level.to_string(), 600, 400, 1).unwrap();
+        // Three metres from the middle to the top, and as much is seen however wide the picture is.
+        assert_eq!(told(&level, "raView")[3], 3. / 200.);
+        assert!(GpuScene::parse(DEMO, 600, 400, 3).is_err());
+        assert!(GpuScene::parse(DEMO, 0, 400, 1).is_err());
+    }
+
+    #[test]
+    fn only_what_changed_is_drawn_again() {
+        let scene = GpuScene::parse(DEMO, 600, 400, 4).unwrap();
         assert_eq!(scene.regions(None), [[0, 0, 600, 400]]);
         assert!(scene.regions(Some(&scene)).is_empty());
         let old = GpuScene::parse(DEMO, 600, 400, 1).unwrap();
         assert_eq!(scene.regions(Some(&old)), [[0, 0, 600, 400]]);
-        assert!(GpuScene::parse(DEMO, 600, 400, 3).is_err());
+        // A veil shows what is behind it: it is drawn again whatever has moved.
+        let doc = |x: f64, opacity: f64| {
+            json!({"version": "2", "camera": {"position": [0, 0, 5], "fov": 90},
+                "materials": [{"id": "veil", "opacity": opacity}],
+                "nodes": [{"id": "ball", "position": [x, 2, 0], "primitive": {"kind": "sphere"}},
+                    {"id": "pane", "position": [-1, -2, 0], "primitive": {"kind": "box"}, "material": "veil"}]})
+        };
+        let covers = |opacity: f64| {
+            let regions = of(&doc(1., opacity)).regions(Some(&of(&doc(0., opacity))));
+            regions.iter().any(|&[_, y, _, _]| y < 12)
+        };
+        assert!(covers(0.5) && !covers(1.));
     }
 
     #[test]
-    fn a_capsule_carries_its_caps_and_a_glass_arrow_is_refused() {
-        let doc = |material: &str, primitive: &str| {
-            format!(
-                r#"{{"version":"2","materials":[{{"id":"m"{material}}}],
-                "nodes":[{{"id":"a","material":"m","primitive":{primitive}}}]}}"#
-            )
+    fn the_light_that_clear_bodies_gather_is_refused() {
+        let doc = |caustics: bool| {
+            json!({"version": "2", "lights": [{"kind": "directional", "direction": [0, -1, 0], "castsShadow": true,
+                    "shadow": {"caustics": caustics}}],
+                "materials": [{"id": "g", "transmission": 1, "roughness": 0.4}],
+                "nodes": [{"id": "a", "primitive": {"kind": "arrow"}, "material": "g", "castsShadow": true}]})
         };
-        let packed = |primitive: &str| {
-            let mut rows = Vec::new();
-            let scene = GpuScene::parse(&doc("", primitive), 64, 48, 1).unwrap();
-            assert!(scene.unrendered().is_empty());
-            scene.uniforms(|name, value| {
-                if matches!(name, "uCenter" | "uSize" | "uProperties")
-                    && let Uniform::Vec4(row) = value
-                {
-                    rows.push(row.to_vec());
-                }
-            });
-            rows
-        };
-        let capsule = packed(r#"{"kind":"capsule","radius":0.25,"halfHeight":0.75}"#);
-        assert_eq!(capsule[0][3], 4.);
-        assert_eq!(capsule[1][..3], [0.25, 1., 0.25]);
-        assert_eq!(capsule[2][3], 0.25);
-        let arrow = packed(r#"{"kind":"arrow","length":4,"radius":0.5}"#);
-        assert_eq!(arrow[0][3], 5.);
-        assert_eq!(arrow[1][..3], [1.3, 2., 1.3]);
-        let defines = |primitive: &str| {
-            GpuScene::parse(&doc("", primitive), 64, 48, 1)
+        let parse = |doc: Value| GpuScene::parse(&doc.to_string(), 8, 8, 1);
+        let why = parse(doc(true)).err().unwrap();
+        assert!(why.contains("shadow.caustics"), "{why}");
+        // Everything else that the tracer draws is drawn: a rough arrow of glass and its tinted shadow too.
+        assert_eq!(parse(doc(false)).unwrap().unrendered(), [""; 0]);
+        assert!(
+            crate::unrendered(&doc(true).to_string())
                 .unwrap()
-                .defines()
-        };
-        assert!(fragment_shader().contains("#ifdef CAPSULE_ARROW"));
-        assert_eq!(defines(r#"{"kind":"arrow"}"#), "#define CAPSULE_ARROW\n");
-        assert_eq!(defines(r#"{"kind":"capsule"}"#), "#define CAPSULE_ARROW\n");
-        assert_eq!(defines(r#"{"kind":"cylinder"}"#), "");
-        let glass = r#","transmission":1"#;
-        assert!(GpuScene::parse(&doc(glass, r#"{"kind":"capsule"}"#), 64, 48, 1).is_ok());
-        let arrow = doc(glass, r#"{"kind":"arrow"}"#);
-        let why = GpuScene::parse(&arrow, 64, 48, 1).err().unwrap();
-        assert!(why.contains("convex glass volume"), "{why}");
-        // The CPU tracer draws it.
-        crate::render_json(&arrow, 64, 48).unwrap();
-    }
-
-    #[test]
-    fn meshes_are_refused_and_untraced_lights_and_opacity_are_reported() {
-        let mesh = r#"{"version":"2","nodes":[{"id":"m",
-            "mesh":{"positions":[0,0,0,1,0,0,0,1,0],"indices":[0,1,2]}}]}"#;
-        let why = GpuScene::parse(mesh, 64, 48, 1).err().unwrap();
-        assert!(why.contains("triangle meshes"), "{why}");
-        let lit = r#"{"version":"2","lights":[{"kind":"ambient"},
-            {"kind":"spot","direction":[0,-1,0]},{"kind":"hemisphere"}],
-            "materials":[{"id":"veil","opacity":0.5}],
-            "nodes":[{"id":"a","primitive":{"kind":"box"},"material":"veil"}]}"#;
-        let scene = GpuScene::parse(lit, 64, 48, 1).unwrap();
-        scene.uniforms(|name, value| {
-            if name == "uLights" {
-                assert_eq!(value, Uniform::Int(1));
-            }
-        });
-        let notes = scene.unrendered();
-        assert_eq!(notes.len(), 2, "{notes:?}");
-        assert!(notes[0].starts_with("lights: spot and hemisphere"));
-        assert!(notes[1].starts_with("materials: opacity"));
-        assert!(crate::unrendered(lit).unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_texture_is_its_mean_and_what_lies_over_a_surface_is_reported() {
-        let doc = r##"{"version":"2",
-            "textures":[{"id":"grain","kind":"procedural","procedural":{"type":"noise","cutout":true,"colorA":"#000","colorB":"#fff"}}],
-            "materials":[{"id":"coat","clearcoat":1,"sheen":0.5,"baseColorTexture":"grain","roughnessTexture":"grain",
-                "roughness":1,"normalTexture":"grain","mapping":"triplanar"},{"id":"bare","clearcoat":0}],
-            "nodes":[{"id":"a","material":"coat","primitive":{"kind":"capsule"}}]}"##;
-        let scene = GpuScene::parse(doc, 8, 8, 1).unwrap();
-        let surface = scene.scene.objects[0].surface;
-        assert!((surface.color - DVec3::splat(0.5)).length() < 1e-9 && surface.skin.is_none());
-        assert!((surface.roughness - 0.5).abs() < 1e-9);
-        let skipped = "accepted by the format, not rendered by this path";
-        assert_eq!(
-            scene.unrendered(),
-            [
-                format!("textures.grain.procedural.cutout: {skipped}"),
-                "materials.coat.baseColorTexture: reduced to its mean colour".into(),
-                format!("materials.coat.clearcoat: {skipped}"),
-                format!("materials.coat.mapping: {skipped}"),
-                format!("materials.coat.normalTexture: {skipped}"),
-                "materials.coat.roughnessTexture: reduced to its mean value".into(),
-                format!("materials.coat.sheen: {skipped}"),
-            ]
+                .is_empty()
         );
-        // The CPU draws them all.
-        assert!(crate::unrendered(doc).unwrap().is_empty());
-    }
-
-    #[test]
-    fn gathered_light_and_the_facets_of_a_clear_body_are_reported() {
-        let doc = |caustics: bool, roughness: f64| {
-            format!(
-                r#"{{"version":"2","lights":[{{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{{"caustics":{caustics}}}}}],
-                "materials":[{{"id":"g","transmission":1,"roughness":{roughness}}}],
-                "nodes":[{{"id":"a","primitive":{{"kind":"box"}},"material":"g","castsShadow":true}}]}}"#
-            )
-        };
-        let notes = |caustics, roughness| {
-            GpuScene::parse(&doc(caustics, roughness), 64, 48, 1)
-                .unwrap()
-                .unrendered()
-                .to_vec()
-        };
-        assert_eq!(notes(false, 0.03), [""; 0]);
-        let [light] = &notes(true, 0.03)[..] else {
-            panic!("one note")
-        };
-        assert!(light.starts_with("lights: caustics"), "{light}");
-        let [body] = &notes(false, 0.5)[..] else {
-            panic!("one note")
-        };
-        assert!(body.starts_with("materials: a rough clear body"), "{body}");
-        // The tracer on the processor does both.
-        assert!(crate::unrendered(&doc(true, 0.5)).unwrap().is_empty());
     }
 }

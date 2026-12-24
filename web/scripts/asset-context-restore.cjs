@@ -118,7 +118,7 @@ async function main(){
     assert.deepEqual(result.walker,result.headlessWalker);
     const live={images:[[2,2]],rejected:0,blobs:{created:1,revoked:1,live:0},
       restoreListeners:result.observedBefore.restoreListeners};
-    assert.ok(live.restoreListeners.includes('applyClearColor'),'mounted clear-color restore listener is installed');
+    assert.ok(live.restoreListeners.includes('restore'),'the listener that puts the clear color and the light of the sky back is installed');
     assert.deepEqual(result.observedBefore,live);
     assert.deepEqual(result.observedRestored,live,'restoring context must not decode another image');
     assert.deepEqual(released.lifecycle,{geometry:1,material:1,map:1,palette:1});

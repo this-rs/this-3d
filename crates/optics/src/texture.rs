@@ -218,27 +218,6 @@ impl Spec {
             })
             .collect()
     }
-
-    /// Its mean, for a path that samples no image: as a colour, and as plain numbers.
-    #[cfg(any(feature = "gpu", test))]
-    pub fn mean(&self) -> (V, V) {
-        let [a, b] = self.colors;
-        let shown = |c: V| {
-            let f = |v: f64| {
-                if v <= 0.003_130_8 {
-                    v * 12.92
-                } else {
-                    1.055 * v.powf(1. / 2.4) - 0.055
-                }
-            };
-            V::new(f(c.x), f(c.y), f(c.z))
-        };
-        if self.kind == Kind::Solid {
-            (a, shown(a))
-        } else {
-            ((a + b) * 0.5, (shown(a) + shown(b)) * 0.5)
-        }
-    }
 }
 
 /// A texture as one of its readers finds it: linear colours, or plain numbers.
@@ -272,9 +251,10 @@ impl Texels {
             worth,
         }
     }
-    #[cfg(any(feature = "gpu", test))]
-    pub fn mean(&self) -> (V, V) {
-        self.spec.mean()
+    /// The very bytes that a page hands to its graphics processor.
+    #[cfg(feature = "gpu")]
+    pub fn bytes(&self) -> &[[u8; 4]] {
+        &self.bytes
     }
     pub fn is(&self, spec: &Spec, usage: Usage) -> bool {
         self.usage == usage && self.spec == *spec

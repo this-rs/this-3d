@@ -18,7 +18,7 @@ export type BuiltSceneV2<T extends Object3D=Mesh> = {
   scene: Scene;camera: Camera;target: Vector3;objects: Map<string,T>;
   /** Update one opt-in root box from the exact authored world's committed collider sample. */
   syncCommittedBox(world: Awaited<ReturnType<typeof createWorld>>,id:string,expectedTick?:number):WorldBoxGeometry;
-  /** Atmosphere applied to the scene; skyMesh is set for the procedural sky. */
+  /** Atmosphere applied to the scene. skyMesh draws a sky that is not of one colour, behind everything and from wherever the camera is. */
   environment: {skyMesh:Object3D|null;dispose():void};
   /** Present only when the document declares `effects`. */
   effects?: SceneEffects;dispose():void;
@@ -47,10 +47,13 @@ export type AssetSceneBuildOptions=SceneAssetOptions&SceneQualityOptions&{signal
 export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?:boolean;autoFrame?:boolean;
   /**
    * How far light is followed. `screen`, the default, is Three's own: a clear node has one thickness for the whole of it, and
-   * shows nothing of the scene in its faces. `followed` leads the light through each clear node, as the tracer does.
+   * shows nothing of the scene in its faces; a metal shows a sky and lamps only. `followed` leads the light through each clear
+   * node, over pictures of the whole scene. `traced` follows it through the document itself, from every surface, as the Rust
+   * tracer does: what metals show, what stands behind a clear body and the edge of a shadow are the tracer's, to a byte. What a
+   * host adds to the scene, an asset or an effect is drawn by Three over that, and no ray sees it.
    */
-  light?:'screen'|'followed';
-  /** With `followed`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
+  light?:'screen'|'followed'|'traced';
+  /** With `followed` and `traced`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
   facets?:number};
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */

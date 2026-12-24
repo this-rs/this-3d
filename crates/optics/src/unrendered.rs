@@ -27,11 +27,8 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = |path: String| out.push(format!("{path}: {SKIPPED}"));
 
-    // The background is a fixed colour and the output is plain sRGB.
-    for block in ["environment", "post"] {
-        for key in doc.get(block).map(present).into_iter().flatten() {
-            skip(format!("{block}.{key}"));
-        }
+    for key in doc.get("post").map(present).into_iter().flatten() {
+        skip(format!("post.{key}"));
     }
     let mut kinds: Vec<&str> = items(doc, "effects")
         .filter(|e| e["enabled"] != false)
@@ -67,33 +64,6 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
             ));
         }
         last = Some(&o.name);
-    }
-    out
-}
-
-/// What a path that samples no image leaves of the materials: it takes each texture for its mean.
-#[cfg(feature = "gpu")]
-pub(super) fn unsampled(doc: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for t in items(doc, "textures") {
-        if t["procedural"]["cutout"] == true {
-            let id = t["id"].as_str().unwrap_or_default();
-            out.push(format!("textures.{id}.procedural.cutout: {SKIPPED}"));
-        }
-    }
-    for m in items(doc, "materials") {
-        let id = m["id"].as_str().unwrap_or_default();
-        for key in present(m) {
-            let why = match key {
-                "normalTexture" | "vertexColors" => SKIPPED,
-                "clearcoat" | "sheen" if positive(m, key) => SKIPPED,
-                "mapping" if m[key] == "triplanar" => SKIPPED,
-                "baseColorTexture" | "emissiveTexture" => "reduced to its mean colour",
-                "roughnessTexture" | "metallicTexture" => "reduced to its mean value",
-                _ => continue,
-            };
-            out.push(format!("materials.{id}.{key}: {why}"));
-        }
     }
     out
 }

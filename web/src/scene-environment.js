@@ -1,11 +1,11 @@
 // Three realisation of scene v2 `environment` and the extra light kinds.
 // Every function accepts an absent block and then changes nothing.
 import {
-  ACESFilmicToneMapping, AgXToneMapping, Color, DataTexture, EquirectangularReflectionMapping, Fog, FogExp2,
-  HemisphereLight, LinearToneMapping, NeutralToneMapping, NoToneMapping, PMREMGenerator, ReinhardToneMapping,
-  RGBAFormat, SpotLight,  Scene, FloatType, LinearFilter, Vector3,
+  ACESFilmicToneMapping, AgXToneMapping, Color, DirectionalLight, Fog, FogExp2, HemisphereLight, LinearToneMapping,
+  NeutralToneMapping, NoToneMapping, PMREMGenerator, ReinhardToneMapping, Scene, SpotLight, Vector3,
 } from 'three';
-import {Sky} from 'three/addons/objects/Sky.js';
+import {createSky, skyOf, sunLamp} from './sky.js';
+import {toneCurve} from './tone-curve.js';
 
 const DEG = Math.PI / 180;
 const toColor = v => Array.isArray(v) ? new Color(...v) : new Color(v?.startsWith('#') ? v : '#' + (v ?? 'ffffff'));
@@ -19,50 +19,24 @@ export function rendererSettings(env) {
   return {toneMapping: TONE[env?.toneMapping ?? 'none'], exposure: env?.exposure ?? 1};
 }
 
-// Vertical equirect gradient: ground below the horizon, zenith above.
-function gradientTexture(sky) {
-  const rows = 64, data = new Float32Array(rows * 4);
-  const zenith = toColor(sky.zenith ?? '#101827'), horizon = toColor(sky.horizon ?? '#101827');
-  const ground = toColor(sky.ground ?? sky.horizon ?? '#101827'), c = new Color();
-  for (let y = 0; y < rows; y++) {
-    const lat = (y + .5) / rows * 2 - 1; // row 0 is the bottom of the sphere
-    if (lat >= 0) c.copy(horizon).lerp(zenith, Math.pow(lat, .6));
-    else c.copy(horizon).lerp(ground, Math.pow(-lat, .4));
-    data.set([c.r, c.g, c.b, 1], 4 * y);
-  }
-  const tex = new DataTexture(data, 1, rows, RGBAFormat, FloatType);
-  tex.mapping = EquirectangularReflectionMapping;
-  tex.magFilter = tex.minFilter = LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function procedural(sky, camera) {
-  const mesh = new Sky(), u = mesh.material.uniforms;
-  u.turbidity.value = sky.turbidity ?? 2;
-  u.sunPosition.value.fromArray(sky.sunDirection ?? [0, .5, -1]).normalize();
-  u.rayleigh.value = Math.max(.1, (sky.sunIntensity ?? 1) * 1.0);
-  mesh.name = 'sky';
-  mesh.frustumCulled = false;
-  mesh.scale.setScalar(Math.max(10, (camera?.far ?? 100) * .45));
-  return mesh;
-}
-
 // Applies background, fog and light strength to `scene`. Returns disposal and
-// the optional procedural sky mesh used for environment lighting.
-export function applyEnvironment(scene, env, camera) {
+// what draws a sky that is not of one colour.
+export function applyEnvironment(scene, env) {
   const owned = [];
   let skyMesh = null;
   if (env?.sky) {
-    const sky = env.sky, mode = sky.mode ?? 'gradient';
-    if (mode === 'color') scene.background = toColor(sky.zenith ?? '#101827');
-    else if (mode === 'gradient') {
-      const tex = gradientTexture(sky);
-      scene.background = tex;owned.push(tex);
-      if (sky.sunDirection) scene.userData.sunDirection = new Vector3(...sky.sunDirection).normalize().toArray();
-    } else {
-      skyMesh = procedural(sky, camera);
+    const sky = skyOf(env.sky);
+    if (!sky) scene.background = toColor(env.sky.zenith ?? '#101827');
+    else {
+      skyMesh = createSky(sky);
       scene.add(skyMesh);owned.push(skyMesh.geometry, skyMesh.material);
+      if (!sky.day && env.sky.sunDirection) scene.userData.sunDirection = new Vector3(...env.sky.sunDirection).normalize().toArray();
+      const lamp = env.environmentLighting?.source === 'sky' && sunLamp(sky);
+      if (lamp) {
+        // The disc of the sun is a lamp: no map of the sky holds one so small and so bright.
+        const light = new DirectionalLight(new Color(...lamp.power), env.environmentLighting.intensity ?? 1);
+        light.position.fromArray(lamp.toward);light.name = 'sun';scene.add(light);
+      }
     }
   }
   const fog = env?.fog;
@@ -77,30 +51,22 @@ export function applyEnvironment(scene, env, camera) {
   return {skyMesh, dispose() {for (const o of owned) o.dispose?.();}};
 }
 
-// Bakes the sky into scene.environment. Needs a renderer, so mounts only.
-export function bakeSkyEnvironment(renderer, scene, env, skyMesh) {
+// Bakes the sky into scene.environment, without the disc of its sun. Needs a renderer, so mounts only.
+export function bakeSkyEnvironment(renderer, scene, env) {
   if (env?.environmentLighting?.source !== 'sky' || !env.sky) return {dispose() {}};
-  const pmrem = new PMREMGenerator(renderer);
-  let target;
-  if (skyMesh) {
-    const temp = new Scene();
-    const clone = skyMesh.clone();clone.scale.setScalar(100);temp.add(clone);
-    target = pmrem.fromScene(temp);
-  } else if (scene.background?.isTexture) target = pmrem.fromEquirectangular(scene.background);
-  else {
-    const temp = new Scene();temp.background = scene.background;
-    target = pmrem.fromScene(temp);
-  }
+  const pmrem = new PMREMGenerator(renderer), temp = new Scene(), sky = skyOf(env.sky), dome = sky && createSky(sky, 0);
+  if (dome) temp.add(dome);else temp.background = scene.background;
+  const target = pmrem.fromScene(temp);
+  dome?.geometry.dispose();dome?.material.dispose();
   scene.environment = target.texture;
   pmrem.dispose();
   return {dispose() {if (scene.environment === target.texture) scene.environment = null;target.dispose();}};
 }
 
-// Keep the sky dome centred on the camera so it never clips against `far`.
-export function followCamera(skyMesh, camera) {
-  if (!skyMesh) return;
-  skyMesh.position.copy(camera.position);
-  skyMesh.scale.setScalar(Math.max(10, camera.far * .45));
+/** An empty background as the screen shows it, when no shader takes it through the exposure and the tones of the scene. */
+export function shownBackground(env, color) {
+  const [r, g, b] = toneCurve(env, color.toArray()).map(v => Math.min(1, Math.max(0, v)));
+  return new Color(r, g, b);
 }
 
 export function extraLight(l) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {BoxGeometry, BufferGeometry, Float32BufferAttribute, MeshPhysicalMaterial, ShaderChunk, ShaderLib, SphereGeometry} from 'three';
+import {BoxGeometry, BufferGeometry, CapsuleGeometry, CylinderGeometry, Float32BufferAttribute, MeshPhysicalMaterial, ShaderChunk, ShaderLib, SphereGeometry} from 'three';
 import {gathered, keeps, LIQUID, roughFace} from '../examples/liquid-light/laws.mjs';
 import {scenesText, scenesUrl, tracerUrl} from '../examples/liquid-light/generate.mjs';
 import {whole} from '../examples/liquid-light/scenes.mjs';
@@ -9,6 +9,7 @@ import {filmTransmission, filmVolumeMesh, fresnelReflectance} from '../presentat
 import {createCaustics} from '../src/caustics.js';
 import {createClearBodies, flatFaces} from '../src/clear-bodies.js';
 import {clearOf, evenly} from '../src/clear-light.js';
+import {solidOf} from '../src/clear-solids.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 import {mountSceneV2} from '../src/scene-v2.js';
 
@@ -44,6 +45,16 @@ test('a flat face is found where there is one: the two of a film, the six of a b
   for (const {normal, centre, strays} of box) { near(normal.length(), 1, 1e-6); near(centre.dot(normal), [1, .5, .25][[normal.x, normal.y, normal.z].findIndex(v => Math.abs(v) > .9)], 1e-6, 'its place'); assert.ok(strays < 1e-6); }
   assert.equal(flatFaces(new SphereGeometry(1, 48, 32)).length, 0, 'a ball strays from any plane');
   assert.throws(() => flatFaces({}), TypeError);
+});
+
+test('a solid is known by the geometry that Three made it with, and no longer once its points were moved or a part is missing', () => {
+  assert.deepEqual([new BoxGeometry(2, 1, .5), new SphereGeometry(.7, 24, 16), new CylinderGeometry(.5, .5, 1.2, 24), new CapsuleGeometry(.4, 1, 8, 24)].map(solidOf),
+    [{name: 'CB_BOX', half: [1, .5, .25]}, {name: 'CB_BALL', half: [.7, .7, .7]}, {name: 'CB_ROD', half: [.5, .6, .5]}, {name: 'CB_CAPSULE', half: [.4, .5, .4]}]);
+  const without = [new CylinderGeometry(.5, .4, 1), new CylinderGeometry(.5, .5, 1, 24, 1, true), new CylinderGeometry(.5, .5, 1, 24, 1, false, 0, Math.PI), new SphereGeometry(1, 24, 16, 0, Math.PI), new SphereGeometry(1, 24, 16, 0, 2 * Math.PI, 0, 1), new BoxGeometry(0, 1, 1),
+    new BoxGeometry(1, 1, 1).translate(.1, 0, 0), new BoxGeometry(1, 1, 1).scale(1, 1.01, 1), new SphereGeometry(1, 24, 16).scale(.8, 1, 1), new CapsuleGeometry(.4, 1).rotateX(1), new BufferGeometry().copy(new BoxGeometry(1, 1, 1))];
+  for (const geometry of without) assert.equal(solidOf(geometry), null, geometry.type);
+  // A box that is finer cut, or turned by its mesh, is the same body.
+  assert.deepEqual(solidOf(new BoxGeometry(1, 2, 3, 4, 4, 4)).half, [.5, 1, 1.5]);
 });
 
 test('the law of a rough face is that of a smooth one when it is smooth, and loses nothing when it is not', () => {
@@ -114,7 +125,7 @@ test('a lamp is told to gather, true or not, and only one that casts shadows', (
 
 test('what is asked of a mount or of a body that is not clear is refused, and Three still has the pieces that are replaced', () => {
   const canvas = {addEventListener() {}, removeEventListener() {}}, scene = {version: '2', nodes: [{id: 'a', primitive: {kind: 'sphere'}}]};
-  assert.throws(() => mountSceneV2(canvas, scene, {light: 'traced'}), /light/);
+  assert.throws(() => mountSceneV2(canvas, scene, {light: 'drawn'}), /light/);
   assert.throws(() => createClearBodies({}, {}, {}, []), TypeError);
   assert.throws(() => createCaustics({}, {}, {}, []), TypeError);
   const physical = ShaderLib.physical;

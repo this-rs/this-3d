@@ -58,7 +58,6 @@ test('fields the tracer does not draw are listed for the host', async t => {
   source.lights = [{kind:'spot',direction:[0,0,-1],position:[0,0,4]},{kind:'hemisphere'}];
   renderer.render(source, 8, 8);
   deepEqual(renderer.unrendered(), [
-    'environment.fog: accepted by the format, not rendered by this path',
     'post.bloom: accepted by the format, not rendered by this path',
   ]);
 });

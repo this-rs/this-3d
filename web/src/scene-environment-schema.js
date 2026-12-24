@@ -16,16 +16,19 @@ const range = (min, max) => v => num(v, min, max);
 export const SKY_MODES = ['gradient', 'procedural', 'color'];
 export const FOG_MODES = ['none', 'linear', 'exp', 'exp2', 'height'];
 export const TONE_MAPPINGS = ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'];
+/** What each block may say. Both engines are compared on every one of them (examples/same-picture). */
+export const ENVIRONMENT_FIELDS = Object.freeze({environment: 'sky fog exposure toneMapping environmentLighting', sky: 'mode zenith horizon ground sunDirection sunIntensity turbidity',
+  fog: 'mode color near far density heightFalloff', environmentLighting: 'intensity source'});
 export const POST_EFFECTS = ['ssao', 'dof', 'bloom', 'motionBlur', 'outline', 'grading', 'vignette', 'grain'];
 
 export function validateEnvironment(env) {
   if (env === undefined) return;
-  record(env, keys('sky fog exposure toneMapping environmentLighting'), 'environment');
+  record(env, keys(ENVIRONMENT_FIELDS.environment), 'environment');
   field(env.exposure, range(0.1, 4), 'environment.exposure');
   field(env.toneMapping, v => TONE_MAPPINGS.includes(v), 'environment.toneMapping');
   const sky = env.sky;
   if (sky !== undefined) {
-    record(sky, keys('mode zenith horizon ground sunDirection sunIntensity turbidity'), 'environment.sky');
+    record(sky, keys(ENVIRONMENT_FIELDS.sky), 'environment.sky');
     field(sky.mode, v => SKY_MODES.includes(v), 'environment.sky.mode');
     for (const k of ['zenith', 'horizon', 'ground']) field(sky[k], isColor, 'environment.sky.' + k);
     field(sky.sunDirection, v => vec(v, 3, -1000, 1000) && Math.hypot(...v) > 0, 'environment.sky.sunDirection');
@@ -35,7 +38,7 @@ export function validateEnvironment(env) {
   }
   const fog = env.fog;
   if (fog !== undefined) {
-    record(fog, keys('mode color near far density heightFalloff'), 'environment.fog');
+    record(fog, keys(ENVIRONMENT_FIELDS.fog), 'environment.fog');
     field(fog.mode, v => FOG_MODES.includes(v), 'environment.fog.mode');
     field(fog.color, isColor, 'environment.fog.color');
     field(fog.near, range(0, 100000), 'environment.fog.near');
@@ -54,7 +57,7 @@ export function validateEnvironment(env) {
   }
   const lighting = env.environmentLighting;
   if (lighting !== undefined) {
-    record(lighting, keys('intensity source'), 'environment.environmentLighting');
+    record(lighting, keys(ENVIRONMENT_FIELDS.environmentLighting), 'environment.environmentLighting');
     field(lighting.intensity, range(0, 10), 'environment.environmentLighting.intensity');
     field(lighting.source, v => v === 'sky' || v === 'none', 'environment.environmentLighting.source');
     require(lighting.source !== 'sky' || sky !== undefined, 'environment.environmentLighting.source',

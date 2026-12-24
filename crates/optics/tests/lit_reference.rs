@@ -13,7 +13,7 @@
 //! Effects are a presentation layer of the Three scene. The tracer's fallback
 //! for each kind is the scene without it, and it says so.
 use serde_json::{Value, json};
-use this_3d_optics::{Renderer, unrendered};
+use this_3d_optics::{ColorRenderer, Renderer, unrendered};
 
 const SCENES: &str = include_str!("fixtures/lit-reference-scenes.json");
 const STORED: &str = concat!(
@@ -200,6 +200,112 @@ fn every_effect_kind_has_its_fixture_and_falls_back_to_the_scene_without_it() {
 }
 
 #[test]
+fn a_tone_a_fog_and_a_sky_are_drawn_by_their_formula() {
+    // As `web/examples/render-contract/finishes.mjs` holds the page to them,
+    // from the light and the depth of the scene that has none.
+    let doc: Value = serde_json::from_str(SCENES).unwrap();
+    let (width, height) = size(&doc);
+    let transfer = |v: f64| {
+        if v <= 0.003_130_8 {
+            12.92 * v
+        } else {
+            1.055 * v.min(1.).powf(1. / 2.4) - 0.055
+        }
+    };
+    let (haze, sky, empty) = (
+        [0.25, 0.4, 0.6],
+        [0.1, 0.2, 0.5],
+        [0.005182, 0.009134, 0.020289],
+    );
+    let mix = |a: f64, b: f64, share: f64| a + (b - a) * share;
+    let smooth = |depth: f64| {
+        let t = ((depth - 3.) / 6.).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    for name in ["exposure", "reinhard", "fog", "fog-dense", "sky"] {
+        let finishes = doc["finishes"].as_array().unwrap();
+        let scene = &finishes.iter().find(|f| f["name"] == name).unwrap()["scene"];
+        let mut bare = scene.clone();
+        bare.as_object_mut().unwrap().remove("environment");
+        let plain = trace(&bare, width, height);
+        let mut renderer = Renderer::default();
+        renderer
+            .render(&scene.to_string(), width, height, 0., true)
+            .unwrap();
+        let (mut surfaces, mut skies) = (0, 0);
+        for (index, shown) in renderer.shown().iter().enumerate() {
+            let (x, y) = (index as u32 % width, index as u32 / width);
+            if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+                continue;
+            }
+            // A pixel of two surfaces is at two distances.
+            let id = plain.ids[index];
+            let around = [1, width as usize].map(|step| [index - step, index + step]);
+            if around.iter().flatten().any(|&i| plain.ids[i] != id) {
+                continue;
+            }
+            let depth = f64::from(plain.depth[index]);
+            for (k, shown) in shown.iter().enumerate() {
+                let light = f64::from(plain.color[index][k]);
+                assert!(id > 0 || (light - empty[k]).abs() < 1e-6);
+                let told = match name {
+                    "exposure" => 2. * light,
+                    "reinhard" => 3. * light / (1. + 3. * light),
+                    "sky" if id == 0 => sky[k],
+                    "fog" if id > 0 => mix(light, haze[k], smooth(depth)),
+                    "fog-dense" if id > 0 => {
+                        mix(light, haze[k], 1. - (-(0.14 * depth).powi(2)).exp())
+                    }
+                    _ => light,
+                };
+                let told = transfer(told);
+                assert!(
+                    (shown - told).abs() < 0.002,
+                    "{name} at {x},{y}: {shown} for {told}"
+                );
+            }
+            *if id > 0 { &mut surfaces } else { &mut skies } += 1;
+        }
+        assert!(
+            surfaces > 600 && skies > 400,
+            "{name}: {surfaces} and {skies}"
+        );
+    }
+}
+
+#[test]
+fn the_bytes_of_a_picture_are_what_is_shown() {
+    let doc: Value = serde_json::from_str(SCENES).unwrap();
+    let (width, height) = size(&doc);
+    let mut held = 0;
+    for finish in doc["finishes"].as_array().unwrap() {
+        if finish["scene"].get("environment").is_none() {
+            continue;
+        }
+        let (name, source) = (&finish["name"], finish["scene"].to_string());
+        let mut renderer = Renderer::default();
+        let mut colour = ColorRenderer::default();
+        for samples in [1, 4] {
+            let bytes = renderer
+                .render_with_samples(&source, width, height, 0., true, samples)
+                .unwrap();
+            for (seen, shown) in bytes.as_chunks::<4>().0.iter().zip(renderer.shown()) {
+                let far = (0..3).map(|k| (f64::from(seen[k]) - 255. * shown[k]).abs());
+                assert!(
+                    far.fold(0., f64::max) < 0.51,
+                    "{name}: {seen:?} for {shown:?}"
+                );
+            }
+            // The path that keeps no history draws the same.
+            let same = colour.render_with_samples(&source, width, height, samples);
+            assert!(same.unwrap() == bytes, "{name}, {samples} samples");
+        }
+        held += 1;
+    }
+    assert!(held >= 10, "{held} scenes");
+}
+
+#[test]
 fn a_finish_is_said_not_to_be_drawn_and_one_that_does_not_exist_is_refused() {
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let (width, height) = size(&doc);
@@ -208,18 +314,15 @@ fn a_finish_is_said_not_to_be_drawn_and_one_that_does_not_exist_is_refused() {
     for finish in finishes {
         let (name, scene) = (finish["name"].as_str().unwrap(), &finish["scene"]);
         let report = unrendered(&scene.to_string()).unwrap();
-        let mut without = scene.clone();
-        for block in ["environment", "post"] {
-            for key in scene[block].as_object().into_iter().flat_map(|b| b.keys()) {
-                assert!(
-                    report
-                        .iter()
-                        .any(|line| line.starts_with(&format!("{block}.{key}: "))),
-                    "{name}: {block}.{key} in {report:?}"
-                );
-            }
-            without.as_object_mut().unwrap().remove(block);
+        let passes: Vec<_> = scene["post"].as_object().into_iter().flatten().collect();
+        // What is done to a picture is named, and that alone: what is between the surfaces and the eye is drawn.
+        assert_eq!(report.len(), passes.len(), "{name}: {report:?}");
+        for (key, _) in passes {
+            let said = |line: &String| line.starts_with(&format!("post.{key}: "));
+            assert!(report.iter().any(said), "{name}: {key} in {report:?}");
         }
+        let mut without = scene.clone();
+        without.as_object_mut().unwrap().remove("post");
         // The picture is the scene without it, exactly.
         assert!(unrendered(&without.to_string()).unwrap().is_empty());
         let (image, plain) = (trace(scene, width, height), trace(&without, width, height));

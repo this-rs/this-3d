@@ -4,6 +4,7 @@
 //! lets through (Lambert). What the facets send to one another comes out in
 //! the end, so a white metal loses nothing. The two are mixed as glTF does,
 //! which is right head-on and gives too much light at a slant (see the tests).
+use crate::around::Around;
 use crate::facets::SMOOTHEST;
 use crate::scene::{Layers, Surface};
 use glam::DVec3 as V;
@@ -72,6 +73,7 @@ fn lobe(a2: f64, nl: f64, nv: f64, nh: f64) -> f64 {
 /// A clear varnish over a surface: a second interface, of index 1.5, that the first one is seen through.
 pub(crate) struct Coat {
     share: f64,
+    roughness: f64,
     a2: f64,
     normal: V,
     view: V,
@@ -87,9 +89,11 @@ impl Coat {
     /// It has no relief of its own: `normal` is that of the surface before any.
     pub fn new((share, roughness): (f64, f64), normal: V, view: V, bend: f64) -> Self {
         let seen = normal.dot(view).clamp(0., 1.);
+        let roughness = (roughness.max(SMOOTHEST) + bend).min(1.);
         Self {
             share,
-            a2: (roughness.max(SMOOTHEST) + bend).min(1.).powi(4),
+            roughness,
+            a2: roughness.powi(4),
             normal,
             view,
             seen,
@@ -103,6 +107,20 @@ impl Coat {
         let nh = self.normal.dot(half).clamp(0., 1.);
         Self::fresnel(self.view.dot(half)) * lobe(self.a2, nl, self.seen, nh) * nl * self.share
     }
+    /// What it sends of the light of the sky.
+    pub fn around(&self, sky: &Around) -> V {
+        let (lost, grazing) = albedo(self.roughness, self.seen);
+        let share = Self::HEAD_ON * (1. - lost - grazing) + grazing;
+        sky.light(
+            mirrored(self.normal, self.view, self.roughness),
+            self.roughness,
+        ) * (share * self.share)
+    }
+}
+/// The way that a rough surface gathers light from, to send it to `view`: between its mirror's and its own.
+fn mirrored(normal: V, view: V, roughness: f64) -> V {
+    let mirror = normal * (2. * normal.dot(view)) - view;
+    mirror.lerp(normal, roughness.powi(4)).normalize_or(normal)
 }
 
 /// The fibres of a cloth, that catch the light at a slant (Estevez and Kulla, 2017; Neubelt and Pettineo, 2013).
@@ -140,6 +158,14 @@ pub(crate) struct Interface {
     again: V,
     /// What even light from all around leaves to the body.
     pub ambient: V,
+    /// Of light from all around: what one bounce does not send back out, and what the grazing term weighs of the rest.
+    lost: f64,
+    grazing: f64,
+    /// The reflectance of a metal of this colour, how much of one it is, and how much of its shine a ray does not follow.
+    base: V,
+    metal: f64,
+    shine: f64,
+    roughness: f64,
     alpha: f64,
     sheen: Option<Sheen>,
     normal: V,
@@ -185,6 +211,12 @@ impl Interface {
                 V::ONE + tinted * (lost / kept)
             },
             ambient,
+            lost,
+            grazing,
+            base: m.color,
+            metal: m.metal,
+            shine: if inside { 0. } else { 1. - m.transmit },
+            roughness,
             // Punctual lights would have no highlight on a perfect mirror.
             alpha: roughness * roughness,
             sheen,
@@ -192,6 +224,30 @@ impl Interface {
             view,
             seen,
         }
+    }
+    /// What one bounce sends back of light from all around, and all those that follow it.
+    fn sent(&self, f0: V) -> (V, V) {
+        let once = f0 * (1. - self.lost - self.grazing) + V::splat(self.grazing);
+        let mean = f0 + (V::ONE - f0) / 21.;
+        (once, once * mean / (V::ONE - self.lost * mean) * self.lost)
+    }
+    /// Radiance sent to the viewer of the light of the sky.
+    pub fn around(&self, sky: &Around) -> V {
+        let even = sky.even(self.normal);
+        let shine = sky.light(
+            mirrored(self.normal, self.view, self.roughness),
+            self.roughness,
+        );
+        let ((once, more), (metal, again)) = (self.sent(self.clear), self.sent(self.base));
+        let mut light = (shine * once.lerp(metal, self.metal)
+            + even * more.lerp(again, self.metal))
+            * self.shine
+            + even * self.body * PI * (V::ONE - once - more);
+        if let Some(s) = &self.sheen {
+            light *= 1. - s.color.max_element() * s.seen;
+            light += even * s.color * s.seen;
+        }
+        light
     }
     /// Radiance sent to the viewer for each unit that falls from `light`.
     pub fn reflect(&self, light: V) -> V {
@@ -328,7 +384,7 @@ mod tests {
 
     #[test]
     fn the_shader_of_a_page_reads_the_same_table() {
-        let source = include_str!("../../../web/src/optics-shader.js");
+        let source = include_str!("../../../web/src/rays-shader.js");
         let (_, rows) = source.split_once("= vec2[256](").expect("a table");
         let (rows, _) = rows.split_once(");").expect("its end");
         let told: Vec<f64> = rows

@@ -1,11 +1,13 @@
-//! Dedicated WebGL 2 canvas. The Rust host and the Three host share the same
-//! fragment shader. No scene pixels are read back or uploaded here.
+//! Dedicated WebGL 2 canvas. The Rust host and a page (`web/src/optics-gpu.js`)
+//! draw with the same shaders, on the same numbers. No scene pixels are read
+//! back or uploaded here.
+use js_sys::Float32Array;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
-use this_3d_optics::gpu::{GpuScene, Uniform, fragment_shader};
+use this_3d_optics::gpu::{Around, GpuScene, Texture, Uniform};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{
-    Event, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes, WebGlProgram,
-    WebGlUniformLocation,
+    Event, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlContextAttributes,
+    WebGlFramebuffer, WebGlProgram, WebGlTexture, WebGlUniformLocation,
 };
 
 const VERTEX: &str = "#version 300 es
@@ -14,33 +16,25 @@ void main() {
     float y = gl_VertexID == 2 ? 3.0 : -1.0;
     gl_Position = vec4(x, y, 0.0, 1.0);
 }";
-
-struct Binding {
-    location: WebGlUniformLocation,
-    // These are the large geometry, material and light tables. Often only
-    // one changes while dragging a lens or editing a surface.
-    last_table: Vec<f32>,
-}
+/// Where the light of the sky is looked up; the samplers of a scene are on the first units.
+const SKY: u32 = 7;
 
 struct Program {
     gl: Gl,
     handle: WebGlProgram,
-    // What the scene asked for when this was compiled.
-    defines: &'static str,
-    bindings: BTreeMap<&'static str, Binding>,
+    // Nothing for a number that the compiler found no use for in this scene.
+    places: BTreeMap<&'static str, Option<WebGlUniformLocation>>,
 }
 
 impl Program {
-    fn new(gl: &Gl, defines: &'static str) -> Result<Self, String> {
+    fn new(gl: &Gl, fragment: &str) -> Result<Self, String> {
         let program = Self {
             gl: gl.clone(),
             handle: gl.create_program().ok_or("Programme WebGL indisponible.")?,
-            defines,
-            bindings: BTreeMap::new(),
+            places: BTreeMap::new(),
         };
         program.attach(Gl::VERTEX_SHADER, VERTEX)?;
-        let fragment = format!("#version 300 es\n{defines}{}", fragment_shader());
-        program.attach(Gl::FRAGMENT_SHADER, &fragment)?;
+        program.attach(Gl::FRAGMENT_SHADER, &format!("#version 300 es\n{fragment}"))?;
         gl.link_program(&program.handle);
         if gl
             .get_program_parameter(&program.handle, Gl::LINK_STATUS)
@@ -53,8 +47,6 @@ impl Program {
             ));
         }
         gl.use_program(Some(&program.handle));
-        gl.disable(Gl::DITHER);
-        gl.enable(Gl::SCISSOR_TEST);
         Ok(program)
     }
 
@@ -79,32 +71,206 @@ impl Program {
         Ok(())
     }
 
-    fn upload(&mut self, name: &'static str, value: Uniform<'_>) -> Result<(), String> {
-        use std::collections::btree_map::Entry;
+    fn tell(&mut self, name: &'static str, value: Uniform<'_>) {
         let gl = &self.gl;
-        let binding = match self.bindings.entry(name) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Binding {
-                location: gl
-                    .get_uniform_location(&self.handle, name)
-                    .ok_or_else(|| format!("Paramètre WebGL introuvable. {name}"))?,
-                last_table: Vec::new(),
-            }),
-        };
-        let location = Some(&binding.location);
+        let place = self
+            .places
+            .entry(name)
+            .or_insert_with(|| gl.get_uniform_location(&self.handle, name));
+        let place = place.as_ref();
         match value {
-            Uniform::Int(v) => gl.uniform1i(location, v),
-            Uniform::Vec2([x, y]) => gl.uniform2f(location, x, y),
-            Uniform::Vec3([x, y, z]) => gl.uniform3f(location, x, y, z),
-            Uniform::Vec4(row) => {
-                if binding.last_table != row {
-                    gl.uniform4fv_with_f32_array(location, row);
-                    binding.last_table.clear();
-                    binding.last_table.extend_from_slice(row);
-                }
+            Uniform::Int(v) => gl.uniform1i(place, v),
+            Uniform::Ints(v) if v.len() == 3 => gl.uniform3iv_with_i32_array(place, v),
+            Uniform::Ints(v) => gl.uniform4iv_with_i32_array(place, v),
+            Uniform::Words(v) => gl.uniform4uiv_with_u32_array(place, v),
+            Uniform::Float(v) => gl.uniform1f(place, v),
+            Uniform::Vec2([x, y]) => gl.uniform2f(place, x, y),
+            Uniform::Vec3([x, y, z]) => gl.uniform3f(place, x, y, z),
+            Uniform::Vec4([x, y, z, w]) => gl.uniform4f(place, x, y, z, w),
+        }
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        if !self.gl.is_context_lost() {
+            self.gl.use_program(None);
+            self.gl.delete_program(Some(&self.handle));
+        }
+    }
+}
+
+/// A texture that goes with what holds it.
+struct Held {
+    gl: Gl,
+    handle: WebGlTexture,
+    // What it holds. Often only one of them changes while dragging a lens or editing a surface.
+    numbers: Vec<f32>,
+    bytes: Vec<u8>,
+}
+impl Held {
+    fn new(gl: &Gl) -> Result<Self, String> {
+        Ok(Self {
+            gl: gl.clone(),
+            handle: gl.create_texture().ok_or("Texture WebGL indisponible.")?,
+            numbers: Vec::new(),
+            bytes: Vec::new(),
+        })
+    }
+
+    /// Hold that on a unit: nothing is sent again that is there already.
+    fn hold(&mut self, unit: u32, texture: Texture<'_>) -> Result<(), String> {
+        let gl = &self.gl;
+        let target = match texture {
+            Texture::Numbers { .. } => Gl::TEXTURE_2D,
+            Texture::Layers { .. } => Gl::TEXTURE_2D_ARRAY,
+        };
+        gl.active_texture(Gl::TEXTURE0 + unit);
+        gl.bind_texture(target, Some(&self.handle));
+        for (name, value) in [
+            (Gl::TEXTURE_MIN_FILTER, Gl::NEAREST),
+            (Gl::TEXTURE_MAG_FILTER, Gl::NEAREST),
+            (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+            (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameteri(target, name, value as i32);
+        }
+        match texture {
+            Texture::Numbers {
+                width,
+                height,
+                data,
+            } if self.numbers != data => {
+                gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
+                    target,
+                    0,
+                    Gl::RGBA32F as i32,
+                    width as i32,
+                    height as i32,
+                    0,
+                    Gl::RGBA,
+                    Gl::FLOAT,
+                    Some(&Float32Array::from(data)),
+                )
+                .map_err(|_| "Texture de nombres refusée par WebGL.")?;
+                self.numbers.clear();
+                self.numbers.extend_from_slice(data);
             }
+            Texture::Layers { side, count, data } if self.bytes != data => {
+                gl.tex_image_3d_with_opt_u8_array(
+                    target,
+                    0,
+                    Gl::RGBA8 as i32,
+                    side as i32,
+                    side as i32,
+                    count as i32,
+                    0,
+                    Gl::RGBA,
+                    Gl::UNSIGNED_BYTE,
+                    Some(data),
+                )
+                .map_err(|_| "Texture en couches refusée par WebGL.")?;
+                self.bytes.clear();
+                self.bytes.extend_from_slice(data);
+            }
+            _ => {}
         }
         Ok(())
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.gl.is_context_lost() {
+            self.gl.delete_texture(Some(&self.handle));
+        }
+    }
+}
+
+/// Where the light of a sky is drawn.
+struct Target(Gl, WebGlFramebuffer);
+impl Drop for Target {
+    fn drop(&mut self) {
+        self.0.bind_framebuffer(Gl::FRAMEBUFFER, None);
+        self.0.delete_framebuffer(Some(&self.1));
+    }
+}
+
+/// The light of a sky from all around: a cube, a level for each degree of roughness.
+fn light(gl: &Gl, around: &Around<'_>) -> Result<Held, String> {
+    let has = |name| gl.get_extension(name).ok().flatten().is_some();
+    if !has("EXT_color_buffer_float") && !has("EXT_color_buffer_half_float") {
+        return Err("WebGL ne sait pas dessiner la lumière d'un ciel ici.".into());
+    }
+    let cube = |levels: u32| -> Result<Held, String> {
+        let held = Held::new(gl)?;
+        gl.bind_texture(Gl::TEXTURE_CUBE_MAP, Some(&held.handle));
+        let wide = Around::WIDE as i32;
+        gl.tex_storage_2d(Gl::TEXTURE_CUBE_MAP, levels as i32, Gl::RGBA16F, wide, wide);
+        for (name, value) in [
+            (Gl::TEXTURE_MIN_FILTER, Gl::LINEAR_MIPMAP_LINEAR),
+            (Gl::TEXTURE_MAG_FILTER, Gl::LINEAR),
+        ] {
+            gl.tex_parameteri(Gl::TEXTURE_CUBE_MAP, name, value as i32);
+        }
+        Ok(held)
+    };
+    gl.active_texture(Gl::TEXTURE0 + SKY);
+    let source = cube(Around::WIDE.ilog2() + 1)?;
+    let maps = cube(Around::LAST + 1)?;
+    let mut program = Program::new(gl, &around.fragment_shader())?;
+    around.uniforms(|name, value| program.tell(name, value));
+    program.tell("mpSource", Uniform::Int(SKY as i32));
+    let target = Target(
+        gl.clone(),
+        gl.create_framebuffer()
+            .ok_or("Cible de rendu WebGL indisponible.")?,
+    );
+    gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(&target.1));
+    gl.disable(Gl::SCISSOR_TEST);
+    let mut draw = |cube: &Held, level: i32, on: u32| {
+        let side = Around::WIDE >> on;
+        gl.viewport(0, 0, side as i32, side as i32);
+        program.tell("mpLevel", Uniform::Int(level));
+        program.tell("mpSide", Uniform::Float(side as f32));
+        for face in 0..6 {
+            gl.framebuffer_texture_2d(
+                Gl::FRAMEBUFFER,
+                Gl::COLOR_ATTACHMENT0,
+                Gl::TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                Some(&cube.handle),
+                on as i32,
+            );
+            program.tell("mpFace", Uniform::Int(face as i32));
+            gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+        }
+    };
+    // What is drawn is not looked up meanwhile.
+    gl.bind_texture(Gl::TEXTURE_CUBE_MAP, None);
+    draw(&source, -1, 0);
+    gl.bind_texture(Gl::TEXTURE_CUBE_MAP, Some(&source.handle));
+    gl.generate_mipmap(Gl::TEXTURE_CUBE_MAP);
+    for level in 0..=Around::LAST {
+        draw(&maps, level as i32, level);
+    }
+    Ok(maps)
+}
+
+/// Everything that a context holds for a scene.
+struct Drawing {
+    gl: Gl,
+    program: Program,
+    held: BTreeMap<&'static str, Held>,
+    sky: Option<Held>,
+}
+impl Drawing {
+    fn new(gl: &Gl, scene: &GpuScene) -> Result<Self, String> {
+        gl.disable(Gl::DITHER);
+        Ok(Self {
+            gl: gl.clone(),
+            program: Program::new(gl, &scene.fragment_shader())?,
+            held: BTreeMap::new(),
+            sky: None,
+        })
     }
 
     fn draw(
@@ -121,28 +287,47 @@ impl Program {
         if regions.is_empty() {
             return Ok(());
         }
-        let mut result = Ok(());
-        scene.uniforms(|name, value| {
-            if result.is_ok() {
-                result = self.upload(name, value);
+        let around = scene.around();
+        match &around {
+            Some(around) if self.sky.is_none() || !previous.is_some_and(|p| around.alike(p)) => {
+                self.sky = Some(light(&self.gl, around)?);
             }
+            Some(_) => {}
+            None => self.sky = None,
+        }
+        self.gl.use_program(Some(&self.program.handle));
+        let (gl, program, held) = (&self.gl, &mut self.program, &mut self.held);
+        let mut result: Result<(), String> = Ok(());
+        let mut unit = 0;
+        scene.textures(|name, texture| {
+            if result.is_err() {
+                return;
+            }
+            result = (|| {
+                if !held.contains_key(name) {
+                    held.insert(name, Held::new(gl)?);
+                }
+                let texel = held.get_mut(name).expect("just held");
+                texel.hold(unit, texture)?;
+                program.tell(name, Uniform::Int(unit as i32));
+                Ok(())
+            })();
+            unit += 1;
         });
         result?;
-        self.gl.viewport(0, 0, width, height);
+        if let Some(sky) = &self.sky {
+            gl.active_texture(Gl::TEXTURE0 + SKY);
+            gl.bind_texture(Gl::TEXTURE_CUBE_MAP, Some(&sky.handle));
+            program.tell("raSky", Uniform::Int(SKY as i32));
+        }
+        scene.uniforms(|name, value| program.tell(name, value));
+        gl.viewport(0, 0, width, height);
+        gl.enable(Gl::SCISSOR_TEST);
         for [x, y, w, h] in regions {
-            self.gl.scissor(x, y, w, h);
-            self.gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+            gl.scissor(x, y, w, h);
+            gl.draw_arrays(Gl::TRIANGLES, 0, 3);
         }
         Ok(())
-    }
-}
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        if !self.gl.is_context_lost() {
-            self.gl.use_program(None);
-            self.gl.delete_program(Some(&self.handle));
-        }
     }
 }
 
@@ -150,7 +335,7 @@ type Restore = Rc<dyn Fn(Result<(), String>)>;
 
 struct State {
     gl: Gl,
-    program: Option<Program>,
+    drawing: Option<Drawing>,
     current: Option<GpuScene>,
     size: (u32, u32),
     on_restore: Option<Restore>,
@@ -160,26 +345,25 @@ impl State {
     fn render(&mut self, scene: GpuScene, size: (u32, u32)) -> Result<(), String> {
         // While lost, queue only the last valid scene. A restored program must
         // upload all uniforms and repaint the entire canvas, even when idle.
-        let defines = scene.defines();
-        if self.program.as_ref().is_some_and(|p| p.defines != defines) {
+        let prior = self.current.take();
+        if !prior.as_ref().is_some_and(|old| old.alike(&scene)) {
             // Dropped before its successor becomes the current program.
-            self.program = None;
+            self.drawing = None;
         }
         let result = if self.gl.is_context_lost() {
             Ok(())
-        } else if let Some(program) = &mut self.program {
-            let prior = self.current.take();
-            program.draw(&scene, prior.as_ref().filter(|_| self.size == size), size)
+        } else if let Some(drawing) = &mut self.drawing {
+            drawing.draw(&scene, prior.as_ref().filter(|_| self.size == size), size)
         } else {
-            Program::new(&self.gl, defines).and_then(|mut program| {
-                program.draw(&scene, None, size)?;
-                self.program = Some(program);
+            Drawing::new(&self.gl, &scene).and_then(|mut drawing| {
+                drawing.draw(&scene, None, size)?;
+                self.drawing = Some(drawing);
                 Ok(())
             })
         };
         // Loss can also occur partway through compilation or a draw.
         if self.gl.is_context_lost() {
-            self.program = None;
+            self.drawing = None;
         } else {
             result?;
         }
@@ -189,7 +373,7 @@ impl State {
     }
 
     fn restore(&mut self) -> Result<(), String> {
-        self.program = None;
+        self.drawing = None;
         if let Some(scene) = self.current.take() {
             self.render(scene, self.size)?;
         }
@@ -227,7 +411,7 @@ impl GpuView {
         }
         let state = Rc::new(RefCell::new(State {
             gl,
-            program: None,
+            drawing: None,
             current: None,
             size: (0, 0),
             on_restore: None,
@@ -240,7 +424,7 @@ impl GpuView {
             lost: Closure::new(move |event: Event| {
                 event.prevent_default();
                 // Forget locations and handles before a fresh context exists.
-                lost_state.borrow_mut().program = None;
+                lost_state.borrow_mut().drawing = None;
             }),
             restored: Closure::new(move |_: Event| {
                 let (callback, result) = {

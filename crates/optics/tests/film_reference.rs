@@ -108,20 +108,15 @@ fn setting(doc: &Value) -> Setting {
 }
 
 /// What a flat film sends to the eye: the ceiling reflected and the bed seen
-/// through, with `inner` round trips inside the film counted (`None`: all).
-fn film_colour(thickness: f64, degrees: f64, s: Setting, inner: Option<i32>) -> [f64; 3] {
+/// through, with every round trip inside the film counted.
+fn film_colour(thickness: f64, degrees: f64, s: Setting) -> [f64; 3] {
     let (r, cos_t) = interface(degrees.to_radians().cos(), s.n);
     let chord = thickness / cos_t;
     [0, 1, 2].map(|k| {
         let a = s.left[k].powf(chord / s.distance);
-        let round_trip = r * r * a * a;
-        // Sum of round_trip^j for j = 0 .. terms - 1.
-        let sum = |terms: Option<i32>| match terms {
-            None => 1. / (1. - round_trip),
-            Some(terms) => (1. - round_trip.powi(terms)) / (1. - round_trip),
-        };
-        let through = (1. - r) * (1. - r) * a * sum(inner);
-        let back = r + r * (1. - r) * (1. - r) * a * a * sum(inner.map(|terms| terms - 1));
+        let trips = 1. / (1. - r * r * a * a);
+        let through = (1. - r) * (1. - r) * a * trips;
+        let back = r + r * (1. - r) * (1. - r) * a * a * trips;
         back * s.ceiling[k] + through * s.bed[k]
     })
 }
@@ -190,21 +185,18 @@ fn each_probe_reads_fresnel_snell_and_beer_lambert_in_closed_form() {
                 (depth - probe["depth"].as_f64().unwrap()).abs() < 2e-6,
                 "{what}: depth {depth}"
             );
-            // What the tracer follows: three crossings towards the bed, two returns to the ceiling.
-            let followed = film_colour(thickness, degrees, s, Some(3));
-            let all = film_colour(thickness, degrees, s, None);
+            let all = film_colour(thickness, degrees, s);
             let stored = triple(&probe["colour"]);
             for k in 0..3 {
                 let drawn = f64::from(image.color[at][k]);
                 // The tracer starts each ray 1e-8 m off the face it leaves: a hundred-thousandth of
                 // a millimetre of chord, which the absorption of this dye turns into 1e-5 of colour.
+                // It lets go of a ray that is worth as little.
                 assert!(
-                    (drawn - followed[k]).abs() < 1.5e-5,
+                    (drawn - all[k]).abs() < 1.5e-5,
                     "{what}, channel {k}: {drawn} against {}",
-                    followed[k]
+                    all[k]
                 );
-                // The bounces it does not follow are worth less than this.
-                assert!((followed[k] - all[k]).abs() < 1.5e-4, "{what}: truncation");
                 // And the JavaScript helper, which wrote `colour`, agrees with the form worked out here.
                 assert!((stored[k] - all[k]).abs() < 1e-12, "{what}: helper");
             }
@@ -291,7 +283,6 @@ fn each_effect_is_seen_separately() {
             ceiling: [0.; 3],
             ..setting(&doc)
         },
-        Some(3),
     );
     let seen = drawn(&dark).1;
     assert!(close(seen, expected, 2e-6), "{seen:?} against {expected:?}");

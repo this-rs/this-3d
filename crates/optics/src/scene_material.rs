@@ -34,19 +34,19 @@ pub(super) fn fields(group: &str) -> &'static str {
 /// What a material has beyond its plain numbers: its pictures and its layers.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Skin {
-    base: Option<Arc<Texels>>,
-    emissive: Option<Arc<Texels>>,
-    roughness: Option<Arc<Texels>>,
-    metallic: Option<Arc<Texels>>,
+    pub base: Option<Arc<Texels>>,
+    pub emissive: Option<Arc<Texels>>,
+    pub roughness: Option<Arc<Texels>>,
+    pub metallic: Option<Arc<Texels>>,
     /// Slopes, and how much of them is taken.
-    relief: Option<(Arc<Texels>, f64)>,
+    pub relief: Option<(Arc<Texels>, f64)>,
     /// Tiles a metre along the axes of the object, in place of its texture coordinates.
-    triplanar: Option<f64>,
-    vertex_colors: bool,
+    pub triplanar: Option<f64>,
+    pub vertex_colors: bool,
     /// Under this alpha there is nothing.
-    cutoff: f64,
+    pub cutoff: f64,
     /// Whether the alpha of the texture lets what is behind show.
-    fades: bool,
+    pub fades: bool,
     pub layers: Layers,
 }
 /// What lies over the surface: a clear coat, how much of it and how rough, and a sheen, its colour and how rough.
@@ -171,19 +171,6 @@ impl Skin {
             shading,
             layers: self.layers,
         })
-    }
-
-    /// The surface for a path that samples no image: each texture is its mean, and the layers are left out.
-    #[cfg(any(feature = "gpu", test))]
-    pub fn flat(&self, m: &Surface) -> Surface {
-        let mean = |t: &Option<Arc<Texels>>| t.as_ref().map_or((V::ONE, V::ONE), |t| t.mean());
-        Surface {
-            color: m.color * mean(&self.base).0,
-            emission: m.emission * mean(&self.emissive).0,
-            roughness: m.roughness * mean(&self.roughness).1.y,
-            metal: m.metal * mean(&self.metallic).1.z,
-            ..*m
-        }
     }
 }
 

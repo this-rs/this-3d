@@ -82,21 +82,20 @@ void main() {
   vec2 a = dFdx(cbFrom), b = dFdy(cbFrom);
   gl_FragColor = vec4(cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4), 1.);
 }`;
-const FROM_LAMP=`
-varying vec3 cbWorld;
+/** What comes from the lamp to a place, `vec3 cbFromLamp(vec3 place)`, for each unit it sends: straight where no clear body stands in the way, gathered where one bends it. */
+export const FROM_LAMP=`
 uniform sampler2D cbGathered, cbShadeDepth;
 uniform mat4 cbLamp;
-// What comes from the lamp, for each unit it sends: straight where no clear body stands in the way, gathered where one bends it.
-vec3 cbFromLamp() {
-  vec4 shown = cbLamp * vec4(cbWorld, 1.);
+vec3 cbFromLamp(vec3 place) {
+  vec4 shown = cbLamp * vec4(place, 1.);
   vec3 at = shown.xyz / shown.w * .5 + .5;
   if (any(lessThan(at.xy, vec2(0.))) || any(greaterThan(at.xy, vec2(1.)))) return vec3(1.);
   ivec2 last = textureSize(cbShadeDepth, 0) - 1;
-  vec2 place = at.xy * vec2(last + 1) - .5, part = fract(place);
+  vec2 texel = at.xy * vec2(last + 1) - .5, part = fract(texel);
   float open = 0., gathers = 0.;
   for (int k = 0; k < 4; k++) {
     ivec2 corner = ivec2(k % 2, k / 2);
-    float depth = texelFetch(cbShadeDepth, clamp(ivec2(floor(place)) + corner, ivec2(0), last), 0).r, share = (k % 2 == 0 ? 1. - part.x : part.x) * (k / 2 == 0 ? 1. - part.y : part.y);
+    float depth = texelFetch(cbShadeDepth, clamp(ivec2(floor(texel)) + corner, ivec2(0), last), 0).r, share = (k % 2 == 0 ? 1. - part.x : part.x) * (k / 2 == 0 ? 1. - part.y : part.y);
     bool above = at.z <= depth + 1e-5;
     if (above) open += share;
     if (!above || depth >= 1.) gathers += share;
@@ -156,8 +155,8 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
         if(!ShaderChunk.lights_fragment_begin.includes(SHADED))fail('this version of Three shades its lamps in another way');
         swap(shader,'vertexShader','#include <common>','#include <common>'+PLACES);
         swap(shader,'vertexShader','#include <project_vertex>',PLACED);
-        swap(shader,'fragmentShader','#include <common>','#include <common>'+FROM_LAMP);
-        swap(shader,'fragmentShader','#include <lights_fragment_begin>',ShaderChunk.lights_fragment_begin.replace(SHADED,'if (receiveShadow) directLight.color *= cbFromLamp();\n'+SHADED));
+        swap(shader,'fragmentShader','#include <common>','#include <common>'+PLACES+FROM_LAMP);
+        swap(shader,'fragmentShader','#include <lights_fragment_begin>',ShaderChunk.lights_fragment_begin.replace(SHADED,'if (receiveShadow) directLight.color *= cbFromLamp(cbWorld);\n'+SHADED));
       };
       material.customProgramCacheKey=()=>key+'/caustics';
       material.needsUpdate=true;
@@ -198,6 +197,8 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
   return {
     /** The picture of what falls: for each unit the lamp sends, seen along its light. */
     texture:gathered.texture,
+    /** The uniforms of `FROM_LAMP`. */
+    set:told,
     /** The picture is no longer there: the next `update` takes it again, whether something moved or not. */
     forget(){last=null;},
     /** Follows the light again, if the lamp, a body or what they light has moved since. */

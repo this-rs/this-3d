@@ -53,11 +53,11 @@ types.
   for switching, for example a perspective camera and a sphere with hex color.
 - **RustGpu** is opt-in. Enable `features = ["gpu"]` on the Leptos crate and
   select `Backend::RustGpu` to run a WebGL 2 shader directly from Rust/WASM
-  without Three.js. This path supports up to 24 visible primitives, eight
-  lights and one glass volume. It retains the frame and redraws up to four
+  without Three.js. The shader is the law of the tracer: it draws what the CPU path
+  draws, to a byte ([same picture](../../docs/same-picture.md#by-the-law-of-rays)), but
+  for `shadow.caustics`, which it refuses. It retains the frame and redraws up to four
   affected bands when safe. After context restoration it redraws the
-  latest valid scene. Errors appear in the view status. Its floating-point
-  results may differ from the CPU path.
+  latest valid scene. Errors appear in the view status.
 - **Three** calls a synchronous JavaScript function
   `(canvas, jsonString, width, height) => dispose`. Choose the [raster adapter](three.js)
   for Three.js materials at pixel ratio 1 or the [optical adapter](three-optics.js)
@@ -126,7 +126,7 @@ source.set(document_with(volume.node("film", tray::SLOPE, [0.; 3], Some("liquid"
 - The Rust view follows the light through the film and gathers it on the tray under
   the lamp. `mountThree`, the raster adapter, does the same. See
   [clear bodies](../../docs/clear-bodies.md).
-- `Backend::RustGpu` has no triangles: it refuses the film.
+- `Backend::RustGpu` refuses `shadow.caustics`, which this document asks for.
 - `examples/liquid.html?witness` runs the same tray in JavaScript beside it. The
   browser check wants the same document, character for character, and the same
   picture by both renderers, to a few bytes away from the edges.
@@ -206,7 +206,8 @@ pixels observed in one frame for each comparison.
 - CPU compares the direct Rust view against Three scene capture, a full
   Rust CPU trace and WebGL presentation.
 - The GPU rows verify pixels with the same analytic ray shader, not equivalent
-  UI latency. Rust uses the visible Step control; Three draws directly to a
+  UI latency. Each host tells it where things are by its own arithmetic: a pixel
+  in ten thousand may be on the other side of an edge. Rust uses the visible Step control; Three draws directly to a
   detached canvas. Do not rank the live UIs using those two timings. For the
   actual paired controls, use the [live optics diagnostic](../../web/examples/optics/README.md#measure-the-live-paired-gpu-controls).
   The conventional Three.js material in `?mode=raster` is a different method.

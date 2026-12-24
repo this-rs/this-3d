@@ -9,3 +9,7 @@ publish = false
 [workspace]
 members = ["crates/native-world", "crates/world", "crates/optics", "crates/cinematic", "crates/mesh-edit", "crates/kinematics", "crates/session", "crates/json", "crates/pose", "crates/lattice", "crates/liquid"]
 resolver = "3"
+
+# Its tests draw a few thousand pictures.
+[profile.dev.package.this-3d-optics]
+opt-level = 1

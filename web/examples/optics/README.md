@@ -40,7 +40,7 @@ indépendants de la même méthode, sans transfert d’image entre eux.
 | Mode | À gauche | À droite |
 | --- | --- | --- |
 | Parité stricte | Capture des objets Three.js, puis traceur Rust et présentation WebGL 2 | Document JSON et traceur Rust dans une autre instance WASM |
-| Rayons GPU | Three.js envoie les paramètres du shader WebGL 2 | Leptos utilise RustGpu, qui prépare les paramètres et pilote WebGL 2 en Rust avec le même shader |
+| Rayons GPU | La page écrit le document pour le shader WebGL 2, dont la loi est celle du traceur | Leptos utilise RustGpu, qui écrit le document et pilote WebGL 2 en Rust avec le même shader |
 | Rastérisation | Matériau physique du graphe Three.js | Leptos monte son propre rendu Three.js avec le même matériau, le même éclairage et une autre carte d’ombres |
 
 **Comparer au CPU Rust** remplace seulement la vue de droite par la référence
@@ -105,7 +105,8 @@ median of the eight same-edit Leptos-minus-Three differences on each duration,
 not the difference of two medians. Keep the samples and fixed ordering visible.
 
 Untimed moves capture fresh GPU bytes for each view and independently check
-each pair for exact RGBA agreement, the displayed right image, and nontrivial
+each pair for RGBA agreement (but for one pixel in ten thousand: each host tells
+the shader where things are by its own arithmetic), the displayed right image, and nontrivial
 movement between poses. Both measurement and verification keep the normal
 page's live readbacks. No additional readback or pixel hashing is timed.
 

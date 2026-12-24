@@ -41,6 +41,10 @@ export async function openStage(engine, {gpu = false} = {}) {
     const text = () => browser.evaluate(() => document.getElementById('result').textContent);
     for (let k = 0; await text() !== 'ready'; k++) { if (k > 150) throw new Error('The fixture did not start: ' + await text()); await new Promise(done => setTimeout(done, 100)); }
   } catch (error) { await close(); throw error; }
-  const call = (method, ...args) => { if (process.env.TRACE) console.error('call', method); return browser.evaluate((name, list) => window.renderContract[name](...list), method, args); };
+  const call = async (method, ...args) => {
+    if (process.env.TRACE) console.error('call', method);
+    try { return await browser.evaluate((name, list) => window.renderContract[name](...list), method, args); }
+    catch (error) { throw new Error(`${engine}, asked to ${method}: ${error.message}`, {cause: error}); }
+  };
   return {call, version: browser.version, close};
 }

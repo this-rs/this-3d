@@ -22,7 +22,7 @@ test('the offline browser fixture serves assets used by all three optics runners
     ['/examples/optics/style.css','text/css'],
     ['/examples/optics/scene.json','application/json'],
     ['/examples/optics/trace-worker.js','text/javascript'],
-    ['/src/optics-shader.js','text/javascript'],
+    ['/src/rays-shader.js','text/javascript'],
     ['/node_modules/three/build/three.module.js','text/javascript'],
     ['/build/optics.wasm','application/wasm'],
     ['/build/leptos/scene.js','text/javascript'],

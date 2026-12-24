@@ -4,7 +4,7 @@ Light that goes through a liquid or a piece of glass is bent where it comes in,
 fades along the way it really goes, is bent again where it leaves, and is
 gathered here and missing there on what lies behind. Both renderers follow it:
 the [Rust tracer](hybrid-optics.md) for each ray, and Three for each pixel of the
-body, from pictures. This is the rendering part of
+body, from pictures, or by the law of the tracer itself. This is the rendering part of
 [#336](https://github.com/this-rs/this-3d/issues/336).
 
 ```js
@@ -16,6 +16,11 @@ const view = mountSceneV2(canvas, scene, {light: 'followed'});
 - **`light: 'followed'`**, a choice of the mount, draws every clear node of
   the document this way. Left out, Three draws them its own way: one `thickness`
   for the whole of a body, and nothing of the scene in its faces.
+- **`light: 'traced'`** follows each ray through the document instead, from every
+  surface: a body shows what no picture does, another body behind it or in its face, and
+  its shadow is tinted. It is [the tracer's law](same-picture.md#by-the-law-of-rays), and
+  costs more. Effects, catalogue assets and objects of your own are not seen by those
+  rays; for these, and for speed, there is `followed`.
 - **`shadow.caustics: true`**, in the document, tells the lamp that casts shadows
   to go through the clear nodes that cast one, in both renderers. Left out, they
   cast the black shadow of anything else in Three, and a tinted one in the tracer.
@@ -47,13 +52,16 @@ the bodies alone, the sides that look at the eye and those that look away. Each
 pixel of a body then follows its own ray:
 
 1. Fresnel's share is sent back, and looked for in the mirror's picture or around.
-2. The rest is bent (Snell) and led to the side it leaves by: the nearest of the
-   planes that the pictures of the sides hold along the way. Beer and Lambert's law
-   takes what the liquid keeps over that distance. Something that stands in the
-   liquid, or lies against it, is met first.
+2. The rest is bent (Snell) and led to the side it leaves by. For a box, a sphere, a
+   cylinder or a capsule that Three made, and for the primitives of a document, that
+   is worked out from their shape (`web/src/clear-solids.js`). For any other body it
+   is the nearest of the planes that the pictures of the sides hold along the way.
+   Beer and Lambert's law takes what the liquid keeps over that distance. Something
+   that stands in the liquid, or lies against it, is met first.
 3. There it is split and bent again, and goes on to what the picture of the scene
    shows, taken for flat there: exact on flat things after one look, looked at again
-   up to eight times. What is turned back goes on inside, five times at most.
+   up to eight times. Where the picture shows the sky, the sky is worked out for the
+   way of the ray. What is turned back goes on inside, twelve times at most.
 
 A rasteriser puts the corners of a triangle on a grid a little finer than its
 pixels, some on a sixteenth of one, and the depths it draws are off by as much: a
@@ -107,16 +115,25 @@ only it around them. `beyond` counts those further off than 2, and than what the
 tracer's picture changes by from a pixel to the next. The figures are the same to
 the third digit in Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over one software
 rasteriser (llvmpipe). SwiftShader, whose grid is sixteen times coarser, keeps them
-but for the film, 3.5 at most, the block, 220 beyond, and the gathered light below,
-0.6 to 0.9 % and 4.6 % at most.
+but for the film, 3.5 at most, the block, 98 beyond, the rod, 8, and the gathered
+light below, 0.6 to 0.9 % and 4.6 % at most.
 
 | | Pixels | Middle | Beyond | With one thickness: middle, beyond |
 | --- | --- | --- | --- | --- |
 | The film of the [reference](film-scene.md), 0°; 50°; 75° | 4,324; 4,002; 1,564 | 0.14; 0.11; 0.31 | none, 2.5 at most | 10.7; 17.1; 24.3, nearly all |
 | Ripples of 1 mm over stripes, a panel in their face | 5,452 | 0.36 | 27 | 27.9; 3,289 |
 | A rough film on two plates, or held over them | 1,316 each | 0.24 to 0.32 | 2 at most | |
-| Glass: a ball; a block; a rod | 657; 821; 869 | 0.6; 0.5; 0.4 | 31; 198; 88 | 3.0; 14.3; 12.4 and 401; 580; 683 |
-| The floor they stand on, with the light they gather | 8,296 | 0.35 | 48 | |
+| Glass: a ball; a block; a rod | 657; 821; 869 | 0.4; 0.4; 0.3 | 18; 92; 5 | 2.8; 14.4; 11.8 and 376; 580; 683 |
+| The floor they stand on, with the light they gather | 8,296 | 0.36 | 48 | |
+
+With nothing around such a body but a sky, none is beyond and the worst is 0.6 byte
+off, for a box, a ball, a cylinder and a capsule, smooth or rough: see
+[same-picture.md](same-picture.md#clear-solids).
+
+The same run asks for `traced` (`--light=traced` for that alone): then none is beyond on
+the ripples, the rough films, the ball, the block nor the rod, the film is within 0.6
+byte, and the gathered light within the same figures as above, for it is looked up in the
+same picture.
 
 **Three against the map of the rays**, the light on the floor under a wavy film:
 
@@ -151,17 +168,19 @@ document, which the tracer draws in WebAssembly, then Three.
 
 ## Limits
 
-- **Three only knows what it has seen.** What stands behind a thick body and is
+- **Followed, Three only knows what it has seen.** What stands behind a thick body and is
   hidden from the eye, or outside the picture, is looked for in the picture taken
-  around the body, which is coarser and seen from its middle: a quarter of the
+  around the body, which is coarser and seen from its middle: a ninth of the
   pixels of a block are off the tracer's. A sheet of liquid has no such pixels.
-- One clear body is not seen through another, nor in its face, in Three. Each casts
-  its own light: none is bent twice.
+- The sides of a clear mesh of your own, or of instances, are found in pictures of
+  them: a side that is seen aslant in a few pixels may be missed.
+- One clear body is not seen through another, nor in its face, unless rays are `traced`.
+  Each casts its own light: none is bent twice.
 - Caustics are those of smooth faces: a rough body gathers light as if it were
   polished. A ray leaves a body after three turns inside at most. The light that a
   face sends back falls nowhere.
-- `Backend::RustGpu`, the tracer's shader, does neither: it draws a rough body as a
-  smooth one and tints its shadow, and `unrendered()` says so.
+- `Backend::RustGpu` and `mountGpuOptics`, the tracer's shader without Three, gather no
+  light: they refuse `shadow.caustics`.
 - One lamp gathers: the directional one that casts the shadows.
 - No light that is scattered in the liquid, no foam, no colours split by a prism,
   no interference.
