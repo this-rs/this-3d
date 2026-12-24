@@ -17,17 +17,24 @@ function strokeOf(value) {
   return structuredClone(value);
 }
 
+/** What the points of a document carry follows them, and is of no use to a brush. */
+const bare = ({positions, faces, sharp_edges}) => ({positions, faces, ...(sharp_edges && {sharp_edges})});
 /**
- * `source` is `{mesh, creases}`: triangles as the cooker takes them, and the edges that stay sharp however finely it is cut.
+ * `source` is `{mesh, creases}`: triangles as the cooker takes them, and the edges that stay sharp however finely it is cut. That
+ * of a figure that moves is a body of `openFigure`, and `cook` then says what a level is a file of: `document => bytes`, or a list
+ * of them. The weights of its bones and its shapes follow its cuts, and its points when they are moved.
  * `edit(request)` runs one request of the editor, a string of JSON, and resolves to its answer, as text or as bytes; it is asked
  * one thing at a time. `levels` says how many times each level is cut in four, from the coarsest on. With the `journal` of
  * another figure of the same source, its strokes are made again. `keep` is how many strokes are undone from what is held:
  * beyond, all those that stay are made again.
  */
-export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, limits, keep = 8} = {}) {
+export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, limits, keep = 8, cook} = {}) {
   if (typeof edit !== 'function') fail('edit asks the mesh editor');
+  // What was asked for is what it was then, whatever the caller does with its own while the editor is at work.
+  ({levels, limits, journal} = structuredClone({levels, limits, journal}));
   if (!Array.isArray(levels) || !levels.length || levels.length > 8 || !levels.every((n, k) => Number.isInteger(n) && n >= 0 && n <= 8 && (k === 0 || n > levels[k - 1]))) fail('levels rise from the coarsest, each a number of cuts');
   if (!Number.isInteger(keep) || keep < 0) fail('keep is a number of strokes');
+  if (cook !== undefined && typeof cook !== 'function') fail('cook makes files of a document');
   const {mesh, creases = []} = structuredClone(source), root = {...mesh, sharp_edges: creases.map(([a, b]) => [a, b, 255])}, first = await digest(text.encode(JSON.stringify(root)));
   if (journal !== undefined) {
     if (journal?.version !== 1 || !Array.isArray(journal.strokes)) fail('not a journal of version 1');
@@ -43,6 +50,8 @@ export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, l
     const ops = [...cuts ? [{op: 'subdivide', scheme: 'loop', levels: cuts}] : [], ...strokes];
     let mesh = root;
     for (let at = 0; at < ops.length; at += STACK) ({mesh} = await run(ops.slice(at, at + STACK), mesh));
+    // One that is neither cut nor stroked is no less held to the limits, and to being a surface.
+    if (!ops.length) await run([{op: 'transform', translate: [0, 0, 0]}], root, true);
     return mesh;
   }
   const whole = async strokes => { const all = []; for (const cuts of levels) all.push(await level(cuts, strokes)); return all; };
@@ -59,7 +68,7 @@ export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, l
     if (past.length === STROKES) fail('too many strokes');
     const next = [];
     // The faces are those of before: only their corners went elsewhere.
-    for (const document of documents) next.push({...document, positions: (await run([stroke], document)).mesh.positions});
+    for (const document of documents) next.push({...document, positions: (await run([stroke], bare(document))).mesh.positions});
     past.push({stroke, before: documents.map(({positions}) => positions)});
     if (past.length > keep) delete past[past.length - 1 - keep].before;
     documents = next;
@@ -97,7 +106,10 @@ export async function createSculpt(source, {edit, levels = [0, 1, 2], journal, l
      * give the same bytes.
      */
     async cook(index = 0) {
-      const {mesh, creases} = toStaticMesh(at(index)), parts = mesh.faces.length <= ASSET_LIMITS.triangles ? [cookStaticMeshGlb(mesh, {creases})] : cookStaticMeshGlbParts(mesh, {creases});
+      let parts;
+      if (cook) parts = [await cook(structuredClone(at(index)))].flat();
+      else { const {mesh, creases} = toStaticMesh(at(index)); parts = mesh.faces.length <= ASSET_LIMITS.triangles ? [cookStaticMeshGlb(mesh, {creases})] : cookStaticMeshGlbParts(mesh, {creases}); }
+      if (!parts.length || !parts.every(bytes => bytes instanceof Uint8Array)) fail('cook gives bytes');
       return Promise.all(parts.map(async bytes => ({bytes, sha256: await digest(bytes)})));
     },
   };
