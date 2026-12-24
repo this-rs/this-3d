@@ -21,6 +21,19 @@ export async function load(folder) {
   return {field, surfaces, folder};
 }
 
+/** When all that a WebGL context was asked for is done. */
+export const fence = gl => new Promise(done => {
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), {port1, port2} = new MessageChannel();
+  gl.flush();
+  port1.onmessage = () => {
+    if (gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) return port2.postMessage(0);
+    gl.deleteSync(sync);
+    port1.close();
+    done();
+  };
+  port2.postMessage(0);
+});
+
 /** The same walk as `web/examples/billion/main.js`. */
 export function step(walk, share) {
   const place = share => {

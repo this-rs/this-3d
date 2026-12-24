@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import {FAR, FOV, NEAR, lights} from './scene.js';
+import {FAR, FOV, NEAR, fence, lights} from './scene.js';
 
 /** PlayCanvas, through WebGL or through WebGPU: one hardware-instanced mesh for each level of each surface. */
 export async function open(canvas, {surfaces}, batches, {webgpu}) {
@@ -44,7 +44,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
     return {own, buffer, entity};
   }));
   app.start();
-  const gl = webgpu ? null : device.gl, pixel = new Uint8Array(4);
+  const gl = webgpu ? null : device.gl;
   return {
     name: `PlayCanvas ${pc.version}, ${webgpu ? 'WebGPU' : 'WebGL'}`,
     draw({eye, at}) {
@@ -60,9 +60,6 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
       }));
       app.render();
     },
-    async done() {
-      if (webgpu) await device.wgpu.queue.onSubmittedWorkDone();
-      else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    },
+    done: () => webgpu ? device.wgpu.queue.onSubmittedWorkDone() : fence(gl),
   };
 }

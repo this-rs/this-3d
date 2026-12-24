@@ -12,7 +12,7 @@ import {Buffer, VertexBuffer} from '@babylonjs/core/Buffers/buffer.js';
 import '@babylonjs/core/Meshes/thinInstanceMesh.js';
 import '@babylonjs/core/Engines/WebGPU/Extensions/index.js';
 import {BoundingInfo} from '@babylonjs/core/Culling/boundingInfo.js';
-import {FOV, FAR, NEAR, lights} from './scene.js';
+import {FAR, FOV, NEAR, fence, lights} from './scene.js';
 
 /** Babylon, through WebGL or through WebGPU: one mesh with thin instances for each level of each surface. */
 export async function open(canvas, {surfaces}, batches, {webgpu}) {
@@ -50,7 +50,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
     mesh.thinInstanceSetBuffer('matrix', own, 16, false);
     return {mesh, own};
   }));
-  const gl = webgpu ? null : engine._gl, pixel = new Uint8Array(4);
+  const gl = webgpu ? null : engine._gl;
   let ready = false;
   scene.whenReadyAsync().then(() => { ready = true; });
   return {
@@ -71,9 +71,6 @@ export async function open(canvas, {surfaces}, batches, {webgpu}) {
       engine.endFrame();
     },
     ready: () => ready && meshes.flat().every(({mesh}) => !mesh.isEnabled() || mesh.isReady(true)),
-    async done() {
-      if (webgpu) await engine._device.queue.onSubmittedWorkDone();
-      else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    },
+    done: () => webgpu ? engine._device.queue.onSubmittedWorkDone() : fence(gl),
   };
 }
