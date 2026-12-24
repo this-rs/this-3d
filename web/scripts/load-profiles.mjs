@@ -3,12 +3,13 @@
 //   node scripts/load-profiles.mjs headless [--profile=headless-…]
 //   node scripts/load-profiles.mjs web [blink] [gecko] [webkit] [--gpu] [--profile=web-…]
 //   node scripts/load-profiles.mjs desktop [--profile=desktop-…]
-//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
+//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--elsewhere] [--out=DIR] [--serve]
 //
 // `desktop` is an application of its own that shows the page in the view of its system: `examples/load-budget/shell`, on a Mac.
 // Prints a report for each run, with the machine, the commit and what the profile says of it (`examples/load-budget/profiles.mjs`).
-// Exit code 1 when a limit is exceeded; with `--expect=fail`, when none is. `--fault` is what a gate has to see: `slow` waits
-// 25 ms in one tick out of twelve, `kept` does not release what every other cycle opened.
+// Exit code 1 when a limit is exceeded, 2 when a figure is missing or the machine is not the one that the profile names;
+// `--elsewhere` takes any machine, to look for a failure alone. `--fault` is what a gate has to see: `slow` waits 25 ms in one
+// tick out of twelve, `kept` does not release what every other cycle opened. With `--expect=fail`, 0 when that is what fails.
 import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
@@ -25,8 +26,8 @@ const web = fileURLToPath(new URL('..', import.meta.url)), root = resolve(web, '
 if (!['headless', 'web', 'desktop'].includes(kind)) throw new Error('headless, web or desktop');
 const profile = told('profile') ? PROFILES[told('profile')] : null, fault = told('fault'), out = told('out'), commit = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).stdout.trim() || null;
 if (told('profile') && profile?.kind !== kind) throw new Error(`${told('profile')} is no profile of ${kind}`);
-const expected = told('expect') === 'fail';
-if (expected && (!profile || !['slow','kept'].includes(fault))) throw new Error('an expected failure needs a profile and a controlled fault');
+const expected = told('expect') === 'fail', elsewhere = rest.includes('--elsewhere');
+if (expected && (!profile || !['slow', 'kept'].includes(fault))) throw new Error('a failure that is expected is that of a profile and of a fault');
 
 const run = (command, args, cwd) => { const done = spawnSync(command, args, {cwd, encoding: 'utf8', maxBuffer: 1 << 26}); if (done.error || done.status !== 0) throw new Error(`${command} ${args.join(' ')}\n${done.stdout}${done.stderr}`, {cause: done.error}); return done.stdout; };
 const staging = mkdtempSync(join(tmpdir(), 'this-3d-load-')), project = join(staging, 'consumer'), installed = join(project, 'node_modules/@this-rs/3d');
@@ -118,4 +119,4 @@ try {
   }
 } finally { rmSync(staging, {recursive: true, force: true}); }
 for (const {profile, verdict, exceeded, missing, invalid} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`), ...invalid.map(path => `  ${path} invalid measurement`)].join('\n'));
-process.exit(qualificationExit(verdicts,{qualify:!!profile,...(expected?{expectedFault:fault}:{})}));
+process.exit(qualificationExit(verdicts, {qualify: !!profile, elsewhere, ...(expected ? {expectedFault: fault} : {})}));
