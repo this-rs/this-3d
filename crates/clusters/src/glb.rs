@@ -468,7 +468,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                 out.two_sided += named.len() / 3;
             }
             let from = first as u32;
-            for corners in named.chunks_exact(3) {
+            for corners in named.as_chunks::<3>().0 {
                 let [a, b, c] = [corners[0], corners[1], corners[2]].map(|v| from + v);
                 out.triangles
                     .push(if turned_over { [a, c, b] } else { [a, b, c] });

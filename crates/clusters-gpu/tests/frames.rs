@@ -135,7 +135,9 @@ impl Stage {
         let drawn = read(device, queue, self.drawing.buffer("drawn").expect("a list"));
         let seen = pixels(device, queue, self.drawing.seen().expect("a screen"));
         let who = seen
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| {
                 let who = word(b);
                 let at = (who >> 7) as usize * 32;
@@ -151,11 +153,15 @@ impl Stage {
             late: told.visible[1],
             who,
             depth: depth
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| f32::from_bits(word(b)))
                 .collect(),
             colour: pixels(device, queue, &self.screen)
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
                 .collect(),
         }
@@ -424,7 +430,7 @@ fn truth(tracer: &mut Renderer, scene: &str, size: [u32; 2]) -> Truth {
     for k in 0..ACROSS * ACROSS {
         let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
         let seen = look([place(k % ACROSS), place(k / ACROSS)]);
-        for ((sum, many), c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+        for ((sum, many), c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
             if c[..3] != nothing {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]));
                 *many += 1;
@@ -432,9 +438,9 @@ fn truth(tracer: &mut Renderer, scene: &str, size: [u32; 2]) -> Truth {
         }
     }
     let all = ACROSS * ACROSS;
-    let of = |c: &[u8]| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]);
+    let of = |c: &[u8; 4]| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]);
     Truth {
-        middle: middle.chunks_exact(4).map(of).collect(),
+        middle: middle.as_chunks::<4>().0.iter().map(of).collect(),
         whole: sums
             .into_iter()
             .map(|(sum, many)| (many == all).then(|| sum.map(|x| x / all as f32)))
