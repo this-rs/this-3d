@@ -48,10 +48,10 @@ await init();
 
 if (location.search === '?witness') {
   // Documents and assets that a judge brings, drawn by each backend of one view. What is judged is judged elsewhere.
-  let view, light, drawn = null, mounts = 0, disposals = 0;
+  let view, light, samples, drawn = null, mounts = 0, disposals = 0;
   const rgb = (rgba, width, height, below) => Array.from({length:3*width*height}, (_, i) => rgba[4*((below ? height-1-Math.floor(i/3/width) : Math.floor(i/3/width))*width+Math.floor(i/3)%width)+i%3]);
   const three = (canvas, json, width, height, ...told) => {
-    const dispose = createThreeMount({light, assets:() => prepared})(canvas, json, width, height, ...told), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
+    const dispose = createThreeMount({light, samples, assets:() => prepared})(canvas, json, width, height, ...told), gl = canvas.getContext('webgl2'), raw = new Uint8Array(4*width*height);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, raw);
     drawn = rgb(raw, width, height, true); mounts++;
     return () => { dispose(); disposals++; };
@@ -74,7 +74,7 @@ if (location.search === '?witness') {
     admit:rows => admit(view, known(rows)),
     /** The Rust side alone hears of these. */
     ahead(rows) { rows = known(rows); view.admit(rows.map(({id}) => id), rows.map(({sha256}) => sha256), rows.map(({bytes}) => bytes)); },
-    async draw(way, width, height, by) { light = by; return read(way, width, height); },
+    async draw(way, width, height, by, places) { light = by; samples = places ?? undefined; return read(way, width, height); },
     async close() { view.free(); await frame(); return {canvases:main.querySelectorAll('canvas').length, mounts, disposals}; },
   };
 } else {

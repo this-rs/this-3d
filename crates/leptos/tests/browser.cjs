@@ -202,10 +202,10 @@ async function assets(browser) {
     // Without a catalogue there is nothing to draw, and that is said.
     assert.match((await ask('draw', 'rust', width, height)).status, /not admitted/);
     await ask('admit', assets);
-    for (const [k, {name, scene, light = 'screen', time = 0}] of shown) {
+    for (const [k, {name, scene, light = 'screen', time = 0, samples}] of shown) {
       await ask('show', scene, time);
       for (const way of ['rust', 'gpu', 'three']) {
-        const {status, pixels} = await ask('draw', way, width, height, light);
+        const {status, pixels} = await ask('draw', way, width, height, light, samples);
         assert.equal(status, '', `${name}, ${way}`);
         // The bytes of the tracer are the stored light, rounded.
         rows.push({way, ...hold(three, unpack(tracer[k], unit), scene, pixels, way === 'three' ? light : 'view', {width, name:`${name}, ${way}`})});
