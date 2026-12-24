@@ -179,7 +179,7 @@ tracer compare the same ones, on the plane of the face that is drawn. At 48 × 3
 where a pixel is an eighth of the ball's radius, a highlight of roughness 0.25 is
 more than twice as wide with it.
 
-Next to the edge of the shadow, which WebGL blurs over the texels of its map, 3
+Next to the edge of the shadow, which WebGL blurs over the texels of its map, 2
 pixels of 90 are off by more than 8 bytes; everywhere else the shadow is in its
 place. Point and spot lamps cast no shadow in this format.
 

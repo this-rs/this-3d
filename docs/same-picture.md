@@ -14,12 +14,12 @@ a document it names, field by field: see
 | `baseColor`, `roughness`, `emissive`, `ior`, `metallic`, and every lamp | the same within a byte: [below](#surfaces) and [the law](render-contract.md#matter-and-light). A metal of the tracer mirrors the scene besides, which Three's does not |
 | Textures, reliefs, projections, colours of a mesh, varnish, cloth, holes, veils | the same within a byte: [below](#surfaces) |
 | `environment`: exposure and tones, fogs, skies, the light of a sky | the same within a byte: [below](#air) |
-| What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
+| What a metal mirrors of the scene; clear bodies, whatever stands around them, one behind another or one in another; the edge of a shadow where it is sharp | the same within a byte where the page follows rays (`light: 'traced'`, `mountGpuOptics`, `Backend::RustGpu`): [below](#by-the-law-of-rays). Not by the materials of Three |
 | A clear box, ball, cylinder or capsule, smooth or rough, with its light followed (`light: 'followed'`) | the same within a byte as far as the sky is what stands around it: [below](#clear-solids) |
 | Caustics | the same within a few bytes: [clear-bodies.md](clear-bodies.md#what-is-verified). `Backend::RustGpu` refuses them |
 | `post`: occlusion, focus, bloom, trails, outline, grading, vignette, grain | the same within a byte: [below](#what-comes-after) |
 | `effects`: particles, decals, trails, signs, water, mist, rims | the same within a byte, 8 on the rim of something round by the materials of Three: [below](#effects). The letters of a sign are drawn by a page with Three alone; the others name them |
-| `shadow.softness` | drawn by Three alone; the tracer names it |
+| `castsShadow`, `shadowExtent`, `shadow.softness`, `shadow.mapSize` | the same within a byte, 4 on what is hollow and leans by the materials of Three: [below](#the-shadow-of-the-lamp) |
 
 A page has four ways to draw a document with its graphics processor:
 
@@ -145,14 +145,14 @@ It costs what following every ray costs, and is asked for, not the default:
 
 | ms a frame | Materials of Three | `followed` | `traced` |
 | --- | --- | --- | --- |
-| Apple M1, hosted, 1280 × 720: a room of plain things | 1.6 to 2.2 | | 60 to 69 |
+| Apple M1, hosted, 1280 × 720: a room of plain things | 1.6 to 2.4 | | 60 to 75 |
 | the same in metal | 1.8 to 2.2 | | 57 to 70 |
-| a room of clear bodies | 5 | 8 to 11 | 154 to 168 |
-| 1,200 solids and 14,000 triangles | 4 to 5 | | 156 to 165 |
-| A software rasteriser, 320 × 180: the first room | 16 | | 91 |
-| in metal | 16 | | 135 |
-| of clear bodies | 26 | 92 | 514 |
-| the 1,200 solids | 382 | | 1,970 |
+| a room of clear bodies | 5 to 6 | 8 to 14 | 154 to 190 |
+| 1,200 solids and 14,000 triangles | 4 to 6 | | 156 to 168 |
+| A software rasteriser, 320 × 180: the first room | 15 | | 108 |
+| in metal | 18 | | 114 |
+| of clear bodies | 28 | 83 | 453 |
+| the 1,200 solids | 444 | | 1,310 |
 
 **A crowd of effects.** What a ray goes through is found one after the other, from the
 nearest on, under a tree. Behind each other in one pixel, the hundred puffs of a smoke had
@@ -174,12 +174,68 @@ shader that it replaces, which had neither, took 5.7. A page on Three's surfaces
 way it takes less than a tenth of a second. That is once for each set of features, when
 a first picture is asked for.
 
-227 controlled defects are kept with this page (`node
+259 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
 screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between
 one clear body and another, a tree of triangles deeper than a ray can remember, a host
 that is not heard, a spark over the smoke before it, a sign that does not turn in a mirror.
+
+## The shadow of the lamp
+
+One lamp of a scene may cast shadows. Where it does, and how soft their edge is, is one
+law, which the tracer has in Rust (`crates/optics/src/shade.rs`), the rays of a page in
+`web/src/rays-shader.js`, and the materials of Three in `web/src/shade.js`:
+
+- **It casts in a box** around the origin, turned to it: `shadowExtent` metres each way
+  across its light (8 where that is not said), and four times that and 10 along it, up and
+  down. What is out of the box gets all of its light.
+- **Without `softness` the edge is sharp.** The tracer has it where it is; the map of a
+  page has it in parts of `2 × shadowExtent / mapSize` metres, and the materials of Three
+  mix it over one of them each way.
+- **With one, the share of its light** that comes to a point is the mean of what 64 places
+  around it see: hidden or not, or through what is clear. They fill a disc across the
+  light, `softness` parts of a map of `mapSize` a side each way (1,024 where the document
+  asks for none), whatever the page draws: at 16 parts of 512 over 8 metres, a quarter of
+  a metre. The edge is as wide under something near as under something high, unlike that
+  of a real lamp.
+- **These places are in the plane of the surface**, each nearer to the lamp by a sixteenth
+  of how far aside it is. A floor that leans does not shade itself.
+- **A face that looks away from the lamp is not in its own shade**, unless its solid is
+  seen from both sides. A relief lights it by how it leans, and the smooth normals of a
+  mesh by how round they say it is: the light fades out there, and does not stop at the
+  edge of a face.
+- **With `caustics` it is sharp**, and the tracer names the `softness` that it leaves.
+
+Ten scenes: a block, a post, a ball and a wall under a wide edge and under a narrow one;
+a ball, a capsule, a sheet with hollows, an arrow and a bar under a lamp that slants; a
+lamp overhead, above a sheet that leans; a floor wider than the box, under what is in it
+and what is too high; balls of few sides and a block with a relief, whose faces look away
+from the lamp by a little, sharp, soft, and from so near that a part of the map is wider than
+a pixel, beside a sheet with hollows; and all that in a mirror and under a clear ball.
+
+| sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe, and with SwiftShader |
+| --- | --- | --- |
+| Where rays are followed | 1 | 0.5 |
+| By the materials of Three | 2 | 1.4 |
+| the sheet with hollows | 4 | 3.1 |
+
+The tracer is also held to the formulas (`crates/optics/tests/shadows.rs`): the part of a
+disc that is past a line, at every angle, within three places of the 64; the same under
+a roof at one metre and at nine, and on a floor that leans by 60 degrees; a bar that is a
+fifth as wide as the disc; the four sides of the box, and its top.
+
+A page that follows rays asks once whether anything stands within the width of the edge,
+and follows 64 where something does. From the call to the pixels, for the room of plain
+things with a sharp edge, then with one 19 centimetres wide each way:
+
+| ms a frame, sharp, then soft | Materials of Three | `traced` |
+| --- | --- | --- |
+| Apple M1, hosted, 1280 × 720, Chrome 159 | 5, 7 | 85, 200 |
+| Firefox 162 | 10, 11 | 132, 199 |
+| Safari 27.2 | 6, 7 | 63, 202 |
+| Windows, Direct3D 11 in software, 320 × 180 | 8, 19 | 21, 180 |
+| A software rasteriser, 320 × 180 | 15, 41 | 108, 379 |
 
 ## What comes after
 
@@ -327,6 +383,17 @@ stands before it and is drawn over the others.
 - **Particles are squares.** They were points, which a graphics processor makes no larger
   than it likes, by the height of a picture that a host had to tell. The noise of a smoke, of
   foam and of a mist is made of whole numbers now, the same on every machine.
+- **Shadows are where the map of a page has them.** The tracer cast them everywhere, and a
+  page none of what stands higher than its lamp was held to be, `shadowExtent` metres or
+  five. Both have the same box now, as deep above the origin as below.
+- **The edge of a shadow has no grain**, and is where it is. Three asks five places of its
+  map, turned from a pixel to the next, at one depth for all: a surface that leans would
+  shade itself, and was looked up 1.8 centimetres beside where it is. Our own search is in
+  every material of a scene that receives shadows. The tracer had no soft edge; on a page of
+  `quality: 'high'`, whose map is finer, it was half as wide.
+- **Light fades out round a ball of few sides, for the tracer too.** It stopped at the edge
+  of the faces that look away from the lamp: up to 35 bytes from the page, on a mesh with
+  smooth normals and under a relief.
 - **A scene that looks at one place of a pixel does so on any canvas.** A canvas keeps what
   it was first asked for: `samples: 1` was not heard on one that had served with four.
 
@@ -347,6 +414,11 @@ stands before it and is drawn over the others.
 - The widening of highlights is for what is seen first. In a mirror or through glass a
   highlight is as narrow as the surface makes it.
 - The fogs `exp` and `height` are drawn as `exp2`, by both.
+- A sharp edge of a shadow is mixed over a part of its map each way on a page: at the
+  default, 1.6 centimetres. What is nearer to a surface than half of that casts nothing on
+  it. A finer `mapSize`, a smaller `shadowExtent` or rays make it sharper.
+- The 64 places of a soft edge are the same for every pixel: at some angle three of them
+  come at once, a step of a twentieth of the light.
 - What a sky lights is not shaded by what stands around: no occlusion, in both.
 - In a mirror, or through a clear body, a fog is as thick as the whole way is long; where
   the light is `followed`, what a clear body shows from around it, and not from behind or

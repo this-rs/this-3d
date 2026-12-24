@@ -418,9 +418,7 @@ mod tests {
         assert!(full.around.is_some() && full.air.fog.is_some());
         assert!(plain.around.is_none() && plain.air == Air::default());
         assert!(plain.unrendered.is_empty());
-        let skipped = "accepted by the format, not rendered by this path";
-        let expected = [format!("lights[3].shadow.softness: {skipped}")];
-        assert_eq!(full.unrendered, expected);
+        assert!(full.unrendered.is_empty());
         // Each finish that is asked for, with the defaults of the page for what is left out; none is there otherwise.
         assert!(plain.post == Post::default() && !plain.post.draws());
         let post = full.post;

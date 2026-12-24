@@ -9,7 +9,7 @@ use this_3d_optics::{Renderer, render_json};
 
 /// FNV-1a of the 320x180 RGBA frame. `web/scripts/optics-mesh-budget.mjs`
 /// requires the same value from the WebAssembly build.
-const DIGEST: u64 = 12_549_723_571_735_116_156;
+const DIGEST: u64 = 2_327_137_364_577_265_272;
 
 /// Targets for the reference scene (about 38 000 traced triangles). The test
 /// fails beyond four times each, so a loaded machine does not flake.

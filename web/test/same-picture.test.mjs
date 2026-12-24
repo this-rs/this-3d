@@ -8,8 +8,9 @@ import {airText, airUrl, raysText, raysUrl, scenesText, scenesUrl} from '../exam
 import {PATTERNS, UNIT, WIDTH, frames} from '../examples/same-picture/scenes.mjs';
 import {ASIDE, judge, limitsOf, moved, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
-import {ENVIRONMENT_FIELDS, FOG_MODES, POST_EFFECTS, POST_FIELDS, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
-import {validateSceneV2} from '../src/scene-schema.js';
+import {EFFECT_COMMON, EFFECT_FIELDS, EFFECT_LIMITS} from '../src/scene-effects-schema.js';
+import {ENVIRONMENT_FIELDS, FOG_MODES, POST_EFFECTS, POST_FIELDS, SHADOW_FIELDS, SKY_MODES, TONE_MAPPINGS} from '../src/scene-environment-schema.js';
+import {LIGHT_KINDS, SCENE_FIELDS, validateSceneV2} from '../src/scene-schema.js';
 
 const read = url => JSON.parse(readFileSync(url, 'utf8'));
 const table = read(new URL('../../crates/optics/src/scene-table.json', import.meta.url)), tracer = read(new URL('../../crates/optics/tests/fixtures/same-picture-tracer.json', import.meta.url));
@@ -45,6 +46,28 @@ test('they say everything that a document can say of what comes after its pictur
   // Each by itself, so that none hides what another does, and all of them at once.
   const many = posts.map(post => Object.keys(post).length);
   assert.ok(Math.max(...many) === POST_EFFECTS.length && POST_EFFECTS.every(name => posts.some(post => post[name] && Object.keys(post).length <= 2)));
+});
+
+test('they say everything else that a document can say: a field added to the format without a scene here is told', () => {
+  const scenes = frames().map(({scene}) => scene), all = name => scenes.map(scene => scene[name]).filter(Boolean), cameras = all('camera'), lights = all('lights').flat(), shadows = lights.map(light => light.shadow).filter(Boolean), nodes = all('nodes').flat(), effects = all('effects').flat();
+  /** The fields that none of these has, but for those that are looked at elsewhere or that no picture shows. */
+  const unsaid = (name, fields, blocks, apart = {}) => fields.filter(field => { const said = blocks.some(block => block[field] !== undefined); assert.ok(!said || !apart[field], `${name}.${field} has a scene`); return !said && !apart[field]; }).map(field => `${name}.${field}`);
+  const split = text => text.split(' '), meshes = nodes.map(node => node.mesh).filter(Boolean);
+  assert.deepEqual([
+    ...unsaid('scene', split(SCENE_FIELDS.scene), scenes),
+    ...unsaid('camera', split(SCENE_FIELDS.camera), cameras),
+    ...unsaid('light', split(SCENE_FIELDS.light), lights),
+    ...unsaid('light.shadow', split(SHADOW_FIELDS), shadows, {caustics: 'web/examples/liquid-light'}),
+    ...unsaid('node', split(table.fields.node), nodes, {asset: 'a page draws it with Three, and the others refuse it', label: 'words that a page lays over its picture'}),
+    ...unsaid('instance', split(table.fields.instance), nodes.flatMap(node => node.instances ?? [])),
+    ...unsaid('mesh', split(table.fields.mesh), meshes),
+    ...Object.entries(table.primitives).flatMap(([kind, fields]) => unsaid(kind, fields, nodes.map(node => node.primitive).filter(primitive => primitive?.kind === kind))),
+    ...Object.entries(EFFECT_FIELDS).flatMap(([kind, fields]) => unsaid(kind, Object.keys(fields), effects.filter(effect => effect.kind === kind), kind === 'billboards' ? {text: 'letters are the page\'s alone'} : {})),
+    ...unsaid('effect', EFFECT_COMMON, effects), ...unsaid('effectLimits', EFFECT_LIMITS, all('effectLimits')),
+  ], []);
+  // And what each may be told as.
+  const unseen = (all, values) => all.filter(value => !values.includes(value));
+  assert.deepEqual([unseen(['perspective', 'orthographic'], cameras.map(({kind = 'perspective'}) => kind)), unseen(LIGHT_KINDS, lights.map(({kind}) => kind)), unseen(['ccw', 'cw'], meshes.map(({winding = 'ccw'}) => winding)), unseen([true, false], nodes.map(({visible = true}) => visible)), unseen([true, false], effects.map(({enabled = true}) => enabled))], [[], [], [], [], []]);
 });
 
 test('the measure of a picture against another: what the tracer drew passes, a pixel aside or a byte too many does not', () => {

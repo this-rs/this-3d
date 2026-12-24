@@ -10,7 +10,7 @@
 // What a scene has none of is not compiled: RA_MESHES, RA_ARROWS, RA_PATTERNS and RA_CLEAR say what there is, RA_SKY, RA_AROUND
 // and RA_FOG what air is around it, RA_GATHERED that clear bodies gather the light of its lamp, and RA_LAYERS that there are
 // effects to go through (`effects-shader.js`, whose law comes before this one then), RA_WATERS, RA_MISTS and RA_SHELLS that water,
-// mist and rims are among them, and RA_SQUARES particles and signs.
+// mist and rims are among them, and RA_SQUARES particles and signs. RA_SOFT says that the edge of shadows is mixed.
 export const RAYS = String.raw`
 precision highp float;
 precision highp int;
@@ -379,6 +379,39 @@ bool raSeen(RaSolid s, RaHit h, vec3 d, out RaMatter m, out vec3 shading) {
 // What a search is for: a surface; what gets from a lamp; or the next thing that is light and no surface, for a ray that was
 // turned, or for one that still goes as the eye sent it.
 const int RA_SURFACE = 0, RA_LAMP = 1, RA_LAYER = 2, RA_STRAIGHT = 3;
+// The lamp that casts shadows, by its place among them, or -1.
+uniform int raShade;
+// How far on its way to that lamp something may stand before a place, if that is where shadows are, and less than nothing if it
+// is not: in a square across the light, 'extent' metres each way from the origin, and as deep above it as under it. The light that
+// clear bodies gather knows no such box: its extent is told as none.
+vec3 raRightOf(vec3 l) { vec3 right = vec3(l.z, 0., -l.x); float long_ = length(right); return long_ > 0. ? right / long_ : vec3(1., 0., 0.); }
+float raReach(vec3 p, vec3 l, float extent) {
+  if (extent == 0.) return RA_FAR;
+  vec3 right = raRightOf(l);
+  float deep = 4. * extent + 10., high = dot(p, l);
+  return max(max(abs(dot(p, right)), abs(dot(p, cross(l, right)))) - extent, abs(high) - deep) <= 0. ? deep - high : -1.;
+}
+#ifdef RA_SOFT
+  // Whether anything that casts is within the width of the edge of a ray to the lamp.
+  const int RA_NEAR = -1;
+  const int RA_PLACES = 64;
+  // How much nearer to the lamp the plane of a face through a point is, for each metre to the right and up across the light. A
+  // face that the light but grazes is taken for a less steep one.
+  vec2 raSlope(vec3 face, vec3 l) {
+    vec3 right = raRightOf(l);
+    float falls = dot(face, l);
+    vec2 slope = -vec2(dot(face, right), dot(face, cross(l, right))) / (falls < 0. ? min(falls, -1e-6) : max(falls, 1e-6));
+    return slope * (20. / max(length(slope), 20.));
+  }
+  // One of the places around a point of a surface where the lamp is looked for: in the plane of that surface, and a little nearer
+  // to the lamp by how far aside it is. The disc is as full everywhere.
+  vec3 raAsked(int k, vec3 p, vec3 l, vec2 slope, vec2 box) {
+    vec3 right = raRightOf(l);
+    float far = box.y * sqrt((float(k) + .5) / float(RA_PLACES)), turn = 2.399963229728653 * float(k);
+    vec2 at = far * vec2(cos(turn), sin(turn));
+    return p + right * at.x + cross(l, right) * at.y + l * (dot(slope, at) + far / 16. + 8e-6 * (4. * box.x + 10.));
+  }
+#endif
 #ifdef RA_LAYERS
 // Where what a ray goes through starts, four texels each, the tree over it, for the rays that were turned, how much of it there
 // is, and the tree over what of it is no square that faces the picture; and the moment.
@@ -427,6 +460,11 @@ bool raNext(float t, int item, RaHit last, RaHit other) { return (t > last.t || 
 bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, out vec3 left) {
   int stack[RA_DEEP], top = 1, again = -1, count = raMany.x;
   bool shade = asks == RA_LAMP;
+  #ifdef RA_SOFT
+    float wide = asks == RA_NEAR ? raGet(raFrom.w + 4 * raShade + 3).y : 0.;
+  #else
+    const float wide = 0.;
+  #endif
   stack[0] = raFrom.y;
   vec3 by = raBy(r.along);
   float from = low, past = low;
@@ -449,7 +487,7 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
     if (again < 0) {
       int node = stack[--top];
       vec4 a = raGet(node), b = raGet(node + 1);
-      if (!raBoxed(a, b, r.from, by, past, h.t)) continue;
+      if (!raBoxed(a - wide, b + wide, r.from, by, past, h.t)) continue;
       int link = int(a.w), many = int(b.w);
       if (many <= 0) {
         bool back = r.along[-many] < 0.;
@@ -545,6 +583,14 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
     #endif
     RaSolid s = raSolid(again);
     again = -1;
+    #ifdef RA_SOFT
+      if (asks == RA_NEAR) {
+        // No solid without a hollow stands before a face of its own, nor is it met from within if it shows its outside alone.
+        if ((s.flags & RA_CASTS) == 0 || s.id == r.own && s.shape != RA_MESH && s.shape != RA_ARROW && (r.side < 0 || (s.flags & (RA_BOTH | RA_GLASS)) == 0)) continue;
+        h.solid = s.id;
+        return true;
+      }
+    #endif
     if (shade && (s.flags & RA_CASTS) == 0) continue;
     bool tints = shade && (s.flags & RA_GLASS) != 0;
     RaHit next = h;
@@ -805,11 +851,10 @@ void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, v
     float slant = cosine > 0. ? cosine : 1.;
     vec3 level = cosine > 0. ? n : smooth_, falls = vec3(dot(level, l));
     if (a.y > 0. && (s.flags & RA_RECEIVES) != 0) {
-      if (dot(l, face) < 0. && (s.flags & RA_CASTS) != 0) falls = vec3(0.);
       #ifdef RA_GATHERED
-      else if (a.z > 0.) falls = raGathered(h.point, level, l) * left;
+      if (a.z > 0.) falls = raGathered(h.point, level, l) * left; else
       #endif
-      else falls *= left;
+      falls *= left;
     }
     if (cosine > 0.) sum += raSends(f, l) * power * falls;
     if (sent > 0.) over += power * falls * (sent / max(slant, 1e-9));
@@ -908,8 +953,6 @@ const float RA_FAINT = 5e-5;
 RaPath raPaths[RA_PATHS];
 int raCount;
 void raAdd(RaPath p) { if (p.left > 0 && raMost(p.worth) > RA_FAINT && raCount < RA_PATHS) raPaths[raCount++] = p; }
-// The lamp that casts shadows, by its place among them, or -1.
-uniform int raShade;
 /**
  * The light that comes to 'eye' along a ray, from 'low' to 'high'. What it meets first is 'first' where that is 'given', and is
  * told by it otherwise; 'only' asks for no more than that. 'pixel' is what its facets are moved by. Nothing comes, and 'hole'
@@ -941,6 +984,13 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
   #ifdef RA_LAYERS
     raWater = RA_FAR;
   #endif
+  vec4 box = raShade >= 0 ? raGet(raFrom.w + 4 * raShade + 3) : vec4(0.);
+  #ifdef RA_SOFT
+    // Which of the places around a point is next asked whether it sees the lamp, and what the others got of it.
+    int spot = 0;
+    vec3 got = vec3(0.), point = vec3(0.);
+    vec2 slope = vec2(0.);
+  #endif
   #ifdef RA_SQUARES
     // The list of the place of the picture that the eye looks through, four of them in a texel, and which of it comes next.
     ivec2 cell = clamp(ivec2(raSpot * vec2(raPlaces.yz)), ivec2(0), raPlaces.yz - 1);
@@ -952,7 +1002,10 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
     if (asks == RA_SURFACE) { p = raPaths[--raCount]; ask = p.ray; }
     bool seen = p.far == 0., met = first.solid >= 0;
     RaHit found = first;
-    vec2 reach = seen && asks != RA_LAMP ? vec2(low, high) : vec2(0., RA_FAR);
+    vec2 reach = asks == RA_LAMP ? vec2(0., raReach(ask.from, ask.along, box.x)) : seen ? vec2(low, high) : vec2(0., RA_FAR);
+    #ifdef RA_SOFT
+      if (asks == RA_NEAR) reach = vec2(-box.y * length(slope), RA_FAR);
+    #endif
     #ifdef RA_LAYERS
       if (asks > RA_LAMP && h.solid >= 0) reach.y = h.t;
     #endif
@@ -1049,13 +1102,23 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
       bool entering = dot(p.ray.along, h.outward) < 0.;
       if (raShade >= 0 && p.fan == 0 && (flags & RA_RECEIVES) != 0 && (entering || (flags & RA_GLASS) == 0)) {
         vec3 l = raGet(raFrom.w + 4 * raShade + 1).xyz, face = entering ? h.outward : -h.outward;
-        if (dot(l, face) >= 0. || (flags & RA_CASTS) == 0) {
-          ask = RaRay(h.point + face * raStep(h.point), l, h.solid, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
-          asks = RA_LAMP;
-          continue;
-        }
+        // It leaves on the side of the lamp: a face that looks away from it, and is shaded as a part of something round or by
+        // its relief, is not in its own shade.
+        ask = RaRay(h.point + (dot(l, face) < 0. ? -face : face) * raStep(h.point), l, h.solid, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
+        asks = RA_LAMP;
+        #ifdef RA_SOFT
+          asks = RA_NEAR; spot = 0; got = vec3(0.); point = ask.from; slope = raSlope(face, l);
+        #endif
+        continue;
       }
     }
+    #ifdef RA_SOFT
+      if (asks == RA_LAMP || asks == RA_NEAR && met) {
+        if (asks == RA_LAMP) { got += left; spot++; }
+        if (spot < RA_PLACES) { ask = RaRay(raAsked(spot, point, ask.along, slope, box.xy), ask.along, -1, 0, -1); asks = RA_LAMP; continue; }
+        left = got / float(RA_PLACES);
+      }
+    #endif
     asks = RA_SURFACE;
     RaSolid s = raSolid(h.solid);
     RaMatter m;
