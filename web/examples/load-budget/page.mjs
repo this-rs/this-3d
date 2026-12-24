@@ -136,7 +136,7 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
       // The time that was slept is all there at the first frame back.
       last = was; const from = ticks; requestAnimationFrame(frame);
       const after = await collect(seen);
-      return {slept: after[0].interval, first: after[0].steps, ticks: ticks - from, rush: rush(after), work: after[0].work, after: figures(after.slice(-40))};
+      return {slept: after[0].interval, first: after[0].steps, ticks: ticks - from, rush: rush(after), work: after[0].work, tick: after[0].tick, submit: after[0].submit, after: figures(after.slice(-40))};
     },
     /** Notes every frame from now on, and when the page is hidden and shown, for whoever sends it to the background; `back` tells what came of it. */
     leave() {

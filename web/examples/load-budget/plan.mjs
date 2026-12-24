@@ -1,21 +1,24 @@
-// All that a profile asks of a page, one thing after the other: every axis at one, two and four times, then one load that is
-// asked too much, sleeps and loses its context, then the same one opened and closed until nothing should grow any more.
+// All that a profile asks of a page, one thing after the other: every axis at one, two and four times, three rounds of it, of
+// which each figure is the middle one; then one load that is asked too much, sleeps and loses its context, then the same one opened and closed until nothing should grow any more.
 import {SCALES} from './corpus.mjs';
 import {AXES, COUNT, openLoad} from './loads.mjs';
-import {curveOf, growth} from './measure.mjs';
+import {curveOf, growth, middleOf} from './measure.mjs';
 
 /** `bench` is what the page offers; `tell` hears of what is under way. */
-export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES, frames = 300, warm = 240, width = 1280, height = 720, quality = 'standard', fault = {}, trouble = {}, cycles = 10} = {}, tell = () => {}) {
+export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES, rounds = 3, frames = 300, warm = 240, width = 1280, height = 720, quality = 'standard', fault = {}, trouble = {}, cycles = 10} = {}, tell = () => {}) {
   const report = {size: [width, height], quality}, asked = {width, height, quality, fault};
-  for (const axis of axes) {
-    report[axis] = {};
-    for (const scale of scales) {
-      tell(`${axis} ${scale}`);
-      const {start, picture} = await bench.open(axis, scale, asked), {early, interval, tick, submit, work, graphics, held} = await bench.steady(frames, warm);
-      report[axis][scale] = {count: COUNT(axis, scale), start, picture, early, interval, tick, submit, work, graphics, held};
-      await bench.close();
-    }
+  const seen = {};
+  for (let round = 0; round < rounds; round++) for (const axis of axes) for (const scale of scales) {
+    tell(`${axis} ${scale}`);
+    const {start, picture} = await bench.open(axis, scale, asked);
+    // The very first opening is that of a browser that has just started, with what the browser takes by itself told beside it.
+    report.cold ??= {context: bench.context ?? null, start, picture};
+    // What a page runs often is compiled during the first round.
+    const {early, interval, tick, submit, work, graphics, held} = await bench.steady(frames, round ? Math.min(60, warm) : warm);
+    ((seen[axis] ??= {})[scale] ??= []).push({count: COUNT(axis, scale), start, picture, ...(round ? {} : {early}), interval, tick, submit, work, graphics, held});
+    await bench.close();
   }
+  for (const axis of axes) report[axis] = Object.fromEntries(scales.map(scale => { const all = seen[axis][scale], {early, ...first} = all[0]; return [scale, {...middleOf([first, ...all.slice(1)]), early, rounds: all.map(({work, tick}) => [tick.p95, work.p95, work.p99])}]; }));
   report.curve = curveOf(report, axes);
   if (trouble) {
     const {axis = 'bodies', scale = 2, stall = 60, stalled = 45, asleep = 4000, lost = 600, quiet = 180, seen} = trouble;

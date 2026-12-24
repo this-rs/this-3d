@@ -146,6 +146,16 @@ export function judge(report,{name,hardware,fixedAt,budget},{matches=true}={}){
     // How near the limits it came: the closest first.
     closest:checks.filter(({verdict})=>verdict==='within').map(({path,limit,value})=>({path,limit,value,share:limit?value/limit:0})).sort((a,b)=>b.share-a.share).slice(0,8)};
 }
+/**
+ * The middle of several reports of one thing, figure by figure: a round that a busy machine spoiled weighs nothing, and one that
+ * lacks a figure takes it from them all. What is not a figure is that of the first.
+ */
+export function middleOf(reports){
+  const [first]=reports;
+  if(reports.some(isLimit))return reports.every(isLimit)?[...reports].sort((a,b)=>a-b)[Math.floor(reports.length/2)]:null;
+  if(first===null||typeof first!=='object'||reports.some(report=>report===null||typeof report!=='object'))return first;
+  return Object.fromEntries(Object.keys(first).map(key=>[key,middleOf(reports.map(report=>report[key]??null))]));
+}
 /** How much more four times the load costs than one: `{axis: {tick, submit, graphics}}`, each a ratio of middles; what is too short for the clock is left out. */
 export function curveOf(report,axes){
   const rows=axes.filter(axis=>report[axis]?.[1]&&report[axis][4]).map(axis=>[axis,Object.fromEntries(['tick','submit','graphics'].flatMap(what=>{

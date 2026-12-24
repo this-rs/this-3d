@@ -86,7 +86,7 @@ jobs:
           node scripts/load-profiles.mjs web webkit --gpu --profile=web-m1-safari --out=load || failed=1
           node scripts/load-profiles.mjs desktop --profile=desktop-m1 --out=load || failed=1
           # A gate that passes everything would be worth nothing: a slow tick, and what is not released.
-          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --fault=slow --expect=fail > /dev/null || failed=1
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
           exit $failed
       - uses: actions/upload-artifact@v4

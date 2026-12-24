@@ -20,11 +20,13 @@
 <script type="module">
 // The names of the package are given by who serves the page: an import map, or a bundler.
 const asked = new URLSearchParams(location.search), instrument = asked.get('ledger'), ledger = instrument ? (await import(instrument)).watchWebGL() : null;
+// What a browser that has just started takes for its own first context, before anything of the engine is there.
+const since = performance.now(), first = document.createElement('canvas').getContext('webgl2'); first?.getParameter(first.VERSION); const context = first ? performance.now() - since : null; first?.getExtension('WEBGL_lose_context')?.loseContext();
 const {cycle, openRun} = await import('./page.mjs'), {AXES, COUNT} = await import('./loads.mjs'), canvases = [...document.querySelectorAll('canvas')];
 /** As many canvases as an axis draws on, of the size that each has. */
 const show = (axis, scale, {width = 1280, height = 720} = {}) => canvases.forEach((canvas, k) => { const several = axis === 'worlds', on = several ? k < scale : k === 0; canvas.hidden = !on; Object.assign(canvas.style, {width: (several ? width / 2 : width) + 'px', height: (several ? height / 2 : height) + 'px'}); });
 let run = null;
-window.bench = {ready: true, ledger,
+window.bench = {ready: true, ledger, context,
   async open(axis, scale, options = {}) { show(axis, scale, options); run = await openRun(axis, scale, canvases, {...options, ledger}); return {start: run.start, picture: run.picture, count: COUNT(axis, scale)}; },
   steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: (...told) => run.sleep(...told), lose: (...told) => run.lose(...told), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
   /** What the world is after its ticks, for who compares it with one that nobody drew. */

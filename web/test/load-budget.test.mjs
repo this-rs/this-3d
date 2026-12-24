@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
 import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
-import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, weigh} from '../examples/load-budget/measure.mjs';
+import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, weigh} from '../examples/load-budget/measure.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
 const named={profile:'synthetic clock, no hardware',fixedAt:'2026-12-21'};
@@ -204,4 +204,13 @@ test('the budgets of a server are all measured, and the gate sees a slow tick an
   ok(kept.exceeded.some(({path,value})=>path==='cycles.worlds'&&value===4),JSON.stringify(kept.exceeded));
   equal(slow.status,1);
   for(const path of ['bodies.4.tick.p95','worlds.1.tick.p99'])ok(slow.exceeded.some(row=>row.path===path&&row.value>=25),path);
+});
+
+test('of three rounds the middle figure is told, whichever round it is of; one that is missing from a round is missing',()=>{
+  const round=(p95,p99,graphics,start)=>({count:24,start,tick:{p50:1,p95,p99},graphics:graphics===undefined?'unsupported':{p50:graphics}});
+  deepEqual(middleOf([round(2,30,3,900),round(9,4,5,80),round(3,5,4,90)]),round(3,5,4,90));
+  deepEqual(middleOf([round(1,2,undefined,1),round(1,2,undefined,1),round(1,2,undefined,1)]).graphics,'unsupported');
+  const {tick,start}=middleOf([round(1,2,3,4),{...round(1,2,3,4),tick:{p50:1,p99:2}},round(1,2,3,4)]);
+  deepEqual([tick,start],[{p50:1,p95:null,p99:2},4]);
+  equal(middleOf([7]),7);
 });

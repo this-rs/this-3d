@@ -3,7 +3,7 @@
 //   node scripts/load-profiles.mjs headless [--profile=headless-…]
 //   node scripts/load-profiles.mjs web [blink] [gecko] [webkit] [--gpu] [--profile=web-…]
 //   node scripts/load-profiles.mjs desktop [--profile=desktop-…]
-//   … [--axis=bodies,cells|none] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
+//   … [--axis=bodies,cells|none] [--rounds=3] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
 //
 // `desktop` is an application of its own that shows the page in the view of its system: `examples/load-budget/shell`, on a Mac.
 // Prints a report for each run, with the machine, the commit and what the profile says of it (`examples/load-budget/profiles.mjs`).
@@ -67,7 +67,7 @@ function close(report) {
   console.log(tidy(row));
   if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), tidy(row) + '\n'); }
 }
-const plan = {...(told('axis') ? {axes: told('axis') === 'none' ? [] : told('axis').split(',')} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
+const plan = {...(told('axis') ? {axes: told('axis') === 'none' ? [] : told('axis').split(',')} : {}), ...(told('rounds') ? {rounds: Number(told('rounds'))} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
 /** Follows a page that runs the plan by itself, and what its processes hold meanwhile. */
 async function follow(ask) {
   const memory = {};
@@ -84,7 +84,7 @@ async function follow(ask) {
 try {
   install();
   if (kind === 'headless') {
-    const text = run(process.execPath, ['--expose-gc', join(installed, 'web/examples/load-budget/run.mjs'), ...(fault ? ['--fault=' + fault] : []), ...(told('axis') ? ['--axis=' + told('axis')] : [])], project);
+    const text = run(process.execPath, ['--expose-gc', join(installed, 'web/examples/load-budget/run.mjs'), ...(fault ? ['--fault=' + fault] : []), ...['axis', 'rounds'].flatMap(name => told(name) ? [`--${name}=${told(name)}`] : [])], project);
     close(JSON.parse(text));
   } else if (rest.includes('--serve')) {
     const {origin} = await serve();
