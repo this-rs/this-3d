@@ -110,6 +110,9 @@ own WebAssembly instance, the bodies at 4×), and a `headless` profile holds tha
   processor, its cores, its memory, its Node, the browser and what draws there, as the report has
   them, and not as they were asked for. Anything less is `unqualified`: the figures are
   printed and nothing is claimed.
+- The report that is kept (`--out`) has every figure as it was measured: held to the same limits again,
+  it is judged the same. What is printed is rounded, for reading. The profile of a server was judged on
+  rounded figures until 24 December 2026: a tick of 1.5004 ms would have passed for 1.5.
 - A command that is given a profile ends with 0 once it passes, 1 when it fails, 2 when it is
   not qualified: a job is not green for having measured something else. `--elsewhere` takes any
   machine, to look for a failure alone.

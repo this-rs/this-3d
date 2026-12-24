@@ -14,7 +14,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {judge, qualificationExit} from '../examples/load-budget/measure.mjs';
+import {judge, qualificationExit, readable, written} from '../examples/load-budget/measure.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 import {machine, resident} from '../support/machine.mjs';
 import {LEDGER, openConsumer, run} from './support/consumer.mjs';
@@ -29,13 +29,13 @@ if (expected && (!profile || !['slow', 'kept'].includes(fault))) throw new Error
 
 const consumer = openConsumer('load', {three: kind !== 'headless'}), {staging, project, installed} = consumer, page = consumer.path('web/examples/load-budget/index.html'), instrument = LEDGER, serve = heard => consumer.serve(page, heard);
 
-const tidy = value => JSON.stringify(value, (_, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(1000 * v) / 1000 : v, 1), verdicts = [];
-/** Says what came out, holds it to the profile and keeps it. */
+const verdicts = [];
+/** Says what came out, holds it to the profile and keeps it, every figure as it was. */
 function close(report) {
   const here = {...machine(), platform: process.platform, arch: process.arch}, row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
   if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, engine: row.engine, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
-  console.log(tidy(row));
-  if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), tidy(row) + '\n'); }
+  console.log(readable(row));
+  if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), written(row) + '\n'); }
 }
 const plan = {...(told('axis') ? {axes: told('axis') === 'none' ? [] : told('axis').split(',')} : {}), ...(told('rounds') ? {rounds: Number(told('rounds'))} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
 /** Follows a page that runs the plan by itself, and what its processes hold meanwhile. */

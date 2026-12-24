@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
 import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
-import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, weigh} from '../examples/load-budget/measure.mjs';
+import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, readable, weigh, written} from '../examples/load-budget/measure.mjs';
 import {runParallel} from '../examples/load-budget/parallel.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
@@ -190,6 +190,15 @@ test('a profile fails on one limit, and claims nothing that it has not measured 
   deepEqual(curveOf({bodies:{1:{tick:{p50:2}},4:{tick:{p50:9},graphics:'unsupported'}},cells:{1:{tick:{p50:0}},4:{tick:{p50:1}}}},['bodies','cells','rigs']),{bodies:{tick:4.5}});
 });
 
+test('a report that was kept is judged again as it was, to the last figure', () => {
+  const profile = {name: 'one', hardware: 'a machine that is named', fixedAt: '2026-12-24', budget: {rigs: {1: {tick: {p95: 1.5}}}, cycles: {heapGrowth: 60_000}}}, judged = report => judge(report, profile, {matches: true});
+  for (const [p95, heapGrowth, verdict] of [[1.5004, 10, 'fail'], [1.5, 10, 'pass'], [1.4999999, -2.5, 'pass'], [NaN, 10, 'fail'], [Infinity, 10, 'fail'], [null, 10, 'unqualified']]) {
+    const report = {rigs: {1: {tick: {p95}}}, cycles: {heapGrowth}}, told = judged(report); equal(told.verdict, verdict, String(p95));
+    deepEqual(judged(JSON.parse(written(report))), told, `${p95}, once it was written and read`);
+  }
+  // What is printed for people is not for that: over its limit, it is printed as if it were not.
+  equal(judged(JSON.parse(readable({rigs: {1: {tick: {p95: 1.5004}}}, cycles: {heapGrowth: 10}}))).verdict, 'pass');
+});
 test('the budgets of a server are all measured, and the gate sees a slow tick and a world that is kept',()=>{
   for(const [name,profile] of Object.entries(PROFILES)){
     equal(profile.name,name);ok(['headless','web','desktop'].includes(profile.kind)&&limitsOf(profile.budget).length>(name==='web-ci'?10:40)&&typeof profile.matches==='function',name);

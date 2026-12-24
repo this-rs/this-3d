@@ -8,7 +8,7 @@ import {cpus, totalmem} from 'node:os';
 import {createWorld} from '@this-rs/3d/world';
 import {SCALES, corpusCounts, loadCorpus} from './corpus.mjs';
 import {AXES, COUNT, openLoad} from './loads.mjs';
-import {curveOf, gate, growth, judge, ledger, measureLoad, measureResidency, measureRun, middleOf, qualificationExit} from './measure.mjs';
+import {curveOf, gate, growth, judge, ledger, measureLoad, measureResidency, measureRun, middleOf, qualificationExit, written} from './measure.mjs';
 import {runParallel} from './parallel.mjs';
 import {PROFILES} from './profiles.mjs';
 
@@ -51,5 +51,5 @@ report.memory = {resident: process.memoryUsage().rss};
 // The same worlds, each in a thread of its own.
 if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks});
 if (profile) report.verdict = judge(report, profile, {matches: profile.matches(machine)});
-console.log(JSON.stringify(report, (_, value) => typeof value === 'number' && !Number.isInteger(value) ? Math.round(1000 * value) / 1000 : value, 1));
+console.log(written(report));
 if (profile) process.exitCode = qualificationExit([report.verdict], {qualify: true});

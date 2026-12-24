@@ -6,7 +6,16 @@ const isNamed=value=>typeof value==='string'&&value.trim().length>0;
 const isDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 // A slope may go down. Nothing else that is measured here can be less than nothing.
 const SLOPES=new Set(['heapGrowthPerCycle','cycles.heapGrowth','cycles.residentGrowth','cycles.wasmGrowth','cycles.objectsGrowth','cycles.bufferGrowth']);
-const amiss=(value,path)=>typeof value!=='number'?'not-measured':!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null;
+const NO_NUMBER=/^(?:NaN|-?Infinity)$/;
+const amiss=(value,path)=>typeof value==='string'&&NO_NUMBER.test(value)?'invalid':typeof value!=='number'?'not-measured':!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null;
+
+/**
+ * A report as text. The one that is kept has every figure as it was, so that whoever holds it to the same limits finds the same:
+ * 1.5004 for a limit of 1.5 is over it, and 1.5 is not. What is no number is told by its name, which JSON has none for.
+ */
+export const written=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isFinite(value)?String(value):value,1);
+/** The same for whoever reads it, to three places: nothing is to be judged by it. */
+export const readable=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isInteger(value)?Math.round(1000*value)/1000:value,1);
 
 /** What a checkpoint weighs: its bytes as they are, the rest of it as text. Written as text, a byte would weigh ten. */
 export function weigh(checkpoint){
