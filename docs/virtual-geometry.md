@@ -88,12 +88,65 @@ with a locked border, an error for each, two passes against what is hidden, a bu
 
 ## What was measured
 
-{MESURES}
+**A field of a billion triangles** (`web/examples/billion`: 501 things, 1,001,157,120 triangles in
+place, 9,998,272 of them unlike one another, 185 MB), on an Apple M1 of GitHub (macOS 26.7.3, a virtual
+machine), along a walk of six seconds:
+
+| | 1280 × 720 | 1920 × 1080 | 3840 × 2160 |
+| --- | --- | --- | --- |
+| Natively, through Metal: ms a frame, when none waits for a screen | 5.3 | 7.9 | 17.8 |
+| Chrome 159: pictures a second on the screen; ms a frame when none waits | 60; 3.6 | 60; 5.5 | 41; 11.4 |
+| Firefox 162: pictures a second on the screen | 58 | 60 | 58 |
+| Triangles that are drawn, on the average | 199,000 | 308,000 | 627,000 |
+
+The first walk in a page is not as even, 51 pictures a second in Chrome: programs are made ready
+while it goes on. Loading and making ready took 4.2 s in Chrome from this machine's own disk, and 8.6 s in
+Firefox. With an error of a quarter of a pixel, 574,000 triangles are drawn and the walk keeps 59
+pictures a second. Safari 27.2 has WebGPU, and gives no graphics processor to a page on this
+virtual machine: no number is known for it.
+
+**The same field in other engines**, on the same machine in Chrome, at 1280 × 720. They have nothing
+that cuts surfaces: each thing was given to them as seven whole meshes, the levels of the same
+cut, 266 MB, and for each the coarsest is taken whose error is no more than a pixel.
+
+| | With levels made for them: pictures a second; ms a frame | Every triangle |
+| --- | --- | --- |
+| this-3d | 60; 3.6, with 199,000 triangles | the same: it is what a surface is given as |
+| Three 188 | 57.5; 10.8 (WebGL), 9.9 (WebGPU), with 4,442,000 triangles | 5 (WebGL), 7 (WebGPU) |
+| Babylon 9.40 | 60; 7.4, 10.2 | 7, 9 |
+| PlayCanvas 2.25 | 60; 7.4, 7.8 | 8, 9 |
+
+So on this field nobody loses a picture who prepares levels: an M1 draws four million triangles
+in time. What is won is half of the frame or more for something else, and that nobody has to
+prepare anything, whatever the size of a single surface. `experiments/engines` has all of it.
+
+**The picture**, against 36 rays of the tracer to a pixel through every triangle of a stone of
+145,000. What a pixel is off by on the average, of 255:
+
+| How far, in its own size | 2.6 | 5 | 10 | 20 | 40 |
+| --- | --- | --- | --- | --- | --- |
+| Every triangle drawn, one ray to a pixel | 0.6 | 1.7 | 3.6 | 6.3 | 8.4 |
+| An error of half a pixel | 0.6 | 2.0 | 3.2 | 4.3 | 4.7 |
+| An error of one pixel | 1.4 | 2.9 | 3.8 | 4.6 | 3.9 |
+
+From afar fewer triangles are nearer to the truth than all of them: what is smaller than a pixel is
+lit as its mean, where a single ray meets one bump or another. The outline is nowhere further
+than one pixel from that of the whole surface. On a walk towards the stone, of 0.4 % a step, no patch of
+8 × 8 pixels changes at once by more than the walk changes some patch where every triangle is
+drawn: 5.6 and 4.9 of 255 at the most.
+
+**The cut**, on four processors of a Xeon 6975P-C:
+
+| Triangles | Time | Memory at the most, the source with it | File |
+| --- | --- | --- | --- |
+| 1,002,252 | 6.2 s | 179 MB | 18.7 MB |
+| 10,002,828 | 66 s | 1.4 GB | 183 MB |
+| 49,988,172 | 331 s | 6.6 GB | 916 MB |
 
 ## Limits
 
-- **WebGPU only**: Chrome, Edge, Safari 26 and Firefox 141 and later have it. Where there is none, a
-  scene of Three stays what there is.
+- **WebGPU only**, with eight storage buffers to a program. Where there is none, a scene of Three
+  stays what there is.
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
