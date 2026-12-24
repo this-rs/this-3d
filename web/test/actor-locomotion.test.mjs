@@ -1,6 +1,7 @@
 import test from 'node:test';
 import {deepEqual,equal,ok} from 'node:assert/strict';
 import {PhysicsWorld} from '@this-rs/3d/physics';
+import {createWorld} from '@this-rs/3d/world';
 import {resolveCinematicCamera} from '@this-rs/3d/cinematic';
 import {solveTwoBoneIk} from '@this-rs/3d/inverse-kinematics';
 import {DT,GAP,HALF,SKIN,TOLERANCE,about,near,random,slab,sole,step,world} from '../support/actor-fixture.mjs';
@@ -336,4 +337,23 @@ test('at the level of the host: raised ground, the border of a terrain, a body b
     const crate=yard.getRigidPose('crate').position[0];
     ok(pushes?crate>1.6:Math.abs(crate-1.2)<1e-3&&blocked>60,`pushes ${pushes}: crate at ${crate}, blocked ${blocked}`);
   }
+});
+
+test('while it looks for its way an actor asks the backend about a place once, whatever stands around it',async()=>{
+  const {default:backend}=await import('@dimforge/rapier3d-compat'), {loadCorpus}=await import('../examples/load-budget/corpus.mjs');
+  const world=await createWorld(loadCorpus(1)), own=backend.Collider.prototype.projectPoint, walkers=['walker-0','walker-1'];
+  let asked=0,again=0,seen=new Set();
+  backend.Collider.prototype.projectPoint=function(place,...rest){
+    const key=[this.handle,...['x','y','z'].map(axis=>Object.is(place[axis],-0)?'-0':place[axis])].join(':');
+    asked++;if(seen.has(key))again++;seen.add(key);
+    return own.call(this,place,...rest);
+  };
+  try{
+    for(let tick=0;tick<200;tick++){
+      seen=new Set();
+      world.step(walkers.map((actor,n)=>({actor,observedAt:world.tick,move:[.99*Math.cos(tick/40+n),.99*Math.sin(tick/40+n)]})));
+    }
+    equal(again,0);
+    ok(asked>2000&&asked<200*100,asked+' questions in 200 ticks');
+  }finally{backend.Collider.prototype.projectPoint=own;world.dispose();}
 });

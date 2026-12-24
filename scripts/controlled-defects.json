@@ -21642,6 +21642,118 @@
    "fails": [
     "trouble.sleep.first 8 > 5"
    ]
+  },
+  {
+   "id": "zone-reach-of-a-capsule-is-its-radius",
+   "issue": 178,
+   "why": "A capsule reaches a zone by its radius alone: one that lies towards it goes in unseen.",
+   "file": "web/src/rigid-admission.js",
+   "find": "if(shape.kind==='capsule')return shape.radius+shape.halfHeight;",
+   "replace": "if(shape.kind==='capsule')return shape.radius;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-reach-forgets-where-a-part-is",
+   "issue": 178,
+   "why": "A body reaches a zone as if its parts were all in its middle.",
+   "file": "web/src/rigid-admission.js",
+   "find": "Math.max(most,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius(part.shape))",
+   "replace": "Math.max(most,enclosingRadius(part.shape))",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-asks-about-everybody",
+   "issue": 178,
+   "why": "Every zone asks the backend about every body, at every tick.",
+   "file": "web/src/world.js",
+   "find": ">pair.reach**2)return false;",
+   "replace": ">Infinity)return false;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-looks-where-a-body-was",
+   "issue": 178,
+   "why": "Where a body is, for a zone, is read once for all.",
+   "file": "web/src/world.js",
+   "find": "if(at.look!==look){body.translation(at);at.look=look;}",
+   "replace": "if(!at.look){body.translation(at);at.look=look;}",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "sensor is traversable and reports only matched committed overlaps, with exact journal and replay"
+   ]
+  },
+  {
+   "id": "backend-size-kept",
+   "issue": 178,
+   "why": "The backend keeps the vector of each new size of a box.",
+   "file": "web/src/physics.js",
+   "find": "coSetHalfExtents(collider.handle,raw);}finally{raw.free();}",
+   "replace": "coSetHalfExtents(collider.handle,raw);}finally{}",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "backend-state-kept",
+   "issue": 178,
+   "why": "The backend keeps what each saved state was read into.",
+   "file": "web/src/physics.js",
+   "find": "return RAPIER.World.fromRaw(raw);}finally{raw?.free();pipeline.free();}",
+   "replace": "return RAPIER.World.fromRaw(raw);}finally{}",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "backend-every-vector-watched",
+   "issue": 178,
+   "why": "The garbage collector is told of every vector that goes to the backend.",
+   "file": "web/src/unwatched.js",
+   "find": "SMALL.test(String(release))?unwatched:new Registry(release)",
+   "replace": "new Registry(release)",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
+  },
+  {
+   "id": "backend-registry-not-given-back",
+   "issue": 178,
+   "why": "The page is left with the registry that watches nothing small.",
+   "file": "web/src/physics.js",
+   "find": "\nwatchAgain();\n",
+   "replace": "\n",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
   }
  ]
 }

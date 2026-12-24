@@ -36,8 +36,6 @@ const PROGRESS=.7;
 // Things are looked for this far around the capsule, beyond its own motion.
 const NEIGHBOUR=.5;
 const UP=Object.freeze({x:0,y:1,z:0}),ZERO=Object.freeze({x:0,y:0,z:0});
-// Where the backend writes the closest point it is asked for: read at once, a hundred times a tick, and never kept.
-const SEEN={point:{x:0,y:0,z:0},isInside:false};
 
 const plus=(a,b)=>({x:a.x+b.x,y:a.y+b.y,z:a.z+b.z});
 const minus=(a,b)=>({x:a.x-b.x,y:a.y-b.y,z:a.z-b.z});
@@ -64,7 +62,7 @@ function tick(physics,actor,at,reach,filter){
   for(const collider of found){
     if(collider.handle===own||collider.isSensor()||filter&&!filter(collider))continue;
     const type=collider.shapeType(),body=collider.parent(),peer=physics.petOf(collider);
-    near.push({collider,peer,
+    near.push({collider,peer,asked:[],
       // A solid has one feature near a place and an inside; a mesh is a sheet,
       // with several features and no inside.
       mesh:type===TriMesh||type===HeightField||type===Polyline||type===Compound||type===Voxels,
@@ -76,13 +74,22 @@ function tick(physics,actor,at,reach,filter){
   return {physics,actor,near,half:actor.height-actor.radius-STANDING_GAP,tie:Math.max(TIE,3e-7*Math.max(Math.abs(at.x),Math.abs(at.y),Math.abs(at.z)))};
 }
 
+// The point of a collider that is closest to a place, in single precision. Nothing moves while an actor looks for its way, and it looks from
+// the same places again and again: three times out of five the answer is there, to the last bit, sign of a zero included.
+function closest({collider,asked},x,y,z){
+  for(let i=asked.length-1;i>=0;i--){const one=asked[i];if(Object.is(one.y,y)&&Object.is(one.x,x)&&Object.is(one.z,z))return one;}
+  const {point,isInside}=collider.projectPoint({x,y,z},false),one={x,y,z,point,isInside};
+  asked.push(one);
+  return one;
+}
+
 // The distance between the capsule at `at` and one collider, and the direction
 // straight away from it. Along the axis of the capsule the distance to a solid
 // is convex, so its least is at an end unless the solid is beside the axis.
 function apart({actor,half},thing,at){
   const x=Math.fround(at.x),z=Math.fround(at.z);
   const from=v=>{
-    const y=Math.fround(at.y+v),{point,isInside}=thing.collider.projectPoint({x,y,z},false,SEEN),side=isInside&&!thing.mesh?-1:1;
+    const y=Math.fround(at.y+v),{point,isInside}=closest(thing,x,y,z),side=isInside&&!thing.mesh?-1:1;
     const away={x:(x-point.x)*side,y:(y-point.y)*side,z:(z-point.z)*side},distance=size(away);
     return {v,gap:distance*side-actor.radius,normal:distance>1e-9?times(away,1/distance):UP,level:clamp(point.y-at.y,-half,half)};
   };
@@ -157,10 +164,11 @@ function first(t,at,motion,among=t.near){
 // How far a sphere at `centre` comes down before it touches one collider, and
 // the normal there; or null. As in meet(), on a solid no step goes past the
 // touch, and one is enough on a plane. `gap` is negative when it is already in it.
-function touch({tie},{collider,mesh},centre,radius,reach){
+function touch({tie},thing,centre,radius,reach){
+  const {mesh}=thing;
   const longest=mesh?stride(radius):Infinity;
   for(let i=0,gap=0;i<48;i++){
-    const at={x:centre.x,y:Math.fround(centre.y-gap),z:centre.z},{point,isInside}=collider.projectPoint(at,false,SEEN),side=isInside&&!mesh?-1:1;
+    const at={x:centre.x,y:Math.fround(centre.y-gap),z:centre.z},{point,isInside}=closest(thing,at.x,at.y,at.z),side=isInside&&!mesh?-1:1;
     const away=times(minus(at,point),side),distance=size(away),left=distance*side-radius,facing=away.y/distance,here=centre.y-at.y;
     if(facing>1e-4){
       // Near enough, or square on a solid: the last step needs no look.
