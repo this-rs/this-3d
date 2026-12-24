@@ -2,6 +2,10 @@
 // are injected, so the gate itself is tested with deterministic time.
 const quantile=(sorted,q)=>sorted[Math.min(sorted.length-1,Math.ceil(q*sorted.length)-1)];
 const finite=(v,min,max)=>Number.isFinite(v)&&v>=min&&v<=max;
+const named=value=>typeof value==='string'&&value.trim().length>0;
+const realDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+const signedGrowth=new Set(['heapGrowthPerCycle','cycles.heapGrowth','cycles.residentGrowth','cycles.wasmGrowth','cycles.objectsGrowth','cycles.bufferGrowth']);
+const measuredValue=(value,path)=>value===undefined||value===null||typeof value!=='number'?'not-measured':!Number.isFinite(value)||value<0&&!signedGrowth.has(path)?'invalid':null;
 
 /** What a checkpoint weighs: its bytes as they are, the rest of it as text. Written as text, a byte would weigh ten. */
 export function weigh(checkpoint){
@@ -78,23 +82,24 @@ export async function measureResidency({book,source,cycles=8,ticks=20,heap}){
  * Compare a report with a budget that was fixed before the run. A budget
  * with no named hardware profile or date can fail but can never qualify.
  */
-export function gate(report,budget){
+export function gate(report,budget,{matches=false}={}){
   if(budget===null||typeof budget!=='object')throw new TypeError('gate: budget');
   const limits=['startMs','p95Ms','p99Ms','maxMs','liveWorlds','heapGrowthPerCycle'];
   const unknown=Object.keys(budget).filter(key=>!['profile','fixedAt',...limits].includes(key));
   if(unknown.length)throw new TypeError('gate: unknown budget field '+unknown[0]);
   for(const key of limits)if(budget[key]!==undefined&&!finite(budget[key],0,1e12))throw new RangeError('gate: invalid limit '+key);
   const named=typeof budget.profile==='string'&&budget.profile.trim().length>=8&&
-    typeof budget.fixedAt==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(budget.fixedAt);
+    realDay(budget.fixedAt);
   const measured={startMs:report.run?.start,p95Ms:report.run?.p95,p99Ms:report.run?.p99,maxMs:report.run?.max,
     liveWorlds:report.residency?.live,heapGrowthPerCycle:report.residency?.heapGrowthPerCycle};
   const checks=limits.filter(key=>budget[key]!==undefined).map(key=>{
     const value=measured[key];
-    return {metric:key,limit:budget[key],value:value??null,verdict:value===undefined?'not-measured':value<=budget[key]?'within':'exceeded'};
+    const invalid=measuredValue(value,key);
+    return {metric:key,limit:budget[key],value:Number.isFinite(value)?value:null,verdict:invalid??(value<=budget[key]?'within':'exceeded')};
   });
-  const exceeded=checks.some(check=>check.verdict==='exceeded'), gaps=checks.some(check=>check.verdict==='not-measured');
+  const exceeded=checks.some(check=>check.verdict==='exceeded'||check.verdict==='invalid'), gaps=checks.some(check=>check.verdict==='not-measured');
   return {profile:named?budget.profile:null,fixedAt:named?budget.fixedAt:null,checks,
-    verdict:exceeded?'fail':!checks.length||gaps||!named?'unqualified':'pass'};
+    verdict:exceeded?'fail':!checks.length||gaps||!named||matches!==true?'unqualified':'pass'};
 }
 
 const figures=samples=>{const sorted=[...samples].sort((a,b)=>a-b);return {p50:quantile(sorted,.5),p95:quantile(sorted,.95),p99:quantile(sorted,.99),max:sorted.at(-1)};};
@@ -136,15 +141,29 @@ const at=(report,path)=>path.split('.').reduce((value,key)=>value?.[key],report)
  * exceeded fails it. One that has nothing to be held to, or a machine that is not the one that the profile names, leaves it
  * unqualified: the figures are told and nothing is claimed.
  */
-export function judge(report,{name,hardware,fixedAt,budget},{matches=true}={}){
-  if(typeof name!=='string'||typeof hardware!=='string'||hardware.trim().length<8||!/^\d{4}-\d{2}-\d{2}$/.test(fixedAt??''))throw new TypeError('profile: a name, a hardware and the day that its limits were fixed');
+export function judge(report,{name,hardware,fixedAt,budget},{matches=false}={}){
+  if(!named(name)||!named(hardware)||hardware.trim().length<8||!realDay(fixedAt))throw new TypeError('profile: a name, a hardware and the day that its limits were fixed');
   const checks=limitsOf(budget).map(([path,limit])=>{
     const value=at(report,path);
-    return {path,limit,value:isLimit(value)?value:null,verdict:!isLimit(value)?'not-measured':value<=limit?'within':'exceeded'};
-  }), exceeded=checks.filter(({verdict})=>verdict==='exceeded'), missing=checks.filter(({verdict})=>verdict==='not-measured');
-  return {profile:name,hardware,fixedAt,limits:checks.length,exceeded,missing:missing.map(({path})=>path),verdict:exceeded.length?'fail':missing.length||!matches?'unqualified':'pass',
+    const invalid=measuredValue(value,path);
+    return {path,limit,value:Number.isFinite(value)?value:null,verdict:invalid??(value<=limit?'within':'exceeded')};
+  }), exceeded=checks.filter(({verdict})=>verdict==='exceeded'), missing=checks.filter(({verdict})=>verdict==='not-measured'), invalid=checks.filter(({verdict})=>verdict==='invalid');
+  return {profile:name,hardware,fixedAt,limits:checks.length,exceeded,missing:missing.map(({path})=>path),invalid:invalid.map(({path})=>path),verdict:exceeded.length||invalid.length?'fail':missing.length||matches!==true?'unqualified':'pass',
     // How near the limits it came: the closest first.
     closest:checks.filter(({verdict})=>verdict==='within').map(({path,limit,value})=>({path,limit,value,share:limit?value/limit:0})).sort((a,b)=>b.share-a.share).slice(0,8)};
+}
+/** Exit codes for a qualified command. A report-only run is not itself a qualification.
+ * A fault witness must exceed a limit that its injected fault can affect, not merely fail elsewhere.
+ */
+export function qualificationExit(verdicts,{qualify=false,expectedFault}={}){
+  if(expectedFault!==undefined){
+    const paths=expectedFault==='slow'?/^(?:bodies|rigs|cells|worlds)\.[124]\.(?:tick|work)\.p(?:95|99)$/:
+      expectedFault==='kept'?/^cycles\.(?:worlds|objectsGrowth|bufferGrowth|left\.(?:buffers|textures|programs|vertexArrays|bufferBytes))$/:null;
+    return qualify&&paths&&verdicts.length&&verdicts.every(v=>v.verdict==='fail'&&v.exceeded.some(({path})=>paths.test(path)))?0:1;
+  }
+  if(!qualify)return 0;
+  if(verdicts.some(v=>v.verdict==='fail'))return 1;
+  return verdicts.length&&verdicts.every(v=>v.verdict==='pass')?0:2;
 }
 /**
  * The middle of several reports of one thing, figure by figure: a round that a busy machine spoiled weighs nothing, and one that
@@ -152,7 +171,7 @@ export function judge(report,{name,hardware,fixedAt,budget},{matches=true}={}){
  */
 export function middleOf(reports){
   const [first]=reports;
-  if(reports.some(isLimit))return reports.every(isLimit)?[...reports].sort((a,b)=>a-b)[Math.floor(reports.length/2)]:null;
+  if(reports.some(isLimit))return reports.every(value=>Number.isFinite(value)&&value>=0)?[...reports].sort((a,b)=>a-b)[Math.floor(reports.length/2)]:null;
   if(first===null||typeof first!=='object'||reports.some(report=>report===null||typeof report!=='object'))return first;
   return Object.fromEntries(Object.keys(first).map(key=>[key,middleOf(reports.map(report=>report[key]??null))]));
 }
@@ -160,13 +179,13 @@ export function middleOf(reports){
 export function curveOf(report,axes){
   const rows=axes.filter(axis=>report[axis]?.[1]&&report[axis][4]).map(axis=>[axis,Object.fromEntries(['tick','submit','graphics'].flatMap(what=>{
     const [one,four]=[1,4].map(scale=>report[axis][scale][what]?.p50);
-    return one>0&&four>0?[[what,four/one]]:[];
+    return Number.isFinite(one)&&Number.isFinite(four)&&one>0&&four>0&&Number.isFinite(four/one)?[[what,four/one]]:[];
   }))]);
   return Object.fromEntries(rows.filter(([,row])=>Object.keys(row).length));
 }
 /** What one more cycle leaves behind, once the first ones have warmed everything up: the slope over the second half. */
 export function growth(readings){
-  if(readings.length<4||!readings.every(isLimit))return null;
+  if(readings.length<4||!readings.every(value=>Number.isFinite(value)&&value>=0))return null;
   const half=readings.slice(Math.floor(readings.length/2)), mean=(half.length-1)/2, level=half.reduce((a,b)=>a+b,0)/half.length;
   return half.reduce((sum,value,k)=>sum+(k-mean)*(value-level),0)/half.reduce((sum,_,k)=>sum+(k-mean)**2,0);
 }
