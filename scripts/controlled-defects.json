@@ -20413,43 +20413,12 @@
    ]
   },
   {
-   "id": "page-soft-edge-of-three",
-   "issue": 364,
-   "why": "The page leaves a soft edge to Three.",
-   "file": "web/src/scene-v2.js",
-   "find": "if(softened)softenShadow(scene,softened);",
-   "replace": "",
-   "command": [
-    "node",
-    "scripts/same-picture-browser.mjs",
-    "--only=shade-soft-overhead",
-    "--ways=screen"
-   ],
-   "fails": [
-    "{\"frame\":\"shade-soft-overhead\""
-   ]
-  },
-  {
    "id": "page-soft-edge-by-the-map-that-is-drawn",
    "issue": 364,
    "why": "On the page a finer map has a finer edge.",
    "file": "web/src/scene-environment.js",
    "find": "light.shadow.radius = shadow.softness * light.shadow.mapSize.x / parts",
    "replace": "light.shadow.radius = shadow.softness",
-   "tests": [
-    "test/scene-environment.test.mjs"
-   ],
-   "fails": [
-    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
-   ]
-  },
-  {
-   "id": "page-soft-edge-moved-aside",
-   "issue": 364,
-   "why": "On the page a soft shadow is looked for beside the surface.",
-   "file": "web/src/scene-environment.js",
-   "find": " light.shadow.normalBias = 0;",
-   "replace": "",
    "tests": [
     "test/scene-environment.test.mjs"
    ],
@@ -20539,6 +20508,136 @@
    ],
    "fails": [
     "they say everything else that a document can say: a field added to the format without a scene here is told"
+   ]
+  },
+  {
+   "id": "page-soft-edge-of-three",
+   "issue": 364,
+   "why": "The page leaves the edge of a shadow to Three.",
+   "file": "web/src/scene-v2.js",
+   "find": "if(shade)castShadows(scene,...shade);",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-overhead",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-overhead\""
+   ]
+  },
+  {
+   "id": "page-shadows-moved-aside",
+   "issue": 364,
+   "why": "On the page a shadow is looked for beside the surface.",
+   "file": "web/src/scene-v2.js",
+   "find": "near:away-deep,far:away+deep});",
+   "replace": "near:away-deep,far:away+deep});light.shadow.normalBias=.018;",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "page-sharp-edge-that-draws-creases",
+   "issue": 364,
+   "why": "What is a little hollow and seen from both sides draws its creases, on the page.",
+   "file": "web/src/shade.js",
+   "find": "    p.z -= .5 * max(",
+   "replace": "    p.z -= 0. * max(",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-near",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-near\""
+   ]
+  },
+  {
+   "id": "page-sharp-edge-however-a-face-leans",
+   "issue": 364,
+   "why": "A sharp edge is told by half a part of the map along the light, and not across it, on the page.",
+   "file": "web/src/shade.js",
+   "find": "max( length( slope ), 16. * shRise.y )",
+   "replace": "16. * shRise.y",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-near",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-near\""
+   ]
+  },
+  {
+   "id": "page-sharp-edge-of-one-place",
+   "issue": 364,
+   "why": "A sharp edge follows the parts of its map, on the page.",
+   "file": "web/src/shade.js",
+   "find": "soft ? 64 : 16",
+   "replace": "soft ? 64 : 1",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "page-shadows-that-change-a-material",
+   "issue": 364,
+   "why": "A scene that casts shadows is not told as a document any more.",
+   "file": "web/src/optics-three-scene.js",
+   "find": "changesOf(m)===MeshPhysicalMaterial.prototype.onBeforeCompile",
+   "replace": "m.onBeforeCompile===MeshPhysicalMaterial.prototype.onBeforeCompile",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "tracer-shade-of-what-looks-away",
+   "issue": 364,
+   "why": "What looks away from a lamp by its side alone is in its own shade, for the tracer.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "BIAS.copysign(face.dot(l))",
+   "replace": "BIAS",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "a_face_that_looks_away_from_the_lamp_is_not_in_the_shade_of_what_shows_its_outside_alone"
+   ]
+  },
+  {
+   "id": "rays-what-looks-away-in-the-dark",
+   "issue": 364,
+   "why": "What looks away from a lamp by its side alone has none of its light, on a graphics processor.",
+   "file": "web/src/rays-shader.js",
+   "find": "      falls *= left;",
+   "replace": "      if (dot(l, face) < 0. && (s.flags & RA_CASTS) != 0) falls = vec3(0.); else falls *= left;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-away",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-away, by the view"
    ]
   }
  ]
