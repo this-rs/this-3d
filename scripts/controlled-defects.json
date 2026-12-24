@@ -23444,6 +23444,90 @@
    "fails": [
     "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
    ]
+  },
+  {
+   "id": "scene-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "What is built without waiting goes on reading the document of who wrote it, and changes with it.",
+   "file": "web/src/scene-v2.js",
+   "find": "export const buildSceneV2=(document,options)=>build(detached(document,'scene'),options);",
+   "replace": "export const buildSceneV2=(document,options)=>build(document,options);",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "revisions-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "A revision is held to a document that was written in since the scene was built.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "  scene = detached(scene, 'scene');\n",
+   "replace": "",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "caustics-without-half-floats",
+   "issue": 14,
+   "why": "Without half floats to draw in, the light of a clear body is followed into a picture that is not there.",
+   "file": "web/src/caustics.js",
+   "find": "if(!renderer.extensions.has('EXT_color_buffer_float')&&!renderer.extensions.has('EXT_color_buffer_half_float'))fail(",
+   "replace": "if(!renderer.extensions)fail(",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a graphics processor that draws no half floats is refused by name, before anything of the scene is touched"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-comment",
+   "issue": 165,
+   "why": "A witness that was taken away still holds its line, by a comment that names it.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "text.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/(^|\\s)\\/\\/.*$/gm, '$1')",
+   "replace": "text",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a name that only a comment has, or another text, is declared by nobody"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-test-that-was-skipped",
+   "issue": 165,
+   "why": "A test that was skipped counts as one that was run and held.",
+   "file": "scripts/witness.mjs",
+   "find": "data.skip !== undefined || data.todo !== undefined ? 'skipped' : 'held'",
+   "replace": "'held'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a test, a script and a crate each tell what became of them, and nobody does who was not asked"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-script-that-failed",
+   "issue": 165,
+   "why": "A script that said its line, and then failed, holds up its capability.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "code === 0 && said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "replace": "said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "what was run tells for itself: held, failed or not there, and what was skipped was not run"
+   ]
   }
  ]
 }
