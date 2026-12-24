@@ -661,6 +661,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(body)transitStarts.set(id,xyz(body.translation()));
       }
       for(const p of paths)getBody(p.id)?.setNextKinematicTranslation(pt(from(pathPosition(p.keys,current+1))));
+      const places=world.petPlaces();
       const planned=ordered.map(id=>{
         const actor=byActor.get(id), command=input.get(id);
         const scale=(actor.speed??2)*MOTION_STEP, [x,z]=command?.move??[0,0];
@@ -671,7 +672,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           else if(priorVy>0||!world.hasSupport(id))jump='unsupported';
           else{vy=actor.jumpSpeed;jump='launched';}
         }
-        const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale);
+        const movement=world.movePetDelta(id,x*scale,vy*MOTION_STEP,z*scale,{places});
         const grounded=vy<=0&&movement.grounded;
         velocities.set(id,(grounded||movement.ceilingHit)?0:vy);
         return {id,blocked:movement.blocked,grounded,

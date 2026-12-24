@@ -674,10 +674,12 @@ export class PhysicsWorld{
   movePet(id,dx,dz,elevation=0,underground=false){
     this.resolvePetMovement(id,dx,dz,{elevation,underground});
   }
-  movePetDelta(id,dx,dy,dz,{terrainPermeable=false}={}){
-    return this.resolvePetMovement(id,dx,dz,{dy,underground:terrainPermeable===true});
+  /** Where each actor is: read once for all those that move in one tick, since none is anywhere else before the step. */
+  petPlaces(){return Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}
+  movePetDelta(id,dx,dy,dz,{terrainPermeable=false,places}={}){
+    return this.resolvePetMovement(id,dx,dz,{dy,underground:terrainPermeable===true,places});
   }
-  resolvePetMovement(id,dx,dz,{dy,elevation,underground=false}){
+  resolvePetMovement(id,dx,dz,{dy,elevation,underground=false,places=this.petPlaces()}){
     const o=this.pets.get(id);if(!o)return;
     const p=o.body.translation(),[ox,,oz]=this.origin,mag=Math.hypot(p.x+ox+dx,p.z+oz+dz);
     if(mag>this.radius){const m=this.radius/mag;dx=(p.x+ox+dx)*m-ox-p.x;dz=(p.z+oz+dz)*m-oz-p.z}
@@ -686,9 +688,9 @@ export class PhysicsWorld{
     // Existing overlaps can occur on old saves or a simultaneous realm arrival.
     // Allow only separating motion against those capsules, while keeping every other solid.
     let separating=null;
-    for(const [otherId,peer] of this.pets){
+    for(const {id:otherId,pet:peer,at:q} of places){
       if(id===otherId)continue;
-      const q=peer.body.translation(),x=p.x-q.x,z=p.z-q.z;
+      const x=p.x-q.x,z=p.z-q.z;
       const vertical=Math.max(0,Math.abs(p.y-q.y)-(o.height-o.radius+peer.height-peer.radius-.04)),d2=x*x+z*z+vertical*vertical;
       if(d2>=(o.radius+peer.radius)**2||!((x*dx+z*dz)>0||d2<1e-8&&(dx||dz)))continue;
       (separating??=new Set()).add(peer.collider.handle);
