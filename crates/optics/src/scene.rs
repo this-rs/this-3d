@@ -5,6 +5,7 @@ use crate::authored;
 use crate::caustics::Beams;
 use crate::finish::Post;
 use crate::layers::{Crossed, Effect, Memory};
+use crate::shade::Shade;
 use crate::trace::{HEAD, NECK};
 use glam::{DQuat, DVec3 as V};
 use serde_json::{Value, json};
@@ -464,7 +465,8 @@ pub(crate) enum Light {
     Directional {
         toward: V,
         power: V,
-        shadow: bool,
+        /// Where it casts shadows, if it does.
+        shade: Option<Shade>,
         /// Clear bodies bend its light instead of tinting it on the way.
         caustics: bool,
     },
@@ -498,7 +500,7 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
             Light::Directional {
                 toward: V::new(3., 5., 3.).normalize(),
                 power: V::splat(2.),
-                shadow: false,
+                shade: None,
                 caustics: false,
             },
         ]);
@@ -549,18 +551,25 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
                     l,
                     "kind color intensity direction castsShadow shadowExtent shadow",
                 )?;
-                if let Some(extent) = l.get("shadowExtent") {
-                    check(shadow, "shadow extent without shadows")?;
-                    number(extent, 1., 100.)?;
-                }
+                let extent = scalar(l, "shadowExtent", 8., 1., 100.)?;
+                let without = l.get("shadowExtent").is_some() && !shadow;
+                check(!without, "shadow extent without shadows")?;
                 let toward = -xyz(&l["direction"], -1000., 1000.)?
                     .try_normalize()
                     .ok_or("degenerate light")?;
+                let caustics = flag(&l["shadow"], "caustics", false)?;
+                // What a page has the light of clear bodies gathered in has a sharp edge.
+                let softness = if caustics {
+                    0.
+                } else {
+                    scalar(&l["shadow"], "softness", 0., 0., 16.)?
+                };
+                let parts = scalar(&l["shadow"], "mapSize", 1024., 256., 4096.)?;
                 Light::Directional {
                     toward,
                     power,
-                    shadow,
-                    caustics: flag(&l["shadow"], "caustics", false)?,
+                    shade: shadow.then(|| Shade::new(toward, extent, parts, softness)),
+                    caustics,
                 }
             }
             Some("point") => {
@@ -834,7 +843,7 @@ impl Scene {
                 lights.push(Light::Directional {
                     toward,
                     power: power * share,
-                    shadow: false,
+                    shade: None,
                     caustics: false,
                 });
             }

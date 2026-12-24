@@ -19,6 +19,7 @@ mod interface;
 mod layers;
 mod particles;
 mod scene;
+mod shade;
 pub mod temporal;
 mod texture;
 mod trace;

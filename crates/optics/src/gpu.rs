@@ -378,6 +378,7 @@ impl GpuScene {
             ("RA_MISTS", scene.kinds.contains("volume")),
             ("RA_SHELLS", scene.kinds.contains("glow")),
             ("RA_SQUARES", squared(&scene)),
+            ("RA_SOFT", scene.lights.iter().any(soft)),
         ] {
             if on {
                 writeln!(defines, "#define {name}").expect("a string");
@@ -627,7 +628,7 @@ impl GpuScene {
         send("raFrom", Ints(&self.from));
         send("raMany", Ints(&self.many));
         // The one lamp that casts shadows, if there is one.
-        let shades = |l: &Light| matches!(l, Light::Directional { shadow: true, .. });
+        let shades = |l: &Light| matches!(l, Light::Directional { shade: Some(_), .. });
         let shade = s.lights.iter().position(shades);
         send("raShade", Int(shade.map_or(-1, |k| k as i32)));
         if !s.media.is_empty() {
@@ -1027,7 +1028,11 @@ fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
     [first, all, count, rest]
 }
 
-/// A lamp: its kind and its shadow, where it is, its light, where it looks.
+/// Whether the edge of its shadow is mixed.
+fn soft(light: &Light) -> bool {
+    matches!(light, Light::Directional { shade: Some(shade), .. } if shade.wide > 0.)
+}
+/// A lamp: its kind and its shadow, where it is, its light, where it looks, or where it casts that shadow and how wide its edge is.
 fn lamp(light: &Light) -> [[f64; 4]; LAMP] {
     let row = |v: V, w: f64| [v.x, v.y, v.z, w];
     const NONE: [f64; 4] = [0.; 4];
@@ -1036,14 +1041,17 @@ fn lamp(light: &Light) -> [[f64; 4]; LAMP] {
         Light::Directional {
             toward,
             power,
-            shadow,
+            shade,
             ..
-        } => [
-            [1., f64::from(shadow), 0., 0.],
-            row(toward, 0.),
-            row(power, 0.),
-            NONE,
-        ],
+        } => {
+            let [extent, wide] = shade.map_or([0.; 2], |shade| shade.told());
+            [
+                [1., f64::from(shade.is_some()), 0., 0.],
+                row(toward, 0.),
+                row(power, 0.),
+                [extent, wide, 0., 0.],
+            ]
+        }
         Light::Point {
             position,
             power,
@@ -1275,6 +1283,7 @@ mod tests {
                 "RA_MISTS",
                 "RA_SHELLS",
                 "RA_SQUARES",
+                "RA_SOFT",
             ] {
                 assert_eq!(has(name), features.contains(name), "{name}");
             }

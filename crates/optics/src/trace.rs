@@ -4,6 +4,7 @@ use crate::caustics::Beams;
 use crate::facets::{Way, facet};
 use crate::interface::{Coat, Interface};
 use crate::scene::{Candidates, Layers, Light, Object, Patch, Scene, Seen, Shape, Surface};
+use crate::shade::{PLACES, Shade};
 use glam::DVec3 as V;
 
 pub(crate) const BIAS: f64 = 1e-8;
@@ -91,19 +92,19 @@ impl Object {
     /// Whether an opaque blocker stops the ray after `min`. A mesh stops at
     /// its first triangle instead of looking for the nearest one.
     #[inline(always)]
-    fn occludes(&self, ray: Ray, min: f64) -> bool {
+    fn occludes(&self, ray: Ray, min: f64, max: f64) -> bool {
         match (self.shape, &self.mesh) {
             (Shape::Mesh, Some(mesh)) => mesh
                 .hit(
                     self.local(ray.origin),
                     self.to_local(ray.direction),
                     min,
-                    f64::INFINITY,
+                    max,
                     !self.surface.two_sided,
                     true,
                 )
                 .is_some(),
-            _ => self.intersect(ray, min, f64::INFINITY).is_some(),
+            _ => self.intersect(ray, min, max).is_some(),
         }
     }
 
@@ -530,26 +531,27 @@ impl Scene {
             .map(|o| &o.surface)
     }
 
-    fn occludes(&self, object: &Object, ray: Ray, min: f64) -> bool {
+    fn occludes(&self, object: &Object, ray: Ray, min: f64, max: f64) -> bool {
         let holed = object
             .surface
             .skin
             .is_some_and(|k| self.skins[usize::from(k)].holed());
         if holed {
-            self.meets(object, ray, min, f64::INFINITY).is_some()
+            self.meets(object, ray, min, max).is_some()
         } else {
-            object.occludes(ray, min)
+            object.occludes(ray, min, max)
         }
     }
 
-    fn visibility(&self, ray: Ray) -> V {
+    /// What is left of a light that comes to the start of a ray from that far, past those of the objects `among` which it meets.
+    fn visibility(&self, ray: Ray, far: f64, among: Candidates) -> V {
         // Straight shadow rays approximate transmissive blockers, for a lamp whose light is not followed through them.
         let mut factor = V::ONE;
-        for index in self.bvh.shadows(ray, BIAS).indices() {
+        for index in among.indices() {
             let object = &self.objects[index];
             let m = &object.surface;
             if m.transmit == 0. {
-                if self.occludes(object, ray, BIAS) {
+                if self.occludes(object, ray, BIAS, far) {
                     return V::ZERO;
                 }
                 continue;
@@ -558,7 +560,7 @@ impl Scene {
                 t: first,
                 outward: n,
                 ..
-            }) = object.intersect(ray, BIAS, f64::INFINITY)
+            }) = object.intersect(ray, BIAS, far)
             else {
                 continue;
             };
@@ -587,18 +589,41 @@ impl Scene {
             origin: p,
             direction,
         };
-        self.bvh.shadows(ray, BIAS).indices().any(|index| {
+        self.bvh.shadows(ray, BIAS, 0.).indices().any(|index| {
             let object = &self.objects[index];
             object.surface.transmit == 0. && self.meets(object, ray, BIAS, far).is_some()
         })
     }
 
+    /// What of the light of the lamp that casts shadows gets to a point of a face, straight or through clear bodies.
+    fn lit(&self, shade: &Shade, ray: Ray, face: V) -> V {
+        let from = |origin: V, among: Option<Candidates>| {
+            let ray = Ray { origin, ..ray };
+            shade.reach(origin).map_or(V::ONE, |far| {
+                let among = among.unwrap_or_else(|| self.bvh.shadows(ray, BIAS, 0.));
+                self.visibility(ray, far, among)
+            })
+        };
+        if shade.wide == 0. {
+            return from(ray.origin, None);
+        }
+        // Where nothing is as near to the way of the light as the edge is wide, all of it comes.
+        let slope = shade.slope(face);
+        let under = shade.wide * slope[0].hypot(slope[1]);
+        let among = self.bvh.shadows(ray, -under, shade.wide);
+        if among.none() {
+            return V::ONE;
+        }
+        let places = shade.places(ray.origin, slope);
+        places.map(|place| from(place, Some(among))).sum::<V>() / PLACES as f64
+    }
+
     /// The light of the lamp that casts shadows on a face of normal `n`, for
     /// each unit it sends: straight, through clear bodies, or bent by them.
-    fn arrives(&self, ray: Ray, n: V, beams: bool) -> V {
+    fn arrives(&self, shade: &Shade, ray: Ray, face: V, n: V, beams: bool) -> V {
         let cos = n.dot(ray.direction);
         if !beams {
-            return self.visibility(ray) * cos;
+            return self.lit(shade, ray, face) * cos;
         }
         let beams = self
             .beams
@@ -631,7 +656,7 @@ impl Scene {
         let (mut sum, mut over) = (V::ZERO, V::ZERO);
         for light in &self.lights {
             let mut gathers = false;
-            let (l, power, shadow) = match *light {
+            let (l, power, shade) = match *light {
                 Light::Ambient(power) => {
                     sum += power * interface.ambient;
                     continue;
@@ -639,11 +664,11 @@ impl Scene {
                 Light::Directional {
                     toward,
                     power,
-                    shadow,
+                    shade,
                     caustics,
                 } => {
                     gathers = caustics;
-                    (toward, power, shadow)
+                    (toward, power, shade)
                 }
                 Light::Point {
                     position,
@@ -661,11 +686,7 @@ impl Scene {
                     } else {
                         1.
                     };
-                    (
-                        to / len,
-                        power * (cutoff / len.powf(decay).max(0.01)),
-                        false,
-                    )
+                    (to / len, power * (cutoff / len.powf(decay).max(0.01)), None)
                 }
                 Light::Spot {
                     position,
@@ -700,7 +721,7 @@ impl Scene {
                     (
                         to / len,
                         power * (spot * cutoff / len.powf(decay).max(0.01)),
-                        false,
+                        None,
                     )
                 }
                 Light::Hemisphere { sky, ground } => {
@@ -715,14 +736,21 @@ impl Scene {
             }
             // Under a relief the light still falls on the face that carries it.
             let (level, slant) = if cos > 0. { (n, cos) } else { (smooth, 1.) };
-            let falls = if shadow && object.receives {
-                let ray = Ray {
-                    origin: h.point + face * BIAS,
-                    direction: l,
-                };
-                self.arrives(ray, level, gathers)
-            } else {
-                V::splat(level.dot(l))
+            let falls = match shade {
+                // A face that looks away from the lamp is in the shade of its own solid.
+                Some(shade)
+                    if object.receives && shade.wide > 0. && object.casts && face.dot(l) < 0. =>
+                {
+                    V::ZERO
+                }
+                Some(shade) if object.receives => {
+                    let ray = Ray {
+                        origin: h.point + face * BIAS,
+                        direction: l,
+                    };
+                    self.arrives(&shade, ray, face, level, gathers)
+                }
+                _ => V::splat(level.dot(l)),
             };
             if cos > 0. {
                 sum += interface.reflect(l) * power * falls;
