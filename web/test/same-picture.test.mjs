@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {ShaderLib} from 'three';
-import {airText, airUrl, raysText, raysUrl, scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
+import {airText, airUrl, catalogue, raysText, raysUrl, scenesText, scenesUrl} from '../examples/same-picture/generate.mjs';
 import {PATTERNS, UNIT, WIDTH, frames} from '../examples/same-picture/scenes.mjs';
 import {ASIDE, judge, limitsOf, moved, unpack} from '../examples/same-picture/witness.mjs';
 import {createSceneMaterial, createSceneShadowMaterial} from '../src/scene-material.js';
@@ -15,10 +15,11 @@ import {LIGHT_KINDS, SCENE_FIELDS, validateSceneV2} from '../src/scene-schema.js
 const read = url => JSON.parse(readFileSync(url, 'utf8'));
 const table = read(new URL('../../crates/optics/src/scene-table.json', import.meta.url)), tracer = read(new URL('../../crates/optics/tests/fixtures/same-picture-tracer.json', import.meta.url));
 
-test('the stored scenes are the ones the generator writes, and they say everything that a document can say of a surface', () => {
-  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, raysText()]]) assert.equal(readFileSync(url, 'utf8'), text, 'run node web/examples/same-picture/generate.mjs');
+test('the stored scenes are the ones the generator writes, and they say everything that a document can say of a surface', async () => {
+  const assetCatalog = await catalogue();
+  for (const [url, text] of [[scenesUrl, scenesText()], [airUrl, airText()], [raysUrl, await raysText()]]) assert.equal(readFileSync(url, 'utf8'), text, 'run node web/examples/same-picture/generate.mjs');
   const said = frames(), materials = said.flatMap(({scene}) => scene.materials), textures = said.flatMap(({scene}) => scene.textures ?? []).map(({procedural}) => procedural);
-  for (const {scene} of said) validateSceneV2(scene);
+  for (const {scene} of said) validateSceneV2(scene, {assetCatalog});
   assert.deepEqual(said.map(({name}) => name), tracer.frames.map(({name}) => name));
   const used = list => new Set(list.flatMap(Object.keys)), unsaid = (group, list) => table.fields[group].split(' ').filter(field => !used(list).has(field));
   assert.deepEqual([unsaid('material', materials), unsaid('texture', said.flatMap(({scene}) => scene.textures ?? [])), unsaid('procedural', [...textures, ...PATTERNS])], [[], [], []]);
@@ -58,7 +59,7 @@ test('they say everything else that a document can say: a field added to the for
     ...unsaid('camera', split(SCENE_FIELDS.camera), cameras),
     ...unsaid('light', split(SCENE_FIELDS.light), lights),
     ...unsaid('light.shadow', split(SHADOW_FIELDS), shadows, {caustics: 'web/examples/liquid-light'}),
-    ...unsaid('node', split(table.fields.node), nodes, {asset: 'a page draws it with Three, and the others refuse it', label: 'words that a page lays over its picture'}),
+    ...unsaid('node', split(table.fields.node), nodes, {label: 'words that a page lays over its picture'}),
     ...unsaid('instance', split(table.fields.instance), nodes.flatMap(node => node.instances ?? [])),
     ...unsaid('mesh', split(table.fields.mesh), meshes),
     ...Object.entries(table.primitives).flatMap(([kind, fields]) => unsaid(kind, fields, nodes.map(node => node.primitive).filter(primitive => primitive?.kind === kind))),

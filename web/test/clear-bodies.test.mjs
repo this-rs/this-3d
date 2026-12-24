@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {BoxGeometry, BufferGeometry, CapsuleGeometry, CylinderGeometry, Float32BufferAttribute, MeshPhysicalMaterial, ShaderChunk, ShaderLib, SphereGeometry} from 'three';
+import {BoxGeometry, BufferGeometry, CapsuleGeometry, CylinderGeometry, DirectionalLight, Float32BufferAttribute, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Scene, ShaderChunk, ShaderLib, SphereGeometry} from 'three';
 import {gathered, keeps, LIQUID, roughFace} from '../examples/liquid-light/laws.mjs';
 import {scenesText, scenesUrl, tracerUrl} from '../examples/liquid-light/generate.mjs';
 import {whole} from '../examples/liquid-light/scenes.mjs';
@@ -12,6 +12,7 @@ import {clearOf, evenly} from '../src/clear-light.js';
 import {solidOf} from '../src/clear-solids.js';
 import {validateSceneV2} from '../src/scene-schema.js';
 import {mountSceneV2} from '../src/scene-v2.js';
+import {castShadows} from '../src/shade.js';
 
 const near = (actual, expected, tolerance, label = 'value') => assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} is not within ${tolerance} of ${expected}`);
 const cosine = degrees => Math.cos(degrees * Math.PI / 180);
@@ -138,4 +139,36 @@ test('what is asked of a mount or of a body that is not clear is refused, and Th
   const {keeps: taken, ior} = clearOf(glass);
   assert.deepEqual([ior, ...taken.toArray().map(v => Number(v.toFixed(12)))], [1.4, ...[2 * Math.LN2, 4 * Math.LN2, 0].map(v => Number(v.toFixed(12)))]);
   assert.deepEqual(clearOf(new MeshPhysicalMaterial({transmission: 1})).keeps.toArray(), [0, 0, 0]);
+});
+
+test('what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves', () => {
+  const renderer = {isWebGLRenderer: true, extensions: {has: () => true}, shadowMap: {autoUpdate: true}, autoClear: true, clippingPlanes: [], getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    getClearColor: color => color, getClearAlpha: () => 1, setRenderTarget() {}, setClearColor() {}, clear() {}, render() {}};
+  const scene = new Scene(), lamp = new DirectionalLight(), glass = new Mesh(new SphereGeometry(.5), new MeshPhysicalMaterial({transmission: 1, ior: 1.5}));
+  const body = (material = new MeshStandardMaterial()) => Object.assign(new Mesh(new BoxGeometry(), material), {receiveShadow: true, castShadow: true}), lit = ({material}) => material.customProgramCacheKey().endsWith('/caustics');
+  const floor = body(), own = floor.material.onBeforeCompile;
+  lamp.position.set(1, 3, 0); scene.add(lamp, lamp.target, glass, floor);
+  // As a scene does it: the shadows first.
+  castShadows(scene, {userData: {soft: false}}, 4);
+  const shaded = floor.material.onBeforeCompile, caustics = createCaustics(renderer, scene, lamp, [glass]);
+  assert.ok(lit(floor) && !lit(glass));
+  caustics.update();
+  // Another revision of something: one mesh that has a material of its own, one that wears that of the floor.
+  const late = body(), same = body(floor.material);
+  scene.add(late, same);
+  for (const root of [late, same]) castShadows(root, {userData: {soft: false}}, 4);
+  assert.ok(!lit(late)); caustics.update(); assert.ok(lit(late) && lit(same));
+  // The program of either is changed once by each, however many times the scene has changed.
+  for (const {material} of [late, same]) {
+    const shader = {uniforms: {}, vertexShader: ShaderLib.physical.vertexShader, fragmentShader: ShaderLib.physical.fragmentShader};
+    material.onBeforeCompile(shader);
+    for (const name of ['float getShadowOfThree(', 'cbFromLamp(cbWorld)']) assert.equal(shader.fragmentShader.split(name).length, 2, name);
+  }
+  // One that leaves is as it was, one that comes back is lit again, and so is what is given another material.
+  const dressed = late.material.onBeforeCompile;
+  scene.remove(late); caustics.update(); assert.ok(!lit(late) && lit(floor) && late.material.onBeforeCompile !== dressed);
+  scene.add(late); caustics.update(); assert.ok(lit(late));
+  const before = late.material; late.material = new MeshStandardMaterial(); caustics.update(); assert.ok(lit(late) && !before.customProgramCacheKey().endsWith('/caustics'));
+  caustics.dispose();
+  assert.ok(floor.material.onBeforeCompile === shaded && shaded !== own && ![floor, late, same].some(lit));
 });

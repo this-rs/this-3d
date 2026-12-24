@@ -315,15 +315,20 @@ impl Object {
         let mut centre = V::ZERO;
         let mut geometry = None;
         let (shape, half, quad) = if let Some(asset) = asset {
-            let used = surface.unwrap_or(fallback);
             check(
-                !used.textured && !used.vertex_colors,
-                "static catalogue assets require an untextured SceneV2 material",
+                node.get("instances").is_none(),
+                "catalog assets cannot be instanced",
             )?;
-            budget.mesh += asset.scalars;
+            budget.admit(asset)?;
+            // Where the scene says nothing of it, it wears what its own file says.
+            let used = *surface.get_or_insert(budget.cooked[usize::from(asset.colors)]);
             check(
-                budget.mesh <= material::limit("meshTotal"),
-                "mesh budget exceeded",
+                asset.uvs || !used.textured || used.triplanar,
+                "a textured material needs an asset that has texture coordinates",
+            )?;
+            check(
+                asset.colors || !used.vertex_colors,
+                "vertexColors requires an asset that has colors",
             )?;
             let g = asset.geometry.clone();
             let half = g.half;
@@ -457,6 +462,24 @@ struct Budget<'a> {
     instances: usize,
     cache: &'a mut MeshCache,
     assets: Option<&'a PreparedStaticAssets>,
+    /// How many nodes show an asset, its vertices and its triangles, each time that it is shown.
+    shown: [usize; 3],
+    /// The material that the cooker gives to every slot, and the same over colours of its own.
+    cooked: [Surface; 2],
+}
+impl Budget<'_> {
+    fn admit(&mut self, asset: &static_assets::Entry) -> Result<()> {
+        let more = [1, asset.vertices, asset.triangles];
+        let most = ["assets", "assetVertices", "assetTriangles"];
+        for ((all, more), key) in self.shown.iter_mut().zip(more).zip(most) {
+            *all += more;
+            check(
+                *all <= material::limit(key),
+                &format!("asset budget exceeded: {key}"),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -777,6 +800,12 @@ impl Scene {
         }
         let plain = json!({"baseColor":"#b8c6df"});
         let fallback = Surface::parse(&plain, &textures, cache, &mut skins)?;
+        let mut cooked = |painted: bool| {
+            let said = json!({"baseColor":[1,1,1],"roughness":1,"vertexColors":painted});
+            Surface::parse(&said, &textures, cache, &mut skins)
+        };
+        let painted = assets.is_some_and(PreparedStaticAssets::painted);
+        let cooked = [cooked(false)?, cooked(painted)?];
         let nodes = array(&doc, "nodes", material::limit("nodes"))?;
         check(!nodes.is_empty(), "expected at least one node")?;
         let placed = graph::place(nodes)?;
@@ -787,6 +816,8 @@ impl Scene {
             instances: 0,
             cache,
             assets,
+            shown: [0; 3],
+            cooked,
         };
         // Where each node is, whether it shows, and what it draws, without its instances: what effects are attached to.
         let mut hosts = BTreeMap::new();

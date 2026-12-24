@@ -3,7 +3,8 @@
 // lost for real, and every WebGL object counted. It judges nothing.
 import {FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
-import {buildSceneV2, mountSceneV2} from '../../src/scene-v2.js';
+import {createAssetCatalog} from '../../src/asset-catalog.js';
+import {buildSceneV2, mountSceneV2, prepareSceneAssets} from '../../src/scene-v2.js';
 import {pickSceneObject} from '../../src/three.js';
 
 // Every WebGL object created and deleted, per context: what is still alive is counted, not inferred.
@@ -32,7 +33,9 @@ for (const [kind, create, destroy] of [['buffers', 'createBuffer', 'deleteBuffer
 
 /** `view` shows what the engine mounts; `second` is drawn on for surfaces. Numbers and lists only go in and out. */
 export function createStage(view, second) {
-  let mounted = null, size = null, traced = null;
+  let mounted = null, size = null, traced = null, prepared;
+  // A document that shows none is mounted as one that has never heard of any.
+  const shown = scene => scene.nodes.some(node => node.asset !== undefined) ? prepared : undefined;
   // All that were drawn on: one that has never served can be asked for.
   const views = [view];
   // The canvas of the view that has no Three, once it is asked for.
@@ -54,11 +57,15 @@ export function createStage(view, second) {
   return {
     /** The version of Three that draws. */
     three: () => Number.parseInt(REVISION, 10),
+    /** What the asset nodes of the scenes to come show: rows of an ID, the digest that was approved, and a GLB as text. */
+    async assets(rows) {
+      prepared = await prepareSceneAssets(await createAssetCatalog(rows.map(({glb, ...row}) => ({...row, license: 'CC0-1.0', provenance: 'this-3d', bytes: Uint8Array.from(atob(glb), letter => letter.charCodeAt(0))}))));
+    },
     /** Mount through the engine's own path and read the drawing buffer back: sRGB bytes, three per pixel. `fresh` asks for a canvas that has not served. */
     mount(scene, width, height, {fresh = false, ...options} = {}, seconds = 0) {
       mounted?.dispose();
       if (fresh) views.push(view = document.createElement('canvas'));
-      mounted = mountSceneV2(view, scene, options);
+      mounted = mountSceneV2(view, scene, {...options, assets: shown(scene)});
       mounted.resize(width, height, 1);
       size = [width, height];
       return this.capture(seconds);
@@ -77,7 +84,7 @@ export function createStage(view, second) {
     /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */
     trace(scene, width, height, samples = 1, time = 0, reset = true) {
       traced ??= mountGpuOptics(own);
-      traced.render(scene, width, height, {samples, time, reset});
+      traced.render(scene, width, height, {samples, time, reset, assets: shown(scene)});
       const seen = traced.readPixels();
       return {pixels: Array.from({length: 3 * width * height}, (_, k) => seen[4 * (k / 3 | 0) + k % 3])};
     },

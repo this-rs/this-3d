@@ -501,10 +501,15 @@ configuration when running or replaying a lab trial too.
 
 For asset-aware rendering, `buildSceneV2WithAssets` and
 `mountSceneV2WithAssets` are asynchronous. Each asset node gets an independent
-visual subtree with its own materials. `objects.get(nodeId)` is the authoritative
+visual subtree with its own materials, or in the `material` of the document that
+the node names. `objects.get(nodeId)` is the authoritative
 transform root; `assets.get(nodeId)` gives the separate visual root and decoded
 clips for an optional host animator. The existing primitive/inline-mesh
-`buildSceneV2` and `mountSceneV2` remain synchronous. For a browser without a
+`buildSceneV2` and `mountSceneV2` remain synchronous. They show assets that were
+decoded before, `{assets: await prepareSceneAssets(assetCatalog)}`, for models that
+never move by themselves: those share their geometry, whatever the number of nodes
+and of scenes. The Rust tracer and its shader draw the same picture of what this
+project cooks: see [bodies by reference](docs/same-picture.md#bodies-by-reference). For a browser without a
 bundler, add a `three/addons/` import-map prefix for asset loading only.
 
 A scene may reference up to 32 assets, charging each instance to aggregate
@@ -518,7 +523,8 @@ Subdivide or apply a bounded displacement brush in Rust/WASM, then cook the
 static candidate into approved GLB assets. The scene retains references, not
 inline geometry; the collider stays independent. See
 [the mesh authoring workflow](docs/mesh-authoring.md) for the API, budgets and
-browser witness.
+browser witness, and [a detailed figure](docs/detailed-figure.md) that goes from 2,006
+triangles to 200,832 by strokes, in a page whose world does not stop.
 
 ## Paired experiments
 

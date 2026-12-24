@@ -3,6 +3,7 @@
 //
 // Where a pattern is finer than a pixel no two rasterisers agree, so the panels are drawn at one texel for each pixel, their
 // centres on one another, and what is round wears patterns that are wide.
+import {shown} from './assets.mjs';
 export const WIDTH = 48, HEIGHT = 36;
 /** A sixteenth of a byte of sRGB. */
 export const UNIT = 1 / 16;
@@ -195,9 +196,9 @@ function placed() {
 }
 
 // What follows is only seen by a ray: the page draws it as the tracer does when it is `traced`.
-const traced = (name, scene, more = {}) => ({name, light: 'traced', scene, ...more}), CHECKS = texture('checks', 'checker', {scale: 8, colorA: '#e8e0d0', colorB: '#40506a'});
+export const traced = (name, scene, more = {}) => ({name, light: 'traced', scene, ...more}), CHECKS = texture('checks', 'checker', {scale: 8, colorA: '#e8e0d0', colorB: '#40506a'});
 /** A floor of tiles a metre wide under a lamp that casts shadows, and some colours to be seen in something else. */
-function room(nodes, materials, more = {}, textures = []) {
+export function room(nodes, materials, more = {}, textures = []) {
   return {version: '2', camera: seen([.5, 1.2, 5], 38), lights: [even(.5), sun([.5, -1, -.7], 2.2, [1, .95, .85], {castsShadow: true, shadowExtent: 4}), lamp([-1.6, 1.8, 2], 5)], textures: [CHECKS, ...textures],
     materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, {id: 'red', baseColor: [.7, .1, .06], roughness: .5}, {id: 'blue', baseColor: [.06, .15, .6], roughness: .4}, {id: 'white', baseColor: [.8, .8, .8], roughness: 1}, ...materials],
     nodes: [{id: 'a-floor', material: 'floor', position: [0, -.8, 0], receivesShadow: true, primitive: {kind: 'plane', width: 8, depth: 8}}, ...nodes.map(node => ({castsShadow: true, receivesShadow: true, ...node}))], ...more};
@@ -373,7 +374,7 @@ function affected() {
  * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected(), ...shown()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
 /** What a frame costs is measured on these: a room with things of plain matter in it, the same under a lamp with a soft shadow, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {

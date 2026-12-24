@@ -69,7 +69,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     }
   }
   for (const frame of frames) {
-    const {name, kind, width, height, scene} = frame, image = traced[name], own = kind === 'gathered' ? null : number(frame, frame.film ?? frame.bodies[0]);
+    const {name, kind, width, height, scene} = frame, image = traced[name], own = frame.film || frame.bodies ? number(frame, frame.film ?? frame.bodies[0]) : null;
     if (!wants(kind)) continue;
     report[kind] ??= [];
     if (kind === 'through') {
@@ -114,8 +114,8 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
           if (shade[3 * (y * width + x) + c] < 3) dark++;
         });
       });
-      const row = {frame: name, places: off.length, middle: middle(off), worst: Math.max(...off)}, limit = name === 'gathered-past' ? .12 : .05;
-      ok(off.length > 600 && row.middle < .012 && row.worst < limit, `${name}: ${JSON.stringify(row)}`);
+      const row = {frame: name, places: off.length, middle: middle(off), worst: Math.max(...off)};
+      ok(off.length > 600 && row.middle < .012 && row.worst < .035, `${name}: ${JSON.stringify(row)}`);
       // A clear body that casts was a black shadow, and still is for a lamp that is not told to gather. On a floor that the
       // liquid stands on, Three shifts the shadow of so thin a film off it: there, what is missing is the dimming. A ray to the
       // lamp goes through it, and brings its tint.
@@ -128,28 +128,39 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
       const pixels = await show(scene, frame), plain = await show(scene, frame, {}), brighter = report.three < 186 ? 4 : 0, flat = 2 + brighter;
       for (const id of ['a-floor', ...frame.bodies]) {
         const row = compare(image, pixels, width, height, number(frame, id), {flat}), before = compare(image, plain, width, height, number(frame, id), {flat});
-        const most = id === 'a-floor' ? .02 : exact ? 0 : .3;
+        const most = id === 'a-floor' ? .001 : exact ? 0 : .3;
         ok(row.pixels > 150 && row.middle < (exact ? .5 : 1.5 + brighter) && row.beyond <= most * row.pixels, `${name}, ${id}: ${JSON.stringify(row)}`);
         // Three's own way is another picture, and this tells it: on a tenth of the body at least.
         if (id !== 'a-floor') ok(before.beyond > Math.max(.1 * before.pixels, 1.5 * row.beyond), `${name}, ${id}, one thickness: ${JSON.stringify(before)}`);
         report[kind].push({surface: id, ...row, oneThickness: {beyond: before.beyond, middle: before.middle}});
       }
     }
+    if (kind === 'fallen') {
+      // 6. All the light that three bodies gather, beside them on the floor: none is lost at their edges, however few the beams are.
+      const pixels = await show(scene, frame), sum = values => values.reduce((all, value) => all + value, 0);
+      const row = {surface: 'a-floor', ...compare(image, pixels, width, height, number(frame, 'a-floor')), light: sum(pixels.map(linear)) / sum(image.colour.map(value => Math.min(1, value))) - 1};
+      ok(row.pixels > 13000 && row.beyond <= .002 * row.pixels && Math.abs(row.light) < .002, `${name}: ${JSON.stringify(row)}`);
+      report[kind].push(row);
+    }
   }
   if (wants('life')) {
-    // 6. Lost and found: the pictures it looks at are taken again.
-    const frame = frames.find(({name}) => name === 'glass'), before = await show(frame.scene, frame);
+    // 7. Lost and found: the pictures it looks at are taken again.
+    const frame = frames.find(({name}) => name === 'glass'), before = await show(frame.scene, frame), off = (a, b, by = 2) => a.filter((value, k) => Math.abs(value - b[k]) > by).length;
+    // Firefox on a Mac draws a view twice, and here and there a byte or two is not the same: what is lost and found is as close to
+    // it as another picture of it is, and the very same wherever that one is.
+    let steady = true;
+    for (let turn = 0; turn < 3; turn++) steady &&= off((await call('capture')).pixels, before, 0) === 0;
     const loss = await call('loseAndRestore');
     ok(loss.during && !loss.after, 'the context is lost, then there again');
-    const same = (a, b) => a.length === b.length && a.every((value, k) => value === b[k]);
-    ok(same((await call('capture')).pixels, before), 'the picture after the restored context is the one before the loss');
+    const found = (await call('capture')).pixels, others = off(found, before, 0);
+    ok(found.length === before.length && off(found, before) === 0 && others < (steady ? 1 : before.length / 1000), `the picture after the restored context is the one before the loss: ${others} bytes are not`);
     // Moved, a body takes its light with it: the picture is that of a scene that has it there. Back, it is as it was.
     await call('move', 'b-ball', .25);
     const moved = (await call('capture')).pixels, there = structuredClone(frame.scene);
     let changed = 0; for (let k = 0; k < moved.length; k++) if (Math.abs(moved[k] - before[k]) > 8) changed++;
     await call('move', 'b-ball', -.25);
     // There and back is not to the last bit of a double: here and there a graphics processor rounds another way.
-    const off = (a, b) => a.filter((value, k) => Math.abs(value - b[k]) > 2).length, again = off((await call('capture')).pixels, before);
+    const again = off((await call('capture')).pixels, before);
     ok(changed > 1000 && again < before.length / 1000, `moved and put back: ${changed}, then ${again}`);
     there.nodes.find(({id}) => id === 'b-ball').position[0] += .25;
     ok(off(await show(there, frame), moved) < moved.length / 1000, 'a body that moved is drawn, with its light, as one that was there from the start');
@@ -157,7 +168,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     const left = [];
     for (let turn = 0; turn < 4; turn++) { await show(frames[turn % 2 ? 1 : 6].scene, frames[turn % 2 ? 1 : 6]); await call('dispose'); left.push(await call('live')); }
     for (const count of left) ok(Object.values(count).every(value => value === 0), 'nothing is left alive: ' + JSON.stringify(count));
-    report.life = {changed, idle: Object.values(idle).every(value => value === 0)};
+    report.life = {steady, changed, idle: Object.values(idle).every(value => value === 0)};
   }
   await call('dispose');
   return tidy(report);
@@ -174,7 +185,9 @@ export async function liquidLightCost(call, scenes, {frames = 60, small = 1} = {
   const rough = structuredClone(ripples); rough.materials.find(({id}) => id === 'liquid').roughness = .5;
   for (const [what, scene, size, options, more] of [
     ['ripples, one thickness', ripples, [1080, 720], {}], ['ripples, followed', ripples, [1080, 720], {light: 'followed'}], ['ripples, traced', ripples, [1080, 720], {light: 'traced'}],
-    ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}], ['rough ripples, traced, 16 facets', rough, [1080, 720], {light: 'traced'}],
+    ['rough ripples, followed, 16 facets', rough, [1080, 720], {light: 'followed'}],
+    // A picture of that size takes seconds: a browser gives up on one that takes too many.
+    ['rough ripples, traced, 16 facets, a sixteenth of the pixels', rough, [270, 180], {light: 'traced'}],
     ['glass, one thickness', without(glass), [1440, 720], {}], ['glass, followed', without(glass), [1440, 720], {light: 'followed'}], ['glass, traced', without(glass), [1440, 720], {light: 'traced'}],
     ['glass, followed, its light gathered', glass, [1440, 720], {light: 'followed'}], ['the same, a body moves', glass, [1440, 720], {light: 'followed'}, {moving: 'b-ball'}],
     ['glass, traced, its light gathered', glass, [1440, 720], {light: 'traced'}], ['traced, a body moves', glass, [1440, 720], {light: 'traced'}, {moving: 'b-ball'}]].map(([what, scene, size, ...rest]) => [what, scene, size.map(side => Math.round(side * small)), ...rest])) {

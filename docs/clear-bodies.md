@@ -77,19 +77,26 @@ and moved from one pixel to the next. The tracer takes the same facets in the sa
 pixels, so the grain itself is one.
 
 Caustics: the lamp's light is cut into thin beams, a grid of up to 512 × 512 for
-each body, and each corner is followed the same way to what it falls on. A beam is
-drawn where it falls, with the light it holds over the surface it covers there, and
-all of them are added up. A lit material asks that picture what comes from the lamp.
-It is made again only when the lamp, a body or what they light has moved.
+each body, and each corner is followed the same way to what it falls on: through a
+box, a ball, a rod or a capsule where its sides are, through any other body by two
+pictures of its sides. A beam is drawn where it falls, with the light it holds over the
+surface it covers there, and all of them are added up. Each texel takes the part of a
+beam that falls in it, to the thousandth: a beam is about as wide as a texel, and one
+that was only drawn where it held the middle of one left a tenth of them more than 10 %
+off, some a hundred times too bright, and others from one graphics processor to the
+next. Where the four corners of a beam came by different faces, each answers for the
+quarter that is next to it. A lit material asks that picture what comes from the lamp,
+and a coarser one, four times as wide, what falls far from the bodies. Both are made
+again only when the lamp, a body or what they light has moved.
 
-In the tracer (`crates/optics/src/caustics.rs`) the beams are quartered where they
-bend much, down to a 256th of the body, and kept with how wide they are where they
-fall; a point that is lit asks which of them pass through it.
+In the tracer (`crates/optics/src/caustics.rs`) the beams, 256 along the longer side of
+a body, are kept with how wide they are where they fall; a point that is lit asks which
+of them pass through it.
 
 ## What is verified
 
 ```sh
-node web/examples/liquid-light/generate.mjs --check          # twelve frames, and what the laws say of them
+node web/examples/liquid-light/generate.mjs --check          # thirteen frames, and what the laws say of them
 cargo test --locked -p this-3d-optics --test liquid_light    # the tracer against the laws, on finer ones too
 cd web && node --test test/clear-bodies.test.mjs             # the laws against closed forms
 cd web && node --test test/film-optics-wasm.test.mjs         # the tracer in WebAssembly against the native one
@@ -115,16 +122,19 @@ only it around them. `beyond` counts those further off than 2, and than what the
 tracer's picture changes by from a pixel to the next. The figures are the same to
 the third digit in Chrome 158, Firefox 162 and WebKitGTK 2.52.6 over one software
 rasteriser (llvmpipe). SwiftShader, whose grid is sixteen times coarser, keeps them
-but for the film, 3.5 at most, the block, 98 beyond, the rod, 8, and the gathered
-light below, 0.6 to 0.9 % and 4.6 % at most.
+but for the film, 3.5 at most, the block, 98 beyond, and the rod, 8.
 
 | | Pixels | Middle | Beyond | With one thickness: middle, beyond |
 | --- | --- | --- | --- | --- |
 | The film of the [reference](film-scene.md), 0°; 50°; 75° | 4,324; 4,002; 1,564 | 0.14; 0.11; 0.31 | none, 2.5 at most | 10.7; 17.1; 24.3, nearly all |
 | Ripples of 1 mm over stripes, a panel in their face | 5,452 | 0.36 | 27 | 27.9; 3,289 |
 | A rough film on two plates, or held over them | 1,316 each | 0.24 to 0.32 | 2 at most | |
-| Glass: a ball; a block; a rod | 657; 821; 869 | 0.4; 0.4; 0.3 | 18; 92; 5 | 2.8; 14.4; 11.8 and 376; 580; 683 |
-| The floor they stand on, with the light they gather | 8,296 | 0.36 | 48 | |
+| Glass: a ball; a block; a rod | 657; 821; 869 | 0.4; 0.4; 0.3 | 16; 92; 5 | 2.8; 14.4; 11.8 and 376; 580; 683 |
+| The floor they stand on, with the light they gather | 8,296 | 0.35 | 1 | |
+| The floor beside the same three, held high under a lamp at 45°, by a map of 256 texels | 13,906 | 0.35 | 19 | |
+
+On that last floor all the light is there: what the pixels hold is what those of the
+tracer do, within 0.06 %.
 
 With nothing around such a body but a sky, none is beyond and the worst is 0.6 byte
 off, for a box, a ball, a cylinder and a capsule, smooth or rough: see
@@ -139,25 +149,28 @@ same picture.
 
 | The film | Middle | At most |
 | --- | --- | --- |
-| 10 cm over the floor; 30 cm | 0.4 %; 0.5 % | 1.3 %; 2.5 % |
+| 10 cm over the floor; 30 cm | 0.4 %; 0.5 % | 1.3 %; 2.1 % |
 | 10 cm over it, the lamp at 25° | 0.5 % | 2.5 % |
-| Twice as steep: the floor is past the focus | 0.9 % | 3.6 % |
-| On the floor, which is in the liquid | 0.4 % | 1.0 % |
+| Twice as steep: the floor is past the focus | 0.8 % | 2.3 % |
+| On the floor, which is in the liquid | 0.4 % | 1.2 % |
 
 In the same run a context is lost and restored, a body moves and comes back, and
 scenes are mounted and taken down: the picture is the same, and nothing is left
 alive.
 
 **On a graphics processor**, that of an Apple M1 through Metal, all of it passed on
-2026-12-23 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and
-one engine's figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle
-and 2.9 at most; 26 pixels of the ripples beyond; 32, 205 and 91 of the ball, the
-block and the rod; the gathered light 0.4 to 0.9 % in the middle, 4.2 % at most.
-[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
-that fill 1080 × 720, where one thickness takes 4; 15 for three bodies of glass, for
-4.5.
+2026-12-24 with the same thresholds in Chrome 159, Firefox 162 and Safari 27.2, and in
+Chrome through Direct3D 11 on Windows, by its software device (WARP). One engine's
+figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle and 2.9 at most;
+26 or 27 pixels of the ripples beyond; 17 of the ball, 92 to 98 of the block and 6 to 11
+of the rod; one of their floor, and 19 of the other; the gathered light 0.4 to 0.8 % in
+the middle, 2.5 % at most. Firefox on that Mac does not draw a view twice to the last
+byte, whether its context was lost meanwhile or not: a few pixels are out by one or two.
+[What a frame costs](liquid-costs.md#to-draw-it) there: 10 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 5.5; 12 for three bodies of glass and the
+light that they gather, for 6.4; 57 while one of them moves.
 
-37 controlled defects are kept with this page
+106 controlled defects are kept with this page
 (`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends
 nothing, a grain upside down, a beam as bright however wide it falls, a light that
 stays behind when its body moves.

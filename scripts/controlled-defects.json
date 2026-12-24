@@ -15619,22 +15619,6 @@
    ]
   },
   {
-   "id": "gathered-light-as-bright-however-wide",
-   "issue": 336,
-   "why": "A beam brings the page the same light, spread or gathered.",
-   "file": "web/src/caustics.js",
-   "find": "cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4)",
-   "replace": "cbHeld * min(1. + 0. * a.x * b.y, 1e4)",
-   "command": [
-    "node",
-    "scripts/liquid-light-browser.mjs",
-    "--only=gathered"
-   ],
-   "fails": [
-    "gathered-near: {\"frame\""
-   ]
-  },
-  {
    "id": "gathered-light-of-clear-water",
    "issue": 336,
    "why": "The light under a tinted film has no tint.",
@@ -20638,6 +20622,880 @@
    ],
    "fails": [
     "{\"frame\":\"shade-away, by the view"
+   ]
+  },
+  {
+   "id": "gathered-light-as-bright-however-wide",
+   "issue": 336,
+   "why": "A beam lights a floor as much wherever it is spread.",
+   "file": "web/src/caustics.js",
+   "find": "cbCell / max(times * abs(a.x * b.y - a.y * b.x), 8e-5 * (1. + max(dot(a, a), dot(b, b))))",
+   "replace": "1. / times",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-near: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-where-a-beam-holds-the-middle-of-a-texel",
+   "issue": 364,
+   "why": "A beam lights the whole of a texel that it holds half of, and nothing of another.",
+   "file": "web/src/caustics.js",
+   "find": "light = cbLight * abs(cbSide(a, b) + shared + cbSide(c, a)) + cbOther * abs(cbSide(d, b) + shared + cbSide(c, d));",
+   "replace": "light = cbLight * step(.5, abs(cbSide(a, b) + shared + cbSide(c, a))) + cbOther * step(.5, abs(cbSide(d, b) + shared + cbSide(c, d)));",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered",
+    "--light=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"gathered-"
+   ]
+  },
+  {
+   "id": "gathered-light-that-edges-lose",
+   "issue": 364,
+   "why": "What comes in beside an edge of a body falls nowhere.",
+   "file": "web/src/caustics.js",
+   "find": "    if (kind.y == 0.) return;",
+   "replace": "    return;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "gathered-light-across-an-edge",
+   "issue": 364,
+   "why": "A beam whose corners came by different faces is one, spread between them.",
+   "file": "web/src/caustics.js",
+   "find": "return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;",
+   "replace": "return true;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "gathered-light-of-a-block-by-its-picture",
+   "issue": 364,
+   "why": "Light goes through a block where a picture shows its sides.",
+   "file": "web/src/caustics.js",
+   "find": "const solid=solidOf(mesh.geometry);",
+   "replace": "const solid=null;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=bodies",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass, a-floor: {\"pixels\""
+   ]
+  },
+  {
+   "id": "gathered-light-short-of-the-rim",
+   "issue": 364,
+   "why": "The beams stop before the sides of a body.",
+   "file": "web/src/caustics.js",
+   "find": "(at<2?1/(grid-2):1e-3)",
+   "replace": "1e-3",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered",
+    "--light=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"gathered-"
+   ]
+  },
+  {
+   "id": "gathered-light-that-never-turns-back",
+   "issue": 364,
+   "why": "Light that is all sent back by a side of a body is lost.",
+   "file": "web/src/caustics.js",
+   "find": "turn < 3; turn++",
+   "replace": "turn < 1; turn++",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=bodies",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass, a-floor: {\"pixels\""
+   ]
+  },
+  {
+   "id": "gathered-light-that-falls-far",
+   "issue": 364,
+   "why": "Light that clear bodies send far from them falls nowhere.",
+   "file": "web/src/caustics.js",
+   "find": ": 1. + texture2D(cbFarther, at.xy).rgb;",
+   "replace": ": vec3(1.);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "tracer-fold-that-is-too-bright",
+   "issue": 364,
+   "why": "Where the light of a beam folds over, the tracer has it without bound.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "along.perp_dot(across).abs().max(0.5 * twice.abs())",
+   "replace": "along.perp_dot(across).abs()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_stored_image_of_the_liquid_is_what_the_tracer_draws"
+   ]
+  },
+  {
+   "id": "asset-in-the-colour-of-a-scene",
+   "issue": 209,
+   "why": "The tracer draws an asset in the colour of a scene that says none, and not in that of its file.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "surface.get_or_insert(budget.cooked[usize::from(asset.colors)])",
+   "replace": "surface.get_or_insert(fallback)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "cooked_glb_matches_inline"
+   ],
+   "fails": [
+    "cooked_glb_matches_inline_and_two_parts_preserve_depth_and_coverage"
+   ]
+  },
+  {
+   "id": "asset-slots-over-one-another",
+   "issue": 209,
+   "why": "The triangles of a second slot take the corners of the first.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": ".extend(read.into_iter().map(|i| i + before as u32));",
+   "replace": ".extend(read);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "the_slots_of_a_body"
+   ],
+   "fails": [
+    "the_slots_of_a_body_are_one_closed_surface_that_keeps_what_all_of_them_have"
+   ]
+  },
+  {
+   "id": "asset-approved-by-no-digest",
+   "issue": 209,
+   "why": "A catalogue takes bytes that are not those that were approved.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "Sha256::digest(record.glb).as_slice() == record.sha256,",
+   "replace": "!record.glb.is_empty(),",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "revision_is_revalidated"
+   ],
+   "fails": [
+    "revision_is_revalidated_and_default_path_stays_fail_closed"
+   ]
+  },
+  {
+   "id": "asset-revision-by-its-name",
+   "issue": 209,
+   "why": "A body that keeps its name keeps its shape, whatever its bytes are.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "let known = (self.0.values()).find(|entry| entry.sha256 == record.sha256);",
+   "replace": "let known = self.0.get(id);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-revision-decoded-whole",
+   "issue": 209,
+   "why": "A revision decodes again what did not change.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "let known = (self.0.values()).find(|entry| entry.sha256 == record.sha256);",
+   "replace": "let known: Option<&Entry> = None;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-catalogue-cut-short",
+   "issue": 209,
+   "why": "A catalogue that a page did not write to the end is taken for a shorter one.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "ensure(rest.is_empty(), \"truncated catalogue\")?;",
+   "replace": "let _ = rest;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_revision_decodes"
+   ],
+   "fails": [
+    "a_revision_decodes_what_changed_and_a_page_writes_the_same_catalogue"
+   ]
+  },
+  {
+   "id": "asset-in-a-material-that-is-not-told",
+   "issue": 209,
+   "why": "A slot that has a colour of its own is drawn white, and nothing says so.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": "&& slot[\"pbrMetallicRoughness\"] == plain,",
+   "replace": "&& slot[\"pbrMetallicRoughness\"][\"metallicFactor\"] == plain[\"metallicFactor\"],",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_glb_that_says_more"
+   ],
+   "fails": [
+    "a_glb_that_says_more_than_the_cooker_does_is_refused"
+   ]
+  },
+  {
+   "id": "asset-budget-by-body",
+   "issue": 209,
+   "why": "The tracer counts a body once, however many nodes show it.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "            *all += more;",
+   "replace": "            *all = more;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "a_scene_has_as_many"
+   ],
+   "fails": [
+    "a_scene_has_as_many_assets_vertices_and_triangles_as_a_page_admits"
+   ]
+  },
+  {
+   "id": "asset-instances-in-the-tracer",
+   "issue": 209,
+   "why": "The tracer takes instances of an asset, which a page refuses.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "node.get(\"instances\").is_none(),",
+   "replace": "true,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "scene_parity",
+    "optics_gives"
+   ],
+   "fails": [
+    "optics_gives_the_documented_verdict_for_every_shared_document"
+   ]
+  },
+  {
+   "id": "asset-textured-without-coordinates-in-the-tracer",
+   "issue": 209,
+   "why": "The tracer wraps a texture around an asset that has no coordinates.",
+   "file": "crates/optics/src/scene.rs",
+   "find": "asset.uvs || !used.textured || used.triplanar,",
+   "replace": "true,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "scene_parity",
+    "optics_gives"
+   ],
+   "fails": [
+    "optics_gives_the_documented_verdict_for_every_shared_document"
+   ]
+  },
+  {
+   "id": "asset-textured-without-coordinates-on-a-page",
+   "issue": 209,
+   "why": "A page wraps a texture around an asset that has no coordinates.",
+   "file": "web/src/scene-schema.js",
+   "find": "!material||metadata.uvs||material.mapping==='triplanar'||!textureSlots(material).length,\n        'node.material'",
+   "replace": "true,\n        'node.material'",
+   "tests": [
+    "test/scene-parity.test.mjs"
+   ],
+   "fails": [
+    "every parity document gets the expected verdict from the web validator"
+   ]
+  },
+  {
+   "id": "asset-colours-that-are-not-there",
+   "issue": 209,
+   "why": "A page looks for colours that an asset has not.",
+   "file": "web/src/scene-schema.js",
+   "find": "!material?.vertexColors||metadata.colors",
+   "replace": "true",
+   "tests": [
+    "test/scene-parity.test.mjs"
+   ],
+   "fails": [
+    "every parity document gets the expected verdict from the web validator"
+   ]
+  },
+  {
+   "id": "asset-coordinates-of-one-slot",
+   "issue": 209,
+   "why": "An asset is said to have the coordinates that one of its slots has.",
+   "file": "web/src/asset-catalog.js",
+   "find": "uvs&&=p.uvs;",
+   "replace": "uvs=p.uvs;",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue says what an asset can wear, and whether it ever moves by itself"
+   ]
+  },
+  {
+   "id": "asset-worn-slot-by-slot",
+   "issue": 209,
+   "why": "A body that takes one material stays in as many pieces as it had slots.",
+   "file": "web/src/scene-assets.js",
+   "find": "if(meshes.length>1&&meshes.every(stays)){",
+   "replace": "if(false){",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a node has its asset wear its material; without one it wears what its own file says",
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-inside-out-in-a-mirror",
+   "issue": 209,
+   "why": "What a node has in a mirror is inside out once it is of one piece.",
+   "file": "web/src/scene-assets.js",
+   "find": ".determinant()<0;",
+   "replace": ".determinant()<-1e9;",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "several meshes are one where their nodes have them, and look out as before"
+   ]
+  },
+  {
+   "id": "asset-normals-that-stay-behind",
+   "issue": 209,
+   "why": "The normals of a part do not turn with it.",
+   "file": "web/src/scene-assets.js",
+   "find": "v.applyMatrix3(covector).normalize();",
+   "replace": "v.normalize();",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "several meshes are one where their nodes have them, and look out as before"
+   ]
+  },
+  {
+   "id": "asset-materials-of-another-scene",
+   "issue": 209,
+   "why": "Two scenes of one prepared catalogue share the materials of its assets.",
+   "file": "web/src/scene-assets.js",
+   "find": "own.set(material,material.clone());return own.get(material);",
+   "replace": "own.set(material,material);return own.get(material);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue that is prepared is decoded once, and what is built of it leaves that to it"
+   ]
+  },
+  {
+   "id": "asset-geometry-that-goes-with-a-scene",
+   "issue": 209,
+   "why": "A scene that ends takes away the geometry that others show.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "if(item&&!lent.has(item))disposables.add(item);",
+   "replace": "if(item)disposables.add(item);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a catalogue that is prepared is decoded once, and what is built of it leaves that to it"
+   ]
+  },
+  {
+   "id": "asset-that-leaves-what-it-wore",
+   "issue": 209,
+   "why": "What an asset wore stays on the graphics processor once it wears something else.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "  release([root],new Set());\n  lent.add(material);",
+   "replace": "  lent.add(material);",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-that-disposes-of-what-it-was-lent",
+   "issue": 209,
+   "why": "An asset that ends takes the material of its document with it.",
+   "file": "web/src/asset-scene-resources.js",
+   "find": "  lent.add(material);\n",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "what an asset wore is released as it takes a material that is not its own, which it never disposes of"
+   ]
+  },
+  {
+   "id": "asset-revision-that-the-document-refuses",
+   "issue": 209,
+   "why": "A revision without coordinates is staged for a node whose material needs them.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "if (changes.length && isAssetCatalog(nextCatalog)) validateSceneV2(scene, {assetCatalog: nextCatalog});",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-that-no-ray-meets",
+   "issue": 209,
+   "why": "A mirror shows nothing of an asset.",
+   "file": "web/src/rays-scene.js",
+   "find": "drawn = () => assets.flatMap(node => meshesOf(objects.get(node.id)).map(mesh => [node, mesh]));",
+   "replace": "drawn = () => [];",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-seen",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-seen\""
+   ]
+  },
+  {
+   "id": "asset-clear-as-three-has-it",
+   "issue": 209,
+   "why": "The light that goes through a clear asset is not followed.",
+   "file": "web/src/scene-v2.js",
+   "find": "const clear=source.nodes.flatMap(node=>meshesOf(built.objects.get(node.id))).filter(mesh=>mesh.material.transmission>0);",
+   "replace": "const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(mesh=>mesh?.isMesh&&mesh.material.transmission>0);",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-inlined",
+    "--ways=screen"
+   ],
+   "fails": [
+    "asset-inlined, followed"
+   ]
+  },
+  {
+   "id": "asset-veil-that-is-not-one",
+   "issue": 209,
+   "why": "An effect is drawn before the veil of an asset, whatever stands before the other.",
+   "file": "web/src/scene-effects.js",
+   "find": "[...objects.values()].flatMap(meshesOf).filter(",
+   "replace": "[...objects.values()].filter(",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-rims",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-rims\""
+   ]
+  },
+  {
+   "id": "asset-rim-around-its-first-slot",
+   "issue": 209,
+   "why": "A rim goes round the first slot of an asset.",
+   "file": "web/src/scene-assets.js",
+   "find": "return meshes.length===1||!meshes.every(stays)?",
+   "replace": "return true?",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "blink",
+    "--only=asset-rims",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"asset-rims"
+   ]
+  },
+  {
+   "id": "gathered-light-of-the-first-day",
+   "issue": 209,
+   "why": "What comes into a scene later is in the shadow of its glass, which gathers nothing there.",
+   "file": "web/src/caustics.js",
+   "find": "last=now;dress();",
+   "replace": "last=now;",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "gathered-light-that-goes-away-with-it",
+   "issue": 209,
+   "why": "A material keeps the light that glass gathers in a scene that it left.",
+   "file": "web/src/caustics.js",
+   "find": "if(!worn.has(material)){undress(material,own);dressed.delete(material);}",
+   "replace": ";",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "shadows-looked-for-twice",
+   "issue": 209,
+   "why": "A material that glass lights looks for its shadows twice once a revision wears it, and its program is refused.",
+   "file": "web/src/shade.js",
+   "find": "if (shaded.has(material) || !material",
+   "replace": "if (!material",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "what comes into a scene later is lit by what glass gathers too, once, and has its own program back when it leaves"
+   ]
+  },
+  {
+   "id": "asset-revision-under-shadows-of-three",
+   "issue": 209,
+   "why": "A revision looks its shadows up as Three does, and not as its scene.",
+   "file": "web/src/scene-v2.js",
+   "find": "if(shade)castShadows(root,...shade);",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-revision-without-its-rim",
+   "issue": 209,
+   "why": "A rim stays around what a node no longer shows.",
+   "file": "web/src/scene-v2.js",
+   "find": "effects?.rehost(visual);",
+   "replace": "",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "asset-revision-that-no-ray-meets",
+   "issue": 209,
+   "why": "Rays go on meeting what a node no longer shows.",
+   "file": "web/src/rays-scene.js",
+   "find": "now.every(([, mesh], k) => mesh === shows[k][1])",
+   "replace": "true",
+   "tests": [
+    "test/asset-alike.test.mjs"
+   ],
+   "fails": [
+    "a revision wears what its node does, under the same lamp and with the rim around it"
+   ]
+  },
+  {
+   "id": "edge-cut-twice",
+   "issue": 209,
+   "why": "Two faces that share an edge each have a middle of their own for it: the surface comes apart.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]];",
+   "replace": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]].map(|id| {\n                out.positions.push(out.positions[id as usize]);\n                out.positions.len() as u32 - 1\n            });",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "editing"
+   ],
+   "fails": [
+    "shared_geometric_midpoint_keeps_both_uv_charts"
+   ]
+  },
+  {
+   "id": "sharp-edge-smoothed",
+   "issue": 209,
+   "why": "An edge that was declared sharp is smoothed as any other.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "(true, Some(d)) if !explicit => {",
+   "replace": "(true, Some(d)) => {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "loop"
+   ],
+   "fails": [
+    "boundary_crease_corner_and_two_stage_reentry"
+   ]
+  },
+  {
+   "id": "cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "A cut that goes beyond the budget is made level by level until it does.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;\n        budget(vertices, faces, limits)?;",
+   "replace": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "smooth-cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "The same for the smooth cut of polygons, whose last level alone is too much.",
+   "file": "crates/mesh-edit/src/poly/surface.rs",
+   "find": "    for niveau in 1..=niveaux {\n",
+   "replace": "    for niveau in 1..=niveaux.min(2) {\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "stroke-on-some-levels",
+   "issue": 209,
+   "why": "A stroke that is refused on the finest level stays on the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], document)).mesh.positions});",
+   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], document)).mesh.positions});",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke is made on every level or on none"
+   ]
+  },
+  {
+   "id": "undo-that-keeps-the-points",
+   "issue": 209,
+   "why": "A stroke is taken off the list, and the figure stays as it made it.",
+   "file": "web/authoring/sculpt.js",
+   "find": "documents.map((document, k) => ({...document, positions: before[k]}))",
+   "replace": "documents",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "undo-that-makes-it-again",
+   "issue": 209,
+   "why": "Beyond what is held, a stroke that is taken back is made again with the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await whole(past.slice(0, -1).map(({stroke}) => stroke))",
+   "replace": "await whole(past.map(({stroke}) => stroke))",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "redo-over-another-stroke",
+   "issue": 209,
+   "why": "A stroke that was taken back can be made again after another one took its place.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await make(strokeOf(value)); future = []; }",
+   "replace": "await make(strokeOf(value)); }",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "journal-of-any-source",
+   "issue": 209,
+   "why": "A journal is made again on a figure that is not its own.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (journal.source !== first) fail('this journal is of another source');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "journal-of-one-request",
+   "issue": 209,
+   "why": "What does not fit one request of the editor is left out of a figure that is made again.",
+   "file": "web/authoring/sculpt.js",
+   "find": "at < ops.length; at += STACK",
+   "replace": "at < STACK; at += STACK",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculpt-without-its-sharp-edges",
+   "issue": 209,
+   "why": "The edges that stay sharp are not told to the editor.",
+   "file": "web/authoring/sculpt.js",
+   "find": "sharp_edges: creases.map(([a, b]) => [a, b, 255])",
+   "replace": "sharp_edges: []",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return structuredClone(value);\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "two-strokes-at-once",
+   "issue": 209,
+   "why": "A second stroke is made on what the first has not finished.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (busy) fail('a stroke is under way');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "one thing at a time, and nothing that is not a stroke"
    ]
   },
   {

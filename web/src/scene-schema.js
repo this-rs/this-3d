@@ -111,7 +111,7 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
   let total=0,labels=0,assets=0;
   // Charge the full decoded budget per node even when IDs repeat. Each
   // visual gets an independent scene graph and separate mutable rig.
-  const assetBudget={bytes:32*1024*1024,vertices:240_000,triangles:320_000,
+  const assetBudget={bytes:32*1024*1024,vertices:L.assetVertices,triangles:L.assetTriangles,
     decodedBytes:96*1024*1024,texturePixels:12*1024*1024};
   const knownAssets=new Map();
   const sourceNodes=list(scene.nodes,L.nodes,'nodes');
@@ -148,14 +148,18 @@ export function validateSceneV2(scene,{assetCatalog}={}) {
     if(n.asset!==undefined){
       require(isAssetId(n.asset),'node.asset','invalid catalog ID');
       require(isAssetCatalog(assetCatalog),'node.asset','approved host asset catalog required');
-      require(n.material===undefined,'node.material','catalog assets keep their own materials');
       let metadata=knownAssets.get(n.asset);
       if(!metadata){
         metadata=assetCatalog.metadata(n.asset);
         require(metadata,'node.asset','unknown catalog ID');
         knownAssets.set(n.asset,metadata);
       }
-      require(++assets<=32,'node.asset','asset instance budget exceeded');
+      // One of the scene, where it says one, is worn by all of the asset in the place of its own.
+      const material=materials.get(n.material);
+      require(!material||metadata.uvs||material.mapping==='triplanar'||!textureSlots(material).length,
+        'node.material','a textured material needs an asset that has texture coordinates');
+      require(!material?.vertexColors||metadata.colors,'node.material','vertexColors requires an asset that has colors');
+      require(++assets<=L.assets,'node.asset','asset instance budget exceeded');
       for(const field of Object.keys(assetBudget)){
         assetBudget[field]-=metadata[field];
         require(assetBudget[field]>=0,'node.asset','asset '+field+' budget exceeded');

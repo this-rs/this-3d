@@ -3,6 +3,8 @@
 // It never receives a World: colliders, poses, receipts and checkpoints
 // cannot be reached from here.
 import {disposeAssetRoots} from '../src/asset-scene-resources.js';
+import {isAssetCatalog} from '../src/asset-catalog.js';
+import {replaceAsset, validateSceneV2} from '../src/scene-v2.js';
 
 function need(ok, message) {
   if (!ok) throw new TypeError('asset revisions: ' + message);
@@ -28,13 +30,14 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
   const maxTriangles = budgetOf(budget.triangles, 'triangle'), maxVertices = budgetOf(budget.vertices, 'vertex');
   const decode = load ?? (async (catalog, id) => (await import('../src/asset-three.js')).loadAssetGlb(catalog, id));
   // Which nodes show which asset, in authored order.
-  const users = new Map(), flags = new Map();
+  const users = new Map(), clear = new Set((scene?.materials ?? []).filter(({transmission}) => transmission > 0).map(({id}) => id));
   for (const node of scene?.nodes ?? []) {
     if (node.asset === undefined) continue;
     need(built.assets.has(node.id) && built.objects.has(node.id), 'node ' + node.id + ' is not mounted in this scene');
+    // The light that goes through a body is followed from the sides that it had at the mount.
+    need(!clear.has(node.material), 'node ' + node.id + ' lets light through: mount its scene again');
     if (!users.has(node.asset)) users.set(node.asset, []);
     users.get(node.asset).push(node.id);
-    flags.set(node.id, [node.castsShadow ?? false, node.receivesShadow ?? false]);
   }
   const mounted = new Map();
   for (const id of users.keys()) {
@@ -51,16 +54,7 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
   // One synchronous pass: no frame can see half of a revision.
   function swap(changes, kind, tick) {
     const replaced = changes.map(change => {
-      const roots = new Map();
-      for (const node of change.nodes) {
-        const visual = built.objects.get(node), old = built.assets.get(node).root, next = change.roots.get(node);
-        const [casts, receives] = flags.get(node);
-        next.traverse(object => { if (object.isMesh) { object.castShadow = casts; object.receiveShadow = receives; } });
-        visual.remove(old);
-        visual.add(next);
-        built.assets.set(node, {root: next, clips: []});
-        roots.set(node, old);
-      }
+      const roots = new Map(change.nodes.map(node => [node, replaceAsset(built.assets, node, change.roots.get(node))]));
       mounted.set(change.asset, change.to);
       return {asset: change.asset, from: change.to, to: change.from, nodes: change.nodes, roots};
     });
@@ -100,6 +94,8 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
       // Refused on declared metadata alone, before any decode.
       need(cost.triangles <= maxTriangles, 'staged revisions need ' + cost.triangles + ' triangles, budget is ' + maxTriangles);
       need(cost.vertices <= maxVertices, 'staged revisions need ' + cost.vertices + ' vertices, budget is ' + maxVertices);
+      // And a document that would be refused with it: a material that it has no coordinates for, or a scene too large.
+      if (changes.length && isAssetCatalog(nextCatalog)) validateSceneV2(scene, {assetCatalog: nextCatalog});
       if (staged) { release(rootsOf(staged.changes)); staged = undefined; }
       const started = epoch;
       staging = true;

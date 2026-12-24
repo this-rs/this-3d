@@ -71,8 +71,7 @@ law, written in a shader: any number of solids, meshes, textures, clear bodies o
 another, skies, fogs and effects, to a byte ([same-picture.md](same-picture.md#by-the-law-of-rays)).
 It refuses one thing that the tracer draws, rather than drawing it otherwise:
 `shadow.caustics` (`WebGL optics does not gather the light of clear bodies
-(shadow.caustics); use the CPU tracer`). From JavaScript it refuses catalogue assets
-too. `GpuScene::unrendered()` is the tracer's list.
+(shadow.caustics); use the CPU tracer`). `GpuScene::unrendered()` is the tracer's list.
 `captureOpticsScene` reads spheres, boxes, cylinders, capsules, planes and quads
 back from a live Three scene; it refuses arrows, textures, parents, effects and
 instanced meshes.

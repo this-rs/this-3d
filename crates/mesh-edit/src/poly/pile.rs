@@ -778,9 +778,7 @@ fn jouer(m: &mut Maillage, op: &Value, ctx: &mut Contexte) -> Res<String> {
             )? {
                 "catmull_clark" => {
                     let lisse = a.oui("smooth", true)?;
-                    for _ in 0..niveaux {
-                        *m = surface::subdiviser(m, lisse, ctx.plafonds)?;
-                    }
+                    *m = surface::subdiviser(m, niveaux, lisse, ctx.plafonds)?;
                 }
                 scheme => {
                     *m = crate::poly::tri::subdivide_triangles(

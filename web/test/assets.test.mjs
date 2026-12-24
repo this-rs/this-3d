@@ -2,7 +2,8 @@ import {equal,deepEqual,ok,rejects,throws} from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {AnimationMixer} from 'three';
-import {createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
+import {cookStaticMeshGlb,cookStaticMeshGlbParts} from '../authoring/mesh-asset.js';
+import {ASSET_LIMITS,createAssetCatalog,inspectLocalGlb} from '../src/asset-catalog.js';
 import {loadAssetGlb} from '../src/asset-three.js';
 
 // Entirely synthetic: triangle and a named two-key translation clip.
@@ -112,6 +113,56 @@ test('rejects a wrong digest before deep parsing but applies byte budgets before
   await rejects(createAssetCatalog([record(unreadable)]),/expected glTF 2.0 asset/);
   await rejects(createAssetCatalog([record(unreadable)],{catalogBytes:unreadable.length-1}),/catalog byte budget/);
   await rejects(createAssetCatalog([record(unreadable)],{bytes:unreadable.length-1}),/byte budget/);
+});
+
+/** What `work` gives, or why it was refused, and the bytes that arrays were asked to hold meanwhile. */
+async function asked(work){
+  const names=['ArrayBuffer','Int8Array','Uint8Array','Uint8ClampedArray','Int16Array','Uint16Array','Int32Array','Uint32Array','Float32Array','Float64Array'];
+  const own=names.map(name=>globalThis[name]),Store=globalThis.ArrayBuffer;
+  let bytes=0,made,refused;
+  names.forEach((name,k)=>{globalThis[name]=new Proxy(own[k],{construct(target,args){
+    const array=Reflect.construct(target,args);
+    if(!(args[0] instanceof Store))bytes+=array.byteLength;
+    return array;
+  }});});
+  try{made=await work();}catch(error){refused=String(error.message);}finally{names.forEach((name,k)=>{globalThis[name]=own[k];});}
+  return {made,refused,bytes};
+}
+
+test('what is refused has asked for no memory, opened nothing and left nothing',async t=>{
+  const opened=[],{fetch}=globalThis;
+  globalThis.fetch=(...told)=>{opened.push(told);throw new Error('nothing is fetched');};
+  t.after(()=>{globalThis.fetch=fetch;});
+  // Files of a few hundred bytes that say they hold hundreds of millions.
+  const huge=(doc,count)=>{doc.accessors[0].count=count;doc.bufferViews[0].byteLength=12*count;doc.buffers[0].byteLength=12*count+40;};
+  const files={
+    'as many points as fill a gigabyte':fixture(doc=>huge(doc,1e8)),
+    'as many corners':fixture(doc=>{doc.accessors[1].count=3e8;doc.bufferViews[1].byteLength=6e8;}),
+    'as many points as a number holds':fixture(doc=>huge(doc,2**53-1)),
+    'a buffer somewhere else':fixture(doc=>{doc.buffers[0].uri='https://example.test/points.bin';}),
+    'a picture somewhere else':fixture(doc=>{doc.images=[{uri:'file:///etc/hosts'}];}),
+    'a buffer written in its own name':fixture(doc=>{doc.buffers[0].uri='data:application/octet-stream;base64,AAAA';}),
+    'a point that is nowhere':fixture((_,bin)=>bin.writeFloatLE(NaN,4)),
+  };
+  const good=fixture();
+  for(const [what,bytes] of Object.entries(files)){
+    const alone=await asked(()=>inspectLocalGlb(bytes));
+    ok(alone.refused&&alone.bytes<=2*bytes.length,`${what}: ${alone.bytes} bytes for ${bytes.length}, ${alone.refused}`);
+    // Among others that are fine, none of them is there.
+    const among=await asked(()=>createAssetCatalog([record(good,'good'),record(bytes,'other')]));
+    ok(among.refused&&!among.made&&among.bytes<=4*(good.length+bytes.length),`${what}: ${among.bytes} bytes, ${among.refused}`);
+  }
+  const {made,bytes}=await asked(()=>createAssetCatalog([record(good,'good')]));
+  ok(made.metadata('good').triangles===1&&bytes>0,'what is admitted is counted: '+bytes);
+  deepEqual(opened,[]);
+
+  // The cook looks at how much there is first.
+  const positions=Array.from({length:300},(_,k)=>[Math.cos(k),Math.sin(k),k/100]),face=k=>({vertices:[k%298,k%298+1,k%298+2]});
+  const faces=Array.from({length:ASSET_LIMITS.triangles},(_,k)=>face(k)),cooked=await asked(()=>cookStaticMeshGlb({positions,faces})),beyond=await asked(()=>cookStaticMeshGlb({positions,faces:[...faces,face(0)]}));
+  ok(cooked.made.byteLength>9e5&&cooked.bytes>=cooked.made.byteLength,'cooked with '+cooked.bytes);
+  ok(/geometry budget/.test(beyond.refused)&&beyond.bytes===0,`${beyond.refused}, ${beyond.bytes} bytes`);
+  const parts=await asked(()=>cookStaticMeshGlbParts({positions,faces:Array(240_001).fill(face(0))}));
+  ok(/partition/.test(parts.refused)&&parts.bytes===0,`${parts.refused}, ${parts.bytes} bytes`);
 });
 
 function truncatedPngTriangle(){

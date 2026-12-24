@@ -28,7 +28,9 @@ view.undo(world.tick);                            // the kept roots come back, n
 - **Identity.** An asset keeps its ID; a revision is the SHA-256 of its
   approved GLB. `stage` compares each asset in use with the mounted hash:
   equal hashes are listed in `unchanged` and are neither decoded nor touched.
-- **Preview before commit.** The cost is the catalog's declared triangles and
+- **Preview before commit.** A document that would be refused with the next revision,
+  because its material needs coordinates that this one has not or because it holds too
+  much, is refused before anything is decoded. The cost is the catalog's declared triangles and
   vertices multiplied by the number of nodes showing the asset. An optional
   budget refuses a stage on that declaration alone, before any decode. The
   staged roots are resident next to the mounted ones.
@@ -39,8 +41,10 @@ view.undo(world.tick);                            // the kept roots come back, n
 - **One synchronous swap.** `commit(tick)` replaces the root under every node
   of every changed asset in one pass. The node's own object — the one the
   host positions from world poses — is kept, so the pose, the parent and the
-  authored shadow flags carry over. `tick` is the world tick just committed;
-  it is recorded and never goes backwards. A refused commit keeps the stage.
+  authored shadow flags carry over. So do the
+  [material](same-picture.md#bodies-by-reference) that the document gives the node,
+  the way it receives shadows, and a rim around it. `tick` is the world tick just
+  committed; it is recorded and never goes backwards. A refused commit keeps the stage.
 - **One undo.** The roots replaced by the last commit stay resident. `undo`
   puts those very objects back without decoding, frees the undone revision
   and drops a pending stage. A second commit frees the generation that can
@@ -50,7 +54,8 @@ view.undo(world.tick);                            // the kept roots come back, n
 
 ## Verified
 
-`cd web && node --test test/asset-revisions.test.mjs` (3 tests). The assets
+`cd web && node --test test/asset-revisions.test.mjs` (3 tests), and
+`test/asset-alike.test.mjs` for what a revision wears. The assets
 are cooked by `cookStaticMeshGlb` from a flat 32-triangle plate and from
 edited plates with a relief (512 triangles, 0.4 m; 128 triangles, 0.7 m).
 
@@ -83,9 +88,12 @@ what the scene owns.
 - Static meshes only. An asset with clips, on either side, is refused: a
   skinned or morphed revision needs its animator rebound, which is a separate
   lot.
-- Three adapter only. The Rust tracer takes a newly prepared host catalogue
-  per revision; showing the same revision on both adapters at the same tick
-  is not covered here.
+- This view is of Three. The Rust tracer takes a newly prepared host catalogue per
+  revision, which decodes what changed (`PreparedStaticAssets::revised`), and a Leptos
+  `SceneView` one for its three backends: see
+  [bodies by reference](same-picture.md#bodies-by-reference).
+- A node whose material lets light through is refused: the light that is followed through a
+  body goes by the sides that it had at the mount. Mount its scene again.
 - The view does not own a tick: the host calls `commit` between two steps
   and passes the tick. Nothing prevents a host from calling it mid-frame.
 - `built.footprint` and a residency admission taken at build time are not

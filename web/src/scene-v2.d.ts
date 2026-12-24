@@ -1,4 +1,5 @@
 import type {AnimationClip, Camera, Mesh, Object3D, Scene, Vector3} from 'three';
+import type {AssetCatalog} from './asset-catalog.js';
 import type {SceneAssetOptions} from './scene-schema.js';
 import type {SceneEffects} from './scene-effects.js';
 import type {createWorld,WorldBoxGeometry} from './world.js';
@@ -40,6 +41,12 @@ export type AssembledSceneResidency={
   stats():Readonly<AssembledSceneFootprint&{views:number}>;
 };
 export function createAssembledSceneResidency(limits?:Partial<AssembledSceneFootprint>):AssembledSceneResidency;
+/** Assets of a catalogue decoded once, for scenes that are then built, mounted or drawn without waiting: their `{assets}`. */
+export type PreparedSceneAssets=Readonly<{assetCatalog:AssetCatalog;ids:readonly string[];
+  /** Frees their geometries and their pictures, that what was built of them shares: to be called after that is disposed of. */
+  dispose():void}>;
+/** Decodes all of a catalogue, or the assets of `ids`: only what never moves by itself, which its metadata says is `still`. */
+export function prepareSceneAssets(assetCatalog:AssetCatalog,options?:{ids?:readonly string[];signal?:AbortSignal;decodePool?:AssetDecodePool}):Promise<PreparedSceneAssets>;
 /** High quality increases curved primitive detail, filters textures and doubles directional shadow resolution. */
 export type SceneQualityOptions={quality?:'standard'|'high'};
 /** Cancellation applies to the pending build/mount, not to an already returned view. */
@@ -50,7 +57,8 @@ export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?
    * shows nothing of the scene in its faces; a metal shows a sky and lamps only. `followed` leads the light through each clear
    * node, over pictures of the whole scene. `traced` follows it through the document itself, from every surface, as the Rust
    * tracer does: what metals show, what stands behind a clear body, the edge of a shadow and effects are the tracer's, to a
-   * byte. What a host adds to the scene, an asset or letters, is drawn by Three over that, and no ray sees it.
+   * byte. What a host adds to the scene, letters, and an asset that moves by itself or has a picture and wears no material of
+   * the document, are drawn by Three over that, and no ray sees them.
    */
   light?:'screen'|'followed'|'traced';
   /** With `followed` and `traced`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
@@ -64,8 +72,10 @@ type Mounted={
   render(time?:number):void;
   fit():boolean;
 };
-export function buildSceneV2(source:unknown,options?:SceneQualityOptions):BuiltSceneV2;
-export function mountSceneV2(canvas:HTMLCanvasElement,source:unknown,options?:MountedSceneOptions):BuiltSceneV2&Mounted;
+export function buildSceneV2(source:unknown,options?:SceneQualityOptions&{assets?:undefined}):BuiltSceneV2;
+export function buildSceneV2(source:unknown,options:SceneQualityOptions&{assets:PreparedSceneAssets}):Omit<BuiltAssetSceneV2,'footprint'>;
+export function mountSceneV2(canvas:HTMLCanvasElement,source:unknown,options?:MountedSceneOptions&{assets?:undefined}):BuiltSceneV2&Mounted;
+export function mountSceneV2(canvas:HTMLCanvasElement,source:unknown,options:MountedSceneOptions&{assets:PreparedSceneAssets}):Omit<BuiltAssetSceneV2,'footprint'>&Mounted;
 export function buildSceneV2WithAssets(source:unknown,options?:AssetSceneBuildOptions):Promise<BuiltAssetSceneV2>;
 export function mountSceneV2WithAssets(canvas:HTMLCanvasElement,source:unknown,
   options?:MountedSceneOptions&AssetSceneBuildOptions):Promise<BuiltAssetSceneV2&Mounted>;

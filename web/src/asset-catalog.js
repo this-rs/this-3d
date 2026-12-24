@@ -215,10 +215,13 @@ function inspect(bytes,limits,allowMorph){
       }
       if(indexCount%3||indexCount<3)fail('invalid triangle count');
       const jointSets=Object.entries(attributes).filter(([name])=>/^JOINTS_\d+$/.test(name));
-      return {vertices:pos.count,triangles:indexCount/3,morphBytes:12*pos.count*count,jointSets};
+      return {vertices:pos.count,triangles:indexCount/3,morphBytes:12*pos.count*count,jointSets,
+        uvs:attributes.TEXCOORD_0!==undefined,colors:attributes.COLOR_0!==undefined,still:!jointSets.length&&!count};
     });
   });
   const nodes=list(doc.nodes,limits.nodes,'nodes'), parents=new Map();
+  // Whether all that shows has texture coordinates, and colours; and whether nothing of it ever moves by itself.
+  let uvs=true,colors=true,still=true;
   for(const [index,node] of nodes.entries()){
     object(node,'node');
     for(const [key,n] of [['matrix',16],['translation',3],['rotation',4],['scale',3]])numberArray(node[key],n,key);
@@ -227,6 +230,7 @@ function inspect(bytes,limits,allowMorph){
       for(const p of item(meshes,node.mesh,'node mesh')){
         vertices+=p.vertices;triangles+=p.triangles;primitives++;
         morphBytes+=p.morphBytes;
+        uvs&&=p.uvs;colors&&=p.colors;still&&=p.still;
         if(morphBytes>limits.decodedBytes)fail('instantiated POSITION morph budget');
         if(vertices>limits.vertices||triangles>limits.triangles)fail('instantiated geometry budget');
       }
@@ -335,7 +339,7 @@ function inspect(bytes,limits,allowMorph){
       }
     }
   }
-  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names]};
+  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names],uvs,colors,still:still&&!names.size};
 }
 
 export function inspectLocalGlb(input, limits={},profile){

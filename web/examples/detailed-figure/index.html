@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A detailed figure · This 3D</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {color-scheme:dark; font:15px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {max-width:1000px; margin:auto; padding:clamp(12px,3vw,32px)}
+  small {font:600 .81rem ui-monospace,monospace; color:#6fe2d7; letter-spacing:.11em}
+  h1 {margin:0 0 14px; font-size:clamp(1.4rem,4vw,2rem); letter-spacing:-.04em}
+  canvas {display:block; width:100%; height:auto; border:1px solid #2e414e; border-radius:12px; touch-action:none; cursor:crosshair}
+  form {display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center; margin:14px 0}
+  button, select {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+  button:disabled {opacity:.45; cursor:default}
+  label {display:flex; gap:8px; align-items:center}
+  dl {display:grid; grid-template-columns:max-content 1fr; gap:2px 16px; color:#b4c7d2; font-variant-numeric:tabular-nums}
+  dt {color:#7f98a6} dd {margin:0}
+  [role=status] {min-height:1.6em; color:#ffbc83}
+</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/","@dimforge/rapier3d-compat":"../../node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs"}}</script>
+<small>THIS 3D / AUTHORING</small>
+<h1>One asset, sculpted while its world runs</h1>
+<canvas width="960" height="540" aria-label="Four copies of one figure. Press on any of them to make a stroke there."></canvas>
+<form>
+  <select name="brush" aria-label="Brush"><option value="inflate">Swell</option><option value="carve">Carve</option><option value="grab">Pull</option><option value="crease">Crease</option><option value="smooth">Smooth</option></select>
+  <label>Width <input type="range" name="radius" min=".04" max=".3" step=".01" value=".12"></label>
+  <label>Strength <input type="range" name="strength" min=".1" max="1" step=".05" value=".5"></label>
+  <button type="button" name="undo" disabled>Undo</button> <button type="button" name="redo" disabled>Redo</button>
+  <button type="button" name="horns">Make the horned one</button>
+</form>
+<p role="status" aria-live="polite">Opening the workshop…</p>
+<dl></dl>
+<script type="module">
+const canvas = document.querySelector('canvas'), asked = new URLSearchParams(location.search), edit = asked.get('edit') ?? undefined;
+if (asked.has('witness')) {
+  const {watchWebGL} = await import('../../test/fixtures/webgl-ledger.mjs'), ledger = watchWebGL(), {figureWitness} = await import('./witness.mjs');
+  // The Rust tracer is there where its WebAssembly was built.
+  const built = asked.has('tracer') ? await fetch('../../build/optics.wasm').then(answer => answer.arrayBuffer()) : null;
+  window.figure = {ready: true, ledger, run: options => figureWitness(canvas, {edit, tracer: built && new Uint8Array(built), ledger, phase: name => { window.phase = name; }, ...options})};
+} else {
+  const {play} = await import('./play.mjs');
+  await play(canvas, document.querySelector('form'), {status: document.querySelector('[role=status]'), facts: document.querySelector('dl'), edit});
+}
+</script>
+</html>

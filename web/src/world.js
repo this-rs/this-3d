@@ -780,7 +780,8 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       // An admitted identity is forgotten once its last events are reported:
       // its name is free again, and its next life has another generation.
       if(gone.length){
-        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);places.delete(id);}
+        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);}
+        for(const id of gone)places.delete(id);
         listBodies();
         const left=new Set(gone);
         pairs=pairs.filter(pair=>!left.has(pair.body));
