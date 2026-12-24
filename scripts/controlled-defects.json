@@ -1716,7 +1716,7 @@
    "issue": 179,
    "why": "The document admission offered to tools checks nothing.",
    "file": "web/src/world-document.js",
-   "find": "  normalizeWorldDocument(structuredClone(source),assetCatalog);\n}",
+   "find": "  normalizeWorldDocument(detached(source,'world document'),assetCatalog);\n}",
    "replace": "}",
    "tests": [
     "test/world-tools.test.mjs"
@@ -22989,6 +22989,34 @@
    ],
    "fails": [
     "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "document-copied-before-its-depth-is-seen",
+   "issue": 15,
+   "why": "A document that is in itself a hundred thousand times has the copy run out of stack.",
+   "file": "web/src/detached.js",
+   "find": "if (depth > DEEPEST) throw",
+   "replace": "if (depth > DEEPEST && depth < 0) throw",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a world: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "checkpoint-body-named-by-a-number",
+   "issue": 15,
+   "why": "A state whose host named its bodies with numbers cannot be read again.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "keyed = value => named(value) || finite(value)",
+   "replace": "keyed = value => named(value)",
+   "tests": [
+    "test/scene.test.mjs"
+   ],
+   "fails": [
+    "custom ground, collisions and checkpoint replay use real Rapier"
    ]
   }
  ]
