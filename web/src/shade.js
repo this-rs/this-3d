@@ -17,7 +17,9 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
   vec3 p = shadowCoord.xyz / shadowCoord.w, x = dFdx( p ), y = dFdy( p );
   float turned = x.x * y.y - x.y * y.x, sum = 0.;
   if ( turned == 0. ) turned = 1e-30;
-  if ( p.z < 0. || p.z > 1. ) return 1.;
+  #if SH_PLACES < 64
+    if ( p.z < 0. || p.z > 1. ) return 1.;
+  #endif
   vec2 slope = vec2( x.z * y.y - y.z * x.y, y.z * x.x - x.z * y.x ) / turned, way = vec2( 1., 0. );
   slope *= shRise.x / max( length( slope ), shRise.x );
   #if SH_PLACES < 64
@@ -30,6 +32,11 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
     float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / float( SH_PLACES ) );
     vec2 at = ( floor( ( p.xy + far * way ) * shadowMapSize ) + .5 ) / shadowMapSize;
     bool within = all( greaterThanEqual( at, vec2( 0. ) ) ) && all( lessThanEqual( at, vec2( 1. ) ) );
+    #if SH_PLACES == 64
+      // Admission is at the place asked for, before the map's texel-centre correction and bias. The tracer checks each place.
+      float askedDepth = p.z + dot( slope, far * way ) - shRise.y * far - shRise.z;
+      within = within && askedDepth >= 0. && askedDepth <= 1.;
+    #endif
     sum += within ? textureLod( shadowMap, vec3( at, p.z + shadowBias + dot( slope, at - p.xy ) - shRise.y * far - shRise.z ), 0. ) : 1.;
     way = mat2( -.7373688781, .6754902942, -.6754902942, -.7373688781 ) * way;
   }
