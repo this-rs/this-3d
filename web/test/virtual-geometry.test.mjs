@@ -22,7 +22,7 @@ test('what happens in a frame is written once, and a page has the very programs 
   for (const [name, text] of Object.entries(modules)) assert.equal(text, readFileSync(new URL('../../crates/clusters/gpu/' + name, import.meta.url), 'utf8'), name);
   assert.deepEqual(JSON.parse(readFileSync(new URL('../../crates/clusters/gpu/frame.json', import.meta.url), 'utf8')), frame);
   // Each buffer that a step is given is one that the frame knows of, and each count is one of its own.
-  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', ...Object.keys(frame.tallies)]);
+  const known = new Set(['lists', 'drawn', 'corners', 'fronts', 'matters', 'pyramid', 'table', ...Object.keys(frame.buffers), ...Object.keys(frame.tallies)]);
   const steps = frame.passes.flatMap(pass => pass.compute ?? [pass.render]);
   for (const {program, binds, indirect} of steps) {
     assert.deepEqual(Object.keys(binds), Object.keys(frame.programs[program].binds), program);

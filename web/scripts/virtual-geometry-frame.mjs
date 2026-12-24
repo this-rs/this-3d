@@ -39,6 +39,10 @@ const off = {nodes: count('later nodes', 'nodes, later'), clusters: count('later
 const chosen = [count('chosen', 'drawn', [64, 0, 1]), count('chosen', 'drawn, later', [64, 0, 1])];
 const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, 0, room('triangles'), 0]));
 const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
+// The shadow goes down the same trees, with counts of its own, in the lists that the eye has done with.
+const castSteps = Array.from({length: DEEPEST + 1}, (_, k) => count(k % 2 ? 'cast, odd' : 'cast, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps'));
+const castClusters = count('cast, clusters', 'clusters'), casting = tally('casting', [64, 0, 1, 0, 0, room('casts'), 0, 0]);
+const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, atlas = {buffer: 'atlas'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
 const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
 
@@ -63,10 +67,24 @@ passes.push(
     ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
   draw('draw, later', 1),
   levels('pyramid, later'),
+  {name: 'shadow, pages', compute: [
+    {program: 'wipe', groups: [192], binds: {0: book}},
+    {program: 'want', times: 'pixels', by: 8, binds: {0: book, 2: {texture: 'depth'}}},
+    {program: 'keep', groups: [64], binds: {0: book, 1: pages, 3: freshPages}},
+    {program: 'take', groups: [24], binds: {0: book, 1: pages, 3: freshPages}}]},
+  {name: 'shadow, choose', compute: [
+    {program: 'stand_cast', times: 'things', by: 64, high: 12, binds: {0: lists_, 2: castSteps[0], 4: book}},
+    ...castSteps.slice(0, -1).map((now, step) => ({program: 'descend_cast', step, indirect: now, binds: {0: lists_, 1: now, 2: castSteps[step + 1], 3: castClusters, 4: book}})),
+    {program: 'choose_cast', indirect: castClusters, binds: {0: lists_, 1: castClusters, 2: casting, 4: book, 5: casts}}]},
+  {name: 'shadow, draw', compute: [
+    {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},
+    {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
-    3: {buffer: 'matters'}, 4: fronts}, color: 'screen'}});
+    3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}}, color: 'screen'}});
 
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
+/** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each. */
+const buffers = {book: {words: 53780}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
@@ -101,6 +119,7 @@ export const frame = {
   lists: Object.fromEntries(lists),
   drawn: Object.fromEntries(drawn),
   tallies,
+  buffers,
   programs: {
     stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
     descend: program('cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
@@ -109,7 +128,16 @@ export const frame = {
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
-    shade: {...program('light.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read'}), color: 'screen'},
+    wipe: program('sun.wgsl pages.wgsl', 'wipe', {0: 'write'}),
+    want: program('sun.wgsl pages.wgsl', 'want', {0: 'write', 2: 'depth'}),
+    keep: program('sun.wgsl pages.wgsl', 'keep', {0: 'write', 1: 'write', 3: 'write'}),
+    take: program('sun.wgsl pages.wgsl', 'take', {0: 'write', 1: 'write', 3: 'write'}),
+    stand_cast: program('sun.wgsl cast.wgsl', 'stand_cast', {0: 'write', 2: 'write', 4: 'read'}),
+    descend_cast: program('sun.wgsl cast.wgsl', 'descend_cast', {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
+    choose_cast: program('sun.wgsl cast.wgsl', 'choose_cast', {0: 'write', 1: 'read', 2: 'write', 4: 'read', 5: 'write'}),
+    scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
+    burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
+    shade: {...program('light.wgsl sun.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth'}), color: 'screen'},
   },
   table,
   passes,
@@ -120,7 +148,7 @@ export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.s
   ? `[\n${value.map(pass => pass.compute
     ? `  {"name": ${JSON.stringify(pass.name)}, "compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
     : `  ${JSON.stringify(pass)}`).join(',\n')}]`
-  : key === 'programs' || key === 'tallies'
+  : ['programs', 'tallies', 'buffers'].includes(key)
     ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
     : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 

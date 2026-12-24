@@ -47,6 +47,10 @@ pub struct Rooms {
     pub clusters: u32,
     pub visible: u32,
     pub triangles: u32,
+    /// Pages of the shadow, of 64 KB each.
+    pub pages: u32,
+    /// Clusters that stand in the light of a page that is to be drawn.
+    pub casts: u32,
 }
 impl Default for Rooms {
     fn default() -> Self {
@@ -55,6 +59,8 @@ impl Default for Rooms {
             clusters: 1 << 18,
             visible: 1 << 16,
             triangles: 1 << 21,
+            pages: 1 << 10,
+            casts: 1 << 16,
         }
     }
 }
@@ -64,6 +70,8 @@ impl Rooms {
             "nodes" => self.nodes,
             "clusters" => self.clusters,
             "visible" => self.visible,
+            "pages" => self.pages,
+            "casts" => self.casts,
             _ => self.triangles,
         }
     }
@@ -90,6 +98,8 @@ pub struct View {
     pub near: f32,
     pub fast: bool,
     pub fine: bool,
+    /// Whether what stands in the way of the sun casts a shadow.
+    pub shadow: bool,
     pub show: u32,
     pub sun: [f32; 4],
     pub sunlight: [f32; 4],
@@ -163,6 +173,8 @@ pub struct Drawing {
     things: u32,
     deep: u64,
     fresh: bool,
+    /// Whether other things stand there than in the last frame.
+    anew: bool,
 }
 
 fn whole(value: &Value) -> u64 {
@@ -275,6 +287,11 @@ impl Drawing {
             "matters".to_string(),
             matters(device, queue, &[Matter::default()]),
         );
+        for (name, own) in pairs(&frame["buffers"]) {
+            let each = own.get("each").map_or(1, |of| rooms.of(text(of)));
+            let size = 4 * whole(&own["words"]) * u64::from(each);
+            buffers.insert(name.clone(), buffer(device, name, size, storage));
+        }
 
         // The lists, one after the other in one buffer; what counts them, and what each count begins with.
         let mut first = BTreeMap::new();
@@ -350,6 +367,7 @@ impl Drawing {
             things: 0,
             deep,
             fresh: true,
+            anew: true,
             frame,
         })
     }
@@ -481,6 +499,7 @@ impl Drawing {
         }
         queue.write_buffer(&self.buffers["things"], 0, &bytes);
         self.things = things.len() as u32;
+        self.anew = true;
     }
 
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
@@ -515,9 +534,13 @@ impl Drawing {
         put(60, &view.behind);
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.things;
-        words[40] = u32::from(view.fast && !self.fresh) | (u32::from(view.fine) << 1);
+        words[40] = u32::from(view.fast && !self.fresh)
+            | (u32::from(view.fine) << 1)
+            | (u32::from(self.anew) << 3)
+            | (u32::from(!view.shadow) << 4);
         words[41] = view.show;
         self.fresh = false;
+        self.anew = false;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         queue.write_buffer(&self.buffers["view"], 0, &bytes);
         let shared = self.shared.get_or_insert_with(|| {
@@ -571,13 +594,16 @@ impl Drawing {
                     if let Some(indirect) = step.get("indirect") {
                         let from = &self.buffers[text(&indirect["buffer"])];
                         compute.dispatch_workgroups_indirect(from, whole(&indirect["offset"]));
+                    } else if let Some(groups) = step.get("groups") {
+                        compute.dispatch_workgroups(whole(&groups[0]) as u32, 1, 1);
                     } else {
                         let by = whole(&step["by"]) as u32;
                         if text(&step["times"]) == "pixels" {
                             let [w, h] = screen.size;
                             compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
                         } else {
-                            compute.dispatch_workgroups(self.things.div_ceil(by), 1, 1);
+                            let high = step.get("high").map_or(1, whole) as u32;
+                            compute.dispatch_workgroups(self.things.div_ceil(by), high, 1);
                         }
                     }
                 }

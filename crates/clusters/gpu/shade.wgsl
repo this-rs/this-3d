@@ -5,6 +5,21 @@
 @group(1) @binding(2) var<storage, read> table: array<vec2<f32>>;
 @group(1) @binding(3) var<storage, read> matters: array<Matter>;
 @group(1) @binding(4) var<storage, read> fronts: array<mat3x4<f32>>;
+struct Book {
+  sun: vec4<f32>,
+  anew: u32,
+  free: u32,
+  idle: u32,
+  taken: u32,
+  many: array<u32, 12>,
+  wanted: array<u32, 1536>,
+  stirred: array<u32, 1536>,
+  fresh: array<u32, 1536>,
+  held: array<u32, 49152>,
+}
+@group(1) @binding(5) var<storage, read> book: Book;
+@group(1) @binding(6) var<storage, read> atlas: array<u32>;
+@group(1) @binding(7) var depth: texture_depth_2d;
 
 @vertex
 fn whole(@builtin(vertex_index) k: u32) -> @builtin(position) vec4<f32> {
@@ -34,6 +49,49 @@ fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
 fn normal_at(face: Face, part: vec3<f32>) -> vec3<f32> {
   let share = part * face.agree;
   return normalize(face.normal[0] * share.x + face.normal[1] * share.y + face.normal[2] * share.z);
+}
+
+// How much of the sun gets to a pixel, past all that stands in its way: of the texels around it, those that nothing is above.
+// `face` is what the surface is across there, and tells how high it goes on from texel to texel.
+fn sunshine(pixel: vec2<f32>, deep: f32, face: vec3<f32>) -> f32 {
+  let sun = the_sun();
+  let across = from_sun(sun, face);
+  if (across.z <= 0.0) {
+    return 0.0;
+  }
+  let here = from_sun(sun, spot_at(pixel, deep));
+  for (var level = level_at(deep); level < LEVELS; level++) {
+    let texel = texel_of(level);
+    let at = here.xy / texel;
+    let whole = floor(at / f32(OWN));
+    let page = vec2<i32>(whole) - corner_page(sun, level);
+    if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+      continue;
+    }
+    let held = book.held[entry_of(level, vec2<u32>(page))];
+    if (held == 0u) {
+      continue;
+    }
+    let steep = max(across.z, 0.08);
+    let slope = -across.xy / steep * texel;
+    // What casts the shadow and what is seen are both off by a little, each by its own.
+    let slack = 1.5 * texel / steep;
+    let place = at - whole * f32(OWN) + f32(RIM) - 0.5;
+    let first = floor(place);
+    let part = place - first;
+    let x = vec4<f32>(1.0 - part.x, 1.0, 1.0, part.x);
+    let y = vec4<f32>(1.0 - part.y, 1.0, 1.0, part.y);
+    let start = (held - 1u) * WIDE * WIDE + (u32(first.y) - 1u) * WIDE + u32(first.x) - 1u;
+    var open = 0.0;
+    for (var v = 0u; v < 4u; v++) {
+      for (var u = 0u; u < 4u; u++) {
+        let height = here.z + dot(slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part) + slack;
+        open += select(0.0, x[u] * y[v], atlas[start + v * WIDE + u] <= height_of(height));
+      }
+    }
+    return open / 9.0;
+  }
+  return 1.0;
 }
 
 @fragment
@@ -69,7 +127,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let normal = normal_at(face, part);
   let agree = clamp(dot(face.agree, part), 0.0, 1.0);
-  let light = min(facing(dot(normal, view.sun.xyz), agree), 1.0);
+  var light = min(facing(dot(normal, view.sun.xyz), agree), 1.0);
+  if (light > 0.0 && (view.flags & BRIGHT) == 0u) {
+    let across = cross(face.world[1] - face.world[0], face.world[2] - face.world[0]);
+    light *= sunshine(at.xy, textureLoad(depth, vec2<u32>(at.xy), 0), normalize(across));
+  }
   if (view.show != 0u) {
     let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * light), normal * 0.5 + 0.5, view.show == 3u);
     return vec4<f32>(told, 1.0);

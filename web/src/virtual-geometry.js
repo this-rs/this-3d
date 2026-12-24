@@ -52,7 +52,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   const files = surfaces.map(readClusters), table = new Uint32Array(files.length), deep = Math.max(0, ...files.map(({depth}) => depth));
   let words = files.length;
   files.forEach((file, k) => { table[k] = words; words += file.words.length; });
-  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, ...rooms};
+  const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 16, ...rooms};
   const usage = GPUBufferUsage, stage = GPUShaderStage;
   const buffer = (label, size, more = 0) => device.createBuffer({label, size: Math.max(16, Math.ceil(size / 4) * 4),
     usage: usage.STORAGE | usage.COPY_DST | usage.COPY_SRC | more});
@@ -63,6 +63,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     corners: buffer('corners', 12 * held.triangles, usage.INDEX),
     table: buffer('table', 4 * frame.table.length),
   };
+  for (const [name, {words: long, each}] of Object.entries(frame.buffers)) buffers[name] = buffer(name, 4 * long * (each ? held[each] : 1));
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   device.queue.writeBuffer(buffers.words, 0, table);
   files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file.words));
@@ -115,7 +116,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     return [name, {group, pipeline}];
   }));
 
-  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true;
+  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true, anew = true;
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
   function resize(width, height) {
@@ -153,6 +154,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     }
     device.queue.writeBuffer(buffers.things, 0, data);
     things = list.length;
+    anew = true;
   }
 
   /**
@@ -190,7 +192,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0);
     whole[41] = view.show ?? 0;
     floats.set(view.sun, 44);
     floats.set(view.sunlight, 48);
@@ -198,7 +200,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.below, 56);
     floats.set(view.behind ?? view.above, 60);
     device.queue.writeBuffer(buffers.view, 0, uniform);
-    fresh = false;
+    fresh = anew = false;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds))
@@ -216,8 +218,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
           last = step.program;
           compute.setBindGroup(1, groups[k][i]);
           if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
+          else if (step.groups) compute.dispatchWorkgroups(...step.groups);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
-          else compute.dispatchWorkgroups(Math.ceil(things / step.by));
+          else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high ?? 1);
         });
         compute.end();
       } else {

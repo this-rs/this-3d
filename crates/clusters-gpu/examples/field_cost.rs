@@ -42,6 +42,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         near,
         fast: true,
         fine: true,
+        shadow: true,
         show: 0,
         sun: [0.42, 0.62, 0.66, 0.],
         sunlight: [1.15, 1.02, 0.84, 0.],

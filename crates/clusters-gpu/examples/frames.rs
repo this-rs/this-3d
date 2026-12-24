@@ -108,6 +108,7 @@ fn main() {
             near: view["near"].as_f64().expect("a near") as f32,
             fast: view.get("fast").and_then(Value::as_bool).unwrap_or(true),
             fine: view.get("fine").and_then(Value::as_bool).unwrap_or(true),
+            shadow: view.get("shadow").and_then(Value::as_bool).unwrap_or(true),
             show: view.get("show").and_then(Value::as_u64).unwrap_or(0) as u32,
             sun: numbers(&scene["light"]["sun"]),
             sunlight: numbers(&scene["light"]["sunlight"]),

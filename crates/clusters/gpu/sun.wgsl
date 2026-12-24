@@ -1,0 +1,79 @@
+// The shadow of the sun, by pages. Seen from the sun, the world is told in levels, each twice as coarse as the one before and around
+// the eye; a level is cut into pages, and of those only the ones that a pixel looks at are there. They stay as long as nothing in
+// them moves: a frame draws what comes into sight.
+
+// Of the texels along a page these are its own; so many of its neighbours' are told on each side of them, for a pixel looks at more
+// than one.
+const OWN = 120u;
+const RIM = 4u;
+const WIDE = 128u;
+// How many pages a level has along each side, how many levels there are, and how large a texel of the first is.
+const ACROSS = 64u;
+const LEVELS = 12u;
+const FINEST = 0.00048828125;
+// Words of a bit for each page of a level.
+const BITS = 128u;
+
+// Who a page is told for: its level, from one on, for nobody has none; which page of that, counted from the middle of the world;
+// and for how many frames nobody has looked at it.
+struct Owner {
+  level: u32,
+  x: i32,
+  y: i32,
+  age: u32,
+}
+
+struct Sun {
+  right: vec3<f32>,
+  up: vec3<f32>,
+  toward: vec3<f32>,
+}
+fn the_sun() -> Sun {
+  let toward = normalize(view.sun.xyz);
+  let side = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(toward.y) > 0.9);
+  let right = normalize(cross(side, toward));
+  return Sun(right, cross(toward, right), toward);
+}
+// Across the light, and how high towards the sun.
+fn from_sun(sun: Sun, p: vec3<f32>) -> vec3<f32> {
+  return vec3<f32>(dot(sun.right, p), dot(sun.up, p), dot(sun.toward, p));
+}
+fn texel_of(level: u32) -> f32 {
+  return FINEST * f32(1u << level);
+}
+// The first page of what a level covers.
+fn corner_page(sun: Sun, level: u32) -> vec2<i32> {
+  let eye = from_sun(sun, view.eye).xy;
+  return vec2<i32>(floor(eye / (f32(OWN) * texel_of(level)))) - i32(ACROSS / 2u);
+}
+// The word and the bit of a page, and its place in the table, where it is in its level.
+fn word_of(level: u32, page: vec2<u32>) -> u32 {
+  return level * BITS + page.y * 2u + (page.x >> 5u);
+}
+fn bit_of(page: vec2<u32>) -> u32 {
+  return 1u << (page.x & 31u);
+}
+fn entry_of(level: u32, page: vec2<u32>) -> u32 {
+  return (level * ACROSS + page.y) * ACROSS + page.x;
+}
+
+// Where a pixel is in the world, from how deep it is.
+fn spot_at(pixel: vec2<f32>, depth: f32) -> vec3<f32> {
+  let x = vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x);
+  let y = vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y);
+  let z = vec3<f32>(view.clip[0].w, view.clip[1].w, view.clip[2].w);
+  let far = view.near / depth;
+  let at = (pixel / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0) * far;
+  return view.eye + x * (at.x / dot(x, x)) + y * (at.y / dot(y, y)) + z * far;
+}
+// The level whose texels are no larger than a pixel is there.
+fn level_at(depth: f32) -> u32 {
+  let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
+  let pixel = 2.0 * view.near / (depth * tall * f32(view.size.y));
+  return u32(clamp(floor(log2(pixel / FINEST)), 0.0, f32(LEVELS) - 1.0));
+}
+
+// How high something is towards the sun, in steps of 2⁻¹⁷ m: whole numbers, of which the highest wins.
+fn height_of(h: f32) -> u32 {
+  return bitcast<u32>(i32(clamp(h, -16000.0, 16000.0) * 131072.0)) ^ 0x80000000u;
+}

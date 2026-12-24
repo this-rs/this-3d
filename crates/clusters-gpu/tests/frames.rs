@@ -113,6 +113,7 @@ impl Stage {
             near,
             fast: true,
             fine: true,
+            shadow: true,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],
             sunlight: [2.2, 2.1, 1.9, 0.],

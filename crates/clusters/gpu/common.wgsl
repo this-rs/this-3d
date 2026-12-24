@@ -12,7 +12,7 @@ struct View {
   near: f32,
   things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
-  // 4: it does not matter how anything is lit.
+  // 4: it does not matter how anything is lit. 8: other things stand there than in the frame before. 16: nothing casts a shadow.
   flags: u32,
   show: u32,
   spare: vec2<f32>,
@@ -43,6 +43,8 @@ struct Thing {
 const FAST = 1u;
 const FINE = 2u;
 const BARE = 4u;
+const ANEW = 8u;
+const BRIGHT = 16u;
 
 fn number(at: u32) -> f32 {
   return bitcast<f32>(words[at]);
