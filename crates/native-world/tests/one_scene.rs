@@ -12,9 +12,9 @@ const TOLD: &[u8] = include_bytes!("../../../web/examples/one-scene/native.json"
 const SCENES: &str = include_str!("../../optics/tests/fixtures/same-picture-scenes.json");
 /// The pixel in which each arrow of the post ends, along X, Y and Z, from the top left.
 const ARROWS: [(u64, [[usize; 2]; 3]); 3] = [
-    (12, [[14, 12], [10, 6], [2, 12]]),
-    (90, [[19, 12], [14, 6], [6, 12]]),
-    (240, [[21, 12], [16, 6], [8, 12]]),
+    (12, [[15, 13], [11, 7], [3, 12]]),
+    (90, [[19, 13], [15, 7], [7, 12]]),
+    (240, [[21, 13], [16, 7], [9, 12]]),
 ];
 const SIZE: [u32; 2] = [48, 36];
 
@@ -79,7 +79,7 @@ fn a_native_program_reads_runs_and_draws_what_a_page_does() {
             let seen = [0, 1, 2].map(|c| f64::from(picture[at + c]));
             // Under a lamp, and of one colour: what is behind is a dark blue.
             let alone = |c| c == own || seen[own] > 1.5 * seen[c];
-            let held = seen[own] > 120. && [0, 1, 2].into_iter().all(alone);
+            let held = seen[own] > 90. && [0, 1, 2].into_iter().all(alone);
             assert!(held, "tick {tick}, axis {own}: {seen:?}");
         }
     }

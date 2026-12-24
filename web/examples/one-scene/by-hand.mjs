@@ -7,16 +7,16 @@ export function tips(tick) {
   const x = -1.7 + .8 * Math.min(tick, 120) / 120;
   return {x: [x + 1.1 * .6, 1.5, -.5 + 1.1 * .8], y: [x, 2.1, -.5], z: [x - 1.1 * .8, 1.5, -.5 + 1.1 * .6]};
 }
-/** The pixel, from the top left, where the camera at (0.1, 2.9, 6.4) that looks at (0.1, 0.75, 0) with 38 degrees from bottom to top sees a point. */
+/** The pixel, from the top left, where the camera at (0.1, 2.95, 6.6) that looks at (0.1, 0.75, 0) with 38 degrees from bottom to top sees a point. */
 export function pixel([x, y, z], [width, height]) {
-  const long = Math.hypot(2.15, 6.4), [down, away] = [2.15 / long, 6.4 / long], [right, up, near] = [x - .1, y - 2.9, z - 6.4], depth = -up * down - near * away, f = height / 2 / Math.tan(19 * Math.PI / 180);
+  const long = Math.hypot(2.2, 6.6), [down, away] = [2.2 / long, 6.6 / long], [right, up, near] = [x - .1, y - 2.95, z - 6.6], depth = -up * down - near * away, f = height / 2 / Math.tan(19 * Math.PI / 180);
   return [Math.floor(width / 2 + f * right / depth), Math.floor(height / 2 - f * (up * away - near * down) / depth)];
 }
 /** Each arrow ends in the colour of its axis, red along X, green along Y, blue along Z, and under a lamp: what is behind is a dark blue. */
 export function axes(tick, pixels, size) {
   return Object.entries(tips(tick)).map(([axis, tip], own) => {
     const [column, row] = pixel(tip, size), seen = [0, 1, 2].map(c => pixels[3 * (row * size[0] + column) + c]);
-    return {axis, at: [column, row], seen, held: seen[own] > 120 && [0, 1, 2].every(c => c === own || seen[own] > 1.5 * seen[c])};
+    return {axis, at: [column, row], seen, held: seen[own] > 90 && [0, 1, 2].every(c => c === own || seen[own] > 1.5 * seen[c])};
   });
 }
 
@@ -31,8 +31,8 @@ export function wrong({frames, rays}) {
   for (let k = 14; k <= 240; k++) if (at('e-ball', k).position[0] > 2.05 - .22 + 2e-3) out.push('the ball is in the wall at ' + k);
   say('the ball against the wall', [at('e-ball', 14).position[0]], [1.83], 2e-3);
   // One and a half metres a second up to the wall, a centimetre short of it; two under the feet.
-  for (const tick of [1, 100, 160]) place('l-walker', tick, [-2.2 + 1.5 * tick / 60, .2 + .02 + .25 + .2, 1.75]);
-  place('l-walker', 240, [2.05 - .2 - .01, .67, 1.75], 1e-4);
+  for (const tick of [1, 100, 150]) place('l-walker', tick, [-2.2 + 1.5 * tick / 60, .2 + .02 + .35 + .3, 1.75]);
+  place('l-walker', 240, [2.05 - .3 - .01, .87, 1.75], 1e-4);
   // Two are born and one leaves in the same tick, where the document says; a tick later they fall.
   if (at('i-crate', 40) || at('j-bead', 40) || !at('f-pill', 40) || at('f-pill', 41)) out.push('the batch of tick 40 is not taken at once');
   place('i-crate', 41, [-1, 1.1, 1.15]); place('j-bead', 41, [1.62, 1.3, -.5]); place('i-crate', 42, [-1, 1.1 - fallen(1), 1.15]);

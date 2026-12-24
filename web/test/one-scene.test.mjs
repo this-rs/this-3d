@@ -99,7 +99,7 @@ test('a native program says the same to the last bit, and draws it', {skip: !HOS
 });
 
 test('the paper knows where the camera sees the arrows', () => {
-  // Straight ahead, and a metre to the right of it: 36 pixels high, 38 degrees, 6.75 m away.
-  deepEqual(pixel([.1, .75, 0], [48, 36]), [24, 18]); deepEqual(pixel([1.1, .75, 0], [48, 36]), [24 + 7, 18]);
+  // A centimetre under where it looks, and a metre to the right of that: 36 pixels high, 38 degrees, 6.96 m away.
+  deepEqual(pixel([.1, .74, 0], [48, 36]), [24, 18]); deepEqual(pixel([1.1, .74, 0], [48, 36]), [24 + 7, 18]);
   deepEqual(tips(0).x.map(v => Math.round(1e6 * v) / 1e6), [-1.04, 1.5, .38]); deepEqual(tips(500), tips(120));
 });
