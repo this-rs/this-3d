@@ -123,6 +123,10 @@ jobs:
       - name: A figure sculpted from 2,006 triangles to 200,832 while its world runs, in three engines
         working-directory: web
         run: node scripts/detailed-figure-browser.mjs blink gecko webkit --out=../pictures/detailed-figure
+      - name: A bust sculpted while it looks about, whose bones, shapes and clips follow its surface, in three engines
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: node scripts/moving-figure-browser.mjs blink gecko webkit --out=../pictures/moving-figure
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

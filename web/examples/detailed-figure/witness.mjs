@@ -1,6 +1,6 @@
 // The figure of 2,006 triangles, made into another one of 200,832 while the world where it stands goes on, and what that costs.
 // Nothing is judged here: what is measured and counted goes to who asked (`scripts/detailed-figure-browser.mjs`).
-import {BufferAttribute, BufferGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera, Scene, WebGLRenderer} from 'three';
+import {BufferAttribute, BufferGeometry, Mesh} from 'three';
 import {readHeap, watchWasmMemory} from '../../authoring/world-profile.js';
 import {loadAssetGlb} from '../../src/asset-three.js';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
@@ -8,44 +8,12 @@ import {createOpticsRenderer} from '../../src/optics.js';
 import {mountSceneV2, prepareSceneAssets} from '../../src/scene-v2.js';
 import {createWorld} from '../../src/world.js';
 import {alike} from './alike.mjs';
+import {apart, covered, openBooth} from './booth.mjs';
 import {LEVELS, STROKES} from './figure.mjs';
-import {SCENE, WORLD, catalogue, openStage, openWorkshop, portrait} from './stage.mjs';
+import {SCENE, WORLD, catalogue, openStage, openWorkshop, portrait, weigh} from './stage.mjs';
 
 const wasm = watchWasmMemory(), frame = () => new Promise(requestAnimationFrame);
 const digests = parts => parts.map(({sha256}) => sha256), same = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
-/** How far apart two pictures are: how many pixels, and by how many bytes at most. */
-function apart(a, b) {
-  let pixels = 0, most = 0;
-  for (let at = 0; at < a.length; at += 4) { const by = Math.max(Math.abs(a[at] - b[at]), Math.abs(a[at + 1] - b[at + 1]), Math.abs(a[at + 2] - b[at + 2])); if (by) pixels++; most = Math.max(most, by); }
-  return {pixels, most};
-}
-
-/**
- * One figure alone on a canvas of its own, straight from the side that is asked for: what it covers, and how it is lit. Two ways
- * of having the same triangles cover the very same pixels, or there is a hole.
- */
-function openBooth(size) {
-  const canvas = Object.assign(document.createElement('canvas'), {width: size, height: size}), renderer = new WebGLRenderer({canvas, antialias: false}), gl = renderer.getContext();
-  const scene = new Scene(), camera = new OrthographicCamera(-1.1, 1.1, 1.1, -1.1, .1, 10), sun = new DirectionalLight(0xffffff, 2.5), plain = new MeshBasicMaterial({color: 0xffffff}), lit = new MeshStandardMaterial({color: 0xb8866a, roughness: .7});
-  scene.background = new Color(0); scene.add(sun, new HemisphereLight(0xffffff, 0x404040, .6)); renderer.setSize(size, size, false);
-  return {
-    /** From `turn` degrees around: which pixels it covers, and their colours. */
-    see(meshes, turn) {
-      const way = turn * Math.PI / 180, look = material => {
-        for (const mesh of meshes) mesh.material = material;
-        renderer.render(scene, camera);
-        const pixels = new Uint8Array(4 * size * size); gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        return pixels;
-      };
-      camera.position.set(4 * Math.sin(way), .15, 4 * Math.cos(way)); camera.lookAt(0, .15, 0);
-      sun.position.set(3 * Math.sin(way + .7), 2, 3 * Math.cos(way + .7));
-      scene.add(...meshes);
-      try { return {mask: look(plain), picture: look(lit)}; } finally { scene.remove(...meshes); }
-    },
-    dispose() { plain.dispose(); lit.dispose(); renderer.dispose(); renderer.forceContextLoss(); },
-  };
-}
-const covered = ({mask}) => { let n = 0; for (let at = 0; at < mask.length; at += 4) n += mask[at] > 0; return n; };
 const meshesOf = async (catalog, ids) => { const meshes = []; for (const id of ids) (await loadAssetGlb(catalog, id)).scene.traverse(object => { if (object.isMesh) meshes.push(object); }); return meshes; };
 
 /**
@@ -156,19 +124,20 @@ export async function figureWitness(canvas, {edit, tracer = null, frames = 240, 
 
     // The hero by levels, all of them by reference.
     const whole = await catalogue({...levels, figure: cooked.parts}), ids = {near: near.parts.map((_, k) => 'near-' + k), medium: ['medium'], far: ['far']};
-    const hero = await stage.levels(whole, {ids, from: {near: 0, medium: 7, far: 14}});
-    const drawn = () => hero.groups.filter(({node}) => node.visible).flatMap(({node}) => { const found = []; node.traverse(object => { if (object.isMesh) found.push(object); }); return found; }).reduce((sum, {geometry}) => sum + geometry.index.count / 3, 0);
-    report.document = {scene: JSON.stringify(SCENE).length, hero: hero.characters};
-    report.levels = [4, 8, 16, 4].map(distance => ({distance, level: hero.lod.sample(distance).id, triangles: drawn()}));
+    const from = {near: 0, medium: 7, far: 14}, refused = await stage.levels(whole, {ids, from, others: 'medium'}).then(() => null, error => error.message), held = [...stage.view.objects.values()].reduce((sum, object) => sum + weigh(object), 0);
+    const hero = await stage.levels(whole, {ids, from}), twice = await stage.levels(whole, {ids, from}).then(() => null, error => error.message);
+    report.document = {scene: JSON.stringify(SCENE).length, levels: hero.characters};
+    report.ceiling = {refused, twice, before: held};
+    report.levels = [4, 8, 16, 4].map(distance => ({distance, ...hero.show(distance)}));
     const detailed = stage.capture();
     stage.run(); phase('near');
     await watched('warm', 30);
     report.frames.near = await watched('near', frames);
-    hero.lod.sample(8); phase('medium'); await watched('warm', 30);
+    hero.show(8); phase('medium'); await watched('warm', 30);
     report.frames.medium = await watched('medium', frames);
-    hero.lod.sample(16); phase('far'); await watched('warm', 30);
+    hero.show(16); phase('far'); await watched('warm', 30);
     report.frames.far = await watched('far', frames);
-    hero.lod.sample(0); report.memory.near = await memory();
+    hero.show(0); report.memory.near = await memory();
     stage.halt(); phase('judging');
 
     // The world never heard of any of it: another one, that nobody looked at, is the same after as many ticks.

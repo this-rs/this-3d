@@ -14,7 +14,9 @@ This is the engine-side implementation of the static path in #209.
    any polygon for the stack), with optional per-corner `uv` and numeric
    `material` slot. Coordinates are metres, Y up. The same document also
    carries optional `sharp_edges` (`[a, b, sharpness]`), `colors`, `groups`,
-   `normals` and per-face `marks` (see the stack below). Ops:
+   `shapes` (`{name: [dx, dy, dz] for each point}`), `normals` and per-face
+   `marks` (see the stack below). A number is read back as it was written, to
+   the last bit. Ops:
    - `{"kind":"inspect"}`: validate and return vertex/triangle counts.
    - `{"kind":"subdivide","levels":1}`: four triangles per source triangle,
      preserving geometry and winding with one midpoint per topological edge.
@@ -126,7 +128,9 @@ of the source, cut.
 - One thing at a time: a second stroke while one is under way is refused.
 
 [A detailed figure](detailed-figure.md) goes the whole way with it, from 2,006 triangles to
-200,832, in a page whose world does not stop.
+200,832, in a page whose world does not stop. With `cook: mesh => bytes` a level is made a
+file in another way than that of a still mesh: that is how
+[a figure that moves](moving-figure.md) keeps its bones, its shapes and its clips.
 
 ## One editor: the operation stack
 
@@ -148,10 +152,16 @@ error is an `Erreur {code, motif}` whose `kind()` is the matching `Error`. The
 stack refuses non-manifold edges **and pinched vertices**, uses the engine
 `Limits` (triangles count against `max_faces`) and stops at 64 operations.
 
-Attributes (colours, groups, frozen normals) survive only operations that keep
-the vertex/face indexing (`pile::CONSERVENT`: transform, deformations, sculpt,
-paint, normals, shrinkwrap, uv, tag, material, crease, symmetrize…); any other
-operation drops them and says so in the journal. Paint and freeze normals last.
+What points carry (colours, groups, shapes) follows three kinds of operation.
+Those that keep the vertex/face indexing leave it as it was (`pile::CONSERVENT`:
+transform, deformations, sculpt, paint, normals, shrinkwrap, uv, tag, material,
+crease, symmetrize…); a transform turns the shapes with it. `subdivide` makes it
+for each new point by the rule that makes its place, whatever the scheme. Any
+other drops it and says so in the journal; `transfer`, after one that did
+(`decimate`, `remesh`, `boolean`…), gives each point what the nearest place of
+the surface before had, among the faces that look the same way, and says how far
+the furthest was. `max_distance` refuses one that is further than that. Frozen
+normals are kept by the first kind only: paint and freeze normals last.
 
 ### Audit, operation by operation
 

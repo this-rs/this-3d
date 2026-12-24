@@ -526,6 +526,8 @@ inline geometry; the collider stays independent. See
 [the mesh authoring workflow](docs/mesh-authoring.md) for the API, budgets and
 browser witness, and [a detailed figure](docs/detailed-figure.md) that goes from 2,006
 triangles to 200,832 by strokes, in a page whose world does not stop.
+[A figure that moves](docs/moving-figure.md) is stroked while it looks about: its
+bones, its shapes and its clips follow its surface.
 
 ## Paired experiments
 

@@ -4,22 +4,7 @@ import {cookStaticMeshGlb} from '../../authoring/mesh-asset.js';
 import {createSculpt} from '../../authoring/sculpt.js';
 import {evenSource} from './cook.mjs';
 import {start} from './figure.mjs';
-
-// The editor is the Rust one: compiled to WebAssembly, or, with `?edit=`, the native one, that a local server runs.
-const served = new URL(self.location.href).searchParams.get('edit');
-let memory = null;
-const editor = served
-  ? Promise.resolve(async request => {
-    const answer = await fetch(served, {method: 'POST', body: request}), text = await answer.text();
-    if (!answer.ok) throw new Error(text);
-    return text;
-  })
-  : import('../mesh-authoring/wasm/mesh_edit.js').then(async ({default: init, editMesh}) => {
-    ({memory} = await init());
-    return request => editMesh(new TextEncoder().encode(request));
-  });
-const edit = async request => (await editor)(request);
-const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+import {digest, edit, held, serve} from './serve.mjs';
 
 let even;
 const source = () => even ??= evenSource(edit);
@@ -47,13 +32,6 @@ const acts = {
     return {positions: Float32Array.from(positions.flat()), indices: Uint32Array.from(faces.flatMap(({vertices}) => vertices))};
   },
   close({name}) { return {closed: figures.delete(name)}; },
-  memory: () => ({wasm: memory?.buffer.byteLength ?? null}),
+  memory: () => ({wasm: held()}),
 };
-const buffers = value => ArrayBuffer.isView(value) ? [value.buffer] : value !== null && typeof value === 'object' ? Object.values(value).flatMap(buffers) : [];
-self.onmessage = async ({data: {ticket, act, told}}) => {
-  const started = performance.now();
-  try {
-    const answer = await acts[act](told);
-    self.postMessage({ticket, answer: {...answer, ms: performance.now() - started}}, buffers(answer));
-  } catch (error) { self.postMessage({ticket, error: String(error?.message ?? error)}); }
-};
+serve(acts);
