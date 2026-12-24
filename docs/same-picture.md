@@ -154,6 +154,15 @@ It costs what following every ray costs, and is asked for, not the default:
 | of clear bodies | 26 | 92 | 514 |
 | the 1,200 solids | 382 | | 1,970 |
 
+**A crowd of effects.** What a ray goes through is found one after the other, from the
+nearest on, under a tree. Behind each other in one pixel, the hundred puffs of a smoke had
+the tree searched a hundred times. The rays that go as the eye sent them find particles and
+signs in lists instead: one for each of 32 × 18 parts of the picture, in order from the
+nearest on, written again for each picture. Only a ray that was turned searches the tree for
+them. A mist is cut once for each ray, whatever stands in it. At 320 × 180, a software
+rasteriser took 4,790 ms for a thousand sparks and puffs in two mists over a pool, and takes
+@TRACED@.
+
 **What its compiler makes of it.** Chrome and Firefox hand their shaders to Direct3D on
 Windows, whose compiler puts every call in line and is lost in a loop that stands in
 another: with one loop too many it was still at it after ten minutes. So each search
@@ -164,7 +173,7 @@ shader that it replaces, which had neither, took 5.7. A page on Three's surfaces
 5.0 to 7.9. Where Direct3D is not in the way it takes less than a tenth of a second. That is
 once for each set of features, when a first picture is asked for.
 
-204 controlled defects are kept with this page (`node
+223 controlled defects are kept with this page (`node
 scripts/check-controlled-defects.mjs --issue 364`): a relief that leans the other way,
 a hole that stops the light, a varnish that takes nothing, a veil or a fog mixed as the
 screen shows it, a sun that is lit twice, a mirror that ends too soon, light lost between
@@ -205,7 +214,7 @@ hides.
 ## Effects
 
 What is light and nothing else, by the law that [scene-effects.md](scene-effects.md#what-an-effect-is)
-tells, in thirty-five scenes:
+tells, in thirty-six scenes:
 
 | Scenes | What shows |
 | --- | --- |
@@ -215,10 +224,10 @@ tells, in thirty-five scenes:
 | `effect-rims`, `-shells`, `-shell-of-an-arrow` | rims of a ball, a box, a capsule, a cylinder, an arrow, a card and a mesh, turned, stretched, two on one |
 | `effect-mirrored*`, `-through-glass`, `-through-rough-glass`, `-in-glass`, `-past-a-veil` | all that where a ray was turned: in a mirror, behind clear bodies and in one, with the eye in one, past a veil and a hole |
 | `effect-in-fog`, `-by-day`, `-finished` | under a fog, a sky and tones, and before occlusion, focus and bloom |
-| `effect-one-smoke-in-another`, `-in-mist`, `-under-water`, `-together`, `-about-a-pane` | one in another and one through another: sparks of three emitters, a pool, two mists, a mark, a sign, a rim, and a veil |
+| `effect-one-smoke-in-another`, `-in-mist`, `-under-water`, `-together`, `-about-a-pane`, `-as-far` | one in another and one through another: sparks of three emitters, a pool, two mists, a mark, a sign, a rim, and a veil; a sign and a mark in one plane, whichever comes first |
 
 Five of them are seen by level rays as well, each at a moment, and each is drawn the three
-ways like all the others, but for seven that only a ray can draw.
+ways like all the others, but for eight that only a ray can draw.
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe | SwiftShader |
 | --- | --- | --- | --- |

@@ -19242,8 +19242,8 @@
    "issue": 364,
    "why": "No light falls through a mist.",
    "file": "web/src/effects-shader.js",
-   "find": "(1. + m.shafts * 3. * facing",
-   "replace": "(1. + 0. * facing",
+   "find": "1. + m.shafts * 3. * facing",
+   "replace": "1. + 0. * facing",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -19259,8 +19259,8 @@
    "issue": 364,
    "why": "What stands in a mist is seen through all of it.",
    "file": "web/src/effects-shader.js",
-   "find": "there = min(piece.y, start + part) - max(piece.x, start);",
-   "replace": "there = part;",
+   "find": "fxUntil(piece.x) - fxUntil(piece.y)",
+   "replace": "-fxUntil(1e9)",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -19344,8 +19344,8 @@
    "issue": 364,
    "why": "In a mirror a sign looks at the picture, and not at whoever looks.",
    "file": "web/src/rays-shader.js",
-   "find": "if (asks == RA_LAYER) {",
-   "replace": "if (asks < 0) {",
+   "find": "across = wide > 0. ? side * inversesqrt(wide) : raRight;\n              normal = r.along;",
+   "replace": "across = raRight;\n              normal = raFront;",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -19700,6 +19700,329 @@
    ],
    "fails": [
     "{\"frame\":\"effect-water-along\""
+   ]
+  },
+  {
+   "id": "rays-squares-of-the-place-beside",
+   "issue": 364,
+   "why": "A pixel goes through the squares of the part of the picture beside its own.",
+   "file": "web/src/rays-shader.js",
+   "find": "ivec2(raSpot * vec2(raPlaces.yz))",
+   "replace": "ivec2(raSpot * vec2(raPlaces.yz) + vec2(1., 0.))",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "rays-squares-over-all-else",
+   "issue": 364,
+   "why": "To a ray the sparks behind a pane, a rim or a wave are before them.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (t > until || t == until && (!met || item < found.solid)) break;",
+   "replace": "if (t > reach.y) break;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-together",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-together, by the view"
+   ]
+  },
+  {
+   "id": "rays-first-of-two-is-over-the-other",
+   "issue": 364,
+   "why": "To a ray, of a sign and a mark that are as far, the first in the document is over the other.",
+   "file": "web/src/rays-shader.js",
+   "find": "(!met || item < found.solid)) break;",
+   "replace": "(!met || item > found.solid)) break;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-as-far",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-as-far, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-through-no-mist",
+   "issue": 364,
+   "why": "The sparks that stand in a mist are seen by a ray as if it were behind them.",
+   "file": "web/src/rays-shader.js",
+   "find": "if (misty) { raVeil(vec2(since, t), reach.x, takes, light, p.worth); since = t; }",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-mist",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-mist, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-that-add-and-hide",
+   "issue": 364,
+   "why": "To a ray as the eye sent it, sparks told to come on top of what is behind hide it.",
+   "file": "web/src/rays-shader.js",
+   "find": "if ((int(a.w) & RA_ADDS) == 0) p.worth *= 1. - share;",
+   "replace": "p.worth *= 1. - share;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "rays-sparks-in-clear-air",
+   "issue": 364,
+   "why": "A body that the eye is in takes nothing of the light of the sparks that are in it.",
+   "file": "web/src/rays-shader.js",
+   "find": "light += p.worth * e.rgb * share * exp(-(t - reach.x) * takes);",
+   "replace": "light += p.worth * e.rgb * share;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-in-glass",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-in-glass, by the view"
+   ]
+  },
+  {
+   "id": "rays-squares-met-twice",
+   "issue": 364,
+   "why": "A ray as the eye sent it finds the squares under its tree again.",
+   "file": "web/src/rays-layers.js",
+   "find": "many, over(others)]",
+   "replace": "many, over(Array.from({length: many}, (_, k) => k))]",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs, by the view"
+   ]
+  },
+  {
+   "id": "view-another-shape-of-picture",
+   "issue": 364,
+   "why": "The view that has no Three says where a spark is in a picture that is as wide as it is high.",
+   "file": "web/src/optics-gpu.js",
+   "find": "camera.aspect = width / height;",
+   "replace": "camera.aspect = 1;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, by the view"
+   ]
+  },
+  {
+   "id": "traced-squares-of-another-pixel",
+   "issue": 364,
+   "why": "On the page the rays of a pixel go through the squares of one that is a tenth nearer to the corner.",
+   "file": "web/src/rays-three.js",
+   "find": "raSpot = at / raPort.zw;",
+   "replace": "raSpot = .9 * at / raPort.zw;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-sparks",
+    "--ways=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-sparks, traced"
+   ]
+  },
+  {
+   "id": "page-noise-of-another-picture",
+   "issue": 364,
+   "why": "The picture that the page reads its noise from is not that of the tracer.",
+   "file": "web/src/effects-shader.js",
+   "find": "bytes[256 * y + x] = mixed(x ^ row) >>> 24;",
+   "replace": "bytes[256 * y + x] = mixed(x ^ row) >>> 16;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs\""
+   ]
+  },
+  {
+   "id": "page-noise-in-steps",
+   "issue": 364,
+   "why": "The page goes from one number of the noise to the next at once.",
+   "file": "web/src/scene-effects.js",
+   "find": "magFilter: LinearFilter, minFilter: LinearFilter, needsUpdate: true}) : null;",
+   "replace": "needsUpdate: true}) : null;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=effect-puffs",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"effect-puffs\""
+   ]
+  },
+  {
+   "id": "rays-squares-from-the-furthest-on",
+   "issue": 364,
+   "why": "The lists of a place start with what is furthest.",
+   "file": "web/src/rays-layers.js",
+   "find": "keys[k] = -seen[squares.length - 1 - k][2];",
+   "replace": "keys[k] = seen[squares.length - 1 - k][2];",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-squares-as-they-are-sent",
+   "issue": 364,
+   "why": "Of two squares that are as far the first in the document is over the other.",
+   "file": "web/src/rays-layers.js",
+   "find": "const k = squares.length - 1 - order[n]",
+   "replace": "const k = order[n]",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-squares-by-their-middle",
+   "issue": 364,
+   "why": "A square is in the place of its middle alone.",
+   "file": "web/src/rays-layers.js",
+   "find": "Math.floor((middle - half + 1) / 2 * count - AROUND)",
+   "replace": "Math.floor((middle + 1) / 2 * count - AROUND)",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-level-squares-as-if-by-a-lens",
+   "issue": 364,
+   "why": "To level rays a square that is twice as far takes half of the picture.",
+   "file": "web/src/rays-layers.js",
+   "find": "far = p[11] * z + p[15];",
+   "replace": "far = -z;",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rays-places-of-no-moment",
+   "issue": 364,
+   "why": "The places of the picture stay those of the first moment.",
+   "file": "web/src/rays-scene.js",
+   "find": "({over: set.raOver.value, places: set.raPlaces.value} = writeLayers(",
+   "replace": "({over: set.raOver.value} = writeLayers(",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "every square that a ray of the picture goes through is in the list of its place, from the nearest on, and the later one first of two that are as far"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-as-they-are-sent",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path puts the first of two squares that are as far over the other.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "then(b.cmp(a))",
+   "replace": "then(a.cmp(b))",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-of-a-picture-cut-off",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path forgets that level rays show more than was asked in a picture of another shape.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "            tall * camera.fit(width, height)\n",
+   "replace": "            tall\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rust-gpu-squares-as-large-everywhere",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path takes a square that is twice as far for one as large.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": ".map_or(depth * camera.tan,",
+   "replace": ".map_or(camera.tan,",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
    ]
   }
  ]
