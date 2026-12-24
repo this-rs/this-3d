@@ -8,6 +8,7 @@ use std::ptr::{null, null_mut};
 struct State {
     renderer: Renderer,
     input: Vec<u8>,
+    assets: Vec<u8>,
     output: Vec<u8>,
     error: String,
     unrendered: String,
@@ -76,6 +77,44 @@ pub extern "C" fn optics_time(seconds: f64) {
     STATE.with_borrow_mut(|s| {
         let _ = s.renderer.set_time(seconds);
     });
+}
+
+/// What a catalogue may take at most: its GLBs, and what is said of each.
+const CATALOGUE: usize = 32 * 1024 * 1024 + 128 * (8 + 32 + 63);
+
+/// Optional extension of ABI 1: where a host writes the catalogue that the `asset` nodes of the scenes to come are looked up
+/// in, as [`crate::PreparedStaticAssets::written`] reads it.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_assets_input(len: usize) -> *mut u8 {
+    STATE.with_borrow_mut(|s| {
+        s.assets.clear();
+        if len > CATALOGUE {
+            s.error = "catalogue byte budget exceeded".into();
+            return null_mut();
+        }
+        s.assets.resize(len, 0);
+        s.assets.as_mut_ptr()
+    })
+}
+
+/// Prepares what was written there: 1, or 0 where it is refused, and the catalogue of before holds.
+#[unsafe(no_mangle)]
+pub extern "C" fn optics_assets_commit() -> u32 {
+    STATE.with_borrow_mut(|s| {
+        let written = std::mem::take(&mut s.assets);
+        let before = s.renderer.assets().cloned().unwrap_or_default();
+        match before.written(&written) {
+            Ok(next) => {
+                s.renderer.set_assets(next);
+                s.error.clear();
+                1
+            }
+            Err(why) => {
+                s.error = why;
+                0
+            }
+        }
+    })
 }
 
 #[unsafe(no_mangle)]

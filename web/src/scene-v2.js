@@ -18,6 +18,7 @@ import {castShadows,deepOf} from './shade.js';
 import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './scene-material.js';
 import {createInstancedMesh} from './scene-instances.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
+import {catalogOf,meshesOf,placeAssets,showAsset,wear} from './scene-assets.js';
 import {residencyAdmission} from './assembled-residency.js';
 import {applyEnvironment,bakeSkyEnvironment,rendererSettings,extraLight,applyDirectionalShadow,shownBackground,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
@@ -27,6 +28,7 @@ import {createCaustics} from './caustics.js';
 import {createTraced} from './rays-three.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
+export {prepareSceneAssets} from './scene-assets.js';
 export {validateSceneV2,orthographicFrustum};
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
@@ -73,11 +75,18 @@ function makePrimitive(p,high){
   }
 }
 
-// Primitive and inline-mesh callers remain synchronous.
-export function buildSceneV2(source,{quality}={}){
-  validateSceneV2(source);
-  return assemble(source,new Map(),highQuality(quality));
+// Primitive and inline-mesh callers remain synchronous, and those whose assets were decoded before.
+export function buildSceneV2(source,{quality,assets}={}){
+  validateSceneV2(source,{assetCatalog:catalogOf(assets)});
+  const high=highQuality(quality);
+  if(!assets)return assemble(source,new Map(),high);
+  const placed=placeAssets(source,assets);
+  try{return {...assemble(source,placed,high),assets:placed};}
+  catch(error){disposeAssetScenes(placed);throw error;}
 }
+const furnishers=new WeakMap();
+/** Has another root be what a node of a built scene shows, by the `assets` of that scene. The one of before is given back. */
+export function replaceAsset(assets,id,root){return furnishers.get(assets)(id,root);}
 
 function disposeAssetScenes(assets){
   disposeAssetRoots(Array.from(assets.values(),asset=>asset.root));
@@ -155,15 +164,23 @@ function assemble(source,assets,high,measure=false){
   const texture=(id,usage)=>textures.get(id+'/'+usage);
   const materials=new Map((source.materials??[]).map(m=>[m.id,createSceneMaterial(m,texture)]));
   const shades=new Map((source.materials??[]).map(m=>[m.id,createSceneShadowMaterial(m)]));
+  // What an asset is decoded as wears the material of its node, if that has one, and casts and receives shadows as the node does.
+  const furnish=(spec,visual,root)=>{
+    const material=materials.get(spec.material),shade=shades.get(spec.material);
+    if(material)wear(root,material);
+    root.traverse(o=>{
+      if(!o.isMesh)return;
+      o.castShadow=spec.castsShadow??false;o.receiveShadow=spec.receivesShadow??false;
+      if(shade)o.customDepthMaterial=shade;
+    });
+    visual.add(root);showAsset(visual,root);
+  };
   for(const spec of source.nodes){
     const asset=assets.get(spec.id);
     let visual;
     if(asset){
       visual=new Group();
-      visual.add(asset.root);
-      asset.root.traverse(o=>{
-        if(o.isMesh){o.castShadow=spec.castsShadow??false;o.receiveShadow=spec.receivesShadow??false;}
-      });
+      furnish(spec,visual,asset.root);
     }else{
       const m=spec.mesh, geometry=m?new BufferGeometry():makePrimitive(spec.primitive,high);
       if(m){
@@ -226,6 +243,15 @@ function assemble(source,assets,high,measure=false){
     }
   }
   if(shade)castShadows(scene,...shade);
+  if(assets.size)furnishers.set(assets,(id,root)=>{
+    const visual=objects.get(id),{root:old}=assets.get(id);
+    visual.remove(old);
+    furnish(source.nodes.find(node=>node.id===id),visual,root);
+    effects?.rehost(visual);
+    if(shade)castShadows(root,...shade);
+    assets.set(id,{root,clips:[]});
+    return old;
+  });
   const environment=applyEnvironment(scene,source.environment);
   let disposed=false;
   // Capture the authored geometry once; never infer active collision geometry
@@ -259,8 +285,8 @@ function assemble(source,assets,high,measure=false){
 }
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
-export function mountSceneV2(canvas,source,{quality,overlay,orbit,autoFrame,light,facets,samples}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality}),{quality,overlay,orbit,autoFrame,light,facets,samples});
+export function mountSceneV2(canvas,source,{quality,assets,overlay,orbit,autoFrame,light,facets,samples}={}){
+  return mountScene(canvas,source,buildSceneV2(source,{quality,assets}),{quality,overlay,orbit,autoFrame,light,facets,samples});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
@@ -339,8 +365,8 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const labels=[];
   const shadows=(source.lights??[]).some(l=>l.castsShadow===true);
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null,traced=null;
-  // The document's own clear nodes. What a catalogue asset lets through stays with Three.
-  const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
+  // What the document says of clear bodies. What an asset lets through by a material of its own stays with Three.
+  const clear=source.nodes.flatMap(node=>meshesOf(built.objects.get(node.id))).filter(mesh=>mesh.material.transmission>0);
   const veils=createVeils(built.scene,built.effects),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
   // Under a finish, light is mixed as light. On the canvas a fog, and what lets through, would be mixed as the screen shows
   // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an

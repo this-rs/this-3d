@@ -9,7 +9,10 @@
 //! else, how far that goes. Rewrite it with
 //! `THIS_3D_BLESS=1 cargo test -p this-3d-optics --test same_picture`.
 use serde_json::{Value, json};
-use this_3d_optics::{Renderer, unrendered};
+use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
+
+#[path = "support/assets.rs"]
+mod assets;
 
 const SCENES: &str = include_str!("fixtures/same-picture-scenes.json");
 const STORED: &str = concat!(
@@ -19,6 +22,21 @@ const STORED: &str = concat!(
 /// Places looked at in each pixel, along and across: one of them is its centre.
 const PLACES: i64 = 9;
 const HALF: i64 = PLACES / 2;
+
+/// A tracer that knows what the asset nodes of the scenes show.
+fn tracer(scenes: &Value) -> Renderer {
+    let rows = assets::read(scenes);
+    let rows: Vec<_> = (rows.iter())
+        .map(|(id, sha256, glb)| StaticAsset {
+            id,
+            sha256: *sha256,
+            glb,
+        })
+        .collect();
+    let mut renderer = Renderer::default();
+    renderer.set_assets(PreparedStaticAssets::new(&rows).unwrap());
+    renderer
+}
 
 struct Image {
     ids: Vec<u32>,
@@ -41,6 +59,7 @@ fn draw(
         renderer
             .render_with_samples(scene, width, height, 0., k == 0, rays)
             .unwrap_or_else(|error| panic!("{error}"));
+        assert!(renderer.unrendered().is_empty(), "nothing is left out");
     }
     let colour = renderer.shown().into_iter().map(|c| c.map(|v| 255. * v));
     let colour = colour.collect();
@@ -95,12 +114,6 @@ fn drained(scene: &Value) -> Option<[Value; 3]> {
 /// The pictures of a frame one after the other, each with its moment, and how many rays a pixel of them has.
 fn pictures(frame: &Value) -> (Vec<(String, f64)>, u32) {
     let source = frame["scene"].to_string();
-    assert_eq!(
-        unrendered(&source).unwrap(),
-        Vec::<String>::new(),
-        "{}: nothing is left out",
-        frame["name"]
-    );
     let time = frame["time"].as_f64().unwrap_or(0.);
     // One of its nodes was somewhere else in the picture before, or in each of those before.
     let steps = match frame.get("before") {
@@ -123,10 +136,10 @@ fn pictures(frame: &Value) -> (Vec<(String, f64)>, u32) {
 }
 
 /// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
-fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+fn told(doc: &Value, frame: &Value, [width, height]: [u32; 2], unit: f64) -> Value {
     let (scenes, rays) = pictures(frame);
     let time = scenes.last().unwrap().1;
-    let mut renderer = Renderer::default();
+    let mut renderer = tracer(doc);
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
     let mut looks = |scenes: &[(String, f64)]| -> Vec<_> {
         steps()
@@ -240,7 +253,7 @@ fn the_stored_pictures_are_what_the_tracer_draws() {
             assert_eq!(*name, then["name"]);
             let (scenes, rays) = pictures(frame);
             let size = [width, height];
-            let now = draw(&mut Renderer::default(), &scenes, size, [0, 0], rays);
+            let now = draw(&mut tracer(&doc), &scenes, size, [0, 0], rays);
             let ids: String = now.ids.iter().map(|id| format!("{id:02x}")).collect();
             assert_eq!(ids, then["ids"], "{name}: surfaces");
             let colour = now.colour.iter().flatten().map(|v| counted(*v, unit));
@@ -250,7 +263,7 @@ fn the_stored_pictures_are_what_the_tracer_draws() {
     let drawn: Vec<Value> = std::thread::scope(|scope| {
         let works: Vec<_> = frames
             .iter()
-            .map(|frame| scope.spawn(move || told(frame, width, height, unit)))
+            .map(|frame| scope.spawn(|| told(&doc, frame, [width, height], unit)))
             .collect();
         works.into_iter().map(|w| w.join().unwrap()).collect()
     });

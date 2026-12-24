@@ -40,33 +40,32 @@ longer than the middle one: the solver then goes by shorter steps.
 ## To draw it
 
 A frame of the scenes of [clear-bodies.md](clear-bodies.md), as `mountSceneV2`
-draws them with one thickness for a whole body (`light: 'screen'`, the default) or
-with the light followed through each pixel (`light: 'followed'`): `node
-web/scripts/liquid-light-browser.mjs --gpu --cost`. Until the picture is there, by
-the page's clock; and what the graphics processor says of itself, which only Chrome
-tells.
+draws them with one thickness for a whole body (`light: 'screen'`, the default), with
+the light followed through each pixel (`'followed'`) or through the document itself
+(`'traced'`): `node web/scripts/liquid-light-browser.mjs --gpu --cost`. Until the
+picture is there, by the page's clock; and what the graphics processor says of itself,
+which only Chrome tells.
 
-| On the Apple M1 | Pixels | Chrome 159: frame, graphics | Firefox 162 | Safari 27.2 |
+| On the Apple M1, 2026-12-24 | Pixels | Chrome 159: frame, graphics | Firefox 162 | Safari 27.2 |
 | --- | --- | --- | --- | --- |
-| Ripples that fill the picture, one thickness | 1080 × 720 | 7.1, 3.9 | 12 | 8 |
-| the same, followed | | 17, 12 | 17 | 15 |
-| the same and rough, 16 facets a pixel | | 75, 69 | 78 | 70 |
-| A ball, a block and a rod of glass, one thickness | 1440 × 720 | 7.4, 4.5 | 12 | 8 |
-| the same, followed | | 19, 15 | 25 | 18 |
-| and the light that they gather on the floor | | 18, 14 | 20 | 20 |
-| and one of them moves: its light is followed anew | | 60, 56 | 50 | 48 |
+| Ripples that fill the picture, one thickness | 1080 × 720 | 9.0, 5.5 | 12 | 8 |
+| the same, followed | | 15, 9.9 | 20 | 16 |
+| the same and rough, 16 facets a pixel | | 71, 65 | 76 | 68 |
+| the smooth ones, `traced` | | 242, 237 | 426 | 229 |
+| A ball, a block and a rod of glass, one thickness | 1440 × 720 | 9.7, 6.4 | 14 | 8 |
+| the same, followed | | 16, 12 | 24 | 15 |
+| and the light that they gather on the floor | | 16, 12 | 22 | 15 |
+| and one of them moves: its light is followed anew | | 61, 57 | 66 | 64 |
+| All of it `traced`, at rest; one of them moves | | 166, 162; 215, 210 | 315; 370 | 167; 222 |
 
-The last two rows are of 2026-12-24 in Chrome, since each texel of the floor takes its
-exact share of each beam, and of the day before, when it did not, in the other two.
-
-A page tells the graphics processor a frame in 0.5 to 3.4 ms. On that chip the light
-that is followed costs three times the approximation, and a picture of that size takes
-15 to 25 ms: 40 to 60 of them a second. Rough liquids, and bodies that move and gather
-light, are for pictures that one waits for.
+A page tells the graphics processor a frame in 0.4 to 7 ms. On that chip the light that
+is followed costs twice the approximation, and a picture of that size takes 15 to 24 ms:
+40 to 65 of them a second. Rough liquids, bodies that move and gather light, and rays
+[through the whole document](same-picture.md) are for pictures that one waits for.
 
 Without a graphics processor (the Xeon, llvmpipe), the same frames take 200 ms with
 one thickness and 560 followed; 4.0 s rough; 240, 780 and 880 ms for the glass, 5.8 s
-as it moves.
+as it moves, on 2026-12-23.
 
 ## Limits
 

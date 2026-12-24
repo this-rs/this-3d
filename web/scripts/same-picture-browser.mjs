@@ -4,12 +4,13 @@
 //   node scripts/same-picture-browser.mjs [blink] [gecko] [webkit] [--gpu] [--only=wrapped,cut] [--ways=screen,traced,view] [--cost]
 //
 // `--gpu` refuses a software rasteriser. `--cost` adds what a frame costs by each way, on the machine that it names.
+import {inlined} from '../examples/same-picture/assets.mjs';
 import {changed, measured} from '../examples/same-picture/scenes.mjs';
 import {samePictureCost, samePictureWitness} from '../examples/same-picture/witness.mjs';
 import {machine} from '../support/machine.mjs';
 import {asked, openStage, reference} from './support/stage.mjs';
 
-const references = {scenes: reference('same-picture-scenes.json'), tracer: reference('same-picture-tracer.json'), changed: changed()}, {engines, only, gpu} = asked();
+const references = {scenes: reference('same-picture-scenes.json'), tracer: reference('same-picture-tracer.json'), changed: changed(), inlined: inlined()}, {engines, only, gpu} = asked();
 const ways = process.argv.find(name => name.startsWith('--ways='))?.slice(7).split(',');
 for (const engine of engines) {
   const stage = await openStage(engine, {gpu});

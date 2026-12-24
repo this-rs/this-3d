@@ -1,8 +1,8 @@
-use super::{Backend, ThreeMount};
+use super::{Assets, Backend, ThreeMount};
 use leptos::prelude::*;
 use send_wrapper::SendWrapper;
 use std::{cell::Cell, rc::Rc};
-use this_3d_optics::ColorRenderer;
+use this_3d_optics::{ColorRenderer, PreparedStaticAssets};
 use wasm_bindgen::{Clamped, JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, ImageData};
 
@@ -40,6 +40,7 @@ struct View {
     json: String,
     size: (u32, u32, u32),
     time: f64,
+    assets: Assets,
 }
 
 impl View {
@@ -84,16 +85,16 @@ impl View {
             json: String::new(),
             size: (0, 0, 0),
             time: 0.,
+            assets: Assets::default(),
         })
     }
 
     fn update(
         &mut self,
         source: Signal<String>,
-        width: u32,
-        height: u32,
-        samples: u32,
+        (width, height, samples): (u32, u32, u32),
         time: f64,
+        assets: Assets,
         three: Option<&ThreeMount>,
     ) -> Result<bool, String> {
         let changed = source.with(|json| {
@@ -108,7 +109,11 @@ impl View {
         if !time.is_finite() {
             return Err("Le temps de la vue n'est pas un nombre.".into());
         }
-        if !changed && self.size == (width, height, samples) && self.time == time {
+        if !changed
+            && self.size == (width, height, samples)
+            && self.time == time
+            && self.assets == assets
+        {
             return Ok(false);
         }
         self.driver.release_adapter();
@@ -121,12 +126,17 @@ impl View {
         }
         self.size = (width, height, samples);
         self.time = time;
+        self.assets = assets;
+        let assets = &self.assets.0;
         match &mut self.driver {
             #[cfg(feature = "gpu")]
-            Driver::RustGpu(gpu) => gpu.render(&self.json, width, height, samples, time)?,
+            Driver::RustGpu(gpu) => {
+                gpu.render(&self.json, (width, height, samples), time, assets)?;
+            }
             Driver::Rust(ctx, renderer) => {
                 renderer.set_time(time)?;
-                let pixels = renderer.render_with_samples(&self.json, width, height, samples)?;
+                let pixels =
+                    renderer.render_with_assets(&self.json, width, height, samples, assets)?;
                 // Borrow the current WASM buffer only through putImageData.
                 // A cached view would become detached on WASM memory growth.
                 let data =
@@ -139,10 +149,9 @@ impl View {
                     three,
                     &self.canvas,
                     &self.json,
-                    width,
-                    height,
-                    samples,
+                    self.size,
                     time,
+                    assets,
                 )?);
             }
         }
@@ -163,6 +172,7 @@ pub(crate) fn bind(
     source: Signal<String>,
     (width, height): (Signal<u32>, Signal<u32>),
     (samples, time): (Signal<u32>, Signal<f64>),
+    assets: Signal<Assets>,
     backend: Signal<Backend>,
     three: Option<ThreeMount>,
 ) {
@@ -196,7 +206,9 @@ pub(crate) fn bind(
         let result = current
             .map_or_else(|| View::new(&host, mode, status), Ok)
             .and_then(|mut view| {
-                let changed = view.update(source, w, h, n, time.get(), three.as_ref())?;
+                let size = (w, h, n);
+                let changed =
+                    view.update(source, size, time.get(), assets.get(), three.as_ref())?;
                 Ok((view, changed))
             });
         match result {
@@ -215,20 +227,28 @@ fn mount_three(
     three: Option<&ThreeMount>,
     canvas: &HtmlCanvasElement,
     json: &str,
-    width: u32,
-    height: u32,
-    samples: u32,
+    (width, height, samples): (u32, u32, u32),
     time: f64,
+    assets: &PreparedStaticAssets,
 ) -> Result<js_sys::Function, String> {
     let mount = three.ok_or("Adaptateur Three.js manquant.")?;
     let json = JsValue::from_str(json);
     // What is left at its default is left out.
     let told = js_sys::Array::of4(canvas, &json, &width.into(), &height.into());
-    if samples != 1 || time != 0. {
+    let digests = js_sys::Object::new();
+    for (id, digest) in assets.revisions() {
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        js_sys::Reflect::set(&digests, &id.into(), &digest.into()).map_err(message)?;
+    }
+    let shows = assets.revisions().next().is_some();
+    if samples != 1 || time != 0. || shows {
         told.push(&samples.into());
     }
-    if time != 0. {
+    if time != 0. || shows {
         told.push(&time.into());
+    }
+    if shows {
+        told.push(&digests);
     }
     mount
         .apply(&JsValue::UNDEFINED, &told)

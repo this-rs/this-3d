@@ -18,7 +18,8 @@ type NodeTransform={id:string;parent?:string;position?:[number,number,number];
   scale?:number|[number,number,number];label?:string;visible?:boolean;castsShadow?:boolean;receivesShadow?:boolean;
   /** At most 1024 per node and 4096 per scene; builds one InstancedMesh. Not allowed on catalog assets. */
   instances?:SceneInstance[]};
-export type SceneAssetNode=NodeTransform&{asset:string;primitive?:never;mesh?:never;material?:never;instances?:never};
+/** `material` is worn by all of the asset, in the place of its own. */
+export type SceneAssetNode=NodeTransform&{asset:string;material?:string;primitive?:never;mesh?:never;instances?:never};
 export type ScenePrimitiveNode=NodeTransform&{primitive:ScenePrimitive;material?:string;mesh?:never;asset?:never};
 /** Inline triangle mesh. `colors` (RGB 0..1 per vertex) and a `vertexColors` material go together. */
 export type SceneMesh={positions:number[];indices:number[];normals?:number[];uvs?:number[];colors?:number[];winding?:'cw'|'ccw';material?:string};

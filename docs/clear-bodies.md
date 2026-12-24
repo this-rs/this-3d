@@ -166,9 +166,9 @@ figures are the next one's: the film 0.14, 0.11 and 0.31 in the middle and 2.9 a
 of the rod; one of their floor, and 19 of the other; the gathered light 0.4 to 0.8 % in
 the middle, 2.5 % at most. Firefox on that Mac does not draw a view twice to the last
 byte, whether its context was lost meanwhile or not: a few pixels are out by one or two.
-[What a frame costs](liquid-costs.md#to-draw-it) there: 12 ms of graphics for ripples
-that fill 1080 × 720, where one thickness takes 4; 14 for three bodies of glass and the
-light that they gather, for 7; 56 while one of them moves.
+[What a frame costs](liquid-costs.md#to-draw-it) there: 10 ms of graphics for ripples
+that fill 1080 × 720, where one thickness takes 5.5; 12 for three bodies of glass and the
+light that they gather, for 6.4; 57 while one of them moves.
 
 106 controlled defects are kept with this page
 (`node scripts/check-controlled-defects.mjs --issue 336`): a face that bends

@@ -1,4 +1,4 @@
-import type {Camera,Group,Matrix4,Object3D,Scene,WebGLRenderTarget,WebGLRenderer} from 'three';
+import type {BufferGeometry,Camera,Group,Matrix4,Object3D,Scene,WebGLRenderTarget,WebGLRenderer} from 'three';
 import type {TrailHistory} from './scene-effects-sim.js';
 import type {EffectLimits,SceneEffect} from './scene-effects-schema.js';
 type Triple=readonly number[];
@@ -25,8 +25,10 @@ export type SceneEffects={
   ready(renderer:WebGLRenderer,target:WebGLRenderTarget):void;
   /** Says what each that shows is, as of the last `update`, in the order of the document. Letters are a picture that only a page has. */
   layers(put:EffectLayers):void;
-  /** The kinds of those, the moment of the last `update` and who looked then, the objects that draw them here, and the shells of the rims. */
-  readonly kinds:ReadonlySet<SceneEffect['kind']>;readonly moment:number;readonly eye:Camera|null;readonly traced:readonly Object3D[];readonly shells:readonly Object3D[];
+  /** The kinds of those, the moment of the last `update` and who looked then, the objects that draw them here, and the shells of the rims: each in the object that it is around, and of its shape. */
+  readonly kinds:ReadonlySet<SceneEffect['kind']>;readonly moment:number;readonly eye:Camera|null;readonly traced:readonly Object3D[];readonly shells:readonly {handle:Object3D;host:Object3D;geometry:BufferGeometry}[];
+  /** Has the rims of a node, by its visual, go round what it is drawn by now. */
+  rehost(visual:Object3D):void;
   /** Has each trail keep where its node was in this map, by its ID, for as long as the map is. */
   remember(places:Map<string,TrailHistory>):void;
   dispose():void;
