@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
 import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
 import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, weigh} from '../examples/load-budget/measure.mjs';
+import {runParallel} from '../examples/load-budget/parallel.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
 const named={profile:'synthetic clock, no hardware',fixedAt:'2026-12-21'};
@@ -213,4 +214,10 @@ test('of three rounds the middle figure is told, whichever round it is of; one t
   const {tick,start}=middleOf([round(1,2,3,4),{...round(1,2,3,4),tick:{p50:1,p99:2}},round(1,2,3,4)]);
   deepEqual([tick,start],[{p50:1,p95:null,p99:2},4]);
   equal(middleOf([7]),7);
+});
+
+test('worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them',async()=>{
+  const {differs,others,stopped,threw,runs,share}=await runParallel({threads:[1,2],ticks:120,warm:30,scale:1,cycles:4});
+  deepEqual([differs,others,stopped,threw],[0,0,{stopped:true},{error:'a fault that nobody caught'}]);
+  ok(runs[1].ticksASecond>0&&runs[2].p95>=runs[2].p50&&share[1]===1&&share[2]>0);
 });

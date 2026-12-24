@@ -9,6 +9,7 @@ import {createWorld} from '@this-rs/3d/world';
 import {SCALES, corpusCounts, loadCorpus} from './corpus.mjs';
 import {AXES, COUNT, openLoad} from './loads.mjs';
 import {curveOf, gate, growth, judge, ledger, measureLoad, measureResidency, measureRun, middleOf, qualificationExit} from './measure.mjs';
+import {runParallel} from './parallel.mjs';
 import {PROFILES} from './profiles.mjs';
 
 const args = process.argv.slice(2), told = name => args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3), file = args.find(arg => !arg.startsWith('--')), collect = globalThis.gc, heap = collect ? () => { collect(); return process.memoryUsage().heapUsed; } : undefined;
@@ -47,6 +48,8 @@ for (const axis of wanted) report[axis] = Object.fromEntries(SCALES.map(scale =>
 }
 report.curve = curveOf(report, wanted);
 report.memory = {resident: process.memoryUsage().rss};
+// The same worlds, each in a thread of its own.
+if (wanted.includes('worlds')) report.parallel = await runParallel({ticks: 2 * ticks});
 if (profile) report.verdict = judge(report, profile, {matches: profile.matches(machine)});
 console.log(JSON.stringify(report, (_, value) => typeof value === 'number' && !Number.isInteger(value) ? Math.round(1000 * value) / 1000 : value, 1));
 if (profile) process.exitCode = qualificationExit([report.verdict], {qualify: true});

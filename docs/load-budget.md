@@ -85,6 +85,23 @@ On the bodies at 2×, one after the other, while the load goes on:
 - **Ten cycles**: opened, run, closed on the same canvas. Of the WebGL objects and their
   bytes nothing is left, no world is, and WebAssembly memory does not grow.
 
+## Worlds in threads
+
+The axis of the worlds has them one after the other in one thread. A server that has several
+processors gives each world a thread of its own (`parallel.mjs`: a `worker_threads` worker, its
+own WebAssembly instance, the bodies at 4×), and a `headless` profile holds that to four things:
+
+- **Each is what it is alone**: the checkpoint after 1,200 ticks of a world among two or four has the
+  same bytes as that of the world by itself (`differs`: 0).
+- **It is worth it**: what a tick of one world takes of the clock with two and with four
+  beside one another, against one alone (`share`). A half and a quarter, had each a processor.
+- **Who falls falls alone**: of four worlds one is stopped from outside in the middle of a tick and
+  one throws what nobody catches. The two others end with the bytes that they have alone
+  (`others`: 0), and the host is told what happened to each.
+- **Nothing is kept**: twenty-four worlds, one after the other, opened and stopped without having
+  been disposed of. The most that the process holds in the second half of them, against the
+  first (`swell`).
+
 ## Rules of the gate
 
 - A limit that is exceeded fails, on any machine. So does a figure that cannot be: a tick

@@ -23,7 +23,10 @@ const ticks = (tick95, tick99, start = 250) => each([tick95, tick99, start], ([p
 const headless = (slower = 1) => { const by = list => list.map(value => value * slower); return {
   engine: {start: 600 * slower}, bodies: ticks(by([1.5, 3, 6]), by([4, 6, 10])), rigs: ticks(by([.5, 1, 2]), by([2, 3, 4])), cells: ticks(by([.5, 1, 2]), by([4, 4, 6])), worlds: ticks(by([1.5, 3, 6]), by([4, 6, 10])),
   // Four times the load may cost six times as much, and no more.
-  curve: {bodies: {tick: 6}, rigs: {tick: 6}, cells: {tick: 6}, worlds: {tick: 6}}, cycles: {worlds: 0, heapGrowth: 60_000}, memory: {resident: 700e6}}; };
+  curve: {bodies: {tick: 6}, rigs: {tick: 6}, cells: {tick: 6}, worlds: {tick: 6}}, cycles: {worlds: 0, heapGrowth: 60_000}, memory: {resident: 700e6},
+  // Threads: each world to the bit what it is alone, whoever stops or throws beside it; what a tick of one takes of the clock, on
+  // three processors at least; and what is held by those that come and go.
+  parallel: {differs: 0, others: 0, share: slower > 1 ? {2: .8, 4: .7} : {2: .7, 4: .5}, swell: slower > 1 ? 1.5 : 1.3}}; };
 
 // A page: what a tick takes, what it takes to tell the graphics processor a frame, both of them in a frame, and the first picture.
 const page = ({graphics, cold = 1500, start = 600, resident, away = true}) => {
