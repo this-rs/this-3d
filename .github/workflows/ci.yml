@@ -1,5 +1,12 @@
 name: CI
-on: [push, pull_request]
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
