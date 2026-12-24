@@ -111,7 +111,9 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
   // How many ticks more than its time a frame ran: one is what was left over from the frame before, two would be a rush.
   const rush = list => Math.max(...list.map(({steps, interval}) => steps - interval * 60 / 1000));
   const figures = list => ({frames: list.length, interval: told(list.map(({interval}) => interval)), tick: told(list.flatMap(({tick}) => tick === null ? [] : [tick])), submit: told(list.map(({submit}) => submit)), work: told(list.map(({work}) => work))});
-  const held = async () => ({heap: (await readHeap())?.bytes ?? null, wasm: wasm.bytes(), worlds: book.live, ...(ledger ? {gl: ledger.live()} : {})});
+  // Where a host can ask for a collection, what is left after it, at once; a page that is alone in its process is otherwise told by its browser, which takes its time.
+  const heap = async () => { if (!globalThis.gc || !performance.memory) return (await readHeap())?.bytes ?? null; globalThis.gc(); return performance.memory.usedJSHeapSize; };
+  const held = async () => ({heap: await heap(), wasm: wasm.bytes(), worlds: book.live, ...(ledger ? {gl: ledger.live()} : {})});
   go();
   const run = {
     start, get ticks() { return ticks; }, load, views,
@@ -121,17 +123,17 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
       return {early: {interval: early.interval, tick: early.tick, submit: early.submit}, ...figures(list), graphics: views.length > 1 ? 'several canvases' : passes.frame ? {p50: passes.frame.median, max: passes.frame.most, samples: passes.frame.samples} : status, held: await held()};
     },
     /** Every frame asks `ms` more than it has, for `count` of them; then how long it takes to be as before. */
-    async overload(ms, count, calm) {
-      const from = ticks; stall = ms; const during = await collect(count); stall = 0; const after = await collect(120);
+    async overload(ms, count, calm, seen = 120) {
+      const from = ticks; stall = ms; const during = await collect(count); stall = 0; const after = await collect(seen);
       const late = after.findIndex((_, k) => after.slice(k, k + 10).every(({interval}) => interval <= calm.interval.p50 * 1.5 + 2));
       return {asked: ms, during: figures(during), steps: Math.max(...during.map(({steps}) => steps)), ticks: ticks - from, frames: late, rush: rush(after), after: figures(after.slice(-60))};
     },
     /** No frame is asked for during `ms`, as for a page that is hidden; then the first ones back. */
-    async sleep(ms) {
+    async sleep(ms, seen = 60) {
       const was = last; on = false; await wait(ms); on = true;
       // The time that was slept is all there at the first frame back.
       last = was; const from = ticks; requestAnimationFrame(frame);
-      const after = await collect(60);
+      const after = await collect(seen);
       return {slept: after[0].interval, first: after[0].steps, ticks: ticks - from, rush: rush(after), work: after[0].work, after: figures(after.slice(-40))};
     },
     /** Notes every frame from now on, and when the page is hidden and shown, for whoever sends it to the background; `back` tells what came of it. */
@@ -146,14 +148,14 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
       };
     },
     /** The contexts are lost while the load goes on, and come back. */
-    async lose(ms) {
+    async lose(ms, seen = 90) {
       const before = ledger?.live(), from = ticks, tools = gls.map(gl => gl.getExtension('WEBGL_lose_context')), heard = name => Promise.all(gls.map((_, k) => new Promise(done => canvases[k].addEventListener(name, done, {once: true}))));
       const lost = heard('webglcontextlost'); for (const tool of tools) tool.loseContext(); await lost;
       // What was made is gone with the context, and is not deleted: what is made again is told from there.
       const during = gls.every(gl => gl.isContextLost()), gone = ledger?.live(); await wait(ms);
       const between = ticks - from, back = heard('webglcontextrestored'), begun = performance.now(); for (const tool of tools) tool.restoreContext(); await back; await collect(2);
-      const seen = performance.now() - begun, after = await collect(90);
-      return {during, ticksMeanwhile: between, back: seen, lost: Number(gls.some(gl => gl.isContextLost())), after: figures(after.slice(-60)), ...(before ? {bufferBytes: before.bufferBytes, excess: Math.max(0, ledger.live().bufferBytes - gone.bufferBytes - before.bufferBytes)} : {})};
+      const came = performance.now() - begun, after = await collect(seen);
+      return {during, ticksMeanwhile: between, back: came, lost: Number(gls.some(gl => gl.isContextLost())), after: figures(after.slice(-60)), ...(before ? {bufferBytes: before.bufferBytes, excess: Math.max(0, ledger.live().bufferBytes - gone.bufferBytes - before.bufferBytes)} : {})};
     },
     held,
     async close() {

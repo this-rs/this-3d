@@ -5,7 +5,7 @@ import {AXES, COUNT, openLoad} from './loads.mjs';
 import {curveOf, growth} from './measure.mjs';
 
 /** `bench` is what the page offers; `tell` hears of what is under way. */
-export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES, frames = 300, warm = 240, width = 1280, height = 720, quality = 'standard', fault = {}, trouble = {axis: 'bodies', scale: 2, stall: 60, stalled: 45, asleep: 4000, lost: 600}, cycles = 10} = {}, tell = () => {}) {
+export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES, frames = 300, warm = 240, width = 1280, height = 720, quality = 'standard', fault = {}, trouble = {}, cycles = 10} = {}, tell = () => {}) {
   const report = {size: [width, height], quality}, asked = {width, height, quality, fault};
   for (const axis of axes) {
     report[axis] = {};
@@ -18,16 +18,16 @@ export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES,
   }
   report.curve = curveOf(report, axes);
   if (trouble) {
-    const {axis, scale, stall, stalled, asleep, lost} = trouble;
+    const {axis = 'bodies', scale = 2, stall = 60, stalled = 45, asleep = 4000, lost = 600, quiet = 180, seen} = trouble;
     tell('trouble');
     await bench.open(axis, scale, asked);
-    const calm = await bench.steady(180, warm);
+    const calm = await bench.steady(quiet, warm);
     report.trouble = {axis, scale, calm: {interval: calm.interval, work: calm.work}};
-    tell('overload'); const over = report.trouble.overload = await bench.overload(stall, stalled, calm);
+    tell('overload'); const over = report.trouble.overload = await bench.overload(stall, stalled, calm, seen);
     // A frame that never comes back in time is told as such, and exceeds any limit.
     if (over.frames < 0) over.frames = 1e9;
-    tell('sleep'); report.trouble.sleep = await bench.sleep(asleep);
-    tell('lost'); report.trouble.context = await bench.lose(lost);
+    tell('sleep'); report.trouble.sleep = await bench.sleep(asleep, seen);
+    tell('lost'); report.trouble.context = await bench.lose(lost, seen);
     // Whatever was asked of the page, the world is that of one that was stepped as many times with nobody looking.
     const {tick, checkpoint} = bench.world(), twin = await openLoad(axis, scale);
     while (twin.world.tick < tick) twin.tick();

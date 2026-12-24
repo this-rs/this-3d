@@ -3,7 +3,7 @@
 //   node scripts/load-profiles.mjs headless [--profile=headless-…]
 //   node scripts/load-profiles.mjs web [blink] [gecko] [webkit] [--gpu] [--profile=web-…]
 //   node scripts/load-profiles.mjs desktop [--profile=desktop-…]
-//   … [--axis=bodies,cells] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
+//   … [--axis=bodies,cells|none] [--frames=300] [--fault=slow|kept] [--expect=fail] [--out=DIR] [--serve]
 //
 // `desktop` is an application of its own that shows the page in the view of its system: `examples/load-budget/shell`, on a Mac.
 // Prints a report for each run, with the machine, the commit and what the profile says of it (`examples/load-budget/profiles.mjs`).
@@ -67,7 +67,7 @@ function close(report) {
   console.log(tidy(row));
   if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${report.engine ? '-' + report.engine.split(' ')[0].toLowerCase() : ''}.json`), tidy(row) + '\n'); }
 }
-const plan = {...(told('axis') ? {axes: told('axis').split(',')} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
+const plan = {...(told('axis') ? {axes: told('axis') === 'none' ? [] : told('axis').split(',')} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
 /** Follows a page that runs the plan by itself, and what its processes hold meanwhile. */
 async function follow(ask) {
   const memory = {};
@@ -108,7 +108,7 @@ try {
       await browser.evaluate(options => window.bench.plan(options), plan);
       const {report, resident: memory} = await follow(() => browser.evaluate(() => ({under: window.under, outcome: window.outcome}))), drawnBy = await browser.evaluate(() => { const gl = document.querySelector('canvas').getContext('webgl2'), info = gl?.getExtension('WEBGL_debug_renderer_info'); return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null; });
       // And for real: another tab hides the page, where an engine tells its page so.
-      await browser.evaluate(async () => { await window.bench.open('bodies', 2, {}); await window.bench.steady(60, 120); window.bench.leave(); });
+      await browser.evaluate(async ({warm = 120, width, height, quality}) => { await window.bench.open('bodies', 2, {width, height, quality}); await window.bench.steady(60, warm); window.bench.leave(); }, plan);
       await browser.away(4000);
       const away = await browser.evaluate(async () => { const told = await window.bench.back(); await window.bench.close(); return told; });
       close({engine: browser.version, drawnBy, ...report, away, resident: memory, most: {resident: Math.max(...Object.values(memory)) || null}});

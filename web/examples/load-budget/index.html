@@ -26,7 +26,7 @@ const show = (axis, scale, {width = 1280, height = 720} = {}) => canvases.forEac
 let run = null;
 window.bench = {ready: true, ledger,
   async open(axis, scale, options = {}) { show(axis, scale, options); run = await openRun(axis, scale, canvases, {...options, ledger}); return {start: run.start, count: COUNT(axis, scale)}; },
-  steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: ms => run.sleep(ms), lose: ms => run.lose(ms), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
+  steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: (...told) => run.sleep(...told), lose: (...told) => run.lose(...told), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
   /** What the world is after its ticks, for who compares it with one that nobody drew. */
   world: () => run.load.world ? {tick: run.load.world.tick, checkpoint: JSON.stringify(run.load.world.checkpoint())} : null,
   async close() { await run?.close(); run = null; return ledger?.live() ?? null; },
