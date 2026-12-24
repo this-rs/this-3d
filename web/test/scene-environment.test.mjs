@@ -2,6 +2,7 @@ import {equal, ok, throws, deepEqual} from 'node:assert/strict';
 import test from 'node:test';
 import {Color} from 'three';
 import {buildSceneV2, validateSceneV2} from '@this-rs/3d/scene-v2';
+import {captureOpticsScene} from '../src/optics-three-scene.js';
 import {rendererSettings, shownBackground} from '../src/scene-environment.js';
 import {postPlan} from '../src/scene-post.js';
 
@@ -112,6 +113,12 @@ test('a lamp casts shadows in a box around the origin, and has their edge as wid
     throws(() => built.objects.get('a').material.onBeforeCompile({uniforms:{}, fragmentShader:''}), /another way/);
     built.dispose();
   }
+  // A live scene is still told as a document, and one whose material a host has changed is not.
+  const source = doc({nodes:[{id:'a', castsShadow:true, receivesShadow:true, primitive:{kind:'box'}}], lights:[{kind:'directional', direction:[0,-3,0], castsShadow:true, shadowExtent:5, shadow:{softness:3}}]}), live = buildSceneV2(source);
+  deepEqual(captureOpticsScene(live, source), source);
+  live.objects.get('a').material.onBeforeCompile = () => {};
+  throws(() => captureOpticsScene(live, source), /unsupported physical material/);
+  live.dispose();
   // Where clear bodies gather the light its edge is sharp, a part of the map wide, as where none is asked for.
   for (const shadow of [{softness:4, caustics:true}, {softness:0}, {}]) { const scene = lit({shadow}); deepEqual([scene.soft, scene.lamp.shadow.radius, worn(scene)[0]], [undefined, 1, 'shade 16']); }
 });

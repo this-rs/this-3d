@@ -36,6 +36,10 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
 }
 `;
 
+const given = new WeakMap();
+/** How a material has its program changed, but for the shadows that it receives here: they are those of any other. */
+export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? onBeforeCompile;
+
 /**
  * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
@@ -58,6 +62,7 @@ export function castShadows(scene, {shadow: {mapSize}, userData: {soft}}, extent
         // Its own is still there, by another name.
         shader.fragmentShader = shader.fragmentShader.replace(include, () => chunk.replace(THREES, 'float getShadowOfThree( sampler2DShadow shadowMap,') + `\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n#define SH_PLACES ${places}` + OURS + '#endif\n');
       };
+      given.set(material.onBeforeCompile, onBeforeCompile);
       material.customProgramCacheKey = () => key + '/shade ' + places;
     }
   });
