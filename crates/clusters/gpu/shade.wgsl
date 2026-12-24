@@ -250,7 +250,7 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
 fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    return Told(vec4<f32>(view.behind.rgb, 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
+    return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), view.show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
@@ -345,5 +345,5 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
       }
     }
   }
-  return Told(vec4<f32>(sum, 1.0), moved, lit);
+  return Told(vec4<f32>(past_fog(sum, view.near / textureLoad(depth, vec2<u32>(at.xy), 0)), 1.0), moved, lit);
 }

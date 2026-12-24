@@ -3,13 +3,42 @@ import {frame, modules} from './virtual-geometry-program.js';
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
-const VIEW = 272, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576;
+const VIEW = 368, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 /** The `k`th of the numbers that fill the way from 0 to 1 evenly, by the digits of `k` in a base (Halton 1960). */
 const halton = (k, base) => { let share = 1, sum = 0; for (; k > 0; k = Math.floor(k / base)) { share /= base; sum += share * (k % base); } return sum; };
 const unit = a => a.map(x => x / Math.hypot(...a));
+
+const TONES = ['none', 'linear', 'reinhard', 'aces', 'neutral', 'agx'];
+/** The `environment` of a scene as `common.wgsl` has it, from the word 68 of a view on: colours are light as it is. */
+function tellAir({sky = null, fog = null, exposure = 1, toneMapping = 'none'}, whole, floats) {
+  const tone = TONES.indexOf(toneMapping), fail = what => { throw new TypeError('Virtual geometry: there is no ' + what); };
+  if (tone < 0) fail(`curve of tones called ${toneMapping}`);
+  floats.fill(0, 68);
+  whole[70] = tone;
+  floats[71] = exposure;
+  if (sky?.mode === 'gradient') {
+    whole[68] = 1;
+    [sky.zenith, sky.horizon, sky.ground ?? sky.horizon].forEach((color, k) => floats.set(color, 72 + 4 * k));
+  } else if (sky?.mode === 'procedural') {
+    // As `web/src/sky.js` works it out.
+    const sun = unit(sky.sunDirection), strength = Math.max(0.1, sky.sunIntensity ?? 1), hazy = 0.434 * 0.2 * (sky.turbidity ?? 2) * 10e-18 * 0.005;
+    const below = (1.6110731556870734 - Math.acos(sun[1])) / 1.5;
+    whole[68] = 2;
+    floats.set([...sun, 1000 * Math.max(0, 1 - Math.exp(-below))], 72);
+    floats.set([5.804542996261093e-6, 1.3562911419845635e-5, 3.0265902468824876e-5].map(x => x * strength), 76);
+    floats.set([1.8399918514433978e14, 2.7798023919660528e14, 4.0790479543861094e14].map(x => x * hazy), 80);
+  } else if (sky) fail(`sky of the mode ${sky.mode}`);
+  if (fog?.mode === 'linear') {
+    whole[69] = 1;
+    floats.set([...fog.color, fog.near, fog.far], 84);
+  } else if (fog?.mode === 'exp2') {
+    whole[69] = 2;
+    floats.set([...fog.color, fog.density], 84);
+  } else if (fog && fog.mode !== 'none') fail(`fog of the mode ${fog.mode}`);
+}
 
 /**
  * What a view is told by: the matrix of who stands at `eye` and looks `at` something, `fov` degrees from top to bottom, on a
@@ -275,6 +304,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.above, 52);
     floats.set(view.below, 56);
     floats.set(view.behind ?? view.above, 60);
+    tellAir(view.environment ?? {}, whole, floats);
     device.queue.writeBuffer(buffers.view, 0, uniform);
     if (moved && drawn) settle();
     if (seen !== shining) seen = shining;

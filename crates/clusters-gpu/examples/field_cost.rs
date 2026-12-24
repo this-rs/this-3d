@@ -2,7 +2,7 @@
 //! programs as `web/examples/billion`. `cargo run --release --example field_cost -- folder [steps]`
 use serde_json::Value;
 use std::{fs, path::Path, time::Instant};
-use this_3d_clusters_gpu::{Drawing, Rooms, Thing, View, read, wait};
+use this_3d_clusters_gpu::{Drawing, Environment, Rooms, Thing, View, read, wait};
 
 type P = [f32; 3];
 fn dot(a: P, b: P) -> f32 {
@@ -51,6 +51,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         above: [0.30, 0.38, 0.52, 0.],
         below: [0.13, 0.11, 0.09, 0.],
         behind: [0.30, 0.38, 0.52, 0.],
+        environment: Environment::default(),
     }
 }
 

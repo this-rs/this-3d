@@ -67,7 +67,21 @@ export interface Lights {
   below: Quadruple | number[];
   behind?: Quadruple | number[];
 }
+/**
+ * What is behind all surfaces, what is between them and the eye, and how light becomes the colours of a screen: the `environment` of
+ * a scene, with colours as triples of light as it is.
+ */
+export interface Environment {
+  /** A slope of colours from the horizon up and down, or the light of the sun scattered by the air. Default: `behind`, everywhere. */
+  sky?: {mode: 'gradient'; zenith: Triple; horizon: Triple; ground?: Triple}
+    | {mode: 'procedural'; sunDirection: Triple; sunIntensity?: number; turbidity?: number} | null;
+  fog?: {mode: 'none'} | {mode: 'linear'; color: Triple; near: number; far: number} | {mode: 'exp2'; color: Triple; density: number} | null;
+  /** How much brighter light is before it is shown (default 1), by which curve (default `none`, which leaves it as it is). */
+  exposure?: number;
+  toneMapping?: 'none' | 'linear' | 'reinhard' | 'aces' | 'neutral' | 'agx';
+}
 export interface View extends Seen, Lights {
+  environment?: Environment;
   /** `clip` of the frame before. Default: that of the last `draw`. */
   before?: number[];
   /**

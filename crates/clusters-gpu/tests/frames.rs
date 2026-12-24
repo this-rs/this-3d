@@ -9,7 +9,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{Dice, P, stone};
 use this_3d_clusters::{Options, Source, cook};
-use this_3d_clusters_gpu::{Cone, Drawing, Lamp, Matter, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
+    wait,
+};
 use this_3d_optics::{PreparedStaticAssets, Renderer, StaticAsset};
 
 fn dot(a: P, b: P) -> f32 {
@@ -120,6 +123,7 @@ impl Stage {
             above: [0.5, 0.6, 0.8, 0.],
             below: [0.3, 0.25, 0.2, 0.],
             behind: [0., 0., 0., 0.],
+            environment: Environment::default(),
         }
     }
 
@@ -1907,5 +1911,134 @@ fn a_floor_of_two_triangles_lies_all_around_a_lamp() {
             radius == 0. || edge > 1000 && sum < 0.09 * edge as f32,
             "{sum} of {edge}"
         );
+    }
+}
+
+#[test]
+fn what_is_beyond_and_before_things_is_as_the_tracer_has_it() {
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&stone_over_hills(), size, Rooms::default()) else {
+        return;
+    };
+    let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    let (zenith, horizon, ground) = ([38, 74, 128], [196, 190, 172], [70, 60, 48]);
+    let light = |c: [u8; 3]| c.map(linear);
+    let slope = (
+        Sky::Gradient {
+            zenith: light(zenith),
+            horizon: light(horizon),
+            ground: light(ground),
+        },
+        json!({"mode": "gradient", "zenith": hex(zenith), "horizon": hex(horizon), "ground": hex(ground)}),
+    );
+    let day = |sun_direction: P, sun_intensity: f32, turbidity: f32| {
+        (
+            Sky::Day {
+                sun_direction,
+                sun_intensity,
+                turbidity,
+            },
+            json!({"mode": "procedural", "sunDirection": sun_direction, "sunIntensity": sun_intensity, "turbidity": turbidity}),
+        )
+    };
+    let haze = [168, 176, 190];
+    let linear_fog = (
+        Fog::Linear {
+            color: light(haze),
+            near: 1.5,
+            far: 6.,
+        },
+        json!({"mode": "linear", "color": hex(haze), "near": 1.5, "far": 6}),
+    );
+    let dense = (
+        Fog::Dense {
+            color: light(haze),
+            density: 0.25,
+        },
+        json!({"mode": "exp2", "color": hex(haze), "density": 0.25}),
+    );
+    let none = (Fog::None, json!({"mode": "none"}));
+    let (ahead, up) = ([0., 0.2, 0.], [-1.5, 3.2, -4.]);
+    for (name, at, (sky, sky_told), (fog, fog_told), tone, exposure) in [
+        (
+            "a slope",
+            ahead,
+            slope.clone(),
+            none.clone(),
+            Tone::None,
+            1.,
+        ),
+        (
+            "a slope in a fog",
+            ahead,
+            slope.clone(),
+            linear_fog,
+            Tone::Reinhard,
+            1.4,
+        ),
+        (
+            "noon",
+            up,
+            day([0.2, 0.8, -0.5], 1., 2.),
+            none.clone(),
+            Tone::Aces,
+            0.6,
+        ),
+        (
+            "evening",
+            ahead,
+            day([-0.5, 0.05, -0.8], 1.5, 6.),
+            dense,
+            Tone::Agx,
+            1.,
+        ),
+        (
+            "the sun itself",
+            [-0.6, 1.8, -2.3],
+            day([-0.42, 0.04, -0.91], 1., 3.),
+            none,
+            Tone::Neutral,
+            0.4,
+        ),
+    ] {
+        let eye = [1.5, 1.6, 2.4];
+        let view = View {
+            environment: Environment {
+                sky,
+                fog,
+                exposure,
+                tone,
+            },
+            ..alone.stage.view(eye, at)
+        };
+        let mut scene: Value = serde_json::from_str(&alone.scene(&view, eye, at)).expect("a scene");
+        let curve = format!("{tone:?}").to_lowercase();
+        scene["environment"] =
+            json!({"sky": sky_told, "fog": fog_told, "exposure": exposure, "toneMapping": curve});
+        alone.tracer.look_aside([0.; 2]);
+        let theirs = (alone
+            .tracer
+            .render(&scene.to_string(), size[0], size[1], 0., true))
+        .expect("a picture")
+        .to_vec();
+        let drawn = alone.stage.whole(view);
+        let (mut most, mut bad, mut beyond) = (0, 0, 0);
+        for (at, truth) in theirs.chunks_exact(4).enumerate() {
+            let off = (0..3)
+                .map(|k| truth[k].abs_diff(drawn.colour[at][k]))
+                .max()
+                .unwrap_or(0);
+            // Where an outline passes the two may have another side of it.
+            if !near(&drawn, size[0] as usize)(at) {
+                beyond += 1;
+                most = most.max(off);
+            }
+            bad += usize::from(off > 6);
+        }
+        println!(
+            "{name}: {beyond} pixels of the sky, at most {most} of 255 off; {bad} pixels in all are more than 6 off"
+        );
+        assert!(beyond > 40_000 && most < 4, "{beyond} {most}");
+        assert!(bad * 100 < drawn.who.len(), "{bad}");
     }
 }

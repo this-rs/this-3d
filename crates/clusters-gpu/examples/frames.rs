@@ -2,11 +2,56 @@
 //! pixel, which clusters were drawn, and what was counted. `cargo run --release --example frames -- scene.json folder`.
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use this_3d_clusters_gpu::{Cone, Drawing, Lamp, Matter, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{
+    Cone, Drawing, Environment, Fog, Lamp, Matter, Rooms, Sky, Thing, Tone, View, pixels, read,
+    wait,
+};
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
     let list = from.as_array().expect("a list of numbers");
     std::array::from_fn(|k| list[k].as_f64().expect("a number") as f32)
+}
+
+/// As a scene has it, with colours that are light as it is.
+fn environment(told: &Value) -> Environment {
+    let one = |from: &Value, none: f32| from.as_f64().map_or(none, |x| x as f32);
+    let (sky, fog) = (&told["sky"], &told["fog"]);
+    Environment {
+        sky: match sky["mode"].as_str() {
+            Some("gradient") => Sky::Gradient {
+                zenith: numbers(&sky["zenith"]),
+                horizon: numbers(&sky["horizon"]),
+                ground: numbers(sky.get("ground").unwrap_or(&sky["horizon"])),
+            },
+            Some("procedural") => Sky::Day {
+                sun_direction: numbers(&sky["sunDirection"]),
+                sun_intensity: one(&sky["sunIntensity"], 1.),
+                turbidity: one(&sky["turbidity"], 2.),
+            },
+            _ => Sky::Behind,
+        },
+        fog: match fog["mode"].as_str() {
+            Some("linear") => Fog::Linear {
+                color: numbers(&fog["color"]),
+                near: one(&fog["near"], 0.),
+                far: one(&fog["far"], 1.),
+            },
+            Some("exp2") => Fog::Dense {
+                color: numbers(&fog["color"]),
+                density: one(&fog["density"], 0.),
+            },
+            _ => Fog::None,
+        },
+        exposure: one(&told["exposure"], 1.),
+        tone: match told["toneMapping"].as_str() {
+            Some("linear") => Tone::Linear,
+            Some("reinhard") => Tone::Reinhard,
+            Some("aces") => Tone::Aces,
+            Some("neutral") => Tone::Neutral,
+            Some("agx") => Tone::Agx,
+            _ => Tone::None,
+        },
+    }
 }
 
 fn main() {
@@ -141,6 +186,7 @@ fn main() {
             above: numbers(&scene["light"]["above"]),
             below: numbers(&scene["light"]["below"]),
             behind: numbers(&scene["light"]["behind"]),
+            environment: environment(&scene["light"]["environment"]),
         };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);

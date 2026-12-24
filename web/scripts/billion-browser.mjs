@@ -53,6 +53,7 @@ for (const engine of names.length ? names : ['blink']) {
     const walked = {from: 0.3, to: 0.4}, large = {width: 1920, height: 1080}, vast = {width: 3840, height: 2160};
     const asked = Object.entries(!study ? {'720': {}} : {
       '720': {}, '720, as one walks': walked, '720, no shadow': {...walked, more: {shadow: false}}, '720, from many frames': {...walked, more: {steady: true}},
+      '720, by 256 lamps': {...walked, lamps: 256, more: {night: true}}, '720, 32 of them move': {...walked, lamps: 256, swing: 32, more: {night: true}},
       '1080': large, '1080, as one walks': {...walked, ...large}, '1080, from many frames': {...walked, ...large, more: {steady: true}},
       '1080, a quarter drawn': {...walked, ...large, share: 0.5, more: {steady: true}}, '2160': vast, '2160, as one walks': {...walked, ...vast},
       '2160, a quarter drawn': {...walked, ...vast, share: 0.5, more: {steady: true}}, '720, nothing hidden': {more: {fast: false}},

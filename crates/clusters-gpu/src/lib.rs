@@ -6,7 +6,7 @@ use std::fmt;
 use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
-const VIEW: u64 = 272;
+const VIEW: u64 = 368;
 const THING: usize = 112;
 const MATTER: usize = 48;
 const DRAWN: u64 = 32;
@@ -126,6 +126,133 @@ pub struct View {
     pub above: [f32; 4],
     pub below: [f32; 4],
     pub behind: [f32; 4],
+    pub environment: Environment,
+}
+
+/// What is behind all surfaces, what is between them and the eye, and how light becomes the colours of a screen: the `environment`
+/// of a scene, with colours that are light as it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Environment {
+    pub sky: Sky,
+    pub fog: Fog,
+    /// How much brighter light is before it is shown, unless it is shown as it is.
+    pub exposure: f32,
+    pub tone: Tone,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Sky {
+    /// `behind`, everywhere.
+    #[default]
+    Behind,
+    /// From the horizon up to the zenith, and down to the ground.
+    Gradient {
+        zenith: [f32; 3],
+        horizon: [f32; 3],
+        ground: [f32; 3],
+    },
+    /// The light of the sun scattered by the air, with a few clouds.
+    Day {
+        sun_direction: [f32; 3],
+        sun_intensity: f32,
+        turbidity: f32,
+    },
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Fog {
+    #[default]
+    None,
+    /// Nothing before the first distance, everything beyond the second.
+    Linear {
+        color: [f32; 3],
+        near: f32,
+        far: f32,
+    },
+    /// By the square of the distance.
+    Dense { color: [f32; 3], density: f32 },
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    None,
+    Linear,
+    Reinhard,
+    Aces,
+    Neutral,
+    Agx,
+}
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            sky: Sky::Behind,
+            fog: Fog::None,
+            exposure: 1.,
+            tone: Tone::None,
+        }
+    }
+}
+impl Environment {
+    fn kinds(&self) -> [u32; 3] {
+        let sky = match self.sky {
+            Sky::Behind => 0,
+            Sky::Gradient { .. } => 1,
+            Sky::Day { .. } => 2,
+        };
+        let fog = match self.fog {
+            Fog::None => 0,
+            Fog::Linear { .. } => 1,
+            Fog::Dense { .. } => 2,
+        };
+        [sky, fog, self.tone as u32]
+    }
+    /// From the word 68 of a view on, as `common.wgsl` has it.
+    fn tell(&self, put: &mut impl FnMut(usize, &[f32])) {
+        put(71, &[self.exposure]);
+        match self.sky {
+            Sky::Behind => {}
+            Sky::Gradient {
+                zenith,
+                horizon,
+                ground,
+            } => {
+                put(72, &zenith);
+                put(76, &horizon);
+                put(80, &ground);
+            }
+            // As `crates/optics/src/air.rs` works it out.
+            Sky::Day {
+                sun_direction,
+                sun_intensity,
+                turbidity,
+            } => {
+                let long = sun_direction.iter().map(|x| x * x).sum::<f32>().sqrt();
+                let [x, y, z] = sun_direction.map(|x| x / long);
+                let below = (1.611_073_155_687_073_4 - f64::from(y.clamp(-1., 1.)).acos()) / 1.5;
+                let bright = 1000. * (1. - (-below).exp()).max(0.);
+                put(72, &[x, y, z, bright as f32]);
+                let strength = f64::from(sun_intensity).max(0.1);
+                let molecules = [
+                    5.804_542_996_261_093e-6,
+                    1.356_291_141_984_563_5e-5,
+                    3.026_590_246_882_487_6e-5,
+                ];
+                put(76, &molecules.map(|x: f64| (x * strength) as f32));
+                let hazy = 0.434 * 0.2 * f64::from(turbidity) * 10e-18 * 0.005;
+                let haze = [
+                    1.839_991_851_443_397_8e14,
+                    2.779_802_391_966_052_8e14,
+                    4.079_047_954_386_109_4e14,
+                ];
+                put(80, &haze.map(|x: f64| (x * hazy) as f32));
+            }
+        }
+        match self.fog {
+            Fog::None => {}
+            Fog::Linear { color, near, far } => {
+                put(84, &[color[0], color[1], color[2], near, far]);
+            }
+            Fog::Dense { color, density } => put(84, &[color[0], color[1], color[2], density]),
+        }
+    }
 }
 
 /// What a thing is made of: colours are light as it is, and not as a screen is told of it.
@@ -799,6 +926,8 @@ impl Drawing {
         put(52, &view.above);
         put(56, &view.below);
         put(60, &view.behind);
+        view.environment.tell(&mut put);
+        [words[68], words[69], words[70]] = view.environment.kinds();
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.len() as u32;
         words[40] = u32::from(view.fast && !self.fresh)

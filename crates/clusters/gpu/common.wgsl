@@ -26,6 +26,21 @@ struct View {
   behind: vec4<f32>,
   // By how many pixels all is put aside in this frame, and was in the one before: both matrices have it in them.
   aside: vec4<f32>,
+  // What is behind all surfaces: 0, `behind` and nothing else; 1, a slope of colours from the horizon up and down; 2, the light of the
+  // sun scattered by the air. What is between them and the eye: 0, nothing; 1, a fog that begins somewhere and is whole somewhere; 2, one
+  // that thickens with the square of the distance. By which curve light becomes the colours of a screen, and how much brighter first.
+  sky: u32,
+  fog: u32,
+  tone: u32,
+  exposure: f32,
+  // The light at the zenith, or the way to the sun and how bright it is; at the horizon, or what the air scatters by its molecules; from
+  // the ground, or what it scatters by its haze.
+  zenith: vec4<f32>,
+  horizon: vec4<f32>,
+  ground: vec4<f32>,
+  // The colour of the fog, and where it begins or how dense it is; and where it is whole.
+  mist: vec4<f32>,
+  limits: vec4<f32>,
 }
 
 // A thing in the world: the rows that put it there, now and in the frame before; what it is, how much larger it makes things,
