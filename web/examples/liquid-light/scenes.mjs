@@ -72,16 +72,22 @@ function gathering({name, mesh = 'wave', amplitude = WAVE.amplitude, high = null
   return {name, kind: 'gathered', width, height, film: 'c-film', scene, columns, veil: high === null ? round(keeps(LIQUID).map(k => Math.exp(-k * (eye - 1e-3 - floor))), 1e-9) : [1, 1, 1]};
 }
 
-// A ball, a block and a rod of glass side by side on a floor, and a lamp 30° off the vertical.
-function glass() {
+// A ball, a block and a rod of glass side by side on a floor, and a lamp 30° off the vertical; or held high under a lamp at 45°, seen
+// from straight above, where their light falls beside them, and looked up in a picture of few texels.
+function glass(high = false) {
   const matter = {id: 'glass', baseColor: [1, 1, 1], roughness: 0, transmission: 1, ior: 1.5, thickness: 1, attenuationColor: [.55, .85, .95], attenuationDistance: 1};
-  const body = (id, x, primitive, more = {}) => ({id, position: [x, 0, 0], primitive, material: 'glass', castsShadow: true, ...more});
+  const body = (id, x, primitive, more = {}) => ({id, position: high ? [-1.9, 1.2, x] : [x, 0, 0], primitive, material: 'glass', castsShadow: true, ...more});
+  const bodies = [body('b-ball', -1.2, {kind: 'sphere', radius: .45}), body('c-block', .05, {kind: 'box', width: .7, height: .7, depth: .7}, {rotation: high ? [20, 25, 35] : [0, 25, 0]}), body('d-rod', 1.25, {kind: 'cylinder', radius: .38, height: .8}, high ? {rotation: [30, 0, 20]} : {})];
+  if (high) return {name: 'glass-held', kind: 'fallen', width: 120, height: 120, scene: {version: '2',
+    camera: {kind: 'orthographic', position: [.6, 5, 0], target: [.6, 0, 0], up: [0, 0, -1], left: -2, right: 2, bottom: -2, top: 2, near: .1, far: 40},
+    lights: [{kind: 'ambient', intensity: .1}, {kind: 'directional', direction: [1, -1, .1], intensity: 1, castsShadow: true, shadowExtent: 4, shadow: {mapSize: 256, caustics: true}}],
+    materials: [{id: 'floor', baseColor: [.6, .6, .6], roughness: 1, ior: 1}, matter], nodes: [box('a-floor', [0, -.66, 0], [12, .02, 12], 'floor', {receivesShadow: true}), ...bodies]}};
   return {name: 'glass', kind: 'bodies', width: 160, height: 80, bodies: ['b-ball', 'c-block', 'd-rod'], scene: {version: '2',
     camera: {kind: 'perspective', position: [.4, 1.7, 3.6], target: [.05, -.2, 0], fov: 32, near: .1, far: 40},
     lights: [{kind: 'ambient', intensity: .25}, {kind: 'directional', direction: [.35, -1, -.25], intensity: 2.2, castsShadow: true, shadowExtent: 3, shadow: {mapSize: 2048, caustics: true}}],
     materials: [{id: 'floor', baseColor: [.75, .72, .66], roughness: .9}, {id: 'wood', baseColor: [.55, .3, .16], roughness: .7}, matter],
     nodes: [box('a-floor', [0, -.66, 0], [12, .02, 12], 'floor', {receivesShadow: true}), box('a-wood', [-.55, -.5, -.9], [.3, .3, .3], 'wood', {receivesShadow: true, castsShadow: true}),
-      body('b-ball', -1.2, {kind: 'sphere', radius: .45}), body('c-block', .05, {kind: 'box', width: .7, height: .7, depth: .7}, {rotation: [0, 25, 0]}), body('d-rod', 1.25, {kind: 'cylinder', radius: .38, height: .8})]}};
+      ...bodies]}};
 }
 
 export function liquidLight() {
@@ -91,6 +97,6 @@ export function liquidLight() {
     rough({name: 'rough-over-0', roughness: .5, incidence: 0, gap: 6e-3}), rough({name: 'rough-over-50', roughness: .5, incidence: 50, gap: 6e-3}),
     gathering({name: 'gathered-near', high: .1}), gathering({name: 'gathered-far', high: .3}), gathering({name: 'gathered-slant', high: .1, slant: 25}),
     gathering({name: 'gathered-past', mesh: 'steep', amplitude: 2 * WAVE.amplitude, high: .3}), gathering({name: 'gathered-under'}),
-    glass(),
+    glass(), glass(true),
   ]};
 }

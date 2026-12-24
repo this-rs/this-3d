@@ -53,8 +53,11 @@ tells.
 | the same and rough, 16 facets a pixel | | 75, 69 | 78 | 70 |
 | A ball, a block and a rod of glass, one thickness | 1440 × 720 | 7.4, 4.5 | 12 | 8 |
 | the same, followed | | 19, 15 | 25 | 18 |
-| and the light that they gather on the floor | | 22, 18 | 20 | 20 |
-| and one of them moves: its light is followed anew | | 51, 46 | 50 | 48 |
+| and the light that they gather on the floor | | 18, 14 | 20 | 20 |
+| and one of them moves: its light is followed anew | | 60, 56 | 50 | 48 |
+
+The last two rows are of 2026-12-24 in Chrome, since each texel of the floor takes its
+exact share of each beam, and of the day before, when it did not, in the other two.
 
 A page tells the graphics processor a frame in 0.5 to 3.4 ms. On that chip the light
 that is followed costs three times the approximation, and a picture of that size takes
