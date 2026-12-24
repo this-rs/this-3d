@@ -8,6 +8,7 @@ import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
 import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, readable, weigh, written} from '../examples/load-budget/measure.mjs';
 import {cpus} from 'node:os';
 import {runParallel} from '../examples/load-budget/parallel.mjs';
+import {runPlan} from '../examples/load-budget/plan.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
 const named={profile:'synthetic clock, no hardware',fixedAt:'2026-12-21'};
@@ -224,6 +225,14 @@ test('of three rounds the middle figure is told, whichever round it is of; one t
   const {tick,start}=middleOf([round(1,2,3,4),{...round(1,2,3,4),tick:{p50:1,p99:2}},round(1,2,3,4)]);
   deepEqual([tick,start],[{p50:1,p95:null,p99:2},4]);
   equal(middleOf([7]),7);
+});
+
+test('the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst',async()=>{
+  const nights=[[27.5,5,.1],[31.3,6,.2],[33.5,5,1.9]].map(([work,first,rush])=>({slept:4000,first,ticks:65,rush,work,tick:work/7,submit:work/4,after:{work:{p95:work/10}}})), calm={interval:{p50:16.7},work:{p95:2}};
+  const bench={open:async()=>({}),close:async()=>({}),steady:async()=>calm,overload:async()=>({steps:5,frames:1}),sleep:async()=>nights.shift(),lose:async()=>({}),world:()=>({tick:0,checkpoint:''})};
+  const {trouble:{sleep}}=await runPlan(bench,{axes:[],cycles:0,trouble:{}});
+  deepEqual([sleep.work,sleep.first,sleep.rush,sleep.after.work.p95,sleep.each],[31.3,6,1.9,3.13,[27.5,31.3,33.5]]);
+  equal(nights.length,0);
 });
 
 test('worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them',async()=>{

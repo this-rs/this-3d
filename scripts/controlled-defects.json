@@ -23579,6 +23579,34 @@
    "fails": [
     "glass-over-floors: {\"frame\""
    ]
+  },
+  {
+   "id": "budget-sleep-told-by-the-last",
+   "issue": 178,
+   "why": "What the frame after a sleep takes is that of the last sleep.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "{...middleOf(slept), first",
+   "replace": "{...slept.at(-1), first",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "budget-rush-once-forgiven",
+   "issue": 178,
+   "why": "A page that ran after its time once in three sleeps passes.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "first: worst('first'), rush: worst('rush'), ",
+   "replace": "",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
   }
  ]
 }

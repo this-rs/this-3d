@@ -76,7 +76,8 @@ On the bodies at 2×, one after the other, while the load goes on:
   engine (`fixedFrame`) gives five ticks to a frame at the most and lets the rest go: the
   world is late and does not run after its time. Once that is over, how many frames until
   they come as before, and whether any runs more ticks than its time (`rush`).
-- **Sleep.** No frame for 4 s, then one: five ticks, no more.
+- **Sleep.** No frame for 4 s, then one: five ticks, no more. Three times: what that one frame
+  takes is the middle one, how many ticks it has the most of them.
 - **Away.** Another tab hides the page for 4 s, in the browsers that tell their page so.
 - **A lost context**, for 0.6 s: the world goes on, everything comes back, and the
   graphics processor is given the same bytes as before.
@@ -237,7 +238,9 @@ The limits were not met at first. Where the time went:
   multiply one thing. They are now the same mix at every scale.
 - **The first frame after a sleep** takes 23 ms in Firefox, before as after the ticks were
   made shorter: five ticks at once, on a machine that has just been woken. It was allowed a
-  sixtieth of a second and is allowed two.
+  sixtieth of a second and is allowed two. A run of the same commit twice then had 31.3 ms and
+  33.52, for a limit of 33.4: a tick takes there four times what it does while nothing sleeps, and
+  one frame was all that was looked at. The limit stays, and the page is put to sleep three times.
 - **A load that opened slowly after another one**, 1.0 s for a limit of 1.0 in the application:
   it waited for what the one before had left to draw. That is drawn and told now (`queued`)
   before a load is closed. What it shows: at 1920 × 1080 in `high` quality, 2,048 and 4,096
