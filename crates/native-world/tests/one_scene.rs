@@ -12,9 +12,9 @@ const TOLD: &[u8] = include_bytes!("../../../web/examples/one-scene/native.json"
 const SCENES: &str = include_str!("../../optics/tests/fixtures/same-picture-scenes.json");
 /// The pixel in which each arrow of the post ends, along X, Y and Z, from the top left.
 const ARROWS: [(u64, [[usize; 2]; 3]); 3] = [
-    (12, [[14, 12], [10, 6], [2, 12]]),
-    (90, [[19, 12], [14, 6], [6, 12]]),
-    (240, [[21, 12], [16, 6], [8, 12]]),
+    (12, [[15, 13], [11, 7], [3, 12]]),
+    (90, [[19, 13], [15, 7], [7, 12]]),
+    (240, [[21, 13], [16, 7], [9, 12]]),
 ];
 const SIZE: [u32; 2] = [48, 36];
 
@@ -61,6 +61,12 @@ fn stored(tick: u64) -> Value {
     frame["scene"].clone()
 }
 
+/// Why nothing came of it. What did come of it would be a megabyte of text.
+fn why<T, E: ToString>(outcome: Result<T, E>) -> String {
+    let refused = outcome.err().expect("it is refused");
+    refused.to_string()
+}
+
 #[test]
 fn a_native_program_reads_runs_and_draws_what_a_page_does() {
     let told = told();
@@ -79,7 +85,7 @@ fn a_native_program_reads_runs_and_draws_what_a_page_does() {
             let seen = [0, 1, 2].map(|c| f64::from(picture[at + c]));
             // Under a lamp, and of one colour: what is behind is a dark blue.
             let alone = |c| c == own || seen[own] > 1.5 * seen[c];
-            let held = seen[own] > 120. && [0, 1, 2].into_iter().all(alone);
+            let held = seen[own] > 90. && [0, 1, 2].into_iter().all(alone);
             assert!(held, "tick {tick}, axis {own}: {seen:?}");
         }
     }
@@ -147,7 +153,7 @@ fn it_is_the_same_beside_others_and_once_its_assets_are_given_back() {
     // Without what it shows, a scene is neither run nor drawn; nor with bytes that nobody approved.
     renderer.clear();
     assert!(host::picture(&mut renderer, &scene, SIZE).is_err());
-    let refused = host::trace(&told["fixture"], &Renderer::default()).unwrap_err();
+    let refused = why(host::trace(&told["fixture"], &Renderer::default()));
     assert!(refused.contains("asset"), "{refused}");
     let mut other = told.clone();
     other["assets"][0]["sha256"] = "0".repeat(64).into();
@@ -159,15 +165,15 @@ fn it_is_the_same_beside_others_and_once_its_assets_are_given_back() {
 #[test]
 fn a_scene_is_read_whole_only_when_somebody_admits_it() {
     let input = told()["fixture"].to_string();
-    let refused = run(input.as_bytes()).unwrap_err().to_string();
+    let refused = why(run(input.as_bytes()));
     assert!(refused.contains("unknown field"), "{refused}");
     let refused = run_admitted(input.as_bytes(), |_| Err("not by me".into()));
-    assert_eq!(refused.unwrap_err().to_string(), "not by me");
+    assert_eq!(why(refused), "not by me");
     // A place without a solid is no node for the runner alone.
     let bare = json!({"format": "this-3d.native-conformance/1", "ticks": 1, "world": {
         "format": "this.world/1", "simulation": {},
         "scene": {"version": "2", "nodes": [{"id": "a"}]},
     }});
-    let refused = run(bare.to_string().as_bytes()).unwrap_err().to_string();
+    let refused = why(run(bare.to_string().as_bytes()));
     assert!(refused.contains("native node: a"), "{refused}");
 }

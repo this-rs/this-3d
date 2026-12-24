@@ -465,6 +465,11 @@ gathers, and with its rim around it.
 - A sharp edge of a shadow is mixed over a part of its map each way on a page: at the
   default, 1.6 centimetres. What is nearer to a surface than half of that casts nothing on
   it. A finer `mapSize`, a smaller `shadowExtent` or rays make it sharper.
+- A line of light, a pixel wide and broken, may run along the foot of a wall that keeps the
+  lamp from the floor before it. A browser that smooths its edges takes the colour of a pixel
+  at its middle: where the wall already covers that middle, it is that of the floor *under*
+  the wall, and what is inside a solid is not in its shade. Rays do the same there, and so do
+  the plain shadows of Three. A darker floor, or a lamp on the other side, and it is gone.
 - The 64 places of a soft edge are the same for every pixel: at some angle three of them
   come at once, a step of a twentieth of the light.
 - What a sky lights is not shaded by what stands around: no occlusion, in both.

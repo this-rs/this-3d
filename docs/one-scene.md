@@ -33,7 +33,7 @@ THIS_3D_NATIVE_HOST=$PWD/../target/debug/examples/one-scene \
 | **Numbers**: where everything is at each of 240 ticks, who was born, who left, what three rays meet | the reference | the same bits | the same bits |
 | **First divergence** | – | none in 240 ticks | none in 240 ticks |
 | **Against paper**, the same for all | 2 µm for what falls, goes or is pushed; 2 mm for what lies on something | | |
-| **Pictures** at ticks 12, 90 and 240, 48 × 36 | – | the reference, by the tracer | within a byte of it, by each way that a page has: worst 0.9 of 255 inside a surface; where two meet, the 2 or 3 pixels of [the same picture](same-picture.md). [Leptos](../crates/leptos/README.md) draws them from Rust: the tracer in WebAssembly, its shader, and Three |
+| **Pictures** at ticks 12, 90 and 240, 48 × 36 | – | the reference, by the tracer | within a byte of it, by each way that a page has: worst 0.7 of 255 inside a surface, and none beyond the bounds of [the same picture](same-picture.md) where two meet. [Leptos](../crates/leptos/README.md) draws them from Rust: the tracer in WebAssembly, its shader, and Three |
 | **The refused batch** | the tick, the journal and the checkpoint are what they were, to the byte | the frames are those of a run that never asked | as Node |
 | **Replay** | from the journal (`exportWorldJournal`, `replayWorldJournal`), and from a checkpoint written as text | from the journal that Node wrote | from a checkpoint written as text |
 

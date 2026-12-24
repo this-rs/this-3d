@@ -27,25 +27,25 @@ export const HEAD_PARTS = HEAD.parts;
 
 const hung = (id, parent, material, position, primitive, more = {}) => ({id, parent, material, position, primitive, castsShadow: true, receivesShadow: true, ...more});
 const put = (id, material, position, primitive, more = {}) => ({id, material, position, primitive, castsShadow: true, receivesShadow: true, ...more});
-/** An arrow along X, Y or Z of the post: a rod that is turned from Y, and at its end a ball that hangs from the rod. */
-const arm = (axis, material, rotation) => [hung('d-mast.' + axis, 'd-mast', material, [0, 1, 2].map(k => ['x', 'y', 'z'][k] === axis ? MAST.arm / 2 : k === 1 ? MAST.high : 0), rod(.08, MAST.arm), {rotation}), hung(`d-mast.${axis}.tip`, 'd-mast.' + axis, material, [0, MAST.arm / 2, 0], ball(.2))];
+/** An arrow along X, Y or Z of the post, that starts where the post ends: a rod that is turned from Y, and at its end a ball that hangs from the rod. */
+const arm = (axis, material, rotation, from) => [hung('d-mast.' + axis, 'd-mast', material, [0, 1, 2].map(k => ['x', 'y', 'z'][k] === axis ? (MAST.arm + from) / 2 : k === 1 ? MAST.high : 0), rod(.06, MAST.arm - from), {rotation}), hung(`d-mast.${axis}.tip`, 'd-mast.' + axis, material, [0, (MAST.arm - from) / 2, 0], ball(.2))];
 
 /** The world, a `this.world/1` document. */
-export const document = () => ({format: 'this.world/1', seed: 7, scene: {version: '2', title: 'One scene', camera: {position: [.1, 2.9, 6.4], target: [.1, .75, 0], fov: 38, near: .1, far: 40},
-  lights: [{kind: 'ambient', intensity: .6}, {kind: 'directional', direction: [-.5, -1, -.6], intensity: 2.2, color: [1, .95, .85], castsShadow: true, shadowExtent: 5}, {kind: 'point', position: [-2.4, 2.6, 2.4], intensity: 5, color: [.8, .9, 1]}],
+export const document = () => ({format: 'this.world/1', seed: 7, scene: {version: '2', title: 'One scene', camera: {position: [.1, 2.95, 6.6], target: [.1, .75, 0], fov: 38, near: .1, far: 40},
+  lights: [{kind: 'ambient', intensity: .6}, {kind: 'directional', direction: [.5, -1, -.6], intensity: 2.2, color: [1, .95, .85], castsShadow: true, shadowExtent: 5, shadow: {mapSize: 2048}}, {kind: 'point', position: [-2.4, 2.6, 2.4], intensity: 5, color: [.8, .9, 1]}],
   textures: [{id: 'checks', kind: 'procedural', procedural: {type: 'checker', scale: 8, colorA: '#d8d4c8', colorB: '#8a929c'}}],
-  materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, ...Object.entries({grey: [.5, .52, .55], sand: [.75, .62, .4], red: [.8, .05, .04], green: [.05, .6, .08], blue: [.05, .12, .8], white: [.85, .85, .85], brass: [.85, .6, .2]}).map(([id, baseColor]) => ({id, baseColor, roughness: .6}))],
+  materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, ...Object.entries({grey: [.5, .52, .55], sand: [.75, .62, .4], red: [.8, .05, .04], green: [.05, .8, .08], blue: [.05, .12, .8], white: [.85, .85, .85], brass: [.85, .6, .2]}).map(([id, baseColor]) => ({id, baseColor, roughness: .6}))],
   nodes: [
     put('a-floor', 'floor', [0, floor / 2, 0], box(8, floor, 6)), put('b-wall', 'grey', [WALL + .15, .8, 0], box(.3, 1.2, 4)), hung('b-wall.hook', 'b-wall', 'grey', [SIGN.hook[0] - WALL, SIGN.hook[1] - .8, SIGN.hook[2]], rod(.03, .34), {rotation: [0, 0, 90]}),
     {id: 'c-rock', material: 'sand', position: ROCK.at, castsShadow: true, receivesShadow: true, mesh: {positions: ROCK.points.flat(), indices: [0, 1, 2, 0, 2, 3, 0, 4, 5, 0, 5, 1, 3, 2, 5, 3, 5, 4, 0, 3, 4, 1, 5, 2]}},
-    put('d-mast', 'grey', MAST.from, box(.16, 1.6, .16), {quaternion: MAST.turn}), ...arm('x', 'red', [0, 0, -90]), ...arm('y', 'green', [0, 0, 0]), ...arm('z', 'blue', [90, 0, 0]),
+    put('d-mast', 'grey', MAST.from, box(.16, 1.6, .16), {quaternion: MAST.turn}), ...arm('x', 'red', [0, 0, -90], .07), ...arm('y', 'green', [0, 0, 0], .79), ...arm('z', 'blue', [90, 0, 0], .07),
     put('e-ball', 'brass', [-.9, 1.25, .9], ball(.22)), put('f-pill', 'white', [.15, 1.1, .25], {kind: 'capsule', radius: .16, halfHeight: .22}, {rotation: [0, 0, 25]}), put('g-drum', 'sand', [1.3, .9, .2], rod(.24, .5)),
     {id: 'h-head', asset: 'bust', position: [.4, 1.5, -.6], rotation: [0, -25, 0], castsShadow: true, receivesShadow: true},
     put('i-crate', 'brass', [-1, 1.1, 1.15], box(.5, .5, .5)), hung('i-crate.lid', 'i-crate', 'white', [0, .29, 0], box(.36, .08, .36)), put('j-bead', 'white', [1.62, 1.3, -.5], ball(.18)), put('k-late', 'blue', [0, 2.2, 1.6], box(.4, .4, .4)),
     // The document says where its feet are; once it walks, its place is that of its middle.
-    put('l-walker', 'grey', [-2.2, floor, 1.75], {kind: 'capsule', radius: .2, halfHeight: .25}), hung('l-walker.nose', 'l-walker', 'red', [.2, .25, 0], ball(.09)), hung('l-walker.sole', 'l-walker', 'white', [0, -.44, 0], rod(.24, .04)),
+    put('l-walker', 'grey', [-2.2, floor, 1.75], {kind: 'capsule', radius: .3, halfHeight: .35}), hung('l-walker.nose', 'l-walker', 'red', [.3, .35, 0], ball(.1)), hung('l-walker.sole', 'l-walker', 'white', [0, -.64, 0], rod(.34, .04)),
     put('m-sign', 'red', hangs, box(...SIGN.size), {rotation: [0, 0, -SIGN.from]})]},
-simulation: {actors: [{id: 'l-walker', radius: .2, halfHeight: .25, speed: 1.5}], bodies: [
+simulation: {actors: [{id: 'l-walker', radius: .3, halfHeight: .35, speed: 1.5}], bodies: [
   {id: 'a-floor', mode: 'fixed', shape: {kind: 'compound', parts: [-2, 2].map(x => ({shape: {kind: 'box', halfExtents: [2, floor / 2, 3]}, position: [x, 0, 0]}))}}, {id: 'b-wall', mode: 'fixed', shape: {kind: 'box', halfExtents: [.15, .6, 2]}},
   {id: 'c-rock', mode: 'fixed', shape: {kind: 'convexHull', points: ROCK.points}}, {id: 'd-mast', mode: 'kinematic', shape: {kind: 'box', halfExtents: [.08, .8, .08]}},
   {id: 'e-ball', mode: 'dynamic', shape: {kind: 'sphere', radius: .22}, velocity: [12, 0, 0], density: 700}, {id: 'f-pill', mode: 'dynamic', shape: {kind: 'capsule', radius: .16, halfHeight: .22}, density: 700}, {id: 'g-drum', mode: 'dynamic', shape: {kind: 'cylinder', radius: .24, halfHeight: .25}, density: 700},

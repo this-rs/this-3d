@@ -113,6 +113,11 @@ machine, macOS 26, Node 24.24, Chrome 159, Firefox 162, Safari 27.2. **All five 
 pass** ([run](https://github.com/this-rs/this-3d/actions/runs/51586205916), whose
 `load-budgets` has every figure). Milliseconds.
 
+The gate and the ledger were made stricter after that run. All five pass again as they are
+now, on the same machine and the same day, with nothing left behind either
+([run](https://github.com/this-rs/this-3d/actions/runs/51598557952), tree `fcb1366`). The
+figures below are those of the first.
+
 **A tick on a server**
 
 | Load | First ten seconds, p50 / p95 / p99 | Steady, p50 / p95 / p99 |
