@@ -351,14 +351,15 @@ ball, 520 triangles each, and a box whose edges are sharp.
 
 | sRGB bytes, of 255 | Held to | Measured in Chrome, Firefox and WebKit over llvmpipe |
 | --- | --- | --- |
-| Where rays are followed, inside a face: 8,470 pixels | 1 | 0.6 at most |
-| where faces meet, over a whole picture: 1,898 pixels | 1 | 0.5 |
-| By the materials of Three, inside a face | 2, and 8 on a rim | 0.8 |
+| Where rays are followed, inside a face: 8,459 pixels | 1 | 0.6 at most |
+| where faces meet, over a whole picture: 1,909 pixels | 1 | 0.5 |
+| By the materials of Three, inside a face | 2, and 8 on a rim | 0.8; 2.7 on a rim over SwiftShader |
 | The same body with its points in the document, by each way of a page | 2 | 0 |
 
 The same documents are accepted and refused by both, to the thirty-third node that shows
 one: `crates/optics/tests/fixtures/scene-parity.json`. A [revision](asset-revisions.md) of
-an asset wears what its node does, under the same shadows and with its rim around it.
+an asset wears what its node does, under the same shadows, in the same light that glass
+gathers, and with its rim around it.
 
 ## What had to change
 
