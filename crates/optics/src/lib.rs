@@ -513,7 +513,17 @@ impl Renderer {
         reset: bool,
         samples: u32,
     ) -> Result<Vec<u8>, String> {
-        self.render_native_options(source, width, height, history_weight, reset, samples, 0)
+        self.render_native_options(
+            source,
+            width,
+            height,
+            history_weight,
+            reset,
+            samples,
+            0,
+            false,
+            0,
+        )
     }
 
     /// Native CPU direct illumination by visible emitting surfaces. Opt-in
@@ -531,6 +541,55 @@ impl Renderer {
         quality: u32,
         max_secondary_rays: u64,
     ) -> Result<Vec<u8>, String> {
+        self.render_direct_emissive_options(
+            source,
+            width,
+            height,
+            samples,
+            quality,
+            max_secondary_rays,
+            false,
+        )
+    }
+
+    /// Native CPU direct illumination by rectangular surface emitters.
+    /// Same receiving BRDF and renderer; area quadrature replaces hemisphere
+    /// sampling. Quality is the number of cells PER emitting rectangle per
+    /// colour sample. Other emitting shapes are refused, not silently lost.
+    pub fn render_with_direct_emissive_area(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+    ) -> Result<Vec<u8>, String> {
+        self.render_direct_emissive_options(
+            source,
+            width,
+            height,
+            samples,
+            quality,
+            max_secondary_rays,
+            true,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit sampling mode and budget"
+    )]
+    fn render_direct_emissive_options(
+        &mut self,
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        quality: u32,
+        max_secondary_rays: u64,
+        area: bool,
+    ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
@@ -544,12 +603,22 @@ impl Renderer {
             if !(32..=512).contains(&quality)
                 || !quality.is_power_of_two()
                 || max_secondary_rays > 16_777_216
-                || cost > max_secondary_rays
+                || (!area && cost > max_secondary_rays)
             {
                 return Err("direct emissive quality/ray budget exceeded".into());
             }
         }
-        self.render_native_options(source, width, height, 0., false, samples, quality)
+        self.render_native_options(
+            source,
+            width,
+            height,
+            0.,
+            false,
+            samples,
+            quality,
+            area && quality != 0,
+            max_secondary_rays,
+        )
     }
 
     #[expect(
@@ -565,6 +634,8 @@ impl Renderer {
         reset: bool,
         samples: u32,
         direct_emissive_samples: u32,
+        direct_emissive_area: bool,
+        max_secondary_rays: u64,
     ) -> Result<Vec<u8>, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
@@ -603,13 +674,39 @@ impl Renderer {
                 return Err("direct emissive mode requires opaque rough uncoated dielectric surfaces, no normal/roughness/metal textures, fog, effects or post".into());
             }
         }
+        if direct_emissive_area {
+            let emitters: Vec<usize> = scene
+                .objects
+                .iter()
+                .enumerate()
+                // Texture emission multiplies the base term; a zero base
+                // cannot create an emitter by itself.
+                .filter(|(_, o)| o.surface.emission != glam::DVec3::ZERO)
+                .map(|(i, _)| i)
+                .collect();
+            if emitters
+                .iter()
+                .any(|&i| scene.objects[i].shape != scene::Shape::Plane)
+            {
+                return Err("direct emissive area mode requires rectangular emitters".into());
+            }
+            let cost = u64::from(width)
+                * u64::from(height)
+                * u64::from(samples)
+                * u64::from(direct_emissive_samples)
+                * emitters.len() as u64;
+            if cost > max_secondary_rays {
+                return Err("direct emissive area total ray budget exceeded".into());
+            }
+            scene.direct_emissive_planes = Some(emitters);
+        }
         // Switching quality invalidates old motion/colour history; while
         // enabled, any moving external occluder can change any pixel.
         let reset = reset
-            || self
-                .scene
-                .as_ref()
-                .is_some_and(|s| s.direct_emissive_samples != direct_emissive_samples);
+            || self.scene.as_ref().is_some_and(|s| {
+                s.direct_emissive_samples != direct_emissive_samples
+                    || s.direct_emissive_planes.is_some() != direct_emissive_area
+            });
         scene.direct_emissive_samples = direct_emissive_samples;
         scene.facets = self.facets.unwrap_or(scene.facets);
         scene.aside = self.aside;

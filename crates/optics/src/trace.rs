@@ -637,6 +637,82 @@ impl Scene {
         beams.bring(self, ray.origin, n) + straight
     }
 
+    /// Quadrature on the emitting rectangle rather than the receiving
+    /// hemisphere. World-area Jacobian: dOmega = cos(emitter)/r² dArea.
+    /// Only the admitted explicit list is integrated, never also the
+    /// hemisphere integral. Each selected surface gets N equal-area cells.
+    fn emissive_area(
+        &self,
+        h: Hit,
+        shading: V,
+        face: V,
+        interface: &Interface,
+        emitters: &[usize],
+    ) -> V {
+        let samples = self.direct_emissive_samples;
+        let nx = 1u32 << samples.ilog2().div_ceil(2);
+        let ny = samples / nx;
+        let origin = h.point + face * BIAS;
+        let mut sum = V::ZERO;
+        for &idx in emitters {
+            // A plane cannot illuminate another point on itself.
+            if idx == h.object {
+                continue;
+            }
+            let emitter = &self.objects[idx];
+            let outward = emitter.rotate(V::Y);
+            let area = 4. * emitter.half.x * emitter.half.z;
+            let cell = area / f64::from(samples);
+            for row in 0..ny {
+                let v = 2. * (f64::from(row) + 0.5) / f64::from(ny) - 1.;
+                for col in 0..nx {
+                    let u = 2. * (f64::from(col) + 0.5) / f64::from(nx) - 1.;
+                    let point = emitter.world(V::new(u, 0., v));
+                    let to = point - h.point;
+                    let r2 = to.length_squared();
+                    if r2 <= (2. * BIAS).powi(2) {
+                        continue;
+                    }
+                    let direction = to / r2.sqrt();
+                    let cos_receiver = shading.dot(direction);
+                    let cos_emitter = -outward.dot(direction);
+                    let cos_emitter = if emitter.surface.two_sided {
+                        cos_emitter.abs()
+                    } else {
+                        cos_emitter
+                    };
+                    if face.dot(direction) <= 0. || cos_receiver <= 0. || cos_emitter <= 0. {
+                        continue;
+                    }
+                    // Aim the visibility ray from its biased origin at the
+                    // same surface point. The physical direction / Jacobian
+                    // above are still from the actual receiving point.
+                    let Some(visibility) = (point - origin).try_normalize() else {
+                        continue;
+                    };
+                    let ray = Ray {
+                        origin,
+                        direction: visibility,
+                    };
+                    let Some(first) = self.hit(ray, BIAS, f64::INFINITY) else {
+                        continue;
+                    };
+                    if first.object != idx {
+                        continue;
+                    }
+                    let seen = self.seen(&first, visibility);
+                    let emission = seen
+                        .as_ref()
+                        .map_or(emitter.surface.emission, |seen| seen.surface.emission);
+                    sum += interface.reflect(direction)
+                        * emission
+                        * (cell * cos_receiver * cos_emitter / r2);
+                }
+            }
+        }
+        sum
+    }
+
     /// One directional integral of actual first-surface emitted radiance,
     /// using the same BRDF as the analytic lights. Cosine-weighted sampling
     /// cancels cos(theta)/pi, not the BRDF itself.
@@ -802,7 +878,10 @@ impl Scene {
             }
         }
         if self.direct_emissive_samples != 0 {
-            sum += self.emissive_direct(h, n, face, &interface);
+            sum += match &self.direct_emissive_planes {
+                Some(emitters) => self.emissive_area(h, n, face, &interface, emitters),
+                None => self.emissive_direct(h, n, face, &interface),
+            };
         }
         (sum, over)
     }
@@ -1455,3 +1534,7 @@ mod tests {
 #[cfg(test)]
 #[path = "emissive_integration_tests.rs"]
 mod emissive_integration_tests;
+
+#[cfg(test)]
+#[path = "emissive_area_tests.rs"]
+mod emissive_area_tests;
