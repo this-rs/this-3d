@@ -121,6 +121,11 @@ the next these figures move by up to a third.
 | 50 | 22 → 8 | 59 → 35 | 75 → 10 | 93 → 52 |
 | 128 | 36 → 17 | 78 → 45 | 65 → 19 | 109 → 70 |
 
+Since the [load budgets](load-budget.md#what-the-first-runs-found) an actor asks the backend
+about a place once in a tick, where three questions out of five were repeated, and where the
+others are is read once for all: 64 and 128 walkers on a floor went from 4.1 and 9.0 ms a
+tick to 2.3 and 4.5, Node 22 on a shared Xeon, without a bit of the walk changed.
+
 ### What reads the pose of an actor
 
 Over the same walk of 150 ticks on 0.7 m tiles, idle for the first 40:

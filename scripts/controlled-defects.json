@@ -21497,6 +21497,305 @@
    "fails": [
     "one thing at a time, and nothing that is not a stroke"
    ]
+  },
+  {
+   "id": "load-cells-that-stay",
+   "issue": 178,
+   "why": "The cells of a country outlive it.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "streams.close(); world.dispose();",
+   "replace": "world.dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-that-stay",
+   "issue": 178,
+   "why": "Of several worlds at a time, one is closed.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "for (const one of worlds) one.dispose();",
+   "replace": "worlds[0].dispose();",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "load-worlds-all-alike",
+   "issue": 178,
+   "why": "Several worlds are one, several times.",
+   "file": "web/examples/load-budget/loads.mjs",
+   "find": "loadCorpus(1, 0x10ad + k)",
+   "replace": "loadCorpus(1)",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "each axis multiplies one thing, opens the same each time and leaves nothing"
+   ]
+  },
+  {
+   "id": "budget-start-in-the-steady-state",
+   "issue": 178,
+   "why": "What a runtime takes to compile counts among what a load goes on costing.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const steady=samples.slice(warmup)",
+   "replace": "const steady=samples",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-load-left-open",
+   "issue": 178,
+   "why": "A load that is measured is not closed.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "  }finally{await load.dispose();}",
+   "replace": "  }finally{}",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "what a runtime takes to compile is told apart from what it goes on costing"
+   ]
+  },
+  {
+   "id": "budget-missing-is-within",
+   "issue": 178,
+   "why": "What was not measured passes.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:!isLimit(value)?'not-measured'",
+   "replace": "verdict:!isLimit(value)?'within'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-passes-anywhere",
+   "issue": 178,
+   "why": "A budget is passed on a machine that its profile does not name.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "missing.length||!matches?'unqualified'",
+   "replace": "missing.length?'unqualified'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-exceeded-elsewhere",
+   "issue": 178,
+   "why": "A limit that is exceeded on another machine is not a failure.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "verdict:exceeded.length?'fail'",
+   "replace": "verdict:exceeded.length&&matches?'fail'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "budget-growth-of-the-first-times",
+   "issue": 178,
+   "why": "What is filled once, the first times, is told as what every cycle leaves.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "const half=readings.slice(Math.floor(readings.length/2))",
+   "replace": "const half=readings",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a profile fails on one limit, and claims nothing that it has not measured or on another machine"
+   ]
+  },
+  {
+   "id": "more-ticks-in-a-frame",
+   "issue": 178,
+   "why": "A page that was asleep, or is asked too much, runs more ticks in a frame than the engine says it does.",
+   "file": "web/src/motion.js",
+   "find": "const MAX_STEPS = 5;",
+   "replace": "const MAX_STEPS = 8;",
+   "command": [
+    "node",
+    "scripts/load-profiles.mjs",
+    "web",
+    "blink",
+    "--profile=web-ci",
+    "--axis=none"
+   ],
+   "fails": [
+    "trouble.sleep.first 8 > 5"
+   ]
+  },
+  {
+   "id": "zone-reach-of-a-capsule-is-its-radius",
+   "issue": 178,
+   "why": "A capsule reaches a zone by its radius alone: one that lies towards it goes in unseen.",
+   "file": "web/src/rigid-admission.js",
+   "find": "if(shape.kind==='capsule')return shape.radius+shape.halfHeight;",
+   "replace": "if(shape.kind==='capsule')return shape.radius;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-reach-forgets-where-a-part-is",
+   "issue": 178,
+   "why": "A body reaches a zone as if its parts were all in its middle.",
+   "file": "web/src/rigid-admission.js",
+   "find": "Math.max(most,Math.hypot(...(part.position??[0,0,0]))+enclosingRadius(part.shape))",
+   "replace": "Math.max(most,enclosingRadius(part.shape))",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-asks-about-everybody",
+   "issue": 178,
+   "why": "Every zone asks the backend about every body, at every tick.",
+   "file": "web/src/world.js",
+   "find": ">pair.reach**2)return false;",
+   "replace": ">Infinity)return false;",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned"
+   ]
+  },
+  {
+   "id": "zone-looks-where-a-body-was",
+   "issue": 178,
+   "why": "Where a body is, for a zone, is read once for all.",
+   "file": "web/src/world.js",
+   "find": "if(at.look!==look){body.translation(at);at.look=look;}",
+   "replace": "if(!at.look){body.translation(at);at.look=look;}",
+   "tests": [
+    "test/sensors.test.mjs"
+   ],
+   "fails": [
+    "sensor is traversable and reports only matched committed overlaps, with exact journal and replay"
+   ]
+  },
+  {
+   "id": "backend-size-kept",
+   "issue": 178,
+   "why": "The backend keeps the vector of each new size of a box.",
+   "file": "web/src/physics.js",
+   "find": "coSetHalfExtents(collider.handle,raw);}finally{raw.free();}",
+   "replace": "coSetHalfExtents(collider.handle,raw);}finally{}",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "backend-state-kept",
+   "issue": 178,
+   "why": "The backend keeps what each saved state was read into.",
+   "file": "web/src/physics.js",
+   "find": "return RAPIER.World.fromRaw(raw);}finally{raw?.free();pipeline.free();}",
+   "replace": "return RAPIER.World.fromRaw(raw);}finally{}",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "backend-every-vector-watched",
+   "issue": 178,
+   "why": "The garbage collector is told of every vector that goes to the backend.",
+   "file": "web/src/unwatched.js",
+   "find": "SMALL.test(String(release))?unwatched:new Registry(release)",
+   "replace": "new Registry(release)",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
+  },
+  {
+   "id": "backend-registry-not-given-back",
+   "issue": 178,
+   "why": "The page is left with the registry that watches nothing small.",
+   "file": "web/src/physics.js",
+   "find": "\nwatchAgain();\n",
+   "replace": "\n",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "what is made at every tick is not told to the garbage collector; what holds a world is; the page keeps its own registry"
+   ]
+  },
+  {
+   "id": "actor-closest-point-of-another-height",
+   "issue": 178,
+   "why": "An actor takes the closest point to a place for that of the place above it.",
+   "file": "web/src/actor-motion.js",
+   "find": "if(Object.is(one.y,y)&&Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "replace": "if(Object.is(one.x,x)&&Object.is(one.z,z))return one;",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "slopes: held to 45°, climbed to 60°, and only what stops a walk is reported as blocked"
+   ]
+  },
+  {
+   "id": "actor-asks-again",
+   "issue": 178,
+   "why": "An actor asks the backend about the same place each time that it looks from there.",
+   "file": "web/src/actor-motion.js",
+   "find": "  asked.push(one);\n",
+   "replace": "",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "while it looks for its way an actor asks the backend about a place once, whatever stands around it"
+   ]
+  },
+  {
+   "id": "actors-seen-where-they-were-born",
+   "issue": 178,
+   "why": "Where the others are is read once for all, not once a tick.",
+   "file": "web/src/physics.js",
+   "find": "petPlaces(){return Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "replace": "petPlaces(){return this.seen??=Array.from(this.pets,([id,pet])=>({id,pet,at:pet.body.translation()}));}",
+   "tests": [
+    "test/actor-locomotion.test.mjs"
+   ],
+   "fails": [
+    "an actor that has left the place where it was born is met where it is now, and not where it was"
+   ]
   }
  ]
 }

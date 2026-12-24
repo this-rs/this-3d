@@ -57,6 +57,11 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
         return result.value;
       },
       title: () => call('GET', base + '/title'),
+      /** Another tab in front of the page for a while, then the page again. */
+      async away(ms) {
+        const here = await call('GET', base + '/window'), {handle} = await call('POST', base + '/window/new', {type: 'tab'});
+        await call('POST', base + '/window', {handle}); await wait(ms); await call('DELETE', base + '/window'); await call('POST', base + '/window', {handle: here});
+      },
       /** The mouse itself, pressed at a point of the page and let go there, or further on. */
       press: ([x, y], [toX, toY] = [x, y]) => call('POST', base + '/actions', {actions: [{type: 'pointer', id: 'mouse', parameters: {pointerType: 'mouse'}, actions: [{type: 'pointerMove', duration: 0, x: Math.round(x), y: Math.round(y)}, {type: 'pointerDown', button: 0}, {type: 'pointerMove', duration: 60, x: Math.round(toX), y: Math.round(toY)}, {type: 'pointerUp', button: 0}]}]}),
       screenshot: async () => Buffer.from(await call('GET', base + '/screenshot'), 'base64'),
@@ -68,11 +73,12 @@ async function blink({browser}, {env, width = 1100, height = 800, args = [], ign
   // Without `gpu`, a rasteriser that is the same on every machine.
   const drawing = process.env.CHROME_ARGS?.split(' ') ?? (gpu ? ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
   const instance = await chromium.launch({executablePath: browser, headless, env, ...(ignore ? {ignoreDefaultArgs: ignore} : {}), args: ['--no-proxy-server', ...drawing, `--window-size=${width},${height}`, ...args]});
-  const page = await instance.newPage({viewport: headless ? {width, height} : null}), errors = [];
+  const context = await instance.newContext({viewport: headless ? {width, height} : null}), page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   return {engine: 'blink', version: 'chrome ' + instance.version(), goto: url => page.goto(url),
     evaluate: (work, ...args) => page.evaluate(({text, args}) => (0, eval)(`(${text})`)(...args), {text: String(work), args}),
     title: () => page.title(),
+    away: async ms => { const other = await context.newPage(); await other.bringToFront(); await wait(ms); await other.close(); await page.bringToFront(); },
     press: async ([x, y], [toX, toY] = [x, y]) => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(toX, toY, {steps: 4}); await page.mouse.up(); }, screenshot: () => page.screenshot(), close: () => instance.close()};
 }
 /**

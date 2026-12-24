@@ -218,3 +218,30 @@ test('a body that crosses a sensor and leaves the world in one tick reports no t
     deepEqual(replay.step(),world.step());
   }finally{world.dispose();replay?.dispose();}
 });
+
+test('nobody asks about what is out of reach of a zone, and all that touches one is told, however it is turned',async()=>{
+  // Four solids that reach further one way than another, the far end of each a centimetre into a ball of half a metre, or a centimetre short of it.
+  const s=Math.SQRT1_2, corner=(()=>{const a=[-1/Math.sqrt(3),-1/Math.sqrt(3),-1/Math.sqrt(3)],half=Math.hypot(1-a[0],a[1],a[2]),q=[0,-a[2],a[1],1-a[0]];return q.map(v=>v/half);})();
+  const shapes=[
+    // From the middle of a cube to a corner of it, turned towards the zone.
+    ['cube',{kind:'box',halfExtents:[1,1,1]},Math.sqrt(3),corner],
+    ['capsule',{kind:'capsule',radius:.2,halfHeight:1},1.2,[0,0,s,s]],
+    ['cylinder',{kind:'cylinder',radius:.1,halfHeight:1.5},Math.hypot(.1,1.5),[0,0,Math.sin((Math.PI/2+Math.atan2(.1,1.5))/2),Math.cos((Math.PI/2+Math.atan2(.1,1.5))/2)]],
+    ['far-part',{kind:'compound',parts:[{shape:{kind:'box',halfExtents:[.2,.2,.2]}},{shape:{kind:'sphere',radius:.1},position:[-2.4,0,0]}]},2.5,[0,0,0,1]],
+  ];
+  const nodes=[],bodies=[],touching=[];
+  for(const [k,[name,shape,reach,rotation]] of shapes.entries())for(const [at,gap] of [['in',-.01],['out',.01]]){
+    const zone=`zone-${name}-${at}`,id=`${name}-${at}`,y=20*k+3,z=at==='in'?0:20;
+    nodes.push({id:zone,position:[0,y,z],primitive:{kind:'sphere',radius:.5}},{id,position:[.5+reach+gap,y,z],quaternion:rotation,primitive:{kind:'box',width:.1,height:.1,depth:.1}});
+    bodies.push({id:zone,mode:'fixed',sensor:true,shape:{kind:'sphere',radius:.5}},{id,mode:'dynamic',shape});
+    if(at==='in')touching.push(id);
+  }
+  const {default:backend}=await import('@dimforge/rapier3d-compat'),own=backend.Collider.prototype.intersectsShape;let asked=0;
+  const world=await createWorld({format:'this.world/1',scene:{version:'2',nodes},simulation:{gravity:[0,0,0],bodies}});
+  backend.Collider.prototype.intersectsShape=function(...args){asked++;return own.apply(this,args);};
+  try{
+    deepEqual(world.step().sensorEvents.map(({sensor,body,kind})=>[body,sensor===`zone-${body}`,kind]).sort(),touching.map(id=>[id,true,'enter']).sort());
+    // Eight zones, eight bodies: each is asked about its own zone, once for each of its parts, and about no other.
+    ok(asked<=10,asked+' questions for '+nodes.length+' things');
+  }finally{backend.Collider.prototype.intersectsShape=own;world.dispose();}
+});

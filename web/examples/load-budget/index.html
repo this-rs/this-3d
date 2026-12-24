@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load budgets · This 3D</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {color-scheme:dark; font:14px/1.5 system-ui,sans-serif; background:#0b141c; color:#f6f7ee}
+  body {margin:0; padding:12px}
+  main {display:flex; flex-wrap:wrap}
+  canvas {display:block}
+  canvas[hidden] {display:none}
+  table {border-collapse:collapse; margin-top:12px; font-variant-numeric:tabular-nums}
+  th, td {padding:.25em .8em; text-align:right; border-bottom:1px solid #2e414e} th:first-child, td:first-child {text-align:left}
+  button {padding:.5em .8em; border:1px solid #3e586c; border-radius:7px; color:inherit; background:#182d3b; font:inherit; cursor:pointer}
+</style>
+<main><canvas></canvas><canvas hidden></canvas><canvas hidden></canvas><canvas hidden></canvas></main>
+<p><button>Run every axis at one, two and four times</button> <span role="status"></span></p>
+<table hidden><thead><tr><th>Load</th><th>First picture</th><th>A frame, p50, p95, p99</th><th>A tick, p95</th><th>To tell it, p95</th><th>Graphics, p50</th></tr></thead><tbody></tbody></table>
+<script type="module">
+// The names of the package are given by who serves the page: an import map, or a bundler.
+const asked = new URLSearchParams(location.search), instrument = asked.get('ledger'), ledger = instrument ? (await import(instrument)).watchWebGL() : null;
+// What a browser that has just started takes for its own first context, before anything of the engine is there.
+const since = performance.now(), first = document.createElement('canvas').getContext('webgl2'); first?.getParameter(first.VERSION); const context = first ? performance.now() - since : null; first?.getExtension('WEBGL_lose_context')?.loseContext();
+const {cycle, openRun} = await import('./page.mjs'), {AXES, COUNT} = await import('./loads.mjs'), canvases = [...document.querySelectorAll('canvas')];
+/** As many canvases as an axis draws on, of the size that each has. */
+const show = (axis, scale, {width = 1280, height = 720} = {}) => canvases.forEach((canvas, k) => { const several = axis === 'worlds', on = several ? k < scale : k === 0; canvas.hidden = !on; Object.assign(canvas.style, {width: (several ? width / 2 : width) + 'px', height: (several ? height / 2 : height) + 'px'}); });
+let run = null;
+window.bench = {ready: true, ledger, context,
+  async open(axis, scale, options = {}) { show(axis, scale, options); run = await openRun(axis, scale, canvases, {...options, ledger}); return {start: run.start, picture: run.picture, count: COUNT(axis, scale)}; },
+  steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: (...told) => run.sleep(...told), lose: (...told) => run.lose(...told), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
+  /** What the world is after its ticks, for who compares it with one that nobody drew. */
+  world: () => run.load.world ? {tick: run.load.world.tick, checkpoint: JSON.stringify(run.load.world.checkpoint())} : null,
+  async close() { await run?.close(); run = null; return ledger?.live() ?? null; },
+  cycle: (axis, scale, count, options = {}) => { show(axis, scale, options); return cycle(axis, scale, canvases, count, {...options, ledger}); }};
+/** The whole plan of a profile, by itself: how far it is, and what came out of it. */
+window.bench.plan = options => { window.under = 'opened'; window.outcome = null; import('./plan.mjs').then(({runPlan}) => runPlan(window.bench, options, name => { window.under = name; })).then(report => { window.outcome = {report}; }, error => { window.outcome = {error: String(error?.stack ?? error)}; }); };
+// An application that only shows a page asks for a plan by its address, and is told where to send what comes out of it.
+if (asked.has('plan')) {
+  window.bench.plan(JSON.parse(asked.get('plan')));
+  const send = body => fetch(asked.get('to'), {method: 'POST', body: JSON.stringify(body)}), info = canvases[0].getContext('webgl2');
+  (async () => { while (!window.outcome) { await send({under: window.under}); await new Promise(done => setTimeout(done, 1000)); } const debug = info?.getExtension('WEBGL_debug_renderer_info'); await send({...window.outcome, agent: navigator.userAgent, drawnBy: debug ? info.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null}); })();
+}
+const status = document.querySelector('[role=status]'), rounded = value => typeof value === 'number' ? value.toFixed(1) : '–';
+document.querySelector('button').addEventListener('click', async ({target}) => {
+  target.disabled = true; document.querySelector('table').hidden = false;
+  const size = {width: Math.min(1280, innerWidth - 24), height: Math.round(Math.min(1280, innerWidth - 24) * .5625)};
+  for (const axis of Object.keys(AXES)) for (const scale of [1, 2, 4]) {
+    status.textContent = `${AXES[axis].of}: ${COUNT(axis, scale)}…`;
+    const {start} = await window.bench.open(axis, scale, size), {interval, tick, submit, graphics} = await window.bench.steady(180), row = document.querySelector('tbody').insertRow();
+    for (const text of [`${COUNT(axis, scale)} ${AXES[axis].of}`, rounded(start), [interval.p50, interval.p95, interval.p99].map(rounded).join(', '), rounded(tick.p95), rounded(submit.p95), rounded(graphics.p50)]) row.insertCell().textContent = text;
+    await window.bench.close();
+  }
+  status.textContent = 'Milliseconds, over 180 frames each.'; target.disabled = false;
+});
+</script>
+</html>
