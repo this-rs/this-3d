@@ -101,19 +101,19 @@ pub struct View {
 /// What a thing is made of: colours are light as it is, and not as a screen is told of it.
 #[derive(Clone, Copy, Debug)]
 pub struct Matter {
-    pub color: [f32; 3],
+    pub base_color: [f32; 3],
     pub roughness: f32,
     pub emissive: [f32; 3],
-    pub metalness: f32,
+    pub metallic: f32,
     pub ior: f32,
 }
 impl Default for Matter {
     fn default() -> Self {
         Self {
-            color: [0.8; 3],
+            base_color: [0.8; 3],
             roughness: 1.,
             emissive: [0.; 3],
-            metalness: 0.,
+            metallic: 0.,
             ior: 1.5,
         }
     }
@@ -737,7 +737,7 @@ fn room_of<'a>(frame: &'a Value, name: &'a str) -> &'a str {
 fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu::Buffer {
     let mut bytes = Vec::with_capacity(MATTER * list.len());
     for own in list {
-        let [r, g, b] = own.color;
+        let [r, g, b] = own.base_color;
         let [x, y, z] = own.emissive;
         for v in [
             r,
@@ -747,7 +747,7 @@ fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu:
             x,
             y,
             z,
-            own.metalness,
+            own.metallic,
             own.ior,
             0.,
             0.,

@@ -68,9 +68,9 @@ fn main() {
             let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
             let none = Matter::default();
             Matter {
-                color: numbers(&own["color"]),
+                base_color: numbers(&own["baseColor"]),
                 roughness: one("roughness", none.roughness),
-                metalness: one("metalness", none.metalness),
+                metallic: one("metallic", none.metallic),
                 ior: one("ior", none.ior),
                 emissive: own.get("emissive").map_or(none.emissive, numbers),
             }

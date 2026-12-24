@@ -174,9 +174,11 @@ struct Drawn {
     colour: Vec<[u8; 3]>,
 }
 
-fn cooked(n: usize, octaves: u32) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>, Vec<u32>) {
-    let (p, t) = stone(n, octaves);
-    // Lit as if it were round where it is: by the triangles around each place, whichever side of the ball tells of it.
+/// A surface as it is given: its places, how it is lit there, and its triangles.
+type Given = (Vec<P>, Vec<P>, Vec<[u32; 3]>);
+
+/// Lit as if it were round where it is: by the triangles around each place, whichever vertex tells of it.
+fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     let mut sum = std::collections::HashMap::new();
     let key = |p: P| p.map(f32::to_bits);
     for corners in &t {
@@ -190,22 +192,24 @@ fn cooked(n: usize, octaves: u32) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>, Vec<u32>) {
             *to = [0, 1, 2].map(|k| to[k] + n[k]);
         }
     }
-    let normals: Vec<P> = p.iter().map(|p| unit(sum[&key(*p)])).collect();
+    let normals = p.iter().map(|p| unit(sum[&key(*p)])).collect();
+    (p, normals, t)
+}
+fn cooked((p, n, t): &Given) -> Vec<u32> {
     let source = Source {
-        positions: &p,
-        normals: &normals,
-        triangles: &t,
+        positions: p,
+        normals: n,
+        triangles: t,
         ..Source::default()
     };
-    let words = cook(&source, Options::default()).expect("a surface").words;
-    (p, normals, t, words)
+    cook(&source, Options::default()).expect("a surface").words
 }
 
 const ONE: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
 
 #[test]
 fn what_is_hidden_is_left_out_and_nothing_else() {
-    let (_, _, _, words) = cooked(48, 7);
+    let words = cooked(&round(stone(48, 7)));
     let rooms = Rooms {
         triangles: 1 << 22,
         ..Rooms::default()
@@ -280,7 +284,7 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
 }
 
 /// One surface as a file that the tracer takes for an asset.
-fn glb(p: &[P], n: &[P], t: &[[u32; 3]]) -> Vec<u8> {
+fn glb((p, n, t): &Given) -> Vec<u8> {
     let mut bin = Vec::new();
     for v in p.iter().chain(n).flatten() {
         bin.extend(v.to_le_bytes());
@@ -342,25 +346,63 @@ fn shown(light: f32) -> f32 {
     v * 255.
 }
 
-/// A stone that stands alone, and one material: what each picture of the tests below is of.
-fn alone(size: [u32; 2], rooms: Rooms) -> Option<(Stage, Matter, Vec<u8>)> {
-    let (p, n, t, words) = cooked(110, 6);
-    let mut stage = Stage::new(&[&words], size, rooms)?;
-    let matter = Matter {
-        color: [0.62, 0.5, 0.38],
-        roughness: 0.55,
-        ..Matter::default()
-    };
-    stage.drawing.make(&stage.device, &stage.queue, &[matter]);
-    let thing = Thing {
-        surface: 0,
-        rows: ONE,
-        before: ONE,
-        scale: 1.,
-        matter: 0,
-    };
-    stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
-    Some((stage, matter, glb(&p, &n, &t)))
+/// A surface that stands alone: drawn from its clusters, and followed by the rays of the tracer as it was given.
+struct Alone {
+    stage: Stage,
+    tracer: Renderer,
+    matter: Matter,
+}
+impl Alone {
+    fn new(given: &Given, size: [u32; 2], rooms: Rooms) -> Option<Self> {
+        let mut stage = Stage::new(&[&cooked(given)], size, rooms)?;
+        let thing = Thing {
+            surface: 0,
+            rows: ONE,
+            before: ONE,
+            scale: 1.,
+            matter: 0,
+        };
+        stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
+        let file = glb(given);
+        let mut tracer = Renderer::default();
+        let record = StaticAsset {
+            id: "given",
+            sha256: Sha256::digest(&file).into(),
+            glb: &file,
+        };
+        tracer.set_assets(PreparedStaticAssets::new(&[record]).expect("an asset"));
+        let mut own = Self {
+            stage,
+            tracer,
+            matter: Matter::default(),
+        };
+        own.make(Matter {
+            base_color: [0.62, 0.5, 0.38],
+            roughness: 0.55,
+            ..Matter::default()
+        });
+        Some(own)
+    }
+    fn make(&mut self, matter: Matter) {
+        let (device, queue) = (&self.stage.device, &self.stage.queue);
+        self.stage.drawing.make(device, queue, &[matter]);
+        self.matter = matter;
+    }
+    /// What the tracer sees in the light of `view`, from `eye` towards `at`.
+    fn truth(&mut self, view: &View, eye: P, at: P) -> Truth {
+        let matter = &self.matter;
+        let scene = json!({
+            "version": "2",
+            "camera": {"kind": "perspective", "fov": FOV, "near": view.near, "far": 200, "position": eye, "target": at},
+            "lights": [
+                {"kind": "directional", "direction": view.sun[..3].iter().map(|x| -x).collect::<Vec<_>>(),
+                 "color": view.sunlight[..3].iter().map(|x| x / 4.).collect::<Vec<_>>(), "intensity": 4},
+                {"kind": "hemisphere", "skyColor": view.above[..3], "groundColor": view.below[..3], "intensity": 1}],
+            "materials": [{"id": "m", "baseColor": matter.base_color, "roughness": matter.roughness, "metallic": matter.metallic}],
+            "nodes": [{"id": "a", "asset": "given", "material": "m"}]
+        });
+        truth(&mut self.tracer, &scene.to_string(), self.stage.size)
+    }
 }
 
 /// What the tracer sees of the whole surface: through the middle of each pixel, and as the mean of many rays all over it, that
@@ -494,36 +536,19 @@ fn off(drawn: &Drawn, truth: &Truth, size: [u32; 2]) -> Off {
 #[test]
 fn it_looks_as_the_tracer_sees_the_whole_of_it() {
     let size = [480, 270];
-    let Some((mut stage, matter, file)) = alone(size, Rooms::default()) else {
+    let Some(mut alone) = Alone::new(&round(stone(110, 6)), size, Rooms::default()) else {
         return;
     };
-    let mut tracer = Renderer::default();
-    let record = StaticAsset {
-        id: "stone",
-        sha256: Sha256::digest(&file).into(),
-        glb: &file,
-    };
-    tracer.set_assets(PreparedStaticAssets::new(&[record]).expect("an asset"));
     for far in [2.6_f32, 5., 10., 20., 40.] {
         let eye = unit([0.5, 0.35, 0.8]).map(|x| x * far);
-        let view = stage.view(eye, [0.; 3]);
-        let scene = json!({
-            "version": "2",
-            "camera": {"kind": "perspective", "fov": FOV, "near": 0.05, "far": 200, "position": eye, "target": [0, 0, 0]},
-            "lights": [
-                {"kind": "directional", "direction": view.sun[..3].iter().map(|x| -x).collect::<Vec<_>>(),
-                 "color": view.sunlight[..3].iter().map(|x| x / 4.).collect::<Vec<_>>(), "intensity": 4},
-                {"kind": "hemisphere", "skyColor": view.above[..3], "groundColor": view.below[..3], "intensity": 1}],
-            "materials": [{"id": "m", "baseColor": matter.color, "roughness": matter.roughness}],
-            "nodes": [{"id": "a", "asset": "stone", "material": "m"}]
-        });
-        let truth = truth(&mut tracer, &scene.to_string(), size);
+        let view = alone.stage.view(eye, [0.; 3]);
+        let truth = alone.truth(&view, eye, [0.; 3]);
         let mut at = |error: f32| {
             let view = View {
                 focal: view.focal / error,
                 ..view
             };
-            let off = off(&stage.whole(view), &truth, size);
+            let off = off(&alone.stage.whole(view), &truth, size);
             println!("{far} away, {error} of a pixel: {off:?}");
             // Never a pixel of the surface where there is none, nor a hole.
             assert_eq!(off.stray, 0, "{far} away, {error} of a pixel: {off:?}");
@@ -533,16 +558,22 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
         let whole = at(1e-3);
         assert!(whole.other * 150 <= whole.pixels, "{far} away: {whole:?}");
         // Fewer, by what is said of how far they are off. A picture of every triangle is itself this far from the truth, one
-        // ray a pixel being all that it has; what is left out may add that much to it, and stains nothing.
+        // ray a pixel being all that it has; what is left out may add that much to it, and stains nothing. From afar, where a
+        // pixel has many triangles, fewer are nearer to the truth than all.
         let mut before = whole.triangles;
-        for (error, more) in [(0.25, 0.1), (0.5, 0.5), (1., 1.6)] {
+        for (error, more) in [(0.25, 0.05), (0.5, 0.4), (1., 1.4)] {
             let fewer = at(error);
+            let most = if far < 20. {
+                whole.noise + more
+            } else {
+                0.8 * whole.noise
+            };
             assert!(
-                fewer.noise <= whole.noise + more,
+                fewer.noise <= most,
                 "{far} away, {error} of a pixel: {fewer:?}"
             );
             assert!(
-                fewer.blocks < 100 || fewer.stain < 0.8,
+                fewer.stain < if fewer.blocks > 100 { 0.6 } else { 1. },
                 "{far} away, {error} of a pixel: {fewer:?}"
             );
             assert!(
@@ -561,7 +592,8 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
 #[test]
 fn nobody_sees_that_another_level_was_taken() {
     let size = [480, 270];
-    let Some((mut stage, ..)) = alone(size, Rooms::default()) else {
+    let Some(Alone { mut stage, .. }) = Alone::new(&round(stone(110, 6)), size, Rooms::default())
+    else {
         return;
     };
     // The same walk towards it twice, with every triangle and with as few as may be. What changes from one picture to the next
@@ -647,8 +679,9 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
         ),
         ("nodes", Rooms { nodes: 7, ..whole }),
     ];
+    let given = round(stone(110, 6));
     for (name, rooms) in cases {
-        let Some((mut stage, ..)) = alone([320, 180], rooms) else {
+        let Some(Alone { mut stage, .. }) = Alone::new(&given, [320, 180], rooms) else {
             return;
         };
         let view = stage.view([1.4, 1., 2.2], [0.; 3]);
@@ -662,5 +695,109 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
                 "{name}: nothing is drawn"
             );
         }
+    }
+}
+
+/// A sheet of `n` by `n` squares, four metres wide, that shows its face upwards.
+fn sheet(n: u32, high: impl Fn(u32, u32) -> f32) -> (Vec<P>, Vec<[u32; 3]>) {
+    let at = |k: u32| (k as f32 / n as f32 - 0.5) * 4.;
+    let (mut p, mut t) = (Vec::new(), Vec::new());
+    for z in 0..=n {
+        for x in 0..=n {
+            p.push([at(x), high(x, z), at(z)]);
+            if x < n && z < n {
+                let a = z * (n + 1) + x;
+                t.push([a, a + n + 1, a + 1]);
+                t.push([a + 1, a + n + 1, a + n + 2]);
+            }
+        }
+    }
+    (p, t)
+}
+
+#[test]
+fn a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it() {
+    // Two of them, from close by, whose corners are lit as if they leaned, each another way: none of them away from the eye, for
+    // there the tracer goes by the triangle.
+    let (p, t) = sheet(1, |_, _| 0.);
+    let n = [
+        [-0.1, 1., 0.3],
+        [0.4, 1., 0.1],
+        [-0.1, 1., -0.2],
+        [0.4, 1., 0.3],
+    ]
+    .map(unit);
+    let Some(mut alone) = Alone::new(&(p, n.to_vec(), t), [320, 180], Rooms::default()) else {
+        return;
+    };
+    let (eye, at) = ([1.5, 0.9, 1.8], [-0.1, 0., 0.]);
+    for (roughness, metallic) in [(0.9, 0.), (0.35, 0.), (0.9, 1.), (0.6, 1.)] {
+        alone.make(Matter {
+            base_color: [0.9, 0.55, 0.3],
+            roughness,
+            metallic,
+            ..Matter::default()
+        });
+        let view = alone.stage.view(eye, at);
+        let truth = alone.truth(&view, eye, at);
+        let off = off(&alone.stage.whole(view), &truth, [320, 180]);
+        assert!(off.pixels > 20_000 && off.triangles == 2 && off.stray == 0);
+        assert!(
+            off.other * 200 <= off.pixels,
+            "{roughness} rough, {metallic} metal: {off:?}"
+        );
+    }
+}
+
+#[test]
+fn bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are() {
+    // Points as high as they are apart, wherever chance put them: from afar, twenty of them to a pixel.
+    let high = |x: u32, z: u32| {
+        let h =
+            (x.wrapping_mul(0x9e37_79b1) ^ z.wrapping_mul(0x85eb_ca77)).wrapping_mul(0xc2b2_ae3d);
+        (h >> 16) as f32 / 65535. * 4. / 256.
+    };
+    let Some(mut alone) = Alone::new(&round(sheet(256, high)), [320, 180], Rooms::default()) else {
+        return;
+    };
+    for (roughness, eye) in [
+        (1., [6., 9., 12.]),
+        (1., [14., 2.5, 3.]),
+        (0.4, [6., 9., 12.]),
+    ] {
+        alone.make(Matter {
+            base_color: [0.7, 0.6, 0.5],
+            roughness,
+            ..Matter::default()
+        });
+        // From a low sun, that one side of each bump sees and the other does not.
+        let sun = unit([0.9, 0.18, 0.3]);
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            above: [0.1, 0.12, 0.16, 0.],
+            below: [0.06, 0.05, 0.04, 0.],
+            ..alone.stage.view(eye, [0.; 3])
+        };
+        let truth = alone.truth(&view, eye, [0.; 3]);
+        let drawn = alone.stage.whole(view);
+        let mut sums = [[0_f32; 3]; 2];
+        let mut many = 0;
+        for (at, whole) in truth.whole.iter().enumerate() {
+            if let (Some(whole), Some(_)) = (whole, drawn.who[at]) {
+                let own = drawn.colour[at].map(linear);
+                sums = [
+                    [0, 1, 2].map(|k| sums[0][k] + whole[k]),
+                    [0, 1, 2].map(|k| sums[1][k] + own[k]),
+                ];
+                many += 1;
+            }
+        }
+        let [there, here] = sums.map(|sum| sum.map(|x| shown(x / many as f32)));
+        println!("{roughness} rough from {eye:?}, {many} pixels: {here:?} for {there:?}");
+        assert!(many > 400 && drawn.triangles < 131_072 / 40);
+        let off = (0..3)
+            .map(|k| (there[k] - here[k]).abs())
+            .fold(0., f32::max);
+        assert!(off < 5., "{here:?} for {there:?}");
     }
 }

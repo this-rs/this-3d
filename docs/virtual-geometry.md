@@ -24,7 +24,7 @@ const cliff = await (await fetch('cliff.clus')).arrayBuffer();
 const drawing = createVirtualGeometry(device, {surfaces: [cliff], format});
 await drawing.ready();
 drawing.resize(canvas.width, canvas.height);
-drawing.make([{color: [0.42, 0.38, 0.34], roughness: 0.9}]);
+drawing.make([{baseColor: [0.42, 0.38, 0.34], roughness: 0.9}]);
 drawing.stand([{surface: 0, rows: [1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, -40]}]);         // the first three rows of a matrix
 
 const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0]};

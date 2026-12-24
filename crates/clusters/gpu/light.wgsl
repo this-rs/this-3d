@@ -45,6 +45,15 @@ fn facing(slant: f32, agree: f32) -> f32 {
   return max(mean * under + spread * 0.39894228 * exp(-0.5 * z * z), 0.0);
 }
 
+// How a lamp lights the bumps that an eye sees of such a place. It sees more of those that lean towards it: more light comes from
+// them if the lamp is on its side, and less if it is on the other (Oren and Nayar 1994).
+fn lit_by(normal: vec3<f32>, eye: vec3<f32>, lamp: vec3<f32>, agree: f32) -> f32 {
+  let slant = dot(normal, lamp);
+  let seen = dot(normal, eye);
+  let lean = (1.0 - agree) * (dot(eye, lamp) - slant * seen) / max(facing(seen, agree) * agree, 1e-3);
+  return min(facing(slant + lean, agree), 1.0);
+}
+
 struct Surface {
   normal: vec3<f32>,
   view: vec3<f32>,

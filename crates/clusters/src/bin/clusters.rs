@@ -32,7 +32,7 @@ fn run() -> Result<String, String> {
     let word = |k: usize| packed.words[k];
     let real = |k: usize| f32::from_bits(packed.words[k]);
     let matters: Vec<_> = read.matters.iter().map(|own| {
-        json!({"name": own.name, "color": own.color, "roughness": own.roughness, "metalness": own.metalness, "ior": own.ior, "emissive": own.emissive})
+        json!({"name": own.name, "baseColor": own.base_color, "roughness": own.roughness, "metallic": own.metallic, "ior": own.ior, "emissive": own.emissive})
     }).collect();
     Ok(json!({"triangles": word(13), "clusters": word(5), "levels": word(12), "bytes": bytes.len(), "seconds": (seconds * 100.).round() / 100.,
         "center": [real(16), real(17), real(18)], "radius": real(19), "seenFromTheirFrontOnly": read.two_sided, "matters": matters})

@@ -87,7 +87,8 @@ export interface Thing {
   /** Where its matters begin in the list of `make` (default 0). */
   matter?: number;
 }
-export interface Matter {color?: Triple; roughness?: number; metalness?: number; ior?: number; emissive?: Triple}
+/** As the material of a scene, without its pictures. */
+export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
 
 /** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
 export interface Rooms {nodes?: number; clusters?: number; visible?: number; triangles?: number}
