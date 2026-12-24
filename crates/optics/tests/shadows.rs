@@ -88,12 +88,14 @@ fn it_is_as_wide_whatever_casts_it_and_whatever_it_falls_on() {
         assert!((seen - plain).abs() < 0.05, "{far}: {seen}, {plain}");
     }
     // A floor that leans: it does not shade itself, and what casts on it does so from straight above. It is seen from above too.
-    let mut leaning = scene(&soft(), 4., &[half(0., 5.)]);
-    leaning["nodes"][0]["rotation"] = json!([0, 0, 60]);
-    let mut bare = scene(&soft(), 4., &[]);
-    bare["nodes"][0]["rotation"] = json!([0, 0, 60]);
-    bare["nodes"][0]["castsShadow"] = json!(true);
-    leaning["nodes"][0]["castsShadow"] = json!(true);
+    let leans = |casters: &[Value]| {
+        let mut scene = scene(&soft(), 4., casters);
+        scene["materials"][0]["doubleSided"] = json!(true);
+        scene["nodes"][0]["rotation"] = json!([0, 0, 60]);
+        scene["nodes"][0]["castsShadow"] = json!(true);
+        scene
+    };
+    let (leaning, bare) = (leans(&[half(0., 5.)]), leans(&[]));
     let lit = |scene: &Value, x: f64| {
         let mut scene = scene.clone();
         let high = 3_f64.sqrt() * x;

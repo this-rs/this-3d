@@ -558,12 +558,7 @@ fn lights(doc: &Value) -> Result<Vec<Light>> {
                     .try_normalize()
                     .ok_or("degenerate light")?;
                 let caustics = flag(&l["shadow"], "caustics", false)?;
-                // What a page has the light of clear bodies gathered in has a sharp edge.
-                let softness = if caustics {
-                    0.
-                } else {
-                    scalar(&l["shadow"], "softness", 0., 0., 16.)?
-                };
+                let softness = scalar(&l["shadow"], "softness", 0., 0., 16.)?;
                 let parts = scalar(&l["shadow"], "mapSize", 1024., 256., 4096.)?;
                 Light::Directional {
                     toward,
