@@ -96,6 +96,10 @@ jobs:
           bash wasm/build.sh --optics
           cd web
           node scripts/detailed-figure-browser.mjs blink gecko webkit --gpu
+      - name: A bust sculpted while it looks about, in three engines, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        working-directory: web
+        run: node scripts/moving-figure-browser.mjs blink gecko webkit --gpu
       - name: Load budgets of a server, of a page in three engines and of an application, held by a consumer that installed the package
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         working-directory: web

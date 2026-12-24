@@ -30,6 +30,13 @@ This file starts on 24 December 2026. What came before is told by the
 - **`boundMeshes`** (`./three`): meshes that bones carry, that take other shapes or that are turned inside
   something longer one way are drawn, shaded and found where they are. The nodes of a scene, the assets
   of a catalogue and the batches of `instanceScenery` have it by themselves.
+- **Figures that move are edited** ([docs/moving-figure.md](docs/moving-figure.md)): `./figure-asset` takes a GLB
+  with bones, shapes and clips apart, gives its surface to the editor and makes the same figure of what comes
+  back. The editor keeps `shapes`, makes what a new point carries by the rule that makes its place, and
+  has `transfer` for a surface that was made again.
+- **Revisions of figures that move**: `createAssetRevisions` takes `animators`, and
+  `createAssetAnimator`, `createGraphAnimator` and `bindPose` have `prepare` and `moveTo`: each goes on at the same
+  moment on another root. The levels that a catalogue declares for a figure that moves are to move as it does.
 - **Grains, and bodies on them** ([docs/granular.md](docs/granular.md)): `./granular` is sand that is poured, heaps
   up, slides and comes to rest; `./soft-ground` puts the bodies of a world on it, which sink, plough, roll and
   leave their mark; `./ground-skin` is its surface as numbers.
@@ -67,6 +74,8 @@ This file starts on 24 December 2026. What came before is told by the
   has `createAssetRevisions`.
 - `shadow.caustics` on a graphics processor that draws no half floats drew into a picture that was not
   there; it is refused by name.
+- A journal, compositions, a story, a trial or an effect that is in itself without end, and a mesh or a figure
+  with a face that is none, were refused in the words of the JavaScript engine. They are told what is wrong.
 - `./scene-v2` declared `alphaMode` and did not give it.
 - A world restored from a checkpoint left two kilobytes in the memory of the physics backend, and a box
   that changes size a vector.

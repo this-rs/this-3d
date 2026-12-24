@@ -254,6 +254,10 @@
       "types": "./web/authoring/sculpt.d.ts",
       "import": "./web/authoring/sculpt.js"
     },
+    "./figure-asset": {
+      "types": "./web/authoring/figure-asset.d.ts",
+      "import": "./web/authoring/figure-asset.js"
+    },
     "./assets/three": {
       "types": "./web/src/asset-three.d.ts",
       "import": "./web/src/asset-three.js"

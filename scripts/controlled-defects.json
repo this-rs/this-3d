@@ -9152,7 +9152,7 @@
    "id": "expand-fractions-left-whole",
    "issue": 319,
    "why": "A normalized integer is written as the integer and not as the fraction it stands for.",
-   "file": "web/authoring/glb-expand.js",
+   "file": "web/authoring/glb-file.js",
    "find": "out[i*width+k]=normalized?Math.max(value/whole,-1):value;",
    "replace": "out[i*width+k]=value;",
    "tests": [
@@ -9210,9 +9210,9 @@
    "id": "expand-reads-past-its-view",
    "issue": 319,
    "why": "An accessor is read without checking that it stays in its view.",
-   "file": "web/authoring/glb-expand.js",
-   "find": "||!int(count,1,view.data.length)||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)",
-   "replace": "||!int(count,1,view.data.length))",
+   "file": "web/authoring/glb-file.js",
+   "find": "||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)fail(",
+   "replace": ")fail(",
    "tests": [
     "test/glb-expand.test.mjs"
    ],
@@ -9590,8 +9590,8 @@
    "issue": 323,
    "why": "Stopping puts back a bone that now belongs to something else.",
    "file": "web/presentation/pose-three.js",
-   "find": "apply(pick(rest,bone=>inside(root,bound.get(bone))),",
-   "replace": "apply(rest,",
+   "find": "at.apply(pick(at.rest,bone=>inside(at.root,at.bound.get(bone))),",
+   "replace": "at.apply(at.rest,",
    "tests": [
     "test/pose-three.test.mjs"
    ],
@@ -20671,7 +20671,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -20739,7 +20739,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -21300,8 +21300,8 @@
    "issue": 209,
    "why": "An edge that was declared sharp is smoothed as any other.",
    "file": "crates/mesh-edit/src/lib.rs",
-   "find": "(true, Some(d)) if !explicit => {",
-   "replace": "(true, Some(d)) => {",
+   "find": "(Scheme::Loop, Some(d)) if !self.sharp.contains(&(a, b)) => {",
+   "replace": "(Scheme::Loop, Some(d)) => {",
    "command": [
     "cargo",
     "test",
@@ -21360,8 +21360,8 @@
    "issue": 209,
    "why": "A stroke that is refused on the finest level stays on the others.",
    "file": "web/authoring/sculpt.js",
-   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], document)).mesh.positions});",
-   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], document)).mesh.positions});",
+   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], bare(document))).mesh.positions});",
+   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], bare(document))).mesh.positions});",
    "tests": [
     "test/sculpt.test.mjs"
    ],
@@ -21446,20 +21446,6 @@
    "file": "web/authoring/sculpt.js",
    "find": "sharp_edges: creases.map(([a, b]) => [a, b, 255])",
    "replace": "sharp_edges: []",
-   "tests": [
-    "test/sculpt.test.mjs"
-   ],
-   "fails": [
-    "a journal makes the same figure again, at any level, from the same source and no other"
-   ]
-  },
-  {
-   "id": "stroke-that-its-host-still-holds",
-   "issue": 209,
-   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
-   "file": "web/authoring/sculpt.js",
-   "find": "  return structuredClone(value);\n}",
-   "replace": "  return value;\n}",
    "tests": [
     "test/sculpt.test.mjs"
    ],
@@ -23578,6 +23564,360 @@
    ],
    "fails": [
     "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "weights-cut-another-way-than-places",
+   "issue": 374,
+   "why": "What a point carries is cut by its middles where its place is smoothed: a figure bends beside its bones.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            out.push(match (self.scheme, edge.second_opposite) {",
+   "replace": "            out.push(match (if N == 3 { self.scheme } else { Scheme::Middle }, edge.second_opposite) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "what_points_carry_is_cut_as_their_places_are"
+   ]
+  },
+  {
+   "id": "weights-from-the-back-of-another-face",
+   "issue": 374,
+   "why": "A point takes its bones from the nearest face, even one that looks the other way: two fingers that touch are one.",
+   "file": "crates/mesh-edit/src/poly/transfer.rs",
+   "find": "                    .nearest(p, Some(normal).filter(|n| *n != [0.0; 3]))\n                    .or_else(|| faces.nearest(p, None))?;",
+   "replace": "                    .nearest(p, None)?;\n                let _ = normal;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "nothing_is_taken_from_a_face_that_looks_the_other_way"
+   ]
+  },
+  {
+   "id": "numbers-read-in-a-hurry",
+   "issue": 374,
+   "why": "A number that the editor wrote is read by it as another one, by its last digit.",
+   "file": "crates/mesh-edit/Cargo.toml",
+   "find": "serde_json = { version = \"1\", features = [\"float_roundtrip\"] }",
+   "replace": "serde_json = \"1\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "wire"
+   ],
+   "fails": [
+    "a_number_that_the_editor_was_told_is_told_again_as_it_was"
+   ]
+  },
+  {
+   "id": "figure-with-the-first-four-bones",
+   "issue": 374,
+   "why": "A point keeps four of its bones, and not those that weigh the most.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    else found.sort(([i, v], [j, w]) => w - v || i - j);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-lighter-than-one",
+   "issue": 374,
+   "why": "What is left of the bones of a point does not weigh one together: it shrinks towards the origin.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "weights[4 * point + k] = w / whole;",
+   "replace": "weights[4 * point + k] = w;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-open-at-its-seams",
+   "issue": 374,
+   "why": "Points that a file has twice stay two: a figure opens where its texture or its material changes.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "      for (const [p, q] of ends) join(3 * one.f + p, 3 * other.f + q);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "its parts and the seams of its texture stay closed however it bends, cut, stroked or made coarser"
+   ]
+  },
+  {
+   "id": "motion-whatever-the-rest",
+   "issue": 374,
+   "why": "A figure whose bones rest elsewhere takes the place of another.",
+   "file": "web/src/asset-motion.js",
+   "find": "    if (!rest.every((v, k) => Math.abs(v - other.rest[k]) <= ALIKE)) fail(`${name} does not rest where it did`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "motion-by-the-names-of-its-clips",
+   "issue": 374,
+   "why": "Two clips of one name are one, whatever they do.",
+   "file": "web/src/asset-motion.js",
+   "find": "        if (!a.every((v, k) => Math.abs(v - sign * b[k]) <= ALIKE)) fail(`clip ${name} has ${track} elsewhere at ${Number(time.toFixed(4))} s`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "revision-that-starts-again",
+   "issue": 374,
+   "why": "A figure that is replaced stands as it rests until its animator is asked again.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (change.moving) stand(shown, root, clips);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "who moves a node has to be told, and what stands still by itself keeps the pose that it was given"
+   ]
+  },
+  {
+   "id": "revision-that-leaves-its-animator",
+   "issue": 374,
+   "why": "The animator of a figure that was replaced goes on moving the one that is gone.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (prepared) back.prepared.set(node, movers.get(node).moveTo(prepared));\n",
+   "replace": "        if (prepared) back.prepared.set(node, prepared);\n",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "animator-that-forgets-its-fade",
+   "issue": 374,
+   "why": "An animator that goes to another root ends the fade that it was in.",
+   "file": "web/src/asset-animation.js",
+   "find": "      if (fade) fade = {...fade, from: carried(fade.from),",
+   "replace": "      if (fade) fade = false && {...fade, from: carried(fade.from),",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "level-that-plays-another-clip",
+   "issue": 374,
+   "why": "A catalogue takes for a level of a figure one that moves in another way.",
+   "file": "web/src/asset-catalog.js",
+   "find": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&!still)for(const {asset} of lod.levels){",
+   "replace": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&still===null)for(const {asset} of lod.levels){",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "a level of a figure that moves is one that moves as it does, or its catalogue is refused"
+   ]
+  },
+  {
+   "id": "sculptor-with-a-level-nobody-looked-at",
+   "issue": 374,
+   "why": "A level that is neither cut nor stroked is held to no limit.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (!ops.length) await run([{op: 'transform', translate: [0, 0, 0]}], root, true);\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a level that is neither cut nor stroked is held to the limits as any other"
+   ]
+  },
+  {
+   "id": "press-where-it-is-seen",
+   "issue": 374,
+   "why": "A press on a figure that has moved is a stroke where it is seen, and not where its file has it.",
+   "file": "web/examples/moving-figure/play.mjs",
+   "find": "    place.addScaledVector(corner.fromBufferAttribute(position, vertex), share);",
+   "replace": "    place.addScaledVector(mesh.getVertexPosition(vertex, corner), share);",
+   "tests": [
+    "test/moving-figure.test.mjs"
+   ],
+   "fails": [
+    "a place that is pressed on a figure that has moved is where its file has it, and so is the way of a pull"
+   ]
+  },
+  {
+   "id": "budget-sleep-told-by-the-last",
+   "issue": 178,
+   "why": "What the frame after a sleep takes is that of the last sleep.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "{...middleOf(slept), first",
+   "replace": "{...slept.at(-1), first",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "budget-rush-once-forgiven",
+   "issue": 178,
+   "why": "A page that ran after its time once in three sleeps passes.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "first: worst('first'), rush: worst('rush'), ",
+   "replace": "",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "figure-clip-cut-at-its-last-key",
+   "issue": 374,
+   "why": "A clip that is held after its last key ends with it in the file.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (keys.at(-1).tick < length) keys.push({...keys.at(-1), tick: length});\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a clip lasts as long as it is said to, with its last pose held, and has a key wherever it was given one"
+   ]
+  },
+  {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return detached(value, 'stroke');\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculptor-with-the-list-of-its-caller",
+   "issue": 374,
+   "why": "What a caller does with its own list of levels changes what an undo makes.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  ({levels, limits, journal} = detached({levels, limits, journal}, 'options of a sculptor'));\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them"
+   ]
+  },
+  {
+   "id": "figure-of-few-faces",
+   "issue": 374,
+   "why": "The parts of a figure are counted with as many arguments as it has faces.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "const slots = (Array.isArray(mesh?.faces) ? mesh.faces : []).reduce((most, face) => Number.isInteger(face?.material) ? Math.max(most, face.material) : most, 0) + 1;",
+   "replace": "const slots = Math.max(0, ...(Array.isArray(mesh?.faces) ? mesh.faces : []).map(face => Number.isInteger(face?.material) ? face.material : 0)) + 1;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a figure of as many triangles as an asset may have is made, taken apart and put together"
+   ]
+  },
+  {
+   "id": "figure-coordinates-looked-at-too-late",
+   "issue": 374,
+   "why": "The texture coordinates of a figure are read before anybody looked whether they are any.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (uv !== undefined && !(Array.isArray(uv) && uv.length === 3 && uv.every(pair => tuple(pair, 2)))) fail(`${name}: texture coordinates are two numbers a corner`);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "the surface of a figure: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "journal-copied-without-end",
+   "issue": 15,
+   "why": "A journal that is in itself without end is copied until the stack is gone.",
+   "file": "web/src/world-journal.js",
+   "find": "  journal=detached(journal,'journal');\n",
+   "replace": "  journal=structuredClone(journal);\n",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a journal: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "story-read-without-end",
+   "issue": 15,
+   "why": "A story that is in itself without end is said back until the stack is gone.",
+   "file": "web/src/narrative.js",
+   "find": "  source=detached(source,'story');\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a story: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "script-that-nobody-read",
+   "issue": 165,
+   "why": "A script that only a browser runs declares a name twice, and is no script.",
+   "file": "web/scripts/open-country-browser.mjs",
+   "find": "const {memory} = report, [first] = memory,",
+   "replace": "const {memory} = report, [first] = memory, first = memory[0],",
+   "tests": [
+    "test/scripts-parse.test.mjs"
+   ],
+   "fails": [
+    "every module of the package, of its examples and of its scripts reads as one, whoever runs it"
    ]
   }
  ]

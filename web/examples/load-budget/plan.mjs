@@ -21,7 +21,7 @@ export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES,
   for (const axis of axes) report[axis] = Object.fromEntries(scales.map(scale => { const all = seen[axis][scale], {early, ...first} = all[0]; return [scale, {...middleOf([first, ...all.slice(1)]), early, rounds: all.map(({work, tick}) => [tick.p95, work.p95, work.p99])}]; }));
   report.curve = curveOf(report, axes);
   if (trouble) {
-    const {axis = 'bodies', scale = 2, stall = 60, stalled = 45, asleep = 4000, lost = 600, quiet = 180, seen} = trouble;
+    const {axis = 'bodies', scale = 2, stall = 60, stalled = 45, asleep = 4000, sleeps = 3, lost = 600, quiet = 180, seen} = trouble;
     tell('trouble');
     await bench.open(axis, scale, asked);
     const calm = await bench.steady(quiet, warm);
@@ -29,7 +29,10 @@ export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES,
     tell('overload'); const over = report.trouble.overload = await bench.overload(stall, stalled, calm, seen);
     // A frame that never comes back in time is told as such, and exceeds any limit.
     if (over.frames < 0) over.frames = 1e9;
-    tell('sleep'); report.trouble.sleep = await bench.sleep(asleep, seen);
+    // One frame a sleep: what it takes is the middle one of three, and what has to hold every time is told at its worst.
+    tell('sleep'); const slept = []; for (let k = 0; k < sleeps; k++) slept.push(await bench.sleep(asleep, seen));
+    const worst = name => Math.max(...slept.map(row => row[name]));
+    report.trouble.sleep = {...middleOf(slept), first: worst('first'), rush: worst('rush'), each: slept.map(({work}) => work)};
     tell('lost'); report.trouble.context = await bench.lose(lost, seen);
     // Whatever was asked of the page, the world is that of one that was stepped as many times with nobody looking.
     const {tick, checkpoint} = bench.world(), twin = await openLoad(axis, scale);

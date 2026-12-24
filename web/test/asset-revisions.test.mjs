@@ -221,7 +221,7 @@ test('refusals leave the mounted revisions, the staged roots and the decoder as 
   await rejects(plain.view.stage(await createAssetCatalog([record('marker', plate(1))])), /revision catalog lacks asset statue/);
   const banner = makeBanner();
   await rejects(plain.view.stage(await createAssetCatalog([record('statue', banner), record('marker', plate(1))])),
-    /animated asset statue is not replaced/);
+    /animated asset statue: say in animators who moves node statue-a, or null/);
   const aborted = new AbortController();
   aborted.abort();
   await rejects(plain.view.stage(second, {signal: aborted.signal}), {name: 'AbortError'});

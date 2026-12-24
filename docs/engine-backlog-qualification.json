@@ -1,198 +1,80 @@
 {
-  "schema": 1,
-  "baseline": "b62a5a78304188869f162809142bdea6f0498740",
-  "snapshot": "2026-12-22",
-  "prerequisitesOutsideSnapshot": [
-    166,
-    167,
-    168,
-    169,
-    170,
-    171,
-    172,
-    173,
-    174,
-    175,
-    176,
-    177,
-    179,
-    180
-  ],
-  "issues": [
-    {
-      "issue": 6,
-      "track": "assets",
-      "title": "Catalogue et chargement d’assets",
-      "status": "roadmap",
-      "dependsOn": [],
-      "mergedWitnesses": [
-        13,
-        19,
-        22,
-        53,
-        61,
-        299
-      ],
-      "current": "GLB locaux, clips, proxies et LOD qualifiés sur des témoins ciblés ; pack à textures partagées, révision d’asset remplacée à chaud et niveau publié chargé depuis un paquet installé, sans aucune mesure sur appareil ; import hors ligne des unités et de l’axe vertical, et pack chargé dans un vrai navigateur ; graphe d’animation sur ticks (états, transitions, mélanges à un et deux axes, retarget entre rigs compatibles) dont l’état est une valeur JSON restaurée avec le monde.",
-      "nextProof": "Confronter un même lot à 1×/2×/4× dans un consommateur installé sur appareils nommés : mémoire, temps et reprise.",
-      "negative": "Provoquer la saturation ou la perte de contexte ; les ressources actives restent valides."
-    },
-    {
-      "issue": 14,
-      "track": "physics",
-      "title": "Physique et fluides",
-      "status": "roadmap",
-      "dependsOn": [],
-      "mergedWitnesses": [
-        51,
-        96,
-        105,
-        148,
-        204,
-        221,
-        275,
-        276,
-        277,
-        278,
-        298,
-        300,
-        322,
-        333,
-        334,
-        335
-      ],
-      "current": "Écoulements, traînée, flotteur et jonctions ont des oracles séparés ; film mince d’épaisseur variable sur plan incliné vérifié en volume, signe et convergence ; ce ne sont pas un solveur de surface libre 3D intégré ; mécanique rigide mesurée contre des formes closes au tick du monde, restes nommés ; requêtes de collision par familles de cibles (corps, acteurs, sol), support sur couture et convexe tourné mesurés, requêtes de volume comparées entre runner natif et monde Web ; treillis masses-ressorts à liens cassables (corde, nappe) et port de couplage versionné à deux côtés, vérifiés contre des formes closes : convergence, volume, quantité de mouvement, travail réciproque, seuil et topologie de rupture, reprise ; bac incliné avec ouverture et coupon poreux à travers le port, chaque goutte comptée ; limites de la surface libre (ressaut, front sec, amortissement) mesurées contre des formes closes.",
-      "nextProof": "Mettre un corps du monde derrière le port de couplage (film mince, bassin ou treillis attaché à un corps), avec bilan de volume et de quantité de mouvement sur le même pas.",
-      "negative": "Couper le couplage et inverser son signe ; un échec tardif d’un participant ne publie rien."
-    },
-    {
-      "issue": 15,
-      "track": "runtime",
-      "title": "Moteur et consommateurs",
-      "status": "roadmap",
-      "dependsOn": [],
-      "mergedWitnesses": [
-        147,
-        155,
-        183,
-        184,
-        299,
-        310,
-        331
-      ],
-      "current": "Conformance Rust natif, Node et Chromium pour une scène rigide bornée ; un niveau publié (assemblage, ressources, commandes, corps) joué, restauré et rejoué depuis un paquet installé sous Node ; réseau et cycle de vie ont des témoins distincts ; des mondes créés ou restaurés en même temps ne s’aliasent plus (défaut corrigé avec son témoin) ; éditeur de monde par commandes (validation, aperçu, commit) hors moteur, inspecteur en lecture seule et premier tick divergent, exercés depuis un paquet installé avec un module autorisé ; cellules publiées entières (vue et collision ensemble, à la frontière du tick), vérifiées pixel contre rayon dans un vrai navigateur.",
-      "nextProof": "Faire tourner ce même niveau publié dans un témoin natif et dans un navigateur, puis comparer reçus et checkpoints à tolérance annoncée.",
-      "negative": "Modifier un visuel ou un collider au tick 37 et identifier la première divergence ; journal d’un autre build refusé avant chargement."
-    },
-    {
-      "issue": 165,
-      "track": "qualification",
-      "title": "Contrat de capacités",
-      "status": "partial",
-      "dependsOn": [
-        167
-      ],
-      "mergedWitnesses": [
-        184,
-        225,
-        243,
-        289,
-        299,
-        302,
-        303,
-        305,
-        307,
-        309,
-        310,
-        311,
-        312,
-        316,
-        317,
-        320,
-        322,
-        324,
-        326,
-        329,
-        331,
-        333,
-        334,
-        335,
-        337,
-        339,
-        341,
-        342
-      ],
-      "current": "Quatorze lots clos case par case sur l’arbre intégrant main (#166, #168, #169, #170, #171, #172, #173, #174, #175, #176, #177, #179, #180, #185) ; défauts contrôlés inscrits dans un manifeste et rejoués par la CI ; témoins en vrai navigateur pour les primitives, les ancrages UI, le rendu éclairé, le chargement d’un pack et la surface d’un film ; pas de ligne par capacité, pas de mesure sur matériel nommé, rien dans le runner Rust natif, aucun essai avec un modèle vivant.",
-      "nextProof": "Publier une ligne machine-lisible par capacité (entrée publique, backend, niveau, test consommateur, restrictions) et la vérifier contre le paquet installé ; répéter l’assemblage sur un second backend.",
-      "negative": "Mutation contrôlée au tick ou suppression de ressource ; matriçage sans preuve ou sans test négatif refusé."
-    },
-    {
-      "issue": 178,
-      "track": "assets",
-      "title": "Charge, appareils et résilience",
-      "status": "partial",
-      "dependsOn": [
-        167,
-        172,
-        173
-      ],
-      "mergedWitnesses": [
-        104,
-        144,
-        217,
-        236,
-        287
-      ],
-      "current": "Des mesures CPU/GPU ciblées, tests de ressources et harnais headless 1×/2×/4× avec portail de budget ; aucun profil matériel n’est qualifié.",
-      "nextProof": "Fixer des seuils sur matériel nommé, puis exécuter la matrice headless, desktop et Web, à froid et à chaud, avec p50/p95/p99 et compteurs de résidence.",
-      "negative": "Retrait de disposal ou ajout de délai : le banc détecte fuite ou régression au seuil annoncé."
-    },
-    {
-      "issue": 190,
-      "track": "qualification",
-      "title": "Compositions et identité de PNJ",
-      "status": "partial",
-      "dependsOn": [
-        169,
-        170,
-        179
-      ],
-      "mergedWitnesses": [
-        164,
-        183,
-        213,
-        292,
-        339,
-        341,
-        342
-      ],
-      "current": "Les quatre primitives sont livrées côté web et prouvées sur main : compositions à l’exécution (porte, objet, véhicule, personnage ; assets épinglés par révision, sockets, instances nées entières au tick), logiques partagées à ports typés, incarnation (identité ↔ branche ↔ corps, tickets de données), récit versionné et mémoire par espace à quatre classes. La recette à deux PNJ passe en CI sur une doublure, sur une vraie base Obrain en segments (un processus par acte) et par un vrai tour this-harness à transport scripté ; 114 défauts contrôlés.",
-      "nextProof": "Essai séparé avec un modèle vivant, dans le budget et selon les critères annoncés (examples/npc-story/README.md), et son rapport ; une base unique rouverte en écriture quand la liaison Node d’Obrain le permettra.",
-      "negative": "Autre acteur, autre branche, corps périmé, espace non provisionné, écriture dupliquée, source inventée, ticket falsifié ou trop vieux : refusés avec leur motif ; rien n’est transmis ni dupliqué, et les enregistrements de la branche d’origine ne changent pas."
-    },
-    {
-      "issue": 209,
-      "track": "assets",
-      "title": "Maillages détaillés et références",
-      "status": "partial",
-      "dependsOn": [
-        168,
-        170
-      ],
-      "mergedWitnesses": [
-        210,
-        211,
-        212,
-        226,
-        230,
-        240,
-        243,
-        272,
-        296
-      ],
-      "current": "Édition Rust/WASM et cuisson multi-GLB jusqu’à 204 800 triangles dans un témoin ; attributs exportés ; assets GLB statiques préparés par l’hôte admis dans l’optique CPU ; révision d’un asset statique remplacée entre deux ticks côté Three, avec annulation, sans effet sur le monde.",
-      "nextProof": "Montrer la même révision au même tick sur le traceur Rust ; mesurer mémoire résidente et temps de frame du remplacement sur matériel nommé.",
-      "negative": "Ne jamais changer le collider, la pose ni les reçus lors du remplacement purement visuel ; détecter une arête dure perdue."
-    }
-  ]
+ "schema": 2,
+ "baseline": "7179b62697a9d035e08bda3d3fca9798450a9b78",
+ "snapshot": "2026-12-24",
+ "provenHere": [
+  6,
+  14,
+  15,
+  165,
+  178,
+  374
+ ],
+ "prerequisitesOutsideSnapshot": [],
+ "issues": [
+  {
+   "issue": 190,
+   "track": "qualification",
+   "title": "Compositions et identité de PNJ",
+   "status": "partial",
+   "dependsOn": [],
+   "mergedWitnesses": [
+    339,
+    341,
+    342
+   ],
+   "current": "Les quatre primitives sont livrées et prouvées sur main : compositions à l’exécution, logiques partagées à ports typés, incarnation séparée du corps, récit versionné et mémoire par espace. La recette à deux PNJ passe en CI sur une doublure, sur une vraie base Obrain, et par un vrai tour this-harness dont le transport est scripté.",
+   "nextProof": "Un essai avec un modèle vivant, dans le budget et selon les quatre critères annoncés (examples/npc-story/README.md), et son rapport : une commande, sur une machine qui a un modèle.",
+   "negative": "Autre acteur, autre branche, corps périmé, espace non provisionné, écriture dupliquée, source inventée, ticket falsifié ou trop vieux : refusés avec leur motif, et la branche d’origine ne change pas."
+  },
+  {
+   "issue": 274,
+   "track": "runtime",
+   "title": "Contrats d’un organisme possédés par l’anatomie",
+   "status": "blocked",
+   "dependsOn": [],
+   "mergedWitnesses": [],
+   "current": "Une RFC d’architecture : elle demande elle-même de ne pas écrire de biologie dans ce dépôt. Les ports que l’anatomie trouverait ici (contacts, requêtes, forces, champ à deux espèces, observation d’un acteur) sont recensés sur l’issue.",
+   "nextProof": "Localiser le dépôt du laboratoire d’anatomie, ou y donner accès ; les intégrations se découpent ensuite.",
+   "negative": "Sans récepteur, aucun signal ; et aucun second moteur de reproduction ou de physiologie ici pour satisfaire l’issue."
+  },
+  {
+   "issue": 315,
+   "track": "runtime",
+   "title": "Périphériques réels",
+   "status": "partial",
+   "dependsOn": [],
+   "mergedWitnesses": [
+    351,
+    352
+   ],
+   "current": "Quatre cases sur cinq : lecteur d’écran réel dans trois moteurs, son joué par une vraie sortie et mesuré, quota d’effets déclaré dans le document, défauts contrôlés. De la cinquième, l’écran tactile est prouvé par 39 appuis sur un iPhone.",
+   "nextProof": "Le rapport d’une manette réelle, branchée ou appairée, depuis la page « Vrais périphériques ».",
+   "negative": "Une manette virtuelle, ou une trace qui n’a pas les mêmes actions que les appuis relevés, est refusée."
+  },
+  {
+   "issue": 381,
+   "track": "assets",
+   "title": "Un matériau PBR texturé dans les deux moteurs",
+   "status": "elsewhere",
+   "dependsOn": [],
+   "mergedWitnesses": [],
+   "current": "Le lecteur Web montre les cartes d’un GLB ; le traceur Rust ne les a pas sur main. ChatGPT y travaille, dans les PR #382, #384 et #386.",
+   "nextProof": "Les critères de l’issue sur l’arbre fusionné : même asset, même lumière et même caméra dans les deux moteurs, avec le coût en mémoire et en temps.",
+   "negative": "Un rôle, un filtre ou une taille hors du profil est refusé par son nom, jamais remplacé par autre chose."
+  },
+  {
+   "issue": 383,
+   "track": "assets",
+   "title": "Une surface émissive qui éclaire",
+   "status": "elsewhere",
+   "dependsOn": [
+    381
+   ],
+   "mergedWitnesses": [],
+   "current": "Le traceur suit les reflets d’une surface émissive et non la lumière qu’elle donne à une surface mate. ChatGPT y travaille, dans la PR #387.",
+   "nextProof": "La convergence vers l’intégrale calculée à part, sur l’arbre fusionné, et ce que ce mode coûte.",
+   "negative": "Émetteur noir, écran opaque, émetteur vu de dos : aucune lumière ; le mode par défaut ne change pas."
+  }
+ ]
 }

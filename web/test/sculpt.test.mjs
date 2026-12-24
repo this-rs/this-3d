@@ -7,26 +7,28 @@ import {createSculpt} from '@this-rs/3d/sculpt';
 
 /** It cuts each triangle in four, and moves what is under a brush along its direction. `refuse` says which stroke, on which mesh. */
 function editor({refuse = () => false, slow = false} = {}) {
-  const asked = [], cut = ({positions, faces, sharp_edges = []}) => {
+  const asked = [], heard = [], cut = ({positions, faces, sharp_edges = []}) => {
     const middles = new Map(), points = [...positions], between = (a, b) => { const key = Math.min(a, b) + '-' + Math.max(a, b); if (!middles.has(key)) { middles.set(key, points.length); points.push(points[a].map((v, k) => (v + points[b][k]) / 2)); } return middles.get(key); };
     const quarters = faces.flatMap(({vertices: [a, b, c]}) => { const [x, y, z] = [between(a, b), between(b, c), between(c, a)]; return [[a, x, z], [x, b, y], [z, y, c], [x, y, z]].map(vertices => ({vertices})); });
     return {positions: points, faces: quarters, sharp_edges: sharp_edges.flatMap(([a, b, sharpness]) => [[a, between(a, b), sharpness], [between(a, b), b, sharpness]])};
   };
   const edit = async request => {
-    const {version, mesh, operation: {kind, ops}} = JSON.parse(request);
-    equal(version, 1); equal(kind, 'apply_stack'); asked.push(ops);
+    const {version, mesh, limits, operation: {kind, ops, dry_run: dry}} = JSON.parse(request);
+    equal(version, 1); equal(kind, 'apply_stack'); asked.push(ops); heard.push(limits);
     if (slow) await new Promise(done => setTimeout(done, 5));
     let document = mesh;
     for (const [k, op] of ops.entries()) {
       if (op.op === 'subdivide') for (let n = 0; n < op.levels; n++) document = cut(document);
+      else if (op.op === 'transform') deepEqual(op.translate, [0, 0, 0]);
       else {
         if (refuse(op, document)) throw new Error(`ops[${k}] — sculpt: refused`);
         document = {...document, positions: document.positions.map(p => { const far = Math.hypot(...p.map((v, k) => v - op.center[k])) / op.radius; return far < 1 ? p.map((v, k) => v + op.direction[k] * (1 - far * far)) : p; })};
       }
     }
-    return JSON.stringify({mesh: document, journal: ops.map(({op}) => op), stats: {}});
+    if (document.faces.length > (limits?.max_faces ?? Infinity)) throw new Error('Budget');
+    return JSON.stringify({...(dry ? {} : {mesh: document}), journal: ops.map(({op}) => op), stats: {}});
   };
-  return {edit, asked};
+  return {edit, asked, heard};
 }
 // A tent of four faces that lean, on an open square.
 const tent = {positions: [[-1, 0, -1], [1, 0, -1], [1, 0, 1], [-1, 0, 1], [0, .5, 0]], faces: [[1, 0, 4], [2, 1, 4], [3, 2, 4], [0, 3, 4]].map(vertices => ({vertices}))};
@@ -64,6 +66,23 @@ test('a stroke that is taken back leaves the bytes of before, made again those o
   equal(await figure.redo(), null);
   // Another stroke, and what was taken back is no more.
   await figure.undo(); await figure.stroke(pull(0, .7)); equal(figure.undone, 0); equal(await figure.redo(), null);
+});
+
+test('a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them', async () => {
+  const {edit, heard} = editor({slow: true}), levels = [0, 1], limits = {max_vertices: 100, max_faces: 16}, first = await createSculpt({mesh: tent}, {edit: editor().edit, levels: [0, 1]}); await first.stroke(pull(0, 0));
+  const journal = first.journal(), opening = createSculpt({mesh: tent}, {edit, levels, limits, journal, keep: 0});
+  // While the editor is at work, and once it is done.
+  levels[1] = 2; limits.max_faces = 1; journal.strokes[0].radius = 9; journal.strokes.push(pull(.5, 0));
+  const figure = await opening, both = [{cuts: 0, triangles: 4}, {cuts: 1, triangles: 16}]; levels.push(3);
+  deepEqual([figure.levels, figure.strokes, await hashes(figure)], [both, [pull(0, 0)], await hashes(first)]);
+  // With nothing held of before, a stroke that is taken back has every level cut again.
+  await figure.stroke(pull(.5, 0)); await figure.undo(); deepEqual([figure.levels, await hashes(figure)], [both, await hashes(first)]);
+  ok(heard.length > 4 && heard.every(({max_faces}) => max_faces === 16));
+});
+
+test('a level that is neither cut nor stroked is held to the limits as any other', async () => {
+  const {edit, asked} = editor(), open = max_faces => createSculpt({mesh: tent}, {edit, levels: [0], limits: {max_vertices: 100, max_faces}});
+  await rejects(open(3), /Budget/); deepEqual((await open(4)).levels, [{cuts: 0, triangles: 4}]); equal(asked.length, 2);
 });
 
 test('a journal makes the same figure again, at any level, from the same source and no other', async () => {

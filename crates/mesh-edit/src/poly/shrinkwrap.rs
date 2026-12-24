@@ -34,40 +34,52 @@ pub fn triangles_of(m: &Maillage) -> Vec<[V; 3]> {
     out
 }
 
-/// Le point du triangle `abc` le plus proche de `p` (Ericson, Real-Time Collision Detection).
-pub fn closest_on_triangle(p: V, [a, b, c]: [V; 3]) -> V {
+/// Le point du triangle `abc` le plus proche de `p`.
+pub fn closest_on_triangle(p: V, triangle: [V; 3]) -> V {
+    closest(p, triangle).0
+}
+
+/// Le point du triangle `abc` le plus proche de `p` (Ericson, Real-Time Collision Detection), et ce qu'il prend à chacun des trois
+/// sommets : rien, exactement, à celui qui est en face quand il tombe sur un bord.
+pub fn closest(p: V, [a, b, c]: [V; 3]) -> (V, [f64; 3]) {
     let (ab, ac, ap) = (geo::moins(b, a), geo::moins(c, a), geo::moins(p, a));
     let (d1, d2) = (geo::scalaire(ab, ap), geo::scalaire(ac, ap));
     if d1 <= 0.0 && d2 <= 0.0 {
-        return a;
+        return (a, [1.0, 0.0, 0.0]);
     }
     let bp = geo::moins(p, b);
     let (d3, d4) = (geo::scalaire(ab, bp), geo::scalaire(ac, bp));
     if d3 >= 0.0 && d4 <= d3 {
-        return b;
+        return (b, [0.0, 1.0, 0.0]);
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        return geo::plus(a, geo::fois(ab, d1 / (d1 - d3)));
+        let v = d1 / (d1 - d3);
+        return (geo::plus(a, geo::fois(ab, v)), [1.0 - v, v, 0.0]);
     }
     let cp = geo::moins(p, c);
     let (d5, d6) = (geo::scalaire(ab, cp), geo::scalaire(ac, cp));
     if d6 >= 0.0 && d5 <= d6 {
-        return c;
+        return (c, [0.0, 0.0, 1.0]);
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        return geo::plus(a, geo::fois(ac, d2 / (d2 - d6)));
+        let w = d2 / (d2 - d6);
+        return (geo::plus(a, geo::fois(ac, w)), [1.0 - w, 0.0, w]);
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
         let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return geo::plus(b, geo::fois(geo::moins(c, b), w));
+        return (
+            geo::plus(b, geo::fois(geo::moins(c, b), w)),
+            [0.0, 1.0 - w, w],
+        );
     }
     let denom = 1.0 / (va + vb + vc);
-    geo::plus(
-        a,
-        geo::plus(geo::fois(ab, vb * denom), geo::fois(ac, vc * denom)),
+    let (v, w) = (vb * denom, vc * denom);
+    (
+        geo::plus(a, geo::plus(geo::fois(ab, v), geo::fois(ac, w))),
+        [1.0 - v - w, v, w],
     )
 }
 
