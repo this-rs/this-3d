@@ -321,18 +321,31 @@ impl Object {
             )?;
             budget.admit(asset)?;
             // Where the scene says nothing of it, it wears what its own file says.
-            let used = if let Some(base) = &asset.base {
+            let used = if let Some(bitmap) = &asset.bitmap {
                 check(
                     surface.is_none(),
                     "bitmap asset does not support a scene material override",
                 )?;
                 let mut m = budget.cooked[usize::from(asset.colors)];
+                m.metal = bitmap.metallic;
+                m.roughness = bitmap.roughness;
+                check(
+                    bitmap.normal.is_none()
+                        || (world.scale.x > 0.
+                            && world.scale.x == world.scale.y
+                            && world.scale.x == world.scale.z),
+                    "bitmap normal frame requires uniform positive scale",
+                )?;
                 let skin = material::Skin {
-                    base: Some(base.clone()),
+                    base: Some(bitmap.base.clone()),
                     emissive: None,
-                    roughness: None,
-                    metallic: None,
-                    relief: None,
+                    roughness: bitmap.metallic_roughness.clone(),
+                    metallic: bitmap.metallic_roughness.clone(),
+                    relief: bitmap
+                        .normal
+                        .as_ref()
+                        .map(|t| (t.clone(), bitmap.normal_scale)),
+                    bitmap_tangents: bitmap.tangents.clone(),
                     triplanar: None,
                     vertex_colors: asset.colors,
                     cutoff: 0.,

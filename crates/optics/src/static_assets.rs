@@ -2,7 +2,7 @@
 //! project wrote (`web/authoring/mesh-asset.js`), each under the digest that the host approved.
 use super::mesh::Source;
 use super::{Geometry, MeshCache};
-use crate::texture::Texels;
+use crate::texture::{Texels, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
@@ -13,7 +13,7 @@ const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ASSETS: usize = 128;
 const MAX_VERTICES: usize = 120_000;
 const MAX_TRIANGLES: usize = 160_000;
-// One embedded PNG base colour only; also bound total retained decoded catalogue pixels.
+// Up to three distinct embedded PNG PBR roles; bound total retained decoded catalogue pixels.
 const MAX_IMAGE_SIDE: usize = 2048;
 const MAX_BITMAP_PIXELS: usize = 8 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
@@ -41,13 +41,35 @@ pub(super) struct Entry {
     /// Whether all of it has texture coordinates, and colours of its own.
     pub uvs: bool,
     pub colors: bool,
-    pub base: Option<Arc<Texels>>,
+    pub bitmap: Option<BitmapMaterial>,
+}
+
+/// The exact admitted PBR maps. Images are distinct and each keeps its source texels.
+#[derive(Clone)]
+pub(super) struct BitmapMaterial {
+    pub base: Arc<Texels>,
+    pub metallic_roughness: Option<Arc<Texels>>,
+    pub normal: Option<Arc<Texels>>,
+    pub metallic: f64,
+    pub roughness: f64,
+    pub normal_scale: f64,
+    pub tangents: Option<Arc<Vec<[f64; 4]>>>,
+}
+impl BitmapMaterial {
+    fn pixels(&self) -> usize {
+        self.base.pixels()
+            + self.metallic_roughness.as_ref().map_or(0, |t| t.pixels())
+            + self.normal.as_ref().map_or(0, |t| t.pixels())
+    }
+    fn images(&self) -> usize {
+        1 + usize::from(self.metallic_roughness.is_some()) + usize::from(self.normal.is_some())
+    }
 }
 
 impl PreparedStaticAssets {
     /// Accept what the cooker writes: one mesh, a primitive for each of its material slots,
-    /// with or without texture coordinates and colours, or the narrow single embedded PNG base-colour profile.
-    /// No other picture roles, joint or morph.
+    /// with or without texture coordinates and colours, or the narrow embedded PNG PBR profile.
+    /// Base colour, metallic/roughness and explicit tangent normal only; no joint or morph.
     pub fn new(records: &[StaticAsset<'_>]) -> Result<Self> {
         Self::default().revised(records)
     }
@@ -80,7 +102,7 @@ impl PreparedStaticAssets {
             let entry = match known {
                 Some(entry) => entry.clone(),
                 None => {
-                    let (source, base) =
+                    let (source, bitmap) =
                         decode_with_bitmap(record.glb, MAX_BITMAP_PIXELS - bitmap_pixels)?;
                     Entry {
                         sha256: record.sha256,
@@ -89,11 +111,11 @@ impl PreparedStaticAssets {
                         uvs: source.uvs.is_some(),
                         colors: source.colors.is_some(),
                         geometry: cache.get(source)?,
-                        base,
+                        bitmap,
                     }
                 }
             };
-            bitmap_pixels += entry.base.as_ref().map_or(0, |t| t.pixels());
+            bitmap_pixels += entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels);
             ensure(
                 bitmap_pixels <= MAX_BITMAP_PIXELS,
                 "catalogue decoded bitmap pixel budget",
@@ -261,26 +283,99 @@ fn floats(
     Ok((count, out))
 }
 
+/// The determinant of the interpolated frame is a homogeneous cubic in barycentric
+/// coordinates. Each of its ten Bernstein coefficients is the average of the
+/// determinant terms with the corresponding multiplicities of the three vertices.
+/// If all coefficients have the same strict sign, the determinant has that sign
+/// on the entire triangle, not just at sampled points. Unit column normalization
+/// afterwards cannot turn an invertible matrix into a singular one.
+fn qualified_frame_triangle(frames: [glam::DMat3; 3]) -> bool {
+    let sign = frames[0].determinant().signum();
+    let mut sums = [[0.; 4]; 4];
+    let mut counts = [[0_u8; 4]; 4];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                let a = usize::from(i == 0) + usize::from(j == 0) + usize::from(k == 0);
+                let b = usize::from(i == 1) + usize::from(j == 1) + usize::from(k == 1);
+                let term =
+                    glam::DMat3::from_cols(frames[i].x_axis, frames[j].y_axis, frames[k].z_axis)
+                        .determinant();
+                sums[a][b] += sign * term;
+                counts[a][b] += 1;
+            }
+        }
+    }
+    // Normalized columns bound each term by 1. This margin is far above the
+    // rounding error of the fixed 27 f64 terms, and refuses nearly singular
+    // frames rather than normalizing an unqualified direction.
+    (0..=3).all(|a| {
+        (0..=3 - a).all(|b| {
+            let coefficient = sums[a][b] / f64::from(counts[a][b]);
+            coefficient.is_finite() && coefficient > 1e-10
+        })
+    })
+}
+
+/// A sufficient nonsingularity certificate excludes cancellation of interpolated tangent frames.
+/// The first profile allows uniform positive node scale only. No generated tangents.
+fn validate_tangents(source: &Source, tangents: &[[f64; 4]]) -> Result<()> {
+    use glam::DVec3 as V;
+    let normals = source
+        .normals
+        .as_ref()
+        .ok_or("normal map requires NORMAL")?;
+    ensure(
+        tangents.len() * 3 == normals.len(),
+        "TANGENT count mismatch",
+    )?;
+    let frame = |i: usize| -> Result<[V; 3]> {
+        let q = tangents[i];
+        ensure(q[3] == 1. || q[3] == -1., "TANGENT handedness must be ±1")?;
+        let n = V::from_slice(&normals[3 * i..3 * i + 3])
+            .try_normalize()
+            .ok_or("zero NORMAL")?;
+        let t = V::new(q[0], q[1], q[2])
+            .try_normalize()
+            .ok_or("zero TANGENT")?;
+        let b = (n.cross(t) * q[3])
+            .try_normalize()
+            .ok_or("degenerate tangent frame")?;
+        Ok([t, b, n])
+    };
+    for i in 0..tangents.len() {
+        frame(i)?;
+    }
+    for ids in source.indices.as_chunks::<3>().0 {
+        let [a, b, c] = ids.map(|i| i as usize);
+        ensure(
+            tangents[a][3] == tangents[b][3] && tangents[a][3] == tangents[c][3],
+            "tangent handedness changes inside a triangle",
+        )?;
+        let [a, b, c] = [frame(a)?, frame(b)?, frame(c)?];
+        let mat = |f: [V; 3]| glam::DMat3::from_cols(f[0], f[1], f[2]);
+        ensure(
+            qualified_frame_triangle([mat(a), mat(b), mat(c)]),
+            "unqualified interpolated tangent frame",
+        )?;
+    }
+    Ok(())
+}
+
 // One same-layout source image, no links or external data, no silent interpretation of metadata.
 // A bounded vetted PNG decoder does the decompression and checksum checks.
-fn bitmap(doc: &Value, bin: &[u8], remaining_pixels: usize) -> Result<Texels> {
-    ensure(
-        list(&doc["images"]).len() == 1,
-        "unsupported GLB image fields",
-    )?;
-    let image = &doc["images"][0];
+fn bitmap(
+    doc: &Value,
+    bin: &[u8],
+    image_index: usize,
+    usage: Usage,
+    remaining_pixels: usize,
+) -> Result<Texels> {
+    let image = doc["images"].get(image_index).ok_or("missing GLB image")?;
     keys(image, &["mimeType", "bufferView"])?;
     ensure(
         image["mimeType"] == "image/png",
         "only embedded PNG images are supported",
-    )?;
-    ensure(
-        doc["textures"] == json!([{"source":0,"sampler":0}]),
-        "unsupported GLB texture fields",
-    )?;
-    ensure(
-        doc["samplers"] == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}]),
-        "unsupported bitmap sampler (only nearest/repeat)",
     )?;
     let view = doc["bufferViews"]
         .get(index(&image["bufferView"])?)
@@ -372,7 +467,7 @@ fn bitmap(doc: &Value, bin: &[u8], remaining_pixels: usize) -> Result<Texels> {
         rgba.iter().all(|p| p[3] == 255),
         "only opaque bitmap samples are supported",
     )?;
-    Ok(Texels::bitmap(w, h, rgba))
+    Ok(Texels::bitmap(w, h, rgba, usage))
 }
 
 /// The one mesh of a cooked GLB, all of its slots in one: what each wears by itself is the same.
@@ -384,7 +479,7 @@ fn decode(glb: &[u8]) -> Result<Source> {
 fn decode_with_bitmap(
     glb: &[u8],
     remaining_pixels: usize,
-) -> Result<(Source, Option<Arc<Texels>>)> {
+) -> Result<(Source, Option<BitmapMaterial>)> {
     ensure(
         word(glb, 0)? == 0x4654_6c67 && word(glb, 4)? == 2 && word(glb, 8)? as usize == glb.len(),
         "invalid GLB header",
@@ -449,19 +544,69 @@ fn decode_with_bitmap(
     let has_bitmap = ["images", "textures", "samplers"]
         .iter()
         .any(|k| doc.get(*k).is_some());
-    let base = if has_bitmap {
-        // Do not silently drop any unsupported PBR role or sampler.
+    let mut bitmap = if has_bitmap {
         ensure(
             slots.len() == 1,
             "unsupported GLB bitmap fields: expected one primitive and material slot",
         )?;
-        keys(&slots[0], &["name", "pbrMetallicRoughness"])?;
+        keys(
+            &slots[0],
+            &["name", "pbrMetallicRoughness", "normalTexture"],
+        )?;
         let pbr = &slots[0]["pbrMetallicRoughness"];
+        keys(
+            pbr,
+            &[
+                "metallicFactor",
+                "roughnessFactor",
+                "baseColorFactor",
+                "baseColorTexture",
+                "metallicRoughnessTexture",
+            ],
+        )?;
         ensure(
-            *pbr == json!({"metallicFactor":0,"roughnessFactor":1,"baseColorTexture":{"index":0}})
-                || *pbr
-                    == json!({"metallicFactor":0,"roughnessFactor":1,"baseColorTexture":{"index":0,"texCoord":0}}),
-            "unsupported GLB bitmap material fields (only opaque baseColorTexture)",
+            pbr.get("baseColorFactor").is_none()
+                || pbr["baseColorFactor"]
+                    .as_array()
+                    .is_some_and(|a| a.len() == 4 && a.iter().all(|v| v.as_f64() == Some(1.))),
+            "unsupported GLB base color factor",
+        )?;
+        let tex = |t: &Value, i: usize, normal: bool| -> Result<()> {
+            let allowed = if normal {
+                &["index", "texCoord", "scale"][..]
+            } else {
+                &["index", "texCoord"][..]
+            };
+            keys(t, allowed)?;
+            ensure(
+                t["index"] == i && (t.get("texCoord").is_none() || t["texCoord"] == 0),
+                "bitmap requires separate ordered roles and TEXCOORD_0",
+            )
+        };
+        tex(&pbr["baseColorTexture"], 0, false)?;
+        let mr = pbr.get("metallicRoughnessTexture").is_some();
+        let normal = slots[0].get("normalTexture").is_some();
+        if mr {
+            tex(&pbr["metallicRoughnessTexture"], 1, false)?;
+        }
+        if normal {
+            tex(&slots[0]["normalTexture"], 1 + usize::from(mr), true)?;
+        }
+        let count = 1 + usize::from(mr) + usize::from(normal);
+        ensure(
+            list(&doc["images"]).len() == count
+                && doc["textures"]
+                    == Value::Array(
+                        (0..count)
+                            .map(|i| json!({"source":i,"sampler":0}))
+                            .collect(),
+                    ),
+            "unsupported GLB texture/image fields (one distinct image per role)",
+        )?;
+        ensure(
+            doc["samplers"]
+                == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}]),
+            "unsupported bitmap sampler (only nearest/repeat)",
         )?;
         let name = slots[0]["name"]
             .as_str()
@@ -470,7 +615,49 @@ fn decode_with_bitmap(
             name.is_some_and(|n| n.parse::<u32>().is_ok()),
             "unsupported GLB material",
         )?;
-        Some(Arc::new(bitmap(&doc, bin, remaining_pixels)?))
+        let factor = |v: &Value, key: &str, default: f64, max: f64| -> Result<f64> {
+            match v.get(key) {
+                None => Ok(default),
+                Some(x) => x
+                    .as_f64()
+                    .filter(|x| (0. ..=max).contains(x))
+                    .ok_or_else(|| format!("invalid {key}")),
+            }
+        };
+        let metallic = factor(pbr, "metallicFactor", 1., 1.)?;
+        let roughness = factor(pbr, "roughnessFactor", 1., 1.)?;
+        let normal_scale = factor(&slots[0]["normalTexture"], "scale", 1., 8.)?;
+        // A base-only old cooked material retains exactly its existing semantics.
+        ensure(
+            mr || (metallic == 0. && roughness == 1.),
+            "unsupported bitmap factors without metallicRoughnessTexture",
+        )?;
+        let mut left = remaining_pixels;
+        let mut decode = |index, usage| {
+            let t = bitmap(&doc, bin, index, usage, left)?;
+            left -= t.pixels();
+            Result::Ok(Arc::new(t))
+        };
+        let base = decode(0, Usage::Color)?;
+        let metallic_roughness = if mr {
+            Some(decode(1, Usage::Data)?)
+        } else {
+            None
+        };
+        let normal = if normal {
+            Some(decode(1 + usize::from(mr), Usage::Normal)?)
+        } else {
+            None
+        };
+        Some(BitmapMaterial {
+            base,
+            metallic_roughness,
+            normal,
+            metallic,
+            roughness,
+            normal_scale,
+            tangents: None,
+        })
     } else {
         None
     };
@@ -498,7 +685,15 @@ fn decode_with_bitmap(
             "unsupported GLB primitive mode",
         )?;
         let a = &p["attributes"];
-        keys(a, &["POSITION", "NORMAL", "TEXCOORD_0", "COLOR_0"])?;
+        let needs_tangent = bitmap.as_ref().is_some_and(|b| b.normal.is_some());
+        if needs_tangent {
+            keys(
+                a,
+                &["POSITION", "NORMAL", "TEXCOORD_0", "COLOR_0", "TANGENT"],
+            )?;
+        } else {
+            keys(a, &["POSITION", "NORMAL", "TEXCOORD_0", "COLOR_0"])?;
+        }
         channels += 1 + a.as_object().map_or(0, |a| a.len());
         let before = out.positions.len() / 3;
         let (vertices, positions) = floats(
@@ -519,6 +714,13 @@ fn decode_with_bitmap(
             Result::Ok(())
         };
         channel("NORMAL", ("VEC3", 3), [-1., 1.], &mut out.normals, 3)?;
+        if needs_tangent {
+            let mut kept = Some(Vec::new());
+            channel("TANGENT", ("VEC4", 4), [-1., 1.], &mut kept, 4)?;
+            let raw = kept.expect("validated TANGENT");
+            let tangent: Vec<[f64; 4]> = raw.as_chunks::<4>().0.to_vec();
+            bitmap.as_mut().expect("normal map has bitmap").tangents = Some(Arc::new(tangent));
+        }
         // Of a mesh whose slots do not all have some, none is told.
         if a.get("TEXCOORD_0").is_some() {
             channel("TEXCOORD_0", ("VEC2", 2), [-64., 64.], &mut out.uvs, 2)?;
@@ -552,14 +754,18 @@ fn decode_with_bitmap(
     }
     ensure(
         list(&doc["accessors"]).len() == channels
-            && list(&doc["bufferViews"]).len() == channels + usize::from(has_bitmap),
+            && list(&doc["bufferViews"]).len()
+                == channels + bitmap.as_ref().map_or(0, BitmapMaterial::images),
         "unsupported GLB data channels",
     )?;
     ensure(
         !has_bitmap || out.uvs.is_some(),
         "bitmap requires TEXCOORD_0",
     )?;
-    Ok((out, base))
+    if let Some(tangents) = bitmap.as_ref().and_then(|b| b.tangents.as_ref()) {
+        validate_tangents(&out, tangents)?;
+    }
+    Ok((out, bitmap))
 }
 
 #[cfg(test)]
@@ -856,6 +1062,219 @@ mod tests {
         ("bitmap".to_string(), Sha256::digest(&out).into(), out)
     }
 
+    fn pbr_quad(hand: f32, normal_sample: [u8; 4]) -> Row {
+        let row = bitmap_quad(&[
+            255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+        ]);
+        let long = word(&row.2, 12).unwrap() as usize;
+        let mut doc: Value = serde_json::from_slice(&row.2[20..20 + long]).unwrap();
+        let mut bin = row.2[28 + long..].to_vec();
+        let at = bin.len();
+        for _ in 0..4 {
+            for v in [1_f32, 0., 0., hand] {
+                bin.extend(v.to_le_bytes());
+            }
+        }
+        let view = doc["bufferViews"].as_array().unwrap().len();
+        doc["bufferViews"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"buffer":0,"byteOffset":at,"byteLength":64,"target":34962}));
+        let tangent = doc["accessors"].as_array().unwrap().len();
+        doc["accessors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
+        doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = tangent.into();
+        for (i, pixel) in [[13, 64, 192, 255], normal_sample].into_iter().enumerate() {
+            let mut image = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut image, 2, 2);
+                encoder.set_color(png::ColorType::Rgba);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().unwrap();
+                writer.write_image_data(&pixel.repeat(4)).unwrap();
+                writer.finish().unwrap();
+            }
+            let at = bin.len();
+            bin.extend(&image);
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            let view = doc["bufferViews"].as_array().unwrap().len();
+            doc["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"buffer":0,"byteOffset":at,"byteLength":image.len()}));
+            doc["images"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"mimeType":"image/png","bufferView":view}));
+            doc["textures"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"source":i+1,"sampler":0}));
+        }
+        doc["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+            json!({"index":1});
+        doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(0.5);
+        doc["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.8);
+        doc["materials"][0]["normalTexture"] = json!({"index":2,"scale":0.75});
+        doc["buffers"][0]["byteLength"] = bin.len().into();
+        let mut text = doc.to_string().into_bytes();
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = vec![];
+        for v in [
+            0x4654_6c67_u32,
+            2,
+            (28 + text.len() + bin.len()) as u32,
+            text.len() as u32,
+            0x4e4f_534a,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(text);
+        out.extend((bin.len() as u32).to_le_bytes());
+        out.extend(0x004e_4942_u32.to_le_bytes());
+        out.extend(bin);
+        ("bitmap".to_string(), Sha256::digest(&out).into(), out)
+    }
+
+    #[test]
+    fn cubic_tangent_certificate_covers_a_rotating_frame_but_not_an_antipode() {
+        use glam::DMat3 as M;
+        let a = M::IDENTITY;
+        let b = M::from_rotation_z(std::f64::consts::FRAC_PI_2);
+        let c = M::from_rotation_z(std::f64::consts::FRAC_PI_4);
+        assert!(qualified_frame_triangle([a, b, c]));
+        // Independent determinant formula on this family: convex combinations
+        // of rotations about Z are complex rotations/scales in XY, with
+        // determinant |sum w_i exp(i*theta_i)|^2.
+        for i in 0..=32 {
+            for j in 0..=32 - i {
+                let x = f64::from(i) / 32.;
+                let y = f64::from(j) / 32.;
+                let z = 1. - x - y;
+                let expected = (x + z * std::f64::consts::FRAC_1_SQRT_2).powi(2)
+                    + (y + z * std::f64::consts::FRAC_1_SQRT_2).powi(2);
+                assert!(((a * x + b * y + c * z).determinant() - expected).abs() < 1e-12);
+                assert!(expected >= 0.5 - 1e-12);
+            }
+        }
+        let inverse = M::from_diagonal(glam::DVec3::new(-1., -1., 1.));
+        assert!(((a + inverse) * 0.5).determinant().abs() < 1e-12);
+        assert!(!qualified_frame_triangle([a, inverse, c]));
+    }
+
+    #[test]
+    fn bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame() {
+        use crate::trace::Contact;
+        use glam::DVec3 as V;
+        let row = pbr_quad(-1., [191, 159, 255, 255]);
+        assert!(decode_with_bitmap(&row.2, 11).is_err());
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        let evaluate = |row: Row| {
+            let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+            let b = assets.get("bitmap").unwrap().bitmap.as_ref().unwrap();
+            assert_eq!(b.pixels(), 12);
+            assert_eq!(
+                b.metallic_roughness.as_ref().unwrap().at(0.25, 0.25).0,
+                V::new(13. / 255., 64. / 255., 192. / 255.)
+            );
+            let scene =
+                Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&assets)).unwrap();
+            let obj = &scene.objects[0];
+            let point = V::new(-0.5, 0.5, 0.);
+            let hit = obj
+                .mesh
+                .as_ref()
+                .unwrap()
+                .hit(
+                    obj.local(point + V::Z),
+                    obj.to_local(-V::Z),
+                    0.,
+                    10.,
+                    true,
+                    false,
+                )
+                .unwrap();
+            let c = Contact {
+                t: hit.t,
+                outward: V::Z,
+                shading: V::Z,
+                patch: hit.patch,
+            };
+            let skin = &scene.skins[usize::from(obj.surface.skin.unwrap())];
+            let seen = skin.seen(obj, &c, point, -V::Z).unwrap();
+            assert!((seen.surface.roughness - 0.8 * 64. / 255.).abs() < 1e-12);
+            assert!((seen.surface.metal - 0.5 * 192. / 255.).abs() < 1e-12);
+            assert_eq!(seen.surface.color, V::X);
+            seen.shading
+        };
+        let a = evaluate(row.clone());
+        let b = evaluate(pbr_quad(1., [191, 159, 255, 255]));
+        let n = V::new(
+            0.75 * (191. / 255. * 2. - 1.),
+            0.75 * (159. / 255. * 2. - 1.),
+            1.,
+        );
+        assert!((a - V::new(n.x, -n.y, n.z).normalize()).length() < 1e-12);
+        assert!((b - n.normalize()).length() < 1e-12);
+        // Full-render dependency and unchanged geometry guides under a side light.
+        let mut doc: Value = serde_json::from_str(&input).unwrap();
+        doc["lights"] = json!([{"kind":"ambient","color":"#ffffff","intensity":0.1},
+            {"kind":"directional","direction":[-1.,0.4,-1.],"intensity":2.}]);
+        let input = doc.to_string();
+        let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+        let flat =
+            PreparedStaticAssets::new(&records(&[pbr_quad(-1., [128, 128, 255, 255])])).unwrap();
+        let mut renderer = ColorRenderer::default();
+        let tilted = renderer
+            .render_with_assets(&input, 64, 64, 1, &assets)
+            .unwrap()
+            .to_vec();
+        let flat_pixels = renderer
+            .render_with_assets(&input, 64, 64, 1, &flat)
+            .unwrap()
+            .to_vec();
+        assert_ne!(tilted, flat_pixels);
+        assert_eq!(guides(&input, Some(&assets)), guides(&input, Some(&flat)));
+        let wrong = source(json!([{"id":"photo","asset":"bitmap","scale":[2,1,1]}]));
+        assert!(
+            renderer
+                .render_with_assets(&wrong, 64, 64, 1, &assets)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn bitmap_pbr_refuses_unsupported_frames_and_roles() {
+        let row = pbr_quad(-1., [191, 159, 255, 255]);
+        assert!(
+            PreparedStaticAssets::new(&records(&[pbr_quad(0., [191, 159, 255, 255])])).is_err()
+        );
+        for bad in [
+            changed(&row.2, |d| {
+                d["meshes"][0]["primitives"][0]["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("TANGENT");
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["normalTexture"]["texCoord"] = 1.into();
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["normalTexture"]["index"] = 1.into();
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["occlusionTexture"] = json!({"index":1});
+            }),
+            changed(&row.2, |d| {
+                d["materials"][0]["normalTexture"]["scale"] = 9.into();
+            }),
+        ] {
+            assert!(PreparedStaticAssets::new(&records(&[bad])).is_err());
+        }
+    }
+
     #[test]
     fn bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces() {
         let pixels = [
@@ -870,7 +1289,7 @@ mod tests {
                 .contains("pixel budget")
         );
         let assets = PreparedStaticAssets::new(&records(std::slice::from_ref(&row))).unwrap();
-        let base = assets.get("bitmap").unwrap().base.as_ref().unwrap();
+        let base = &assets.get("bitmap").unwrap().bitmap.as_ref().unwrap().base;
         assert_eq!(base.pixels(), 4);
         assert_eq!(base.at(0.25, 0.25).0, glam::DVec3::X);
         assert_eq!(base.at(0.75, 0.25).0, glam::DVec3::Y);

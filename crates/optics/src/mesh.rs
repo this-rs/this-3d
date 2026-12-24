@@ -357,6 +357,34 @@ impl Mesh {
         let uv = (0..3).map(|k| at[k] * shares[k]).sum();
         Some((uv, sum(|t| t.x), sum(|t| t.y)))
     }
+
+    /// Explicit glTF per-vertex frame. Positions use uniform positive scale in this
+    /// profile, so the authored tangent and normal are transformed by rotation alone.
+    /// Interpolate the per-vertex normal, tangent and signed bitangent separately.
+    pub fn bitmap_frame(
+        &self,
+        (triangle, shares): Patch,
+        tangents: &[[f64; 4]],
+        rotation: glam::DQuat,
+    ) -> Option<[V; 3]> {
+        let normals = self.source.normals.as_ref()?;
+        let mut sums = [V::ZERO; 3];
+        for (i, &id) in self.faces.get(triangle as usize)?.iter().enumerate() {
+            let at = id as usize;
+            let q = *tangents.get(at)?;
+            let n = rotation * V::from_slice(normals.get(3 * at..3 * at + 3)?).try_normalize()?;
+            let t = rotation * V::new(q[0], q[1], q[2]).try_normalize()?;
+            let b = (n.cross(t) * q[3]).try_normalize()?;
+            for (sum, v) in sums.iter_mut().zip([t, b, n]) {
+                *sum += v * shares[i];
+            }
+        }
+        Some([
+            sums[0].try_normalize()?,
+            sums[1].try_normalize()?,
+            sums[2].try_normalize()?,
+        ])
+    }
     /// The colour of the vertices there.
     pub fn color(&self, (triangle, shares): Patch) -> Option<V> {
         let colors = self.source.colors.as_ref()?;

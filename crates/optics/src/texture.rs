@@ -264,15 +264,15 @@ impl Texels {
             worth: Self::worth(usage),
         }
     }
-    pub fn bitmap(width: usize, height: usize, bytes: Vec<[u8; 4]>) -> Self {
+    pub fn bitmap(width: usize, height: usize, bytes: Vec<[u8; 4]>, usage: Usage) -> Self {
         debug_assert_eq!(width * height, bytes.len());
         Self {
             spec: None,
-            usage: Usage::Color,
+            usage,
             width,
             height,
             bytes,
-            worth: Self::worth(Usage::Color),
+            worth: Self::worth(usage),
         }
     }
     pub fn pixels(&self) -> usize {
