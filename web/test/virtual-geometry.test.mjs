@@ -54,7 +54,7 @@ test('a view shows what a camera of Three shows, and more finely what is nearer'
 
 test('a file that is none, is cut short or is of another edition is refused by its name', () => {
   const told = readClusters(file().buffer);
-  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 580, materials: 1, center: [1, 2, 3], radius: 4, half: [1, 2, 3]});
+  assert.deepEqual({...told, words: null}, {words: null, triangles: 1, clusters: 1, levels: 1, depth: 1, bytes: 580, materials: 1, closed: false, center: [1, 2, 3], radius: 4, half: [1, 2, 3]});
   assert.equal(readClusters(new Uint8Array(file().buffer)).clusters, 1);
   for (const [why, broken] of [
     [/no file of clusters/, new ArrayBuffer(16)], [/no file of clusters/, new Uint8Array(581)], [/no file of clusters/, file(w => { w[0] = 0x46546c67; })],

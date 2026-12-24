@@ -382,6 +382,18 @@ fn borders_seams_and_matters_stay_where_they_were() {
 }
 
 #[test]
+fn a_surface_with_an_inside_is_known_for_it() {
+    let (p, t) = stone(12, 2);
+    let closed = |t: &[[u32; 3]]| cooked(&p, t).words[23];
+    assert_eq!(closed(&t), 1);
+    // One triangle less, and one that shows its back where the others show their faces.
+    assert_eq!(closed(&t[1..]), 0);
+    let mut turned = t.clone();
+    turned[7].swap(0, 1);
+    assert_eq!(closed(&turned), 0);
+}
+
+#[test]
 fn the_same_whatever_works_on_it() {
     let (p, t) = stone(40, 6);
     let source = Source {

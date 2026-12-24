@@ -38,7 +38,7 @@ export function readClusters(file) {
   if (depth > frame.deepest) fail(`its tree is ${depth} steps deep, and a frame goes down ${frame.deepest}`);
   const real = numbers.subarray(8, 23);
   if (!real.subarray(0, 3).every(Number.isFinite) || !real.subarray(8).every(Number.isFinite) || !(numbers[8] > 0)) fail('its measures are not numbers');
-  return {words, triangles: words[13], clusters: count, levels: words[12], depth, bytes: words.byteLength, materials: words[15],
+  return {words, triangles: words[13], clusters: count, levels: words[12], depth, bytes: words.byteLength, materials: words[15], closed: words[23] === 1,
     center: [...numbers.subarray(16, 19)], radius: numbers[19], half: [...numbers.subarray(20, 23)]};
 }
 

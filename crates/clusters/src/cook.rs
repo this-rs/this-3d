@@ -120,6 +120,7 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         step,
         rounded,
     } = weld(source, options.step)?;
+    let closed = closed(&triangles, &vertices.place);
     let mut kitchen = Kitchen {
         source: vertices.positions.len() as u32,
         textured: vertices.uvs.iter().any(|uv| *uv != [0.; 2]),
@@ -161,8 +162,32 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         step,
         rounded,
         textured,
+        closed,
         source.triangles.len(),
     ))
+}
+
+/// Whether each edge is gone along as often one way as the other: such a surface has an inside, and whoever looks from outside sees
+/// nothing of it but fronts. Every edge has a number of its own, and those of a surface that is closed come to nought together;
+/// that others do is as likely as to find one number among all that 64 bits can tell.
+fn closed(triangles: &[[u32; 3]], place: &[u32]) -> bool {
+    let number = |a: u32, b: u32| {
+        let mut h = edge(a, b).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        h ^ (h >> 31)
+    };
+    let sum = triangles.iter().fold(0_u64, |sum, corners| {
+        let [a, b, c] = corners.map(|v| place[v as usize]);
+        [(a, b), (b, c), (c, a)].iter().fold(sum, |sum, &(a, b)| {
+            if a < b {
+                sum.wrapping_add(number(a, b))
+            } else {
+                sum.wrapping_sub(number(a, b))
+            }
+        })
+    });
+    sum == 0
 }
 
 impl Kitchen {

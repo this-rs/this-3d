@@ -118,6 +118,7 @@ start of the file.
 | 11, 12 | how deep the tree is, how many levels of detail there are |
 | 13, 14, 15 | triangles of the source, of all clusters; matters |
 | 16–19, 20–22 | the ball that holds all: centre, radius; half its box |
+| 23 | 1 where it is closed: each edge is gone along as often one way as the other |
 
 A **node** has eight children of twelve words: the centre of its box, its errors, half the box, what
 it is, and the ball that its errors are judged from. What it is: a node by its number, or, with the

@@ -23,6 +23,8 @@ export interface Clusters {
   readonly bytes: number;
   /** How many matters its parts are made of: a thing has as many in the list of `make`, from its `matter` on. */
   readonly materials: number;
+  /** Whether it has an inside: each edge is gone along as often one way as the other. */
+  readonly closed: boolean;
   /** The ball and the box that hold it. */
   readonly center: number[];
   readonly radius: number;

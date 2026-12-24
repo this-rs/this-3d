@@ -356,6 +356,7 @@ pub fn assemble(
     step: f32,
     rounded: f32,
     textured: bool,
+    closed: bool,
     given: usize,
 ) -> Packed {
     groups.retain(|held| !held.is_empty());
@@ -452,6 +453,7 @@ pub fn assemble(
     words[16..19].copy_from_slice(&center.map(f32::to_bits));
     words[19] = radius.to_bits();
     words[20..23].copy_from_slice(&half.map(f32::to_bits));
+    words[23] = u32::from(closed);
     for held in &nodes {
         for child in held {
             child.write(step, &mut words);
