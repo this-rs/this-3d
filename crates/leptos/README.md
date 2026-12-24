@@ -105,7 +105,9 @@ assets.set(assets.get_untracked().revised(&[StaticAsset { id: "figure", sha256: 
 - `examples/assets.html` shows three nodes and two revisions of one figure.
   `examples/assets.html?witness` draws the scenes of [the same
   picture](../../docs/same-picture.md#bodies-by-reference) by each backend: the browser check
-  holds them to what the native tracer stored, and a revision of a body to all three.
+  holds them to what the native tracer stored, and a revision of a body to all three; then
+  [a figure of 200,832 triangles](../../docs/detailed-figure.md) in six assets, each backend
+  to the others.
 - The [optical adapter](three-optics.js) and `traceScene` take no assets.
 
 ## A lattice as it moves

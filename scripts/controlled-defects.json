@@ -21291,6 +21291,212 @@
    "fails": [
     "a revision wears what its node does, under the same lamp and with the rim around it"
    ]
+  },
+  {
+   "id": "edge-cut-twice",
+   "issue": 209,
+   "why": "Two faces that share an edge each have a middle of their own for it: the surface comes apart.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]];",
+   "replace": "            let [ab, bc, ca] = [ids[&key(a, b)], ids[&key(b, c)], ids[&key(c, a)]].map(|id| {\n                out.positions.push(out.positions[id as usize]);\n                out.positions.len() as u32 - 1\n            });",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "editing"
+   ],
+   "fails": [
+    "shared_geometric_midpoint_keeps_both_uv_charts"
+   ]
+  },
+  {
+   "id": "sharp-edge-smoothed",
+   "issue": 209,
+   "why": "An edge that was declared sharp is smoothed as any other.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "(true, Some(d)) if !explicit => {",
+   "replace": "(true, Some(d)) => {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "loop"
+   ],
+   "fails": [
+    "boundary_crease_corner_and_two_stage_reentry"
+   ]
+  },
+  {
+   "id": "cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "A cut that goes beyond the budget is made level by level until it does.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;\n        budget(vertices, faces, limits)?;",
+   "replace": "        faces = faces.checked_mul(4).ok_or(Error::Budget)?;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "smooth-cut-refused-once-it-is-made",
+   "issue": 209,
+   "why": "The same for the smooth cut of polygons, whose last level alone is too much.",
+   "file": "crates/mesh-edit/src/poly/surface.rs",
+   "find": "    for niveau in 1..=niveaux {\n",
+   "replace": "    for niveau in 1..=niveaux.min(2) {\n",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "allocation"
+   ],
+   "fails": [
+    "what_is_beyond_the_budget_is_refused_before_its_memory_is_asked_for"
+   ]
+  },
+  {
+   "id": "stroke-on-some-levels",
+   "issue": 209,
+   "why": "A stroke that is refused on the finest level stays on the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], document)).mesh.positions});",
+   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], document)).mesh.positions});",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke is made on every level or on none"
+   ]
+  },
+  {
+   "id": "undo-that-keeps-the-points",
+   "issue": 209,
+   "why": "A stroke is taken off the list, and the figure stays as it made it.",
+   "file": "web/authoring/sculpt.js",
+   "find": "documents.map((document, k) => ({...document, positions: before[k]}))",
+   "replace": "documents",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "undo-that-makes-it-again",
+   "issue": 209,
+   "why": "Beyond what is held, a stroke that is taken back is made again with the others.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await whole(past.slice(0, -1).map(({stroke}) => stroke))",
+   "replace": "await whole(past.map(({stroke}) => stroke))",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "redo-over-another-stroke",
+   "issue": 209,
+   "why": "A stroke that was taken back can be made again after another one took its place.",
+   "file": "web/authoring/sculpt.js",
+   "find": "await make(strokeOf(value)); future = []; }",
+   "replace": "await make(strokeOf(value)); }",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a stroke that is taken back leaves the bytes of before, made again those of after, however far one goes"
+   ]
+  },
+  {
+   "id": "journal-of-any-source",
+   "issue": 209,
+   "why": "A journal is made again on a figure that is not its own.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (journal.source !== first) fail('this journal is of another source');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "journal-of-one-request",
+   "issue": 209,
+   "why": "What does not fit one request of the editor is left out of a figure that is made again.",
+   "file": "web/authoring/sculpt.js",
+   "find": "at < ops.length; at += STACK",
+   "replace": "at < STACK; at += STACK",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculpt-without-its-sharp-edges",
+   "issue": 209,
+   "why": "The edges that stay sharp are not told to the editor.",
+   "file": "web/authoring/sculpt.js",
+   "find": "sharp_edges: creases.map(([a, b]) => [a, b, 255])",
+   "replace": "sharp_edges: []",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return structuredClone(value);\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "two-strokes-at-once",
+   "issue": 209,
+   "why": "A second stroke is made on what the first has not finished.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (busy) fail('a stroke is under way');\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "one thing at a time, and nothing that is not a stroke"
+   ]
   }
  ]
 }

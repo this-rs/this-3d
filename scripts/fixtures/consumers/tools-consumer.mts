@@ -16,6 +16,8 @@ import {openNodeCell} from '@this-rs/3d/module-sandbox/node';
 import {readHeap, watchWasmMemory} from '@this-rs/3d/world-profile';
 import {COMPOSITION_FORMAT, createCompositionLibrary, type CompositionInstance, type CompositionManifest} from '@this-rs/3d/compositions';
 import {describeInstances, spawnInstances, type InstanceState} from '@this-rs/3d/entities';
+import {createSculpt, type SculptJournal, type SculptOptions, type SculptStroke} from '@this-rs/3d/sculpt';
+import {createAssetCatalog} from '@this-rs/3d/assets';
 
 // Before the first world: the memory of the physics is followed from its start.
 const memory = watchWasmMemory();
@@ -257,5 +259,20 @@ const down = country.sweepAll({shape: {kind: 'sphere', radius: .05}, center: [0,
 assert.deepEqual([down.hits.map(hit => hit.kind === 'limb' ? hit.limb : hit.id), down.truncated], [['head', 'guard'], true]);
 country.dispose();
 
+// A figure that strokes change, whatever runs its editor: this one lifts what it is asked to. Cooked, it is an asset.
+const lifts: SculptOptions['edit'] = request => {
+  const {mesh, operation: {ops}} = JSON.parse(request) as {mesh: {positions: number[][]}; operation: {ops: SculptStroke[]}};
+  const positions = mesh.positions.map(([x = 0, y = 0, z = 0]) => [x, ops.reduce((height, {strength}) => height + (x === 0 && z === 0 ? Number(strength) : 0), y), z]);
+  return JSON.stringify({mesh: {...mesh, positions}, journal: [], stats: {}});
+};
+const tent = {positions: [[-1, 0, -1], [1, 0, -1], [0, 0, 1], [0, .5, 0]], faces: [{vertices: [1, 0, 3]}, {vertices: [2, 1, 3]}, {vertices: [0, 2, 3]}]} satisfies {positions: [number, number, number][]; faces: {vertices: [number, number, number]}[]};
+const figure = await createSculpt({mesh: tent}, {edit: lifts, levels: [0]}), lift: SculptStroke = {op: 'sculpt', brush: 'inflate', center: [0, .5, 0], radius: .2, strength: .25};
+const [plain] = await figure.cook();
+await figure.stroke(lift);
+const journal: SculptJournal = figure.journal(), [raised] = await figure.cook(), [remade] = await (await createSculpt({mesh: tent}, {edit: lifts, levels: [0], journal})).cook();
+assert.deepEqual([figure.document().positions[3], await figure.undo(), (await figure.cook())[0]?.sha256, remade?.sha256], [[0, .75, 0], lift, plain?.sha256, raised?.sha256]);
+assert.ok(raised && raised.sha256 !== plain?.sha256);
+assert.equal((await createAssetCatalog([{id: 'tent', ...raised, license: 'CC0-1.0', provenance: 'tools consumer'}])).metadata('tent')?.triangles, 3);
+
 console.log('Tools consumer: edited with no engine installed -> world -> inspected, contacts and time told -> replayed; divergence found at tick ' + parted?.tick +
-  '; the same module trusted and in a cell; module run replayed with no module; two instances of one prefab and a shared logic; surfaces, limbs and any volume asked about, from the installed package.');
+  '; the same module trusted and in a cell; module run replayed with no module; two instances of one prefab and a shared logic; surfaces, limbs and any volume asked about; a figure stroked, taken back and made again from its journal, from the installed package.');

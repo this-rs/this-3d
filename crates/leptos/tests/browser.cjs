@@ -246,6 +246,37 @@ async function assets(browser) {
   } finally { await page.close(); }
 }
 
+// A figure of two hundred thousand triangles that strokes made out of one of two thousand: six assets of one catalogue, drawn by
+// the three backends of a view, and by each as by the others.
+async function figure(browser) {
+  const {openEditor} = await import('../../../web/support/mesh-editor.mjs'), {cookFigure} = await import('../../../web/examples/detailed-figure/cook.mjs'), {alike} = await import('../../../web/examples/detailed-figure/alike.mjs');
+  const {portrait} = await import('../../../web/examples/detailed-figure/stage.mjs'), [width, height] = [360, 240], {kind, edit} = await openEditor(), started = Date.now(), {near} = await cookFigure(edit, ['near']), cooked = Date.now() - started;
+  const rows = near.parts.map(({bytes, sha256}, k) => ({id:'near-'+k, sha256, glb:Buffer.from(bytes).toString('base64')})), scene = portrait(rows.map(({id}) => id)), page = await browser.newPage({serviceWorkers:'block'}), errors = [];
+  try {
+    page.on('pageerror', e => errors.push(e.message));
+    await routeFiles(page);
+    await page.goto('https://scene.test/crates/leptos/examples/assets.html?witness');
+    await page.waitForFunction(() => window.witness);
+    const ask = (name, ...told) => page.evaluate(([name, told]) => window.witness[name](...told), [name, told]), drawn = {};
+    await ask('open', scene, width, height); await ask('admit', rows);
+    for (const [name, way, light] of [['rust', 'rust'], ['gpu', 'gpu'], ['traced', 'three', 'traced'], ['three', 'three', 'screen']]) {
+      // One ray for each pixel, whoever draws.
+      const {status, pixels} = await ask('draw', way, width, height, light, 1);
+      assert.equal(status, '', name);
+      drawn[name] = pixels;
+    }
+    assert.equal((await ask('close')).canvases, 0);
+    assert.deepEqual(errors, []);
+    const held = {};
+    // The shadows of the last are those of a map, where something close to what shades it may be lit.
+    for (const [name, most, share] of [['gpu', 1, 0], ['traced', 1, .0002], ['three', 8, .002]]) {
+      const {pixels, half, most99, beyond, aside} = held[name] = alike(drawn.rust, drawn[name], width, {from:3, to:3});
+      assert.ok(half <= 1 && most99 <= most && beyond <= share*pixels && aside > .05, `${name}: ${JSON.stringify(held[name])}`);
+    }
+    console.log(`Leptos, a figure of ${near.triangles} triangles in ${rows.length} assets, made by the ${kind} editor in ${cooked} ms, its document ${JSON.stringify(scene).length} characters: ${JSON.stringify(held)}`);
+  } finally { await page.close(); }
+}
+
 // A flag that Rust steps, dresses and draws beside its JavaScript twin: the same bits, and the same picture.
 async function lattice(browser) {
   const page = await browser.newPage({serviceWorkers:'block'});
@@ -396,6 +427,7 @@ async function main() {
     await check(browser,false);
     await samePicture(browser);
     await assets(browser);
+    await figure(browser);
     await lattice(browser);
     await liquid(browser);
     await benchmark(browser);

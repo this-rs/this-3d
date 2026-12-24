@@ -523,7 +523,8 @@ Subdivide or apply a bounded displacement brush in Rust/WASM, then cook the
 static candidate into approved GLB assets. The scene retains references, not
 inline geometry; the collider stays independent. See
 [the mesh authoring workflow](docs/mesh-authoring.md) for the API, budgets and
-browser witness.
+browser witness, and [a detailed figure](docs/detailed-figure.md) that goes from 2,006
+triangles to 200,832 by strokes, in a page whose world does not stop.
 
 ## Paired experiments
 

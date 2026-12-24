@@ -250,6 +250,10 @@
       "types": "./web/authoring/mesh-asset.d.ts",
       "import": "./web/authoring/mesh-asset.js"
     },
+    "./sculpt": {
+      "types": "./web/authoring/sculpt.d.ts",
+      "import": "./web/authoring/sculpt.js"
+    },
     "./assets/three": {
       "types": "./web/src/asset-three.d.ts",
       "import": "./web/src/asset-three.js"
