@@ -23298,6 +23298,34 @@
    "fails": [
     "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
    ]
+  },
+  {
+   "id": "load-report-kept-rounded",
+   "issue": 178,
+   "why": "A report that was kept passes for what it failed for.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "export const written=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isFinite(value)?String(value):value,1);",
+   "replace": "export const written=report=>readable(report);",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
+  },
+  {
+   "id": "load-figure-that-is-no-number-not-told",
+   "issue": 178,
+   "why": "A figure that cannot be is taken for one that was not measured, once it was written.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value==='string'&&NO_NUMBER.test(value)?'invalid':typeof value!=='number'",
+   "replace": "typeof value!=='number'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
   }
  ]
 }
