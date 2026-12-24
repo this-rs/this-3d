@@ -23,7 +23,7 @@ import {breathGlb, breathing, container, packedBytes} from '../test/fixtures/pac
 import {openDisplay, openEngine} from './support/engines.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), fixture = '/test/fixtures/level-pack.html';
-const allowed = path => path === fixture || path === '/authoring/level-pack-reader.js' ||
+const allowed = path => path === fixture || ['level-pack-reader', 'glb-expand', 'glb-file'].some(name => path === `/authoring/${name}.js`) ||
   /^\/(?:src\/[\w.-]+\.js|presentation\/[\w.-]+\.js|node_modules\/three\/(?:build|examples\/jsm)\/[\w./-]+\.js)$/.test(path) && !path.includes('..');
 // One centimetre per pixel. The orthographic frustum is given around the camera, which stands half a metre up.
 const WIDTH = 600, HEIGHT = 300, PIXELS_PER_METRE = 100, LEFT = -3, EYE = .5, TOP = EYE + 2;
@@ -125,6 +125,9 @@ async function witness(engine) {
     assert.deepEqual(shown.textures.map(({sha256, bytes, assets}) => ({sha256, bytes, assets})), offline.textures);
     assert.equal(shown.textures.length, 1);
     assert.deepEqual(shown.textures[0].assets, ['tile-a', 'tile-b'], 'one texture record serves both tiles');
+
+    // And a file that gltfpack packed is made plain by the page as by Node: the same bytes, whichever the engine, and so the same digest to approve.
+    for (const name of ['breath-cc', 'wave-cc']) assert.equal(await call('expand', Buffer.from(packedBytes(name)).toString('base64')), createHash('sha256').update((await expandGlb(packedBytes(name))).bytes).digest('hex'), name);
 
     // 2. The plate drawn in centimetres with Z up stands one metre wide and one metre tall, on the ground.
     covers(region(pixels, PLATE), rectangle(-.5, .5, 0, 1), 'imported plate');

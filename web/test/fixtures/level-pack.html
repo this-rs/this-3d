@@ -69,6 +69,11 @@ window.levelPack = {
       return {uploads, decoded: gl.decoded, textures: renderer.info.memory.textures};
     } finally { renderer.dispose(); renderer.forceContextLoss(); }
   },
+  /** A file that came packed, made plain here: what a host that wants a small download holds to the digest that it approved. */
+  async expand(packed) {
+    const {expandGlb} = await import('/authoring/glb-expand.js'), {bytes} = await expandGlb(Uint8Array.from(atob(packed), letter => letter.charCodeAt(0)));
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+  },
   /** The message of the refusal, or null when the pack loads. */
   async refusal(text, levelId, format) {
     try { await loadPackedLevel(text, levelId, {format}); return null; } catch (error) { return String(error.message); }
