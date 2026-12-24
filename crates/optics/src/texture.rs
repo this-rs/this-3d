@@ -9,6 +9,8 @@ use glam::DVec3 as V;
 use std::f64::consts::TAU;
 
 pub(crate) const SIZE: usize = 128;
+pub(crate) const MAX_BITMAP_SIDE: usize = 2048;
+pub(crate) const MAX_BITMAP_PIXELS: usize = 8 * 1024 * 1024;
 
 /// How a material reads a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -277,6 +279,15 @@ impl Texels {
     }
     pub fn pixels(&self) -> usize {
         self.bytes.len()
+    }
+    #[cfg(feature = "gpu")]
+    pub fn bitmap_descriptor(&self) -> [usize; 3] {
+        let usage = match self.usage {
+            Usage::Color => 0,
+            Usage::Data => 1,
+            Usage::Normal => 2,
+        };
+        [self.width, self.height, usage]
     }
     #[cfg(feature = "gpu")]
     pub fn is_bitmap(&self) -> bool {

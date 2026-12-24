@@ -22,8 +22,12 @@ uniform sampler2D raData;
   uniform sampler2D raMeshes;
   vec4 raPiece(int k) { return texelFetch(raMeshes, ivec2(k & 1023, k >> 10), 0); }
 #endif
-#ifdef RA_PATTERNS
+#if defined(RA_PATTERNS) && !defined(RA_BITMAP_ONLY)
   uniform sampler2DArray raPatterns;
+#endif
+#ifdef RA_BITMAPS
+  uniform sampler2DArray raBitmaps;
+  uniform int raBitmapInfo;
 #endif
 // Where the solids, the tree over them, the matters and the lamps start in 'raData', and the list of the clear solids.
 uniform ivec4 raFrom;
@@ -257,7 +261,26 @@ bool raMeet(RaSolid s, RaRay r, float low, float high, bool whole, inout RaHit h
 // What is said of a surface. 'glass' is the share of light that a clear body lets in.
 struct RaMatter { vec3 color, emission, absorbs, sheen; float metal, roughness, ior, glass, opacity, sheenRough, coat, coatRough; };
 #ifdef RA_PATTERNS
-vec4 raPattern(float layer, vec2 uv) { return texelFetch(raPatterns, ivec3(min(ivec2(fract(uv) * 128.), ivec2(127)), int(layer)), 0); }
+#ifdef RA_BITMAPS
+vec4 raBitmap(int layer, vec2 uv) {
+  ivec4 d = ivec4(raGet(raBitmapInfo + 2 * (layer - 1048576)));
+  ivec2 p = min(ivec2(fract(uv) * vec2(d.xy)), d.xy - 1);
+  int side = textureSize(raBitmaps, 0).x, pageSize = side * side;
+  int i = d.w + p.y * d.x + p.x;
+  int page = d.z + i / pageSize, k = i % pageSize;
+  return texelFetch(raBitmaps, ivec3(k % side, k / side, page), 0);
+}
+#endif
+vec4 raPattern(float layer, vec2 uv) {
+  #ifdef RA_BITMAP_ONLY
+    return raBitmap(int(layer), uv);
+  #else
+    #ifdef RA_BITMAPS
+      if (layer >= 1048576.) return raBitmap(int(layer), uv);
+    #endif
+    return texelFetch(raPatterns, ivec3(min(ivec2(fract(uv) * 128.), ivec2(127)), int(layer)), 0);
+  #endif
+}
 // A colour as light: the patterns that hold colours are stored as a screen shows them.
 vec4 raColour(float layer, vec2 uv) {
   vec4 c = raPattern(layer, uv);

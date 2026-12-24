@@ -2,7 +2,7 @@
 //! project wrote (`web/authoring/mesh-asset.js`), each under the digest that the host approved.
 use super::mesh::Source;
 use super::{Geometry, MeshCache};
-use crate::texture::{Texels, Usage};
+use crate::texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, Texels, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
@@ -14,8 +14,7 @@ const MAX_ASSETS: usize = 128;
 const MAX_VERTICES: usize = 120_000;
 const MAX_TRIANGLES: usize = 160_000;
 // Up to three distinct embedded PNG PBR roles; bound total retained decoded catalogue pixels.
-const MAX_IMAGE_SIDE: usize = 2048;
-const MAX_BITMAP_PIXELS: usize = 8 * 1024 * 1024;
+
 type Result<T> = std::result::Result<T, String>;
 
 /// One locally supplied GLB. The trusted host pins a SHA-256 independently of
@@ -394,7 +393,7 @@ fn bitmap(
     let w = u32::from_be_bytes(header[16..20].try_into().unwrap()) as usize;
     let h = u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize;
     ensure(
-        (1..=MAX_IMAGE_SIDE).contains(&w) && (1..=MAX_IMAGE_SIDE).contains(&h),
+        (1..=MAX_BITMAP_SIDE).contains(&w) && (1..=MAX_BITMAP_SIDE).contains(&h),
         "image dimensions exceed budget",
     )?;
     let pixels = w * h;
@@ -1063,30 +1062,38 @@ mod tests {
     }
 
     fn pbr_quad(hand: f32, normal_sample: [u8; 4]) -> Row {
+        pbr_maps(hand, Some(normal_sample))
+    }
+    fn pbr_maps(hand: f32, normal_sample: Option<[u8; 4]>) -> Row {
         let row = bitmap_quad(&[
             255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
         ]);
         let long = word(&row.2, 12).unwrap() as usize;
         let mut doc: Value = serde_json::from_slice(&row.2[20..20 + long]).unwrap();
         let mut bin = row.2[28 + long..].to_vec();
-        let at = bin.len();
-        for _ in 0..4 {
-            for v in [1_f32, 0., 0., hand] {
-                bin.extend(v.to_le_bytes());
+        if normal_sample.is_some() {
+            let at = bin.len();
+            for _ in 0..4 {
+                for v in [1_f32, 0., 0., hand] {
+                    bin.extend(v.to_le_bytes());
+                }
             }
+            let view = doc["bufferViews"].as_array().unwrap().len();
+            doc["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"buffer":0,"byteOffset":at,"byteLength":64,"target":34962}));
+            let tangent = doc["accessors"].as_array().unwrap().len();
+            doc["accessors"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
+            doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = tangent.into();
         }
-        let view = doc["bufferViews"].as_array().unwrap().len();
-        doc["bufferViews"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"buffer":0,"byteOffset":at,"byteLength":64,"target":34962}));
-        let tangent = doc["accessors"].as_array().unwrap().len();
-        doc["accessors"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"bufferView":view,"componentType":5126,"count":4,"type":"VEC4"}));
-        doc["meshes"][0]["primitives"][0]["attributes"]["TANGENT"] = tangent.into();
-        for (i, pixel) in [[13, 64, 192, 255], normal_sample].into_iter().enumerate() {
+        for (i, pixel) in std::iter::once([13, 64, 192, 255])
+            .chain(normal_sample)
+            .enumerate()
+        {
             let mut image = Vec::new();
             {
                 let mut encoder = png::Encoder::new(&mut image, 2, 2);
@@ -1117,7 +1124,9 @@ mod tests {
             json!({"index":1});
         doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"] = json!(0.5);
         doc["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.8);
-        doc["materials"][0]["normalTexture"] = json!({"index":2,"scale":0.75});
+        if normal_sample.is_some() {
+            doc["materials"][0]["normalTexture"] = json!({"index":2,"scale":0.75});
+        }
         doc["buffers"][0]["byteLength"] = bin.len().into();
         let mut text = doc.to_string().into_bytes();
         text.resize(text.len().next_multiple_of(4), b' ');
@@ -1337,19 +1346,105 @@ mod tests {
             guides(&input, Some(&uniform))
         );
         #[cfg(feature = "gpu")]
-        assert!(
-            crate::gpu::GpuScene::with_assets(
-                &input,
-                64,
-                64,
-                1,
-                0.,
-                &mut crate::gpu::Places::default(),
-                Some(&assets)
-            )
-            .err()
+        {
+            use crate::gpu::{GpuScene, Places, Texture, Uniform};
+            let gpu =
+                GpuScene::with_assets(&input, 64, 64, 1, 0., &mut Places::default(), Some(&assets))
+                    .unwrap();
+            let shader = gpu.fragment_shader();
+            assert!(shader.contains("#define RA_BITMAP_ONLY"));
+            let mut arrays = 0;
+            gpu.textures(|name, texture| {
+                if let ("raBitmaps", Texture::Layers { side, count, data }) = (name, texture) {
+                    arrays += 1;
+                    assert_eq!((side, count), (2, 1));
+                    assert_eq!(data, &pixels);
+                }
+                assert_ne!(name, "raPatterns");
+            });
+            assert_eq!(arrays, 1);
+            let mut info = None;
+            gpu.uniforms(|name, value| {
+                if let ("raBitmapInfo", Uniform::Int(i)) = (name, value) {
+                    info = Some(i as usize);
+                }
+            });
+            let info = 4 * info.unwrap();
+            gpu.textures(|name, texture| {
+                if let ("raData", Texture::Numbers { data, .. }) = (name, texture) {
+                    assert_eq!(&data[info..info + 8], &[2., 2., 0., 0., 0., 0., 0., 0.]);
+                }
+            });
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn native_gpu_bitmap_metallic_roughness_uses_one_linear_image_and_keeps_procedural_layer() {
+        use crate::gpu::{GpuScene, Places, Texture, Uniform};
+        let row = pbr_maps(-1., None);
+        let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+        let base = source(json!([{"id":"photo","asset":"bitmap"}]));
+        let mut doc: Value = serde_json::from_str(&base).unwrap();
+        doc["textures"] = json!([{"id":"solid","kind":"procedural","procedural":{"type":"solid","color":[1.,1.,1.]}}]);
+        doc["materials"]
+            .as_array_mut()
             .unwrap()
-            .contains("bitmap atlas")
+            .push(json!({"id":"pattern","baseColorTexture":"solid"}));
+        doc["nodes"].as_array_mut().unwrap().push(json!({"id":"z","primitive":{"kind":"sphere","radius":0.1},"position":[2,0,0],"material":"pattern"}));
+        let gpu = GpuScene::with_assets(
+            &doc.to_string(),
+            64,
+            64,
+            1,
+            0.,
+            &mut Places::default(),
+            Some(&assets),
+        )
+        .unwrap();
+        let shader = gpu.fragment_shader();
+        assert!(shader.contains("#define RA_BITMAPS\n"));
+        assert!(!shader.contains("#define RA_BITMAP_ONLY"));
+        let mut info = None;
+        gpu.uniforms(|name, value| {
+            if let ("raBitmapInfo", Uniform::Int(i)) = (name, value) {
+                info = Some(i as usize);
+            }
+        });
+        let k = 4 * info.unwrap();
+        let mut seen = (false, false, false);
+        gpu.textures(|name, texture| match (name, texture) {
+            ("raData", Texture::Numbers { data, .. }) => {
+                // Both MR slots use the same second descriptor/texture, not two copies.
+                assert_eq!(
+                    &data[k..k + 16],
+                    &[
+                        2., 2., 0., 0., 0., 0., 0., 0., 2., 2., 0., 4., 1., 0., 0., 0.
+                    ]
+                );
+                seen.0 = true;
+            }
+            ("raBitmaps", Texture::Layers { side, count, data }) => {
+                assert_eq!((side, count), (4, 1));
+                assert_eq!(&data[..16], &[255, 0, 0, 255].repeat(4));
+                assert_eq!(&data[16..32], &[13, 64, 192, 255].repeat(4));
+                assert!(data[32..].iter().all(|&v| v == 0));
+                seen.1 = true;
+            }
+            ("raPatterns", Texture::Layers { side, count, .. }) => {
+                assert_eq!((side, count), (128, 1));
+                seen.2 = true;
+            }
+            _ => {}
+        });
+        assert_eq!(seen, (true, true, true));
+        let normal =
+            PreparedStaticAssets::new(&records(&[pbr_quad(-1., [128, 128, 255, 255])])).unwrap();
+        assert!(
+            GpuScene::with_assets(&base, 64, 64, 1, 0., &mut Places::default(), Some(&normal))
+                .err()
+                .unwrap()
+                .contains("tangent frames")
         );
     }
 

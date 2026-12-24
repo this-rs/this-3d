@@ -108,6 +108,7 @@ struct Held {
     // What it holds. Often only one of them changes while dragging a lens or editing a surface.
     numbers: Vec<f32>,
     bytes: Vec<u8>,
+    layers_layout: Option<(u32, u32)>,
 }
 impl Held {
     fn new(gl: &Gl) -> Result<Self, String> {
@@ -116,6 +117,7 @@ impl Held {
             handle: gl.create_texture().ok_or("Texture WebGL indisponible.")?,
             numbers: Vec::new(),
             bytes: Vec::new(),
+            layers_layout: None,
         })
     }
 
@@ -157,7 +159,25 @@ impl Held {
                 self.numbers.clear();
                 self.numbers.extend_from_slice(data);
             }
-            Texture::Layers { side, count, data } if self.bytes != data => {
+            Texture::Layers { side, count, data }
+                if self.bytes != data || self.layers_layout != Some((side, count)) =>
+            {
+                let max = |kind| {
+                    gl.get_parameter(kind)
+                        .ok()
+                        .and_then(|v| v.as_f64())
+                        .ok_or("Limite WebGL indisponible.")
+                };
+                if f64::from(side) > max(Gl::MAX_TEXTURE_SIZE)?
+                    || f64::from(count) > max(Gl::MAX_ARRAY_TEXTURE_LAYERS)?
+                {
+                    return Err(
+                        "Dimensions de texture en couches non prises en charge par WebGL.".into(),
+                    );
+                }
+                if u64::from(side) * u64::from(side) * u64::from(count) * 4 != data.len() as u64 {
+                    return Err("Taille de texture en couches incohérente.".into());
+                }
                 gl.tex_image_3d_with_opt_u8_array(
                     target,
                     0,
@@ -171,8 +191,12 @@ impl Held {
                     Some(data),
                 )
                 .map_err(|_| "Texture en couches refusée par WebGL.")?;
+                if gl.get_error() != Gl::NO_ERROR {
+                    return Err("Téléversement de texture en couches refusé par WebGL.".into());
+                }
                 self.bytes.clear();
                 self.bytes.extend_from_slice(data);
+                self.layers_layout = Some((side, count));
             }
             _ => {}
         }
