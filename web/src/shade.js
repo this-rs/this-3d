@@ -21,15 +21,10 @@ float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowInte
   vec2 slope = vec2( x.z * y.y - y.z * x.y, y.z * x.x - x.z * y.x ) / turned, way = vec2( 1., 0. );
   slope *= shRise.x / max( length( slope ), shRise.x );
   #if SH_PLACES < 64
-    // A sharp edge is where the map tells it to half a part: a face is as much nearer to the lamp as half a part aside may be, or it
-    // would draw the creases of what is a little hollow and seen from both sides.
-    float aside = .5;
-    #ifndef DOUBLE_SIDED
-      // Of what shows its outside alone the map has the faces that look away from the lamp: this one, and those beside it, which
-      // are nearer to the lamp than its plane.
-      if ( turned < 0. ) aside = 2.;
-    #endif
-    p.z -= aside * max( length( slope ), 16. * shRise.y ) / shadowMapSize.x;
+    // A sharp edge is where the map tells it to half a part: a face is as much nearer to the lamp as half a part aside may be. It
+    // would draw the creases of what is a little hollow and seen from both sides, and be in the shade of those beside it where it
+    // looks away from the lamp.
+    p.z -= .5 * max( length( slope ), 16. * shRise.y ) / shadowMapSize.x;
   #endif
   for ( int k = 0; k < SH_PLACES; k ++ ) {
     float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / float( SH_PLACES ) );
@@ -51,8 +46,8 @@ export const changesOf = ({onBeforeCompile}) => given.get(onBeforeCompile) ?? on
  * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
  * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen.
  */
-export function castShadows(scene, {shadow: {mapSize}, userData: {soft}}, extent) {
-  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [(soft ? 20 : 1000) * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
+export function castShadows(scene, {userData: {soft}}, extent) {
+  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
