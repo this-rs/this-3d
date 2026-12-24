@@ -161,7 +161,7 @@ export function judge(report,{name,hardware,fixedAt,budget},{matches=false}={}){
     closest:checks.filter(({verdict})=>verdict==='within').map(({path,limit,value})=>({path,limit,value,share:limit?value/limit:0})).sort((a,b)=>b.share-a.share).slice(0,8)};
 }
 // What each fault is made to exceed: a gate that fails for something else has not seen it.
-const FAULTS={slow:/^(?:bodies|rigs|cells|worlds)\.[124]\.(?:tick|work)\.p(?:95|99)$/,kept:/^cycles\.(?:worlds|objectsGrowth|bufferGrowth|left\.(?:buffers|textures|programs|vertexArrays|bufferBytes))$/};
+const FAULTS={waiting:/^parallel\.share\.[24]$/,slow:/^(?:bodies|rigs|cells|worlds)\.[124]\.(?:tick|work)\.p(?:95|99)$/,kept:/^cycles\.(?:worlds|objectsGrowth|bufferGrowth|left\.(?:buffers|textures|programs|vertexArrays|bufferBytes))$/};
 /**
  * With what a command ends: 0 once each profile passes, 1 when one fails, 2 when one is not qualified, for want of a figure or
  * of the machine that it names. `elsewhere` looks for a failure alone, on whatever machine, and claims nothing. Without a

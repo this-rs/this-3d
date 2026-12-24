@@ -13,12 +13,12 @@ import {createSculpt} from '@this-rs/3d/sculpt';
 import {numbersOf, readGlb, writeGlb} from '../authoring/glb-file.js';
 import {loadAssetGlb} from '@this-rs/3d/assets/three';
 import {BLEND, CLIPS, HALF, MOST, RADIUS, RIG, WEIGHT_CURVE, bendAt, moved, tubeOf, weight} from '../support/bent-tube.mjs';
-import {openEditor} from '../support/mesh-editor.mjs';
+import {openEditor, readAnswer} from '../support/mesh-editor.mjs';
 import {leafAsset} from './fixtures/rig-glb.mjs';
 
 const {edit} = await openEditor(), sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const document = ({mesh, creases}) => ({...mesh, sharp_edges: creases.map(([a, b]) => [a, b, 255])});
-const ask = async (ops, body) => { const {mesh, journal} = JSON.parse(await edit(applyStackRequest(ops, {mesh: document(body)}))); return {mesh, journal}; };
+const ask = async (ops, body) => { const {mesh, journal} = readAnswer(await edit(applyStackRequest(ops, {mesh: document(body)}))); return {mesh, journal}; };
 const tube = (rows, more) => cookFigureGlb({mesh: tubeOf(rows, 16, more)}, {rig: RIG, clips: CLIPS, name: 'tube'}).bytes;
 const far = (a, b) => Math.hypot(...a.map((x, k) => x - b[k]));
 

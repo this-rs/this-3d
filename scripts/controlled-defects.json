@@ -20671,7 +20671,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -20739,7 +20739,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {

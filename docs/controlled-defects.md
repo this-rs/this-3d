@@ -25,7 +25,9 @@ The file is restored whatever happens. The script exits non-zero when a
 defect survives or when an entry no longer matches the source, so a
 refactoring that moves the guarded line has to move the entry with it.
 
-CI runs the whole list after the web tests.
+CI runs the whole list, each of six machines its part of it (`--part 1/6`): one after the
+other they take an hour and a half. A witness goes to one part with all of its defects, for it
+is run once untouched.
 
 ## What this is not
 

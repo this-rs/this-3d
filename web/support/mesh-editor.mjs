@@ -4,11 +4,13 @@ import {spawn} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
+/** What an editor answers with, read: bytes of JSON, whichever editor it is. */
+export const readAnswer = answer => JSON.parse(new TextDecoder().decode(answer));
 /** Runs the native editor at `path`: one process for each request. */
 export const nativeEditor = path => request => new Promise((done, fail) => {
   const child = spawn(path, [], {stdio: ['pipe', 'pipe', 'pipe']}), answer = [], wrong = [];
   child.stdout.on('data', chunk => answer.push(chunk)); child.stderr.on('data', chunk => wrong.push(chunk));
-  child.once('error', fail).once('close', code => code === 0 ? done(Buffer.concat(answer)) : fail(new Error(String(Buffer.concat(wrong)).trim() || path + ' ended with ' + code)));
+  child.once('error', fail).once('close', code => code === 0 ? done(new Uint8Array(Buffer.concat(answer))) : fail(new Error(String(Buffer.concat(wrong)).trim() || path + ' ended with ' + code)));
   child.stdin.on('error', () => {}).end(request);
 });
 const built = new URL('../examples/mesh-authoring/wasm/mesh_edit_bg.wasm', import.meta.url);
