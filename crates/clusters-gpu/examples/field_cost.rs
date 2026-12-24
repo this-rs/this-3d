@@ -171,8 +171,10 @@ fn main() {
             let bytes =
                 fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
             bytes
-                .chunks_exact(4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
                 .collect()
         })
         .collect();
@@ -355,8 +357,10 @@ fn main() {
             if set.is_some() {
                 let bytes = read(&device, &queue, &resolved);
                 let ticks: Vec<u64> = bytes
-                    .chunks_exact(8)
-                    .map(|b| u64::from_le_bytes(b.try_into().expect("eight")))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|b| u64::from_le_bytes(*b))
                     .collect();
                 for (i, pass) in passes.iter_mut().enumerate() {
                     let took = ticks[2 * i + 1].saturating_sub(ticks[2 * i]);

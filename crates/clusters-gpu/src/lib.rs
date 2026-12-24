@@ -860,8 +860,10 @@ impl Drawing {
     pub fn tell(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Told {
         let bytes = read(device, queue, &self.counts);
         let words: Vec<u32> = bytes
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
             .collect();
         let apart = whole(&self.frame["apart"]) as usize / 4;
         let slots = |name: &str| -> Vec<&[u32]> {
