@@ -61,19 +61,45 @@ fn looked_up(uv: vec2<f32>) -> vec4<f32> {
 }
 
 // How much of the sun gets to what is a pixel around a place, of three by three that were looked at.
+fn part_of_it(where_: texture_2d<f32>, pixel: vec2<i32>, place: vec2<f32>, put_: vec2<f32>) -> vec2<f32> {
+  let share = clamp(1.5 - abs(vec2<f32>(pixel) + 0.5 - put_ - place), vec2<f32>(0.0), vec2<f32>(1.0));
+  return vec2<f32>(textureLoad(where_, clamp(pixel, vec2<i32>(0), vec2<i32>(view.size) - 1), 0).x, 1.0) * share.x * share.y;
+}
 fn around(where_: texture_2d<f32>, place: vec2<f32>, put_: vec2<f32>) -> f32 {
-  let middle = floor(place + put_);
-  let last = vec2<i32>(view.size) - 1;
-  var sum = vec2<f32>(0.0);
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let pixel = vec2<i32>(middle) + vec2<i32>(x, y);
-      let off = abs(vec2<f32>(pixel) + 0.5 - put_ - place);
-      let share = clamp(1.5 - off, vec2<f32>(0.0), vec2<f32>(1.0));
-      sum += vec2<f32>(textureLoad(where_, clamp(pixel, vec2<i32>(0), last), 0).x, 1.0) * share.x * share.y;
-    }
-  }
+  let middle = vec2<i32>(floor(place + put_));
+  let sum = part_of_it(where_, middle + vec2<i32>(-1, -1), place, put_) + part_of_it(where_, middle + vec2<i32>(0, -1), place, put_)
+    + part_of_it(where_, middle + vec2<i32>(1, -1), place, put_) + part_of_it(where_, middle + vec2<i32>(-1, 0), place, put_)
+    + part_of_it(where_, middle, place, put_) + part_of_it(where_, middle + vec2<i32>(1, 0), place, put_)
+    + part_of_it(where_, middle + vec2<i32>(-1, 1), place, put_) + part_of_it(where_, middle + vec2<i32>(0, 1), place, put_)
+    + part_of_it(where_, middle + vec2<i32>(1, 1), place, put_);
   return sum.x / sum.y;
+}
+
+// What nine pixels tell of themselves: their light by how near they are; the mean of it and of its square, in brightness and differences
+// of colour; and which of them is the nearest to the eye.
+struct Nine {
+  sum: vec4<f32>,
+  mean: vec3<f32>,
+  square: vec3<f32>,
+  nearest: f32,
+  from_: vec2<i32>,
+}
+fn with_one(before: Nine, pixel_: vec2<i32>, place: vec2<f32>) -> Nine {
+  var nine = before;
+  let pixel = clamp(pixel_, vec2<i32>(0), vec2<i32>(view.size) - 1);
+  let c = nearer(textureLoad(light, pixel, 0).rgb);
+  let off = vec2<f32>(pixel) + 0.5 - view.aside.xy - place;
+  nine.sum += vec4<f32>(c, 1.0) * exp(-2.29 * dot(off, off));
+  let told = apart(c);
+  nine.mean += told;
+  nine.square += told * told;
+  // What moves is what is nearest: its edge moves with it.
+  let deep = textureLoad(depth, pixel, 0);
+  if (deep > nine.nearest) {
+    nine.nearest = deep;
+    nine.from_ = pixel;
+  }
+  return nine;
 }
 
 @fragment
@@ -86,44 +112,29 @@ fn steady(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   // Where this is among the places that were looked at in this frame: a pixel of it stands for its middle, less where it was put.
   let place = uv * inner;
   let put_ = view.aside.xy;
-  let middle = floor(place + put_);
-  var sum = vec4<f32>(0.0);
-  var own = vec3<f32>(0.0);
-  var beside = 0.0;
-  var mean = vec3<f32>(0.0);
-  var square = vec3<f32>(0.0);
-  var nearest = -1.0;
-  var from_ = vec2<i32>(middle);
-  let last = vec2<i32>(view.size) - 1;
-  for (var y = -1; y <= 1; y++) {
-    for (var x = -1; x <= 1; x++) {
-      let pixel = clamp(vec2<i32>(middle) + vec2<i32>(x, y), vec2<i32>(0), last);
-      let c = nearer(textureLoad(light, pixel, 0).rgb);
-      let off = vec2<f32>(pixel) + 0.5 - put_ - place;
-      sum += vec4<f32>(c, 1.0) * exp(-2.29 * dot(off, off));
-      if (x == 0 && y == 0) {
-        own = c;
-        // How much of the place that this pixel stands for the one that is drawn covers: all, if both are as large.
-        let far = max(abs(off.x), abs(off.y)) * f32(view.outer.x) / inner.x;
-        beside = clamp(2.0 - 2.0 * far, 0.1, 1.0);
-      }
-      let told = apart(c);
-      mean += told;
-      square += told * told;
-      // What moves is what is nearest: its edge moves with it.
-      let deep = textureLoad(depth, pixel, 0);
-      if (deep > nearest) {
-        nearest = deep;
-        from_ = pixel;
-      }
-    }
-  }
+  let middle = vec2<i32>(floor(place + put_));
+  // One after the other, and not in a loop, for the reason that `shade.wgsl` gives.
+  var nine = Nine(vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), -1.0, middle);
+  nine = with_one(nine, middle + vec2<i32>(-1, -1), place);
+  nine = with_one(nine, middle + vec2<i32>(0, -1), place);
+  nine = with_one(nine, middle + vec2<i32>(1, -1), place);
+  nine = with_one(nine, middle + vec2<i32>(-1, 0), place);
+  nine = with_one(nine, middle, place);
+  nine = with_one(nine, middle + vec2<i32>(1, 0), place);
+  nine = with_one(nine, middle + vec2<i32>(-1, 1), place);
+  nine = with_one(nine, middle + vec2<i32>(0, 1), place);
+  nine = with_one(nine, middle + vec2<i32>(1, 1), place);
   // What nobody has seen before is smoothed by what is beside it; later each of many places tells of itself.
-  let smoothed = sum.rgb / sum.a;
+  let smoothed = nine.sum.rgb / nine.sum.a;
   // Across a surface each pixel moves as itself: one beside it that is nearer goes further, and what is wrong by a hair is wrong by
   // a pixel after so many frames.
-  let own_ = clamp(vec2<i32>(middle), vec2<i32>(0), last);
-  if (nearest < 1.03 * textureLoad(depth, own_, 0)) {
+  let own_ = clamp(middle, vec2<i32>(0), vec2<i32>(view.size) - 1);
+  let own = nearer(textureLoad(light, own_, 0).rgb);
+  // How much of the place that this pixel stands for the one that is drawn covers: all, if both are as large.
+  let off = abs(vec2<f32>(own_) + 0.5 - put_ - place) * f32(view.outer.x) / inner.x;
+  let beside = clamp(2.0 - 2.0 * max(off.x, off.y), 0.1, 1.0);
+  var from_ = nine.from_;
+  if (nine.nearest < 1.03 * textureLoad(depth, own_, 0)) {
     from_ = own_;
   }
   let motion = textureLoad(moved, from_, 0).xy;
@@ -131,8 +142,8 @@ fn steady(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
   if (any(then_ <= vec2<f32>(0.0)) || any(then_ >= vec2<f32>(1.0)) || (view.flags & KNOWN) == 0u) {
     return vec4<f32>(back(smoothed), 1.0);
   }
-  mean /= 9.0;
-  let spread = sqrt(max(square / 9.0 - mean * mean, vec3<f32>(0.0)));
+  let mean = nine.mean / 9.0;
+  let spread = sqrt(max(nine.square / 9.0 - mean * mean, vec3<f32>(0.0)));
   let old = looked_up(then_);
   // What was seen there is believed as far as it could be among what is seen around it now.
   let speed = length(motion * vec2<f32>(view.outer));
