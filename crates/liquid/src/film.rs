@@ -162,10 +162,10 @@ impl Spec {
             slip: or("slip", 0.),
             inflow: or("inflow", 0.),
             tolerance: or("tolerance", 1e-3),
-            bed: source.get("bed").map(&each),
+            bed: source.get("bed").map(each),
             thickness: source
                 .get("thickness")
-                .map_or_else(|| vec![0.; nx * ny], &each),
+                .map_or_else(|| vec![0.; nx * ny], each),
             ..Spec::new(
                 nx,
                 ny,
