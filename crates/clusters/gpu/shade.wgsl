@@ -39,14 +39,30 @@ fn chance(k: u32) -> vec3<f32> {
   return vec3<f32>(vec3<u32>(h, h >> 8u, h >> 16u) & vec3<u32>(255u)) / 255.0;
 }
 
-// The corners of the triangle that is seen: x, y and w on the screen, and where they are in the world.
+// The corners of the triangle that is seen, one to a column: x, y and w on the screen, and where they are in the world. They are told
+// one by one, here and wherever a pixel looks at several things: a loop that nobody can undo keeps them in memory, and takes ten times
+// as long.
 struct Face {
-  clip: array<vec3<f32>, 3>,
-  world: array<vec3<f32>, 3>,
-  normal: array<vec3<f32>, 3>,
+  clip: mat3x3<f32>,
+  world: mat3x3<f32>,
+  normal: mat3x3<f32>,
   agree: vec3<f32>,
   // Where they are in the surface itself.
-  own: array<vec3<f32>, 3>,
+  own: mat3x3<f32>,
+}
+struct Corner {
+  clip: vec3<f32>,
+  world: vec3<f32>,
+  normal: vec3<f32>,
+  agree: f32,
+  own: vec3<f32>,
+}
+fn corner_told(it: Drawn, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
+  let spot = place_of(it, v);
+  let own = spot * step;
+  let look = first + v * looks;
+  let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
+  return Corner(vec4<f32>(spot, 1.0) * front, put(rows, own), normalize(across * unfolded(words[look])), f32(agree) / 255.0, own);
 }
 // The share that each corner has in a place of the screen, from where they are around it.
 fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
@@ -68,6 +84,14 @@ struct Spot {
   high: f32,
   slope: vec2<f32>,
   steep: f32,
+}
+// Four texels of a row: how much of their weight nothing is above; how much something is, and that by how far above it is.
+fn weighed(above: vec4<f32>, weight: vec4<f32>, slack: f32) -> vec3<f32> {
+  let dark = select(vec4<f32>(0.0), weight, above > vec4<f32>(slack));
+  return vec3<f32>(dot(weight - dark, vec4<f32>(1.0)), dot(dark, vec4<f32>(1.0)), dot(dark, above));
+}
+fn row_of(start: u32, heights: vec4<f32>, weight: vec4<f32>, slack: f32) -> vec3<f32> {
+  return weighed(vec4<f32>(high_of(atlas[start]), high_of(atlas[start + 1u]), high_of(atlas[start + 2u]), high_of(atlas[start + 3u])) - heights, weight, slack);
 }
 // Four by four texels of a level around it, by a weight that goes to nothing two texels away. In `x`, how many of them nothing is
 // above; in `y` and `z`, how much of the rest there is, and how far above it is.
@@ -91,15 +115,10 @@ fn looked_at(sun: Sun, level: u32, spot: Spot) -> vec4<f32> {
   let start = (held - 1u) * WIDE * WIDE + (u32(first.y) - 1u) * WIDE + u32(first.x) - 1u;
   // What casts the shadow and what is seen are both off by a little, each by its own.
   let slack = 1.5 * texel * spot.steep;
-  var sum = vec3<f32>(0.0);
-  for (var v = 0u; v < 4u; v++) {
-    for (var u = 0u; u < 4u; u++) {
-      let height = spot.high + dot(spot.slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part) * texel;
-      let above = high_of(atlas[start + v * WIDE + u]) - height;
-      let weight = x[u] * y[v];
-      sum += select(vec3<f32>(weight, 0.0, 0.0), vec3<f32>(0.0, weight, weight * above), above > slack);
-    }
-  }
+  let along = spot.high + spot.slope.x * texel * (vec4<f32>(0.0, 1.0, 2.0, 3.0) - 1.0 - part.x);
+  let down = spot.slope.y * texel * (vec4<f32>(0.0, 1.0, 2.0, 3.0) - 1.0 - part.y);
+  let sum = row_of(start, along + down.x, x * y.x, slack) + row_of(start + WIDE, along + down.y, x * y.y, slack)
+    + row_of(start + 2u * WIDE, along + down.z, x * y.z, slack) + row_of(start + 3u * WIDE, along + down.w, x * y.w, slack);
   return vec4<f32>(sum / 9.0, 1.0);
 }
 
@@ -162,6 +181,10 @@ struct Nook {
   plane: vec3<f32>,
   steep: f32,
 }
+fn row_by(start: u32, heights: vec4<f32>, weight: vec4<f32>, slack: f32) -> vec3<f32> {
+  let above = bitcast<vec4<f32>>(vec4<u32>(atlas[start], atlas[start + 1u], atlas[start + 2u], atlas[start + 3u])) - heights;
+  return weighed(above, weight, slack);
+}
 // Four by four texels of a level around it, as for the sun.
 fn looked_at_by(nook: Nook, level: u32) -> vec4<f32> {
   let wide = texels_of_lamp(level);
@@ -181,15 +204,10 @@ fn looked_at_by(nook: Nook, level: u32) -> vec4<f32> {
   let slope = nook.plane.xy * 2.0 / wide;
   // What casts the shadow and what is seen are both off by a little: a texel and a half, and as much more as the face leans.
   let slack = near * 3.0 / wide * nook.steep;
-  var sum = vec3<f32>(0.0);
-  for (var v = 0u; v < 4u; v++) {
-    for (var u = 0u; u < 4u; u++) {
-      let height = near + dot(slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part);
-      let above = bitcast<f32>(atlas[start + v * WIDE + u]) - height;
-      let weight = x[u] * y[v];
-      sum += select(vec3<f32>(weight, 0.0, 0.0), vec3<f32>(0.0, weight, weight * above), above > slack);
-    }
-  }
+  let along = near + slope.x * (vec4<f32>(0.0, 1.0, 2.0, 3.0) - 1.0 - part.x);
+  let down = slope.y * (vec4<f32>(0.0, 1.0, 2.0, 3.0) - 1.0 - part.y);
+  let sum = row_by(start, along + down.x, x * y.x, slack) + row_by(start + WIDE, along + down.y, x * y.y, slack)
+    + row_by(start + 2u * WIDE, along + down.z, x * y.z, slack) + row_by(start + 3u * WIDE, along + down.w, x * y.w, slack);
   return vec4<f32>(sum / 9.0, 1.0);
 }
 
@@ -263,17 +281,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
   let looks = select(1u, 2u, mesh.uv_step > 0.0);
   let first = looks_of(it);
-  var face: Face;
-  for (var k = 0u; k < 3u; k++) {
-    let v = corner_of(it, who & 127u, k);
-    let spot = place_of(it, v);
-    face.own[k] = spot * mesh.step;
-    face.world[k] = put(rows, face.own[k]);
-    face.clip[k] = vec4<f32>(spot, 1.0) * front;
-    let look = first + v * looks;
-    face.normal[k] = normalize(across * unfolded(words[look]));
-    face.agree[k] = f32(select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u) / 255.0;
-  }
+  let a = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 0u));
+  let b = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 1u));
+  let c = corner_told(it, mesh.step, rows, front, across, first, looks, corner_of(it, who & 127u, 2u));
+  let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), mat3x3<f32>(a.normal, b.normal, c.normal),
+    vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.own, b.own, c.own));
   let step = 2.0 / vec2<f32>(view.size);
   let place = at.xy * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let part = shares(face, place);
