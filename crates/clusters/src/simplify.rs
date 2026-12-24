@@ -4,20 +4,15 @@
 //! triangle that stands for them: how far the surface is from where it was is measured at them, not guessed.
 use crate::cluster::{Table, edge};
 use crate::geometry::{P, add, by, cross, dot, length, nearest, sub, unit};
+use crate::weld::Vertices;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-/// What the vertices of a surface are, and which of them stand at one place.
+/// The vertices that there are, and the grid that every place is on.
 pub struct Points<'a> {
-    pub positions: &'a [P],
-    pub normals: &'a [P],
-    pub uvs: &'a [[f32; 2]],
-    /// For each vertex, the first that stands where it does.
-    pub place: &'a [u32],
-    pub materials: &'a [u16],
+    pub vertices: &'a Vertices,
     /// The first so many are of the source; the others were made.
     pub source: u32,
-    /// The grid that every place is on.
     pub step: f32,
 }
 
@@ -278,18 +273,18 @@ impl<'a> Piece<'a> {
         let mut places: Table<u32, u32> = Table::default();
         let (mut who, mut at, mut p, mut kind) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         // Near nought there are more numbers to tell places by.
-        let zero = points.positions[triangles[0][0] as usize];
+        let zero = points.vertices.positions[triangles[0][0] as usize];
         let corners: Vec<[u32; 3]> = triangles
             .iter()
             .map(|corners| {
                 corners.map(|v| {
                     *names.entry(v).or_insert_with(|| {
-                        let place = points.place[v as usize];
+                        let place = points.vertices.place[v as usize];
                         let here = *places
                             .entry(place)
                             .and_modify(|here| kind[*here as usize] |= SEAM)
                             .or_insert_with(|| {
-                                p.push(sub(points.positions[place as usize], zero));
+                                p.push(sub(points.vertices.positions[place as usize], zero));
                                 kind.push(if locked(place) { STILL } else { 0 });
                                 p.len() as u32 - 1
                             });
@@ -324,9 +319,9 @@ impl<'a> Piece<'a> {
         }
         let mut piece = Self {
             points,
-            lit: who.iter().map(|&v| points.normals[v as usize]).collect(),
-            uv: who.iter().map(|&v| points.uvs[v as usize]).collect(),
-            material: who.iter().map(|&v| points.materials[v as usize]).collect(),
+            lit: who.iter().map(|&v| points.vertices.normals[v as usize]).collect(),
+            uv: who.iter().map(|&v| points.vertices.uvs[v as usize]).collect(),
+            material: who.iter().map(|&v| points.vertices.materials[v as usize]).collect(),
             who,
             at,
             zero,
@@ -419,7 +414,7 @@ impl<'a> Piece<'a> {
     fn witness(&mut self, v: u32) -> u32 {
         self.next.push(NONE);
         self.hung.push(v);
-        self.spots.push(sub(self.points.positions[v as usize], self.zero));
+        self.spots.push(sub(self.points.vertices.positions[v as usize], self.zero));
         self.next.len() as u32 - 1
     }
 
@@ -862,7 +857,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
         far: 0.,
         bent: 0.,
     };
-    let base = piece.points.positions.len() as u32;
+    let base = piece.points.vertices.positions.len() as u32;
     let mut names = vec![NONE; piece.who.len()];
     let (mut sum, mut many) = (0., 0.);
     for f in 0..piece.corners.len() {
@@ -899,7 +894,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
             let normal = unit([0, 1, 2].map(|k| {
                 lit[0][k] * share[0] + lit[1][k] * share[1] + lit[2][k] * share[2]
             }));
-            let turn = 2. * (1. - dot(normal, piece.points.normals[v as usize])).max(0.);
+            let turn = 2. * (1. - dot(normal, piece.points.vertices.normals[v as usize])).max(0.);
             sum += turn * area;
             many += 1.;
             w = piece.next[w as usize];

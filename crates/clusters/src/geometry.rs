@@ -136,3 +136,40 @@ pub fn nearest(p: P, [a, b, c]: [P; 3]) -> ([f32; 3], f32) {
     let (v, w) = (vb / whole, vc / whole);
     told(1. - v - w, v, w)
 }
+
+/// A box along the axes.
+#[derive(Clone, Copy, Debug)]
+pub struct Box3 {
+    pub low: P,
+    pub high: P,
+}
+impl Box3 {
+    pub const NONE: Self = Self {
+        low: [f32::INFINITY; 3],
+        high: [f32::NEG_INFINITY; 3],
+    };
+    pub fn and(mut self, other: &Self) -> Self {
+        for k in 0..3 {
+            self.low[k] = self.low[k].min(other.low[k]);
+            self.high[k] = self.high[k].max(other.high[k]);
+        }
+        self
+    }
+    pub fn point(self, p: P) -> Self {
+        self.and(&Self { low: p, high: p })
+    }
+    /// Its middle, and how far it goes from there. Nothing stands out of it for having been rounded.
+    pub fn middle(&self) -> (P, P) {
+        let center = [0, 1, 2].map(|k| (self.low[k] + self.high[k]) * 0.5);
+        let half = [0, 1, 2].map(|k| {
+            let half = (self.high[k] - center[k]).max(center[k] - self.low[k]);
+            half.next_up()
+        });
+        (center, half)
+    }
+    /// What makes its longest side as long as 21 bits can tell.
+    pub fn scale(&self) -> f32 {
+        let across = (0..3).fold(0_f32, |m, k| m.max(self.high[k] - self.low[k]));
+        if across > 0. { 2_097_151. / across } else { 0. }
+    }
+}

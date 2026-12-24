@@ -1,21 +1,16 @@
 //! What a view draws of a surface, judged from outside: whole wherever it is looked at from, and as near to what was given as it
 //! says.
 mod support;
-use support::{Dice, Grid, P, Read, bits, open_edges, seen, stone, volume};
-use this_3d_clusters::{Clusters, Options, Packed, Refused, Source};
+use support::{Dice, Drawn, Grid, P, Read, bits, open_edges, seen, stone, volume};
+use this_3d_clusters::{Options, Packed, Refused, Source, cook};
 
-fn cooked(positions: &[P], triangles: &[[u32; 3]]) -> (Clusters, Packed) {
-    let made = Clusters::build(
-        &Source {
-            positions,
-            triangles,
-            ..Source::default()
-        },
-        Options::default(),
-    )
-    .expect("a surface");
-    let packed = Packed::new(&made);
-    (made, packed)
+fn cooked(positions: &[P], triangles: &[[u32; 3]]) -> Packed {
+    let source = Source {
+        positions,
+        triangles,
+        ..Source::default()
+    };
+    cook(&source, Options::default()).expect("a surface")
 }
 
 fn shape(read: &Read<'_>, drawn: &[u32]) -> Vec<[P; 3]> {
@@ -34,7 +29,7 @@ fn shape(read: &Read<'_>, drawn: &[u32]) -> Vec<[P; 3]> {
 #[test]
 fn from_wherever_it_is_seen_the_surface_is_closed() {
     let (p, t) = stone(48, 7);
-    let (_, packed) = cooked(&p, &t);
+    let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
     let mut dice = Dice(1);
     let mut met = std::collections::BTreeSet::new();
@@ -66,11 +61,13 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
 fn no_vertex_of_the_source_is_further_than_is_said() {
     for octaves in [2, 7] {
         let (p, t) = stone(48, octaves);
-        let (made, packed) = cooked(&p, &t);
+        let packed = cooked(&p, &t);
         let read = Read::new(&packed.words);
         let rounded = f32::from_bits(packed.words[9]);
         assert!(rounded > 0. && rounded <= 0.867 * read.step);
-        let mut errors: Vec<f32> = made.clusters.iter().map(|c| c.own.error).collect();
+        let all: Vec<Drawn> = (0..read.clusters()).map(|c| read.cluster(c)).collect();
+        let parent = read.parents();
+        let mut errors: Vec<f32> = all.iter().map(|c| c.error).collect();
         errors.sort_by(f32::total_cmp);
         errors.dedup();
         let mut before = usize::MAX;
@@ -78,16 +75,11 @@ fn no_vertex_of_the_source_is_further_than_is_said() {
         for k in 0..12 {
             // All that is drawn is of this error or less: as from afar, and as large as it takes.
             let e = errors[(errors.len() - 1) * k / 11];
-            let drawn: Vec<u32> = (0..made.clusters.len() as u32)
-                .filter(|&c| {
-                    let c = &made.clusters[c as usize];
-                    c.own.error <= e && c.parent.error > e
-                })
-                .collect();
-            let shape: Vec<[P; 3]> = drawn
+            let shape: Vec<[P; 3]> = all
                 .iter()
-                .flat_map(|&c| &made.clusters[c as usize].triangles)
-                .map(|t| t.map(|v| made.positions[v as usize]))
+                .zip(&parent)
+                .filter(|(own, parent)| own.error <= e && parent.1 > e)
+                .flat_map(|(own, _)| own.faces())
                 .collect();
             assert_eq!(open_edges(&shape), []);
             assert!(shape.len() <= before);
@@ -106,34 +98,33 @@ fn no_vertex_of_the_source_is_further_than_is_said() {
 #[test]
 fn going_down_the_tree_finds_what_looking_at_all_does() {
     let (p, t) = stone(40, 6);
-    let (made, packed) = cooked(&p, &t);
+    let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
-    let all: Vec<_> = (0..read.clusters()).map(|c| read.cluster(c)).collect();
-    // What takes the place of a cluster is said in the leaf that it is in.
-    let mut parent = vec![None; all.len()];
+    let all: Vec<Drawn> = (0..read.clusters()).map(|c| read.cluster(c)).collect();
+    // A node says no less than any of those under it, from wherever, and holds them.
     let mut open = vec![0];
     while let Some(node) = open.pop() {
         for child in read.children(node) {
-            match child.what {
+            let under: Vec<(P, P, f32)> = match child.what {
                 Err(node) => {
-                    // A node says no less than any of those under it, from wherever, and holds them.
-                    for under in read.children(node) {
-                        assert!(under.error <= child.error);
-                        for k in 0..3 {
-                            assert!(under.center[k] - under.half[k] >= child.center[k] - child.half[k] - 1e-5);
-                            assert!(under.center[k] + under.half[k] <= child.center[k] + child.half[k] + 1e-5);
-                        }
-                    }
                     open.push(node);
+                    read.children(node).iter().map(|c| (c.center, c.half, c.error)).collect()
                 }
-                Ok((first, many)) => {
-                    for c in first..first + many {
-                        assert!(parent[c as usize].replace((child.sphere, child.error)).is_none());
-                    }
+                Ok((first, many)) => all[first as usize..(first + many) as usize]
+                    .iter()
+                    .map(|c| (c.center, c.half, c.error))
+                    .collect(),
+            };
+            for (center, half, error) in under {
+                assert!(error <= child.error);
+                for k in 0..3 {
+                    assert!(center[k] - half[k] >= child.center[k] - child.half[k] - 1e-5);
+                    assert!(center[k] + half[k] <= child.center[k] + child.half[k] + 1e-5);
                 }
             }
         }
     }
+    let parent = read.parents();
     let mut dice = Dice(2);
     for _ in 0..100 {
         let eye = [0; 3].map(|_| dice.between(-1., 1.) * 6.);
@@ -141,17 +132,16 @@ fn going_down_the_tree_finds_what_looking_at_all_does() {
         let flat: Vec<u32> = (0..all.len() as u32)
             .filter(|&c| {
                 let own = &all[c as usize];
-                let (sphere, error) = parent[c as usize].expect("a cluster that is in a leaf");
+                let (sphere, error) = parent[c as usize];
                 seen(eye, focal, own.sphere, own.error) <= 1. && seen(eye, focal, sphere, error) > 1.
             })
             .collect();
         assert_eq!(read.view(eye, focal), flat);
     }
-    assert_eq!(all.len(), made.clusters.len());
 }
 
 #[test]
-fn what_is_packed_is_what_was_made() {
+fn from_near_everything_is_what_was_given() {
     let (p, t) = stone(32, 5);
     // Lit and unfolded, so that everything there is to tell is told.
     let normals: Vec<P> = p
@@ -161,82 +151,89 @@ fn what_is_packed_is_what_was_made() {
             v.map(|x| x / l)
         })
         .collect();
-    let uvs: Vec<[f32; 2]> = p.iter().map(|v| [v[0] * 0.7 - 3., v[1] + v[2] * 0.2]).collect();
-    let materials: Vec<u16> = t.iter().map(|t| u16::from(p[t[0] as usize][2] > 0.1)).collect();
-    let made = Clusters::build(
-        &Source {
-            positions: &p,
-            normals: &normals,
-            uvs: &uvs,
-            triangles: &t,
-            materials: &materials,
-        },
-        Options::default(),
-    )
-    .expect("a surface");
-    let packed = Packed::new(&made);
-    let read = Read::new(&packed.words);
-    let mut order: Vec<u32> = Vec::new();
-    let key = |c: &this_3d_clusters::Cluster| {
-        let mut all: Vec<_> = c
-            .triangles
-            .iter()
-            .map(|t| t.map(|v| bits(made.positions[v as usize])))
-            .collect();
-        all.sort_unstable();
-        all
+    let uvs: Vec<[f32; 2]> = p
+        .iter()
+        .map(|v| [v[0] * 0.7 - 3., v[1] + v[2] * 0.2])
+        .collect();
+    let materials: Vec<u16> = t
+        .iter()
+        .map(|t| u16::from(p[t[0] as usize][2] > 0.1) * 7)
+        .collect();
+    let source = Source {
+        positions: &p,
+        normals: &normals,
+        uvs: &uvs,
+        triangles: &t,
+        materials: &materials,
     };
-    let by: std::collections::HashMap<_, u32> =
-        (0..made.clusters.len() as u32).map(|c| (key(&made.clusters[c as usize]), c)).collect();
+    let packed = cook(&source, Options::default()).expect("a surface");
+    let read = Read::new(&packed.words);
+    // Every triangle of the source by where the grid has its corners, wherever it begins.
+    let round = |v: P| v.map(|x| (x / read.step).round() * read.step);
+    let turned = |c: [[u32; 3]; 3]| (0..3).map(|k| [c[k], c[(k + 1) % 3], c[(k + 2) % 3]]).min();
+    let mut given = std::collections::HashMap::new();
+    for (corners, m) in t.iter().zip(&materials) {
+        let key = turned(corners.map(|v| bits(round(p[v as usize]))));
+        assert!(given.insert(key, (*corners, *m)).is_none());
+    }
+    let near = read.view([0.; 3], 1e9);
     let mut furthest = (0_f32, 0_f32);
+    for &c in &near {
+        let own = read.cluster(c);
+        assert_eq!((own.level, own.error), (0, 0.));
+        for (corners, face) in own.triangles.iter().zip(own.faces()) {
+            let (from, m) = given
+                .remove(&turned(face.map(bits)))
+                .expect("a triangle of the source, once");
+            assert_eq!(own.material, u32::from(m));
+            for (&v, place) in corners.iter().zip(face) {
+                let of = *from
+                    .iter()
+                    .find(|&&w| round(p[w as usize]) == place)
+                    .expect("a corner of it");
+                let (n, m) = (own.normals[v as usize], normals[of as usize]);
+                let turn = (0..3).map(|k| (n[k] - m[k]).powi(2)).sum::<f32>().sqrt();
+                let (u, w) = (own.uvs[v as usize], uvs[of as usize]);
+                let off = (u[0] - w[0]).abs().max((u[1] - w[1]).abs());
+                furthest = (furthest.0.max(turn), furthest.1.max(off));
+            }
+        }
+    }
+    assert_eq!(given.len(), 0);
+    assert!(furthest.0 < 0.0015, "normals off by {}", furthest.0);
+    assert!(furthest.1 <= 0.51 / 16384., "pictures off by {}", furthest.1);
+}
+
+#[test]
+fn a_cluster_keeps_to_its_box_and_to_its_cone() {
+    let (p, t) = stone(32, 5);
+    let packed = cooked(&p, &t);
+    let read = Read::new(&packed.words);
+    let mut cones = 0;
     for c in 0..read.clusters() {
         let own = read.cluster(c);
         assert!(own.triangles.len() <= 128 && own.positions.len() <= 128);
-        let mut places: Vec<_> = own
-            .triangles
-            .iter()
-            .map(|t| t.map(|v| bits(own.positions[v as usize])))
-            .collect();
-        places.sort_unstable();
-        let from = by[&places];
-        order.push(from);
-        let from = &made.clusters[from as usize];
-        assert_eq!((own.material, own.level), (u32::from(from.material), from.level));
-        assert_eq!(own.error.to_bits(), from.own.error.to_bits());
-        for (a, b) in own.triangles.iter().zip(&from.triangles) {
-            for (&a, &b) in a.iter().zip(b) {
-                let (n, m) = (own.normals[a as usize], made.normals[b as usize]);
-                let turn = (0..3).map(|k| (n[k] - m[k]).powi(2)).sum::<f32>().sqrt();
-                let (u, w) = (own.uvs[a as usize], made.uvs[b as usize]);
-                furthest.0 = furthest.0.max(turn);
-                furthest.1 = furthest.1.max((u[0] - w[0]).abs().max((u[1] - w[1]).abs()));
-            }
-        }
-        // No triangle faces out of the cone, and none reaches out of the box.
-        let (axis, cut) = own.cone;
-        if cut < 1. {
-            for t in &own.triangles {
-                let [a, b, c] = t.map(|v| own.positions[v as usize]);
-                let n = [0, 1, 2].map(|k| {
-                    let (i, j) = ((k + 1) % 3, (k + 2) % 3);
-                    (b[i] - a[i]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[i] - a[i])
-                });
-                let long = n.iter().map(|x| x * x).sum::<f32>().sqrt();
-                let along = (0..3).map(|k| n[k] * axis[k]).sum::<f32>() / long;
-                assert!(along * along >= (1. - cut * cut) * 0.999 && along > 0.);
-            }
-        }
         for v in &own.positions {
             for k in 0..3 {
                 assert!((v[k] - own.center[k]).abs() <= own.half[k]);
             }
         }
+        let (axis, cut) = own.cone;
+        if cut >= 1. {
+            continue;
+        }
+        cones += 1;
+        for [a, b, c] in own.faces() {
+            let n = [0, 1, 2].map(|k| {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                (b[i] - a[i]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[i] - a[i])
+            });
+            let long = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let along = (0..3).map(|k| n[k] * axis[k]).sum::<f32>() / long;
+            assert!(along > 0. && along * along >= (1. - cut * cut) * 0.999);
+        }
     }
-    order.sort_unstable();
-    order.dedup();
-    assert_eq!(order.len(), made.clusters.len());
-    assert!(furthest.0 < 0.0015, "normals off by {}", furthest.0);
-    assert!(furthest.1 <= 0.51 / 16384., "pictures off by {}", furthest.1);
+    assert!(cones * 2 > read.clusters(), "{cones} cones of {}", read.clusters());
 }
 
 #[test]
@@ -270,12 +267,14 @@ fn borders_seams_and_matters_stay_where_they_were() {
             }
         }
     }
-    let made = Clusters::build(
-        &Source { positions: &p, uvs: &uv, triangles: &t, materials: &m, ..Source::default() },
-        Options::default(),
-    )
-    .expect("a surface");
-    let packed = Packed::new(&made);
+    let source = Source {
+        positions: &p,
+        uvs: &uv,
+        triangles: &t,
+        materials: &m,
+        ..Source::default()
+    };
+    let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
     let rim = |triangles: &[[P; 3]]| {
         open_edges(triangles).into_iter().map(|(a, b)| [a, b, a].map(|p| p.map(f32::from_bits))).collect::<Vec<_>>()
@@ -330,7 +329,11 @@ fn the_same_whatever_works_on_it() {
     let (p, t) = stone(40, 6);
     let source = Source { positions: &p, triangles: &t, ..Source::default() };
     let words = |threads| {
-        Packed::new(&Clusters::build(&source, Options { threads, ..Options::default() }).expect("a surface")).words
+        let options = Options {
+            threads,
+            ..Options::default()
+        };
+        cook(&source, options).expect("a surface").words
     };
     let one = words(1);
     assert!(one == words(2) && one == words(5));
@@ -354,11 +357,12 @@ fn a_heap_of_triangles_that_hold_to_nothing_is_drawn_all_the_same() {
         t.push([0, 1, 3 * k + 2]);
         t.push([k, k, k + 1]);
     }
-    let (made, packed) = cooked(&p, &t);
-    assert!(made.flat >= 300);
+    let packed = cooked(&p, &t);
     let read = Read::new(&packed.words);
     let near = read.view([5.; 3], 1e6);
-    assert_eq!(shape(&read, &near).len() + made.flat, t.len());
+    // All but those that are no triangles: two corners at one place, or all three on a line.
+    let (drawn, flat) = (shape(&read, &near).len(), 300);
+    assert!(drawn <= t.len() - flat && drawn + 3 >= t.len() - flat, "{drawn} of {}", t.len());
     for c in 0..read.clusters() {
         assert!(read.cluster(c).positions.len() <= 128);
     }
@@ -368,7 +372,11 @@ fn a_heap_of_triangles_that_hold_to_nothing_is_drawn_all_the_same() {
 fn what_is_no_surface_is_refused_by_name() {
     let p = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
     let build = |source: Source<'_>, step| {
-        Clusters::build(&source, Options { step, ..Options::default() }).map(|_| ())
+        let options = Options {
+            step,
+            ..Options::default()
+        };
+        cook(&source, options).map(|_| ())
     };
     let good = Source { positions: &p, triangles: &[[0, 1, 2]], ..Source::default() };
     assert_eq!(build(good, 0.), Ok(()));

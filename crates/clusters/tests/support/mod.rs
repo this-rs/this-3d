@@ -234,6 +234,13 @@ pub struct Child {
     pub what: Result<(u32, u32), u32>,
 }
 
+impl Drawn {
+    pub fn faces(&self) -> impl Iterator<Item = [P; 3]> + '_ {
+        let at = |v: u32| self.positions[v as usize];
+        self.triangles.iter().map(move |t| t.map(at))
+    }
+}
+
 /// How large an error looks from `eye`, in pixels, for a view that shows one of size 1 at distance 1 in `focal` of them.
 pub fn seen(eye: P, focal: f32, sphere: (P, f32), error: f32) -> f32 {
     let to = sub(sphere.0, eye);
@@ -359,6 +366,32 @@ impl<'a> Read<'a> {
             normals,
             uvs,
         }
+    }
+    /// What would take the place of each cluster, by the leaf that has it.
+    pub fn parents(&self) -> Vec<((P, f32), f32)> {
+        let mut out = vec![None; self.clusters() as usize];
+        let mut open = vec![0];
+        while let Some(node) = open.pop() {
+            for child in self.children(node) {
+                match child.what {
+                    Err(node) => open.push(node),
+                    Ok((first, many)) => {
+                        for c in first..first + many {
+                            let told = out[c as usize].replace((child.sphere, child.error));
+                            assert!(told.is_none(), "a cluster that is in two leaves");
+                            // The cluster names the leaf too.
+                            let leaf = self.words[self.words[4] as usize + c as usize * 16 + 15];
+                            let at = (self.words[2] + leaf) as usize;
+                            assert_eq!(self.f(at + 3).to_bits(), child.error.to_bits());
+                            assert_eq!(self.words[at + 7] & ((1 << 27) - 1), first);
+                        }
+                    }
+                }
+            }
+        }
+        out.into_iter()
+            .map(|told| told.expect("a cluster that is in a leaf"))
+            .collect()
     }
     /// What a view draws, found from the first node down.
     pub fn view(&self, eye: P, focal: f32) -> Vec<u32> {

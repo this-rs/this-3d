@@ -1,8 +1,8 @@
 //! What is drawn, as it is told to a graphics processor: numbers of 32 bits that are loaded as they stand, whoever loads them.
 //! `docs/virtual-geometry.md` says what each is.
-use crate::build::{Clusters, Told};
-use crate::cluster::morton;
-use crate::geometry::{P, Sphere, cross, dot, sub, unit};
+use crate::cluster::{Table, morton};
+use crate::cook::Told;
+use crate::geometry::{Box3, P, Sphere, cross, dot, sub, unit};
 
 /// `CLUS`, and the edition of what follows.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"CLUS");
@@ -15,38 +15,6 @@ pub const CHILD: usize = 12;
 pub const CLUSTER: usize = 16;
 /// How deep the tree may be: a view goes down one step after the other, so many at the most.
 pub const DEEPEST: u32 = 12;
-
-#[derive(Clone, Copy, Debug)]
-struct Box3 {
-    low: P,
-    high: P,
-}
-impl Box3 {
-    const NONE: Self = Self {
-        low: [f32::INFINITY; 3],
-        high: [f32::NEG_INFINITY; 3],
-    };
-    fn and(mut self, other: &Self) -> Self {
-        for k in 0..3 {
-            self.low[k] = self.low[k].min(other.low[k]);
-            self.high[k] = self.high[k].max(other.high[k]);
-        }
-        self
-    }
-    fn point(self, p: P) -> Self {
-        self.and(&Self { low: p, high: p })
-    }
-    /// Its middle, and how far it goes from there.
-    fn middle(&self) -> (P, P) {
-        let center = [0, 1, 2].map(|k| (self.low[k] + self.high[k]) * 0.5);
-        let half = [0, 1, 2].map(|k| {
-            let half = (self.high[k] - center[k]).max(center[k] - self.low[k]);
-            // Nothing is to stand out of it for having been rounded.
-            half.next_up()
-        });
-        (center, half)
-    }
-}
 
 /// A child: where it is, when it is worth a look, and what it is.
 #[derive(Clone, Copy, Debug)]
@@ -144,12 +112,115 @@ fn bits(most: u32) -> u32 {
     32 - most.leading_zeros()
 }
 
+/// A cluster as it is kept until all are there.
+pub struct Cluster {
+    bounds: Box3,
+    own: Told,
+    parent: Told,
+    level: u32,
+    material: u16,
+    /// In how many bits its corners, places and looks are told, and those.
+    how: u32,
+    cone: u32,
+    geometry: Box<[u32]>,
+}
+
+/// The finest that a picture of 4096 across needs: a quarter of its points.
+const UV_STEP: f32 = 1. / 16384.;
+
+/// The corners, the places and the looks of a cluster, one after the other.
+pub fn tell(
+    triangles: &[[u32; 3]],
+    vertex: impl Fn(u32) -> (P, P, [f32; 2]),
+    step: f32,
+    textured: bool,
+    (own, parent, level, material): (Told, Told, u32, u16),
+) -> Cluster {
+    // Vertices in the order in which they are met.
+    let mut names: Vec<u32> = Vec::with_capacity(128);
+    let mut bytes: Vec<u8> = Vec::with_capacity(3 * 128 + 4);
+    let mut known: Table<u32, u8> = Table::default();
+    for &v in triangles.iter().flatten() {
+        bytes.push(*known.entry(v).or_insert_with(|| {
+            names.push(v);
+            names.len() as u8 - 1
+        }));
+    }
+    let told: Vec<(P, P, [f32; 2])> = names.iter().map(|&v| vertex(v)).collect();
+    let bounds = told.iter().fold(Box3::NONE, |held, v| held.point(v.0));
+    let place = |p: P| [0, 1, 2].map(|k| ((p[k] - bounds.low[k]) / step).round() as u32);
+    let wide = place(bounds.high).map(bits);
+    let long = wide.iter().sum::<u32>() > 32;
+    let mut out = Vec::with_capacity(3 * 128 / 4 + 4 * names.len() + 2);
+    let uv = |v: [f32; 2]| v.map(|x| (x / UV_STEP).round() as i32);
+    let mut low = [0; 2];
+    if textured {
+        low = told.iter().fold([i32::MAX; 2], |m, v| {
+            let t = uv(v.2);
+            [m[0].min(t[0]), m[1].min(t[1])]
+        });
+        out.extend(low.map(|x| x as u32));
+    }
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    out.extend(
+        bytes
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+    );
+    for v in &told {
+        let p = place(v.0).map(u64::from);
+        let told = p[0] | (p[1] << wide[0]) | (p[2] << (wide[0] + wide[1]));
+        out.push(told as u32);
+        if long {
+            out.push((told >> 32) as u32);
+        }
+    }
+    for v in &told {
+        let normal = fold(v.1);
+        if textured {
+            // A picture that is repeated more often than this tells within one cluster is told as well as it can be.
+            let t = uv(v.2);
+            let [a, b] =
+                [0, 1].map(|k| u64::from((t[k].wrapping_sub(low[k]) as u32).min((1 << 21) - 1)));
+            let told = u64::from(normal) | (a << 22) | (b << 43);
+            out.push(told as u32);
+            out.push((told >> 32) as u32);
+        } else {
+            out.push(normal);
+        }
+    }
+    let faces: Vec<P> = triangles
+        .iter()
+        .map(|corners| {
+            let [a, b, c] = corners.map(|v| told[usize::from(known[&v])].0);
+            unit(cross(sub(b, a), sub(c, a)))
+        })
+        .collect();
+    let (axis, cut) = cone(&faces);
+    Cluster {
+        bounds,
+        own,
+        parent,
+        level,
+        material,
+        how: (triangles.len() as u32 - 1)
+            | ((names.len() as u32 - 1) << 7)
+            | (wide[0] << 14)
+            | (wide[1] << 19)
+            | (wide[2] << 24)
+            | (u32::from(long) << 29),
+        cone: cone_bits(axis, cut),
+        geometry: out.into(),
+    }
+}
+
 /// The surface, ready to be drawn.
 #[derive(Clone, Debug)]
 pub struct Packed {
     pub words: Vec<u32>,
 }
 
+/// Where the nodes, the clusters and their geometry are among the words.
 pub struct Parts {
     pub nodes: std::ops::Range<usize>,
     pub clusters: std::ops::Range<usize>,
@@ -157,155 +228,6 @@ pub struct Parts {
 }
 
 impl Packed {
-    pub fn new(from: &Clusters) -> Self {
-        let step = from.step;
-        let textured = from.uvs.iter().any(|uv| *uv != [0.; 2]);
-        // The finest that a picture of 4096 across needs: a quarter of its points.
-        let uv_step = 1. / 16384_f32;
-        let bounds: Vec<Box3> = from
-            .clusters
-            .iter()
-            .map(|c| {
-                c.triangles
-                    .iter()
-                    .flatten()
-                    .fold(Box3::NONE, |b, &v| b.point(from.positions[v as usize]))
-            })
-            .collect();
-        // Those that are drawn from far come first; of a level, those that are near one another are.
-        let of_group: Vec<Box3> = from
-            .groups
-            .iter()
-            .map(|g| g.iter().fold(Box3::NONE, |b, &c| b.and(&bounds[c as usize])))
-            .collect();
-        let whole = of_group.iter().fold(Box3::NONE, Box3::and);
-        let across = (0..3).fold(0_f32, |m, k| m.max(whole.high[k] - whole.low[k]));
-        let scale = if across > 0. { 2_097_151. / across } else { 0. };
-        let level = |g: usize| from.clusters[from.groups[g][0] as usize].level;
-        let mut order: Vec<(u32, u64, u32)> = (0..from.groups.len())
-            .map(|g| {
-                let (center, _) = of_group[g].middle();
-                (level(g), morton(center, whole.low, scale), g as u32)
-            })
-            .collect();
-        order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-        // A leaf for each group, then nodes over them, one level of detail after the other, and one node over all.
-        let mut nodes: Vec<Vec<Child>> = vec![Vec::new()];
-        let mut roots = Vec::new();
-        let mut at = 0;
-        for same in order.chunk_by(|a, b| a.0 == b.0) {
-            let leaves = same
-                .iter()
-                .flat_map(|&(_, _, g)| {
-                    let group = &from.groups[g as usize];
-                    let first = at;
-                    at += group.len() as u32;
-                    // A leaf tells of sixteen at the most.
-                    group.chunks(16).enumerate().map(move |(k, part)| (first + 16 * k as u32, g, part))
-                })
-                .map(|(first, _, part)| Child {
-                    bounds: part.iter().fold(Box3::NONE, |b, &c| b.and(&bounds[c as usize])),
-                    told: from.clusters[part[0] as usize].parent,
-                    what: LEAF | ((part.len() as u32 - 1) << MANY) | first,
-                })
-                .collect();
-            roots.push(over(leaves, &mut nodes));
-        }
-        // The first node is where every view begins.
-        while roots.len() > WIDE {
-            roots = roots
-                .chunks(WIDE)
-                .map(|some| if some.len() == 1 { some[0] } else { node(some.to_vec(), &mut nodes) })
-                .collect();
-        }
-        nodes[0] = roots;
-        let deep = depth(&nodes, 0);
-        // Where it is said what would take the place of each cluster: in the leaf that has it.
-        let mut leaf = vec![0; from.clusters.len()];
-        for (n, held) in nodes.iter().enumerate() {
-            for (k, child) in held.iter().enumerate().filter(|(_, child)| child.what & LEAF != 0) {
-                let first = (child.what & ((1 << MANY) - 1)) as usize;
-                let many = ((child.what & !LEAF) >> MANY) as usize + 1;
-                leaf[first..first + many].fill(((n * WIDE + k) * CHILD) as u32);
-            }
-        }
-
-        let mut geometry = Vec::new();
-        let mut clusters = Vec::with_capacity(from.clusters.len() * CLUSTER);
-        for &(_, _, g) in &order {
-            for &c in &from.groups[g as usize] {
-                let held = &from.clusters[c as usize];
-                let offset = geometry.len() as u32;
-                let packed = tell(from, c, &bounds[c as usize], step, textured.then_some(uv_step), &mut geometry);
-                let (center, half) = bounds[c as usize].middle();
-                let own = &held.own;
-                clusters.extend(center.map(f32::to_bits));
-                clusters.push(own.error.to_bits());
-                clusters.extend(half.map(f32::to_bits));
-                clusters.push(offset);
-                clusters.extend(own.sphere.center.map(f32::to_bits));
-                clusters.push(own.sphere.radius.to_bits());
-                clusters.push(packed);
-                let faces: Vec<P> = held
-                    .triangles
-                    .iter()
-                    .map(|t| {
-                        let [a, b, c] = t.map(|v| from.positions[v as usize]);
-                        unit(cross(sub(b, a), sub(c, a)))
-                    })
-                    .collect();
-                let (axis, cut) = cone(&faces);
-                clusters.push(cone_bits(axis, cut));
-                clusters.push(u32::from(held.material) | (held.level << 16));
-                clusters.push(leaf[clusters.len() / CLUSTER]);
-            }
-        }
-        let (center, half) = whole.middle();
-        let ball = Sphere::around(
-            from.clusters
-                .iter()
-                .filter(|c| c.level == 0)
-                .flat_map(|c| &c.triangles)
-                .flatten()
-                .map(|&v| from.positions[v as usize]),
-        );
-        let children: usize = nodes.len() * WIDE;
-        let mut words = vec![0; HEAD];
-        let parts = [
-            HEAD as u32,
-            nodes.len() as u32,
-            (HEAD + children * CHILD) as u32,
-            from.clusters.len() as u32,
-            (HEAD + children * CHILD + clusters.len()) as u32,
-            geometry.len() as u32,
-        ];
-        words[0] = MAGIC;
-        words[1] = EDITION;
-        words[2..8].copy_from_slice(&parts);
-        words[8] = step.to_bits();
-        words[9] = from.rounded.to_bits();
-        words[10] = if textured { uv_step.to_bits() } else { 0 };
-        words[11] = deep;
-        words[12] = from.levels;
-        words[13] = from.given as u32;
-        words[14] = from.clusters.iter().map(|c| c.triangles.len() as u32).sum();
-        words[15] = 1 + u32::from(from.clusters.iter().map(|c| c.material).max().unwrap_or(0));
-        words[16..19].copy_from_slice(&center.map(f32::to_bits));
-        words[20..23].copy_from_slice(&half.map(f32::to_bits));
-        words[24..27].copy_from_slice(&ball.center.map(f32::to_bits));
-        words[27] = ball.radius.to_bits();
-        for held in &nodes {
-            for child in held {
-                child.write(&mut words);
-            }
-            // A child that is not there is worth no look, from wherever.
-            words.extend(std::iter::repeat_n(0, (WIDE - held.len()) * CHILD));
-        }
-        words.extend(clusters);
-        words.extend(geometry);
-        Self { words }
-    }
-
     pub fn parts(&self) -> Parts {
         let w = |k: usize| self.words[k] as usize;
         Parts {
@@ -318,6 +240,123 @@ impl Packed {
     pub fn bytes(&self) -> Vec<u8> {
         self.words.iter().flat_map(|w| w.to_le_bytes()).collect()
     }
+}
+
+/// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry.
+pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured: bool, given: usize) -> Packed {
+    groups.retain(|held| !held.is_empty());
+    let bounds = |held: &[Cluster]| held.iter().fold(Box3::NONE, |b, c| b.and(&c.bounds));
+    let whole = groups.iter().fold(Box3::NONE, |b, held| b.and(&bounds(held)));
+    let scale = whole.scale();
+    // Those that are drawn from far come first; of a level, those that are near one another are.
+    let mut order: Vec<(u32, u64, u32)> = groups
+        .iter()
+        .zip(0..)
+        .map(|(held, g)| {
+            let (center, _) = bounds(held).middle();
+            let level = held.iter().map(|c| c.level).max().unwrap_or(0);
+            (level, morton(center, whole.low, scale), g)
+        })
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    // A leaf for each group, then nodes over them, one level of detail after the other, and one node over all.
+    let mut nodes: Vec<Vec<Child>> = vec![Vec::new()];
+    let mut roots = Vec::new();
+    let mut first = 0;
+    for same in order.chunk_by(|a, b| a.0 == b.0) {
+        let mut leaves = Vec::with_capacity(same.len());
+        for &(_, _, g) in same {
+            // A leaf tells of sixteen at the most.
+            for part in groups[g as usize].chunks(16) {
+                leaves.push(Child {
+                    bounds: bounds(part),
+                    told: part[0].parent,
+                    what: LEAF | ((part.len() as u32 - 1) << MANY) | first,
+                });
+                first += part.len() as u32;
+            }
+        }
+        roots.push(over(leaves, &mut nodes));
+    }
+    // The first node is where every view begins.
+    while roots.len() > WIDE {
+        roots = roots
+            .chunks(WIDE)
+            .map(|some| if some.len() == 1 { some[0] } else { node(some.to_vec(), &mut nodes) })
+            .collect();
+    }
+    nodes[0] = roots;
+    let deep = depth(&nodes, 0);
+    // Where it is said what would take the place of each cluster: in the leaf that has it.
+    let many = first as usize;
+    let mut leaf = vec![0; many];
+    for (n, held) in nodes.iter().enumerate() {
+        for (k, child) in held.iter().enumerate().filter(|(_, child)| child.what & LEAF != 0) {
+            let first = (child.what & ((1 << MANY) - 1)) as usize;
+            let many = ((child.what & !LEAF) >> MANY) as usize + 1;
+            leaf[first..first + many].fill(((n * WIDE + k) * CHILD) as u32);
+        }
+    }
+    let all = || groups.iter().flatten();
+    let geometry: usize = all().map(|c| c.geometry.len()).sum();
+    let children = nodes.len() * WIDE * CHILD;
+    let clusters = HEAD + children;
+    let mut words = Vec::with_capacity(clusters + many * CLUSTER + geometry);
+    words.resize(HEAD, 0);
+    words[..16].copy_from_slice(&[
+        MAGIC,
+        EDITION,
+        HEAD as u32,
+        nodes.len() as u32,
+        clusters as u32,
+        many as u32,
+        (clusters + many * CLUSTER) as u32,
+        geometry as u32,
+        step.to_bits(),
+        rounded.to_bits(),
+        if textured { UV_STEP.to_bits() } else { 0 },
+        deep,
+        1 + all().map(|c| c.level).max().unwrap_or(0),
+        given as u32,
+        all().map(|c| (c.how & 127) + 1).sum(),
+        1 + u32::from(all().map(|c| c.material).max().unwrap_or(0)),
+    ]);
+    let (center, half) = whole.middle();
+    let radius = half.iter().map(|x| x * x).sum::<f32>().sqrt().next_up();
+    words[16..19].copy_from_slice(&center.map(f32::to_bits));
+    words[19] = radius.to_bits();
+    words[20..23].copy_from_slice(&half.map(f32::to_bits));
+    for held in &nodes {
+        for child in held {
+            child.write(&mut words);
+        }
+        // A child that is not there is worth no look, from wherever.
+        words.extend(std::iter::repeat_n(0, (WIDE - held.len()) * CHILD));
+    }
+    let mut offset = 0;
+    for (cluster, leaf) in order.iter().flat_map(|&(_, _, g)| &groups[g as usize]).zip(leaf) {
+        let (center, half) = cluster.bounds.middle();
+        words.extend(center.map(f32::to_bits));
+        words.push(cluster.own.error.to_bits());
+        words.extend(half.map(f32::to_bits));
+        words.push(offset);
+        words.extend(cluster.own.sphere.center.map(f32::to_bits));
+        words.push(cluster.own.sphere.radius.to_bits());
+        words.extend([
+            cluster.how,
+            cluster.cone,
+            u32::from(cluster.material) | (cluster.level << 16),
+            leaf,
+        ]);
+        offset += cluster.geometry.len() as u32;
+    }
+    // What is written is let go: it is never held twice.
+    for &(_, _, g) in &order {
+        for cluster in std::mem::take(&mut groups[g as usize]) {
+            words.extend_from_slice(&cluster.geometry);
+        }
+    }
+    Packed { words }
 }
 
 fn depth(nodes: &[Vec<Child>], from: u32) -> u32 {
@@ -385,80 +424,4 @@ fn over(mut held: Vec<Child>, nodes: &mut Vec<Vec<Child>>) -> Child {
         .map(|&(from, to)| over(held[from..to].to_vec(), nodes))
         .collect();
     node(children, nodes)
-}
-
-/// The corners, the places and the looks of a cluster, one after the other. What comes back is how they are told.
-fn tell(
-    from: &Clusters,
-    c: u32,
-    bounds: &Box3,
-    step: f32,
-    uv_step: Option<f32>,
-    out: &mut Vec<u32>,
-) -> u32 {
-    let triangles = &from.clusters[c as usize].triangles;
-    // Vertices in the order in which they are met.
-    let mut names: Vec<(u32, u32)> = Vec::new();
-    let mut own = Vec::with_capacity(triangles.len());
-    let mut known = std::collections::HashMap::new();
-    for t in triangles {
-        own.push(t.map(|v| {
-            *known.entry(v).or_insert_with(|| {
-                names.push((v, 0));
-                names.len() as u32 - 1
-            })
-        }));
-    }
-    let place = |v: u32| {
-        [0, 1, 2].map(|k| ((from.positions[v as usize][k] - bounds.low[k]) / step).round() as u32)
-    };
-    let most = names.iter().fold([0; 3], |m, &(v, _)| {
-        let p = place(v);
-        [0, 1, 2].map(|k| m[k].max(p[k]))
-    });
-    let wide = most.map(bits);
-    let long = wide.iter().sum::<u32>() > 32;
-    let uvs = uv_step.map(|step| {
-        let told = move |v: u32| from.uvs[v as usize].map(|x| (x / step).round() as i32);
-        let low = names.iter().fold([i32::MAX; 2], |m, &(v, _)| {
-            let t = told(v);
-            [m[0].min(t[0]), m[1].min(t[1])]
-        });
-        (low, move |v: u32| {
-            let t = told(v);
-            // Pictures that are repeated more often than this within one cluster are told as well as that allows.
-            [0, 1].map(|k| (t[k].wrapping_sub(low[k]) as u32).min((1 << 21) - 1))
-        })
-    });
-    if let Some((low, _)) = &uvs {
-        out.extend(low.map(|x| x as u32));
-    }
-    let mut bytes = own.iter().flatten().map(|&v| v as u8).collect::<Vec<_>>();
-    bytes.resize(bytes.len().next_multiple_of(4), 0);
-    out.extend(bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])));
-    for &(v, _) in &names {
-        let p = place(v);
-        let told = u64::from(p[0]) | (u64::from(p[1]) << wide[0]) | (u64::from(p[2]) << (wide[0] + wide[1]));
-        out.push(told as u32);
-        if long {
-            out.push((told >> 32) as u32);
-        }
-    }
-    for &(v, _) in &names {
-        let normal = fold(from.normals[v as usize]);
-        if let Some((_, uv)) = &uvs {
-            let [a, b] = uv(v);
-            let told = u64::from(normal) | (u64::from(a) << 22) | (u64::from(b) << 43);
-            out.push(told as u32);
-            out.push((told >> 32) as u32);
-        } else {
-            out.push(normal);
-        }
-    }
-    (triangles.len() as u32 - 1)
-        | ((names.len() as u32 - 1) << 7)
-        | (wide[0] << 14)
-        | (wide[1] << 19)
-        | (wide[2] << 24)
-        | (u32::from(long) << 29)
 }

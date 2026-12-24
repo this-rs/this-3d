@@ -1,7 +1,7 @@
 //! A field of boulders, ready to be looked at: a billion triangles stand in it, ten million of them unlike one another.
 //! `cargo run --release -p this-3d-clusters --example field -- folder [unique, in millions]`
 use std::{fs, path::Path, time::Instant};
-use this_3d_clusters::{Clusters, Options, Packed, Source};
+use this_3d_clusters::{Options, Source, cook};
 
 type P = [f32; 3];
 
@@ -175,7 +175,7 @@ fn main() {
         let (p, t) = if k == 0 { land((each / 2.).sqrt() as usize) } else { boulder((each / 12.).sqrt() as usize, k as f32) };
         let start = Instant::now();
         let source = Source { positions: &p, triangles: &t, ..Source::default() };
-        let packed = Packed::new(&Clusters::build(&source, Options::default()).expect("a surface"));
+        let packed = cook(&source, Options::default()).expect("a surface");
         let name = if k == 0 { "ground.clus".to_string() } else { format!("boulder-{k}.clus") };
         let bytes = packed.bytes();
         fs::write(folder.join(&name), &bytes).expect("a place to write");
