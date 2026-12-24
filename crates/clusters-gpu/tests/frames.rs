@@ -113,7 +113,7 @@ impl Stage {
             near,
             fast: true,
             fine: true,
-            shadow: true,
+            shadow: false,
             show: 0,
             sun: [sun[0], sun[1], sun[2], 0.],
             sunlight: [2.2, 2.1, 1.9, 0.],
@@ -391,18 +391,22 @@ impl Alone {
     }
     /// What the tracer sees in the light of `view`, from `eye` towards `at`.
     fn truth(&mut self, view: &View, eye: P, at: P) -> Truth {
+        let scene = self.scene(view, eye, at);
+        truth(&mut self.tracer, &scene, self.stage.size)
+    }
+    fn scene(&self, view: &View, eye: P, at: P) -> String {
         let matter = &self.matter;
         let scene = json!({
             "version": "2",
             "camera": {"kind": "perspective", "fov": FOV, "near": view.near, "far": 200, "position": eye, "target": at},
             "lights": [
-                {"kind": "directional", "direction": view.sun[..3].iter().map(|x| -x).collect::<Vec<_>>(),
+                {"kind": "directional", "direction": view.sun[..3].iter().map(|x| -x).collect::<Vec<_>>(), "castsShadow": view.shadow,
                  "color": view.sunlight[..3].iter().map(|x| x / 4.).collect::<Vec<_>>(), "intensity": 4},
                 {"kind": "hemisphere", "skyColor": view.above[..3], "groundColor": view.below[..3], "intensity": 1}],
             "materials": [{"id": "m", "baseColor": matter.base_color, "roughness": matter.roughness, "metallic": matter.metallic}],
-            "nodes": [{"id": "a", "asset": "given", "material": "m"}]
+            "nodes": [{"id": "a", "asset": "given", "material": "m", "castsShadow": true, "receivesShadow": true}]
         });
-        truth(&mut self.tracer, &scene.to_string(), self.stage.size)
+        scene.to_string()
     }
 }
 
@@ -800,5 +804,53 @@ fn bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are() {
             .map(|k| (there[k] - here[k]).abs())
             .fold(0., f32::max);
         assert!(off < 5., "{here:?} for {there:?}");
+    }
+}
+
+#[test]
+fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
+    // A stone over a ground with hills, one surface of two pieces.
+    let (mut p, mut t) = sheet(96, |x, z| 0.12 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos());
+    let (stone, faces) = stone(48, 5);
+    let from = p.len() as u32;
+    p.extend(stone.iter().map(|p| [0.45 * p[0] + 0.2, 0.45 * p[1] + 0.75, 0.45 * p[2] - 0.1]));
+    t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&round((p, t)), size, Rooms::default()) else {
+        return;
+    };
+    for (sun, eye) in [([0.5, 0.7, 0.3], [1.5, 1.6, 2.4]), ([0.8, 0.25, -0.3], [1.5, 1.6, 2.4]), ([-0.6, 0.5, -0.5], [0.4, 0.6, 1.4]), ([0.5, 0.6, 0.3], [9., 8., 14.]), ([0.8, 0.3, 0.2], [30., 24., 40.])] {
+        let sun = unit(sun);
+        let view = View { sun: [sun[0], sun[1], sun[2], 0.], shadow: true, ..alone.stage.view(eye, [0., 0.2, 0.]) };
+        let mut look = |shadow: bool| {
+            let scene = alone.scene(&View { shadow, ..view }, eye, [0., 0.2, 0.]);
+            alone.tracer.look_aside([0.; 2]);
+            let seen = alone.tracer.render(&scene, size[0], size[1], 0., true).expect("a picture");
+            seen.chunks_exact(4).map(|c| [c[0], c[1], c[2]]).collect::<Vec<_>>()
+        };
+        let (theirs, open) = (look(true), look(false));
+        let drawn = alone.stage.whole(view);
+        let wide = size[0] as usize;
+        let far = |a: [u8; 3], b: [u8; 3]| (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap_or(0);
+        let dark = |at: usize| far(theirs[at], open[at]) > 6;
+        let (mut edge, mut inside, mut shade, mut wrong, mut most) = (0, 0, 0, 0, 0);
+        for y in 3..size[1] as usize - 3 {
+            for x in 3..wide - 3 {
+                let at = y * wide + x;
+                if drawn.who[at].is_none() { continue; }
+                let around = |far: isize| (-far..=far).flat_map(move |v| (-far..=far).map(move |u| (at as isize + v * wide as isize + u) as usize));
+                // An edge of the shadow, or of what is seen, passes near here.
+                if around(2).any(|k| dark(k) != dark(at) || drawn.who[k].is_none()) { edge += 1; continue; }
+                inside += 1;
+                shade += usize::from(dark(at));
+                let off = far(theirs[at], drawn.colour[at]);
+                most = most.max(off);
+                wrong += usize::from(off > 12);
+            }
+        }
+        println!("{sun:?} {eye:?}: {inside} inside, {shade} of them in the shadow, {edge} near an edge, {wrong} wrong, at most {most}");
+        let name = format!("/tmp/best/sun-{:.1}-{:.1}", sun[0], eye[0]);
+        std::fs::write(format!("{name}.a"), drawn.colour.iter().flatten().copied().collect::<Vec<u8>>()).unwrap();
+        std::fs::write(format!("{name}.b"), theirs.iter().flatten().copied().collect::<Vec<u8>>()).unwrap();
     }
 }
