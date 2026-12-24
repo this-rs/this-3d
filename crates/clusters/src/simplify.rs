@@ -26,17 +26,21 @@ pub struct Made {
     pub material: u16,
 }
 
-/// How much a bend of the light counts, as a distance: that of the bend times that of the triangle that is lit by it.
-pub const BENT: f32 = 0.5;
+/// How much light that falls otherwise than on the source counts, as a distance: how far normals turn, as an angle, times how
+/// large the triangles are that do not show it, times this. A pixel of it is what a picture of the whole surface has too, with
+/// one place looked at in each pixel (`crates/clusters-gpu/tests/frames.rs`).
+const LIT: f32 = 2.;
+/// And how much it weighs in which two vertices become one.
+const BENT: f32 = 0.5;
 pub struct Reduced {
     /// Vertices of before, and those of `made` after them.
     pub triangles: Vec<[u32; 3]>,
     pub made: Vec<Made>,
     /// `(triangle, vertex of the source)`: who is hung over which.
     pub hung: Vec<(u32, u32)>,
-    /// The furthest that any witness is from the surface that stands for it, and how badly that is lit, as a distance.
+    /// The furthest that any witness is from the surface that stands for it, and how far that is lit otherwise, as a distance.
     pub far: f32,
-    pub bent: f32,
+    pub lit: f32,
 }
 
 const NONE: u32 = u32::MAX;
@@ -864,7 +868,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
         made: Vec::new(),
         hung: Vec::new(),
         far: 0.,
-        bent: 0.,
+        lit: 0.,
     };
     let base = piece.points.vertices.positions.len() as u32;
     let mut names = vec![NONE; piece.who.len()];
@@ -912,7 +916,7 @@ fn finish(piece: &Piece<'_>) -> Reduced {
     }
     out.far = out.far.sqrt();
     if many > 0. {
-        out.bent = BENT * (sum / many as f32).sqrt();
+        out.lit = LIT * (sum / many as f32).sqrt();
     }
     out
 }

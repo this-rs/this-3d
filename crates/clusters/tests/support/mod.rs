@@ -214,7 +214,9 @@ pub struct Read<'a> {
 pub struct Drawn {
     pub center: P,
     pub half: P,
-    pub error: f32,
+    /// How far its places are off, and its light.
+    pub far: f32,
+    pub lit: f32,
     pub sphere: (P, f32),
     pub cone: (P, f32),
     pub material: u32,
@@ -232,7 +234,8 @@ pub struct Drawn {
 pub struct Child {
     pub center: P,
     pub half: P,
-    pub error: f32,
+    pub far: f32,
+    pub lit: f32,
     pub sphere: (P, f32),
     /// Clusters: the first, and how many; or a node.
     pub what: Result<(u32, u32), u32>,
@@ -269,6 +272,15 @@ impl<'a> Read<'a> {
     fn f(&self, at: usize) -> f32 {
         f32::from_bits(self.words[at])
     }
+    fn off(&self, at: usize) -> (f32, f32) {
+        let long = |short: u32| match short {
+            0 => 0.,
+            0xffff => f32::INFINITY,
+            _ => f32::from_bits((short + (125 << 11)) << 12) * self.step,
+        };
+        let told = self.words[at];
+        (long(told & 0xffff), long(told >> 16))
+    }
     pub fn children(&self, node: u32) -> Vec<Child> {
         (0..8)
             .map(|k| self.words[2] as usize + (node as usize * 8 + k) * 12)
@@ -277,7 +289,8 @@ impl<'a> Read<'a> {
                 let what = self.words[at + 7];
                 Child {
                     center: self.p(at),
-                    error: self.f(at + 3),
+                    far: self.off(at + 3).0,
+                    lit: self.off(at + 3).1,
                     half: self.p(at + 4),
                     sphere: (self.p(at + 8), self.f(at + 11)),
                     what: if what >> 31 == 1 {
@@ -364,7 +377,8 @@ impl<'a> Read<'a> {
         Drawn {
             center,
             half,
-            error: self.f(at + 3),
+            far: self.off(at + 3).0,
+            lit: self.off(at + 3).1,
             sphere: (self.p(at + 8), self.f(at + 11)),
             cone: ([byte(0), byte(8), byte(16)], (w[13] >> 24) as f32 / 127.),
             material: w[14] & 0xffff,
@@ -378,7 +392,7 @@ impl<'a> Read<'a> {
         }
     }
     /// What would take the place of each cluster, by the leaf that has it.
-    pub fn parents(&self) -> Vec<((P, f32), f32)> {
+    pub fn parents(&self) -> Vec<((P, f32), f32, f32)> {
         let mut out = vec![None; self.clusters() as usize];
         let mut open = vec![0];
         while let Some(node) = open.pop() {
@@ -387,12 +401,12 @@ impl<'a> Read<'a> {
                     Err(node) => open.push(node),
                     Ok((first, many)) => {
                         for c in first..first + many {
-                            let told = out[c as usize].replace((child.sphere, child.error));
+                            let told = out[c as usize].replace((child.sphere, child.far, child.lit));
                             assert!(told.is_none(), "a cluster that is in two leaves");
                             // The cluster names the leaf too.
                             let leaf = self.words[self.words[4] as usize + c as usize * 16 + 15];
                             let at = (self.words[2] + leaf) as usize;
-                            assert_eq!(self.f(at + 3).to_bits(), child.error.to_bits());
+                            assert_eq!(self.off(at + 3), (child.far, child.lit));
                             assert_eq!(self.words[at + 7] & ((1 << 27) - 1), first);
                         }
                     }
@@ -414,14 +428,15 @@ impl<'a> Read<'a> {
             let mut next = Vec::new();
             for node in open {
                 for child in self.children(node) {
-                    if seen(eye, focal, child.sphere, child.error) <= 1. {
+                    if seen(eye, focal, child.sphere, child.far.max(child.lit)) <= 1. {
                         continue;
                     }
                     match child.what {
                         Err(node) => next.push(node),
                         Ok((first, many)) => out.extend((first..first + many).filter(|&c| {
                             let at = self.words[4] as usize + c as usize * 16;
-                            seen(eye, focal, (self.p(at + 8), self.f(at + 11)), self.f(at + 3)) <= 1.
+                            let (far, lit) = self.off(at + 3);
+                            seen(eye, focal, (self.p(at + 8), self.f(at + 11)), far.max(lit)) <= 1.
                         })),
                     }
                 }

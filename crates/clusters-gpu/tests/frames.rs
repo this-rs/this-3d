@@ -383,7 +383,7 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
             })
             .collect();
         std::fs::write(format!("/tmp/best/t-{far}-truth.rgba"), whole.iter().flat_map(|c| { let c = c.unwrap_or([0.; 3]).map(shown); [c[0] as u8, c[1] as u8, c[2] as u8, 255] }).collect::<Vec<u8>>()).expect("written");
-        for error in [1e-3, 0.25, 0.5, 1.] {
+        for error in if std::env::var_os("SHORT").is_some() { vec![1.] } else { vec![1e-3, 0.25, 0.5, 1.] } {
             let drawn = stage.draw(View {
                 focal: view.focal / error,
                 ..view

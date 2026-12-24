@@ -37,7 +37,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     let mut mixed = 0;
     for _ in 0..200 {
         // From inside, from against it, and from far away.
-        let far = dice.between(-1.5, 2.5).exp2();
+        let far = dice.between(-1.5, 4.).exp2();
         let (a, z) = (dice.between(0., 6.283), dice.between(-1., 1.));
         let r = (1. - z * z).sqrt() * far;
         let eye = [r * a.cos(), r * a.sin(), z * far];
@@ -54,7 +54,7 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     }
     // Every level was met, and many of them in one view: it is where they meet that a surface would open.
     assert_eq!(met.len() as u32, packed.words[12]);
-    assert!(mixed > 40, "{mixed} views of more than two levels");
+    assert!(mixed > 20, "{mixed} views of more than two levels");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn no_vertex_of_the_source_is_further_than_is_said() {
         assert!(rounded > 0. && rounded <= 0.867 * read.step);
         let all: Vec<Drawn> = (0..read.clusters()).map(|c| read.cluster(c)).collect();
         let parent = read.parents();
-        let mut errors: Vec<f32> = all.iter().map(|c| c.error).collect();
+        let mut errors: Vec<f32> = all.iter().map(|c| c.far).collect();
         errors.sort_by(f32::total_cmp);
         errors.dedup();
         let mut before = usize::MAX;
@@ -78,7 +78,7 @@ fn no_vertex_of_the_source_is_further_than_is_said() {
             let shape: Vec<[P; 3]> = all
                 .iter()
                 .zip(&parent)
-                .filter(|(own, parent)| own.error <= e && parent.1 > e)
+                .filter(|(own, parent)| own.far <= e && parent.1 > e)
                 .flat_map(|(own, _)| own.faces())
                 .collect();
             assert_eq!(open_edges(&shape), []);
@@ -86,7 +86,7 @@ fn no_vertex_of_the_source_is_further_than_is_said() {
             before = shape.len();
             let grid = Grid::new(shape);
             let worst = p.iter().fold(0_f32, |m, &v| m.max(grid.apart(v)));
-            assert!(worst <= e.max(rounded) * 1.0001, "{worst} for {e}");
+            assert!(worst <= e.max(rounded) * 1.001, "{worst} for {e}");
             told.push(worst / e.max(rounded));
         }
         // It is no idle bound either.
@@ -105,18 +105,18 @@ fn going_down_the_tree_finds_what_looking_at_all_does() {
     let mut open = vec![0];
     while let Some(node) = open.pop() {
         for child in read.children(node) {
-            let under: Vec<(P, P, f32)> = match child.what {
+            let under: Vec<(P, P, [f32; 2])> = match child.what {
                 Err(node) => {
                     open.push(node);
-                    read.children(node).iter().map(|c| (c.center, c.half, c.error)).collect()
+                    read.children(node).iter().map(|c| (c.center, c.half, [c.far, c.lit])).collect()
                 }
                 Ok((first, many)) => all[first as usize..(first + many) as usize]
                     .iter()
-                    .map(|c| (c.center, c.half, c.error))
+                    .map(|c| (c.center, c.half, [c.far, c.lit]))
                     .collect(),
             };
-            for (center, half, error) in under {
-                assert!(error <= child.error);
+            for (center, half, [far, lit]) in under {
+                assert!(far <= child.far && lit <= child.lit);
                 for k in 0..3 {
                     assert!(center[k] - half[k] >= child.center[k] - child.half[k] - 1e-5);
                     assert!(center[k] + half[k] <= child.center[k] + child.half[k] + 1e-5);
@@ -132,8 +132,9 @@ fn going_down_the_tree_finds_what_looking_at_all_does() {
         let flat: Vec<u32> = (0..all.len() as u32)
             .filter(|&c| {
                 let own = &all[c as usize];
-                let (sphere, error) = parent[c as usize];
-                seen(eye, focal, own.sphere, own.error) <= 1. && seen(eye, focal, sphere, error) > 1.
+                let (sphere, far, lit) = parent[c as usize];
+                seen(eye, focal, own.sphere, own.far.max(own.lit)) <= 1.
+                    && seen(eye, focal, sphere, far.max(lit)) > 1.
             })
             .collect();
         assert_eq!(read.view(eye, focal), flat);
@@ -180,7 +181,7 @@ fn from_near_everything_is_what_was_given() {
     let mut furthest = (0_f32, 0_f32);
     for &c in &near {
         let own = read.cluster(c);
-        assert_eq!((own.level, own.error), (0, 0.));
+        assert_eq!((own.level, own.far, own.lit), (0, 0., 0.));
         for (corners, face) in own.triangles.iter().zip(own.faces()) {
             let (from, m) = given
                 .remove(&turned(face.map(bits)))

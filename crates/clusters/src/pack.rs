@@ -25,15 +25,31 @@ struct Child {
     what: u32,
 }
 impl Child {
-    fn write(&self, out: &mut Vec<u32>) {
+    fn write(&self, step: f32, out: &mut Vec<u32>) {
         let (center, half) = self.bounds.middle();
         out.extend(center.map(f32::to_bits));
-        out.push(self.told.error.to_bits());
+        out.push(off(&self.told, step));
         out.extend(half.map(f32::to_bits));
         out.push(self.what);
         out.extend(self.told.sphere.center.map(f32::to_bits));
         out.push(self.told.sphere.radius.to_bits());
     }
+}
+
+/// Both errors of something in one word, in steps of the grid: the exponent and eleven bits of the fraction of a number of 32, from
+/// a quarter of a step on, rounded up. Nought is nought, and all ones are further than anything.
+fn off(told: &Told, step: f32) -> u32 {
+    let short = |x: f32| {
+        if x == 0. {
+            return 0;
+        }
+        if x == f32::INFINITY {
+            return 0xffff;
+        }
+        let bits = (x / step).max(0.25).to_bits();
+        ((bits.div_ceil(1 << 12)) - (125 << 11)).clamp(1, 0xfffe)
+    };
+    short(told.far) | (short(told.lit) << 16)
 }
 
 /// Clusters rather than a node, how many there are less one, and the first of them.
@@ -415,7 +431,7 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
     words[20..23].copy_from_slice(&half.map(f32::to_bits));
     for held in &nodes {
         for child in held {
-            child.write(&mut words);
+            child.write(step, &mut words);
         }
         // A child that is not there is worth no look, from wherever.
         words.extend(std::iter::repeat_n(0, (WIDE - held.len()) * CHILD));
@@ -424,7 +440,7 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
     for (cluster, leaf) in order.iter().flat_map(|&(_, _, g)| &groups[g as usize]).zip(leaf) {
         let (center, half) = cluster.bounds.middle();
         words.extend(center.map(f32::to_bits));
-        words.push(cluster.own.error.to_bits());
+        words.push(off(&cluster.own, step));
         words.extend(half.map(f32::to_bits));
         words.push(offset);
         words.extend(cluster.own.sphere.center.map(f32::to_bits));
@@ -466,11 +482,12 @@ fn node(held: Vec<Child>, nodes: &mut Vec<Vec<Child>>) -> Child {
         .map(|c| c.told.sphere)
         .reduce(Sphere::with)
         .expect("a node that has a child");
-    let error = held.iter().fold(0_f32, |m, c| m.max(c.told.error));
+    let far = held.iter().fold(0_f32, |m, c| m.max(c.told.far));
+    let lit = held.iter().fold(0_f32, |m, c| m.max(c.told.lit));
     nodes.push(held);
     Child {
         bounds,
-        told: Told { sphere, error },
+        told: Told { sphere, far, lit },
         what: nodes.len() as u32 - 1,
     }
 }

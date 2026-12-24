@@ -30,11 +30,13 @@ impl Default for Options {
     }
 }
 
-/// How far something is from the source, and from where that is judged.
+/// How far something is from the source, and from where that is judged: the furthest that a vertex of the source is from it, and
+/// how far its light is off, as a distance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Told {
     pub sphere: Sphere,
-    pub error: f32,
+    pub far: f32,
+    pub lit: f32,
 }
 
 /// A cluster of which it is not yet known what takes its place.
@@ -144,7 +146,8 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         .expect("a surface that has a triangle");
     let parent = Told {
         sphere,
-        error: f32::INFINITY,
+        far: f32::INFINITY,
+        lit: f32::INFINITY,
     };
     let last = open.iter().map(|c| kitchen.finish(c, parent)).collect();
     done.push(last);
@@ -171,7 +174,8 @@ impl Kitchen {
             level,
             own: Told {
                 sphere: ball,
-                error: 0.,
+                far: 0.,
+                lit: 0.,
             },
             hung: Vec::new(),
         }
@@ -377,15 +381,15 @@ impl Kitchen {
         let material = |v: u32| new(v).map_or_else(|| own.materials[v as usize], |v| v.material);
         let level = 1 + held.iter().map(|c| c.level).max()?;
         let sphere = held.iter().map(|c| c.own.sphere).reduce(Sphere::with)?;
-        let before = held.iter().fold(0_f32, |m, c| m.max(c.own.error));
+        // Never less than what came before, or a view could take both, or neither.
+        let before = held
+            .iter()
+            .fold([0_f32; 2], |m, c| [m[0].max(c.own.far), m[1].max(c.own.lit)]);
         let told = Told {
             sphere,
-            // Never less than what came before, or a view could take both, or neither. Witnesses are where the grid has them,
-            // not where they were.
-            error: before
-                .max(reduced.far + self.rounded)
-                .max(reduced.bent)
-                .max(f32::MIN_POSITIVE),
+            // Witnesses are where the grid has them, not where they were.
+            far: before[0].max(reduced.far + self.rounded),
+            lit: before[1].max(reduced.lit),
         };
         let mut by_material: BTreeMap<u16, Vec<u32>> = BTreeMap::new();
         for (t, corners) in reduced.triangles.iter().enumerate() {

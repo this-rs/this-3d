@@ -145,6 +145,12 @@ fn stand(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 
+// How far something is from the source, as a distance: its places, and its light if that is looked at.
+fn error_of(step: f32, told: u32) -> f32 {
+  let most = select(max(told & 0xffffu, told >> 16u), told & 0xffffu, (view.flags & BARE) != 0u);
+  return select(select(bitcast<f32>((most + 256000u) << 12u) * step, 1e30, most == 0xffffu), 0.0, most == 0u);
+}
+
 // Whether an error that is judged from a ball shows from here: whether it is more than a pixel.
 fn shows(thing: u32, at: u32, error: f32) -> bool {
   let scale = things[thing].scale;
@@ -164,7 +170,7 @@ fn descend(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_in
   let mesh = mesh_of(things[item.x].mesh);
   let at = mesh.nodes + (item.y * 8u + local % 8u) * 12u;
   // Where a cluster is chosen is said in one place only, further down: here a little more than that is let through.
-  if (!shows(item.x, at + 8u, number(at + 3u) * 1.0001)) {
+  if (!shows(item.x, at + 8u, error_of(mesh.step, words[at + 3u]) * 1.0001)) {
     return;
   }
   let what = words[at + 7u];
@@ -206,7 +212,7 @@ fn choose(@builtin(global_invocation_id) id: vec3<u32>) {
   // Both are asked in the same words, for what is asked of one is what is asked of others that take its place.
   let leaf = mesh.nodes + words[at + 15u];
   var told = vec2<u32>(at + 8u, leaf + 8u);
-  var error = vec2<f32>(number(at + 3u), number(leaf + 3u));
+  var error = vec2<f32>(error_of(mesh.step, words[at + 3u]), error_of(mesh.step, words[leaf + 3u]));
   var show = vec2<bool>(false);
   for (var k = 0u; k < 2u; k++) {
     show[k] = shows(item.x, told[k], error[k]);
