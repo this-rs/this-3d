@@ -110,11 +110,26 @@ clusters in twenty views, to the last one, those that are hidden too; the same t
 pixel, and its light is the same to 1 of 255.
 
 **The same field in other engines**, in Chrome at 1280 × 720, all by one clock
-(`experiments/engines`): ms from asking for a frame until it is done, one at a time. They have nothing
-that cuts surfaces, so each thing was given to them as seven whole meshes, the levels of the same
-cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off.
+(`experiments/engines`, the middle of three rounds, and the least and the most of them). They have
+nothing that cuts surfaces, so each thing was given to them as seven whole meshes, the levels of
+the same cut, 266 MB, and for each the coarsest is taken that is no more than a pixel off.
 
-{BANC}
+| | ms a frame, with two on the way | ms, one at a time | the worst twentieth of these | Triangles |
+| --- | --- | --- | --- | --- |
+| this-3d | 6.5 (5.1 to 7.1) | 6.5 (6.0 to 7.4) | 9.0 | 185,000 |
+| Three 188, WebGL | 4.8 (4.1 to 5.1) | 6.8 (6.4 to 7.1) | 8.5 | 4,442,000 |
+| Three 188, WebGPU | 5.4 (4.8 to 5.4) | 6.8 (6.5 to 7.2) | 8.7 | 4,442,000 |
+| Babylon 9.40, WebGL | 4.0 (3.9 to 6.0) | 6.8 (6.8 to 8.0) | 8.2 | 4,442,000 |
+| Babylon 9.40, WebGPU | 4.8 (4.7 to 6.0) | 7.5 (6.9 to 8.2) | 9.6 | 4,442,000 |
+| PlayCanvas 2.25, WebGL | 3.9 (3.5 to 4.6) | 6.9 (5.4 to 7.5) | 8.6 | 4,442,000 |
+| PlayCanvas 2.25, WebGPU | 4.9 (4.6 to 5.1) | 7.2 (6.9 to 7.3) | 8.8 | 4,442,000 |
+| A screen with nothing on it | 0.6 to 0.9 | 1.4 to 1.7 | 2 | |
+
+Given every triangle, the three of them take 131 to 209 ms and show 6 to 8 pictures a second. With
+levels that were made for them they show 60, as this engine does, and **their frames are the quicker
+ones here**: an M1 draws four million triangles in the time that choosing 185,000 of them takes. What
+is won on this field is not time. Nobody has to make levels, no thing changes its level at once
+where one can see it, and what is drawn no longer goes by how much stands there.
 
 **The picture**, against 36 rays of the tracer to a pixel through every triangle of a stone of
 145,000. What a pixel is off by on the average, of 255:
