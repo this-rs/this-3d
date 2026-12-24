@@ -272,14 +272,35 @@ vec3 raBitmapFrameColumn(RaSolid s, int at, int column, vec3 shares, vec3 half_)
 struct RaMatter { vec3 color, emission, absorbs, sheen; float metal, roughness, ior, glass, opacity, sheenRough, coat, coatRough; };
 #ifdef RA_PATTERNS
 #ifdef RA_BITMAPS
-vec4 raBitmap(int layer, vec2 uv) {
-  ivec4 d = ivec4(raGet(raBitmapInfo + 2 * (layer - 1048576)));
-  ivec2 p = min(ivec2(fract(uv) * vec2(d.xy)), d.xy - 1);
+vec4 raBitmapTap(ivec4 d, ivec2 p, bool colour) {
+  // The only potentially negative tap is -1. Add the image size before
+  // integer remainder; the resulting texel cannot wrap into another image.
+  p = (p + d.xy) % d.xy;
   int side = textureSize(raBitmaps, 0).x, pageSize = side * side;
   int i = d.w + p.y * d.x + p.x;
   int page = d.z + i / pageSize, k = i % pageSize;
-  return texelFetch(raBitmaps, ivec3(k % side, k / side, page), 0);
+  vec4 c = texelFetch(raBitmaps, ivec3(k % side, k / side, page), 0);
+  // Decode each colour tap before filtering. The numeric roles remain linear.
+  if (colour) c.rgb = mix(c.rgb / 12.92, pow((c.rgb + .055) / 1.055, vec3(2.4)), step(.04045, c.rgb));
+  return c;
 }
+vec4 raBitmapFiltered(int layer, vec2 uv, bool decode_colour) {
+  int at=raBitmapInfo + 2 * (layer - 1048576);
+  ivec4 d = ivec4(raGet(at));
+  ivec2 how = ivec2(raGet(at+1).xy);
+  bool colour = decode_colour && how.x == 0;
+  if (how.y == 0) {
+    return raBitmapTap(d,min(ivec2(fract(uv)*vec2(d.xy)),d.xy-1),colour);
+  }
+  vec2 q=fract(uv)*vec2(d.xy)-.5;
+  ivec2 p=ivec2(floor(q));
+  vec2 f=fract(q);
+  vec4 a=mix(raBitmapTap(d,p,colour),raBitmapTap(d,p+ivec2(1,0),colour),f.x);
+  vec4 b=mix(raBitmapTap(d,p+ivec2(0,1),colour),raBitmapTap(d,p+ivec2(1,1),colour),f.x);
+  return mix(a,b,f.y);
+}
+// Data uses the chosen sampler without colour decoding; the colour path decodes each tap.
+vec4 raBitmap(int layer,vec2 uv) { return raBitmapFiltered(layer,uv,false); }
 #endif
 vec4 raPattern(float layer, vec2 uv) {
   #ifdef RA_BITMAP_ONLY
@@ -293,6 +314,10 @@ vec4 raPattern(float layer, vec2 uv) {
 }
 // A colour as light: the patterns that hold colours are stored as a screen shows them.
 vec4 raColour(float layer, vec2 uv) {
+  #ifdef RA_BITMAPS
+    // Native bitmap colour is already decoded per tap, not a second time.
+    if (layer >= 1048576.) return raBitmapFiltered(int(layer), uv, true);
+  #endif
   vec4 c = raPattern(layer, uv);
   return vec4(mix(c.rgb / 12.92, pow((c.rgb + .055) / 1.055, vec3(2.4)), step(.04045, c.rgb)), c.a);
 }

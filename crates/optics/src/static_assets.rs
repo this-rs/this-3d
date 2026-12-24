@@ -2,7 +2,7 @@
 //! project wrote (`web/authoring/mesh-asset.js`), each under the digest that the host approved.
 use super::mesh::Source;
 use super::{Geometry, MeshCache};
-use crate::texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, Texels, Usage};
+use crate::texture::{MAX_BITMAP_PIXELS, MAX_BITMAP_SIDE, Sampler, Texels, Usage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
@@ -373,6 +373,7 @@ fn bitmap(
     bin: &[u8],
     image_index: usize,
     usage: Usage,
+    sampler: Sampler,
     remaining_pixels: usize,
 ) -> Result<Texels> {
     let image = doc["images"].get(image_index).ok_or("missing GLB image")?;
@@ -471,7 +472,15 @@ fn bitmap(
         rgba.iter().all(|p| p[3] == 255),
         "only opaque bitmap samples are supported",
     )?;
-    Ok(Texels::bitmap(w, h, rgba, usage))
+    // For linear filtering, a strictly positive tangent-space Z excludes
+    // cancellation of the four decoded normal texels. Keep nearest history.
+    if sampler == Sampler::LinearRepeat && usage == Usage::Normal {
+        ensure(
+            rgba.iter().all(|p| p[2] >= 128),
+            "linear bitmap normal requires positive Z at every texel",
+        )?;
+    }
+    Ok(Texels::bitmap(w, h, rgba, usage, sampler))
 }
 
 /// The one mesh of a cooked GLB, all of its slots in one: what each wears by itself is the same.
@@ -607,11 +616,20 @@ fn decode_with_bitmap(
                     ),
             "unsupported GLB texture/image fields (one distinct image per role)",
         )?;
-        ensure(
-            doc["samplers"]
-                == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}]),
-            "unsupported bitmap sampler (only nearest/repeat)",
-        )?;
+        let sampler = if doc["samplers"]
+            == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}])
+        {
+            Sampler::NearestRepeat
+        } else if doc["samplers"]
+            == json!([{"magFilter":9729,"minFilter":9729,"wrapS":10497,"wrapT":10497}])
+        {
+            Sampler::LinearRepeat
+        } else {
+            return Err(
+                "unsupported bitmap sampler (explicit nearest/repeat or linear/repeat, no mipmaps)"
+                    .into(),
+            );
+        };
         let name = slots[0]["name"]
             .as_str()
             .and_then(|s| s.strip_prefix("slot-"));
@@ -638,7 +656,7 @@ fn decode_with_bitmap(
         )?;
         let mut left = remaining_pixels;
         let mut decode = |index, usage| {
-            let t = bitmap(&doc, bin, index, usage, left)?;
+            let t = bitmap(&doc, bin, index, usage, sampler, left)?;
             left -= t.pixels();
             Result::Ok(Arc::new(t))
         };
@@ -1580,6 +1598,99 @@ mod tests {
                 .unwrap()
                 .contains("single-precision certificate")
         );
+    }
+
+    #[test]
+    fn bitmap_linear_sampler_is_explicit_and_invalidates_nearest_revision() {
+        use glam::DVec3 as V;
+        let row = bitmap_quad(&[
+            0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+        ]);
+        let linear = |r: &Row| {
+            let mut changed = changed(&r.2, |d| {
+                d["samplers"][0]["magFilter"] = 9729.into();
+                d["samplers"][0]["minFilter"] = 9729.into();
+            });
+            changed.0 = r.0.clone();
+            changed
+        };
+        let nearest = PreparedStaticAssets::new(&records(std::slice::from_ref(&row))).unwrap();
+        let filtered = nearest.revised(&records(&[linear(&row)])).unwrap();
+        let read = |a: &PreparedStaticAssets| {
+            a.get("bitmap")
+                .unwrap()
+                .bitmap
+                .as_ref()
+                .unwrap()
+                .base
+                .at(0.5, 0.5)
+                .0
+        };
+        assert_eq!(read(&nearest), V::ONE);
+        assert_eq!(read(&filtered), V::splat(0.5));
+        assert_ne!(
+            nearest.revisions().collect::<Vec<_>>(),
+            filtered.revisions().collect::<Vec<_>>()
+        );
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        let mut renderer = ColorRenderer::default();
+        let a = renderer
+            .render_with_assets(&input, 64, 64, 1, &nearest)
+            .unwrap()
+            .to_vec();
+        let b = renderer
+            .render_with_assets(&input, 64, 64, 1, &filtered)
+            .unwrap()
+            .to_vec();
+        assert_ne!(a, b);
+        assert_eq!(
+            guides(&input, Some(&nearest)),
+            guides(&input, Some(&filtered))
+        );
+        assert_eq!(
+            renderer
+                .render_with_assets(&input, 64, 64, 1, &nearest)
+                .unwrap(),
+            a
+        );
+        let normal = pbr_quad(-1., [128, 128, 0, 255]);
+        assert!(PreparedStaticAssets::new(&records(std::slice::from_ref(&normal))).is_ok());
+        assert!(
+            PreparedStaticAssets::new(&records(&[linear(&normal)]))
+                .err()
+                .unwrap()
+                .contains("positive Z")
+        );
+        let valid = pbr_quad(-1., [191, 159, 255, 255]);
+        assert!(PreparedStaticAssets::new(&records(&[linear(&valid)])).is_ok());
+        let mip = changed(&row.2, |d| d["samplers"][0]["minFilter"] = 9987.into());
+        assert!(PreparedStaticAssets::new(&records(&[mip])).is_err());
+        #[cfg(feature = "gpu")]
+        {
+            use crate::gpu::{GpuScene, Places, Texture, Uniform};
+            let gpu = GpuScene::with_assets(
+                &input,
+                64,
+                64,
+                1,
+                0.,
+                &mut Places::default(),
+                Some(&filtered),
+            )
+            .unwrap();
+            let mut info = None;
+            gpu.uniforms(|name, value| {
+                if let ("raBitmapInfo", Uniform::Int(i)) = (name, value) {
+                    info = Some(i as usize);
+                }
+            });
+            let k = 4 * info.unwrap();
+            gpu.textures(|name, t| {
+                if let ("raData", Texture::Numbers { data, .. }) = (name, t) {
+                    assert_eq!(&data[k..k + 8], &[2., 2., 0., 0., 0., 1., 0., 0.]);
+                }
+            });
+        }
     }
 
     #[test]
