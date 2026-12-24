@@ -40,7 +40,8 @@ export const EFFECT_FIELDS={
     lightDirection:V3(-1000,1000)},
   glow:{color:color,intensity:N(0,16),power:N(0.5,8),scale:N(1,2)},
 };
-const COMMON=['id','kind','enabled','attach','seed'];
+/** What any of them may have besides, and what all of them share. */
+export const EFFECT_COMMON=Object.freeze(['id','kind','enabled','attach','seed']), EFFECT_LIMITS=Object.freeze(['maxParticles']);
 const fail=(p,d)=>{throw new TypeError(p+': '+d)};
 const req=(ok,p,d)=>{if(!ok)fail(p,d)};
 export function particleBudget(e){return Math.ceil(e.rate*e.lifetime)}
@@ -50,7 +51,7 @@ function validateEffect(e,i,nodeIds){
   req(e!==null&&typeof e==='object'&&!Array.isArray(e),p,'expected object');
   const fields=EFFECT_FIELDS[e.kind];
   req(typeof e.kind==='string'&&Object.hasOwn(EFFECT_FIELDS,e.kind),p+'.kind','unsupported effect kind');
-  for(const k of Object.keys(e))req(COMMON.includes(k)||Object.hasOwn(fields,k),p+'.'+k,'unsupported field');
+  for(const k of Object.keys(e))req(EFFECT_COMMON.includes(k)||Object.hasOwn(fields,k),p+'.'+k,'unsupported field');
   req(typeof e.id==='string'&&e.id.length<=64&&ID.test(e.id),p+'.id','invalid id');
   if(e.enabled!==undefined)req(bool(e.enabled),p+'.enabled','invalid value');
   if(e.seed!==undefined)req(Number.isInteger(e.seed)&&num(e.seed,0,4294967295),p+'.seed','expected uint32');
@@ -69,7 +70,7 @@ function validateEffect(e,i,nodeIds){
 export function validateSceneEffects(effects,nodeIds,limits){
   if(limits!==undefined){
     req(limits!==null&&typeof limits==='object'&&!Array.isArray(limits),'effectLimits','expected object');
-    for(const k of Object.keys(limits))req(k==='maxParticles','effectLimits.'+k,'unsupported field');
+    for(const k of Object.keys(limits))req(EFFECT_LIMITS.includes(k),'effectLimits.'+k,'unsupported field');
     req(I(0,MAX_PARTICLES_TOTAL)(limits.maxParticles),'effectLimits.maxParticles','expected an integer up to '+MAX_PARTICLES_TOTAL);
   }
   if(effects===undefined)return;

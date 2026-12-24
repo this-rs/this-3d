@@ -8710,8 +8710,8 @@
    "issue": 318,
    "why": "The tracer lights what is in the shade.",
    "file": "crates/optics/src/trace.rs",
-   "find": "            let falls = if shadow && object.receives {\n",
-   "replace": "            let falls = if false && shadow && object.receives {\n",
+   "find": "                Some(shade) if object.receives => {\n",
+   "replace": "                Some(shade) if false && object.receives => {\n",
    "command": [
     "cargo",
     "test",
@@ -20095,6 +20095,549 @@
    ],
    "fails": [
     "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "tracer-shadows-out-of-the-square",
+   "issue": 364,
+   "why": "The tracer casts shadows where the map of a page has none.",
+   "file": "crates/optics/src/shade.rs",
+   "find": "(within && high.abs() <= self.deep)",
+   "replace": "(high.abs() <= self.deep)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "there_are_shadows_in_the_square_of_the_lamp_and_as_far_along_its_light"
+   ]
+  },
+  {
+   "id": "tracer-shadow-of-what-is-too-high",
+   "issue": 364,
+   "why": "What stands higher than the box of the lamp casts its shadow in it.",
+   "file": "crates/optics/src/shade.rs",
+   "find": ".then_some(self.deep - high)",
+   "replace": ".then_some(f64::INFINITY)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "there_are_shadows_in_the_square_of_the_lamp_and_as_far_along_its_light"
+   ]
+  },
+  {
+   "id": "tracer-soft-edge-of-another-map",
+   "issue": 364,
+   "why": "A soft edge is as wide whatever map the document asks for.",
+   "file": "crates/optics/src/shade.rs",
+   "find": "softness * 2. * extent / parts",
+   "replace": "softness * 2. * extent / (parts * 0. + 1024.)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "it_is_as_wide_whatever_casts_it_and_whatever_it_falls_on"
+   ]
+  },
+  {
+   "id": "tracer-soft-edge-off-its-surface",
+   "issue": 364,
+   "why": "A floor that leans under a soft shadow shades itself.",
+   "file": "crates/optics/src/shade.rs",
+   "find": "slope[0] * x + slope[1] * y + RISE",
+   "replace": "RISE",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "it_is_as_wide_whatever_casts_it_and_whatever_it_falls_on"
+   ]
+  },
+  {
+   "id": "tracer-soft-edge-fuller-in-its-middle",
+   "issue": 364,
+   "why": "The places that see the lamp crowd in the middle of their disc.",
+   "file": "crates/optics/src/shade.rs",
+   "find": "((k as f64 + 0.5) / PLACES as f64).sqrt()",
+   "replace": "((k as f64 + 0.5) / PLACES as f64)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "a_soft_edge_is_the_part_of_a_disc_that_sees_the_lamp"
+   ]
+  },
+  {
+   "id": "tracer-soft-edge-of-what-a-ray-meets",
+   "issue": 364,
+   "why": "A soft shadow is looked for where the ray from its middle meets something alone.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "self.bvh.shadows(ray, -under, shade.wide)",
+   "replace": "self.bvh.shadows(ray, -under, 1e-9)",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "what_is_thinner_than_the_edge_is_not_lost"
+   ]
+  },
+  {
+   "id": "tracer-soft-edge-that-nobody-hears-of",
+   "issue": 364,
+   "why": "The tracer does not say that the softness of a gathered light is not drawn.",
+   "file": "crates/optics/src/unrendered.rs",
+   "find": "&& l[\"shadow\"][\"caustics\"] == true",
+   "replace": "&& l[\"shadow\"][\"caustics\"] == \"x\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "a_lamp_whose_light_clear_bodies_gather_has_a_sharp_edge_and_says_so"
+   ]
+  },
+  {
+   "id": "rust-gpu-another-edge",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not say how wide the edge of a shadow is.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "[extent, wide, 0., 0.],",
+   "replace": "[extent, 0. * wide, 0., 0.],",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rays-shadows-out-of-the-square",
+   "issue": 364,
+   "why": "A ray finds shadows where the map of a page has none.",
+   "file": "web/src/rays-shader.js",
+   "find": "<= 0. ? deep - high : -1.;",
+   "replace": "<= 1e9 ? RA_FAR : -1.;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-within",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-within, by the view"
+   ]
+  },
+  {
+   "id": "rays-soft-edge-off-its-surface",
+   "issue": 364,
+   "why": "To a ray, what leans under a soft shadow shades itself.",
+   "file": "web/src/rays-shader.js",
+   "find": "l * (dot(slope, at) + far / 16.",
+   "replace": "l * (far / 16.",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-leans",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-leans, by the view"
+   ]
+  },
+  {
+   "id": "rays-soft-edge-of-what-a-ray-meets",
+   "issue": 364,
+   "why": "A soft shadow is looked for where a ray to the lamp passes within the box of something alone.",
+   "file": "web/src/rays-shader.js",
+   "find": "raBoxed(a - wide, b + wide,",
+   "replace": "raBoxed(a, b,",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft, by the view"
+   ]
+  },
+  {
+   "id": "rays-soft-edge-of-fewer-places",
+   "issue": 364,
+   "why": "A soft edge is worked out from sixteen places on a graphics processor.",
+   "file": "web/src/rays-shader.js",
+   "find": "const int RA_PLACES = 64;",
+   "replace": "const int RA_PLACES = 16;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft, by the view"
+   ]
+  },
+  {
+   "id": "rays-hollow-that-does-not-shade-itself",
+   "issue": 364,
+   "why": "To a ray a sheet with hollows never stands in its own light.",
+   "file": "web/src/rays-shader.js",
+   "find": "s.id == r.own && s.shape != RA_MESH && s.shape != RA_ARROW",
+   "replace": "s.id == r.own",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-leans",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-leans, by the view"
+   ]
+  },
+  {
+   "id": "rays-edge-that-the-page-keeps-to-itself",
+   "issue": 364,
+   "why": "The rays of a page are not told that an edge is soft.",
+   "file": "web/src/rays-scene.js",
+   "find": "o.userData.soft ?? 0",
+   "replace": "0",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft, by the view"
+   ]
+  },
+  {
+   "id": "page-soft-edge-at-one-depth",
+   "issue": 364,
+   "why": "On the page a soft edge is looked for at the depth of its middle.",
+   "file": "web/src/shade.js",
+   "find": "dot( slope, at - p.xy )",
+   "replace": "0.",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-leans",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-leans\""
+   ]
+  },
+  {
+   "id": "page-soft-edge-between-its-parts",
+   "issue": 364,
+   "why": "On the page a part of the map is asked for from another place than its middle.",
+   "file": "web/src/shade.js",
+   "find": "( floor( ( p.xy + far * way ) * shadowMapSize ) + .5 ) / shadowMapSize",
+   "replace": "p.xy + far * way",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-overhead",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-overhead\""
+   ]
+  },
+  {
+   "id": "page-lamp-as-low-as-it-stands",
+   "issue": 364,
+   "why": "On the page what stands higher than the lamp is held to be casts nothing.",
+   "file": "web/src/scene-v2.js",
+   "find": "near:away-deep,",
+   "replace": "near:.1,",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-within",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-within\""
+   ]
+  },
+  {
+   "id": "page-soft-edge-by-the-map-that-is-drawn",
+   "issue": 364,
+   "why": "On the page a finer map has a finer edge.",
+   "file": "web/src/scene-environment.js",
+   "find": "light.shadow.radius = shadow.softness * light.shadow.mapSize.x / parts",
+   "replace": "light.shadow.radius = shadow.softness",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "page-bias-of-another-depth",
+   "issue": 364,
+   "why": "On the page a bias is worth twice what it was.",
+   "file": "web/src/scene-environment.js",
+   "find": "shadow.bias / 2",
+   "replace": "shadow.bias",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "directional shadows honour mapSize, softness and bias"
+   ]
+  },
+  {
+   "id": "page-gathered-light-with-a-soft-edge",
+   "issue": 364,
+   "why": "On the page a lamp whose light clear bodies gather is told to have a soft edge.",
+   "file": "web/src/scene-environment.js",
+   "find": "shadow.softness > 0 && !shadow.caustics",
+   "replace": "shadow.softness > 0",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "format-camera-field-without-a-scene",
+   "issue": 364,
+   "why": "A field that the format takes has no scene in the comparison of the two pictures, and nobody is told.",
+   "file": "web/src/scene-schema.js",
+   "find": "left right bottom top zoom',",
+   "replace": "left right bottom top zoom roll',",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "they say everything else that a document can say: a field added to the format without a scene here is told"
+   ]
+  },
+  {
+   "id": "format-shadow-field-without-a-scene",
+   "issue": 364,
+   "why": "A field that the format takes has no scene in the comparison of the two pictures, and nobody is told.",
+   "file": "web/src/scene-environment-schema.js",
+   "find": "SHADOW_FIELDS = 'mapSize softness bias cascades caustics'",
+   "replace": "SHADOW_FIELDS = 'mapSize softness bias cascades caustics spread'",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "they say everything else that a document can say: a field added to the format without a scene here is told"
+   ]
+  },
+  {
+   "id": "format-effect-field-without-a-scene",
+   "issue": 364,
+   "why": "A field that the format takes has no scene in the comparison of the two pictures, and nobody is told.",
+   "file": "web/src/scene-effects-schema.js",
+   "find": "glow:{color:color,",
+   "replace": "glow:{hue:N(0,1),color:color,",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "they say everything else that a document can say: a field added to the format without a scene here is told"
+   ]
+  },
+  {
+   "id": "format-lamp-kind-without-a-scene",
+   "issue": 364,
+   "why": "A field that the format takes has no scene in the comparison of the two pictures, and nobody is told.",
+   "file": "web/src/scene-environment-schema.js",
+   "find": "LIGHT_KINDS_EXTRA = ['spot', 'hemisphere']",
+   "replace": "LIGHT_KINDS_EXTRA = ['spot', 'hemisphere', 'area']",
+   "tests": [
+    "test/same-picture.test.mjs"
+   ],
+   "fails": [
+    "they say everything else that a document can say: a field added to the format without a scene here is told"
+   ]
+  },
+  {
+   "id": "page-soft-edge-of-three",
+   "issue": 364,
+   "why": "The page leaves the edge of a shadow to Three.",
+   "file": "web/src/scene-v2.js",
+   "find": "if(shade)castShadows(scene,...shade);",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-soft-overhead",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-soft-overhead\""
+   ]
+  },
+  {
+   "id": "page-shadows-moved-aside",
+   "issue": 364,
+   "why": "On the page a shadow is looked for beside the surface.",
+   "file": "web/src/scene-v2.js",
+   "find": "near:away-deep,far:away+deep});",
+   "replace": "near:away-deep,far:away+deep});light.shadow.normalBias=.018;",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "page-sharp-edge-that-draws-creases",
+   "issue": 364,
+   "why": "What is a little hollow and seen from both sides draws its creases, on the page.",
+   "file": "web/src/shade.js",
+   "find": "    p.z -= .5 * max(",
+   "replace": "    p.z -= 0. * max(",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-near",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-near\""
+   ]
+  },
+  {
+   "id": "page-sharp-edge-however-a-face-leans",
+   "issue": 364,
+   "why": "A sharp edge is told by half a part of the map along the light, and not across it, on the page.",
+   "file": "web/src/shade.js",
+   "find": "max( length( slope ), 16. * shRise.y )",
+   "replace": "16. * shRise.y",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-near",
+    "--ways=screen"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-near\""
+   ]
+  },
+  {
+   "id": "page-sharp-edge-of-one-place",
+   "issue": 364,
+   "why": "A sharp edge follows the parts of its map, on the page.",
+   "file": "web/src/shade.js",
+   "find": "soft ? 64 : 16",
+   "replace": "soft ? 64 : 1",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "page-shadows-that-change-a-material",
+   "issue": 364,
+   "why": "A scene that casts shadows is not told as a document any more.",
+   "file": "web/src/optics-three-scene.js",
+   "find": "changesOf(m)===MeshPhysicalMaterial.prototype.onBeforeCompile",
+   "replace": "m.onBeforeCompile===MeshPhysicalMaterial.prototype.onBeforeCompile",
+   "tests": [
+    "test/scene-environment.test.mjs"
+   ],
+   "fails": [
+    "a lamp casts shadows in a box around the origin, and has their edge as wide on any map"
+   ]
+  },
+  {
+   "id": "tracer-shade-of-what-looks-away",
+   "issue": 364,
+   "why": "What looks away from a lamp by its side alone is in its own shade, for the tracer.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "BIAS.copysign(face.dot(l))",
+   "replace": "BIAS",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "shadows"
+   ],
+   "fails": [
+    "a_face_that_looks_away_from_the_lamp_is_not_in_the_shade_of_what_shows_its_outside_alone"
+   ]
+  },
+  {
+   "id": "rays-what-looks-away-in-the-dark",
+   "issue": 364,
+   "why": "What looks away from a lamp by its side alone has none of its light, on a graphics processor.",
+   "file": "web/src/rays-shader.js",
+   "find": "      falls *= left;",
+   "replace": "      if (dot(l, face) < 0. && (s.flags & RA_CASTS) != 0) falls = vec3(0.); else falls *= left;",
+   "command": [
+    "node",
+    "scripts/same-picture-browser.mjs",
+    "--only=shade-away",
+    "--ways=view"
+   ],
+   "fails": [
+    "{\"frame\":\"shade-away, by the view"
    ]
   }
  ]

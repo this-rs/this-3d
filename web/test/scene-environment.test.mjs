@@ -2,6 +2,7 @@ import {equal, ok, throws, deepEqual} from 'node:assert/strict';
 import test from 'node:test';
 import {Color} from 'three';
 import {buildSceneV2, validateSceneV2} from '@this-rs/3d/scene-v2';
+import {captureOpticsScene} from '../src/optics-three-scene.js';
 import {rendererSettings, shownBackground} from '../src/scene-environment.js';
 import {postPlan} from '../src/scene-post.js';
 
@@ -88,6 +89,36 @@ test('post plan lists enabled effects in execution order', () => {
 test('directional shadows honour mapSize, softness and bias', () => {
   const b = buildSceneV2(doc({lights:[{kind:'directional', direction:[0,-1,0], castsShadow:true, shadow:{mapSize:512, softness:4, bias:-.001}}]}));
   const light = b.scene.children.at(-1).children.find(x => x.isDirectionalLight);
-  equal(light.shadow.mapSize.x, 512);equal(light.shadow.radius, 4);equal(light.shadow.bias, -.001);
+  // A bias is a share of the depth that a map had from the lamp on: it is twice as deep.
+  equal(light.shadow.mapSize.x, 512);equal(light.shadow.radius, 4);equal(light.shadow.bias, -.0005);
   b.dispose();
+});
+test('a lamp casts shadows in a box around the origin, and has their edge as wide on any map', () => {
+  const lit = (light, quality) => {
+    const built = buildSceneV2(doc({nodes:[{id:'a', receivesShadow:true, primitive:{kind:'box'}}, {id:'b', material:'own', primitive:{kind:'box'}}], materials:[{id:'own'}], lights:[{kind:'directional', direction:[0,-3,0], castsShadow:true, ...light}]}), {quality}), lamp = built.scene.children.at(-1).children.find(x => x.isDirectionalLight), {left, right, top, bottom, near, far} = lamp.shadow.camera;
+    return {built, lamp, square:[left, right, bottom, top], deep:[near - lamp.position.y, far - lamp.position.y], soft:lamp.userData.soft};
+  };
+  // As far above the origin as under it. What receives its shadow looks for it by our own law, and nothing else does.
+  const plain = lit({}), worn = ({built}) => ['a', 'b'].map(id => /shade \d+$/.exec(built.objects.get(id).material.customProgramCacheKey())?.[0]);
+  deepEqual([plain.square, plain.deep, plain.soft, plain.lamp.shadow.radius, plain.lamp.shadow.normalBias], [[-8,8,-8,8], [-42,42], undefined, 1, 0]);
+  deepEqual([worn(plain), worn(lit({castsShadow:undefined}))], [['shade 16', undefined], [undefined, undefined]]);
+  deepEqual([lit({shadowExtent:2}).square, lit({shadowExtent:2}).deep], [[-2,2,-2,2], [-18,18]]);
+  // Sixteen parts of a map of 256 over sixteen metres, or of 1,024 where the document asks for none, whatever is drawn.
+  for (const [shadow, quality, soft, radius] of [[{softness:16, mapSize:256}, undefined, 1, 16], [{softness:4}, undefined, .0625, 4], [{softness:4}, 'high', .0625, 8], [{softness:4, mapSize:512}, 'high', .125, 4]]) {
+    const scene = lit({shadow}, quality), {built, lamp, soft:wide} = scene;
+    deepEqual([wide, lamp.shadow.radius, worn(scene)[0]], [soft, radius, 'shade 64']);
+    const shader = {uniforms:{}, fragmentShader:'#include <shadowmap_pars_fragment>'};
+    built.objects.get('a').material.onBeforeCompile(shader);
+    ok(shader.fragmentShader.includes('getShadowOfThree') && shader.fragmentShader.includes('#define SH_PLACES 64') && !shader.fragmentShader.includes('#include'));
+    throws(() => built.objects.get('a').material.onBeforeCompile({uniforms:{}, fragmentShader:''}), /another way/);
+    built.dispose();
+  }
+  // A live scene is still told as a document, and one whose material a host has changed is not.
+  const source = doc({nodes:[{id:'a', castsShadow:true, receivesShadow:true, primitive:{kind:'box'}}], lights:[{kind:'directional', direction:[0,-3,0], castsShadow:true, shadowExtent:5, shadow:{softness:3}}]}), live = buildSceneV2(source);
+  deepEqual(captureOpticsScene(live, source), source);
+  live.objects.get('a').material.onBeforeCompile = () => {};
+  throws(() => captureOpticsScene(live, source), /unsupported physical material/);
+  live.dispose();
+  // Where clear bodies gather the light its edge is sharp, a part of the map wide, as where none is asked for.
+  for (const shadow of [{softness:4, caustics:true}, {softness:0}, {}]) { const scene = lit({shadow}); deepEqual([scene.soft, scene.lamp.shadow.radius, worn(scene)[0]], [undefined, 1, 'shade 16']); }
 });

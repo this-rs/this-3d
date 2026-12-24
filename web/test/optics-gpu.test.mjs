@@ -36,5 +36,5 @@ test('what it would draw otherwise is refused, and what it leaves out is told by
     effects: [{id: 'a', kind: 'particles', rate: 10, lifetime: 1}, {id: 'b', kind: 'billboards', text: 'away', enabled: false}, {id: 'c', kind: 'billboards', text: 'here'}]};
   validateGpuOpticsScene(more);
   const skipped = 'accepted by the format, not rendered by this path';
-  deepEqual(unrenderedByGpuOptics(more), ['effects[2].text', 'lights[1].shadow.softness', 'nodes.lens.label'].map(path => `${path}: ${skipped}`));
+  deepEqual(unrenderedByGpuOptics(more), ['effects[2].text', 'nodes.lens.label'].map(path => `${path}: ${skipped}`));
 });
