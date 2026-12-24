@@ -32,7 +32,7 @@ export function airText() {
 
 /** Some of those scenes as `rays-shader.js` reads them: every solid, every matter, every lamp and all that a ray goes through, four numbers a row, what a view of them is told, and each pass of their finishes. */
 const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense', 'finish-all', 'finish-trail', 'finish-occlusion-level',
-  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished', 'effect-mirrored', 'effect-through-glass'];
+  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished', 'effect-mirrored', 'effect-through-glass', 'shade-soft', 'shade-within-hard'];
 export function raysText() {
   const written = ({name, scene, time = 0, before = []}) => {
     const built = buildSceneV2(scene), {camera} = built, moment = then => { built.scene.updateMatrixWorld(true); built.effects?.update(then, built.camera); };

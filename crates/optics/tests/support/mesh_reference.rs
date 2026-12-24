@@ -189,7 +189,7 @@ fn document(relief: &str, rock: &str) -> String {
         r#"{{"version":"2",
 "camera":{{"position":[0,9,26],"target":[0,1.5,0],"fov":50}},
 "lights":[{{"kind":"ambient","intensity":0.5}},
- {{"kind":"directional","direction":[-3,-4,-2],"intensity":2.5,"castsShadow":true}},
+ {{"kind":"directional","direction":[-3,-4,-2],"intensity":2.5,"castsShadow":true,"shadowExtent":40}},
  {{"kind":"point","position":[4,6,8],"intensity":20,"color":[1,0.8,0.6]}}],
 "materials":[{{"id":"ground","baseColor":[0.42,0.5,0.3],"roughness":1}},
  {{"id":"stone","baseColor":[0.55,0.52,0.5],"roughness":0.8}},

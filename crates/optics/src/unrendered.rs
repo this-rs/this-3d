@@ -29,9 +29,8 @@ pub(super) fn list(doc: &Value, objects: &[Object]) -> Vec<String> {
         }
     }
     for (i, l) in items(doc, "lights").enumerate() {
-        // Traced shadows are exact and hard: the map settings have no object
-        // here, only the blur changes the picture.
-        if positive(&l["shadow"], "softness") {
+        // The light of a lamp that clear bodies gather has a sharp edge.
+        if positive(&l["shadow"], "softness") && l["shadow"]["caustics"] == true {
             skip(format!("lights[{i}].shadow.softness"));
         }
     }

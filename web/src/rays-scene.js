@@ -73,7 +73,8 @@ function lampsOf(scene, gathers) {
     else if (o.isPointLight) lamps.push([[2, 0, 0, 0], [...where(o), o.distance], [...power, o.decay], none]);
     else if (o.isDirectionalLight || o.isSpotLight) {
       place.copy(where(o)); toward.copy(place).sub(where(o.target)).normalize();
-      if (o.isDirectionalLight) lamps.push([[1, o.castShadow ? 1 : 0, o.castShadow && gathers ? 1 : 0, 0], [...toward, 0], [...power, 0], none]);
+      // Where it casts shadows, and how wide their edge is.
+      if (o.isDirectionalLight) lamps.push([[1, o.castShadow ? 1 : 0, o.castShadow && gathers ? 1 : 0, 0], [...toward, 0], [...power, 0], o.castShadow && !gathers ? [o.shadow.camera.right, o.userData.soft ?? 0, 0, 0] : none]);
       else lamps.push([[3, 0, 0, Math.cos(o.angle * (1 - o.penumbra))], [...place, o.distance], [...power, o.decay], [...toward.negate(), Math.cos(o.angle)]]);
     } else fail(`a ${o.type} lights nothing that a ray meets`);
   });
@@ -201,7 +202,7 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
       turns = clear.length > 0 || [...matters.values()].some(({rows: [[, , , metal]]}) => metal > 0);
       if (kinds.size) crossed(); else moving.send();
       const has = (name, any) => any ? [name] : [];
-      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow')), ...has('RA_SQUARES', kinds.has('particles') || kinds.has('billboards'))].join(' ');
+      return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow')), ...has('RA_SQUARES', kinds.has('particles') || kinds.has('billboards')), ...has('RA_SOFT', lamps.some(([[kind], , , [, wide]]) => kind === 1 && wide > 0))].join(' ');
     },
     dispose() { moving.texture.dispose(); still.texture.dispose(); patterns?.dispose(); },
   };

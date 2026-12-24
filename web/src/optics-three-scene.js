@@ -3,6 +3,7 @@ import {
   Mesh, MeshPhysicalMaterial, PlaneGeometry, Quaternion, SphereGeometry, Vector3,
 } from 'three';
 import {validateSceneV2} from './scene-schema.js';
+import {changesOf} from './shade.js';
 
 const require = (ok,why) => {if(!ok) throw new TypeError('Optics capture: '+why)};
 const zero=new Vector3(), one=new Vector3(1,1,1), identity=new Quaternion();
@@ -161,7 +162,7 @@ function surface(m,authored){
     !m.alphaHash && !m.wireframe && !m.vertexColors && !m.flatShading && !m.clippingPlanes &&
     !m.clearcoat && !m.sheen && !m.iridescence && !m.anisotropy && !m.dispersion && !m.diffuseRoughness &&
     m.specularIntensity===1 && m.specularColor.equals(new Color(0xffffff)) &&
-    m.onBeforeCompile===MeshPhysicalMaterial.prototype.onBeforeCompile &&
+    changesOf(m)===MeshPhysicalMaterial.prototype.onBeforeCompile &&
     m.onBeforeRender===MeshPhysicalMaterial.prototype.onBeforeRender &&
     (m.side===FrontSide || m.side===DoubleSide) && !Object.values(m).some(v=>v?.isTexture),
     'unsupported physical material, map or blend');

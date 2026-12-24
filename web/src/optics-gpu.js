@@ -32,7 +32,6 @@ export function unrenderedByGpuOptics(scene) {
   const skipped = 'accepted by the format, not rendered by this path', out = [];
   // It has no letters: a page draws them with those of its browser.
   for (const [k, effect] of (scene.effects ?? []).entries()) if (effect.enabled !== false && effect.text !== undefined) out.push(`effects[${k}].text: ${skipped}`);
-  for (const [k, light] of (scene.lights ?? []).entries()) if (light.shadow?.softness > 0) out.push(`lights[${k}].shadow.softness: ${skipped}`);
   for (const node of scene.nodes) if (node.label !== undefined) out.push(`nodes.${node.id}.label: ${skipped}`);
   return out;
 }

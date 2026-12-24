@@ -252,6 +252,32 @@ function edged() {
   return [traced('shade-edges', shade), traced('level-solids', {...scene, camera: level(1.5, {position: [.6, .9, 5], target: [0, .05, 0]})})];
 }
 
+/** A ball of few flat sides that is shaded as a round one: some of them look away from a lamp where it says that they do not. */
+function lump(radius, around = 7, up = 5) {
+  const normals = [], indices = [];
+  for (let j = 0; j <= up; j++) for (let i = 0; i <= around; i++) { const a = 2 * Math.PI * i / around, b = Math.PI * j / up; normals.push(Math.sin(b) * Math.sin(a), Math.cos(b), Math.sin(b) * Math.cos(a)); }
+  for (let j = 0; j < up; j++) for (let i = 0; i < around; i++) { const at = (around + 1) * j + i, under = at + around + 1; if (j) indices.push(at, under, at + 1); if (j < up - 1) indices.push(at + 1, under, under + 1); }
+  return {positions: normals.map(v => v * radius), normals, indices};
+}
+/** The shadow of a lamp whose edge is mixed: on a floor, a wall and what is round or leans, and in the square that the lamp shades alone. */
+function shaded() {
+  const lit = (direction, shadow, more = {}) => ({lights: [even(.4), sun(direction, 2.6, [1, .95, .85], {castsShadow: true, shadowExtent: 4, shadow, ...more})]}), wide = {softness: 16, mapSize: 512};
+  const props = [{id: 'b-block', material: 'white', position: [-.9, -.35, -.3], rotation: [0, 30, 0], primitive: {kind: 'box', width: .8, height: .9, depth: .6}}, {id: 'c-post', material: 'red', position: [.55, -.1, .5], primitive: {kind: 'cylinder', radius: .08, height: 1.4}}, {id: 'd-ball', material: 'blue', position: [.2, .75, -.4], primitive: {kind: 'sphere', radius: .35}}, {id: 'e-wall', material: 'white', position: [.5, .3, -1.9], primitive: {kind: 'box', width: 4.4, height: 2.2, depth: .1}}];
+  const leaf = {id: 'leaf', baseColor: [.4, .6, .2], roughness: 1, doubleSided: true};
+  const leans = [{id: 'b-ball', material: 'white', position: [-1.1, -.1, 0], primitive: {kind: 'sphere', radius: .7}}, {id: 'c-pill', material: 'white', position: [.35, -.3, .7], rotation: [0, 0, 75], primitive: {kind: 'capsule', radius: .3, halfHeight: .5}}, {id: 'd-sheet', material: 'leaf', position: [1.1, .1, -.6], rotation: [-55, 20, 0], mesh: sheet({n: 14, m: 10, width: 1.6, height: 1.4, rise: .12})}, {id: 'e-bar', material: 'red', position: [-.2, 1.2, .3], rotation: [0, 20, 5], primitive: {kind: 'box', width: 3, height: .12, depth: .12}}, {id: 'f-dart', material: 'blue', position: [.2, .9, -.8], rotation: [0, 0, -70], primitive: {kind: 'arrow', length: 1.4, radius: .07}}, {id: 'g-lump', material: 'white', position: [1.35, -.3, 1], rotation: [0, 20, 10], mesh: lump(.45)}];
+  // The first stands twice as high as the lamp of a page is held to be, and the second higher than its shadows go; the floor is wider than they are.
+  const near = {...room([{id: 'b-high', material: 'red', position: [-.6, 9, 0], primitive: {kind: 'box', width: .8, height: .2, depth: 1}}, {id: 'c-higher', material: 'red', position: [.5, 17, 0], primitive: {kind: 'box', width: .8, height: .2, depth: 1}}, {id: 'd-post', material: 'white', position: [1.4, -.3, .6], primitive: {kind: 'box', width: .2, height: 1, depth: .2}}], []), camera: {position: [.2, 5.8, 3.4], target: [0, -.8, .1], fov: 50, near: .1, far: 60}}, aside = {position: [-3.1, 3.3, 3], target: [-.1, -.7, 0], fov: 40, near: .1, far: 60};
+  return [{name: 'shade-soft', scene: {...room(props, []), ...lit([.5, -1, -.45], wide)}}, {name: 'shade-soft-leans', scene: {...room(leans, [leaf]), ...lit([-.8, -1, -.5], wide)}}, // The sheet that leans is on the map of the lamp itself, and stands across its parts.
+    {name: 'shade-soft-overhead', scene: {...room([...props, {id: 'f-leaf', material: 'leaf', position: [1.25, -.1, .9], rotation: [-35, -15, 0], primitive: {kind: 'quad', width: .9, height: 1.1}}], [leaf]), ...lit([0, -1, 0], {softness: 6, mapSize: 256}, {intensity: 2.3})}},
+    {name: 'shade-soft-narrow', scene: {...room(props, []), ...lit([.5, -1, -.45], {softness: 2, bias: -.0002, cascades: 2})}}, {name: 'shade-within', scene: {...near, ...lit([0, -1, 0], wide, {shadowExtent: 1.5})}}, {name: 'shade-within-hard', scene: {...near, camera: aside, ...lit([.1, -1, 0], undefined, {shadowExtent: 1.5, intensity: 2.2})}},
+    // Faces that look away from a lamp by a little, and say otherwise by their relief or as parts of something round.
+    ...[undefined, wide].map((shadow, k) => ({name: k ? 'shade-soft-away' : 'shade-away', scene: {...room([{id: 'b-lump', material: 'white', position: [-1.1, .1, .3], rotation: [0, k ? 40 : 0, 0], mesh: lump(.85)}, {id: 'c-block', material: 'rugged', position: [.6, 0, -.1], rotation: [0, 12, 4], primitive: {kind: 'box', width: 1.1, height: 1.5, depth: .7}}, {id: 'd-ball', material: 'rugged', position: [1.7, -.3, .8], primitive: {kind: 'sphere', radius: .45}}, {id: 'e-both', material: 'both', position: [k ? .2 : -.1, -.35, 1.6], mesh: lump(.4)}], [{id: 'rugged', baseColor: [.8, .75, .7], roughness: .9, normalTexture: 'relief', normalScale: 1.5}, {id: 'both', baseColor: [.8, .6, .4], roughness: 1, doubleSided: true}], {}, [RELIEF]), ...lit([.9, -.5, -.12], shadow)}})),
+    // The same from so near that a part of the map is wider than a pixel, with nothing cast in sight but what each casts on itself.
+    {name: 'shade-near', scene: {...room([{id: 'b-ball', material: 'rugged', position: [-.05, .85, .3], primitive: {kind: 'sphere', radius: .45}}, {id: 'c-lump', material: 'white', position: [.05, -.1, .3], rotation: [0, 40, 0], mesh: lump(.42)}, {id: 'd-leaf', material: 'both', position: [-.92, -.25, .3], rotation: [-6, -8, 0], mesh: sheet({n: 6, m: 5, width: .66, height: .56, rise: .035})}], [{id: 'rugged', baseColor: [.8, .75, .7], roughness: .9, normalTexture: 'relief', normalScale: 1.5}, {id: 'both', baseColor: [.8, .6, .4], roughness: 1, doubleSided: true}], {}, [RELIEF]), camera: {position: [.5, .5, 2.9], target: [0, .38, .3], fov: 40, near: .1, far: 60}, ...lit([.9, -.5, -.3], {mapSize: 512})}},
+    // In a mirror, under glass and behind a veil that casts.
+    traced('shade-soft-turned', {...room([...props.slice(0, 3), {id: 'e-mirror', material: 'smooth', position: [.5, .3, -1.9], rotation: [0, -12, 0], primitive: {kind: 'quad', width: 3.6, height: 2.2}}, {id: 'f-gem', material: 'rose', position: [1.2, .1, .2], primitive: {kind: 'sphere', radius: .4}}], [{id: 'smooth', baseColor: [.95, .93, .9], metallic: 1, roughness: 0}, {id: 'rose', transmission: .9, thickness: 1, ior: 1.3, roughness: 0, attenuationColor: '#e06070', attenuationDistance: .6}]), ...lit([.5, -1, -.45], wide)})];
+}
+
 /** What comes after a picture, each by itself and all at once, over things of plain matter that lean on one another and cast no shadow. The page looks at one place of each pixel, as the tracer does. What glows has flat sides: a pixel more or less of it, where triangles stand for something round, is seen over the whole picture. */
 function finished() {
   const props = [{id: 'b-block', material: 'white', position: [-.7, -.3, -.6], rotation: [0, 30, 0], primitive: {kind: 'box', width: 1, height: 1, depth: 1}}, {id: 'c-ball', material: 'red', position: [.35, -.4, .1], primitive: {kind: 'sphere', radius: .4}}, {id: 'd-wall', material: 'white', position: [.6, .1, -1.6], primitive: {kind: 'box', width: 3.6, height: 1.8, depth: .3}}, {id: 'e-lamp', material: 'glow', position: [1.1, .15, -.7], rotation: [15, 35, 0], primitive: {kind: 'box', width: .45, height: .5, depth: .45}}, {id: 'f-post', material: 'blue', position: [-.1, -.4, 1.6], rotation: [0, 20, 0], primitive: {kind: 'box', width: .25, height: .8, depth: .25}}];
@@ -326,13 +352,13 @@ function affected() {
   const sea = {id: 'sea', kind: 'water', seed: 4, position: [.2, -.55, .4], size: [4.4, 3.2], segments: 12, waveHeight: .12, waveLength: 1.6, windDirection: 25, foam: .8, depth: 1, opacity: .8}, mist = {id: 'mist', kind: 'volume', seed: 2, position: [-.5, .1, .2], size: [2, 1.6, 1.6], density: 1.1, noise: .8, shafts: .6, lightDirection: [.3, -.4, .8], color: '#e0e8f0'};
   const rims = [{id: 'ball-rim', kind: 'glow', attach: 'c-ball', color: '#40a0ff', intensity: 1.4, power: 1.5, scale: 1.15}, {id: 'block-rim', kind: 'glow', attach: 'd-block', color: '#ffb040', intensity: 1, power: 1, scale: 1.2}], wake = {id: 'wake', kind: 'trails', attach: 'c-ball', segments: 6, duration: 1.5, width: .5, color: '#60ffc0', opacity: .9};
   const steps = [[-2, .9, -.6], [-1.6, 1.2, -.4], [-.9, 1.1, -.2], [-.3, .7, 0], [.2, .9, .3]].map((position, k) => ({id: 'c-ball', position, time: .3 * k}));
-  return [frame('sparks', [sparks], {time: 2.35}), frame('puffs', [puffs], {time: 3.1}), frame('beads', [beads], {time: 2.7}), frame('beads-level', [beads], {time: 2.7}, level), frame('laid', laid), frame('signs', signs), frame('water', [sea], {time: 1.7}), frame('water-level', [sea], {time: 1.7}, level),
+  return [frame('sparks', [sparks], {time: 2.35}), frame('puffs', [puffs], {time: 3.1}), frame('beads', [beads], {time: 2.7}), frame('beads-level', [beads], {time: 2.7}, level), frame('laid', laid), frame('signs', [...signs, {id: 'put-out', kind: 'billboards', icon: 'disc', size: 2, position: [0, .4, 2], enabled: false}]), frame('water', [sea], {time: 1.7}), frame('water-level', [sea], {time: 1.7}, {...level, camera: {...level.camera, zoom: 1.15}}),
     // From just over it a wave hides those behind it, which are drawn after it from that side: the crests run across the view.
-    frame('water-along', [sea], {time: 1.7}, {...scene, camera: {position: [-2.3, -.25, 1.2], target: [.4, -.55, .4], fov: 50, near: .1, far: 60}}),
+    frame('water-along', [{...sea, waveSpeed: 2, color: '#70c0a0', absorptionColor: '#402010', skyColor: '#ffd8a0', horizonColor: '#c05030'}], {time: 1.7}, {...scene, camera: {position: [-2.3, -.25, 1.2], target: [.4, -.55, .4], fov: 50, near: .1, far: 60}}),
     // From under it there is none: waves have one side.
     frame('water-from-below', [{...sea, position: [0, .5, 0]}], {time: 1.7}, {...scene, camera: {position: [.3, -.3, 4.4], target: [0, .5, 0], fov: 48, near: .1, far: 60}}), frame('mist', [mist], {time: 4}), frame('mist-level', [mist], {time: 4}, level),
     // The eye is in it.
-    frame('mist-around', [{...mist, position: [0, 0, 2], size: [6, 4, 9], density: .15, attach: 'd-block'}]), frame('rims', rims), frame('rims-level', rims, {}, level), frame('trail', [wake], {time: 1.5, before: steps}),
+    frame('mist-around', [{...mist, position: [0, 0, 2], size: [6, 4, 9], density: .15, attach: 'd-block'}]), frame('rims', rims), frame('rims-level', rims, {}, level), frame('trail', [wake], {time: 1.5, before: steps}), frame('trail-that-adds', [{...wake, width: 1, blend: 'additive', color: '#4060c0'}], {time: 1.5, before: steps}, level),
     // Seen by a ray that was turned: in a mirror, through glass and in it, and in what glass is seen by; past a veil and a hole.
     ...rays(frame), ...shells(frame), ...budgets(frame), ...together(frame),
     // Shown through a curve of tones, and before everything that comes after a picture: how far things are is without them, but for the water.
@@ -347,9 +373,9 @@ function affected() {
  * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
-/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
+/** What a frame costs is measured on these: a room with things of plain matter in it, the same under a lamp with a soft shadow, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {
   const plain = frames().find(({name}) => name === 'mirror-room').scene, crowded = structuredClone(plain);
   for (const material of plain.materials) if (material.metallic) Object.assign(material, {metallic: 0, roughness: .6});
@@ -360,7 +386,7 @@ export function measured() {
     {id: 's-sheet', material: 'red', position: [0, 1.5, -2.4], castsShadow: true, receivesShadow: true, mesh: sheet({n: 120, m: 60, width: 5, height: 1.6, rise: .1, uvs: false})}];
   const smoky = frames().find(({name}) => name === 'effect-together').scene;
   for (const effect of smoky.effects) if (effect.kind === 'particles') effect.rate = Math.round(500 / effect.lifetime);
-  return {plain, crowded, smoky, clear: {...smoky, effects: []}};
+  return {plain, soft: {...plain, lights: plain.lights.map(light => light.castsShadow ? {...light, shadow: {softness: 12}} : light)}, crowded, smoky, clear: {...smoky, effects: []}};
 }
 /** One of those scenes as a host changes it once it is mounted (`stage.change`), and the document that says the same from the start. */
 export function changed() {

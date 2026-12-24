@@ -137,7 +137,7 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
     let plain = json!({"version":"2",
         "lights":[{"kind":"ambient"},{"kind":"spot","direction":[0,-1,0]},{"kind":"hemisphere"},
             {"kind":"point"},{"kind":"directional","direction":[0,-1,0],"castsShadow":true,
-             "shadowExtent":20,"shadow":{"mapSize":1024,"bias":0.001,"cascades":2}}],
+             "shadowExtent":20,"shadow":{"mapSize":1024,"bias":0.001,"cascades":2,"softness":3}}],
         "materials":[{"id":"m","opacity":0.5,"doubleSided":true,"roughness":0.2,"metallic":0.5}],
         "nodes":[{"id":"a","material":"m","primitive":{"kind":"sphere"}},
             {"id":"t","mesh":{"positions":[0,0,0,1,0,0,0,1,0],"indices":[0,1,2]}}]});
@@ -149,7 +149,7 @@ fn every_field_that_is_not_drawn_is_named_for_the_host() {
         "post":{"bloom":{"strength":1},"vignette":{"strength":0.3}},
         "effects":[{"id":"e1","kind":"volume"},{"id":"e2","kind":"decals","size":[1,1]},
             {"id":"e3","kind":"billboards","text":"away","enabled":false},{"id":"e4","kind":"billboards","text":"here"}],
-        "lights":[{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{"softness":2}}],
+        "lights":[{"kind":"directional","direction":[0,-1,0],"castsShadow":true,"shadow":{"softness":2,"caustics":true}}],
         "textures":[{"id":"grain","kind":"procedural","procedural":{"type":"noise","cutout":true}}],
         "materials":[
             {"id":"coat","clearcoat":1,"sheen":0.5,"baseColorTexture":"grain","roughnessTexture":"grain",

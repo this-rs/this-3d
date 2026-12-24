@@ -20,6 +20,9 @@ impl Candidates {
     pub fn contains(&self, i: usize) -> bool {
         self.0[i / 64] & (1 << (i % 64)) != 0
     }
+    pub fn none(&self) -> bool {
+        self.0.iter().all(|&bits| bits == 0)
+    }
 
     #[inline]
     pub fn visit(self, mut f: impl FnMut(usize)) {
@@ -220,19 +223,28 @@ impl Bvh {
     }
 
     pub fn along(&self, ray: Ray, min: f64, max: f64) -> Candidates {
+        self.near(ray, min, max, 0.)
+    }
+    /// Those that come within `aside` of it.
+    fn near(&self, ray: Ray, min: f64, max: f64, aside: f64) -> Candidates {
         let inverse = ray.direction.recip();
+        let grown = |b: Bounds| Bounds {
+            lo: b.lo - aside,
+            hi: b.hi + aside,
+        };
         if inverse.is_finite() {
-            self.select(|b| b.crosses::<false>(ray.origin, inverse, min, max))
+            self.select(|b| grown(b).crosses::<false>(ray.origin, inverse, min, max))
         } else {
-            self.select(|b| b.crosses::<true>(ray.origin, inverse, min, max))
+            self.select(|b| grown(b).crosses::<true>(ray.origin, inverse, min, max))
         }
     }
 
-    pub fn shadows(&self, ray: Ray, min: f64) -> Candidates {
-        if self.cast_count <= DIRECT {
+    /// What casts and comes within `aside` of a ray from `min` on.
+    pub fn shadows(&self, ray: Ray, min: f64, aside: f64) -> Candidates {
+        if self.cast_count <= DIRECT && aside == 0. {
             return self.casters;
         }
-        let mut hits = self.along(ray, min, f64::INFINITY);
+        let mut hits = self.near(ray, min, f64::INFINITY, aside);
         for (word, casts) in hits.0.iter_mut().zip(self.casters.0) {
             *word &= casts;
         }
@@ -472,7 +484,10 @@ mod tests {
             };
             assert_eq!(s.bvh.along(ray, 0., 10.).indices().collect::<Vec<_>>(), [i]);
             assert_eq!(s.hit(ray, 0., 10.).unwrap().object, i);
-            assert_eq!(s.bvh.shadows(ray, 0.).indices().collect::<Vec<_>>(), [i]);
+            assert_eq!(
+                s.bvh.shadows(ray, 0., 0.).indices().collect::<Vec<_>>(),
+                [i]
+            );
             assert!(s.bvh.along(ray, 0., 5.).indices().next().is_none());
         }
     }
