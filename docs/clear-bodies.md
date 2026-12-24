@@ -77,14 +77,20 @@ and moved from one pixel to the next. The tracer takes the same facets in the sa
 pixels, so the grain itself is one.
 
 Caustics: the lamp's light is cut into thin beams, a grid of up to 512 × 512 for
-each body, and each corner is followed the same way to what it falls on. A beam is
-drawn where it falls, with the light it holds over the surface it covers there, and
-all of them are added up. A lit material asks that picture what comes from the lamp.
+each body, and each corner is followed the same way to what it falls on: through a
+box, a ball, a rod or a capsule where its sides are, through any other body by two
+pictures of its sides. A beam is drawn where it falls, with the light it holds over the
+surface it covers there, and all of them are added up. Each texel takes the part of a
+beam that falls in it, to the thousandth: a beam is about as wide as a texel, and one
+that was only drawn where it held the middle of one left a tenth of them more than 10 %
+off, some a hundred times too bright, and others from one graphics processor to the
+next. Where the four corners of a beam came by different faces, each answers for the
+quarter that is next to it. A lit material asks that picture what comes from the lamp.
 It is made again only when the lamp, a body or what they light has moved.
 
-In the tracer (`crates/optics/src/caustics.rs`) the beams are quartered where they
-bend much, down to a 256th of the body, and kept with how wide they are where they
-fall; a point that is lit asks which of them pass through it.
+In the tracer (`crates/optics/src/caustics.rs`) the beams, 256 along the longer side of
+a body, are kept with how wide they are where they fall; a point that is lit asks which
+of them pass through it.
 
 ## What is verified
 
