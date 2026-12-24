@@ -80,8 +80,10 @@ fn main() {
             let bytes =
                 fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
             bytes
-                .chunks_exact(4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
                 .collect()
         })
         .collect();
@@ -204,9 +206,11 @@ fn main() {
             u32::from_le_bytes([drawn[at], drawn[at + 1], drawn[at + 2], drawn[at + 3]])
         };
         let named: Vec<u8> = seen
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|b| {
-                let who = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                let who = u32::from_le_bytes(*b);
                 let name = if who == u32::MAX {
                     [u32::MAX; 3]
                 } else {

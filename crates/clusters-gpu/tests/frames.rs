@@ -139,7 +139,9 @@ impl Stage {
         let drawn = read(device, queue, self.drawing.buffer("drawn").expect("a list"));
         let seen = pixels(device, queue, self.drawing.seen().expect("a screen"));
         let who = seen
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| {
                 let who = word(b);
                 let at = (who >> 7) as usize * 32;
@@ -156,11 +158,15 @@ impl Stage {
             shadow: told.shadow,
             who,
             depth: depth
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| f32::from_bits(word(b)))
                 .collect(),
             colour: pixels(device, queue, &self.screen)
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
                 .collect(),
         }
@@ -435,7 +441,7 @@ fn truth(tracer: &mut Renderer, scene: &str, size: [u32; 2]) -> Truth {
     for k in 0..ACROSS * ACROSS {
         let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
         let seen = look([place(k % ACROSS), place(k / ACROSS)]);
-        for ((sum, many), c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+        for ((sum, many), c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
             if c[..3] != nothing {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]));
                 *many += 1;
@@ -443,9 +449,9 @@ fn truth(tracer: &mut Renderer, scene: &str, size: [u32; 2]) -> Truth {
         }
     }
     let all = ACROSS * ACROSS;
-    let of = |c: &[u8]| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]);
+    let of = |c: &[u8; 4]| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]);
     Truth {
-        middle: middle.chunks_exact(4).map(of).collect(),
+        middle: middle.as_chunks::<4>().0.iter().map(of).collect(),
         whole: sums
             .into_iter()
             .map(|(sum, many)| (many == all).then(|| sum.map(|x| x / all as f32)))
@@ -697,6 +703,16 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
         let Some(Alone { mut stage, .. }) = Alone::new(&given, [320, 180], rooms) else {
             return;
         };
+        // A tree is gone down without any room but that for where one begins: what there is too little of is things.
+        let things = [Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        }; 9];
+        let many = if name == "nodes" { 9 } else { 1 };
+        (stage.drawing).stand(&stage.device, &stage.queue, &things[..many]);
         let view = View {
             shadow: true,
             ..stage.view([1.4, 1., 2.2], [0.; 3])
@@ -865,7 +881,9 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
                 .tracer
                 .render(&scene, size[0], size[1], 0., true)
                 .expect("a picture");
-            seen.chunks_exact(4)
+            seen.as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
                 .collect::<Vec<_>>()
         };
@@ -973,6 +991,15 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         );
     }
     assert!(again > 11, "{again} pages");
+    // From one place to another that has nothing of the first: it leaves none of its shadow here, and has all of it there.
+    for k in [60., 25., 11.] {
+        stand(&mut stage, k);
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, k);
+        let anew = other.whole(view);
+        assert!(moved.colour == anew.colour, "at {k}");
+    }
     // It has come to rest, without anybody telling so.
     assert_eq!(stage.whole(view).shadow, [0; 2]);
     // The eye goes on, and has most of what it needs.
@@ -1064,7 +1091,7 @@ fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
                 .tracer
                 .render(&scene, size[0], size[1], 0., true)
                 .expect("a picture");
-            for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+            for (sum, c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / MANY as f32);
             }
         }
@@ -1103,7 +1130,9 @@ fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
         println!(
             "a sun of {wide}: {many} pixels of an edge, {mean:.3} of its light off on the average, {near} less than 0.15"
         );
-        assert!(many > 250 && mean < 0.1 && near * 5 > many * 4);
+        // One that is wider than a few pixels is told more closely.
+        assert!(many > 250 && mean < if wide > 0.01 { 0.07 } else { 0.1 });
+        assert!(near * 5 > many * 4);
         edges.push(many);
     }
     // Far from what casts it an edge is as much wider as the sun is, and next to it as sharp as ever.
@@ -1137,7 +1166,7 @@ fn by_many_rays(alone: &mut Alone, view: &View, eye: P) -> Vec<[f32; 3]> {
         (alone.tracer).look_aside([place(k % ACROSS), place(k / ACROSS)]);
         let seen = (alone.tracer.render(&scene, size[0], size[1], 0., true)).expect("a picture");
         let nothing = [seen[0], seen[1], seen[2]];
-        for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+        for (sum, c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
             if c[..3] != nothing {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / (ACROSS * ACROSS) as f32);
             }
@@ -2023,7 +2052,7 @@ fn what_is_beyond_and_before_things_is_as_the_tracer_has_it() {
         .to_vec();
         let drawn = alone.stage.whole(view);
         let (mut most, mut bad, mut beyond) = (0, 0, 0);
-        for (at, truth) in theirs.chunks_exact(4).enumerate() {
+        for (at, truth) in theirs.as_chunks::<4>().0.iter().enumerate() {
             let off = (0..3)
                 .map(|k| truth[k].abs_diff(drawn.colour[at][k]))
                 .max()

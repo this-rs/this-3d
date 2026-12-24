@@ -59,9 +59,9 @@ for (const engine of names.length ? names : ['blink']) {
       '2160, a quarter drawn': {...walked, ...vast, share: 0.5, more: {steady: true}}, '720, nothing hidden': {more: {fast: false}},
       '720, triangles not sifted': {more: {fine: false}}, '720, half a pixel': {more: {error: 0.5}}, '720, a quarter of a pixel': {more: {error: 0.25}}});
     // All of them again and again: what else the machine does falls on each alike, and the quickest was the least disturbed. On the
-    // screen, which takes its time, once.
-    const told = new Map(asked.map(([label]) => [label, []]));
-    for (let round = 0; round < (study ? 3 : 1); round++) for (const [label, options] of asked) {
+    // screen, which takes its time, once. Firefox tells ten times a second what is done: there, what is on the screen has to do.
+    const told = new Map(asked.map(([label]) => [label, []])), rounds = study && engine === 'blink' ? 3 : 1;
+    for (let round = 0; round < rounds; round++) for (const [label, options] of asked) {
       const own = await browser.evaluate(async options => ({...await window.billion.measure(window.own, options), errors: window.own.errors.splice(0)}), {...options, ...quick, ...round && {shown: false}});
       told.get(label).push(own);
       console.log(`${browser.version}, ${label}: ${JSON.stringify(own)}`);
@@ -71,6 +71,18 @@ for (const engine of names.length ? names : ['blink']) {
       for (const [label, list] of told) {
         const least = pick => Math.min(...list.map(pick)).toFixed(1), most = pick => Math.max(...list.map(pick)).toFixed(1);
         console.log(`| ${label} | ${list[0].perSecond ?? ''} | ${least(own => own.through)} to ${most(own => own.through)} | ${least(own => own.alone.middle)} to ${most(own => own.alone.middle)} | ${list[0].counts.triangles.toLocaleString('en-US')} |`);
+      }
+      // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all
+      // that come after.
+      const names = engine === 'blink' ? await browser.evaluate(() => window.own.drawing.passes) : [];
+      if (names.length) console.log(`\n| | ${names.join(' | ')} |\n| --- |${' --- |'.repeat(names.length)}`);
+      if (names.length) for (const [label, options] of [['720, as one walks', walked], ['1080, from many frames', {...walked, ...large, more: {steady: true}}]]) {
+        const took = Array(names.length + 1).fill(Infinity);
+        for (let round = 0; round < 3; round++) for (let until = 0; until <= names.length; until++) {
+          const {through} = await browser.evaluate(options => window.billion.measure(window.own, options), {...options, shown: false, until});
+          took[until] = Math.min(took[until], through);
+        }
+        console.log(`| ${label} | ${took.slice(1).map((all, k) => (all - took[k]).toFixed(2)).join(' | ')} |`);
       }
       console.log('');
     }

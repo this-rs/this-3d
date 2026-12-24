@@ -13,8 +13,10 @@ fn main() {
     for name in ["ground", "boulder-1", "boulder-2", "boulder-3", "boulder-4"] {
         let bytes = fs::read(folder.join(format!("{name}.clus"))).expect("a surface of the field");
         let words: Vec<u32> = bytes
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
             .collect();
         let read = Read::new(&words);
         let parents = read.parents();

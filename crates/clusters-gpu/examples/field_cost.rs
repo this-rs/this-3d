@@ -92,6 +92,41 @@ fn step(walk: &[P], share: f32) -> (P, P) {
     )
 }
 
+fn screen_of(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("screen"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+/// Until what was given last is done, or something before it.
+fn wait_for(device: &wgpu::Device, what: Option<wgpu::SubmissionIndex>) {
+    let poll = what.map_or(wgpu::PollType::wait_indefinitely(), |index| {
+        wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: None,
+        }
+    });
+    device
+        .poll(poll)
+        .expect("a graphics processor that answers");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = Path::new(args.first().expect("the folder of a field"));
@@ -137,8 +172,10 @@ fn main() {
             let bytes =
                 fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
             bytes
-                .chunks_exact(4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
                 .collect()
         })
         .collect();
@@ -172,9 +209,7 @@ fn main() {
         .collect();
     drawing.stand(&device, &queue, &things);
     queue.submit([]);
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("a graphics processor that answers");
+    wait_for(&device, None);
     println!("read in {loaded:.0?}, ready in {:.0?}", began.elapsed());
     let walk: Vec<P> = field["walk"]
         .as_array()
@@ -258,21 +293,7 @@ fn main() {
             ..
         } = *own;
         drawing.resize(&device, width, height, part);
-        let screen = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("screen"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let screen = screen_of(&device, width, height, format);
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = |k: usize| {
             let (eye, at) = step(&walk, 0.3 + k as f32 / (60. * seconds));
@@ -291,18 +312,12 @@ fn main() {
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
             let done = queue.submit([encoder.finish()]);
             // Two on the way at any time.
-            if let Some(last) = last.replace(done) {
-                device
-                    .poll(wgpu::PollType::Wait {
-                        submission_index: last,
-                        timeout: None,
-                    })
-                    .expect("a graphics processor that answers");
+            let before = std::mem::replace(&mut last, done);
+            if before.is_some() {
+                wait_for(&device, before);
             }
         }
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("a graphics processor that answers");
+        wait_for(&device, None);
         let through = start.elapsed().as_secs_f64() * 1000. / steps as f64;
         // One after the other, with what each pass takes.
         let set = timed.then(|| {
@@ -338,15 +353,15 @@ fn main() {
             }
             let start = Instant::now();
             queue.submit([encoder.finish()]);
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .expect("a graphics processor that answers");
+            wait_for(&device, None);
             alone.push(start.elapsed().as_secs_f64() * 1000.);
             if set.is_some() {
                 let bytes = read(&device, &queue, &resolved);
                 let ticks: Vec<u64> = bytes
-                    .chunks_exact(8)
-                    .map(|b| u64::from_le_bytes(b.try_into().expect("eight")))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|b| u64::from_le_bytes(*b))
                     .collect();
                 for (i, pass) in passes.iter_mut().enumerate() {
                     let took = ticks[2 * i + 1].saturating_sub(ticks[2 * i]);
@@ -405,5 +420,49 @@ fn main() {
             format!("{least:.1} to {most:.1}")
         };
         println!("| {} | {} | {} |", own.name, span(0), span(1));
+    }
+    // What each pass takes, where the graphics processor does not tell: how much longer a frame is with it than without it and all
+    // that come after.
+    println!(
+        "\n| | {} |\n| --- |{}",
+        names.join(" | "),
+        " --- |".repeat(names.len())
+    );
+    for own in [asked[0], asked[6]] {
+        let Asked {
+            size: [width, height],
+            ..
+        } = own;
+        drawing.resize(&device, width, height, 1.);
+        let screen = screen_of(&device, width, height, format);
+        let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut least = vec![f64::MAX; names.len() + 1];
+        for _ in 0..3 {
+            for (until, least) in least.iter_mut().enumerate() {
+                drawing.only(until);
+                let start = Instant::now();
+                let mut last = None;
+                for k in 0..steps {
+                    let (eye, at) = step(&walk, 0.3 + k as f32 / 3600.);
+                    let mut view = view(eye, at, width, height);
+                    view.steady = own.steady;
+                    let mut encoder =
+                        device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                    drawing.draw(&device, &queue, &mut encoder, &view, &target, |_| None);
+                    let done = queue.submit([encoder.finish()]);
+                    let before = std::mem::replace(&mut last, done);
+                    if before.is_some() {
+                        wait_for(&device, before);
+                    }
+                }
+                wait_for(&device, None);
+                *least = least.min(start.elapsed().as_secs_f64() * 1000. / steps as f64);
+            }
+        }
+        drawing.only(usize::MAX);
+        let each: Vec<String> = (least.windows(2))
+            .map(|two| format!("{:.2}", two[1] - two[0]))
+            .collect();
+        println!("| {} | {} |", own.name, each.join(" | "));
     }
 }

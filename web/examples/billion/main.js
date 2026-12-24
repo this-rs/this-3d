@@ -82,9 +82,10 @@ const next = () => new Promise(requestAnimationFrame);
  * What the walk costs: how regularly its frames come on the screen; how many the graphics processor does when none waits for a
  * screen; and what each pass takes, where that can be asked.
  */
-async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, steps = 180, shown = true} = {}) {
+async function measure(own, {width = 1280, height = 720, share: part = 1, seconds = 6, from: start = 0, to: end = 1, more = {}, lamps = 0, swing = 0, steps = 180, shown = true, until = Infinity} = {}) {
   const {device, drawing, context, format, timed} = own;
   own.size(width, height, part);
+  drawing.only(until);
   drawing.shine(lampsOf(own.field.walk, lamps));
   const moving = k => { if (swing) drawing.shine(lampsOf(own.field.walk, lamps, swing, k / 60)); };
   // Where one is after so many seconds, from one share of the walk to another.
@@ -117,6 +118,8 @@ async function measure(own, {width = 1280, height = 720, share: part = 1, second
   }
   await done;
   const through = (performance.now() - from) / steps;
+  drawing.only();
+  if (until < Infinity) { screen.destroy(); return {through}; }
   for (let k = 0; k < steps; k++) {
     const times = set && (name => ({querySet: set, beginningOfPassWriteIndex: 2 * drawing.passes.indexOf(name), endOfPassWriteIndex: 2 * drawing.passes.indexOf(name) + 1}));
     moving(k);

@@ -80,7 +80,7 @@ export function readClusters(file) {
  */
 export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   // All surfaces in one buffer, after a table that says where each begins.
-  const files = surfaces.map(readClusters), table = new Uint32Array(files.length), deep = Math.max(0, ...files.map(({depth}) => depth));
+  const files = surfaces.map(readClusters), table = new Uint32Array(files.length);
   let words = files.length;
   files.forEach((file, k) => { table[k] = words; words += file.words.length; });
   const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 16, lamps: 256, ...rooms};
@@ -152,6 +152,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   }));
 
   let size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
+  // How many passes of a frame are carried out: all, but for who measures what each of them takes.
+  let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
@@ -322,14 +324,14 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
       : bound(pass.render.program, pass.render.binds, turn)));
     for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
-    frame.passes.forEach((pass, k) => {
+    frame.passes.slice(0, until).forEach((pass, k) => {
       const timestampWrites = times?.(pass.name) ?? undefined;
       if (pass.compute) {
         const compute = encoder.beginComputePass({label: pass.name, timestampWrites});
         compute.setBindGroup(0, shared);
         let last = null;
         pass.compute.forEach((step, i) => {
-          if (step.step >= deep || !lamps && [step.if, step.times, step.high].includes('lamps')) return;
+          if (!lamps && [step.if, step.times, step.high].includes('lamps')) return;
           if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
           last = step.program;
           compute.setBindGroup(1, groups[turn][k][i]);
@@ -385,7 +387,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shadow: {pages: sum('fresh pages', 3), clusters: sum('casting', 3)}, short: [...short].sort()};
   }
 
-  return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
+  return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
       release();

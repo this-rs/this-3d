@@ -177,6 +177,8 @@ export interface VirtualGeometry {
   /** What the last frame counted. It waits for the frame. */
   tell(): Promise<Told>;
   readonly passes: string[];
+  /** Carries out the first so many passes of a frame and no more, for who measures what each of them takes. Default: all. */
+  only(many?: number): void;
   /** The buffers and textures of a frame, for whoever looks into them. */
   readonly buffers: Record<string, object>;
   readonly textures: Record<string, object> | null;
