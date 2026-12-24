@@ -1,13 +1,18 @@
 name: Reciprocal field work witness
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   pull_request:
     paths:
       - 'examples/field-work-port/**'
       - '.github/workflows/field-work-port-witness.yml'
   push:
+    branches: [main]
     paths:
       - 'examples/field-work-port/**'
       - '.github/workflows/field-work-port-witness.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

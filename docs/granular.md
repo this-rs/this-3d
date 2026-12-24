@@ -136,7 +136,23 @@ height that the numbers say. It is not in Rust.
 
 On an Apple M1 a step of that box is held to 3 ms half of the time and to 6 ms nineteen times out of
 twenty, in Node and in each browser, a sixth and a third of a frame: limits that were written before
-that machine had run it.
+that machine had run it. In one box alone the second one was not met there: 8.0 ms. Two things come on
+top of the step itself. A runtime that has just been started is still making the code fast: the first
+box of a process is held to one frame. And that Mac is shared: what else it does stops a step now and
+then, never the same one. So each of the 360 steps is told by the middle of what it took in five boxes,
+and those are held to the two limits; what one box shows is told beside them.
+
+Half of the steps take no longer than this there, in Node:
+
+| | Cells | Bodies | Parts of a step | A step |
+| --- | --- | --- | --- | --- |
+| Sand that slides, alone | 4,096 | – | 3 on the mean | 1.0 ms |
+| | 16,384 | – | 5.5 | 6.0 ms |
+| | 65,536 | – | 11 | 44 ms |
+| Bodies at rest on it, or drawn along through it | 4,096 | 1 | 8 | 0.5 or 0.8 ms |
+| | 4,096 | 10 | 8 | 1.6 or 2.8 ms |
+| | 16,384 | 10 | 8 | 2.1 or 3.4 ms |
+| | 16,384 | 40 | 4 | 5.1 or 12.7 ms |
 
 ## Limits
 

@@ -31,8 +31,12 @@ pub(crate) use material::{Layers, Seen};
 pub(crate) use mesh::{Geometry, MeshCache, Patch};
 #[path = "static_assets.rs"]
 mod static_assets;
+#[path = "static_texture_budget.rs"]
+mod static_texture_budget;
 #[path = "unrendered.rs"]
 mod unrendered;
+#[cfg(not(target_arch = "wasm32"))]
+pub use static_assets::PreparedCpuHighDetailAssets;
 pub use static_assets::{PreparedStaticAssets, StaticAsset};
 
 /// Traceable objects: every node (256) or, for an instanced node, each of its

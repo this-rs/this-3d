@@ -75,3 +75,26 @@ export function gathered({deep, amplitude, length, high = null, slant = 0, liqui
     return sum;
   };
 }
+
+/**
+ * How much of a lamp's light, in square metres across it, a ball of clear glass that keeps none sends to each of a few blocks:
+ * `{top, side}` for each `{from, to}`, two opposite corners. `along` is the way of the light. Ray by ray: bent as it goes in and
+ * as it goes out (Snell), less what each of the two faces sends back (Fresnel, unpolarised), to the first block that it meets.
+ */
+export function throughBall({radius, at, ior, along, blocks, steps = 1500}) {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], plus = (a, b, k = 1) => a.map((v, i) => v + k * b[i]), unit = a => a.map(v => v / Math.hypot(...a)), d = unit(along), e = unit(plus([0, 0, 1], d, -d[2])), f = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]];
+  const face = (way, n, from, to) => { const ratio = from / to, near = -dot(way, n), left = 1 - ratio * ratio * (1 - near * near), far = Math.sqrt(left), s = (from * near - to * far) / (from * near + to * far), p = (to * near - from * far) / (to * near + from * far); return {bent: plus(way.map(v => v * ratio), n, ratio * near - far), left: 1 - (s * s + p * p) / 2}; };
+  const sums = blocks.map(() => ({top: 0, side: 0})); let lost = 0;
+  for (let j = 0; j < steps; j++) for (let i = 0; i < steps; i++) {
+    const x = (2 * (i + .5) / steps - 1) * radius, y = (2 * (j + .5) / steps - 1) * radius, z = Math.sqrt(radius * radius - x * x - y * y); if (!(z > 0)) continue;
+    const entry = plus(plus(e.map(v => v * x), f, y), d, -z), one = face(d, unit(entry), 1, ior), inside = -2 * dot(entry, one.bent), exit = plus(entry, one.bent, inside), two = face(one.bent, unit(exit).map(v => -v), ior, 1), start = plus(exit, at), light = one.left * two.left * (2 * radius / steps) ** 2;
+    let near = Infinity, hit = -1, on = null;
+    blocks.forEach(({from, to}, k) => {
+      let enter = 0, leave = Infinity, axis = -1;
+      for (let c = 0; c < 3; c++) { const [a, b] = [(from[c] - start[c]) / two.bent[c], (to[c] - start[c]) / two.bent[c]].sort((p, q) => p - q); if (a > enter) { enter = a; axis = c; } leave = Math.min(leave, b); }
+      if (axis >= 0 && enter < leave && enter < near) { near = enter; hit = k; on = axis === 1 ? 'top' : 'side'; }
+    });
+    if (hit < 0) lost += light; else sums[hit][on] += light;
+  }
+  return {blocks: sums, lost, whole: Math.PI * radius * radius};
+}

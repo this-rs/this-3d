@@ -1,7 +1,8 @@
 // The page's side of the render contract: scenes mounted by the engine on a
 // canvas and read back, surfaces drawn with their numbers, picking, a context
 // lost for real, and every WebGL object counted. It judges nothing.
-import {FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {DataUtils, FloatType, NearestFilter, REVISION, RGBAFormat, ShaderMaterial, Vector3, WebGLRenderer, WebGLRenderTarget} from 'three';
+import {createCaustics} from '../../src/caustics.js';
 import {mountGpuOptics} from '../../src/optics-gpu.js';
 import {createAssetCatalog} from '../../src/asset-catalog.js';
 import {buildSceneV2, mountSceneV2, prepareSceneAssets} from '../../src/scene-v2.js';
@@ -81,6 +82,24 @@ export function createStage(view, second) {
       return {pixels, lost: gl.isContextLost(), ...info(gl)};
     },
     dispose() { mounted?.dispose(); traced?.dispose(); mounted = traced = null; },
+    /**
+     * The light that the clear bodies of a scene bring to each of `places`, flat pieces of it by their corners: how much of what the
+     * lamp sends in a square metre across its light, by the picture around the bodies and by the wider one beyond it.
+     */
+    fallen(scene, places, options = {}) {
+      this.leave();
+      const canvas = document.createElement('canvas'), renderer = new WebGLRenderer({canvas}), built = buildSceneV2(scene), bodies = scene.nodes.map(({id}) => built.objects.get(id)).filter(({material}) => material.transmission > 0);
+      let lamp; built.scene.traverse(object => { if (object.isDirectionalLight) lamp ??= object; });
+      const caustics = createCaustics(renderer, built.scene, lamp, bodies, options); caustics.update();
+      const {cbGathered: {value: near}, cbFarther: {value: far}, cbLamp: {value: seen}} = caustics.set, wide = [0, 1].map(row => 2 / Math.hypot(...[0, 4, 8].map(at => seen.elements[at + row]))), corner = new Vector3();
+      const read = ({renderTarget}) => { const {width, height} = renderTarget, halves = new Uint16Array(4 * width * height); renderer.readRenderTargetPixels(renderTarget, 0, 0, width, height, halves); return {width, height, at: (x, y) => DataUtils.fromHalfFloat(halves[4 * (y * width + x) + 1])}; };
+      const pictures = [[read(near), 1], [read(far), 4]], sums = places.map(corners => {
+        const flat = corners.map(p => corner.fromArray(p).applyMatrix4(seen).toArray().slice(0, 2)), [low, high] = [Math.min, Math.max].map(pick => [0, 1].map(k => pick(...flat.map(p => p[k])))), inside = p => p.every((v, k) => v > low[k] && v < high[k]);
+        return pictures.map(([{width, height, at}, over]) => { let sum = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const p = [2 * (x + .5) / width - 1, 2 * (y + .5) / height - 1].map(v => v * over); if (inside(p) && !(over > 1 && p.every(v => Math.abs(v) < 1))) sum += at(x, y); } return sum * wide[0] * wide[1] * over ** 2 / (width * height); });
+      });
+      caustics.dispose(); built.dispose(); renderer.dispose(); renderer.forceContextLoss();
+      return sums;
+    },
     /** The same document by the view that has no Three, `samples` rays for each pixel, at a moment; `reset` forgets the picture before. */
     trace(scene, width, height, samples = 1, time = 0, reset = true) {
       traced ??= mountGpuOptics(own);

@@ -8,11 +8,12 @@ export function createScenePickRegistry(anchor: Object3D): ScenePickRegistry;
 export function instanceScenery(scene: Object3D, objects: Iterable<Mesh>, cellSize?: number,
   options?: {pickRegistry?: ScenePickRegistry}): InstancedMesh[];
 /**
- * Has every mesh under `root` that bones carry, or that takes other shapes, be drawn, shaded and found where it is at each frame,
- * and not where it was when it was first drawn, which is where Three goes on looking for it. The assets of a catalogue have it
- * already: this is for what a host makes or loads by itself, once. Returns `root`.
+ * Has every mesh under `root` be drawn, shaded and found where it is at each frame. Three goes on looking for one that bones carry
+ * or that takes other shapes where it was when it was first drawn, and leaves out a corner of what is turned inside something
+ * that is longer one way than the other. The nodes of a scene and the assets of a catalogue have it already: this is for what a
+ * host makes or loads by itself, once. Returns `root`.
  */
-export function boundFigures<T extends Object3D>(root: T): T;
+export function boundMeshes<T extends Object3D>(root: T): T;
 export function terrainMesh(grid: {vertices: Float32Array; uv: Float32Array; triangles: Uint32Array; cells: number},
   material: Material, span?: number): Group;
 /** Full axis-aligned viewport in client CSS pixels, typically canvas.getBoundingClientRect(). */

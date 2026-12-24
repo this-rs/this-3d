@@ -85,4 +85,6 @@ try {
   }
 } finally { consumer.remove(); }
 for (const {profile, verdict, exceeded, missing, invalid} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`), ...invalid.map(path => `  ${path} invalid measurement`)].join('\n'));
-process.exit(qualificationExit(verdicts, {qualify: !!profile, elsewhere, ...(expected ? {expectedFault: fault} : {})}));
+const status = qualificationExit(verdicts, {qualify: !!profile, elsewhere, ...(expected ? {expectedFault: fault} : {})});
+if (kind === 'web' && !status && !fault) console.log('Load of a page, which another tab hides meanwhile: OK');
+process.exit(status);

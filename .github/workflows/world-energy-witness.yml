@@ -1,4 +1,5 @@
 name: Rapier World energy witness
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   pull_request:
     paths:
@@ -7,11 +8,15 @@ on:
       - 'web/src/**'
       - '.github/workflows/world-energy-witness.yml'
   push:
+    branches: [main]
     paths:
       - 'web/examples/world-energy/**'
       - 'web/package*.json'
       - 'web/src/**'
       - '.github/workflows/world-energy-witness.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

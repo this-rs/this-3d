@@ -3,9 +3,13 @@
 //   node scripts/check-capabilities.mjs                   every line holds: its entries, its witnesses, its defects, its page
 //   node scripts/check-capabilities.mjs --write           the same, and writes the table of docs/capabilities.md
 //   node scripts/check-capabilities.mjs --installed DIR   in a project that installed the package, every entry has the names that it declares
+//   node scripts/check-capabilities.mjs --ran DIR FILE    what the witnesses that were run said of themselves (`witness.mjs`): none of them failed; those that held are written in FILE, with the tree that they held on
+//   node scripts/check-capabilities.mjs --held FILE…      by the files of all who ran some, every witness of the matrix was run on this tree, and held
 //
-// A line without a proof is refused, and so is one whose proof has never been seen to fail.
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+// A line without a proof is refused, and so is one whose proof has never been seen to fail. The first check reads: what it holds is that
+// each witness is declared where the line says, and that somebody runs that file. That it was run, and held, is for the two last.
+import {execFileSync} from 'node:child_process';
+import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -30,6 +34,28 @@ export function madeOf(files, read) {
   const all = new Set(files);
   for (const file of all) for (const [, from] of (read(file) ?? '').matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) { const path = join(file, '..', from); if (read(path) !== null) all.add(path); }
   return all;
+}
+
+/** Whether a file has a witness of that name: a test that it declares, or for a script what it says at its end. A comment is neither. */
+export function declares(file, text, name) {
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1'), plain = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), told = `(?:${plain(name)}|${plain(name.replaceAll("'", "\\'"))})`;
+  return new RegExp(file.endsWith('.rs') ? `\\b${plain(name)}\\s*\\(` : file.endsWith('.test.mjs') ? `\\btest\\(\\s*(['"\`])${told}\\1` : `\\bconsole\\.log\\(.*['"\`]${told}`).test(code);
+}
+
+/**
+ * What became of each witness of the matrix in what was run: `reports` are those of `witness.mjs`. One that was skipped was not run.
+ * Returns `{held, failed, missing}`, lists of `file: name`.
+ */
+export function verifyRan({capabilities}, reports) {
+  const results = new Map(), scripts = reports.filter(({kind}) => kind === 'script'), add = (file, name, result) => { const key = file + ': ' + name; results.set(key, [...results.get(key) ?? [], result]); };
+  for (const {kind, tests, file, crate} of reports) if (kind === 'tests' || kind === 'crate') for (const test of tests) if (kind === 'tests') add(test.file, test.name, test.result); else add(file ?? join(crate, 'src'), 'fn ' + test.name, test.result);
+  const told = {held: [], failed: [], missing: []}, wanted = new Set(capabilities.flatMap(({witnesses}) => Object.values(witnesses).flat()).map(({file, name}) => JSON.stringify([file, name])));
+  for (const [file, name] of [...wanted].map(text => JSON.parse(text))) {
+    // Those of a source stand in any module of its crate.
+    const all = /(^|\/)src\/.*\.rs$/.test(file) ? results.get(`${file.replace(/(^|\/)src\/.*$/, '$1src')}: ${name}`) : /\.(rs|test\.mjs)$/.test(file) ? results.get(`${file}: ${name}`) : scripts.filter(script => script.file === file).map(({code, said}) => code === 0 && said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed');
+    told[all?.includes('held') ? 'held' : all?.includes('failed') ? 'failed' : 'missing'].push(`${file}: ${name}`);
+  }
+  return told;
 }
 
 /**
@@ -62,7 +88,7 @@ export function verifyCapabilities(document, {exports, defects, crates, read, ra
       for (const {file, name, ...rest} of list) {
         const text = typeof file === 'string' ? read(file) : null;
         if (text === null || Object.keys(rest).length) bad(row, `${backend}: no witness ${file}`);
-        if (typeof name !== 'string' || name.length < 6 || !text.includes(name)) bad(row, `${backend}: ${file} has nothing called “${name}”`);
+        if (typeof name !== 'string' || name.length < 6 || !declares(file, text, name)) bad(row, `${backend}: ${file} has nothing called “${name}”`);
         if (!ran(file)) bad(row, `${backend}: nobody runs ${file}`);
       }
     }
@@ -130,9 +156,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const args = process.argv.slice(2), installed = args.includes('--installed') ? args[args.indexOf('--installed') + 1] : null;
   try {
     const here = tree();
+    const matrix = () => JSON.parse(readFileSync(join(root, 'docs/capabilities.json'), 'utf8')), git = asked => execFileSync('git', ['rev-parse', asked], {cwd: root, encoding: 'utf8'}).trim();
     if (installed) console.log(JSON.stringify(await verifyInstalled(installed, here.exports)));
-    else {
-      const document = JSON.parse(readFileSync(join(root, 'docs/capabilities.json'), 'utf8')), told = verifyCapabilities(document, here), page = join(root, 'docs/capabilities.md'), text = readFileSync(page, 'utf8'), [head, , tail] = text.split(/<!-- (?:lines|end) -->/), next = `${head}<!-- lines -->\n\n${writeTable(document, here.exports)}\n<!-- end -->${tail}`;
+    else if (args[0] === '--ran') {
+      const [, folder, into] = args, reports = existsSync(folder) ? readdirSync(folder).filter(name => name.endsWith('.json')).map(name => JSON.parse(readFileSync(join(folder, name), 'utf8'))) : [], {held, failed, missing} = verifyRan(matrix(), reports);
+      writeFileSync(into, JSON.stringify({schema: 'this.witnesses/1', commit: git('HEAD'), tree: git('HEAD^{tree}'), held}, null, 1) + '\n');
+      console.log(`${held.length} of ${held.length + failed.length + missing.length} witnesses of the matrix were run here and held`);
+      if (failed.length) throw new Error('capabilities: failed: ' + failed.join('\n'));
+    } else if (args[0] === '--held') {
+      const files = args.slice(1).map(file => ({file, ...JSON.parse(readFileSync(file, 'utf8'))})), other = files.find(({schema, tree}) => schema !== 'this.witnesses/1' || tree !== git('HEAD^{tree}')), held = new Set(files.flatMap(({held}) => held));
+      if (other) throw new Error(`capabilities: ${other.file} is of another tree: ${other.commit}`);
+      const all = [...new Set(matrix().capabilities.flatMap(({witnesses}) => Object.values(witnesses).flat()).map(({file, name}) => `${file}: ${name}`))], missing = all.filter(name => !held.has(name));
+      if (missing.length) throw new Error(`capabilities: ${missing.length} of ${all.length} witnesses were not run on this tree, or did not hold:\n${missing.join('\n')}`);
+      console.log(`${all.length} witnesses of the matrix were run on ${git('HEAD')} and held`);
+    } else {
+      const document = matrix(), told = verifyCapabilities(document, here), page = join(root, 'docs/capabilities.md'), text = readFileSync(page, 'utf8'), [head, , tail] = text.split(/<!-- (?:lines|end) -->/), next = `${head}<!-- lines -->\n\n${writeTable(document, here.exports)}\n<!-- end -->${tail}`;
       if (args.includes('--write')) writeFileSync(page, next); else if (next !== text) throw new Error('capabilities: docs/capabilities.md is not of these lines: run with --write');
       console.log(JSON.stringify(told));
     }

@@ -3,7 +3,7 @@
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {POSITION_MORPH_PROFILE, createAssetCatalog} from '@this-rs/3d/assets';
 import {mountSceneV2WithAssets} from '@this-rs/3d/scene-v2';
-import {Frustum, Matrix4, Sphere, Vector3} from 'three';
+import {Frustum, InstancedMesh, Matrix4, Mesh, Sphere, Vector3} from 'three';
 import {around, heading} from './around.mjs';
 
 const [WIDTH, HEIGHT] = [320, 180];
@@ -47,6 +47,10 @@ export async function open(canvas, rows, options) {
     },
     /** From now on each sheet is looked for where it is at this moment, as Three alone does from the first time that it is asked. */
     freeze() { for (const mesh of meshes) if (mesh.isSkinnedMesh || mesh.geometry.morphAttributes.position) Object.defineProperty(mesh, 'boundingSphere', {value: new Sphere().copy(mesh.boundingSphere), configurable: true}); },
+    /** From now on, or no longer, what is turned inside something long is looked for in the ball that Three has round it. */
+    narrow(held) { for (const mesh of meshes) if (/^(slab|pins)/.test(mesh.name)) { delete mesh.boundingSphere; if (held) { const three = mesh.isInstancedMesh ? new InstancedMesh(mesh.geometry, mesh.material, 0) : new Mesh(mesh.geometry, mesh.material); if (mesh.isInstancedMesh) { three.instanceMatrix = mesh.instanceMatrix; three.count = mesh.count; three.computeBoundingSphere(); } else three.geometry.computeBoundingSphere(); Object.defineProperty(mesh, 'boundingSphere', {value: (three.boundingSphere ?? three.geometry.boundingSphere).clone(), configurable: true}); } } },
+    /** What is seen one way, as a picture. */
+    picture(sector) { view.camera.rotation.set(0, -heading(sector), 0); view.camera.updateMatrixWorld(true); view.resize(3 * WIDTH, 3 * HEIGHT, 1); view.render(0); const url = canvas.toDataURL('image/png'); view.resize(WIDTH, HEIGHT, 1); return url; },
     drawnBy() { const info = gl.getExtension('WEBGL_debug_renderer_info'); return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); },
     close() { view.dispose(); },
   };

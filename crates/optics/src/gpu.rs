@@ -225,7 +225,7 @@ struct BitmapAtlas {
     count: usize,
     bytes: Vec<u8>,
     /// Two exact integer rows per image: width,height,first page,offset in that page;
-    /// usage (colour=0,data=1,normal=2), sampler (nearest/repeat=0), reserved.
+    /// usage (colour=0,data=1,normal=2), sampler (nearest/repeat=0, linear/repeat=1), reserved.
     descriptors: Vec<[f64; 4]>,
 }
 impl BitmapAtlas {
@@ -256,7 +256,7 @@ impl BitmapAtlas {
         let mut descriptors = Vec::with_capacity(2 * sources.len());
         let mut offset = 0;
         for t in sources {
-            let [w, h, usage] = t.bitmap_descriptor();
+            let [w, h, usage, sampler] = t.bitmap_descriptor();
             if !t.is_bitmap()
                 || !(1..=MAX_BITMAP_SIDE).contains(&w)
                 || !(1..=MAX_BITMAP_SIDE).contains(&h)
@@ -270,7 +270,7 @@ impl BitmapAtlas {
                 (offset / page) as f64,
                 (offset % page) as f64,
             ]);
-            descriptors.push([usage as f64, 0., 0., 0.]);
+            descriptors.push([usage as f64, sampler as f64, 0., 0.]);
             bytes.extend_from_slice(t.bytes().as_flattened());
             offset += w * h;
         }
@@ -1429,12 +1429,14 @@ mod tests {
             2,
             (0..6).map(|k| [k, 20 + k, 40 + k, 255]).collect(),
             Usage::Color,
+            crate::texture::Sampler::NearestRepeat,
         ));
         let b = Arc::new(Texels::bitmap(
             2,
             3,
             (0..6).map(|k| [60 + k, 80 + k, 100 + k, 255]).collect(),
             Usage::Data,
+            crate::texture::Sampler::NearestRepeat,
         ));
         // Same packing function as production, deliberately tiny pages to exercise crossings.
         let atlas = BitmapAtlas::pack(&[&a, &b], 2).unwrap();
@@ -1477,6 +1479,86 @@ mod tests {
         assert_eq!((production.side, production.count), (4, 1));
         assert_eq!(&production.bytes[..48], &atlas.bytes[..]);
         assert!(production.bytes[48..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn native_bitmap_linear_taps_wrap_in_each_rectangle_across_pages() {
+        use crate::texture::{Sampler, Usage};
+        let colour = Arc::new(Texels::bitmap(
+            3,
+            2,
+            vec![
+                [0, 0, 0, 255],
+                [255, 255, 255, 255],
+                [32, 64, 128, 255],
+                [255, 0, 0, 255],
+                [0, 255, 0, 255],
+                [0, 0, 255, 255],
+            ],
+            Usage::Color,
+            Sampler::LinearRepeat,
+        ));
+        let data = Arc::new(Texels::bitmap(
+            2,
+            3,
+            (0..6).map(|k| [20 + k, 60 + k, 100 + k, 255]).collect(),
+            Usage::Data,
+            Sampler::LinearRepeat,
+        ));
+        let atlas = BitmapAtlas::pack(&[&colour, &data], 2).unwrap();
+        assert_eq!(
+            atlas.descriptors,
+            vec![
+                [3., 2., 0., 0.],
+                [0., 1., 0., 0.],
+                [2., 3., 1., 2.],
+                [1., 1., 0., 0.]
+            ]
+        );
+        let expected = |image: usize, u: f64, v: f64| {
+            let d = atlas.descriptors[2 * image].map(|x| x as usize);
+            let tap = |x: isize, y: isize| {
+                let x = x.rem_euclid(d[0] as isize) as usize;
+                let y = y.rem_euclid(d[1] as isize) as usize;
+                let offset = d[3] + y * d[0] + x;
+                let page = d[2] + offset / (atlas.side * atlas.side);
+                let k = offset % (atlas.side * atlas.side);
+                let i = 4 * (page * atlas.side * atlas.side + k);
+                let v = |byte: u8| {
+                    let x = f64::from(byte) / 255.;
+                    if image != 0 {
+                        x
+                    } else if x <= 0.04045 {
+                        x / 12.92
+                    } else {
+                        ((x + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                V::new(
+                    v(atlas.bytes[i]),
+                    v(atlas.bytes[i + 1]),
+                    v(atlas.bytes[i + 2]),
+                )
+            };
+            let x = (u - u.floor()) * d[0] as f64 - 0.5;
+            let y = (v - v.floor()) * d[1] as f64 - 0.5;
+            let x0 = x.floor() as isize;
+            let y0 = y.floor() as isize;
+            let fx = x - x.floor();
+            let fy = y - y.floor();
+            // Independently weighted four samples, including the opposite image seam.
+            tap(x0, y0) * (1. - fx) * (1. - fy)
+                + tap(x0 + 1, y0) * fx * (1. - fy)
+                + tap(x0, y0 + 1) * (1. - fx) * fy
+                + tap(x0 + 1, y0 + 1) * fx * fy
+        };
+        for (i, t) in [&colour, &data].into_iter().enumerate() {
+            for u in [-1., -0.1, 0., 0.1, 0.5, 0.9, 1., 2.] {
+                for v in [-1.25, 0., 0.25, 0.5, 0.75, 1.] {
+                    assert!((expected(i, u, v) - t.at(u, v).0).length() < 1e-12);
+                }
+            }
+        }
     }
 
     #[test]

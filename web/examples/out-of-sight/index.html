@@ -9,5 +9,5 @@
 // The names of the package are given by who serves the page, and the two sheets by who opens it.
 import {open} from './page.mjs';
 let page = null;
-window.sight = {ready: true, async open(rows, options) { page = await open(document.querySelector('canvas'), rows, options); return page.meshes; }, look: (...told) => page.look(...told), freeze: () => page.freeze(), drawnBy: () => page.drawnBy(), close: () => page.close()};
+window.sight = {ready: true, async open(rows, options) { page = await open(document.querySelector('canvas'), rows, options); return page.meshes; }, look: (...told) => page.look(...told), freeze: () => page.freeze(), narrow: held => page.narrow(held), picture: sector => page.picture(sector), drawnBy: () => page.drawnBy(), close: () => page.close()};
 </script>
