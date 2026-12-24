@@ -32,7 +32,7 @@ export function airText() {
 
 /** Some of those scenes as `rays-shader.js` reads them: every solid, every matter, every lamp and all that a ray goes through, four numbers a row, what a view of them is told, and each pass of their finishes. */
 const WRITTEN = ['matters', 'wrapped-ahead', 'embossed-above', 'projected-ahead', 'layered', 'painted-front', 'cut', 'fog-between', 'lit-by-day', 'clear-rough', 'placed', 'glass-within', 'glass-shapes', 'level-solids', 'lit-by-one-colour', 'fog-dense', 'finish-all', 'finish-trail', 'finish-occlusion-level',
-  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished'];
+  'effect-sparks', 'effect-puffs', 'effect-beads-level', 'effect-laid', 'effect-signs', 'effect-water', 'effect-mist', 'effect-shells', 'effect-trail', 'effect-budget', 'effect-finished', 'effect-mirrored', 'effect-through-glass'];
 export function raysText() {
   const written = ({name, scene, time = 0, before = []}) => {
     const built = buildSceneV2(scene), {camera} = built, moment = then => { built.scene.updateMatrixWorld(true); built.effects?.update(then, built.camera); };
@@ -41,7 +41,7 @@ export function raysText() {
     for (const {id, position, time: then = time} of [before].flat()) { const {position: place} = built.objects.get(id), was = place.toArray(); place.fromArray(position); moment(then); place.fromArray(was); }
     moment(time); built.scene.updateMatrixWorld(true);
     const short = value => Number(value.toPrecision(8)), rays = createRays(scene, built.objects, built.scene, {effects: built.effects}), features = rays.update(), view = toldOf(scene, built, rays, {width: WIDTH, height: HEIGHT}), list = value => typeof value === 'number' ? [short(value)] : Array.from(value, short), {raData, raFrom, raMany, raClear, raOver, raPlaces} = rays.set, {data} = raData.value.image;
-    const [solids, , matters, lamps] = raFrom.value, [, clear, lit] = raMany.value, [through, tree, many] = raOver.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), short));
+    const [solids, , matters, lamps] = raFrom.value, [, clear, lit] = raMany.value, [through, tree, many, rest] = raOver.value, rows = (first, many) => Array.from({length: many}, (_, k) => Array.from(data.subarray(4 * (first + k), 4 * (first + k + 1)), short));
     // Where each list starts is each one's own.
     const layers = rows(through, 4 * many).map((row, k) => k % 4 === 0 && [3, 4].includes(row[3]) ? [row[0] - through, ...row.slice(1)] : row);
     // Which squares are in each place of the picture: how many places in a row have the same ones, and these.
@@ -50,7 +50,7 @@ export function raysText() {
       const at = 4 * first + 2 * k, list = Array.from(data.subarray(data[at], data[at] + data[at + 1])), last = places.at(-1);
       if (last?.slice(1).join() === list.join()) last[0]++; else places.push([1, ...list]);
     }
-    const told = {name, features, solids: rows(solids, raClear.value - solids), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), layers, parts: many ? rows(through + 4 * many, tree - through - 4 * many) : [], clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear), places,
+    const told = {name, features, solids: rows(solids, raClear.value - solids), matters: rows(matters, lamps - matters), lamps: rows(lamps, 4 * lit), layers, parts: rest ? rows(through + 4 * many, rest - through - 4 * many) : [], turns: tree > 0, clear: rows(raClear.value, Math.ceil(clear / 4)).flat().slice(0, clear), places,
       uniforms: view.filter(([name]) => !['raFrom', 'raClear', 'raOver', 'raPlaces'].includes(name)).map(([name, value]) => [name, name === 'raEven' ? Array.from(value) : list(value)]),
       passes: finishesOf(scene, view, {width: WIDTH, height: HEIGHT, seconds: time}).map(({program, reads, told, writes, size}) => ({program, reads: Object.entries(reads), told: told.map(([name, value]) => [name, list(value)]), writes, size}))};
     rays.dispose(); built.dispose();

@@ -380,8 +380,8 @@ bool raSeen(RaSolid s, RaHit h, vec3 d, out RaMatter m, out vec3 shading) {
 // turned, or for one that still goes as the eye sent it.
 const int RA_SURFACE = 0, RA_LAMP = 1, RA_LAYER = 2, RA_STRAIGHT = 3;
 #ifdef RA_LAYERS
-// Where what a ray goes through starts, four texels each, the tree over it, how much of it there is, and the tree over what of it
-// is no square that faces the picture; and the moment.
+// Where what a ray goes through starts, four texels each, the tree over it, for the rays that were turned, how much of it there
+// is, and the tree over what of it is no square that faces the picture; and the moment.
 uniform ivec4 raOver;
 uniform float raMoment;
 #ifdef RA_SQUARES

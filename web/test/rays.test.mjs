@@ -129,10 +129,10 @@ test('a surface that lets everything by is one that is not there, and what no ra
 });
 
 test('what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment', () => {
-  const nodes = [{id: 'a', position: [2, 0, 0], rotation: [0, 90, 0], scale: 2, primitive: {kind: 'box', width: 1, height: 1, depth: 1}}, {id: 'b', primitive: {kind: 'sphere'}}];
+  const nodes = [{id: 'a', position: [2, 0, 0], rotation: [0, 90, 0], scale: 2, primitive: {kind: 'box', width: 1, height: 1, depth: 1}}, {id: 'b', material: 'steel', primitive: {kind: 'sphere'}}], materials = [{id: 'steel', metallic: .5}, {id: 'glass', transmission: .5}];
   const effects = [{id: 'mark', kind: 'decals', attach: 'a', size: [2, 1], position: [0, .5, 0], rotation: 90, color: '#ff0000', opacity: .5, pattern: 'splat', blend: 'additive', seed: 256}, {id: 'sign', kind: 'billboards', icon: 'arrow', attach: 'a', size: .5, position: [0, 1, 0]}, {id: 'said', kind: 'billboards', text: 'A'},
     {id: 'rim', kind: 'glow', attach: 'a', scale: 1.5, intensity: 3, power: 4, color: '#00ff00'}, {id: 'sparks', kind: 'particles', rate: 4, lifetime: 1, speed: [1, 1], colorOverLife: ['#808080', '#808080'], sizeOverLife: [.2, .2], alphaOverLife: [1, 1], sprite: 'smoke', seed: 512}, {id: 'sea', kind: 'water', size: [4, 2], segments: 8, position: [0, 3, 0]}, {id: 'mist', kind: 'volume', size: [2, 4, 6], position: [0, 0, 5], seed: 7}, {id: 'off', kind: 'glow', attach: 'b', enabled: false}];
-  const {texel, rays, update, built, close} = written({nodes, effects});
+  const {texel, rays, update, built, close} = written({nodes, materials, effects});
   built.effects.update(.6, built.camera);
   assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS RA_SQUARES');
   const [first, root, many, others] = rays.set.raOver.value, row = (k, r) => texel(first + 4 * k + r), code = k => row(k, 0)[3];
@@ -161,8 +161,14 @@ test('what a ray goes through is told after the rest: each thing with its box, i
   built.effects.objects.get('mark').visible = false; built.effects.objects.get('off').visible = true; built.objects.get('a').position.y = 1;
   assert.equal(update(), 'RA_LAYERS RA_WATERS RA_MISTS RA_SHELLS RA_SQUARES');
   assert.equal(rays.set.raOver.value[2], 8); near(texel(rays.set.raOver.value[0]).slice(0, 3), [2, 3, 0]); assert.equal(texel(rays.set.raOver.value[0] + 4 * 7 + 3)[3], 1);
+  // Where nothing turns a ray, none looks for the squares under a tree.
+  built.objects.get('b').material.metalness = 0; update(); assert.deepEqual(rays.set.raOver.value.map(at => at > 0), [true, false, true, true]);
   close();
-  const plain = written({nodes, effects: [effects[2]]});
+  const clear = written({nodes: [{...nodes[1], material: 'glass'}], materials, effects: [effects.find(({id}) => id === 'sparks')]});
+  clear.built.effects.update(.6, clear.built.camera); clear.update();
+  assert.deepEqual(clear.rays.set.raOver.value.map(at => at > 0), [true, true, true, false]);
+  clear.close();
+  const plain = written({nodes, materials, effects: [effects[2]]});
   assert.equal(plain.update(), ''); assert.deepEqual([plain.rays.set.raOver.value, plain.rays.set.raPlaces.value], [[0, 0, 0, 0], [0, 1, 1]]);
   plain.close();
 });

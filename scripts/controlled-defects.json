@@ -18185,7 +18185,7 @@
    "why": "On the page the rays do not say how far what they meet is.",
    "file": "web/src/rays-three.js",
    "find": "    gl_FragDepth = isOrthographic",
-   "replace": "    gl_FragDepth = gl_FragCoord.z + 0. * isOrthographic",
+   "replace": "    gl_FragDepth = true ? gl_FragCoord.z : isOrthographic",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -19366,11 +19366,11 @@
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
-    "--only=effect-sparks",
+    "--only=effect-laid",
     "--ways=view"
    ],
    "fails": [
-    "{\"frame\":\"effect-sparks, by the view"
+    "{\"frame\":\"effect-laid, by the view"
    ]
   },
   {
@@ -19383,11 +19383,11 @@
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
-    "--only=effect-in-mist",
+    "--only=effect-together",
     "--ways=view"
    ],
    "fails": [
-    "{\"frame\":\"effect-in-mist, by the view"
+    "{\"frame\":\"effect-together, by the view"
    ]
   },
   {
@@ -19809,8 +19809,8 @@
    "issue": 364,
    "why": "A ray as the eye sent it finds the squares under its tree again.",
    "file": "web/src/rays-layers.js",
-   "find": "many, over(others)]",
-   "replace": "many, over(Array.from({length: many}, (_, k) => k))]",
+   "find": "const rest = over(others), all =",
+   "replace": "const rest = over(Array.from({length: many}, (_, k) => k)), all =",
    "command": [
     "node",
     "scripts/same-picture-browser.mjs",
@@ -20023,6 +20023,78 @@
    ],
    "fails": [
     "a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on"
+   ]
+  },
+  {
+   "id": "rays-no-sparks-in-a-mirror",
+   "issue": 364,
+   "why": "A page does not tell a ray that a metal turned where the sparks are.",
+   "file": "web/src/rays-scene.js",
+   "find": "turns = clear.length > 0 || [...matters.values()].some(({rows: [[, , , metal]]}) => metal > 0);",
+   "replace": "turns = clear.length > 0;",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rays-no-sparks-behind-glass",
+   "issue": 364,
+   "why": "A page does not tell a ray that a clear body bent where the sparks are.",
+   "file": "web/src/rays-scene.js",
+   "find": "turns = clear.length > 0 || ",
+   "replace": "turns = ",
+   "tests": [
+    "test/rays.test.mjs"
+   ],
+   "fails": [
+    "what a ray goes through is told after the rest: each thing with its box, in the order of the document, as it is at that moment"
+   ]
+  },
+  {
+   "id": "rust-gpu-no-sparks-in-a-mirror",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not tell a ray that a metal turned where the sparks are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "!scene.media.is_empty() || matters.iter().any(|(m, _)| m.metal > 0.)",
+   "replace": "!scene.media.is_empty()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
+   ]
+  },
+  {
+   "id": "rust-gpu-no-sparks-behind-glass",
+   "issue": 364,
+   "why": "The Rust side of the WebGL path does not tell a ray that a clear body bent where the sparks are.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "!scene.media.is_empty() || matters.iter().any(",
+   "replace": "matters.iter().any(",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "gpu::"
+   ],
+   "fails": [
+    "a_scene_is_written_as_a_page_writes_it"
    ]
   }
  ]

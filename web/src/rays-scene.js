@@ -121,13 +121,13 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
   const whole = new Matrix4(), local = new Matrix4(), back = new Matrix4(), upright = new Matrix4().makeRotationX(Math.PI / 2), size = new Vector3(), shown = visual => { for (let o = visual; o; o = o.parent) if (!o.visible) return false; return true; };
   // A primitive is what the document says for as long as its points are where they were made.
   const known = ({kind, visual, geometry, version}) => kind !== undefined && visual.geometry === geometry && geometry.attributes.position.version === version;
-  let last = null, cut = null, features = '', base = 0;
+  let last = null, cut = null, features = '', base = 0, turns = false;
   const meshes = new Map(), firsts = new Map(), shells = new Map(), kinds = effects?.kinds ?? new Set(), rims = effects?.shells.filter(({parent}) => nodes.some(node => node.visual === parent)) ?? [];
   /** What effects are at this moment comes after all the rest. */
   const crossed = () => {
     if (!kinds.size) return;
     moving.cut(base);
-    ({over: set.raOver.value, places: set.raPlaces.value} = writeLayers(moving, effects, object => shells.get(object))); set.raMoment.value = effects.moment;
+    ({over: set.raOver.value, places: set.raPlaces.value} = writeLayers(moving, effects, object => shells.get(object), turns)); set.raMoment.value = effects.moment;
     moving.send();
   };
   return {
@@ -197,6 +197,8 @@ export function createRays(source, objects, scene, {gathers = false, effects = n
       // The format has one lamp that casts shadows, at most.
       set.raShade.value = lamps.findIndex(([[, shades]]) => shades > 0);
       base = moving.length;
+      // A metal and a clear body send rays another way.
+      turns = clear.length > 0 || [...matters.values()].some(({rows: [[, , , metal]]}) => metal > 0);
       if (kinds.size) crossed(); else moving.send();
       const has = (name, any) => any ? [name] : [];
       return features = [...has('RA_MESHES', solids.some(s => s.shape === MESH)), ...has('RA_ARROWS', solids.some(s => s.shape === ARROW)), ...has('RA_PATTERNS', [...matters.values()].some(m => m.textured)), ...has('RA_CLEAR', clear.length), ...has('RA_LAYERS', kinds.size), ...has('RA_WATERS', kinds.has('water')), ...has('RA_MISTS', kinds.has('volume')), ...has('RA_SHELLS', kinds.has('glow')), ...has('RA_SQUARES', kinds.has('particles') || kinds.has('billboards'))].join(' ');

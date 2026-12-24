@@ -227,8 +227,8 @@ pub struct GpuScene {
     from: [i32; 4],
     clear: i32,
     many: [i32; 3],
-    /// Where what a ray goes through starts, the tree over it, how much of it there is, and the tree over what of it is no
-    /// square that faces the picture.
+    /// Where what a ray goes through starts, the tree over it, for rays that were turned, how much of it there is, and the tree
+    /// over what of it is no square that faces the picture.
     over: [i32; 4],
     /// Where the places of the picture start that say which of these squares are there, and how many places there are.
     places: [i32; 3],
@@ -358,7 +358,9 @@ impl GpuScene {
             list(said),
             list(scene.lights.iter().flat_map(lamp).collect()),
         );
-        let through = layers(&mut solids, &scene);
+        // A metal and a clear body send rays another way.
+        let turns = !scene.media.is_empty() || matters.iter().any(|(m, _)| m.metal > 0.);
+        let through = layers(&mut solids, &scene, turns);
         let places = placed(&mut solids, &scene, [width, height]);
         let mut defines = format!("#define RA_FACETS {}\n", scene.facets);
         let has = |shape: Shape| scene.objects.iter().any(|o| o.shape == shape);
@@ -880,10 +882,10 @@ fn placed(out: &mut Sheet, scene: &Scene, [width, height]: [u32; 2]) -> [usize; 
     [first, across, up]
 }
 
-/// What a ray goes through, four texels each, then what of water and of mist does not fit there, the tree over it all, and that
-/// over all but the squares that face the picture: where that starts, where the first tree does, how much of it there is, and
-/// where the other tree does.
-fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 4] {
+/// What a ray goes through, four texels each, then what of water and of mist does not fit there, the tree over all but the
+/// squares that face the picture, and that over it all, where rays are turned: where that starts, where the last tree does, or
+/// zero, how much of it there is, and where the other tree does.
+fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
     const ADDS: u32 = 8;
     let row = |v: V, w: f64| [v.x, v.y, v.z, w];
     let crossed = &scene.crossed;
@@ -1005,7 +1007,9 @@ fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 4] {
             out.put(part + k, texel);
         }
     }
-    let square = |k: &usize| matches!(crossed.items[*k].1, Item::Square { .. });
+    let (count, square) = (crossed.items.len(), |k: &usize| {
+        matches!(crossed.items[*k].1, Item::Square { .. })
+    });
     let mut over = |some: Vec<usize>| {
         if some.is_empty() {
             return 0;
@@ -1014,10 +1018,13 @@ fn layers(out: &mut Sheet, scene: &Scene) -> [usize; 4] {
         let (nodes, order) = tree::shallow(&bounds, 1, DEEP);
         out.tree(&nodes, |_, items| some[items[0] as usize], &order)
     };
-    let count = crossed.items.len();
-    let root = over((0..count).collect());
-    let others = over((0..count).filter(|k| !square(k)).collect());
-    [first, root, count, others]
+    let rest = over((0..count).filter(|k| !square(k)).collect());
+    let all = match turns {
+        true if (0..count).any(|k| square(&k)) => over((0..count).collect()),
+        true => rest,
+        false => 0,
+    };
+    [first, all, count, rest]
 }
 
 /// A lamp: its kind and its shadow, where it is, its light, where it looks.
@@ -1194,14 +1201,14 @@ mod tests {
             let scene = at(name);
             let row = |v: &Value| -> [f64; 4] { std::array::from_fn(|k| v[k].as_f64().unwrap()) };
             let [solids, _, matters, lamps] = scene.from.map(|at| at as usize);
-            let [through, tree, count, _] = scene.over.map(|at| at as usize);
+            let [through, tree, count, rest] = scene.over.map(|at| at as usize);
             let parts = through + LAYER * count;
             let lists = [
                 ("solids", solids, scene.clear as usize - solids),
                 ("matters", matters, lamps - matters),
                 ("lamps", lamps, LAMP * scene.many[2] as usize),
                 ("layers", through, LAYER * count),
-                ("parts", parts, if count > 0 { tree - parts } else { 0 }),
+                ("parts", parts, rest.saturating_sub(parts)),
             ];
             for (kind, first, many) in lists {
                 let rows = told[kind].as_array().unwrap();
@@ -1228,6 +1235,7 @@ mod tests {
             let theirs = told["clear"].as_array().unwrap();
             let theirs: Vec<_> = theirs.iter().map(|k| k.as_f64().unwrap()).collect();
             assert_eq!(clear, theirs, "{name}");
+            assert_eq!(told["turns"], tree > 0, "{name}");
             // Which squares are in each place of the picture.
             let [first, across, up] = scene.places.map(|at| at as usize);
             let numbers_at = |at: usize| scene.solids.0[at] as usize;

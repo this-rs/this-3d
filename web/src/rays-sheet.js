@@ -52,34 +52,53 @@ export function sorter(count) {
 
 /** A tree over boxes, told by their corners in `low` and `high`, with `most` of them in a leaf: `leaf(items)` says where these start. */
 export function tree(out, low, high, most, leaf) {
-  const count = low.length / 3, order = Uint32Array.from({length: count}, (_, k) => k), middle = new Float32Array(3 * count), BINS = 16;
+  const BINS = 16, count = low.length / 3, order = new Uint32Array(count), middle = new Float32Array(3 * count);
+  // The box of a node, that of what each of sixteen places along an axis holds, and that of all these up to one of them; how many
+  // each holds, and what those from each on would cost.
+  const boxes = new Float64Array(6 * (BINS + 2)), BOX = 6 * BINS, SIDE = BOX + 6, held = new Uint32Array(BINS), right = new Float64Array(BINS + 1), from = new Float64Array(3), to = new Float64Array(3);
+  for (let k = 0; k < count; k++) order[k] = k;
   for (let k = 0; k < 3 * count; k++) middle[k] = low[k] + high[k];
-  const root = out.take(2), jobs = [[root, 0, count, 0]], none = () => [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const grow = (box, item) => { for (let c = 0; c < 3; c++) { box[c] = Math.min(box[c], low[3 * item + c]); box[3 + c] = Math.max(box[3 + c], high[3 * item + c]); } };
-  const join = (box, other) => { for (let c = 0; c < 3; c++) { box[c] = Math.min(box[c], other[c]); box[3 + c] = Math.max(box[3 + c], other[3 + c]); } };
-  const face = box => { const [x, y, z] = [0, 1, 2].map(c => box[3 + c] - box[c]); return x < 0 ? 0 : x * y + y * z + z * x; };
+  /** Makes a box as large as an item asks for, or as another does; the first that comes is all of it. */
+  const grow = (at, item, first) => {
+    for (let c = 0; c < 3; c++) {
+      const a = low[3 * item + c], b = high[3 * item + c];
+      if (first || a < boxes[at + c]) boxes[at + c] = a;
+      if (first || b > boxes[at + 3 + c]) boxes[at + 3 + c] = b;
+    }
+  };
+  const join = (at, other, first) => {
+    for (let c = 0; c < 3; c++) {
+      if (first || boxes[other + c] < boxes[at + c]) boxes[at + c] = boxes[other + c];
+      if (first || boxes[other + 3 + c] > boxes[at + 3 + c]) boxes[at + 3 + c] = boxes[other + 3 + c];
+    }
+  };
+  const face = at => { const x = boxes[at + 3] - boxes[at], y = boxes[at + 4] - boxes[at + 1], z = boxes[at + 5] - boxes[at + 2]; return x * y + y * z + z * x; };
+  const bin = (item, c) => Math.min(BINS - 1, (middle[3 * item + c] - from[c]) * BINS / (to[c] - from[c]) | 0);
+  const root = out.take(2), jobs = [[root, 0, count, 0]];
   while (jobs.length) {
-    const [at, start, end, deep] = jobs.pop(), many = end - start, box = none(), from = [Infinity, Infinity, Infinity], to = [-Infinity, -Infinity, -Infinity];
-    for (let k = start; k < end; k++) { grow(box, order[k]); for (let c = 0; c < 3; c++) { const v = middle[3 * order[k] + c]; from[c] = Math.min(from[c], v); to[c] = Math.max(to[c], v); } }
+    const [at, start, end, deep] = jobs.pop(), many = end - start;
+    from.fill(Infinity); to.fill(-Infinity);
+    for (let k = start; k < end; k++) { const item = order[k]; grow(BOX, item, k === start); for (let c = 0; c < 3; c++) { const v = middle[3 * item + c]; if (v < from[c]) from[c] = v; if (v > to[c]) to[c] = v; } }
+    const [x, y, z, u, v, w] = boxes.subarray(BOX, BOX + 6);
     // A little wider than what it holds: single precision rounds either way.
-    const pad = 1e-6 * Math.max(1e-3, ...box.map(Math.abs));
-    const say = (first, says) => { out.put(at, box[0] - pad, box[1] - pad, box[2] - pad, first); out.put(at + 1, box[3] + pad, box[4] + pad, box[5] + pad, says); };
+    const pad = 1e-6 * Math.max(1e-3, Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(u), Math.abs(v), Math.abs(w));
+    const say = (first, says) => { out.put(at, x - pad, y - pad, z - pad, first); out.put(at + 1, u + pad, v + pad, w + pad, says); };
     if (many <= most) { say(leaf(order.subarray(start, end)), many); continue; }
     // Parted where the two boxes would be met the least, among sixteen places along each axis; in two halves where that would
-    // go too deep.
+    // go too deep. A place that holds nothing parts them as the one before it does.
     let least = Infinity, axis = 0, cut = 0;
-    const bin = (item, c) => Math.min(BINS - 1, (middle[3 * item + c] - from[c]) * BINS / (to[c] - from[c]) | 0);
     if (many <= most * 2 ** (DEEP - 1 - deep)) for (let c = 0; c < 3; c++) {
       if (!(to[c] > from[c])) continue;
-      const held = new Uint32Array(BINS), boxes = Array.from({length: BINS}, none), right = new Float64Array(BINS), after = none(), before = none();
-      for (let k = start; k < end; k++) { const b = bin(order[k], c); held[b]++; grow(boxes[b], order[k]); }
+      held.fill(0);
+      for (let k = start; k < end; k++) { const item = order[k], b = bin(item, c); grow(6 * b, item, held[b]++ === 0); }
       let sum = 0;
-      for (let b = BINS - 1; b > 0; b--) { join(after, boxes[b]); sum += held[b]; right[b] = face(after) * sum; }
+      for (let b = BINS - 1; b > 0; b--) { if (held[b]) { join(SIDE, 6 * b, sum === 0); sum += held[b]; right[b] = face(SIDE) * sum; } else right[b] = sum ? right[b + 1] : 0; }
       sum = 0;
       for (let b = 0; b < BINS - 1; b++) {
-        join(before, boxes[b]); sum += held[b];
-        const cost = face(before) * sum + right[b + 1];
-        if (sum && sum < many && cost < least) { least = cost; axis = c; cut = b + 1; }
+        if (!held[b]) continue;
+        join(SIDE, 6 * b, sum === 0); sum += held[b];
+        const cost = face(SIDE) * sum + right[b + 1];
+        if (sum < many && cost < least) { least = cost; axis = c; cut = b + 1; }
       }
     }
     let half = start;

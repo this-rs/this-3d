@@ -1,6 +1,6 @@
 // What a ray of a document goes through before it meets a surface, its effects, written where `rays-shader.js` reads it: four
-// texels for each thing there is, what of water and of mist does not fit in them, the tree over them all, that over all but the
-// squares that face the picture, and those by the places of the picture. `scene-effects.js` says what they are at the moment of
+// texels for each thing there is, what of water and of mist does not fit in them, the tree over all but the squares that face the
+// picture, that over them all for rays that were turned, and the squares by the places of the picture. `scene-effects.js` says what they are at the moment of
 // a picture. crates/optics/src/gpu.rs writes the same.
 import {Matrix4} from 'three';
 import {sorter, tree} from './rays-sheet.js';
@@ -42,10 +42,11 @@ function placed(out, squares, camera) {
 
 /**
  * Writes what `effects` are at this moment at the end of `out`, a list of texels. `shell(object)` says which solid the one around
- * a node is, and the box that holds it. Returns where they start, where the tree over them does, how many they are and where the
- * tree over all but the squares does (`over`); and where the places of the picture start, and how many they are (`places`).
+ * a node is, and the box that holds it, and `turns` whether anything sends a ray another way. Returns where they start, where the
+ * tree over them all does, or zero where no ray asks for it, how many they are and where the tree over all but the squares does
+ * (`over`); and where the places of the picture start, and how many they are (`places`).
  */
-export function writeLayers(out, effects, shell) {
+export function writeLayers(out, effects, shell, turns) {
   const first = out.length, low = [], high = [], parts = [], squares = [], others = [];
   /** The number of what is written, in the fourth place of its first texel, and the corners of the box that holds it. */
   const add = (kind, {adds = false, mark = 0}, [a, b, c, d], from, to) => {
@@ -79,5 +80,6 @@ export function writeLayers(out, effects, shell) {
   for (const [at, kind, rows] of parts) { const part = out.take(rows.length); out.put(at, part, 0, 0, kind); rows.forEach((row, k) => out.put(part + k, ...row)); }
   /** The tree over some of them. */
   const over = items => items.length ? tree(out, ...[low, high].map(ends => Float32Array.from({length: 3 * items.length}, (_, k) => ends[3 * items[k / 3 | 0] + k % 3])), 1, ([k]) => items[k]) : 0;
-  return {over: [first, over(Array.from({length: many}, (_, k) => k)), many, over(others)], places: squares.length ? placed(out, squares, effects.eye) : [0, 1, 1]};
+  const rest = over(others), all = !turns ? 0 : squares.length ? over(Array.from({length: many}, (_, k) => k)) : rest;
+  return {over: [first, all, many, rest], places: squares.length ? placed(out, squares, effects.eye) : [0, 1, 1]};
 }
