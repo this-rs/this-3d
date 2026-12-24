@@ -1,8 +1,12 @@
 import test from 'node:test';
 import {deepEqual, equal, notDeepEqual, ok, throws, rejects} from 'node:assert/strict';
 import {createWorld} from '@this-rs/3d/world';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
-import {gate, ledger, measureResidency, measureRun} from '../examples/load-budget/measure.mjs';
+import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
+import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, weigh} from '../examples/load-budget/measure.mjs';
+import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
 const named={profile:'synthetic clock, no hardware',fixedAt:'2026-12-21'};
 // A clock that charges a scripted cost to each world step and nothing else.
@@ -53,6 +57,7 @@ test('percentiles, spikes and the gate verdict follow an injected slowdown exact
   deepEqual(gate({run:once},budget).checks.map(check=>check.verdict),['within','within','exceeded']);
   // Going over budget changes nothing in the simulation itself.
   equal(degraded.finalTick,calm.finalTick);equal(degraded.checkpointBytes,calm.checkpointBytes);
+  equal(weigh({bytes:new Uint8Array(1000),list:[1,2],name:'é'}),1000+'{"list":[1,2],"name":"é"}'.length,'a byte weighs one');ok(calm.checkpointBytes<200_000);
   equal(book.live,0,'every measured world was released');equal(book.created,3);
   await rejects(measureRun({create:book.create,source,ticks:5}),RangeError);
 });
@@ -121,4 +126,82 @@ test('a budget cannot qualify without a named profile fixed in advance, and can 
   throws(()=>gate({run},{...named,p90Ms:1}),/unknown budget field p90Ms/);
   throws(()=>gate({run},{...named,p95Ms:-1}),RangeError);
   throws(()=>gate({run},{...named,p95Ms:NaN}),RangeError);
+});
+
+test('each axis multiplies one thing, opens the same each time and leaves nothing',async()=>{
+  const book=ledger(createWorld), run=async(axis,scale,ticks=30)=>{
+    const load=await openLoad(axis,scale,{make:book.create});
+    for(let k=0;k<ticks;k++){load.tick();if(axis==='cells')await new Promise(done=>setImmediate(done));}
+    const {world,worlds,people,held}=load, told={state:JSON.stringify((worlds?.map(({world})=>world)??(world?[world]:[])).map(one=>one.checkpoint())),live:book.live,tiles:held?.tiles,
+      poses:people?.all.map(({pose})=>pose)};
+    load.dispose();load.dispose();
+    return {...told,left:held?.tiles??0};
+  };
+  deepEqual(Object.keys(AXES),['bodies','instances','rigs','cells','worlds']);
+  for(const scale of SCALES){
+    const [bodies,worlds,rigs]=[await run('bodies',scale),await run('worlds',scale),await run('rigs',scale)];
+    deepEqual([bodies.live,worlds.live,rigs.live],[1,scale,0],'worlds at a time, at '+scale);
+    equal(new Set(JSON.parse(worlds.state).map(one=>JSON.stringify(one))).size,scale,'each on its own');
+    equal(rigs.poses.length,COUNT('rigs',scale));
+    ok(rigs.poses.every(({pose})=>Object.keys(pose).length===64),'every bone of each');
+  }
+  for(const scale of [1,4]){
+    const cells=await run('cells',scale);
+    deepEqual([cells.tiles,cells.left],[COUNT('cells',scale),0],'the ground of '+scale+' travellers, then none');
+  }
+  equal(book.live,0);
+  for(const axis of ['bodies','cells','worlds'])equal((await run(axis,2)).state,(await run(axis,2)).state,axis+' twice');
+  equal(AXES.instances.drawn,true);
+  for(const [axis,scale] of [['bodies',3],['ropes',1],['toString',1]])await rejects(openLoad(axis,scale),RangeError);
+});
+
+test('what a runtime takes to compile is told apart from what it goes on costing',async()=>{
+  let time=0, closed=0;
+  const load=cost=>async()=>{let tick=0;time+=70;return {tick(){time+=cost(tick++);},dispose(){closed++;}};}, now=()=>time;
+  const warmed=await measureLoad({open:load(k=>k<40?5:1),ticks:100,warmup:40,now});
+  deepEqual([warmed.start,warmed.first,warmed.early.p50,warmed.tick,warmed.spikes],[70,5,5,{p50:1,p95:1,p99:1,max:1},0]);
+  // One in fifty is long: it moves the last hundredths and nothing before them.
+  const rare=await measureLoad({open:load(k=>k%50===49?30:1),ticks:200,warmup:50,now});
+  deepEqual([rare.tick,rare.spikes],[{p50:1,p95:1,p99:30,max:30},4]);
+  await rejects(measureLoad({open:load(()=>{throw new Error('it broke');}),ticks:20,warmup:20,now}),/it broke/);
+  equal(closed,3,'a load that breaks is closed as well');
+  await rejects(measureLoad({open:load(()=>1),ticks:5,warmup:20,now}),RangeError);
+});
+
+test('a profile fails on one limit, and claims nothing that it has not measured or on another machine',()=>{
+  const profile={name:'one',hardware:'a machine that is named',fixedAt:'2026-12-24',budget:{bodies:{4:{tick:{p95:6,p99:10}}},cycles:{worlds:0}}}, fine={bodies:{4:{tick:{p95:5,p99:10}}},cycles:{worlds:0}};
+  deepEqual(limitsOf(profile.budget),[['bodies.4.tick.p95',6],['bodies.4.tick.p99',10],['cycles.worlds',0]]);
+  equal(judge(fine,profile).verdict,'pass');
+  equal(judge(fine,profile,{matches:false}).verdict,'unqualified');
+  const slow=judge({...fine,bodies:{4:{tick:{p95:6.1,p99:10}}}},profile,{matches:false});
+  deepEqual([slow.verdict,slow.exceeded.map(({path,value})=>[path,value])],['fail',[['bodies.4.tick.p95',6.1]]],'over a limit wherever it ran');
+  equal(judge({...fine,cycles:{worlds:1}},profile).verdict,'fail');
+  for(const lacking of [{...fine,cycles:{}},{...fine,cycles:{worlds:null}},{...fine,cycles:{worlds:'unsupported'}}]){
+    const told=judge(lacking,profile);
+    deepEqual([told.verdict,told.missing],['unqualified',['cycles.worlds']]);
+  }
+  for(const change of [{hardware:'fast'},{fixedAt:undefined},{fixedAt:'today'},{name:undefined}])throws(()=>judge(fine,{...profile,...change}),/profile/);
+  for(const budget of [{},{bodies:{}},{a:-1},{a:'6'},{a:NaN},null])throws(()=>limitsOf(budget),/budget/);
+  // What stays after each cycle, once the first ones have filled what is filled once.
+  equal(growth([900,400,300,300,300,300]),0);
+  equal(growth([0,0,0,0,100,200,300,400]),100);
+  deepEqual([growth([1,2,3]),growth([1,2,null,4])],[null,null]);
+  deepEqual(curveOf({bodies:{1:{tick:{p50:2}},4:{tick:{p50:9},graphics:'unsupported'}},cells:{1:{tick:{p50:0}},4:{tick:{p50:1}}}},['bodies','cells','rigs']),{bodies:{tick:4.5}});
+});
+
+test('the budgets of a server are all measured, and the gate sees a slow tick and a world that is kept',()=>{
+  for(const [name,profile] of Object.entries(PROFILES)){
+    equal(profile.name,name);ok(['headless','web','desktop'].includes(profile.kind)&&limitsOf(profile.budget).length>(name==='web-ci'?10:40)&&typeof profile.matches==='function',name);
+    equal(judge({},profile).verdict,'unqualified',name+' claims nothing of nothing');
+  }
+  const run=(...args)=>{
+    const {status,stdout,stderr}=spawnSync(process.execPath,['--expose-gc',fileURLToPath(new URL('../examples/load-budget/run.mjs',import.meta.url)),'--profile=headless-ci','--ticks=30',...args],{encoding:'utf8'});
+    ok(stdout,stderr);
+    return {status,...JSON.parse(stdout).verdict};
+  };
+  const kept=run('--fault=kept'), slow=run('--fault=slow','--axis=bodies,worlds');
+  deepEqual([kept.status,kept.missing],[1,[]],'every limit is held to something');
+  ok(kept.exceeded.some(({path,value})=>path==='cycles.worlds'&&value===4),JSON.stringify(kept.exceeded));
+  equal(slow.status,1);
+  for(const path of ['bodies.4.tick.p95','worlds.1.tick.p99'])ok(slow.exceeded.some(row=>row.path===path&&row.value>=25),path);
 });

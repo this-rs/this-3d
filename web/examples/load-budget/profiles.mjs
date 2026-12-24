@@ -1,0 +1,41 @@
+// The budgets, by profile: milliseconds, bytes and counts, by their place in the report. Each was written before the machine that
+// it names had run any of this, from what is left of a sixtieth of a second, 16.7 ms, once a host has done its own work; the only
+// figures there were came from a Xeon at 2.1 GHz, which no profile names. A limit that is passed over is a failure to look
+// into, and is not raised after the fact without a word in `docs/load-budget.md`.
+//
+// How often a page is given a frame says nothing of its graphics processor: `interval` is told, and held to nothing. What the
+// graphics processor takes is held where a browser tells it, which only Chrome does; elsewhere it is not qualified.
+const each = (values, make) => Object.fromEntries([1, 2, 4].map((scale, k) => [scale, make(values.map(list => Array.isArray(list) ? list[k] : list))]));
+const M1 = {hardware: 'Apple M1, a Mac that GitHub hosts (macos-26): a virtual machine of three cores and 7 GB', matches: ({platform = process.platform, cpu, drawnBy}) => /darwin/.test(platform) && /Apple M1/.test(cpu) && !/swiftshader|llvmpipe|software/i.test(drawnBy ?? '')};
+
+// A server: ticks and nothing else, and as many worlds as it holds.
+const ticks = (tick95, tick99, start = 250) => each([tick95, tick99, start], ([p95, p99, start]) => ({start, tick: {p95, p99}}));
+const headless = (slower = 1) => { const by = list => list.map(value => value * slower); return {
+  engine: {start: 600 * slower}, bodies: ticks(by([1.5, 3, 6]), by([4, 6, 10])), rigs: ticks(by([.5, 1, 2]), by([2, 3, 4])), cells: ticks(by([.5, 1, 2]), by([4, 4, 6])), worlds: ticks(by([1.5, 3, 6]), by([4, 6, 10])),
+  // Four times the load may cost six times as much, and no more.
+  curve: {bodies: {tick: 6}, rigs: {tick: 6}, cells: {tick: 6}, worlds: {tick: 6}}, cycles: {worlds: 0, heapGrowth: 60_000}, memory: {resident: 700e6}}; };
+
+// A page: what a tick takes, what it takes to tell the graphics processor a frame, both of them in a frame, and the first picture.
+const page = ({graphics, start = 1500, resident, away = true}) => {
+  const load = (tick, submit, work, drawn) => each([tick, submit, work, drawn, start], ([tick, submit, work, drawn, start]) => ({start, tick: {p95: tick}, submit: {p95: submit}, work: {p95: work, p99: 16.7}, ...(graphics && drawn ? {graphics: {p50: drawn}} : {})}));
+  return {bodies: load([2, 3, 6], [3, 4, 6], [6, 8, 12], [3, 4, 6]), instances: load(2, [2, 2, 3], [4, 4, 5], [4, 6, 10]), rigs: load([2, 2, 3], [4, 5, 8], [6, 8, 12], [4, 6, 9]), cells: load([2, 3, 4], [2, 3, 4], [5, 7, 10], [3, 3, 4]), worlds: load([2, 4, 8], [3, 5, 8], [6, 9, 14]),
+    // Asked 60 ms more than it has for 45 frames, asleep for 4 s, without its contexts for 0.6 s: five ticks in a frame at most,
+    // no rush afterwards, as before within twelve frames, everything there again, and a world that never knew. `away` is a page
+    // that another tab hides for 4 s.
+    trouble: {overload: {steps: 5, frames: 12, rush: 1.1, after: {work: {p95: 8}}}, sleep: {first: 5, rush: 1.1, work: 16.7, after: {work: {p95: 8}}}, context: {lost: 0, back: 1500, excess: 0, after: {work: {p95: 8}}}, world: {differs: 0}}, ...(away ? {away: {first: 5, rush: 1.1, after: {work: {p95: 8}}}} : {}),
+    cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, wasmGrowth: 0, ...(graphics ? {heapGrowth: 200_000} : {})}, ...(resident ? {most: {resident}} : {})};
+};
+
+export const PROFILES = Object.freeze({
+  'headless-m1': {kind: 'headless', name: 'headless-m1', ...M1, fixedAt: '2026-12-24', budget: headless()},
+  // What a pull request is held to: a shared machine, given three times as much.
+  'headless-ci': {kind: 'headless', name: 'headless-ci', hardware: 'GitHub-hosted ubuntu-latest, x64, Node 24, shared', matches: ({platform = process.platform}) => /linux/.test(platform) && !!process.env.GITHUB_ACTIONS, fixedAt: '2026-12-24', budget: {...headless(3), curve: {bodies: {tick: 7}, rigs: {tick: 7}, cells: {tick: 7}, worlds: {tick: 7}}}},
+  // What a page is held to without a graphics processor: how many there are of each thing, and no time at all.
+  'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: ({platform = process.platform}) => /linux/.test(platform), fixedAt: '2026-12-24',
+    budget: {trouble: {overload: {steps: 5, rush: 1.1}, sleep: {first: 5, rush: 1.1}, context: {lost: 0, excess: 0}, world: {differs: 0}}, away: {first: 5, rush: 1.1}, cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, wasmGrowth: 0}}},
+  'web-m1-chrome': {kind: 'web', name: 'web-m1-chrome', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({graphics: true, resident: 1.8e9})},
+  'web-m1-firefox': {kind: 'web', name: 'web-m1-firefox', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({resident: 3e9})},
+  'web-m1-safari': {kind: 'web', name: 'web-m1-safari', ...M1, fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({})},
+  // An application that owns the screen: larger, finer, in the view that the system lends.
+  'desktop-m1': {kind: 'desktop', name: 'desktop-m1', ...M1, hardware: M1.hardware + ', in the WKWebView of an application', fixedAt: '2026-12-24', plan: {width: 1920, height: 1080, quality: 'high'}, budget: page({start: 2500, away: false})},
+});

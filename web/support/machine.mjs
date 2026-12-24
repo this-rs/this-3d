@@ -1,5 +1,6 @@
 // What the cost scripts share: the machine that ran them, by name, and how a
 // list of durations is told.
+import {spawnSync} from 'node:child_process';
 import {cpus, totalmem} from 'node:os';
 
 export const rounded = value => Math.round(value * 100) / 100;
@@ -16,4 +17,12 @@ export function timed(into, work) {
   const started = performance.now(), result = work();
   into.push(performance.now() - started);
   return result;
+}
+/** The memory of the processes that this one started, a browser and its own among them, as the system counts it; null where it cannot be known. */
+export function resident() {
+  const {status, stdout} = spawnSync('ps', ['-axo', 'pid=,ppid=,rss=,comm='], {encoding: 'utf8'});
+  if (status !== 0) return null;
+  const rows = stdout.trim().split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(([, pid, parent, kilobytes, name]) => ({pid: +pid, parent: +parent, bytes: 1024 * kilobytes, name})), ours = new Set([process.pid]);
+  for (let grew = true; grew;) { grew = false; for (const {pid, parent} of rows) if (ours.has(parent) && !ours.has(pid)) { ours.add(pid); grew = true; } }
+  return rows.filter(({pid, name}) => ours.has(pid) && pid !== process.pid && !/\bps$|Xvfb|driver/i.test(name)).reduce((sum, {bytes}) => sum + bytes, 0) || null;
 }

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
     if: ${{ !contains(inputs.only, 'windows') }}
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,6 +60,25 @@ jobs:
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'picture')) }}
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit --gpu --cost
+      - name: Load budgets of a server, of a page in three engines and of an application, held by a consumer that installed the package
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
+        working-directory: web
+        run: |
+          failed=0
+          node scripts/load-profiles.mjs headless --profile=headless-m1 --out=load || failed=1
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --out=load || failed=1
+          node scripts/load-profiles.mjs web gecko --gpu --profile=web-m1-firefox --out=load || failed=1
+          node scripts/load-profiles.mjs web webkit --gpu --profile=web-m1-safari --out=load || failed=1
+          node scripts/load-profiles.mjs desktop --profile=desktop-m1 --out=load || failed=1
+          # A gate that passes everything would be worth nothing: a slow tick, and what is not released.
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --fault=slow --expect=fail > /dev/null || failed=1
+          node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --fault=kept --expect=fail > /dev/null || failed=1
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
+        with:
+          name: load-budgets
+          path: web/load
   direct3d:
     # What the shader compiler of Windows makes of the longest shaders: Chrome through Direct3D 11, whose rasteriser is in
     # software here (WARP). The time until a first picture is that of the compiler; that of a frame is not a graphics processor's.
