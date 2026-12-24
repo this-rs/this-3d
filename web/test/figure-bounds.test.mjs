@@ -156,10 +156,10 @@ test('what is turned inside something longer one way than the other is in sight 
 
 test('so are the nodes of a scene, alone or many, those of an asset and a batch of scenery', async t => {
   const slab = {rotation: [0, 0, 45], primitive: {kind: 'box', width: 1, height: 1, depth: .1}}, bar = {scale: [2, 1, 1], primitive: {kind: 'box', width: .1, height: .1, depth: .1}}, catalog = await createAssetCatalog([leafAsset(0)]);
-  const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'bar', ...bar}, {id: 'one', parent: 'bar', ...slab}, {id: 'some', parent: 'bar', ...slab, instances: [{}, {position: [0, 0, .5]}]}, {id: 'leaf', parent: 'bar', asset: 'leaf'}]}, {assetCatalog: catalog}); t.after(() => built.dispose());
+  const built = await buildSceneV2WithAssets({version: '2', nodes: [{id: 'bar', ...bar}, {id: 'one', parent: 'bar', ...slab}, {id: 'some', parent: 'bar', ...slab, instances: [{}, {position: [0, 0, .05]}]}, {id: 'leaf', parent: 'bar', asset: 'leaf'}]}, {assetCatalog: catalog}); t.after(() => built.dispose());
   // Two blocks of a host's own, under a node of its own, that become one batch.
   const outer = new Group(), inner = new Group(), block = new BoxGeometry(1, 1, .1), stuff = new MeshStandardMaterial(); outer.scale.set(2, 1, 1); inner.rotation.z = Math.PI / 4; outer.add(inner);
-  const blocks = [0, .5].map(z => { const mesh = new Mesh(block, stuff); mesh.position.z = z; inner.add(mesh); return mesh; });
+  const blocks = [0, .05].map(z => { const mesh = new Mesh(block, stuff); mesh.position.z = z; inner.add(mesh); return mesh; });
   const [batch] = instanceScenery(inner, blocks); ok(batch); built.scene.updateMatrixWorld(true); outer.updateMatrixWorld(true);
   const eye = new OrthographicCamera(1.35, 3, 1, -1, .1, 20); eye.position.set(0, 0, 9); eye.updateMatrixWorld(true);
   const sight = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse)), pointer = new Raycaster(new Vector3(1.38, 0, 9), new Vector3(0, 0, -1));
