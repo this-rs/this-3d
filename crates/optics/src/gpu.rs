@@ -40,6 +40,7 @@ const HOLES: u32 = 2;
 const PAINTED: u32 = 4;
 const ACROSS: u32 = 8;
 const CHARTED: u32 = 16;
+const BITMAP_FRAMED: u32 = 32;
 
 /// A shader that a page declares, embedded at build time: the very same text.
 fn glsl(source: &'static str, name: &str) -> &'static str {
@@ -343,12 +344,6 @@ impl GpuScene {
             return Err("expected a time in seconds".into());
         }
         let mut scene = Scene::parse_with_assets(source, &mut MeshCache::default(), assets)?;
-        if scene.skins.iter().any(|s| s.bitmap_tangents.is_some()) {
-            return Err(
-                "WebGL optics authored bitmap tangent frames are unsupported; use the CPU tracer"
-                    .into(),
-            );
-        }
         let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
         if scene.lights.iter().any(gathers) {
             return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
@@ -395,7 +390,11 @@ impl GpuScene {
         };
         let mut matters: Vec<(Surface, u32)> = Vec::new();
         let mut said = Vec::new();
-        let mut cut: Vec<(Geometry, usize)> = Vec::new();
+        // Mesh geometry alone is not the identity of a bitmap tangent frame.
+        type Tangents = Arc<Vec<[f64; 4]>>;
+        type PackedMesh = (Geometry, Option<Tangents>, usize);
+        let mut cut: Vec<PackedMesh> = Vec::new();
+        let mut has_frames = false;
         // The shell that a rim is seen on is a shape like the others, and no solid.
         let shells: Vec<_> = (scene.effects.iter())
             .filter_map(|effect| match &effect.kind {
@@ -423,14 +422,36 @@ impl GpuScene {
                     flags |= if on { flag } else { 0 };
                 }
             }
-            let root = o.mesh.as_ref().map_or(0, |mesh| {
-                let known = cut.iter().find(|(kept, _)| kept.shares(mesh));
-                known.map(|&(_, root)| root).unwrap_or_else(|| {
-                    let root = pieces(&mut meshes, mesh);
-                    cut.push((mesh.clone(), root));
+            let tangents = if k < count {
+                o.surface
+                    .skin
+                    .and_then(|i| scene.skins[usize::from(i)].bitmap_tangents.as_ref())
+            } else {
+                None
+            };
+            has_frames |= tangents.is_some();
+            let root = if let Some(mesh) = o.mesh.as_ref() {
+                let known = cut.iter().find(|(kept, frame, _)| {
+                    kept.shares(mesh)
+                        && match (frame.as_ref(), tangents) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                            _ => false,
+                        }
+                });
+                if let Some((_, _, root)) = known {
+                    *root
+                } else {
+                    let root = pieces(&mut meshes, mesh, tangents.map(|t| t.as_slice()))?;
+                    cut.push((mesh.clone(), tangents.cloned(), root));
                     root
-                })
-            });
+                }
+            } else {
+                if tangents.is_some() {
+                    return Err("bitmap frame requires an authored mesh".into());
+                }
+                0
+            };
             let (shape, cap) = match o.shape {
                 Shape::Sphere => (0., 0.),
                 Shape::Box => (1., 0.),
@@ -486,6 +507,7 @@ impl GpuScene {
                 !patterns.is_empty() || !bitmaps.bytes.is_empty(),
             ),
             ("RA_BITMAPS", !bitmaps.bytes.is_empty()),
+            ("RA_BITMAP_FRAMES", has_frames),
             (
                 "RA_BITMAP_ONLY",
                 patterns.is_empty() && !bitmaps.bytes.is_empty(),
@@ -506,6 +528,10 @@ impl GpuScene {
                 writeln!(defines, "#define {name}").expect("a string");
             }
         }
+        // All triangle/frame pointers travel as exact single-precision integers.
+        if meshes.len() > (1usize << 24) {
+            return Err("WebGL mesh/frame address budget exceeded".into());
+        }
         Ok(Self {
             width,
             height,
@@ -523,6 +549,11 @@ impl GpuScene {
             bitmap_info: bitmap_info as i32,
             scene,
         })
+    }
+
+    /// Whether this scene needs explicit authored bitmap tangent frames.
+    pub fn uses_bitmap_frames(&self) -> bool {
+        self.defines.contains("#define RA_BITMAP_FRAMES\n")
     }
 
     /// Authored fields that are not drawn: those of [`crate::unrendered`].
@@ -884,8 +915,13 @@ impl Around<'_> {
 }
 
 /// The triangles of a mesh, in the order of the leaves of its tree: where that starts.
-fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
+fn pieces(
+    out: &mut Sheet,
+    mesh: &Geometry,
+    tangents: Option<&[[f64; 4]]>,
+) -> Result<usize, String> {
     let (nodes, order) = mesh.tree(DEEP);
+    let mut unqualified = false;
     let leaf = |out: &mut Sheet, items: &[u32]| {
         let first = out.take(PIECE * items.len());
         for (k, &item) in items.iter().enumerate() {
@@ -896,10 +932,32 @@ fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
                 out.row(at + 3 + e, normals[e], wraps[3 + e]);
                 out.row(at + 6 + e, paint[e], 0.);
             }
+            if let Some(t) = tangents
+                && !unqualified
+            {
+                if let Some(frames) = mesh.bitmap_gpu_frames(item, t) {
+                    // Only the otherwise-unused W of the first vertex colour changes;
+                    // preserve the 9-texel main triangle stride and BVH leaf links.
+                    let pointer = out.take(9);
+                    out.row(at + 6, paint[0], pointer as f64);
+                    for (corner, frame) in frames.into_iter().enumerate() {
+                        for (column, v) in frame.into_iter().enumerate() {
+                            out.row(pointer + 3 * corner + column, v, 0.);
+                        }
+                    }
+                } else {
+                    unqualified = true;
+                }
+            }
         }
         first
     };
-    out.tree(&nodes, leaf, &order)
+    let root = out.tree(&nodes, leaf, &order);
+    if unqualified {
+        Err("WebGL bitmap frame lacks single-precision certificate; use the CPU tracer".into())
+    } else {
+        Ok(root)
+    }
 }
 
 /// What a surface says, and how its solids are flagged for it.
@@ -934,6 +992,10 @@ fn matter(
         (PAINTED, painted),
         (ACROSS, textured && across.is_some()),
         (CHARTED, textured && across.is_none()),
+        (
+            BITMAP_FRAMED,
+            skin.is_some_and(|s| s.bitmap_tangents.is_some()),
+        ),
     ]);
     let flags = of(&[
         (BOTH, m.two_sided),

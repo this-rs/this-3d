@@ -289,6 +289,11 @@ fn floats(
 /// on the entire triangle, not just at sampled points. Unit column normalization
 /// afterwards cannot turn an invertible matrix into a singular one.
 fn qualified_frame_triangle(frames: [glam::DMat3; 3]) -> bool {
+    qualified_frame_margin(frames, 1e-10)
+}
+
+/// Same Bernstein certificate, with the caller's strictly stronger margin for encoded frames.
+pub(super) fn qualified_frame_margin(frames: [glam::DMat3; 3], margin: f64) -> bool {
     let sign = frames[0].determinant().signum();
     let mut sums = [[0.; 4]; 4];
     let mut counts = [[0_u8; 4]; 4];
@@ -311,7 +316,7 @@ fn qualified_frame_triangle(frames: [glam::DMat3; 3]) -> bool {
     (0..=3).all(|a| {
         (0..=3 - a).all(|b| {
             let coefficient = sums[a][b] / f64::from(counts[a][b]);
-            coefficient.is_finite() && coefficient > 1e-10
+            coefficient.is_finite() && coefficient > margin
         })
     })
 }
@@ -1065,6 +1070,9 @@ mod tests {
         pbr_maps(hand, Some(normal_sample))
     }
     fn pbr_maps(hand: f32, normal_sample: Option<[u8; 4]>) -> Row {
+        pbr_maps_tangent(hand, normal_sample, [1., 0., 0.])
+    }
+    fn pbr_maps_tangent(hand: f32, normal_sample: Option<[u8; 4]>, tangent: [f32; 3]) -> Row {
         let row = bitmap_quad(&[
             255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
         ]);
@@ -1074,7 +1082,7 @@ mod tests {
         if normal_sample.is_some() {
             let at = bin.len();
             for _ in 0..4 {
-                for v in [1_f32, 0., 0., hand] {
+                for v in [tangent[0], tangent[1], tangent[2], hand] {
                     bin.extend(v.to_le_bytes());
                 }
             }
@@ -1442,9 +1450,135 @@ mod tests {
             PreparedStaticAssets::new(&records(&[pbr_quad(-1., [128, 128, 255, 255])])).unwrap();
         assert!(
             GpuScene::with_assets(&base, 64, 64, 1, 0., &mut Places::default(), Some(&normal))
+                .unwrap()
+                .uses_bitmap_frames()
+        );
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_bitmap_frame_preserves_sign_rotation_and_mesh_identity() {
+        use crate::gpu::{GpuScene, Places, Texture, Uniform};
+        use glam::DVec3 as V;
+        let mut a = pbr_quad(-1., [191, 159, 255, 255]);
+        a.0 = "a".into();
+        let mut b = pbr_quad(1., [191, 159, 255, 255]);
+        b.0 = "b".into();
+        let assets = PreparedStaticAssets::new(&records(&[a, b])).unwrap();
+        let input = source(
+            json!([{"id":"a","asset":"a","rotation":[0,0,90],"scale":[2,2,2]},
+                                {"id":"b","asset":"b","position":[2,0,0]}]),
+        );
+        let gpu =
+            GpuScene::with_assets(&input, 64, 64, 1, 0., &mut Places::default(), Some(&assets))
+                .unwrap();
+        assert!(gpu.uses_bitmap_frames());
+        let mut first = 0;
+        gpu.uniforms(|name, value| {
+            if let ("raFrom", Uniform::Ints(from)) = (name, value) {
+                first = from[0] as usize;
+            }
+        });
+        let mut roots = [0; 2];
+        let mut transforms = [[V::ZERO; 3]; 2];
+        gpu.textures(|name, texture| {
+            if let ("raData", Texture::Numbers { data, .. }) = (name, texture) {
+                for i in 0..2 {
+                    let row = first + 7 * i;
+                    roots[i] = data[4 * (row + 3) + 3] as usize;
+                    let half = V::from_slice(
+                        &data[4 * (row + 4)..4 * (row + 4) + 3]
+                            .iter()
+                            .map(|&v| f64::from(v))
+                            .collect::<Vec<_>>(),
+                    );
+                    for k in 0..3 {
+                        let j = 4 * (row + k);
+                        transforms[i][k] =
+                            V::new(data[j] as f64, data[j + 1] as f64, data[j + 2] as f64)
+                                * half[k];
+                    }
+                }
+            }
+        });
+        // Both GLBs have the same decoded geometry, but distinct handedness.
+        // Frame tables must not alias through the geometry cache.
+        assert_ne!(roots[0], roots[1]);
+        use glam::DMat3 as M;
+        let rotation =
+            |i: usize| M::from_cols(transforms[i][0], transforms[i][1], transforms[i][2]);
+        assert!((rotation(0) * V::X - V::Y).length() < 1e-6);
+        assert!((rotation(0) * V::Y + V::X).length() < 1e-6);
+        assert!((rotation(1) * V::X - V::X).length() < 1e-6);
+        gpu.textures(|name, texture| {
+            if let ("raMeshes", Texture::Numbers { data, .. }) = (name, texture) {
+                for (i, &root) in roots.iter().enumerate() {
+                    // Both two-triangle quads fit one BVH leaf.
+                    let first = data[4 * root + 3] as usize;
+                    assert_eq!(data[4 * (root + 1) + 3], 2.);
+                    for tri in 0..2 {
+                        let pointer = data[4 * (first + 9 * tri + 6) + 3] as usize;
+                        assert!(pointer > 0);
+                        for vertex in 0..3 {
+                            let j = 4 * (pointer + 3 * vertex);
+                            assert_eq!(&data[j..j + 3], &[1., 0., 0.]);
+                            assert_eq!(
+                                &data[j + 4..j + 7],
+                                &[0., if i == 0 { -1. } else { 1. }, 0.]
+                            );
+                            assert_eq!(&data[j + 8..j + 11], &[0., 0., 1.]);
+                        }
+                        // Independent encoded-frame rotation and normal scale calculation.
+                        let n = V::new(
+                            0.75 * (191. / 255. * 2. - 1.),
+                            0.75 * (159. / 255. * 2. - 1.),
+                            1.,
+                        );
+                        let world = rotation(i)
+                            * V::new(n.x, if i == 0 { -n.y } else { n.y }, n.z).normalize();
+                        let expected = if i == 0 {
+                            V::new(n.y, n.x, n.z).normalize()
+                        } else {
+                            n.normalize()
+                        };
+                        assert!((world - expected).length() < 1e-6);
+                    }
+                }
+            }
+        });
+        let invalid = source(json!([{"id":"a","asset":"a","scale":[2,1,1]}]));
+        assert!(
+            GpuScene::with_assets(
+                &invalid,
+                64,
+                64,
+                1,
+                0.,
+                &mut Places::default(),
+                Some(&assets)
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_bitmap_frame_refuses_cpu_certified_near_singular_case() {
+        use crate::gpu::{GpuScene, Places};
+        let row = pbr_maps_tangent(-1., Some([191, 159, 255, 255]), [1e-5, 0., 1.]);
+        let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        // CPU determinant ~1e-5 clears its unchanged 1e-10 gate.
+        assert!(
+            ColorRenderer::default()
+                .render_with_assets(&input, 64, 64, 1, &assets)
+                .is_ok()
+        );
+        assert!(
+            GpuScene::with_assets(&input, 64, 64, 1, 0., &mut Places::default(), Some(&assets))
                 .err()
                 .unwrap()
-                .contains("tangent frames")
+                .contains("single-precision certificate")
         );
     }
 

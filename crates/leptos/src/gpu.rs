@@ -107,6 +107,7 @@ struct Held {
     handle: WebGlTexture,
     // What it holds. Often only one of them changes while dragging a lens or editing a surface.
     numbers: Vec<f32>,
+    numbers_layout: Option<(u32, u32)>,
     bytes: Vec<u8>,
     layers_layout: Option<(u32, u32)>,
 }
@@ -116,6 +117,7 @@ impl Held {
             gl: gl.clone(),
             handle: gl.create_texture().ok_or("Texture WebGL indisponible.")?,
             numbers: Vec::new(),
+            numbers_layout: None,
             bytes: Vec::new(),
             layers_layout: None,
         })
@@ -143,7 +145,20 @@ impl Held {
                 width,
                 height,
                 data,
-            } if self.numbers != data => {
+            } if self.numbers != data || self.numbers_layout != Some((width, height)) => {
+                let max = gl
+                    .get_parameter(Gl::MAX_TEXTURE_SIZE)
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .ok_or("Limite WebGL indisponible.")?;
+                if f64::from(width) > max
+                    || f64::from(height) > max
+                    || u64::from(width) * u64::from(height) * 4 != data.len() as u64
+                {
+                    return Err(
+                        "Dimensions de texture de nombres non prises en charge par WebGL.".into(),
+                    );
+                }
                 gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_array_buffer_view(
                     target,
                     0,
@@ -156,8 +171,12 @@ impl Held {
                     Some(&Float32Array::from(data)),
                 )
                 .map_err(|_| "Texture de nombres refusée par WebGL.")?;
+                if gl.get_error() != Gl::NO_ERROR {
+                    return Err("Téléversement de texture de nombres refusé par WebGL.".into());
+                }
                 self.numbers.clear();
                 self.numbers.extend_from_slice(data);
+                self.numbers_layout = Some((width, height));
             }
             Texture::Layers { side, count, data }
                 if self.bytes != data || self.layers_layout != Some((side, count)) =>
@@ -442,6 +461,18 @@ impl Drawing {
         let (width, height) = (size.0 as i32, size.1 as i32);
         if self.gl.drawing_buffer_width() != width || self.gl.drawing_buffer_height() != height {
             return Err("Dimensions du tampon WebGL incompatibles.".into());
+        }
+        if scene.uses_bitmap_frames() {
+            let precision = self
+                .gl
+                .get_shader_precision_format(Gl::FRAGMENT_SHADER, Gl::HIGH_FLOAT)
+                .ok_or("Précision WebGL indisponible pour les repères bitmap.")?;
+            if precision.precision() < 23
+                || precision.range_min() < 126
+                || precision.range_max() < 127
+            {
+                return Err("Précision highp 32 bits requise pour les repères bitmap.".into());
+            }
         }
         let regions = scene.regions(previous);
         if regions.is_empty() && !(scene.finished() && time[0] != time[1]) {

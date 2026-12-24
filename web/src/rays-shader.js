@@ -258,6 +258,16 @@ bool raMeet(RaSolid s, RaRay r, float low, float high, bool whole, inout RaHit h
   return true;
 }
 
+#ifdef RA_BITMAP_FRAMES
+vec3 raBitmapFrameColumn(RaSolid s, int at, int column, vec3 shares, vec3 half_) {
+  vec3 local = raPiece(at + column).xyz * shares.x +
+               raPiece(at + 3 + column).xyz * shares.y +
+               raPiece(at + 6 + column).xyz * shares.z;
+  // raOut transforms a covector of the bounds frame. Multiply by half extents
+  // to recover pure object rotation. the admitted profile has isotropic positive scale.
+  return normalize(raOut(s, local * half_));
+}
+#endif
 // What is said of a surface. 'glass' is the share of light that a clear body lets in.
 struct RaMatter { vec3 color, emission, absorbs, sheen; float metal, roughness, ior, glass, opacity, sheenRough, coat, coatRough; };
 #ifdef RA_PATTERNS
@@ -381,6 +391,19 @@ bool raSeen(RaSolid s, RaHit h, vec3 d, out RaMatter m, out vec3 shading) {
   if (f.w >= 0.) m.metal *= RA_READ(raPattern, f.w).b;
   if (f.y >= 0.) m.emission *= RA_READ(raColour, f.y).rgb;
   if (g.x >= 0.) {
+    #ifdef RA_BITMAP_FRAMES
+    if ((says & 32) != 0) {
+      // Only the certified, authored frame route may use this bitmap normal.
+      if (!charted || h.piece < 0) return false;
+      int at = int(raPiece(h.piece + 6).w);
+      if (at <= 0) return false;
+      vec3 t = raBitmapFrameColumn(s,at,0,h.shares,half_);
+      vec3 b = raBitmapFrameColumn(s,at,1,h.shares,half_);
+      vec3 n = raBitmapFrameColumn(s,at,2,h.shares,half_);
+      vec3 mapped = raSlopes(raPattern(g.x,chart.uv),g.y);
+      shading = normalize((back ? -1. : 1.) * (t*mapped.x + b*mapped.y + n*mapped.z));
+    } else
+    #endif
     if (across) {
       vec3 x = raSlopes(raPattern(g.x, place.zy), g.y), y = raSlopes(raPattern(g.x, place.xz), g.y), z = raSlopes(raPattern(g.x, place.xy), g.y);
       x = vec3(x.xy + facing.zy, abs(x.z) * facing.x); y = vec3(y.xy + facing.xz, abs(y.z) * facing.y); z = vec3(z.xy + facing.xy, abs(z.z) * facing.z);
