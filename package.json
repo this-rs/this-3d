@@ -401,6 +401,14 @@
     "./optics/gpu": {
       "types": "./web/src/optics-gpu.d.ts",
       "import": "./web/src/optics-gpu.js"
+    },
+    "./combustion": {
+      "types": "./web/src/combustion.d.ts",
+      "import": "./web/src/combustion.js"
+    },
+    "./fire": {
+      "types": "./web/presentation/fire.d.ts",
+      "import": "./web/presentation/fire.js"
     }
   }
 }
