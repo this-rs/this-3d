@@ -10,54 +10,21 @@
 // Exit code 1 when a limit is exceeded; with `--expect=fail`, when none is. `--fault` is what a gate has to see: `slow` waits
 // 25 ms in one tick out of twelve, `kept` does not release what every other cycle opened.
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {judge} from '../examples/load-budget/measure.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 import {machine, resident} from '../support/machine.mjs';
+import {LEDGER, openConsumer, run} from './support/consumer.mjs';
 import {openDisplay, openEngine} from './support/engines.mjs';
 
-const web = fileURLToPath(new URL('..', import.meta.url)), root = resolve(web, '..'), [kind, ...rest] = process.argv.slice(2), told = name => rest.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3), hardware = rest.includes('--gpu');
+const root = fileURLToPath(new URL('../..', import.meta.url)), [kind, ...rest] = process.argv.slice(2), told = name => rest.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3), hardware = rest.includes('--gpu');
 if (!['headless', 'web', 'desktop'].includes(kind)) throw new Error('headless, web or desktop');
 const profile = told('profile') ? PROFILES[told('profile')] : null, fault = told('fault'), out = told('out'), commit = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).stdout.trim() || null;
 if (told('profile') && profile?.kind !== kind) throw new Error(`${told('profile')} is no profile of ${kind}`);
 
-const run = (command, args, cwd) => { const done = spawnSync(command, args, {cwd, encoding: 'utf8', maxBuffer: 1 << 26}); if (done.error || done.status !== 0) throw new Error(`${command} ${args.join(' ')}\n${done.stdout}${done.stderr}`, {cause: done.error}); return done.stdout; };
-const staging = mkdtempSync(join(tmpdir(), 'this-3d-load-')), project = join(staging, 'consumer'), installed = join(project, 'node_modules/@this-rs/3d');
-/** An empty project that has the package as a stranger would, and nothing of this repository. */
-function install() {
-  mkdirSync(project);
-  const [{filename}] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', staging], root)), {three} = JSON.parse(readFileSync(join(web, 'package-lock.json'), 'utf8')).packages['node_modules/three'] ? {three: JSON.parse(readFileSync(join(web, 'package-lock.json'), 'utf8')).packages['node_modules/three'].version} : {};
-  writeFileSync(join(project, 'package.json'), JSON.stringify({name: 'load-consumer', private: true, type: 'module'}));
-  run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', join(staging, filename), ...(kind === 'headless' ? ['--omit=peer'] : ['three@' + three])], project);
-}
-const page = '/node_modules/@this-rs/3d/web/examples/load-budget/index.html', instrument = '/instrument/webgl-ledger.mjs';
-/** The names of the package, as a bundler would have them, for a page that is served as it is. */
-function names() {
-  const {exports} = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')), map = {three: '/node_modules/three/build/three.module.js', 'three/addons/': '/node_modules/three/examples/jsm/', '@dimforge/rapier3d-compat': '/node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs'};
-  for (const [name, {import: path}] of Object.entries(exports)) if (path) map['@this-rs/3d' + name.slice(1)] = '/node_modules/@this-rs/3d' + path.slice(1);
-  return `<script type="importmap">${JSON.stringify({imports: map})}</script>`;
-}
-// A page that shares its process with no other is given a finer clock: a millisecond is as long as a tick, elsewhere than in Chrome.
-const isolated = {'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin'};
-/** Serves the project; `heard` is told what a page sends of itself. */
-async function serve(heard = () => {}) {
-  const map = names(), server = createServer(async (req, res) => {
-    const {pathname} = new URL(req.url, 'http://127.0.0.1');
-    try {
-      if (req.method === 'POST' && pathname === '/report') { const chunks = []; for await (const chunk of req) chunks.push(chunk); heard(JSON.parse(Buffer.concat(chunks))); res.writeHead(204).end(); return; }
-      if (req.method !== 'GET' || pathname.includes('..') || !pathname.startsWith('/node_modules/') && pathname !== instrument) throw new Error('not served');
-      const body = await readFile(pathname === instrument ? join(web, 'test/fixtures/webgl-ledger.mjs') : join(project, pathname));
-      res.writeHead(200, {'Content-Type': pathname.endsWith('.html') ? 'text/html' : pathname.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'Cache-Control': 'no-store', ...isolated}).end(pathname === page ? String(body).replace('<style>', map + '<style>') : body);
-    } catch { res.writeHead(404).end(); }
-  });
-  await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
-  return {origin: `http://127.0.0.1:${server.address().port}`, close: () => server.close()};
-}
+const consumer = openConsumer('load', {three: kind !== 'headless'}), {staging, project, installed} = consumer, page = consumer.path('web/examples/load-budget/index.html'), instrument = LEDGER, serve = heard => consumer.serve(page, heard);
 
 const tidy = value => JSON.stringify(value, (_, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(1000 * v) / 1000 : v, 1), verdicts = [];
 /** Says what came out, holds it to the profile and keeps it. */
@@ -82,7 +49,6 @@ async function follow(ask) {
 }
 
 try {
-  install();
   if (kind === 'headless') {
     const text = run(process.execPath, ['--expose-gc', join(installed, 'web/examples/load-budget/run.mjs'), ...(fault ? ['--fault=' + fault] : []), ...['axis', 'rounds'].flatMap(name => told(name) ? [`--${name}=${told(name)}`] : [])], project);
     close(JSON.parse(text));
@@ -114,7 +80,7 @@ try {
       close({engine: browser.version, drawnBy, ...report, away, resident: memory, most: {resident: Math.max(...Object.values(memory)) || null}});
     } finally { await browser?.close(); stop(); display?.close(); }
   }
-} finally { rmSync(staging, {recursive: true, force: true}); }
+} finally { consumer.remove(); }
 const failed = verdicts.some(({verdict}) => verdict === 'fail'), expected = told('expect') === 'fail';
 for (const {profile, verdict, exceeded, missing} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`)].join('\n'));
 process.exit(failed !== expected ? 1 : 0);

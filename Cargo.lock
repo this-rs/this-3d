@@ -689,6 +689,7 @@ dependencies = [
  "rapier3d",
  "serde",
  "serde_json",
+ "this-3d-optics",
 ]
 
 [[package]]

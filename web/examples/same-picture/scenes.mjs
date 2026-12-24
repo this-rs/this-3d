@@ -3,7 +3,9 @@
 //
 // Where a pattern is finer than a pixel no two rasterisers agree, so the panels are drawn at one texel for each pixel, their
 // centres on one another, and what is round wears patterns that are wide.
+import {readFileSync} from 'node:fs';
 import {shown} from './assets.mjs';
+import {document as oneScene, posed} from '../one-scene/scene.mjs';
 export const WIDTH = 48, HEIGHT = 36;
 /** A sixteenth of a byte of sRGB. */
 export const UNIT = 1 / 16;
@@ -366,6 +368,12 @@ function affected() {
     {...frame('finished', [{...(({attach, ...free}) => free)(sparks), position: [-1, .6, -.4]}, sea], {time: 2.35}, {...scene, environment: {toneMapping: 'aces', exposure: 1.2}, post: {ssao: {radius: .5}, dof: {focus: 5, aperture: .01, maxBlur: .03}, bloom: {strength: .3, threshold: .8}}})}];
 }
 
+/** A world that has run (`../one-scene`), as it stands at some of its ticks: every shape, what hangs from it, an asset that fell. */
+function lived() {
+  const moments = JSON.parse(readFileSync(new URL('../one-scene/moments.json', import.meta.url), 'utf8')), source = oneScene();
+  return moments.map(({tick, poses}) => ({name: 'one-scene-' + tick, scene: posed(source, poses)}));
+}
+
 /**
  * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
  * with a finish that changes nothing; `light` is how the page draws it first, by its own materials unless that is said. Then it
@@ -374,7 +382,7 @@ function affected() {
  * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected(), ...shown()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...shaded(), ...finished(), ...affected(), ...shown(), ...lived()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
 /** What a frame costs is measured on these: a room with things of plain matter in it, the same under a lamp with a soft shadow, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {

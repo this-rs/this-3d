@@ -31,7 +31,8 @@ node scripts/check-capabilities.mjs --installed DIR  # every entry opens where t
 A line is refused when its witness is not in the tree or nobody runs it, when nothing has
 ever made it fail ([controlled defects](controlled-defects.md)), when a level is claimed without a witness, or when a
 public entry of the package belongs to no line. It says nothing of how good a capability
-is, nor of what another engine has.
+is, nor of what another engine has. Whether they hold up together is for
+[one scene, everywhere](one-scene.md).
 
 <!-- lines -->
 
