@@ -117,13 +117,23 @@ fn ground(x: f32, z: f32) -> f32 {
     (one(x, z) * (1. - a) + one(x - SIDE, z) * a) * (1. - b) + (one(x, z - SIDE) * (1. - a) + one(x - SIDE, z - SIDE) * a) * b
 }
 
-fn land(n: usize) -> (Vec<P>, Vec<[u32; 3]>) {
-    let mut p = Vec::with_capacity((n + 1) * (n + 1));
+/// A tile of it, and how it is lit: as the ground is there, whichever tile tells of it.
+fn land(n: usize) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>) {
+    let (mut p, mut lit) = (Vec::with_capacity((n + 1) * (n + 1)), Vec::with_capacity((n + 1) * (n + 1)));
     for z in 0..=n {
         for x in 0..=n {
             // Its edges are told by the same numbers, for the next tile of it meets them there.
             let at = |k: usize| k as f32 / n as f32 * SIDE;
             p.push([at(x), ground(at(x % n), at(z % n)), at(z)]);
+        }
+    }
+    for z in 0..=n {
+        for x in 0..=n {
+            let high = |x: usize, z: usize| p[z % n * (n + 1) + x % n][1];
+            let across = 2. * SIDE / n as f32;
+            let slope = [high(x + 1, z) - high(x + n - 1, z), high(x, z + 1) - high(x, z + n - 1)];
+            let long = (slope[0] * slope[0] + across * across + slope[1] * slope[1]).sqrt();
+            lit.push([-slope[0] / long, across / long, -slope[1] / long]);
         }
     }
     let mut t = Vec::with_capacity(2 * n * n);
@@ -142,6 +152,7 @@ fn land(n: usize) -> (Vec<P>, Vec<[u32; 3]>) {
     for &v in &edge {
         let [x, y, z] = p[v as usize];
         p.push([x, y - 0.25, z]);
+        lit.push(lit[v as usize]);
     }
     let many = edge.len() as u32;
     for k in 0..many {
@@ -149,7 +160,7 @@ fn land(n: usize) -> (Vec<P>, Vec<[u32; 3]>) {
         t.push([a, b, from + (k + 1) % many]);
         t.push([a, from + (k + 1) % many, from + k]);
     }
-    (p, t)
+    (p, lit, t)
 }
 
 struct Dice(u64);
@@ -172,9 +183,19 @@ fn main() {
     let each = millions * 1e6 / 5.;
     let (mut files, mut told, mut unique) = (Vec::new(), Vec::new(), Vec::new());
     for k in 0..5 {
-        let (p, t) = if k == 0 { land((each / 2.).sqrt() as usize) } else { boulder((each / 12.).sqrt() as usize, k as f32) };
+        let (p, normals, t) = if k == 0 {
+            land((each / 2.).sqrt() as usize)
+        } else {
+            let (p, t) = boulder((each / 12.).sqrt() as usize, k as f32);
+            (p, Vec::new(), t)
+        };
         let start = Instant::now();
-        let source = Source { positions: &p, triangles: &t, ..Source::default() };
+        let source = Source {
+            positions: &p,
+            normals: &normals,
+            triangles: &t,
+            ..Source::default()
+        };
         let packed = cook(&source, Options::default()).expect("a surface");
         let name = if k == 0 { "ground.clus".to_string() } else { format!("boulder-{k}.clus") };
         let bytes = packed.bytes();

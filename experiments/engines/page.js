@@ -1,0 +1,44 @@
+import {chooser, load, step} from './scene.js';
+
+const next = () => new Promise(requestAnimationFrame);
+const sorted = list => list.slice().sort((a, b) => a - b), at = (list, p) => sorted(list)[Math.min(list.length - 1, Math.floor(list.length * p))];
+const round = x => Math.round(x * 100) / 100;
+
+/** The walk, on the screen for some seconds and then as fast as its frames are done. `whole` gives an engine every triangle. */
+export async function measure({engine, webgpu, whole, folder, width = 1280, height = 720, seconds = 6, steps = 24, shown = true}) {
+  const canvas = document.createElement('canvas');
+  Object.assign(canvas, {width, height});
+  document.body.replaceChildren(canvas);
+  const data = await load(folder), choose = chooser(data), modules = {three: () => import('./three.js'), babylon: () => import('./babylon.js'), playcanvas: () => import('./playcanvas.js')};
+  const start = step(data.field.walk, 0), {batches} = choose(start, width, height, whole);
+  const {open} = await modules[engine](), own = await open(canvas, data, batches, {webgpu});
+  const frame = share => { const view = step(data.field.walk, share), {triangles} = choose(view, width, height, whole); own.draw(view); return triangles; };
+  // Programs are made ready while the first frames go by: how long that takes is told, and measured with nothing else.
+  const began = performance.now();
+  do { frame(0); await own.done(); await next(); } while (!await own.ready?.() && performance.now() - began < 30_000);
+  for (let k = 0; k < 3; k++) { frame(k / 3); await own.done(); await next(); }
+  const gaps = [], times = [], triangles = [];
+  let last = await next();
+  const from = last;
+  for (let share = 0; shown && share < 1;) {
+    frame(share);
+    const now = await next();
+    gaps.push(now - last);
+    last = now;
+    share = (now - from) / 1000 / seconds;
+  }
+  for (let k = 0; k < steps; k++) {
+    const began = performance.now();
+    triangles.push(frame(k / steps));
+    await own.done();
+    times.push(performance.now() - began);
+    if (performance.now() - from > 60_000) break;
+  }
+  // One that stays, for who looks.
+  frame(0.35);
+  await next();
+  return {name: own.name, whole, ...shown && {perSecond: round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0)), gap: {middle: round(at(gaps, 0.5)), p95: round(at(gaps, 0.95))}},
+    alone: {middle: round(at(times, 0.5)), p95: round(at(times, 0.95))}, triangles: Math.round(triangles.reduce((a, b) => a + b, 0) / triangles.length),
+    unique: data.field.unique, inPlace: data.field.inPlace};
+}
+globalThis.engines = {measure};

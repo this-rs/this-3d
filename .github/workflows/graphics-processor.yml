@@ -121,6 +121,13 @@ jobs:
           (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
           cd web
           node scripts/billion-browser.mjs blink webkit gecko --gpu --study
+      - name: The same field in Three, Babylon and PlayCanvas, told as whole meshes from fine to coarse
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- web/examples/billion/field
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node run.mjs --gpu
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:
