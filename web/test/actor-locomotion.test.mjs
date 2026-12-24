@@ -276,6 +276,15 @@ test('actors: head on they stop 10 mm apart at any speed, and one on top does no
   }
 });
 
+test('an actor that has left the place where it was born is met where it is now, and not where it was',async t=>{
+  const w=await world(t,{bodies:[{id:'f',at:[0,-.25,0],half:[60,.25,60]}],actors:[{id:'a',at:[-3,0,0],speed:2},{id:'b',at:[.2,0,0],speed:2}]});
+  while(w.pose('b').position[0]<.75)step(w,{b:[1,0]});
+  // Where it was born, one that leaves it would be let go: the other stands half a step further, and stops the walk.
+  for(let i=0;i<200;i++)step(w,{a:[1,0]});
+  const gap=w.pose('b').position[0]-w.pose('a').position[0]-.7;
+  ok(gap>=SKIN-2e-3&&gap<.03,String(gap));
+});
+
 test('what reads the pose of an actor: a camera that follows it, a foot planted from its hip, a pressure plate',async t=>{
   const top=.3,w=await world(t,{bodies:Array.from({length:120},(_,i)=>({id:'t'+i,at:[(i%12)*.7-4,.15,Math.floor(i/12)*.7-3],half:[.35,.15,.35]})),actors:[{id:'p',at:[-3.6,top,-2.6]}]});
   const eyes=[],bends=[];let released=0;
