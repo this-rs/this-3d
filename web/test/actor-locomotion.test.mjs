@@ -278,8 +278,8 @@ test('actors: head on they stop 10 mm apart at any speed, and one on top does no
 
 test('an actor that has left the place where it was born is met where it is now, and not where it was',async t=>{
   const w=await world(t,{bodies:[{id:'f',at:[0,-.25,0],half:[60,.25,60]}],actors:[{id:'a',at:[-3,0,0],speed:2},{id:'b',at:[.2,0,0],speed:2}]});
-  while(w.pose('b').position[0]<.75)step(w,{b:[1,0]});
-  // Where it was born, one that leaves it would be let go: the other stands half a step further, and stops the walk.
+  while(w.pose('b').position[0]<1.2)step(w,{b:[1,0]});
+  // Were it still where it was born, one that has passed that place would only be leaving it, and would be let through.
   for(let i=0;i<200;i++)step(w,{a:[1,0]});
   const gap=w.pose('b').position[0]-w.pose('a').position[0]-.7;
   ok(gap>=SKIN-2e-3&&gap<.03,String(gap));
