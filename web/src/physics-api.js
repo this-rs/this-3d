@@ -16,8 +16,8 @@ export function advanceFrame(physics, commands = []) {
     seen.add(id);
   }
   physics.refreshQueries();
-  const movements = commands.map(({id, dx, dy, dz}) => ({
-    id, ...physics.movePetDelta(id, dx, dy, dz)
+  const places = physics.petPlaces(), movements = commands.map(({id, dx, dy, dz}) => ({
+    id, ...physics.movePetDelta(id, dx, dy, dz, {places})
   }));
   physics.step();
   return {tick: physics.tickCount, movements};

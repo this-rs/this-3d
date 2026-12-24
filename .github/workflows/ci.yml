@@ -123,6 +123,12 @@ jobs:
       - name: Cost of following an authority, against a budget fixed in advance
         run: node scripts/session-cost.mjs --budget
         working-directory: web
+      - name: The load budgets of a server, held by a consumer that installed the package, and a gate that sees what is slow and what is kept
+        run: |
+          node scripts/load-profiles.mjs headless --profile=headless-ci
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null
+          node scripts/load-profiles.mjs headless --profile=headless-ci --axis=bodies --rounds=1 --fault=kept --expect=fail > /dev/null
+        working-directory: web
       - name: Cost of a pose, in Node and in a browser, against a budget fixed in advance
         run: |
           if command -v google-chrome >/dev/null; then export CHROME_PATH="$(command -v google-chrome)"; node scripts/pose-cost.mjs blink --budget; else node scripts/pose-cost.mjs --budget; fi

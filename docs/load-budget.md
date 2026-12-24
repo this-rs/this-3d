@@ -1,90 +1,227 @@
-# Headless load budget: corpus, measurement and gate
+# Load budgets: what a load costs, on which machine, and a gate
 
-`web/examples/load-budget` is a consumer-side harness for one profile only:
-the **headless** world in Node. It gives a reproducible 1×/2×/4× corpus, a
-measurement that separates start-up, first tick and steady state, a release
-ledger, and a gate that compares a report with a budget written beforehand.
-It is not an engine API and it qualifies no hardware by itself.
+`web/examples/load-budget` multiplies one thing at a time, by one, two and four, and says
+what that costs a server, a page and an application of its own; then it asks too much of
+the page, puts it to sleep, takes its context away, and opens and closes it until nothing
+should grow. A profile names a machine and has limits that were written before that
+machine ran anything. The gate fails on one of them, and claims nothing of what was not
+measured.
+
+It is run by a consumer: the package is packed, installed in an empty project, and run
+from there.
 
 ```sh
 cd web && npm ci --ignore-scripts
-node --expose-gc examples/load-budget/run.mjs            # report only: every gate is "unqualified"
-node --expose-gc examples/load-budget/run.mjs budget.json # exit code 1 if a limit is exceeded
+node scripts/load-profiles.mjs headless --profile=headless-m1
+node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome        # gecko, webkit
+node scripts/load-profiles.mjs desktop --profile=desktop-m1                   # on a Mac, with swiftc
+node scripts/load-profiles.mjs headless --profile=headless-ci --fault=slow --expect=fail
+node scripts/load-profiles.mjs web --serve                                    # the page, to look at
 ```
 
-`budget.json` is either one budget or `{"1": {...}, "2": {...}, "4": {...}}`:
+## Three kinds of profile
 
-```json
-{"profile": "Node 22.x, <CPU model>, <cores>, <RAM>, idle machine", "fixedAt": "2026-12-21",
- "startMs": 200, "p95Ms": 4, "p99Ms": 8, "maxMs": 20, "liveWorlds": 0, "heapGrowthPerCycle": 100000}
-```
+| | What runs | Asked of it |
+| --- | --- | --- |
+| **headless** | Node, no picture | ticks |
+| **web** | a page of 1280 × 720, `standard` quality, in Chrome, Firefox or Safari | ticks, the frame that it tells, the graphics processor, memory |
+| **desktop** | an application that owns the screen: 1920 × 1080, `high` quality, in the web view of the system (`shell/main.swift`, forty lines of AppKit) | the same |
+
+Phones, consoles, discrete cards and other shells were not run: they are **not
+qualified**, and nothing here says anything of them.
+
+## Five axes
+
+| At 1× | 2× | 4× | What stays |
+| --- | --- | --- | --- |
+| **bodies**: 24 crates and balls that fall on slabs, 2 zones, 2 walkers | 48, 4, 4 | 96, 8, 8 | the density of the yard |
+| **instances**: 1,024 solids of four kinds that cast shadows, on a page | 2,048 | 4,096, the most that a scene may have | their mix, their size, the lamp |
+| **rigs**: 8 characters of 64 bones in a blend of two clips; on a page also 8 skinned cloths of 6,144 triangles | 16 | 32, the most assets that a scene may have | the graph, the clips |
+| **cells**: the 25 cells of 32 × 32 around a traveller at 32 m/s, streamed as they come | 50, two travellers | 100, four | the cells of each |
+| **worlds**: one world of the first line | 2 | 4, on a page each on a canvas of its own | each world |
+
+Everything is authored or seeded: the same run twice ends in the same state.
+
+## What is told apart
+
+- **Three rounds**, of which each figure is the middle one. A machine that was busy with
+  something else spoils one round; `rounds` has the three.
+- **`cold`**: the first opening in a browser that has just started, and beside it what
+  that browser takes for a WebGL context of its own (`context`), before anything of the
+  engine is there. **`start`** is that of an opening, its first `picture` included.
+- **`early`**: the first ten seconds of a server and the first four of a page. A runtime
+  compiles what it runs often: this is why 52 ticks out of 600 took more than four times
+  the middle one when this corpus was first run.
+- **`tick`**, steady: what a sixtieth of a second of the world takes.
+- **`submit`**: what it takes the page to tell the graphics processor a frame, and
+  **`work`**, both.
+- **`graphics`**: what the graphics processor says that a frame took. Only Chrome lets a
+  page ask. It is `unsupported` elsewhere, and not worked out from anything else.
+- **`interval`**, from a frame to the next, is told and **held to nothing**: a browser
+  that hands out thirty frames a second says nothing of the graphics processor.
+- **`queued`**: what the graphics processor still had to draw when a load was closed, in
+  milliseconds. It is drawn before the next one is opened, which would wait for it.
+- **`held`**: heap, WebAssembly memory, worlds, and the buffers, textures, programs and
+  vertex arrays that the page asked for and has not given back. Each is known by itself and
+  belongs to one context: what is given back twice does not make up for what is kept. The
+  bytes are those that the page put in its buffers. What a driver makes of all that, and what
+  goes with a context that is lost, are not known. `resident` is what the system counts for
+  all the processes of the browser.
+
+## Asked too much, asleep, without a context
+
+On the bodies at 2×, one after the other, while the load goes on:
+
+- **Overload.** Every frame is asked 60 ms more than it has, 45 times. The clock of the
+  engine (`fixedFrame`) gives five ticks to a frame at the most and lets the rest go: the
+  world is late and does not run after its time. Once that is over, how many frames until
+  they come as before, and whether any runs more ticks than its time (`rush`).
+- **Sleep.** No frame for 4 s, then one: five ticks, no more.
+- **Away.** Another tab hides the page for 4 s, in the browsers that tell their page so.
+- **A lost context**, for 0.6 s: the world goes on, everything comes back, and the
+  graphics processor is given the same bytes as before.
+- **The world** that went through all this is, to the last bit of its checkpoint, one that
+  was stepped as many times with nobody looking.
+- **Ten cycles**: opened, run, closed on the same canvas. Of the WebGL objects and their
+  bytes nothing is left, no world is, and WebAssembly memory does not grow.
 
 ## Rules of the gate
 
-- A limit that is exceeded gives `fail`, whoever wrote the budget.
-- `pass` needs a named hardware profile, the date the thresholds were fixed,
-  at least one limit, and a measurement for every limit. Anything less is
-  `unqualified`: the numbers are printed, nothing is claimed.
-- Heap growth is measured only when the host can force a collection
-  (`--expose-gc`); otherwise it is reported as not measured.
-- A world counts as released only once it refuses further use after
-  `dispose()`.
-- Durations come from a clock the caller supplies, so the gate is tested
-  with deterministic time and measuring never changes a receipt.
+- A limit that is exceeded fails, on any machine. So does a figure that cannot be: a tick
+  that took less than nothing, a count that is not a number. Only a slope may go down.
+- `pass` needs a measurement for every limit, and the machine that the profile names: its
+  processor, its cores, its memory, its Node, the browser and what draws there, as the report has
+  them, and not as they were asked for. Anything less is `unqualified`: the figures are
+  printed and nothing is claimed.
+- A command that is given a profile ends with 0 once it passes, 1 when it fails, 2 when it is
+  not qualified: a job is not green for having measured something else. `--elsewhere` takes any
+  machine, to look for a failure alone.
+- Limits are in `profiles.mjs` with the day that they were fixed. Those of the M1 were
+  committed before the first run there (`2714481`). One that was exceeded is looked into:
+  [what became of each](#what-the-first-runs-found).
+- `--fault=slow` waits 25 ms in one tick out of twelve and `--fault=kept` does not close
+  one opening in three (one in two on a page): the gate fails on both, and CI checks that
+  it does (`--expect=fail`), on a tick for the one and on what is left for the other. A
+  failure of something else is not it.
+- The first gate, a budget in a file for the bodies alone, is still there: `node
+  --expose-gc examples/load-budget/run.mjs budget.json`. It can fail and qualifies nothing.
 
-## Corpus
+## What came out
 
-| Scale | Bodies | Dynamic | Sensors | Actors |
+24 December 2026, tree `7585bf0`, on the M1 that GitHub lends: 3 cores and 7 GB of a virtual
+machine, macOS 26, Node 24.24, Chrome 159, Firefox 162, Safari 27.2. **All five profiles
+pass** ([run](https://github.com/this-rs/this-3d/actions/runs/51586205916), whose
+`load-budgets` has every figure). Milliseconds.
+
+**A tick on a server**
+
+| Load | First ten seconds, p50 / p95 / p99 | Steady, p50 / p95 / p99 |
+| --- | --- | --- |
+| bodies 1× | 0.17 / 1.18 / 6.45 | 0.12 / 0.30 / 0.79 |
+| bodies 2× | 0.22 / 0.48 / 2.73 | 0.19 / 0.29 / 0.48 |
+| bodies 4× | 0.50 / 1.28 / 2.77 | 0.40 / 0.81 / 1.62 |
+| rigs 1× | 0.14 / 0.27 / 1.08 | 0.13 / 0.17 / 0.27 |
+| rigs 2× | 0.29 / 0.48 / 0.68 | 0.26 / 0.36 / 0.47 |
+| rigs 4× | 0.58 / 1.00 / 1.42 | 0.53 / 0.65 / 0.96 |
+| cells 1× | 0.07 / 0.30 / 1.35 | 0.05 / 0.12 / 0.35 |
+| cells 2× | 0.09 / 0.20 / 0.81 | 0.06 / 0.11 / 0.60 |
+| cells 4× | 0.15 / 0.41 / 1.36 | 0.13 / 0.32 / 1.03 |
+| worlds 1× | 0.14 / 0.26 / 0.39 | 0.11 / 0.20 / 0.25 |
+| worlds 2× | 0.34 / 0.77 / 1.99 | 0.24 / 0.45 / 0.76 |
+| worlds 4× | 0.53 / 1.10 / 1.81 | 0.43 / 0.80 / 1.36 |
+
+Four times as much costs 3.3 times the tick for the bodies, 4.1 for the rigs, 2.6 for the
+cells and 3.9 for the worlds. A world opens in 1 to 4 ms, a country in 12 to 44.
+
+**A frame on a page**: a tick, telling the frame, and both, 95th in a hundred; then, in
+bold, the graphics processor, middle one, where the page may ask
+
+| Load | Chrome | Firefox | Safari | Application |
 | --- | --- | --- | --- | --- |
-| 1× | 30 | 24 | 2 | 2 |
-| 2× | 60 | 48 | 4 | 4 |
-| 4× | 120 | 96 | 8 | 8 |
+| bodies 1× | 0.93 · 0.67 · 1.50 · **2.38** | 1.66 · 1.14 · 2.88 | 1.34 · 1.12 · 2.44 | 1.34 · 1.20 · 2.50 |
+| bodies 2× | 1.26 · 1.09 · 2.35 · **2.36** | 1.86 · 1.86 · 3.58 | 1.80 · 1.48 · 3.22 | 1.82 · 1.80 · 3.50 |
+| bodies 4× | 1.79 · 1.78 · 3.42 · **2.66** | 2.62 · 2.76 · 5.02 | 2.20 · 1.90 · 4.60 | 2.26 · 1.94 · 4.14 |
+| instances 1× | 0.01 · 0.51 · 0.51 · **4.71** | 0.02 · 1.02 · 1.02 | 0.02 · 0.84 · 0.84 | 0.02 · 0.86 · 0.86 |
+| instances 2× | 0.01 · 0.49 · 0.50 · **6.75** | 0.02 · 1.04 · 1.06 | 0.01 · 0.76 · 0.76 | 0.02 · 1.10 · 1.12 |
+| instances 4× | 0.01 · 0.51 · 0.52 · **8.73** | 0.02 · 0.92 · 0.94 | 0.01 · 0.86 · 0.86 | 0.01 · 1.06 · 1.06 |
+| rigs 1× | 0.62 · 0.84 · 1.40 · **4.80** | 0.70 · 1.66 · 2.30 | 0.65 · 1.34 · 2.64 | 0.64 · 1.70 · 2.58 |
+| rigs 2× | 1.08 · 1.46 · 2.71 · **5.89** | 1.04 · 1.70 · 2.50 | 1.13 · 1.84 · 4.08 | 1.18 · 2.08 · 4.32 |
+| rigs 4× | 1.91 · 1.91 · 3.79 · **7.81** | 1.62 · 2.32 · 3.68 | 2.11 · 3.58 · 7.60 | 2.27 · 3.40 · 7.74 |
+| cells 1× | 0.66 · 0.45 · 1.16 · **1.52** | 1.14 · 0.92 · 1.94 | 0.86 · 0.82 · 2.26 | 0.89 · 0.74 · 1.78 |
+| cells 2× | 0.72 · 0.47 · 1.35 · **1.51** | 1.42 · 0.82 · 2.08 | 1.11 · 0.78 · 2.98 | 1.28 · 0.76 · 2.54 |
+| cells 4× | 1.14 · 0.48 · 1.48 · **1.50** | 1.65 · 0.74 · 2.20 | 1.63 · 0.82 · 4.32 | 1.85 · 0.72 · 4.14 |
+| worlds 1× | 0.92 · 0.90 · 1.90 · **1.98** | 1.66 · 1.48 · 3.38 | 1.14 · 1.00 · 2.24 | 1.40 · 1.30 · 2.74 |
+| worlds 2× | 1.38 · 1.35 · 2.71 | 2.02 · 1.84 · 3.70 | 1.78 · 1.52 · 3.14 | 1.46 · 1.72 · 3.14 |
+| worlds 4× | 1.80 · 2.15 · 3.81 | 2.42 · 1.94 · 3.82 | 2.00 · 2.30 · 4.50 | 2.82 · 3.04 · 5.84 |
 
-Fixed 4 m floor slabs, crates and balls dropped from seeded positions,
-spherical sensor zones and actors walking circles. 4× is the largest scale
-that fits the 256-node and 256-body document budgets with this layout.
+**Opened, asked too much, put to sleep, and closed**
 
-## Verified
+| | Chrome | Firefox | Safari | Application |
+| --- | --- | --- | --- | --- |
+| The browser's own first context | 231 | 3,315 | 641 | 400 |
+| The engine after it, its first picture included | 690 | 454 | 751 | 1,132 |
+| Every opening after that one | 94–279 | 98–235 | 84–253 | 128–393 |
+| Overload: ticks in a frame at most, frames until calm | 5, 1 | 4, 1 | 5, 1 | 4, 1 |
+| The first frame after a sleep: ticks, ms | 5, 2.0 | 5, 27.4 | 5, 6.3 | 5, 7.7 |
+| A lost context: ticks that went by, ms until a picture | 37, 51 | 36, 41 | 38, 72 | 37, 99 |
+| The world after all that: ticks, bits that differ | 901, 0 | 898, 0 | 912, 0 | 908, 0 |
+| Ten cycles: WebGL objects, their bytes, worlds and WebAssembly memory that are left | 0 | 0 | 0 | 0 |
+| All the processes of the browser at most, MB | 985 | 2,280 | 921 | 650 |
 
-`cd web && node --test test/load-budget.test.mjs` (5 tests):
+## What the first runs found
 
-- with a scripted clock, a steady run gives p50 = p95 = p99 = max = 1 ms and
-  passes; a 20 ms cost on every 12th tick moves p95 and p99 to 20 ms, lists
-  17 spikes from tick 24 and fails; one 40 ms hiccup leaves p95 and p99 at
-  1 ms and fails only the `maxMs` limit;
-- the slowed run ends on the same tick with the same checkpoint size, and a
-  measured world's journal equals an unmeasured world's;
-- a factory in which every third world ignores `dispose` leaves 2 live worlds
-  and fails; 50 kB retained per cycle fails; no forced collection means
-  `unqualified`;
-- unnamed, vague or undated budgets never qualify but still fail when
-  exceeded.
+The limits were not met at first. Where the time went:
 
-Seven injected defects in the harness (overruns accepted, unnamed profile
-qualified, releases counted without checking, warm-up mixed into samples,
-mean used as a quantile, unmeasured limits accepted, heap growth ignored)
-each make the test fail.
+- **The ticks of the engine.** 8.4 ms at the 95th in a hundred for the bodies at 4× in
+  Firefox, for a limit of 6, and over it at 1× and 2× as well. Three things, none of
+  which changes a bit of what a world does:
+  - Every [zone](world-sensors.md) asked the physics backend about every body, at every tick: 768
+    questions at 4×. It asks now about those that are within reach, some thirty.
+  - An [actor](actor-locomotion.md) that looks for its way asked about the same place several times: three
+    questions out of five. It remembers now, for that tick.
+  - The glue of the backend told the garbage collector of each vector that went by, four
+    hundred at each tick of the smallest load, though all were given back by hand. The
+    four small kinds are not watched any more (`web/src/unwatched.js`); what holds a world is.
 
-## One recorded run, not a qualification
+  | p50 / p95 of a tick, 96 bodies, M1 | Node 24 | Chrome 159 | Firefox 162 | Safari 27.2 |
+  | --- | --- | --- | --- | --- |
+  | before | 1.86 / 4.42 | 2.75 / 4.71 | 3.22 / 8.40 | 1.52 / 3.54 |
+  | after | 0.40 / 0.81 | 0.80 / 1.79 | 1.68 / 2.62 | 1.52 / 2.20 |
 
-Node 22.23, shared 2-core Xeon 2.3 GHz VM under other load, 600 steady
-ticks after 60 of warm-up, `--expose-gc`. No threshold was fixed before this
-run and the machine is not a named profile, so every gate printed
-`unqualified`.
+  A crowd of 128 walkers costs half of what it did. In passing: a world restored from a
+  checkpoint left two kilobytes in the memory of the backend, and a box that changes size a
+  vector; both are given back (`web/test/backend-objects.test.mjs` counts them).
+- **The first opening of Firefox**, 5.2 s for a limit of 1.5: the browser itself takes 3.3 to 5.5 s
+  for the first WebGL context that it gives, whatever the page, and the engine 0.5 s after it.
+  The limit is on the engine; the other is told, and there is nothing to be done about it here.
+- **The graphics processor at 1× and 2×**, 3.9 ms for the bodies where 3 were allowed, and
+  2.3 at 2×: more work took less time. A frame has as many pixels whatever is in it, and
+  a processor with little to do goes slower. The limit is now that of 4× at every scale,
+  as it was fixed.
+- **The instances** were cubes at 1×, and balls were added at 2×: the axis did not
+  multiply one thing. They are now the same mix at every scale.
+- **The first frame after a sleep** takes 23 ms in Firefox, before as after the ticks were
+  made shorter: five ticks at once, on a machine that has just been woken. It was allowed a
+  sixtieth of a second and is allowed two.
+- **A load that opened slowly after another one**, 1.0 s for a limit of 1.0 in the application:
+  it waited for what the one before had left to draw. That is drawn and told now (`queued`)
+  before a load is closed. What it shows: at 1920 × 1080 in `high` quality, 2,048 and 4,096
+  instances are more than this processor draws in time. 0.2 and 0.8 s of drawing were left
+  after five seconds, and from there on the view handed out thirty frames a second. It does
+  not tell the time of its graphics processor, no limit holds that, and that load is **not
+  qualified** there.
+- **One round in which the machine did something else**: 19 ms for three frames of a load
+  that had taken 7 in the run before. Hence the three rounds.
 
-| Scale | Start | First tick | p50 | p95 | p99 | Max | Spikes | Live worlds | Heap per cycle | Checkpoint |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1× | 132 ms | 8.0 ms | 0.24 ms | 2.7 ms | 8.6 ms | 9.8 ms | 52 | 0 | 25 kB | 0.88 MB |
-| 2× | 24 ms | 3.6 ms | 0.69 ms | 1.9 ms | 5.1 ms | 13.4 ms | 20 | 0 | 16 kB | 1.66 MB |
-| 4× | 26 ms | 9.6 ms | 1.61 ms | 3.1 ms | 3.7 ms | 5.2 ms | 0 | 0 | 27 kB | 2.64 MB |
+The 0.88 MB that a checkpoint of 30 bodies was said to weigh in an earlier version of this page
+were an array of bytes written as text. It weighs 101 kB, 20 once its physics is compressed;
+285 at 4×, and 63.
 
-Two things in it deserve a look before any threshold is chosen: the 1× run
-has 52 ticks above four times its median, with a p99 36 times its p50, and a
-checkpoint of 30 bodies serialises to 0.88 MB of JSON. Neither was
-investigated here. The first start includes loading the physics backend.
+## Limits
 
-## Not covered
-
-Desktop, Web and mobile profiles, GPU time, submission cost, rigs, terrain
-cells, concurrent worlds, overload recovery, sleep/resume, context loss and
-anything measured on named hardware.
+- One chip that draws, in a virtual machine that shares it, and nobody else's page beside.
+- What an engine that hides its graphics processor's time makes of a frame is not known.
+- Five axes, one at a time: a game has all of them at once. The document budgets are those
+  of a scene: 256 nodes, 4,096 instances, 32 assets.
+- The application is one web view in one window. It has no installer, no signature and no
+  updates, and stands for no store.

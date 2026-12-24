@@ -50,6 +50,11 @@ jobs:
       - name: The same picture of a document from Three and from the Rust tracer, in three engines
         working-directory: web
         run: node scripts/same-picture-browser.mjs blink gecko webkit
+      - name: A page that is asked too much, sleeps, is hidden, loses its context and is opened ten times, in three engines, and a gate that sees what is kept
+        working-directory: web
+        run: |
+          node scripts/load-profiles.mjs web blink gecko webkit --profile=web-ci --axis=bodies,worlds --frames=60
+          node scripts/load-profiles.mjs web blink --profile=web-ci --axis=none --fault=kept --expect=fail > /dev/null
   detailed-figure:
     # The editor, the cook and the tracer compiled to WebAssembly, and a figure that a page makes with them while its world runs.
     runs-on: ubuntu-24.04
