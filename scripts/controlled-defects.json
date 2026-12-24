@@ -15619,22 +15619,6 @@
    ]
   },
   {
-   "id": "gathered-light-as-bright-however-wide",
-   "issue": 336,
-   "why": "A beam brings the page the same light, spread or gathered.",
-   "file": "web/src/caustics.js",
-   "find": "cbHeld * min(abs(a.x * b.y - a.y * b.x) / (cbTexelSize.x * cbTexelSize.y), 1e4)",
-   "replace": "cbHeld * min(1. + 0. * a.x * b.y, 1e4)",
-   "command": [
-    "node",
-    "scripts/liquid-light-browser.mjs",
-    "--only=gathered"
-   ],
-   "fails": [
-    "gathered-near: {\"frame\""
-   ]
-  },
-  {
    "id": "gathered-light-of-clear-water",
    "issue": 336,
    "why": "The light under a tinted film has no tint.",
@@ -20638,6 +20622,161 @@
    ],
    "fails": [
     "{\"frame\":\"shade-away, by the view"
+   ]
+  },
+  {
+   "id": "gathered-light-as-bright-however-wide",
+   "issue": 336,
+   "why": "A beam lights a floor as much wherever it is spread.",
+   "file": "web/src/caustics.js",
+   "find": "cbCell / max(times * abs(a.x * b.y - a.y * b.x), 8e-5 * (1. + max(dot(a, a), dot(b, b))))",
+   "replace": "1. / times",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered"
+   ],
+   "fails": [
+    "gathered-near: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-where-a-beam-holds-the-middle-of-a-texel",
+   "issue": 364,
+   "why": "A beam lights the whole of a texel that it holds half of, and nothing of another.",
+   "file": "web/src/caustics.js",
+   "find": "light = cbLight * abs(cbSide(a, b) + shared + cbSide(c, a)) + cbOther * abs(cbSide(d, b) + shared + cbSide(c, d));",
+   "replace": "light = cbLight * step(.5, abs(cbSide(a, b) + shared + cbSide(c, a))) + cbOther * step(.5, abs(cbSide(d, b) + shared + cbSide(c, d)));",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered",
+    "--light=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"gathered-"
+   ]
+  },
+  {
+   "id": "gathered-light-that-edges-lose",
+   "issue": 364,
+   "why": "What comes in beside an edge of a body falls nowhere.",
+   "file": "web/src/caustics.js",
+   "find": "    if (kind.y == 0.) return;",
+   "replace": "    return;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "gathered-light-across-an-edge",
+   "issue": 364,
+   "why": "A beam whose corners came by different faces is one, spread between them.",
+   "file": "web/src/caustics.js",
+   "find": "return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;",
+   "replace": "return true;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "gathered-light-of-a-block-by-its-picture",
+   "issue": 364,
+   "why": "Light goes through a block where a picture shows its sides.",
+   "file": "web/src/caustics.js",
+   "find": "const solid=solidOf(mesh.geometry);",
+   "replace": "const solid=null;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=bodies",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass, a-floor: {\"pixels\""
+   ]
+  },
+  {
+   "id": "gathered-light-short-of-the-rim",
+   "issue": 364,
+   "why": "The beams stop before the sides of a body.",
+   "file": "web/src/caustics.js",
+   "find": "(at<2?1/(grid-2):1e-3)",
+   "replace": "1e-3",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=gathered",
+    "--light=traced"
+   ],
+   "fails": [
+    "{\"frame\":\"gathered-"
+   ]
+  },
+  {
+   "id": "gathered-light-that-never-turns-back",
+   "issue": 364,
+   "why": "Light that is all sent back by a side of a body is lost.",
+   "file": "web/src/caustics.js",
+   "find": "turn < 3; turn++",
+   "replace": "turn < 1; turn++",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=bodies",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass, a-floor: {\"pixels\""
+   ]
+  },
+  {
+   "id": "gathered-light-that-falls-far",
+   "issue": 364,
+   "why": "Light that clear bodies send far from them falls nowhere.",
+   "file": "web/src/caustics.js",
+   "find": ": 1. + texture2D(cbFarther, at.xy).rgb;",
+   "replace": ": vec3(1.);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"surface\""
+   ]
+  },
+  {
+   "id": "tracer-fold-that-is-too-bright",
+   "issue": 364,
+   "why": "Where the light of a beam folds over, the tracer has it without bound.",
+   "file": "crates/optics/src/caustics.rs",
+   "find": "along.perp_dot(across).abs().max(0.5 * twice.abs())",
+   "replace": "along.perp_dot(across).abs()",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--test",
+    "liquid_light"
+   ],
+   "fails": [
+    "the_stored_image_of_the_liquid_is_what_the_tracer_draws"
    ]
   }
  ]

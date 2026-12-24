@@ -198,7 +198,10 @@ impl Sheet {
                         let part = |c: &Corner| c.grows[k][0] + c.grows[k][1] * depth;
                         part(a) * shares[0] + part(b) * shares[1] + part(c) * shares[2]
                     });
-                    found([a, b, c], shares, along.perp_dot(across).abs());
+                    // Where the light folds over, that goes through nothing between two corners: no place in a beam is more than
+                    // twice as bright as the whole of it.
+                    let wide = along.perp_dot(across).abs().max(0.5 * twice.abs());
+                    found([a, b, c], shares, wide);
                 }
             }
         }
