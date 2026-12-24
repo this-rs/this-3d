@@ -26,6 +26,7 @@ import {needsDepth} from './finish.js';
 import {createClearBodies} from './clear-bodies.js';
 import {createCaustics} from './caustics.js';
 import {createTraced} from './rays-three.js';
+import {detached} from './detached.js';
 export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {prepareSceneAssets} from './scene-assets.js';
@@ -147,7 +148,7 @@ function acceptBuiltScene(built,signal){
 // Catalog-only visual assets require an explicit asynchronous entry point.
 export async function buildSceneV2WithAssets(source,{assetCatalog,signal,decodePool,limits,residency,quality}={}){
   signal?.throwIfAborted();
-  const built=await buildWithAssets(structuredClone(source),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(quality));
+  const built=await buildWithAssets(detached(source,'scene'),assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(quality));
   return acceptBuiltScene(built,signal);
 }
 
@@ -292,7 +293,7 @@ export function mountSceneV2(canvas,source,{quality,assets,overlay,orbit,autoFra
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
   signal?.throwIfAborted();
-  const document=structuredClone(source);
+  const document=detached(source,'scene');
   const built=await buildWithAssets(document,assetCatalog,signal,decodePool,assembledLimits(limits),residencyAdmission(residency),highQuality(options.quality));
   return mountScene(canvas,document,acceptBuiltScene(built,signal),options);
 }

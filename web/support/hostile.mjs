@@ -1,7 +1,7 @@
 // What no host meant to write: a document with one thing in it lost, turned into another, or out of all proportion; and bytes
 // that were cut, stretched or flipped. Everything is drawn from a seed, so that what went wrong can be drawn again.
 const random = seed => () => ((seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0) >>> 0) / 2 ** 32;
-const DEEP = (() => { let inner = []; for (let k = 0; k < 2000; k++) inner = [inner]; return inner; })();
+const DEEP = (() => { let inner = []; for (let k = 0; k < 100_000; k++) inner = [inner]; return inner; })();
 /** What takes the place of a value, by name. */
 const VALUES = {
   nothing: undefined, null: null, true: true, text: 'x', 'empty text': '', 'long text': 'x'.repeat(200_000), proto: '__proto__', 'text of a number': '1',

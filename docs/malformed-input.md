@@ -12,7 +12,7 @@ ropes, films, lakes, cloths and tanks, bindings and what a device sends, sounds,
 where one may walk; models, tiles of ground, packs of levels, messages in both codecs.
 
 - Each has one thing in it lost, turned into another, or out of all proportion: a list of five
-  thousand, lists in one another two thousand deep, 10³⁰⁸, a name of 200,000 letters,
+  thousand, lists in one another a hundred thousand deep, 10³⁰⁸, a name of 200,000 letters,
   `__proto__`, a number that is none. Bytes are cut, stretched, flipped, moved. From a seed:
   what goes wrong once can be drawn again (`web/support/hostile.mjs`).
 - It is taken, or refused with an error whose words are the engine's. *Cannot read properties

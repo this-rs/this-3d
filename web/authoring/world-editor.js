@@ -4,6 +4,7 @@
 // `createWorld` applies, without creating any physics.
 import {SCENE_TABLE} from '../src/scene-table.js';
 import {quaternion,validateWorldDocument} from '../src/world-document.js';
+import {detached} from '../src/detached.js';
 
 export const MAX_COMMANDS=256, MAX_HISTORY=64, MAX_DIAGNOSES=64;
 const TRANSFORM=['position','rotation','quaternion','scale'];
@@ -376,7 +377,7 @@ export function createWorldEditor(source,options={}){
   const {assetCatalog,historyLimit=32}=options;
   if(!Number.isInteger(historyLimit)||historyLimit<1||historyLimit>MAX_HISTORY)throw new RangeError('world edit: history limit must be 1 to '+MAX_HISTORY);
   validateWorldDocument(source,{assetCatalog});
-  let current=freeze(structuredClone(source)), revision=0;
+  let current=freeze(detached(source,'world document')), revision=0;
   const undone=[], redone=[];
 
   // These commands on a copy of the document: the faults of the commands

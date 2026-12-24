@@ -9,6 +9,7 @@ import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISH
 import {registerCommittedBoxWorld} from './committed-box-state.js';
 import {createWorldQueries} from './world-queries.js';
 import {plainSurface,readSurface,sizeOf} from './surfaces.js';
+import {detached} from './detached.js';
 
 export {ORIGIN_LIMIT,WORLD_FORMAT,validateWorldDocument};
 export const VISIBLE_FORMAT='this.visible/1';
@@ -57,7 +58,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
   if(typeof contacts!=='boolean')throw new TypeError('contacts is true or false');
   if(profile!==undefined&&typeof profile!=='function')throw new TypeError('profile is a clock: a function that tells milliseconds');
   if(snapshot!==undefined&&visible!==undefined)throw new TypeError('A world starts from a snapshot or from a visible state, not both');
-  const document=structuredClone(source), cfg=normalizeWorldDocument(document,assetCatalog);
+  const document=detached(source,'world document'), cfg=normalizeWorldDocument(document,assetCatalog);
   const {sceneNodes,actors,bodies,paths,joints,gravity,belowWorld,terrain,surfaces,reserved,streamed,assemblies,authoredPose,colliderCount}=cfg;
   // Canonical source remains an ordinary versioned JSON document; the Rapier
   // checkpoint is a same-build optimization, not the durable event protocol.
