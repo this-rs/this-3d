@@ -132,7 +132,7 @@ jobs:
           cargo run --release --locked --quiet -p this-3d-clusters --example levels -- web/examples/billion/field
           cd experiments/engines
           npm ci --ignore-scripts
-          node run.mjs --gpu
+          node run.mjs --gpu --rounds=3
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:

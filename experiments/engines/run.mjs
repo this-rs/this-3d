@@ -3,7 +3,7 @@
 //
 //   cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field
 //   cargo run --release -p this-3d-clusters --example levels -- web/examples/billion/field
-//   cd experiments/engines && npm install && node run.mjs [--gpu] [--field=folder] [--only=this-3d,three,babylon,playcanvas] [--picture=folder]
+//   cd experiments/engines && npm install && node run.mjs [--gpu] [--rounds=3] [--field=folder] [--only=this-3d,three,babylon,playcanvas] [--picture=folder]
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -29,18 +29,27 @@ const server = createServer((req, res) => {
 await new Promise(done => server.listen(0, '127.0.0.1', done));
 console.log(JSON.stringify({machine: machine()}));
 let failed = 0;
-for (const engine of only) for (const webgpu of [false, true]) for (const whole of [false, true]) {
-  // What takes a surface as it is given has nothing to be told twice.
-  if (engine === 'this-3d' && !(webgpu && whole)) continue;
+const rounds = Number(told('rounds') ?? 1), reports = [];
+// One after the other and all of them again: what else the machine does falls on each alike.
+for (let round = 0; round < rounds; round++) for (const engine of only) for (const webgpu of [false, true]) for (const whole of [false, true]) {
+  // What takes a surface as it is given has nothing to be told twice, and what takes a sixth of a second is known after one round.
+  if (engine === 'this-3d' ? !(webgpu && whole) : whole && round > 0) continue;
   // Each in a browser of its own: none has to live with what another left.
   const browser = await openEngine('blink', {headless: !gpu, gpu, width: 1340, height: 860, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader']});
   try {
     await browser.goto(`http://127.0.0.1:${server.address().port}/`);
-    const asked = {engine, webgpu, whole, folder: '/field/', ...(gpu ? {} : {shown: false, steps: 2, width: 640, height: 360})};
+    const asked = {engine, webgpu, whole, folder: '/field/', ...whole && engine !== 'this-3d' && {tries: 1}, ...(gpu ? {} : {shown: false, steps: 2, tries: 1, width: 640, height: 360})};
     const report = await browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines.measure(asked); }, asked);
-    console.log(JSON.stringify({browser: browser.version, ...report}));
+    reports.push(report);
+    console.log(JSON.stringify({browser: browser.version, round, ...report}));
     if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, `${engine}-${webgpu ? 'webgpu' : 'webgl'}.png`), await browser.screenshot()); }
   } catch (error) { failed++; console.log(`${engine}, ${webgpu ? 'WebGPU' : 'WebGL'}, ${whole ? 'every triangle' : 'levels'}: ${String(error.message).slice(0, 400)}`); } finally { await browser.close(); }
+}
+const middle = list => list.slice().sort((a, b) => a - b)[list.length >> 1];
+console.log('\n| | ms a frame, one at a time | pictures a second | triangles |\n| --- | --- | --- | --- |');
+for (const key of new Set(reports.map(({name, whole}) => `${name}, ${whole ? 'every triangle given' : 'levels given'}`))) {
+  const own = reports.filter(({name, whole}) => key === `${name}, ${whole ? 'every triangle given' : 'levels given'}`), times = own.map(report => report.alone.middle);
+  console.log(`| ${key} | ${middle(times)} (${Math.min(...times)} to ${Math.max(...times)}) | ${middle(own.map(report => report.perSecond ?? 0))} | ${own[0].triangles.toLocaleString('en-US')} |`);
 }
 server.close();
 process.exit(failed ? 1 : 0);

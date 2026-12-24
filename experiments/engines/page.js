@@ -4,8 +4,12 @@ const next = () => new Promise(requestAnimationFrame);
 const sorted = list => list.slice().sort((a, b) => a - b), at = (list, p) => sorted(list)[Math.min(list.length - 1, Math.floor(list.length * p))];
 const round = x => Math.round(x * 100) / 100;
 
-/** The walk, on the screen for some seconds and then as fast as its frames are done. `whole` gives an engine every triangle. */
-export async function measure({engine, webgpu, whole, folder, width = 1280, height = 720, seconds = 6, steps = 24, shown = true}) {
+/**
+ * The walk, on the screen for some seconds and then one frame at a time: from asking for it until it is done. The machine has other
+ * things to do, so a place is looked at `tries` times, as one who walks there does, and the quickest counts. `whole` gives an engine
+ * every triangle.
+ */
+export async function measure({engine, webgpu, whole, folder, width = 1280, height = 720, seconds = 6, steps = 24, tries = 5, shown = true}) {
   const canvas = document.createElement('canvas');
   Object.assign(canvas, {width, height});
   document.body.replaceChildren(canvas);
@@ -28,10 +32,14 @@ export async function measure({engine, webgpu, whole, folder, width = 1280, heig
     share = (now - from) / 1000 / seconds;
   }
   for (let k = 0; k < steps; k++) {
-    const began = performance.now();
-    const given = frame(k / steps);
-    await own.done();
-    times.push(performance.now() - began);
+    let given, least = Infinity;
+    for (let i = 0; i < tries; i++) {
+      const began = performance.now();
+      given = frame(k / steps + i / 3600);
+      await own.done();
+      least = Math.min(least, performance.now() - began);
+    }
+    times.push(least);
     triangles.push(own.triangles ? await own.triangles() : given);
     if (performance.now() - from > 60_000) break;
   }
