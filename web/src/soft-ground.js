@@ -124,17 +124,19 @@ export function groundSide(ground, options = {}) {
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], plus = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const apply = (m, v) => [m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2], m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]];
-/** `y` such that `a y = b`, for six numbers; what cannot be told is nothing. */
-function solve6(a, b) {
-  const m = a.map((line, k) => [...line, b[k]]), used = [];
-  let largest = 0; for (const line of a) for (const value of line) largest = Math.max(largest, Math.abs(value));
+const m67 = new Float64Array(42), used6 = new Int8Array(6);
+/** `y` such that `a y = b`, for six numbers and `a` by its lines, put into `y`; what cannot be told is nothing. */
+function solve6(a, b, y) {
+  let largest = 0;
+  for (let l = 0; l < 6; l++) { for (let c = 0; c < 6; c++) { const value = a[6 * l + c]; m67[7 * l + c] = value; largest = Math.max(largest, Math.abs(value)); } m67[7 * l + 6] = b[l]; }
+  let taken = 0;
   for (let c = 0; c < 6; c++) {
-    let best = -1; for (let l = 0; l < 6; l++) if (!used.includes(l) && (best < 0 || Math.abs(m[l][c]) > Math.abs(m[best][c]))) best = l;
-    if (!(Math.abs(m[best][c]) > 1e-9 * largest)) { used.push(-1); continue; }
-    used.push(best);
-    for (let l = 0; l < 6; l++) if (l !== best && m[l][c] !== 0) { const by = m[l][c] / m[best][c]; for (let k = c; k < 7; k++) m[l][k] -= by * m[best][k]; }
+    let best = -1; for (let l = 0; l < 6; l++) if (!(taken & 1 << l) && (best < 0 || Math.abs(m67[7 * l + c]) > Math.abs(m67[7 * best + c]))) best = l;
+    if (!(Math.abs(m67[7 * best + c]) > 1e-9 * largest)) { used6[c] = -1; continue; }
+    used6[c] = best; taken |= 1 << best;
+    for (let l = 0; l < 6; l++) if (l !== best && m67[7 * l + c] !== 0) { const by = m67[7 * l + c] / m67[7 * best + c]; for (let k = c; k < 7; k++) m67[7 * l + k] -= by * m67[7 * best + k]; }
   }
-  return used.map((l, c) => l < 0 ? 0 : m[l][6] / m[l][c]);
+  for (let c = 0; c < 6; c++) { const l = used6[c]; y[c] = l < 0 ? 0 : m67[7 * l + 6] / m67[7 * l + c]; }
 }
 
 /**
@@ -153,16 +155,35 @@ export function bodiesOnGround(options = {}) {
   // it does push with, two rows to work with, and which piece it is.
   let R = new Float64Array(0), count = 0;
   const WAY = 3, LEAST = 6, MOST = 7, PUSH = 8, TRY = 11, WAS = 14, PIECE = 17, WIDE = 18;
-  const twist6 = new Float64Array(6), sums6 = new Float64Array(6), start6 = new Float64Array(6);
+  // Numbers that are always there as numbers: a list that is all noughts for a while is another kind of list to an engine.
+  const twist6 = new Float64Array(6), sums6 = new Float64Array(6), start6 = new Float64Array(6), before6 = new Float64Array(6), by6 = new Float64Array(6), was6 = new Float64Array(6), at6 = new Float64Array(6), next6 = new Float64Array(6), extra6 = new Float64Array(6);
+  const matrix = new Float64Array(36), spinUp = new Float64Array(9);
+  // The body in hand: how light it is, how far its skin reaches, and where its pieces end in `R`. What is done many times over is in
+  // functions of its own: an engine makes a small one fast long before a large one.
+  let light = 0, reach = 0, end = 0;
 
-  /** The push of the ground on one body in `dt` seconds and its turn about the middle, or null if none of it is in the ground. */
-  function pushes(ground, body, skin, dt, extra) {
-    const {nx, nz, dx, dz, at, level, lids, density, gravity} = ground, {mass, inverse, now, drift, twist} = body, {places, ways, areas, bends, reach, pushed} = skin, light = 1 / mass, spinUp = inverse.flat();
-    const turnUp = apply(inverse, [extra[3], extra[4], extra[5]]);
-    for (let k = 0; k < 3; k++) { start6[k] = now.velocity[k] + drift[k] * dt + extra[k] * light; start6[k + 3] = now.spin[k] + twist[k] * dt + turnUp[k]; }
+  // How the body goes after pushes that sum up to this.
+  const told = (x, y, z, a, b, c) => {
+    sums6[0] = x; sums6[1] = y; sums6[2] = z; sums6[3] = a; sums6[4] = b; sums6[5] = c;
+    twist6[0] = start6[0] + x * light; twist6[1] = start6[1] + y * light; twist6[2] = start6[2] + z * light;
+    twist6[3] = start6[3] + spinUp[0] * a + spinUp[1] * b + spinUp[2] * c; twist6[4] = start6[4] + spinUp[3] * a + spinUp[4] * b + spinUp[5] * c; twist6[5] = start6[5] + spinUp[6] * a + spinUp[7] * b + spinUp[8] * c;
+  };
+  const after = () => {
+    let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+    for (let o = 0; o < end; o += WIDE) { const px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2], rx = R[o], ry = R[o + 1], rz = R[o + 2]; x += px; y += py; z += pz; a += ry * pz - rz * py; b += rz * px - rx * pz; c += rx * py - ry * px; }
+    told(x, y, z, a, b, c);
+  };
+  const size = v => Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]) + reach * (Math.abs(v[3]) + Math.abs(v[4]) + Math.abs(v[5]));
+  // No more than it bears along the way out, and no more than grip lets it rub across.
+  const within = (o, px, py, pz) => {
+    const nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], along = -(px * nx + py * ny + pz * nz), press = Math.min(R[o + MOST], Math.max(R[o + LEAST], along)), tx = px + along * nx, ty = py + along * ny, tz = pz + along * nz, rub = Math.sqrt(tx * tx + ty * ty + tz * tz), keep = rub > grip * press ? grip * press / rub : 1;
+    R[o + PUSH] = tx * keep - press * nx; R[o + PUSH + 1] = ty * keep - press * ny; R[o + PUSH + 2] = tz * keep - press * nz;
+  };
+
+  /** Finds the pieces of a skin that are in the ground, and what it bears on each. Returns how deep the deepest is. */
+  function gather({nx, nz, dx, dz, at, level, lids, density, gravity}, {places, ways, areas, bends}, now, dt) {
     const [qx, qy, qz, qw] = now.rotation, r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy), r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx), r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
     const weight = density * gravity * dt, [cx, cy, cz] = now.center, [vx, vy, vz] = now.velocity, [sx, sy, sz] = now.spin, [gx0, gy0, gz0] = at;
-    if (R.length < WIDE * areas.length) R = new Float64Array(WIDE * areas.length);
     let deepest = 0, stirred = 0; count = 0;
     for (let e = 0; e < areas.length; e++) {
       const a = places[3 * e], b = places[3 * e + 1], c = places[3 * e + 2], ry = r10 * a + r11 * b + r12 * c, rx = r00 * a + r01 * b + r02 * c, rz = r20 * a + r21 * b + r22 * c, falls = vy + sz * rx - sx * rz, y = cy + ry - gy0 + falls * dt / 2, gx = (cx + rx - gx0) / dx, gz = (cz + rz - gz0) / dz;
@@ -184,73 +205,105 @@ export function bodiesOnGround(options = {}) {
       R[o] = rx; R[o + 1] = ry; R[o + 2] = rz; R[o + WAY] = wayX; R[o + WAY + 1] = ny; R[o + WAY + 2] = wayZ; R[o + LEAST] = least; R[o + MOST] = share * bearing * load; R[o + TRY] = stir * into * dt; stirred += stir;
       R[o + PIECE] = e;
     }
-    if (count === 0) return null;
     // The grains in its way have to be set going, and slow it down by as much as they get: less and less in the course of the step.
     for (let o = 0, slower = 1 / (1 + stirred * dt * light); o < WIDE * count; o += WIDE) R[o + MOST] = Math.max(R[o + LEAST], R[o + MOST] + R[o + TRY] * slower);
-    // How the body goes after pushes that sum up to this.
-    const told = (x, y, z, a, b, c) => {
-      sums6[0] = x; sums6[1] = y; sums6[2] = z; sums6[3] = a; sums6[4] = b; sums6[5] = c;
-      twist6[0] = start6[0] + x * light; twist6[1] = start6[1] + y * light; twist6[2] = start6[2] + z * light;
-      twist6[3] = start6[3] + spinUp[0] * a + spinUp[1] * b + spinUp[2] * c; twist6[4] = start6[4] + spinUp[3] * a + spinUp[4] * b + spinUp[5] * c; twist6[5] = start6[5] + spinUp[6] * a + spinUp[7] * b + spinUp[8] * c;
-    };
-    const after = () => {
+    return deepest;
+  }
+
+  /**
+   * Those pieces that can still give more, or less, share what is left of the motion, each as much as it can bear; what this asks
+   * too much of is held to what it can, and does not count in the next round. A piece that slides rubs with all that its grip
+   * allows, against the way it goes, and so the more, the more it is pressed.
+   */
+  function share() {
+    const before = before6; before.set(twist6); matrix.fill(0); let any = false, slid = false;
+    for (let o = 0; o < end; o += WIDE) {
+      const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], low = R[o + LEAST], most = R[o + MOST], px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2];
+      const x = before[4] * rz - before[5] * ry + before[0], y = before[5] * rx - before[3] * rz + before[1], z = before[3] * ry - before[4] * rx + before[2], inward = x * nx + y * ny + z * nz, press = -(px * nx + py * ny + pz * nz);
+      const free = inward > 0 ? press < most * (1 - 1e-12) : inward < 0 && press > low * (1 + 1e-12), tx = x - inward * nx, ty = y - inward * ny, tz = z - inward * nz, across = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      const ux = px + press * nx, uy = py + press * ny, uz = pz + press * nz, slides = across > 0 && Math.sqrt(ux * ux + uy * uy + uz * uz) >= grip * press * (1 - 1e-9) && ux * tx + uy * ty + uz * tz <= 0;
+      const hard = R[o + TRY] = free ? most - low : 0; let soft = 0, sx = 0, sy = 0, sz = 0;
+      if (slides) {
+        sx = grip * tx / across; sy = grip * ty / across; sz = grip * tz / across; slid = true;
+        R[o + PUSH] = -press * (nx + sx); R[o + PUSH + 1] = -press * (ny + sy); R[o + PUSH + 2] = -press * (nz + sz);
+      } else soft = .9 * grip * (free ? hard * (across > inward ? Math.max(0, inward) / across : 1) : press);
+      R[o + TRY + 1] = soft; R[o + WAS] = sx; R[o + WAS + 1] = sy; R[o + WAS + 2] = sz;
+      if (!(hard > 0 || soft > 0)) continue;
+      any = true;
+      for (let c = 0; c < 6; c++) {
+        // The speed at this place when the body has nothing but its `c`th, and what the piece answers.
+        const vx = c === 0 ? 1 : c === 4 ? rz : c === 5 ? -ry : 0, vy = c === 1 ? 1 : c === 5 ? rx : c === 3 ? -rz : 0, vz = c === 2 ? 1 : c === 3 ? ry : c === 4 ? -rx : 0, along = vx * nx + vy * ny + vz * nz, more = (hard - soft) * along, by = hard * along, fx = soft * vx + more * nx + by * sx, fy = soft * vy + more * ny + by * sy, fz = soft * vz + more * nz + by * sz;
+        matrix[c] += fx; matrix[6 + c] += fy; matrix[12 + c] += fz; matrix[18 + c] += ry * fz - rz * fy; matrix[24 + c] += rz * fx - rx * fz; matrix[30 + c] += rx * fy - ry * fx;
+      }
+    }
+    if (slid) after();
+    if (any) {
+      for (let c = 0; c < 6; c++) {
+        const a = matrix[18 + c], b = matrix[24 + c], d = matrix[30 + c];
+        for (let k = 0; k < 3; k++) { matrix[6 * k + c] *= light; matrix[6 * (k + 3) + c] = spinUp[3 * k] * a + spinUp[3 * k + 1] * b + spinUp[3 * k + 2] * d; }
+      }
+      const by = by6; solve6(matrix, twist6, by);
+      for (let o = 0; o < end; o += WIDE) {
+        const hard = R[o + TRY], soft = R[o + TRY + 1]; if (!(hard > 0 || soft > 0)) continue;
+        const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], x = by[4] * rz - by[5] * ry + by[0], y = by[5] * rx - by[3] * rz + by[1], z = by[3] * ry - by[4] * rx + by[2], along = x * nx + y * ny + z * nz, more = (hard - soft) * along;
+        const sx = R[o + WAS], sy = R[o + WAS + 1], sz = R[o + WAS + 2], px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2];
+        if (sx !== 0 || sy !== 0 || sz !== 0) { const press = Math.min(R[o + MOST], Math.max(R[o + LEAST], hard * along - (px * nx + py * ny + pz * nz))); R[o + PUSH] = -press * (nx + sx); R[o + PUSH + 1] = -press * (ny + sy); R[o + PUSH + 2] = -press * (nz + sz); }
+        else within(o, px - soft * x - more * nx, py - soft * y - more * ny, pz - soft * z - more * nz);
+      }
+      after();
+    }
+  }
+
+  /** How much of a speed comes back when each piece pushes against it with all that it bears: the most, by a few powers. */
+  function stiffness() {
+    const v = was6, next = next6; let stiff = 0;
+    v[0] = 1; v[1] = .8; v[2] = .6; v[3] = .5 / reach; v[4] = .7 / reach; v[5] = .3 / reach;
+    for (let k = 0; k < 16; k++) {
       let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
-      for (let o = 0, end = WIDE * count; o < end; o += WIDE) { const px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2], rx = R[o], ry = R[o + 1], rz = R[o + 2]; x += px; y += py; z += pz; a += ry * pz - rz * py; b += rz * px - rx * pz; c += rx * py - ry * px; }
-      told(x, y, z, a, b, c);
-    };
-    const size = v => Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]) + reach * (Math.abs(v[3]) + Math.abs(v[4]) + Math.abs(v[5]));
-    // No more than it bears along the way out, and no more than grip lets it rub across.
-    const within = (o, px, py, pz) => {
-      const nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], along = -(px * nx + py * ny + pz * nz), press = Math.min(R[o + MOST], Math.max(R[o + LEAST], along)), tx = px + along * nx, ty = py + along * ny, tz = pz + along * nz, rub = Math.sqrt(tx * tx + ty * ty + tz * tz), keep = rub > grip * press ? grip * press / rub : 1;
-      R[o + PUSH] = tx * keep - press * nx; R[o + PUSH + 1] = ty * keep - press * ny; R[o + PUSH + 2] = tz * keep - press * nz;
-    };
+      for (let o = 0; o < end; o += WIDE) { const rx = R[o], ry = R[o + 1], rz = R[o + 2], most = R[o + MOST], p = most * (v[4] * rz - v[5] * ry + v[0]), q = most * (v[5] * rx - v[3] * rz + v[1]), r = most * (v[3] * ry - v[4] * rx + v[2]); x += p; y += q; z += r; a += ry * r - rz * q; b += rz * p - rx * r; c += rx * q - ry * p; }
+      next[0] = x * light; next[1] = y * light; next[2] = z * light;
+      for (let k = 0; k < 3; k++) next[3 + k] = spinUp[3 * k] * a + spinUp[3 * k + 1] * b + spinUp[3 * k + 2] * c;
+      const long = size(next) / size(v), less = 1 / size(next);
+      if (long > stiff) stiff = long;
+      for (let k = 0; k < 6; k++) v[k] = next[k] * less;
+    }
+    return stiff;
+  }
+
+  /** Each piece against the speed that is left at its place, all of them at once. Returns by how much that went too far, if it did. */
+  function turnAll(step, on) {
+    const v0 = at6[0], v1 = at6[1], v2 = at6[2], v3 = at6[3], v4 = at6[4], v5 = at6[5]; let against = 0, sx = 0, sy = 0, sz = 0, sa = 0, sb = 0, sc = 0;
+    for (let o = 0; o < end; o += WIDE) {
+      const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], low = R[o + LEAST], most = R[o + MOST], by = step * most, ox = R[o + PUSH], oy = R[o + PUSH + 1], oz = R[o + PUSH + 2];
+      const x = ox + on * (ox - R[o + TRY]), y = oy + on * (oy - R[o + TRY + 1]), z = oz + on * (oz - R[o + TRY + 2]), ax = x - by * (v4 * rz - v5 * ry + v0), ay = y - by * (v5 * rx - v3 * rz + v1), az = z - by * (v3 * ry - v4 * rx + v2);
+      const along = -(ax * nx + ay * ny + az * nz), press = along < low ? low : along > most ? most : along, tx = ax + along * nx, ty = ay + along * ny, tz = az + along * nz, rub = tx * tx + ty * ty + tz * tz, rough = grip * press, keep = rub > rough * rough ? rough / Math.sqrt(rub) : 1;
+      const px = tx * keep - press * nx, py = ty * keep - press * ny, pz = tz * keep - press * nz;
+      if (by > 0) against += ((x - px) * (px - ox) + (y - py) * (py - oy) + (z - pz) * (pz - oz)) / by;
+      R[o + TRY] = ox; R[o + TRY + 1] = oy; R[o + TRY + 2] = oz; R[o + PUSH] = px; R[o + PUSH + 1] = py; R[o + PUSH + 2] = pz;
+      sx += px; sy += py; sz += pz; sa += ry * pz - rz * py; sb += rz * px - rx * pz; sc += rx * py - ry * px;
+    }
+    sums6[0] = sx; sums6[1] = sy; sums6[2] = sz; sums6[3] = sa; sums6[4] = sb; sums6[5] = sc;
+    return against;
+  }
+  /** The push of the ground on one body in `dt` seconds and its turn about the middle, or null if none of it is in the ground. */
+  function pushes(ground, body, skin, dt, extra) {
+    const {mass, inverse, now, drift, twist} = body, {areas, pushed} = skin;
+    light = 1 / mass; reach = skin.reach;
+    for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) spinUp[3 * k + c] = inverse[k][c];
+    const turnUp = apply(inverse, [extra[3], extra[4], extra[5]]);
+    for (let k = 0; k < 3; k++) { start6[k] = now.velocity[k] + drift[k] * dt + extra[k] * light; start6[k + 3] = now.spin[k] + twist[k] * dt + turnUp[k]; }
+    if (R.length < WIDE * areas.length) R = new Float64Array(WIDE * areas.length);
+    const deepest = gather(ground, skin, now, dt);
+    if (count === 0) return null;
     // It begins with what each was pushed with a moment ago, in the same step of the World.
-    const end = WIDE * count, fast = size(start6) + gravity * dt, enough = STILL * fast;
+    const fast = size(start6) + ground.gravity * dt, enough = STILL * fast;
+    end = WIDE * count;
     for (let o = 0; o < end; o += WIDE) { const e = 3 * R[o + PIECE]; within(o, pushed[e], pushed[e + 1], pushed[e + 2]); }
     after();
     let turns = 0, done = size(twist6) <= enough, last = Infinity;
-    // Those pieces that can still give more, or less, share what is left of the motion, each as much as it can bear; what this
-    // asks too much of is held to what it can, and does not count in the next round. A piece that slides rubs with all that its
-    // grip allows, against the way it goes, and so the more, the more it is pressed.
     for (let round = 0; round < ROUNDS && !done; round++) {
-      const before = Array.from(twist6), matrix = Array.from({length: 6}, () => [0, 0, 0, 0, 0, 0]); let any = false, slid = false;
-      for (let o = 0; o < end; o += WIDE) {
-        const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], low = R[o + LEAST], most = R[o + MOST], px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2];
-        const x = before[4] * rz - before[5] * ry + before[0], y = before[5] * rx - before[3] * rz + before[1], z = before[3] * ry - before[4] * rx + before[2], inward = x * nx + y * ny + z * nz, press = -(px * nx + py * ny + pz * nz);
-        const free = inward > 0 ? press < most * (1 - 1e-12) : inward < 0 && press > low * (1 + 1e-12), tx = x - inward * nx, ty = y - inward * ny, tz = z - inward * nz, across = Math.sqrt(tx * tx + ty * ty + tz * tz);
-        const ux = px + press * nx, uy = py + press * ny, uz = pz + press * nz, slides = across > 0 && Math.sqrt(ux * ux + uy * uy + uz * uz) >= grip * press * (1 - 1e-9) && ux * tx + uy * ty + uz * tz <= 0;
-        const hard = R[o + TRY] = free ? most - low : 0; let soft = 0, sx = 0, sy = 0, sz = 0;
-        if (slides) {
-          sx = grip * tx / across; sy = grip * ty / across; sz = grip * tz / across; slid = true;
-          R[o + PUSH] = -press * (nx + sx); R[o + PUSH + 1] = -press * (ny + sy); R[o + PUSH + 2] = -press * (nz + sz);
-        } else soft = .9 * grip * (free ? hard * (across > inward ? Math.max(0, inward) / across : 1) : press);
-        R[o + TRY + 1] = soft; R[o + WAS] = sx; R[o + WAS + 1] = sy; R[o + WAS + 2] = sz;
-        if (!(hard > 0 || soft > 0)) continue;
-        any = true;
-        for (let c = 0; c < 6; c++) {
-          // The speed at this place when the body has nothing but its `c`th, and what the piece answers.
-          const vx = c === 0 ? 1 : c === 4 ? rz : c === 5 ? -ry : 0, vy = c === 1 ? 1 : c === 5 ? rx : c === 3 ? -rz : 0, vz = c === 2 ? 1 : c === 3 ? ry : c === 4 ? -rx : 0, along = vx * nx + vy * ny + vz * nz, more = (hard - soft) * along, by = hard * along, fx = soft * vx + more * nx + by * sx, fy = soft * vy + more * ny + by * sy, fz = soft * vz + more * nz + by * sz;
-          matrix[0][c] += fx; matrix[1][c] += fy; matrix[2][c] += fz; matrix[3][c] += ry * fz - rz * fy; matrix[4][c] += rz * fx - rx * fz; matrix[5][c] += rx * fy - ry * fx;
-        }
-      }
-      if (slid) after();
-      if (any) {
-        for (let c = 0; c < 6; c++) {
-          const a = matrix[3][c], b = matrix[4][c], d = matrix[5][c];
-          for (let k = 0; k < 3; k++) { matrix[k][c] *= light; matrix[k + 3][c] = spinUp[3 * k] * a + spinUp[3 * k + 1] * b + spinUp[3 * k + 2] * d; }
-        }
-        const by = solve6(matrix, Array.from(twist6));
-        for (let o = 0; o < end; o += WIDE) {
-          const hard = R[o + TRY], soft = R[o + TRY + 1]; if (!(hard > 0 || soft > 0)) continue;
-          const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], x = by[4] * rz - by[5] * ry + by[0], y = by[5] * rx - by[3] * rz + by[1], z = by[3] * ry - by[4] * rx + by[2], along = x * nx + y * ny + z * nz, more = (hard - soft) * along;
-          const sx = R[o + WAS], sy = R[o + WAS + 1], sz = R[o + WAS + 2], px = R[o + PUSH], py = R[o + PUSH + 1], pz = R[o + PUSH + 2];
-          if (sx !== 0 || sy !== 0 || sz !== 0) { const press = Math.min(R[o + MOST], Math.max(R[o + LEAST], hard * along - (px * nx + py * ny + pz * nz))); R[o + PUSH] = -press * (nx + sx); R[o + PUSH + 1] = -press * (ny + sy); R[o + PUSH + 2] = -press * (nz + sz); }
-          else within(o, px - soft * x - more * nx, py - soft * y - more * ny, pz - soft * z - more * nz);
-        }
-        after();
-      }
-      turns++;
-      let moved = 0; for (let k = 0; k < 6; k++) moved += Math.abs(twist6[k] - before[k]) * (k < 3 ? 1 : reach);
+      share(); turns++;
+      let moved = 0; for (let k = 0; k < 6; k++) moved += Math.abs(twist6[k] - before6[k]) * (k < 3 ? 1 : reach);
       done = size(twist6) <= enough || moved <= enough;
       if (moved > .1 * last) break;
       last = moved;
@@ -258,32 +311,14 @@ export function bodiesOnGround(options = {}) {
     // What that does not settle, a piece that is held one time and free the next, is settled turn after turn: each piece against the
     // speed that is left at its place, until nothing changes (Nesterov's descent, begun anew whenever it goes too far).
     if (!done) {
-      // How much of a speed comes back when each piece pushes against it with all that it bears: the most, by a few powers.
-      let v = [1, .8, .6, .5 / reach, .7 / reach, .3 / reach], stiff = 0;
-      for (let k = 0; k < 16; k++) {
-        let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
-        for (let o = 0; o < end; o += WIDE) { const rx = R[o], ry = R[o + 1], rz = R[o + 2], most = R[o + MOST], p = most * (v[4] * rz - v[5] * ry + v[0]), q = most * (v[5] * rx - v[3] * rz + v[1]), r = most * (v[3] * ry - v[4] * rx + v[2]); x += p; y += q; z += r; a += ry * r - rz * q; b += rz * p - rx * r; c += rx * q - ry * p; }
-        const next = [x * light, y * light, z * light, ...apply(inverse, [a, b, c])], long = size(next) / size(v);
-        if (long > stiff) stiff = long;
-        const less = 1 / size(next); v = next.map(value => value * less);
-      }
       // `TRY` is what each was pushed with a turn ago. What is tried next goes on as it went, by `on`: so does the speed that comes of it.
-      const step = 1 / (1.2 * stiff), was = Float64Array.from(twist6), at6 = Float64Array.from(twist6);
+      const step = 1 / (1.2 * stiffness()), was = was6; was.set(twist6);
       for (let o = 0; o < end; o += WIDE) for (let k = 0; k < 3; k++) R[o + TRY + k] = R[o + PUSH + k];
       for (let turn = 0, pace = 1, on = 0; turn < TURNS; turn++) {
         for (let k = 0; k < 6; k++) at6[k] = twist6[k] + on * (twist6[k] - was[k]);
-        const v0 = at6[0], v1 = at6[1], v2 = at6[2], v3 = at6[3], v4 = at6[4], v5 = at6[5]; let against = 0, sx = 0, sy = 0, sz = 0, sa = 0, sb = 0, sc = 0;
-        for (let o = 0; o < end; o += WIDE) {
-          const rx = R[o], ry = R[o + 1], rz = R[o + 2], nx = R[o + WAY], ny = R[o + WAY + 1], nz = R[o + WAY + 2], low = R[o + LEAST], most = R[o + MOST], by = step * most, ox = R[o + PUSH], oy = R[o + PUSH + 1], oz = R[o + PUSH + 2];
-          const x = ox + on * (ox - R[o + TRY]), y = oy + on * (oy - R[o + TRY + 1]), z = oz + on * (oz - R[o + TRY + 2]), ax = x - by * (v4 * rz - v5 * ry + v0), ay = y - by * (v5 * rx - v3 * rz + v1), az = z - by * (v3 * ry - v4 * rx + v2);
-          const along = -(ax * nx + ay * ny + az * nz), press = along < low ? low : along > most ? most : along, tx = ax + along * nx, ty = ay + along * ny, tz = az + along * nz, rub = tx * tx + ty * ty + tz * tz, rough = grip * press, keep = rub > rough * rough ? rough / Math.sqrt(rub) : 1;
-          const px = tx * keep - press * nx, py = ty * keep - press * ny, pz = tz * keep - press * nz;
-          if (by > 0) against += ((x - px) * (px - ox) + (y - py) * (py - oy) + (z - pz) * (pz - oz)) / by;
-          R[o + TRY] = ox; R[o + TRY + 1] = oy; R[o + TRY + 2] = oz; R[o + PUSH] = px; R[o + PUSH + 1] = py; R[o + PUSH + 2] = pz;
-          sx += px; sy += py; sz += pz; sa += ry * pz - rz * py; sb += rz * px - rx * pz; sc += rx * py - ry * px;
-        }
+        const against = turnAll(step, on);
         for (let k = 0; k < 6; k++) was[k] = twist6[k];
-        told(sx, sy, sz, sa, sb, sc); turns++;
+        told(sums6[0], sums6[1], sums6[2], sums6[3], sums6[4], sums6[5]); turns++;
         let moved = 0; for (let k = 0; k < 6; k++) moved += Math.abs(twist6[k] - was[k]) * (k < 3 ? 1 : reach);
         if (moved <= NEAR * fast) break;
         if (against > 0) { pace = 1; on = 0; } else { const next = (1 + Math.sqrt(1 + 4 * pace * pace)) / 2; on = (pace - 1) / next; pace = next; }
@@ -292,6 +327,29 @@ export function bodiesOnGround(options = {}) {
     pushed.fill(0);
     for (let o = 0; o < end; o += WIDE) for (let k = 0; k < 3; k++) pushed[3 * R[o + PIECE] + k] = R[o + PUSH + k];
     return {push: [sums6[0], sums6[1], sums6[2]], turn: [sums6[3], sums6[4], sums6[5]], deepest, turns, pieces: count};
+  }
+
+  /** The skin of all the parts of a body, about its middle and as it was turned when the step began. */
+  function skinAbout(parts, center, rotation) {
+    const cut = parts.map(({shape}) => skinOf(shape)), one = parts[0];
+    // One solid that is all of the body, and turns about its own middle: nothing is to be moved.
+    if (parts.length === 1 && one.position.every((v, k) => v === center[k]) && one.rotation.every((v, k) => v === rotation[k])) {
+      const {places, areas} = cut[0]; let reach = 0;
+      for (let e = 0; e < areas.length; e++) reach = Math.max(reach, places[3 * e] * places[3 * e] + places[3 * e + 1] * places[3 * e + 1] + places[3 * e + 2] * places[3 * e + 2]);
+      return {...cut[0], reach: Math.sqrt(reach), pushed: new Float64Array(3 * areas.length)};
+    }
+    const count = cut.reduce((sum, {areas}) => sum + areas.length, 0), places = new Float64Array(3 * count), ways = new Float64Array(3 * count), areas = new Float64Array(count), bends = new Float64Array(count), mine = rowsOf(rotation);
+    let e = 0, reach = 0;
+    cut.forEach((skin, p) => {
+      const {position, rotation: turn} = parts[p], its = rowsOf(turn), far = minus(position, center), [m00, m01, m02, m10, m11, m12, m20, m21, m22] = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => mine[0][a] * its[0][b] + mine[1][a] * its[1][b] + mine[2][a] * its[2][b])), [tx, ty, tz] = [0, 1, 2].map(a => mine[0][a] * far[0] + mine[1][a] * far[1] + mine[2][a] * far[2]);
+      areas.set(skin.areas, e); bends.set(skin.bends, e);
+      for (let q = 0, all = skin.areas.length; q < all; q++, e++) {
+        const a = skin.places[3 * q], b = skin.places[3 * q + 1], c = skin.places[3 * q + 2], x = m00 * a + m01 * b + m02 * c + tx, y = m10 * a + m11 * b + m12 * c + ty, z = m20 * a + m21 * b + m22 * c + tz, d = skin.ways[3 * q], f = skin.ways[3 * q + 1], g = skin.ways[3 * q + 2], long = x * x + y * y + z * z;
+        places[3 * e] = x; places[3 * e + 1] = y; places[3 * e + 2] = z; ways[3 * e] = m00 * d + m01 * f + m02 * g; ways[3 * e + 1] = m10 * d + m11 * f + m12 * g; ways[3 * e + 2] = m20 * d + m21 * f + m22 * g;
+        if (long > reach) reach = long;
+      }
+    });
+    return {places, ways, areas, bends, reach: Math.sqrt(reach), pushed: new Float64Array(3 * count)};
   }
 
   return {
@@ -310,25 +368,12 @@ export function bodiesOnGround(options = {}) {
         const k = bodies.find(id);
         if (k < 0) continue;
         const body = bodies.home(k), {center, rotation, now} = body;
-        if (!skins.has(id)) {
-          // The skin of all its parts, about its middle and as it was turned when the step began.
-          const cut = parts.map(s => skinOf(solids[s].shape)), count = cut.reduce((sum, {areas}) => sum + areas.length, 0), places = new Float64Array(3 * count), ways = new Float64Array(3 * count), areas = new Float64Array(count), bends = new Float64Array(count), mine = rowsOf(rotation);
-          let e = 0, reach = 0;
-          cut.forEach((skin, p) => {
-            const {position, rotation: turn} = solids[parts[p]], its = rowsOf(turn), far = minus(position, center), [m00, m01, m02, m10, m11, m12, m20, m21, m22] = [0, 1, 2].flatMap(a => [0, 1, 2].map(b => mine[0][a] * its[0][b] + mine[1][a] * its[1][b] + mine[2][a] * its[2][b])), [tx, ty, tz] = [0, 1, 2].map(a => mine[0][a] * far[0] + mine[1][a] * far[1] + mine[2][a] * far[2]);
-            areas.set(skin.areas, e); bends.set(skin.bends, e);
-            for (let q = 0, all = skin.areas.length; q < all; q++, e++) {
-              const a = skin.places[3 * q], b = skin.places[3 * q + 1], c = skin.places[3 * q + 2], x = m00 * a + m01 * b + m02 * c + tx, y = m10 * a + m11 * b + m12 * c + ty, z = m20 * a + m21 * b + m22 * c + tz, d = skin.ways[3 * q], f = skin.ways[3 * q + 1], g = skin.ways[3 * q + 2], long = x * x + y * y + z * z;
-              places[3 * e] = x; places[3 * e + 1] = y; places[3 * e + 2] = z; ways[3 * e] = m00 * d + m01 * f + m02 * g; ways[3 * e + 1] = m10 * d + m11 * f + m12 * g; ways[3 * e + 2] = m20 * d + m21 * f + m22 * g;
-              if (long > reach) reach = long;
-            }
-          });
-          reach = Math.sqrt(reach);
-          skins.set(id, {places, ways, areas, bends, reach, pushed: new Float64Array(3 * count)});
-        }
-        const slid = given.get(id), extra = slid ? [...slid.push, ...minus(slid.round, cross(now.center, slid.push))] : [0, 0, 0, 0, 0, 0], found = pushes(ground, body, skins.get(id), dt, extra);
+        if (!skins.has(id)) skins.set(id, skinAbout(parts.map(s => solids[s]), center, rotation));
+        const slid = given.get(id), extra = extra6;
+        if (slid) { extra.set(slid.push); extra.set(minus(slid.round, cross(now.center, slid.push)), 3); } else extra.fill(0);
+        const found = pushes(ground, body, skins.get(id), dt, extra);
         if (!found && !slid) continue;
-        const push = plus(found?.push ?? [0, 0, 0], extra.slice(0, 3)), round = plus(plus(found?.turn ?? [0, 0, 0], extra.slice(3)), cross(now.center, push));
+        const push = plus(found?.push ?? [0, 0, 0], extra), round = plus(plus(found?.turn ?? [0, 0, 0], extra.subarray(3)), cross(now.center, push));
         for (let c = 0; c < 3; c++) { intoBodies.momentum[3 * k + c] += push[c]; intoGround.momentum[c] -= push[c]; intoBodies['angular momentum'][3 * k + c] += round[c]; intoGround['angular momentum'][c] -= round[c]; }
         const sum = borne.get(id) ?? {push: [0, 0, 0], round: [0, 0, 0], deepest: 0, turns: 0, pieces: 0};
         borne.set(id, {push: plus(sum.push, push), round: plus(sum.round, minus(round, cross(center, push))), deepest: Math.max(sum.deepest, found?.deepest ?? 0), turns: sum.turns + (found?.turns ?? 0), pieces: Math.max(sum.pieces, found?.pieces ?? 0)});
