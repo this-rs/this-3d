@@ -32,9 +32,13 @@ THIS_3D_NATIVE_HOST=$PWD/../target/debug/examples/one-scene \
 | **Numbers**: where everything is at each of 240 ticks, who was born, who left, what three rays meet | the reference | the same bits | the same bits |
 | **First divergence** | – | none in 240 ticks | none in 240 ticks |
 | **Against paper**, the same for all | 2 µm for what falls, goes or is pushed; 2 mm for what lies on something | | |
-| **Pictures** at ticks 12, 90 and 240, 48 × 36 | – | the reference, by the tracer | within a byte of it, by each way that a page has: worst 0.6 of 255 inside a surface; where two meet, the 2 or 3 pixels of [the same picture](same-picture.md). [Leptos](../crates/leptos/README.md) draws them from Rust: the tracer in WebAssembly, its shader, and Three |
+| **Pictures** at ticks 12, 90 and 240, 48 × 36 | – | the reference, by the tracer | within a byte of it, by each way that a page has: worst 0.9 of 255 inside a surface; where two meet, the 2 or 3 pixels of [the same picture](same-picture.md). [Leptos](../crates/leptos/README.md) draws them from Rust: the tracer in WebAssembly, its shader, and Three |
 | **The refused batch** | the tick, the journal and the checkpoint are what they were, to the byte | the frames are those of a run that never asked | as Node |
-| **Replay** | from the journal, and from a checkpoint written as text | from the journal that Node wrote | from a checkpoint written as text |
+| **Replay** | from the journal (`exportWorldJournal`, `replayWorldJournal`), and from a checkpoint written as text | from the journal that Node wrote | from a checkpoint written as text |
+
+On x64 under Linux (Node 22, Chrome 158, Firefox 162 and WebKitGTK, a software rasteriser)
+and on an Apple M1 under macOS (Node 24, Chrome 159, Firefox 162 and Safari 27.2, its graphics
+processor): the numbers are the same bits on both.
 
 *To the bit* is measured here and is no promise: the backends share a solver, and
 not its version. [native-world-conformance.md](native-world-conformance.md) says how far that
@@ -59,9 +63,9 @@ The pages run it a second time, by the frames of the browser:
 - at tick 130 the view, the asset and the world are dropped. Without the bytes that were
   approved the scene is not opened again. With them it is, from a checkpoint written as text.
 
-The numbers are the same bits. The pictures of ticks 90 and 240 are the same bytes on a
-software rasteriser, and within two steps of 255 on a graphics processor, which does not always draw
-one picture twice the same. In Rust eight threads run it at once, and a renderer that lost
+The numbers are the same bits, and the pictures of ticks 90 and 240 the same bytes, on a
+software rasteriser and on the M1. Two steps of 255 are allowed on a graphics processor,
+which does not always draw one picture twice the same. In Rust eight threads run it at once, and a renderer that lost
 its assets draws the same picture once it has them again.
 
 ## A native host
