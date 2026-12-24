@@ -4,6 +4,7 @@
 // cannot be reached from here.
 import {disposeAssetRoots} from '../src/asset-scene-resources.js';
 import {isAssetCatalog} from '../src/asset-catalog.js';
+import {detached} from '../src/detached.js';
 import {replaceAsset, validateSceneV2} from '../src/scene-v2.js';
 
 function need(ok, message) {
@@ -24,6 +25,8 @@ const budgetOf = (value, name) => {
  * for this same `scene` and catalog.
  */
 export function createAssetRevisions(built, scene, {assetCatalog, load, budget = {}} = {}) {
+  // It is read again for each revision, and whoever wrote it may go on writing in it.
+  scene = detached(scene, 'scene');
   need(built?.assets instanceof Map && built?.objects instanceof Map, 'expected a scene built with assets');
   need(typeof assetCatalog?.metadata === 'function', 'expected the catalog the scene was built with');
   need(budget !== null && typeof budget === 'object', 'invalid budget');

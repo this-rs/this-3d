@@ -78,8 +78,10 @@ function makePrimitive(p,high){
   }
 }
 
-// Primitive and inline-mesh callers remain synchronous, and those whose assets were decoded before.
-export function buildSceneV2(source,{quality,assets}={}){
+// Primitive and inline-mesh callers remain synchronous, and those whose assets were decoded before. What is built, and goes on
+// reading its document, has one of its own: whoever wrote this one may go on writing in it.
+export const buildSceneV2=(document,options)=>build(detached(document,'scene'),options);
+function build(source,{quality,assets}={}){
   validateSceneV2(source,{assetCatalog:catalogOf(assets)});
   const high=highQuality(quality);
   if(!assets)return assemble(source,new Map(),high);
@@ -289,7 +291,8 @@ function assemble(source,assets,high,measure=false){
 
 // Explicit rendering keeps scheduling and UI in the host, not the package.
 export function mountSceneV2(canvas,source,{quality,assets,overlay,orbit,autoFrame,light,facets,samples}={}){
-  return mountScene(canvas,source,buildSceneV2(source,{quality,assets}),{quality,overlay,orbit,autoFrame,light,facets,samples});
+  const document=detached(source,'scene');
+  return mountScene(canvas,document,build(document,{quality,assets}),{quality,overlay,orbit,autoFrame,light,facets,samples});
 }
 
 export async function mountSceneV2WithAssets(canvas,source,{assetCatalog,signal,decodePool,limits,residency,...options}={}){
