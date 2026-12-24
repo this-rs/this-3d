@@ -2,6 +2,8 @@
 // rays (`rays-view.js`) for each pixel. crates/leptos/src/gpu.rs does the same from Rust, with the same shaders. Three draws
 // nothing here: it says where the nodes of a document are.
 import {holdsLight, programOf, tell} from './gl-draw.js';
+import {orthographicFrustum} from './camera.js';
+import {EFFECTS} from './effects-shader.js';
 import {createRays} from './rays-scene.js';
 import {RAYS} from './rays-shader.js';
 import {AROUND, HEAD, VIEW, finishesOf, toldOf} from './rays-view.js';
@@ -27,8 +29,9 @@ export function validateGpuOpticsScene(source) {
 
 /** The fields of an admitted document that this path does not draw, as the tracer names its own (`renderer.unrendered()`). */
 export function unrenderedByGpuOptics(scene) {
-  const skipped = 'accepted by the format, not rendered by this path', kinds = (scene.effects ?? []).filter(effect => effect.enabled !== false).map(effect => effect.kind), out = [];
-  if (kinds.length) out.push(`effects (${kinds.length}: ${[...new Set(kinds)].sort().join(', ')}): ${skipped}`);
+  const skipped = 'accepted by the format, not rendered by this path', out = [];
+  // It has no letters: a page draws them with those of its browser.
+  for (const [k, effect] of (scene.effects ?? []).entries()) if (effect.enabled !== false && effect.text !== undefined) out.push(`effects[${k}].text: ${skipped}`);
   for (const [k, light] of (scene.lights ?? []).entries()) if (light.shadow?.softness > 0) out.push(`lights[${k}].shadow.softness: ${skipped}`);
   for (const node of scene.nodes) if (node.label !== undefined) out.push(`nodes.${node.id}.label: ${skipped}`);
   return out;
@@ -97,6 +100,8 @@ export function mountGpuOptics(canvas) {
   const gl = canvas.getContext('webgl2', {preserveDrawingBuffer: true, alpha: false, antialias: false, depth: false, stencil: false});
   if (!gl) throw new Error('GPU optics needs WebGL 2');
   let disposed = false, rendered = false, program = null, compiled = '', maps = null, lit = '', held = new Map(), after = null;
+  // Where the nodes that leave a trail have been, from a picture to the next.
+  const places = new Map();
   const forget = () => { program = null; compiled = ''; maps = null; lit = ''; held = new Map(); after = null; rendered = false; };
   const lost = event => { event.preventDefault(); forget(); };
   canvas.addEventListener('webglcontextlost', lost);
@@ -123,14 +128,21 @@ export function mountGpuOptics(canvas) {
     const scene = validateGpuOpticsScene(source), built = buildSceneV2(scene);
     let rays = null;
     try {
-      built.scene.updateMatrixWorld(true); built.camera.updateMatrixWorld(true);
-      rays = createRays(scene, built.objects, built.scene);
+      // Its camera has the shape of the picture: where an effect is in that is told by it.
+      const {camera} = built;
+      if (camera.isPerspectiveCamera) camera.aspect = width / height; else Object.assign(camera, orthographicFrustum(scene.camera, width, height));
+      camera.updateProjectionMatrix();
+      built.scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+      if (reset || !built.effects) places.clear();
+      built.effects?.remember(places); built.effects?.update(time, built.camera);
+      built.scene.updateMatrixWorld(true);
+      rays = createRays(scene, built.objects, built.scene, {effects: built.effects});
       const environment = scene.environment ?? {}, features = rays.update().split(' ').filter(Boolean), sky = skyOf(environment.sky), {fog, background} = built.scene, around = environment.environmentLighting?.source === 'sky' && environment.sky, finished = postPlan(scene.post).length > 0;
       const defines = ['RA_FACETS ' + FACETS, ...features, ...(sky ? ['RA_SKY'] : []), ...(fog ? ['RA_FOG'] : []), ...(around ? ['RA_AROUND'] : []), ...(finished ? ['RA_LIGHT'] : [])].map(name => `#define ${name}\n`).join(''), law = lawOf(sky);
       if (compiled !== defines + law) {
         if (program) gl.deleteProgram(program.program);
         program = null;
-        program = programOf(gl, HEAD + defines + law + RAYS + (around ? AROUND : '') + (finished ? '' : SCREEN) + VIEW); compiled = defines + law;
+        program = programOf(gl, HEAD + defines + law + (features.includes('RA_LAYERS') ? EFFECTS : '') + RAYS + (around ? AROUND : '') + (finished ? '' : SCREEN) + VIEW); compiled = defines + law;
       }
       if (around && lit !== JSON.stringify(environment.sky)) {
         if (maps) gl.deleteTexture(maps);

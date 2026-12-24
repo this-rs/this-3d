@@ -41,7 +41,8 @@ pub fn scene(
 
 Set `backend.set(Backend::Three)` or `backend.set(Backend::Rust)` to switch
 renderers. Width, height, `samples` and `time` also accept signals: `time`, in seconds, is
-the moment that the picture is of, for a document whose `post` has a `grain`. The host supplies
+the moment that the picture is of, for a document that has `effects` or whose `post` has a
+`grain`; a trail goes through where its node was in the pictures before. The host supplies
 the JSON string, for example from a scene selected in a `this-rs` app. The
 component does not subscribe to a particular data source or register descriptor
 types.

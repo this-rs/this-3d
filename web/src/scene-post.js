@@ -9,10 +9,11 @@ const CURVES = new Map([[LinearToneMapping, 'linear'], [ReinhardToneMapping, 're
 
 /**
  * Builds what draws a mounted scene and its finishes. The caller owns disposal. `samples` is how many places of a pixel are
- * looked at: four, as the canvas has, or one.
+ * looked at: four, as the canvas has, or one. `told` has it say how far things are whatever the finishes are, and `before` is
+ * called with the target of the picture before each one.
  */
-export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
-  const deep = needsDepth(post), light = {type: HalfFloatType, depthBuffer: false}, picture = new WebGLRenderTarget(1, 1, {type: HalfFloatType, samples: samples > 1 ? samples : 0});
+export function createPost(renderer, scene, camera, post, {samples = 4, told = false, before} = {}) {
+  const deep = told || needsDepth(post), light = {type: HalfFloatType, depthBuffer: false}, picture = new WebGLRenderTarget(1, 1, {type: HalfFloatType, samples: samples > 1 ? samples : 0});
   if (deep) picture.depthTexture = new DepthTexture(1, 1, FloatType);
   const targets = new Map(), materials = new Map(), size = new Vector2(1, 1), eye = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   // One triangle over everything.
@@ -42,6 +43,7 @@ export function createPost(renderer, scene, camera, post, {samples = 4} = {}) {
     },
     render(seconds = 0) {
       const shown = renderer.getRenderTarget(), auto = renderer.autoClear, whole = [size.x, size.y];
+      before?.(picture);
       renderer.setRenderTarget(picture);
       renderer.autoClear = true;
       renderer.render(scene, camera);

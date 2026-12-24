@@ -207,7 +207,8 @@ times, and twice the floor on the very edge of it.
 ### What a scene adds
 
 Each effect kind has its own fixture and its own fallback: see
-[scene-effects.md](scene-effects.md#fallback-of-each-kind). So has each field of
+[scene-effects.md](scene-effects.md#fallback-of-each-kind); what it looks like is held to the
+tracer in [same-picture.md](same-picture.md#effects). So has each field of
 `environment` and `post` (`web/examples/render-contract/finishes.mjs`), against
 its formula where there is one, 3 bytes allowed at each pixel:
 

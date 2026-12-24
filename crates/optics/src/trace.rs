@@ -21,6 +21,8 @@ pub(crate) const NECK: f64 = 0.34;
 struct Trip {
     far: f64,
     slant: f64,
+    /// Whether it still goes the way that it was sent.
+    straight: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Ray {
@@ -738,16 +740,40 @@ impl Scene {
         (sum, over)
     }
 
-    /// `place` tells one ray from the next: the facets of rough clear bodies
-    /// are drawn from it. `beside` are the rays of the pixels next to it, of
-    /// any length.
-    pub fn shade(
+    /// The light that comes to the eye along a ray, `hit` being what it meets
+    /// first: that of the surface or of the sky, past the effects before it.
+    pub fn sees(
         &self,
         ray: Ray,
-        hit: Hit,
+        hit: Option<Hit>,
         place: [u32; 3],
         beside: impl FnOnce() -> [Ray; 2],
     ) -> V {
+        let light = match hit {
+            Some(hit) => self.shade(ray, hit, place, beside),
+            None => self.air.sky.light(ray.direction),
+        };
+        let slant = ray.direction.dot(self.camera.forward);
+        let reach = [self.camera.near, self.camera.far].map(|far| far / slant);
+        self.past(ray, hit, reach, true, light)
+    }
+    /// The light that comes along a ray, past the effects that it goes through before what it meets, `reach` being where it
+    /// starts and where it ends. `straight` is for one that comes from the eye as it was sent.
+    fn past(&self, ray: Ray, hit: Option<Hit>, reach: [f64; 2], straight: bool, light: V) -> V {
+        if self.crossed.none() {
+            return light;
+        }
+        let end = hit.map_or(reach[1], |hit| hit.t.min(reach[1]));
+        let within = hit.and_then(|hit| self.medium(hit.point - ray.direction * (0.5 * hit.t)));
+        let takes = within.map_or(V::ZERO, |medium| medium.absorption);
+        self.crossed
+            .over(&self.effects, ray, [reach[0], end], straight, takes, light)
+    }
+
+    /// `place` tells one ray from the next: the facets of rough clear bodies
+    /// are drawn from it. `beside` are the rays of the pixels next to it, of
+    /// any length.
+    fn shade(&self, ray: Ray, hit: Hit, place: [u32; 3], beside: impl FnOnce() -> [Ray; 2]) -> V {
         // The clipped segment starts at the near plane. Keep hit.t measured
         // from the eye for the external depth guide.
         let start = self.camera.near / ray.direction.dot(self.camera.forward);
@@ -759,6 +785,7 @@ impl Scene {
         let trip = Trip {
             far: start,
             slant: ray.direction.dot(self.camera.forward),
+            straight: true,
         };
         let way = Way::from(place);
         self.radiance(ray.direction, clipped, BOUNCES, 1., way, trip, bend)
@@ -811,13 +838,16 @@ impl Scene {
             };
             let trip = Trip {
                 far: trip.far + h.t,
+                straight: trip.straight && dir == d,
                 ..trip
             };
-            match self.hit(ray, BIAS, f64::INFINITY) {
+            let next = self.hit(ray, BIAS, f64::INFINITY);
+            let light = match next {
                 Some(next) => self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0.),
                 None if side < 0. || inside || sun => self.air.sky.light(dir),
                 None => self.air.sky.even(dir),
-            }
+            };
+            self.past(ray, next, [0., f64::INFINITY], trip.straight, light)
         };
         let mut result = m.emission;
         let mut over = V::ZERO;
@@ -881,17 +911,19 @@ impl Scene {
             let back = m.color * m.metal * (1. - m.roughness).powi(2);
             let dir = mirror(d, shading, normal);
             // Where the sky lights, what a metal shows of it is there already.
-            let open = || {
-                let origin = h.point + normal * BIAS;
-                let ray = Ray {
-                    origin,
-                    direction: dir,
-                };
-                self.around.is_some() && self.hit(ray, BIAS, f64::INFINITY).is_none()
+            let ray = Ray {
+                origin: h.point + normal * BIAS,
+                direction: dir,
             };
-            if back.max_element() > 0. && !open() {
-                let remaining = remaining.saturating_sub(1);
-                result += back * onward(dir, 1., back.max_element(), way, remaining);
+            let open = || self.around.is_some() && self.hit(ray, BIAS, f64::INFINITY).is_none();
+            if back.max_element() > 0. {
+                result += back
+                    * if open() {
+                        self.past(ray, None, [0., f64::INFINITY], false, V::ZERO)
+                    } else {
+                        let remaining = remaining.saturating_sub(1);
+                        onward(dir, 1., back.max_element(), way, remaining)
+                    };
             }
         }
         if let Some(coat) = layers.coat {
@@ -1305,7 +1337,11 @@ mod tests {
                     BOUNCES,
                     1.,
                     Way::from([0; 3]),
-                    Trip { far: 0., slant: 1. },
+                    Trip {
+                        far: 0.,
+                        slant: 1.,
+                        straight: true,
+                    },
                     0.,
                 )
                 .x

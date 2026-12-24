@@ -1,6 +1,7 @@
 //! Admission of the optional root `effects` list of a scene v2 document.
 //! The JS twin is web/src/scene-effects-schema.js; both run against
-//! tests/fixtures/effects-cases.json. The ray tracer ignores effects.
+//! tests/fixtures/effects-cases.json. What each effect is comes after, in
+//! [`crate::authored`].
 use serde_json::Value;
 use std::collections::BTreeSet;
 

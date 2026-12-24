@@ -2,7 +2,7 @@ import {
   AmbientLight, BoxGeometry, BufferGeometry, CapsuleGeometry, Color, CylinderGeometry, DirectionalLight,
   Float32BufferAttribute, Group, Mesh, MeshPhysicalMaterial,
   OrthographicCamera, PCFShadowMap,
-  LatheGeometry, PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
+  PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
   Uint32BufferAttribute, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
@@ -37,6 +37,25 @@ function highQuality(quality='standard'){
   return quality==='high';
 }
 
+/**
+ * What a line of points, each as far from the axis as it is high, makes when it turns around Y. Each of its sides has corners of
+ * its own: where two meet is an edge, and nothing round. One that narrows to a point is cut in rows, for its corners there look
+ * one way each and what is between them does not.
+ */
+function turned(line,segments){
+  const positions=[],normals=[],uvs=[],indices=[];
+  for(let k=1;k<line.length;k++){
+    const [[a,low],[b,high]]=[line[k-1],line[k]],long=Math.hypot(b-a,high-low),out=(high-low)/long,up=(a-b)/long,rows=out>0&&b===0?6:1,first=positions.length/3;
+    for(let i=0;i<=segments;i++)for(let j=0;j<=rows;j++){
+      const turn=2*Math.PI*i/segments,sin=Math.sin(turn),cos=Math.cos(turn),far=a+(b-a)*j/rows,at=first+i*(rows+1)+j;
+      positions.push(far*sin,low+(high-low)*j/rows,far*cos);normals.push(out*sin,up,out*cos);uvs.push(i/segments,(k-1+j/rows)/(line.length-1));
+      if(i<segments&&j<rows)indices.push(at,at+rows+1,at+1,at+1,at+rows+1,at+rows+2);
+    }
+  }
+  const geometry=new BufferGeometry();
+  for(const [name,list,items] of [['position',positions,3],['normal',normals,3],['uv',uvs,2]])geometry.setAttribute(name,new Float32BufferAttribute(list,items));
+  return Object.assign(geometry.setIndex(indices),{parameters:{segments}});
+}
 function makePrimitive(p,high){
   switch(p.kind){
     case 'box': return new BoxGeometry(p.width??1,p.height??1,p.depth??1);
@@ -47,7 +66,7 @@ function makePrimitive(p,high){
     case 'plane': return new PlaneGeometry(p.width??1,p.depth??1).rotateX(-Math.PI/2);
     case 'arrow': {
       const l=p.length??1,r=p.radius??l*.035;
-      return new LatheGeometry([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]].map(a=>new Vector2(...a)),high?48:16);
+      return turned([[0,-l/2],[r,-l/2],[r,l*.17],[r*2.6,l*.17],[0,l/2]],high?96:24);
     }
     default: throw new TypeError('Unsupported primitive');
   }
@@ -263,15 +282,15 @@ function trackContext(gl){
   // Two mounts on one context cannot tell their objects apart: the second is left alone.
   if(!gl||trackedContexts.has(gl))return null;
   trackedContexts.add(gl);
-  const proto=Object.getPrototypeOf(gl),live=new Map();
+  const proto=Object.getPrototypeOf(gl),live=new Map(),gone=new WeakSet();
   for(const [create,destroy] of GL_OBJECTS){
     if(typeof proto[create]!=='function')continue;
     gl[create]=function(...args){const object=proto[create].apply(gl,args);if(object)live.set(object,destroy);return object;};
-    gl[destroy]=function(object){live.delete(object);return proto[destroy].call(gl,object);};
+    gl[destroy]=function(object){live.delete(object);if(!gone.has(object))return proto[destroy].call(gl,object);};
   }
   return {
-    // A lost context takes its objects with it.
-    forget(){live.clear();},
+    // A lost context takes its objects with it: they are not the next one's to delete.
+    forget(){for(const object of live.keys())gone.add(object);live.clear();},
     sweep(){
       for(const [create,destroy] of GL_OBJECTS){delete gl[create];delete gl[destroy];}
       for(const [object,destroy] of live)proto[destroy].call(gl,object);
@@ -293,6 +312,9 @@ function createTrackedRenderer(canvas,antialias){
   finally{if(own)canvas.getContext=previous;else delete canvas.getContext;}
 }
 
+// A canvas goes on looking at as many places of a pixel as it was first asked to: a scene that asks for another number is drawn
+// apart, and then shown on it. One that a browser does not smooth, though it was asked to, is left as that browser wants it.
+const firstAsked=new WeakMap();
 /** The one lamp that casts shadows. */
 function lampOf(scene){
   let lamp=null;
@@ -300,12 +322,12 @@ function lampOf(scene){
   return lamp;
 }
 
-/** What lets through of a scene, and whether any of it shows at this moment. */
-function createVeils(scene){
+/** What lets through of a scene, its effects as of their last `update`, and whether any of it shows at this moment. */
+function createVeils(scene,effects){
   const veils=[];
   scene.traverse(object=>{if([object.material].flat().some(m=>m?.transparent))veils.push(object);});
   const shown=object=>{for(let p=object;p;p=p.parent)if(!p.visible)return false;return true;};
-  return {show:()=>veils.some(shown)};
+  return {show:()=>effects?.shows||veils.some(shown)};
 }
 
 function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,quality,light='screen',facets=16,samples=4}={}){
@@ -317,17 +339,19 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   let post=null,baked={dispose(){}},viewport=null,clearBodies=null,caustics=null,traced=null;
   // The document's own clear nodes. What a catalogue asset lets through stays with Three.
   const clear=source.nodes.map(node=>built.objects.get(node.id)).filter(visual=>visual?.isMesh&&visual.material.transmission>0);
-  const veils=createVeils(built.scene),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
+  const veils=createVeils(built.scene,built.effects),toned=(source.environment?.toneMapping??'none')!=='none'&&!built.environment.skyMesh;
   // Under a finish, light is mixed as light. On the canvas a fog, and what lets through, would be mixed as the screen shows
   // it, and be another picture: such a scene goes through light too, for as long as one of its veils shows. So does an
   // empty background seen through a clear body, when there are tones to give it.
   // A ray sees all of that by itself, and what it brings back is light already.
-  const mixes=light!=='traced', finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
+  // Letters are drawn over it by the page all the same.
+  const mixes=light!=='traced'||(source.effects??[]).some(e=>e.enabled!==false&&e.text!==undefined), finished=postNeedsComposer(source.post)||mixes&&(built.scene.fog!==null||toned&&clear.length>0);
+  let apart=false;
   const composed=()=>{
-    if(!finished&&!(mixes&&veils.show()))return null;
+    if(!finished&&!apart&&!(mixes&&veils.show()))return null;
     if(!post){
       const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
-      post=createPost(renderer,built.scene,built.camera,source.post,{samples});
+      post=createPost(renderer,built.scene,built.camera,source.post,{samples,told:built.effects?.misty,before:target=>built.effects?.ready(renderer,target)});
       post.resize(size.x,size.y,ratio);
     }
     return post;
@@ -383,7 +407,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
   const draw=(time)=>{
     require(!stopped,'renderer','disposed');
     const seconds=Number.isFinite(time)?time:(performance.now()-started)/1000;
-    built.effects?.update(seconds,built.camera,{viewportHeight:canvas.height||720});
+    built.effects?.update(seconds,built.camera);
     caustics?.update();clearBodies?.update();traced?.update();
     const through=composed(),{background}=built.scene;
     traced?.wear();
@@ -402,6 +426,9 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     require(samples===1||samples===4,'samples','expected 1 or 4');
     const made=createTrackedRenderer(canvas,samples>1);
     renderer=made.renderer;tracker=made.tracker;
+    const context=renderer.getContext();
+    if(!firstAsked.has(context))firstAsked.set(context,samples);
+    apart=samples===1?context.getContextAttributes?.()?.antialias===true:firstAsked.get(context)===1;
     // The context may have served another renderer: start from known GL state, not from what it left.
     renderer.resetState();
     applyClearColor();
@@ -410,7 +437,7 @@ function mountScene(canvas,source,built,{overlay,orbit=false,autoFrame=false,qua
     const gathers=(source.lights??[]).find(l=>l.shadow?.caustics), casters=clear.filter(mesh=>mesh.castShadow&&!mesh.isInstancedMesh);
     if(gathers&&casters.length)caustics=createCaustics(renderer,built.scene,lampOf(built.scene),casters,{size:gathers.shadow.mapSize??1024});
     if(light==='followed')clearBodies=createClearBodies(renderer,built.scene,built.camera,clear,{facets,sky:built.environment.skyMesh});
-    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
+    if(light==='traced')traced=createTraced(source,built.objects,built.scene,built.camera,{renderer,facets,caustics,effects:built.effects,sky:built.environment.skyMesh,empty:new Color(DEFAULT_CLEAR),deep:needsDepth(source.post)});
     // Reapply view settings after Three rebuilds the renderer on restore.
     canvas.addEventListener('webglcontextrestored',restore);
     canvas.addEventListener('webglcontextlost',forgetContext);listening=true;

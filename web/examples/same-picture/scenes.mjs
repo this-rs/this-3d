@@ -202,6 +202,11 @@ function room(nodes, materials, more = {}, textures = []) {
     materials: [{id: 'floor', roughness: .9, baseColorTexture: 'checks'}, {id: 'red', baseColor: [.7, .1, .06], roughness: .5}, {id: 'blue', baseColor: [.06, .15, .6], roughness: .4}, {id: 'white', baseColor: [.8, .8, .8], roughness: 1}, ...materials],
     nodes: [{id: 'a-floor', material: 'floor', position: [0, -.8, 0], receivesShadow: true, primitive: {kind: 'plane', width: 8, depth: 8}}, ...nodes.map(node => ({castsShadow: true, receivesShadow: true, ...node}))], ...more};
 }
+/** Arrows, with an edge where the shaft ends, where the head begins and at its point: from its point, from its side, and from behind. */
+function arrows() {
+  const arrow = (id, material, position, rotation, length, radius) => ({id, material, position, rotation, castsShadow: false, primitive: {kind: 'arrow', length, radius}});
+  return [{name: 'arrows', scene: room([arrow('b-near', 'white', [-1.1, .25, .8], [60, 0, 20], 1.9, .2), arrow('c-aside', 'red', [.55, .1, .2], [0, 0, -65], 1.8, .16), arrow('d-behind', 'blue', [1.2, .7, .3], [-65, 0, 25], 1.7, .2)], [])}];
+}
 /** What metals show of the scene: smooth and less so, all or half of one, one in another, wherever it is seen from. */
 function mirrors() {
   const metal = (id, roughness, baseColor = [.95, .93, .9], more = {}) => ({id, baseColor, metallic: 1, roughness, ...more}), props = [{id: 'p-red', material: 'red', position: [-.5, -.5, 1.3], primitive: {kind: 'box', width: .5, height: .6, depth: .5}}, {id: 'q-blue', material: 'blue', position: [.75, -.45, 1.1], primitive: {kind: 'sphere', radius: .35}}];
@@ -257,20 +262,94 @@ function finished() {
     frame('focus', {dof: {focus: 4.6, aperture: .01, maxBlur: .04}}), frame('focus-level', {dof: {focus: 5.5, aperture: .008, maxBlur: .05}}, {}, level),
     // The picture before showed one of them elsewhere: what was bright there is still seen.
     {...frame('trail', {motionBlur: {strength: .8}}), before: {id: 'e-lamp', position: [-.2, .9, -.7]}}, {...frame('all', {ssao: {radius: .6}, dof: {focus: 5, aperture: .006, maxBlur: .02}, bloom, motionBlur: {}, outline: {width: 1, color: [.02, .02, .05]}, ...colours, grain: {}}, tones), time: .7},
+    // On something so large and round that the triangles which stand for it are a hand's breadth under it: how far it is is told by the ray.
+    {...frame('hill', {ssao: {radius: .6, intensity: 1.2}}, {nodes: [{id: 'a-hill', material: 'white', position: [0, -12.8, 0], primitive: {kind: 'sphere', radius: 12}}, ...scene.nodes.slice(1)]}), light: 'traced'},
     // How far things are is that of the middle of a pixel, whatever the colours are of.
     {...frame('by-four', {ssao: {radius: .7}, dof: {focus: 5, aperture: .008, maxBlur: .03}}), rays: 4}];
+}
+
+/** What is light and nothing else, where rays go: in mirrors, through clear bodies, past veils, and in the air of a scene. */
+function rays(frame) {
+  const turned = (name, effects, scene, more = {}) => frame(name, effects, {light: 'traced', time: 2.35, ...more}, scene), smooth = {id: 'smooth', baseColor: [.95, .93, .9], metallic: 1, roughness: 0}, wall = {id: 'b-mirror', material: 'smooth', position: [-.4, .4, -1.6], rotation: [0, 14, 0], primitive: {kind: 'quad', width: 3.6, height: 2.6}};
+  const sparks = {id: 'sparks', kind: 'particles', position: [.6, 0, .6], seed: 11, emitter: 'sphere', radius: .5, rate: 16, lifetime: 1.6, speed: [.1, .3], sizeOverLife: [.3, .4, .1], alphaOverLife: [1, .8, .2], colorOverLife: ['#ffe080', '#ff6020'], sprite: 'star'}, sign = {id: 'sign', kind: 'billboards', icon: 'arrow', size: .8, position: [-.9, .3, .3], color: '#30b0f0'}, mark = {id: 'mark', kind: 'decals', size: [1.4, 1.4], position: [.2, -.8, .4], pattern: 'cross', color: '#40e080'};
+  const pool = {id: 'pool', kind: 'water', position: [0, -.6, -.2], size: [5, 4], segments: 8, waveHeight: .06, waveLength: 1.3, depth: .6, opacity: .7}, haze = {id: 'haze', kind: 'volume', position: [.9, .4, -.4], size: [1.6, 1.6, 1.2], density: .9, noise: .7, color: '#ffe8d0'}, rim = {id: 'rim', kind: 'glow', attach: 'c-ball', color: '#40a0ff', intensity: 1.4, power: 1.5, scale: 1.2};
+  const ball = {id: 'c-ball', material: 'red', position: [1.1, -.3, .2], primitive: {kind: 'sphere', radius: .45}}, glass = {id: 'glass', transmission: .95, thickness: 1, roughness: 0, ior: 1.4, attenuationColor: '#60c0a0', attenuationDistance: 1.2};
+  const clear = [{id: 'b-lens', material: 'glass', position: [-.7, .1, .6], primitive: {kind: 'sphere', radius: .7}}, {id: 'd-case', material: 'glass', position: [.95, 0, .3], rotation: [0, 25, 0], primitive: {kind: 'box', width: 1, height: 1.3, depth: 1}}, {id: 'f-back', material: 'blue', position: [0, -.2, -1.6], primitive: {kind: 'box', width: 3, height: 1, depth: .3}}];
+  const veils = [{id: 'c-veil', material: 'veil', position: [-.7, .1, .9], primitive: {kind: 'quad', width: 1, height: 1.2}}, {id: 'd-cut', material: 'cut', position: [.8, .1, .9], primitive: {kind: 'quad', width: 1.1, height: 1.3}}, {id: 'f-back', material: 'blue', position: [0, -.2, -1.6], primitive: {kind: 'box', width: 3, height: 1, depth: .3}}], behind = [{...sparks, position: [-.6, .2, -.3]}, {...sign, position: [.8, .1, -.2]}, {...mark, position: [0, -.8, 0]}];
+  const inside = {...sparks, id: 'within', position: [.95, 0, .3], radius: .3, sizeOverLife: [.25, .3]}, air = [{...sparks, position: [-1, .3, -.4]}, {...sign, position: [1.2, .6, -1]}, mark, {...rim, attach: 'c-ball'}];
+  return [turned('mirrored', [{...sparks, position: [.5, .5, -.3]}, sign, mark, rim], room([wall, ball], [smooth])), turned('mirrored-water', [pool], room([wall, ball], [smooth])), turned('mirrored-mist', [haze], room([wall, ball], [smooth])),
+    turned('through-glass', [{...sparks, position: [-.7, .3, -.6]}, {...sign, position: [.9, .2, -.9]}, mark, inside], room(clear, [glass])), turned('through-rough-glass', [{...sign, position: [-.7, .1, -.5]}, inside], room(clear, [{...glass, roughness: .35}])),
+    // The eye is in a body that takes some of the light, and all of this with it.
+    turned('in-glass', [{...sign, position: [-.5, .6, 2.2]}, {...sparks, position: [.6, .2, 0]}], {...room([ball, {id: 'z-around', material: 'glass', position: [0, 1, 4.6], primitive: {kind: 'box', width: 5, height: 4, depth: 6.5}}], [glass])}),
+    // Of two that are as far the later one in the document is over the other: a sign and a mark that are in one plane, then a mark and a sign.
+    turned('as-far', [{...sign, icon: 'disc', position: [-.75, .3, 0]}, {...mark, size: [1, 1], position: [-.4, .3, -.003], normal: [0, 0, 1]}, {...mark, id: 'under', size: [1, 1], position: [.45, .3, -.003], normal: [0, 0, 1]}, {...sign, id: 'over', icon: 'disc', position: [.8, .3, 0]}, {...sparks, position: [0, -.5, .3]}], {...room([], []), camera: {position: [0, 0, 5], target: [0, 0, 0], fov: 40, near: .1, far: 60}}),
+    turned('past-a-veil', behind, room(veils, [{id: 'veil', baseColor: [.2, .9, .5], opacity: .4, roughness: 1, doubleSided: true}, {id: 'cut', baseColor: [.9, .8, .2], baseColorTexture: 'holes', alphaMode: 'mask', alphaCutoff: .5, doubleSided: true}], {}, [texture('holes', 'dots', {scale: 3, seed: 4, radius: .35, cutout: true, colorA: '#60a0e0', colorB: '#000000'})])),
+    frame('in-fog', air, {time: 2.35}, room([ball], [], {environment: {sky: SLOPE, fog: {mode: 'linear', near: 3, far: 9, color: '#c8c0b0'}}})), frame('by-day', air, {time: 2.35}, room([ball, {id: 'd-steel', material: 'smooth', position: [-.4, .1, .4], primitive: {kind: 'sphere', radius: .5}}], [{...smooth, roughness: .2}], {lights: [], environment: {sky: DAY, environmentLighting: {source: 'sky', intensity: .5}, toneMapping: 'aces', exposure: .35}}))];
+}
+/** The rims of every shape, turned, stretched, one in another, twice on one, and of a mesh that a ray enters more than once. */
+function shells(frame) {
+  const at = (id, position, primitive, more = {}) => ({id, material: 'white', position, primitive, ...more}), rim = (attach, more = {}) => ({id: 'rim-' + attach, kind: 'glow', attach, color: '#40a0ff', intensity: 1.2, power: 1.2, scale: 1.25, ...more});
+  const shapes = [at('b-pill', [-1.6, .5, 0], {kind: 'capsule', radius: .25, halfHeight: .4}, {rotation: [0, 0, 30]}), at('c-rod', [-.6, .5, 0], {kind: 'cylinder', radius: .3, height: .9}, {rotation: [40, 0, 0]}), at('d-arrow', [.4, .5, 0], {kind: 'arrow', length: 1.3, radius: .09}, {rotation: [20, 0, -50]}), at('e-card', [1.5, .5, 0], {kind: 'quad', width: .8, height: 1}, {rotation: [0, 50, 0]}),
+    at('f-egg', [-.9, -.4, .8], {kind: 'sphere', radius: .4}, {scale: [1.4, .7, 1], rotation: [0, 0, 20]}), at('g-on-it', [0, 1, 0], {kind: 'box', width: .4, height: .4, depth: .4}, {parent: 'f-egg'}), {id: 'h-sheet', material: 'white', position: [1, -.3, .8], rotation: [-80, 0, 0], mesh: sheet({n: 8, m: 6, width: 1.3, height: .9, rise: .7})}];
+  // It points at the eye and past it: one looks through the shell of its head, then through that of its shaft.
+  const large = at('d-arrow', [.1, .35, .6], {kind: 'arrow', length: 1.8, radius: .2}, {rotation: [55, 0, -25]});
+  return [frame('shells', [rim('b-pill'), rim('c-rod', {color: '#ff8040'}), rim('e-card', {scale: 1.1}), rim('f-egg', {color: '#40ff80'}), rim('f-egg', {id: 'rim-again', color: '#ff40ff', intensity: .5}), rim('g-on-it'), rim('h-sheet', {scale: 1.3, intensity: 2, power: .8})], {}, room(shapes, [])), frame('shell-of-an-arrow', [rim('d-arrow', {scale: 1.4, power: .5, intensity: .8})], {}, room([shapes[0], large], []))];
+}
+/** One in another and one through another: what is nearer is over what is further, whatever each of them is. */
+function together(frame) {
+  const props = [{id: 'c-crate', material: 'red', position: [-1, -.45, -.4], rotation: [0, 30, 0], primitive: {kind: 'box', width: .6, height: .6, depth: .6}}, {id: 'd-pole', material: 'white', position: [1.1, -.2, .2], primitive: {kind: 'cylinder', radius: .12, height: 1.4}}, {id: 'e-deep', material: 'blue', position: [.1, -.72, .9], primitive: {kind: 'box', width: .7, height: .15, depth: .5}}], scene = room(props, [], {lights: [even(.6), sun([.5, -1, -.7], 2, [1, .95, .85])]});
+  const smoke = {id: 'smoke', kind: 'particles', position: [-.1, -.2, 0], seed: 5, emitter: 'box', extent: [.9, .5, .9], rate: 12, lifetime: 2, speed: [0, .2], sizeOverLife: [.5, .8], alphaOverLife: [.9, .5], colorOverLife: ['#406080', '#d0d8e0'], sprite: 'smoke'}, fire = {id: 'fire', kind: 'particles', position: [0, -.1, .1], seed: 8, emitter: 'sphere', radius: .8, rate: 16, lifetime: 1.5, speed: [0, .3], sizeOverLife: [.3, .4], alphaOverLife: [1, .4], colorOverLife: ['#ffe080', '#ff4010'], blend: 'additive'};
+  const beads = {...fire, id: 'beads', seed: 31, blend: 'normal', colorOverLife: ['#30c0a0', '#f0f040']}, sign = {id: 'sign', kind: 'billboards', icon: 'ring', size: .7, position: [.4, .1, .3], color: '#ff40c0'}, fog = {id: 'fog', kind: 'volume', seed: 2, position: [.1, -.1, .1], size: [2.6, 1.3, 1.6], density: .8, noise: .7, color: '#e0e8f0'};
+  const sea = {id: 'sea', kind: 'water', seed: 4, position: [0, -.35, .3], size: [3.6, 3], segments: 10, waveHeight: .06, waveLength: 1.4, foam: .5, depth: .7, opacity: .6}, mark = {id: 'mark', kind: 'decals', size: [2.4, 1.6], position: [-.2, -.8, .6], pattern: 'splat', seed: 3, color: '#c02010'}, rim = {id: 'rim', kind: 'glow', attach: 'c-crate', color: '#40a0ff', intensity: 1.4, power: 1.2, scale: 1.3}, far = {...fog, id: 'far', seed: 9, position: [0, .1, -1.8], size: [4, 1.6, .8], color: '#ffd0a0'};
+  // A pane that faces the picture is as far everywhere, as a square is.
+  const {position, target = [0, 0, 0]} = scene.camera, [x, y, z] = position.map((v, k) => v - target[k]), turn = Math.atan2(x, z) / 2, tilt = -Math.atan2(y, Math.hypot(x, z)) / 2;
+  const facing = [Math.cos(turn) * Math.sin(tilt), Math.sin(turn) * Math.cos(tilt), -Math.sin(turn) * Math.sin(tilt), Math.cos(turn) * Math.cos(tilt)];
+  const pane = {id: 'b-pane', material: 'pane', position: [0, -.1, .15], quaternion: facing, primitive: {kind: 'quad', width: 1.6, height: 1.2}}, veil = {id: 'pane', baseColor: [.2, .9, .5], opacity: .35, roughness: 1, doubleSided: true};
+  return [frame('one-smoke-in-another', [smoke, beads, fire], {time: 2.6}, scene), frame('in-mist', [fog, far, beads, sign, mark, rim], {time: 2.6}, scene), frame('in-mist-level', [fog, beads, sign], {time: 2.6}, {...scene, camera: {kind: 'orthographic', left: -2.2, right: 2.2, bottom: -1.3, top: 2, near: .1, far: 14, position: [1.4, 1.8, 6], target: [0, -.2, 0]}}),
+    frame('under-water', [sea, beads, mark, sign, rim], {time: 2.6}, scene), frame('together', [sea, smoke, fire, fog, sign, mark, rim, far], {time: 2.6}, scene), frame('about-a-pane', [smoke, beads, sign, mark], {time: 2.6}, room([...props, pane], [veil], {lights: [even(.6), sun([.5, -1, -.7], 2, [1, .95, .85])]}))];
+}
+/** Emitters that share a budget by who comes first, and all that an emitter may say of what it sends. */
+function budgets(frame) {
+  const stream = (id, x, more = {}) => ({id, kind: 'particles', position: [x, -.4, .4], seed: 21, rate: 14, lifetime: 1.5, speed: [.7, .9], sizeOverLife: [.2, .35], alphaOverLife: [1, .6], ...more}), scene = {...room([], [])};
+  return [frame('budget', [stream('first', -1.2, {priority: 2, colorOverLife: ['#ff4040', '#ffff40'], sprite: 'star'}), stream('second', 0, {priority: 1, emitter: 'cone', angle: 20, direction: [.3, 1, .1], colorOverLife: ['#40ff40', '#ffffff']}), stream('last', 1.2, {colorOverLife: ['#4040ff', '#ffffff'], sprite: 'smoke'})], {time: 2.9}, {...scene, effectLimits: {maxParticles: 34}})];
+}
+
+/** What is light and nothing else, each kind by itself: over things that stand before it and behind it, and never one through another, which only a ray puts in order. */
+function affected() {
+  const props = [{id: 'c-ball', material: 'red', position: [-.9, -.25, .3], primitive: {kind: 'sphere', radius: .55}}, {id: 'd-block', material: 'white', position: [1.05, -.2, -.5], rotation: [0, 30, 0], scale: [1, 1.2, .8], primitive: {kind: 'box', width: .9, height: .9, depth: .9}}, {id: 'f-post', material: 'blue', position: [.15, -.3, 1.2], rotation: [0, 20, 0], primitive: {kind: 'box', width: .2, height: 1, depth: .2}}];
+  const scene = room(props, [], {lights: [even(.5), sun([.5, -1, -.7], 2.2, [1, .95, .85])]}), level = {...scene, camera: {kind: 'orthographic', left: -2.4, right: 2.4, bottom: -1.5, top: 2.1, near: .1, far: 14, position: [2.2, 2.4, 6], target: [0, -.2, 0]}};
+  const frame = (name, effects, more = {}, seen = scene) => ({name: 'effect-' + name, samples: 1, scene: {...seen, effects}, ...more});
+  const sparks = {id: 'sparks', kind: 'particles', attach: 'd-block', position: [0, .6, 0], seed: 11, emitter: 'cone', angle: 35, rate: 24, lifetime: 1.6, speed: [.6, 1.3], gravity: [0, -.8, 0], sizeOverLife: [.25, .4, .1], alphaOverLife: [1, .8, 0], colorOverLife: ['#ffe080', '#ff6020'], sprite: 'star', blend: 'additive'};
+  const puffs = {id: 'puffs', kind: 'particles', position: [-1.1, .5, -.6], seed: 5, emitter: 'box', extent: [.5, .3, .4], rate: 12, lifetime: 2, speed: [0, .3], sizeOverLife: [.5, .9], alphaOverLife: [.9, .5], colorOverLife: ['#406080', '#d0d8e0'], sprite: 'smoke'}, beads = {id: 'beads', kind: 'particles', position: [.1, 1, .2], seed: 3, emitter: 'sphere', radius: .5, rate: 20, lifetime: 2, speed: [0, .1], sizeOverLife: [.35, .2], alphaOverLife: [1, .7], colorOverLife: ['#30c0a0', '#f0f040', '#c03060']};
+  const laid = [{id: 'a', kind: 'decals', size: [1.6, 1.2], position: [-.2, -.8, 1], rotation: 30, pattern: 'splat', seed: 9, color: '#c02010'}, {id: 'b', kind: 'decals', size: [.7, .7], attach: 'd-block', position: [0, 0, .45], normal: [0, 0, 1], rotation: 20, pattern: 'cross', color: '#2050d0', opacity: .8}, {id: 'c', kind: 'decals', size: [1.2, 1.2], position: [1.6, -.8, 1.3], pattern: 'ring', color: '#ffd040', blend: 'additive'}, {id: 'd', kind: 'decals', size: [2, 1.4], position: [-1.6, .6, -2.1], normal: [0, 0, 1], color: '#40e080', opacity: .7}];
+  const signs = ['disc', 'star', 'ring', 'cross', 'arrow'].map((icon, k) => ({id: 'sign-' + icon, kind: 'billboards', icon, size: .6, position: [-1.8 + .85 * k, 1.05 - .12 * k, .4 - .2 * k], color: ['#e04020', '#f0c020', '#30b0f0', '#80d040', '#ffffff'][k], opacity: 1 - .1 * k})).concat({id: 'held', kind: 'billboards', icon: 'ring', attach: 'd-block', position: [0, 0, .9], size: .5, color: '#ff40c0', blend: 'additive'});
+  const sea = {id: 'sea', kind: 'water', seed: 4, position: [.2, -.55, .4], size: [4.4, 3.2], segments: 12, waveHeight: .12, waveLength: 1.6, windDirection: 25, foam: .8, depth: 1, opacity: .8}, mist = {id: 'mist', kind: 'volume', seed: 2, position: [-.5, .1, .2], size: [2, 1.6, 1.6], density: 1.1, noise: .8, shafts: .6, lightDirection: [.3, -.4, .8], color: '#e0e8f0'};
+  const rims = [{id: 'ball-rim', kind: 'glow', attach: 'c-ball', color: '#40a0ff', intensity: 1.4, power: 1.5, scale: 1.15}, {id: 'block-rim', kind: 'glow', attach: 'd-block', color: '#ffb040', intensity: 1, power: 1, scale: 1.2}], wake = {id: 'wake', kind: 'trails', attach: 'c-ball', segments: 6, duration: 1.5, width: .5, color: '#60ffc0', opacity: .9};
+  const steps = [[-2, .9, -.6], [-1.6, 1.2, -.4], [-.9, 1.1, -.2], [-.3, .7, 0], [.2, .9, .3]].map((position, k) => ({id: 'c-ball', position, time: .3 * k}));
+  return [frame('sparks', [sparks], {time: 2.35}), frame('puffs', [puffs], {time: 3.1}), frame('beads', [beads], {time: 2.7}), frame('beads-level', [beads], {time: 2.7}, level), frame('laid', laid), frame('signs', signs), frame('water', [sea], {time: 1.7}), frame('water-level', [sea], {time: 1.7}, level),
+    // From just over it a wave hides those behind it, which are drawn after it from that side: the crests run across the view.
+    frame('water-along', [sea], {time: 1.7}, {...scene, camera: {position: [-2.3, -.25, 1.2], target: [.4, -.55, .4], fov: 50, near: .1, far: 60}}),
+    // From under it there is none: waves have one side.
+    frame('water-from-below', [{...sea, position: [0, .5, 0]}], {time: 1.7}, {...scene, camera: {position: [.3, -.3, 4.4], target: [0, .5, 0], fov: 48, near: .1, far: 60}}), frame('mist', [mist], {time: 4}), frame('mist-level', [mist], {time: 4}, level),
+    // The eye is in it.
+    frame('mist-around', [{...mist, position: [0, 0, 2], size: [6, 4, 9], density: .15, attach: 'd-block'}]), frame('rims', rims), frame('rims-level', rims, {}, level), frame('trail', [wake], {time: 1.5, before: steps}),
+    // Seen by a ray that was turned: in a mirror, through glass and in it, and in what glass is seen by; past a veil and a hole.
+    ...rays(frame), ...shells(frame), ...budgets(frame), ...together(frame),
+    // Shown through a curve of tones, and before everything that comes after a picture: how far things are is without them, but for the water.
+    {...frame('finished', [{...(({attach, ...free}) => free)(sparks), position: [-1, .6, -.4]}, sea], {time: 2.35}, {...scene, environment: {toneMapping: 'aces', exposure: 1.2}, post: {ssao: {radius: .5}, dof: {focus: 5, aperture: .01, maxBlur: .03}, bloom: {strength: .3, threshold: .8}}})}];
 }
 
 /**
  * Every frame: its name, its document, and how far in pixels what it shows may be from its place. One that is drawn `again` is
  * with a finish that changes nothing; `light` is how the page draws it first, by its own materials unless that is said. Then it
  * is `traced`, and drawn by the view that has no Three. `samples` is how many places of a pixel the page looks at, four unless
- * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before. `rays` is how many
+ * that is said, `time` the moment it is of, and `before` where one of its nodes was in the picture before, or in each of those
+ * before and when. `rays` is how many
  * the tracer and the view follow for a pixel, one unless that is said: a page has no such thing.
  */
-export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...mirrors(), ...glasses(), ...edged(), ...finished()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
+export const frames = () => [patterns(), matters(), ...wrapped(), ...embossed(), ...projected(), ...layered(), ...painted(), ...cut(), ...toned(), ...foggy(), ...skies(), ...skylit(), ...clear(), ...placed(), ...arrows(), ...mirrors(), ...glasses(), ...edged(), ...finished(), ...affected()].map(({slack = 1 / 8, ...frame}) => ({...frame, slack}));
 
-/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles. */
+/** What a frame costs is measured on these: a room with things of plain matter in it, one with a crowd of them and a sheet of many triangles, one with every kind of effect but a trail, a thousand sparks and puffs among them, and the same without. */
 export function measured() {
   const plain = frames().find(({name}) => name === 'mirror-room').scene, crowded = structuredClone(plain);
   for (const material of plain.materials) if (material.metallic) Object.assign(material, {metallic: 0, roughness: .6});
@@ -279,7 +358,9 @@ export function measured() {
   crowded.nodes = [crowded.nodes[0], ...Array.from({length: 200}, (_, k) => ({id: 'n-' + String(k).padStart(3, '0'), material: names[k % 4], position: [6 * at(k) - 3, -.6 + 1.6 * at(3 * k + 1), 3 * at(7 * k + 2) - 2.2], rotation: [90 * at(k + 5), 90 * at(k + 9), 0], castsShadow: true, receivesShadow: true, primitive: kinds[k % 4]})),
     {id: 'r-gravel', material: 'white', castsShadow: true, receivesShadow: true, primitive: {kind: 'sphere', radius: .03}, instances: Array.from({length: 1000}, (_, k) => ({position: [7 * at(k) - 3.5, -.77, 5 * at(5 * k + 3) - 2.5]}))},
     {id: 's-sheet', material: 'red', position: [0, 1.5, -2.4], castsShadow: true, receivesShadow: true, mesh: sheet({n: 120, m: 60, width: 5, height: 1.6, rise: .1, uvs: false})}];
-  return {plain, crowded};
+  const smoky = frames().find(({name}) => name === 'effect-together').scene;
+  for (const effect of smoky.effects) if (effect.kind === 'particles') effect.rate = Math.round(500 / effect.lifetime);
+  return {plain, crowded, smoky, clear: {...smoky, effects: []}};
 }
 /** One of those scenes as a host changes it once it is mounted (`stage.change`), and the document that says the same from the start. */
 export function changed() {

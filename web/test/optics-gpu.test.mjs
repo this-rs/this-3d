@@ -33,8 +33,8 @@ test('what it would draw otherwise is refused, and what it leaves out is told by
   equal(validateGpuOpticsScene({...source, lights: [{...lamp, shadow: {caustics: false}}]}).lights.length, 1);
   reject({materials: [{id: 'glass', transmission: 1, ior: NaN}]}, /ior/);
   const more = {...source, nodes: [{...lens, label: 'Lens'}], lights: [{kind: 'ambient'}, {...lamp, shadow: {softness: 2}}], post: {bloom: {}, vignette: {}},
-    effects: [{id: 'a', kind: 'particles', rate: 10, lifetime: 1}, {id: 'b', kind: 'glow', attach: 'lens', enabled: false}]};
+    effects: [{id: 'a', kind: 'particles', rate: 10, lifetime: 1}, {id: 'b', kind: 'billboards', text: 'away', enabled: false}, {id: 'c', kind: 'billboards', text: 'here'}]};
   validateGpuOpticsScene(more);
   const skipped = 'accepted by the format, not rendered by this path';
-  deepEqual(unrenderedByGpuOptics(more), ['effects (1: particles)', 'lights[1].shadow.softness', 'nodes.lens.label'].map(path => `${path}: ${skipped}`));
+  deepEqual(unrenderedByGpuOptics(more), ['effects[2].text', 'lights[1].shadow.softness', 'nodes.lens.label'].map(path => `${path}: ${skipped}`));
 });

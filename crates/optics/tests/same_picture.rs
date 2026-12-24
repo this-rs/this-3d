@@ -27,16 +27,17 @@ struct Image {
     /// In bytes of sRGB.
     colour: Vec<[f64; 3]>,
 }
-/// The pictures of a scene one after the other, by `rays` a pixel, the last one looked at.
+/// The pictures of a scene one after the other, each at its moment, by `rays` a pixel, the last one looked at.
 fn draw(
     renderer: &mut Renderer,
-    scenes: &[String],
+    scenes: &[(String, f64)],
     [width, height]: [u32; 2],
     aside: [i64; 2],
     rays: u32,
 ) -> Image {
     renderer.look_aside(aside.map(|step| step as f64 / PLACES as f64));
-    for (k, scene) in scenes.iter().enumerate() {
+    for (k, (scene, time)) in scenes.iter().enumerate() {
+        renderer.set_time(*time).unwrap();
         renderer
             .render_with_samples(scene, width, height, 0., k == 0, rays)
             .unwrap_or_else(|error| panic!("{error}"));
@@ -44,7 +45,7 @@ fn draw(
     let colour = renderer.shown().into_iter().map(|c| c.map(|v| 255. * v));
     let colour = colour.collect();
     let frame = renderer.guides().unwrap();
-    let straight = scenes[0].contains("\"orthographic\"");
+    let straight = scenes[0].0.contains("\"orthographic\"");
     let nearness = |z: &f32| {
         let z = f64::from(*z);
         if straight { z } else { 1. / z }
@@ -67,8 +68,32 @@ fn unveiled(scene: &Value) -> Option<Value> {
     (!veils.is_empty()).then_some(left)
 }
 
-/// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
-fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+/// The scene with its water and without it, if it has any, before what comes after a picture; and its waves by themselves, whose
+/// light is even but where one of them ends before another.
+fn drained(scene: &Value) -> Option<[Value; 3]> {
+    let mut wet = scene.clone();
+    wet.as_object_mut().unwrap().remove("post");
+    let mut dry = wet.clone();
+    let effects = dry["effects"].as_array_mut()?;
+    let all = effects.len();
+    effects.retain(|effect| effect["kind"] != "water");
+    if effects.len() == all {
+        return None;
+    }
+    let mut waves = wet.clone();
+    for node in waves["nodes"].as_array_mut()? {
+        node["visible"] = false.into();
+    }
+    let effects = waves["effects"].as_array_mut()?;
+    effects.retain(|effect| effect["kind"] == "water");
+    for sea in effects {
+        sea["foam"] = 0.into();
+    }
+    Some([wet, dry, waves])
+}
+
+/// The pictures of a frame one after the other, each with its moment, and how many rays a pixel of them has.
+fn pictures(frame: &Value) -> (Vec<(String, f64)>, u32) {
     let source = frame["scene"].to_string();
     assert_eq!(
         unrendered(&source).unwrap(),
@@ -76,30 +101,46 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
         "{}: nothing is left out",
         frame["name"]
     );
+    let time = frame["time"].as_f64().unwrap_or(0.);
+    // One of its nodes was somewhere else in the picture before, or in each of those before.
+    let steps = match frame.get("before") {
+        None => vec![],
+        Some(Value::Array(steps)) => steps.clone(),
+        Some(step) => vec![step.clone()],
+    };
+    let mut scenes: Vec<_> = steps
+        .iter()
+        .map(|before| {
+            let mut was = frame["scene"].clone();
+            let nodes = was["nodes"].as_array_mut().unwrap();
+            let moved = nodes.iter_mut().find(|n| n["id"] == before["id"]).unwrap();
+            moved["position"] = before["position"].clone();
+            (was.to_string(), before["time"].as_f64().unwrap_or(time))
+        })
+        .collect();
+    scenes.push((source, time));
+    (scenes, frame["rays"].as_u64().unwrap_or(1) as u32)
+}
+
+/// What the browser is held to for each pixel: the surface, its colour, and what else shows within reach of its centre.
+fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
+    let (scenes, rays) = pictures(frame);
+    let time = scenes.last().unwrap().1;
     let mut renderer = Renderer::default();
-    renderer
-        .set_time(frame["time"].as_f64().unwrap_or(0.))
-        .unwrap();
-    // One of its nodes was somewhere else in the picture before.
-    let mut scenes = vec![source];
-    if let Some(before) = frame.get("before") {
-        let mut was = frame["scene"].clone();
-        let nodes = was["nodes"].as_array_mut().unwrap();
-        let moved = nodes.iter_mut().find(|n| n["id"] == before["id"]).unwrap();
-        moved["position"] = before["position"].clone();
-        scenes.insert(0, was.to_string());
-    }
-    let rays = frame["rays"].as_u64().unwrap_or(1) as u32;
     let steps = || (-HALF..=HALF).flat_map(|dy| (-HALF..=HALF).map(move |dx| [dx, dy]));
-    let mut looks = |scenes: &[String]| -> Vec<_> {
+    let mut looks = |scenes: &[(String, f64)]| -> Vec<_> {
         steps()
             .map(|aside| draw(&mut renderer, scenes, [width, height], aside, rays))
             .collect()
     };
     let seen = looks(&scenes);
     // What is behind a veil has its edges too.
-    let behind = unveiled(&frame["scene"]).map(|scene| looks(&[scene.to_string()]));
-    let count = |v: f64| (v / unit).round().max(0.) as u32;
+    let behind = unveiled(&frame["scene"]).map(|scene| looks(&[(scene.to_string(), time)]));
+    // So has water, which is made of triangles and is no surface: it ends where it no longer changes anything, and a wave where
+    // its light is no longer that of the place beside it.
+    let pools = drained(&frame["scene"]);
+    let pools = pools.map(|all| all.map(|scene| looks(&[(scene.to_string(), time)])));
+    let count = |v: f64| counted(v, unit);
     let [mut ids, mut colour, mut edges, mut wide] = [const { String::new() }; 4];
     for index in 0..(width * height) as usize {
         let place = |[dx, dy]: [i64; 2]| ((dy + HALF) * PLACES + dx + HALF) as usize;
@@ -115,9 +156,28 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
                 look.ids[index] != id || id > 0 && (look.nearness[index] / flat - 1.).abs() > 6e-4
             })
         };
-        let edge = edged(&seen) || behind.as_ref().is_some_and(edged);
+        let shore = |[with, without, waves]: &[Vec<Image>; 3]| {
+            let far = |(a, i): (&Vec<Image>, _), (b, j): (&Vec<Image>, _), most: f64| {
+                let [a, b] = [(a, i), (b, j)].map(|(looks, step)| looks[place(step)].colour[index]);
+                (0..3).any(|k| (a[k] - b[k]).abs() > most)
+            };
+            let wet = |step| far((with, step), (without, step), 1.);
+            let ends = |[dx, dy]: [i64; 2]| {
+                [[dx + 1, dy], [dx, dy + 1]]
+                    .into_iter()
+                    .filter(|[x, y]| *x <= HALF && *y <= HALF)
+                    .any(|next| far((waves, [dx, dy]), (waves, next), 6.))
+            };
+            let ends = steps().any(|step| wet(step) != wet([0, 0]) || wet(step) && ends(step));
+            [wet([0, 0]), ends]
+        };
+        let [wet, ends] = pools.as_ref().map_or([false; 2], shore);
+        let edge = edged(&seen) || behind.as_ref().is_some_and(edged) || ends;
         let reach = if edge || frame["slack"] == 0.5 {
             HALF
+        } else if wet {
+            // A texel ends under light that is another one a little further.
+            2
         } else {
             1
         };
@@ -145,6 +205,16 @@ fn told(frame: &Value, width: u32, height: u32, unit: f64) -> Value {
     }
     json!({"name": frame["name"], "ids": ids, "colour": colour, "edges": edges, "wide": wide})
 }
+/// A colour in steps of `unit`.
+fn counted(v: f64, unit: f64) -> u32 {
+    (v / unit).round().max(0.) as u32
+}
+fn same_colour(name: &Value, now: &[u32], then: &Value) {
+    let then = numbers(then);
+    assert_eq!(now.len(), then.len());
+    let far = now.iter().zip(&then).filter(|(x, y)| x.abs_diff(**y) > 1);
+    assert_eq!(far.count(), 0, "{name}: colour");
+}
 /// Numbers of three digits in base 16.
 fn numbers(text: &Value) -> Vec<u32> {
     let text = text.as_str().unwrap();
@@ -158,28 +228,40 @@ fn the_stored_pictures_are_what_the_tracer_draws() {
     let doc: Value = serde_json::from_str(SCENES).unwrap();
     let side = |key: &str| doc[key].as_u64().unwrap() as u32;
     let (width, height, unit) = (side("width"), side("height"), doc["unit"].as_f64().unwrap());
+    let frames = doc["frames"].as_array().unwrap();
+    let blessed = std::env::var_os("THIS_3D_BLESS").is_some();
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(STORED).unwrap()).unwrap();
+    let stored = stored["frames"].as_array().unwrap();
+    if !blessed {
+        assert_eq!(stored.len(), frames.len());
+        // The middle of each pixel first, by itself: what is drawn otherwise is told by that, eighty times as soon.
+        for (frame, then) in frames.iter().zip(stored) {
+            let name = &frame["name"];
+            assert_eq!(*name, then["name"]);
+            let (scenes, rays) = pictures(frame);
+            let size = [width, height];
+            let now = draw(&mut Renderer::default(), &scenes, size, [0, 0], rays);
+            let ids: String = now.ids.iter().map(|id| format!("{id:02x}")).collect();
+            assert_eq!(ids, then["ids"], "{name}: surfaces");
+            let colour = now.colour.iter().flatten().map(|v| counted(*v, unit));
+            same_colour(name, &colour.collect::<Vec<_>>(), &then["colour"]);
+        }
+    }
     let drawn: Vec<Value> = std::thread::scope(|scope| {
-        let frames = doc["frames"].as_array().unwrap();
         let works: Vec<_> = frames
             .iter()
             .map(|frame| scope.spawn(move || told(frame, width, height, unit)))
             .collect();
         works.into_iter().map(|w| w.join().unwrap()).collect()
     });
-    if std::env::var_os("THIS_3D_BLESS").is_some() {
+    if blessed {
         let text = json!({"width": width, "height": height, "unit": unit, "frames": drawn});
         std::fs::write(STORED, text.to_string() + "\n").unwrap();
         return;
     }
-    let stored: Value = serde_json::from_str(&std::fs::read_to_string(STORED).unwrap()).unwrap();
-    assert_eq!(stored["frames"].as_array().unwrap().len(), drawn.len());
-    for (now, then) in drawn.iter().zip(stored["frames"].as_array().unwrap()) {
-        assert_eq!(now["name"], then["name"]);
+    for (now, then) in drawn.iter().zip(stored) {
         assert_eq!(now["ids"], then["ids"], "{}: surfaces", now["name"]);
-        let [a, b] = [now, then].map(|frame| numbers(&frame["colour"]));
-        assert_eq!(a.len(), b.len());
-        let far = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 1);
-        assert_eq!(far.count(), 0, "{}: colour", now["name"]);
+        same_colour(&now["name"], &numbers(&now["colour"]), &then["colour"]);
         for part in ["edges", "wide"] {
             let [a, b] = [now, then].map(|frame| numbers(&frame[part]).len());
             assert_eq!(a, b, "{}: {part}", now["name"]);

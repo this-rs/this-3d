@@ -16,10 +16,11 @@ pub struct ColorRenderer {
     raw: Option<(Frame, f64)>,
     trail: Vec<DVec3>,
     seconds: f64,
+    memory: crate::layers::Memory,
 }
 
 impl ColorRenderer {
-    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it.
+    /// The moment that the pictures to come are of, in seconds: a `grain` changes with it, and so do most `effects`.
     pub fn set_time(&mut self, seconds: f64) -> Result<(), String> {
         if !seconds.is_finite() {
             return Err("expected a time in seconds".into());
@@ -83,7 +84,8 @@ impl ColorRenderer {
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let scene = Scene::parse_with_assets(source, &mut self.meshes, assets)?;
+        let mut scene = Scene::parse_with_assets(source, &mut self.meshes, assets)?;
+        scene.moment(self.seconds, &mut self.memory);
         let n = (width * height) as usize;
         let layout = (width, height, samples);
         let dirty = self
@@ -91,7 +93,15 @@ impl ColorRenderer {
             .as_ref()
             // Under a finish it is light that is kept, and bytes without.
             .filter(|_| self.layout == layout && self.raw.is_some() == scene.post.draws())
-            .and_then(|old| damage(old, &scene));
+            .and_then(|old| damage(old, &scene))
+            // An effect is over what is around it, and changes by itself: it is all looked at again, or it is the same.
+            .filter(|dirty| {
+                let old = self.prior.as_ref();
+                old.is_some_and(|old| {
+                    old.crossed.none() && scene.crossed.none()
+                        || *dirty == EMPTY && scene.goes_through_the_same(old)
+                })
+            });
         self.traced = 0;
         if dirty == Some(EMPTY) {
             // A trail fades from a picture to the next, and a grain from a moment to the next.
@@ -139,12 +149,9 @@ impl ColorRenderer {
             let mut secondary = false;
             let mut sample = |[dx, dy]: [f64; 2], k: u32| {
                 let (ray, _, hit) = scene.primary((x - cx) + dx, (cy - y) + dy, view);
-                let Some(hit) = hit else {
-                    return scene.air.sky.light(ray.direction);
-                };
-                secondary |= scene.relies(hit.object);
+                secondary |= hit.is_some_and(|hit| scene.relies(hit.object));
                 let at = [i as u32 % width, i as u32 / width];
-                scene.shade(ray, hit, [at[0], at[1], k], || {
+                scene.sees(ray, hit, [at[0], at[1], k], || {
                     scene.beside((x - cx) + dx, (cy - y) + dy, at, view)
                 })
             };

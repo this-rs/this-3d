@@ -9,6 +9,7 @@
 use crate::{
     air::{Sky, Thickness, Tone},
     facets,
+    layers::{Item, Kind, Memory},
     scene::{Geometry, Light, Object, Scene, Shape, Skin, Surface},
     texture::{SIZE, Texels},
     tree, validate_canvas,
@@ -18,11 +19,12 @@ use std::{fmt::Write, sync::Arc};
 
 /// Texels of a row of numbers.
 const WIDE: usize = 1024;
-/// Texels of a solid, of a triangle, of a matter and of a lamp.
+/// Texels of a solid, of a triangle, of a matter, of a lamp and of something that a ray goes through.
 const SOLID: usize = 7;
 const PIECE: usize = 9;
 const MATTER: usize = 8;
 const LAMP: usize = 4;
+const LAYER: usize = 4;
 /// Further from the root than this, the tree of a mesh would not fit in what a ray keeps in mind.
 const DEEP: usize = 30;
 
@@ -58,6 +60,12 @@ fn air(name: &str) -> &'static str {
 }
 fn after(name: &str) -> &'static str {
     glsl(include_str!("../../../web/src/finish-shader.js"), name)
+}
+fn effects() -> &'static str {
+    glsl(
+        include_str!("../../../web/src/effects-shader.js"),
+        "EFFECTS",
+    )
 }
 /// The light of a background of one colour, for the maps of what it sends from all around.
 const PLAIN: &str =
@@ -219,20 +227,44 @@ pub struct GpuScene {
     from: [i32; 4],
     clear: i32,
     many: [i32; 3],
+    /// Where what a ray goes through starts, the tree over it, for rays that were turned, how much of it there is, and the tree
+    /// over what of it is no square that faces the picture.
+    over: [i32; 4],
+    /// Where the places of the picture start that say which of these squares are there, and how many places there are.
+    places: [i32; 3],
 }
+/// Where the nodes that leave a trail have been, from a picture to the next.
+#[derive(Default)]
+pub struct Places(Memory);
 
 impl GpuScene {
-    /// Validate through the Rust parser, then refuse what this path would draw otherwise.
+    /// Validate through the Rust parser, then refuse what this path would draw otherwise. Its effects are what they are at the
+    /// start of time.
     pub fn parse(source: &str, width: u32, height: u32, samples: u32) -> Result<Self, String> {
+        Self::at(source, width, height, samples, 0., &mut Places::default())
+    }
+    /// The same at a moment, in seconds. A trail finds in `places` where its node has been, and leaves there where it is.
+    pub fn at(
+        source: &str,
+        width: u32,
+        height: u32,
+        samples: u32,
+        seconds: f64,
+        places: &mut Places,
+    ) -> Result<Self, String> {
         validate_canvas(width, height)?;
         if !matches!(samples, 1 | 4) {
             return Err("samples must be 1 or 4".into());
         }
-        let scene = Scene::parse(source)?;
+        if !seconds.is_finite() {
+            return Err("expected a time in seconds".into());
+        }
+        let mut scene = Scene::parse(source)?;
         let gathers = |l: &Light| matches!(l, Light::Directional { caustics: true, .. });
         if scene.lights.iter().any(gathers) {
             return Err("WebGL optics does not gather the light of clear bodies (shadow.caustics); use the CPU tracer".into());
         }
+        scene.moment(seconds, &mut places.0);
         Ok(Self::write(scene, width, height, samples))
     }
 
@@ -254,25 +286,32 @@ impl GpuScene {
         let mut matters: Vec<(Surface, u32)> = Vec::new();
         let mut said = Vec::new();
         let mut cut: Vec<(Geometry, usize)> = Vec::new();
-        let first = solids.take(SOLID * scene.objects.len());
-        for (k, o) in scene.objects.iter().enumerate() {
-            let skin = o.surface.skin.map(|k| &scene.skins[usize::from(k)]);
-            let known = matters
-                .iter()
-                .position(|(surface, _)| *surface == o.surface);
-            let number = known.unwrap_or_else(|| {
-                let (rows, flags) = matter(&o.surface, skin, &mut layer);
-                matters.push((o.surface, flags));
-                said.extend(rows);
-                matters.len() - 1
-            });
-            let mut flags = matters[number].1;
-            for (flag, on) in [
-                (CASTS, o.casts),
-                (RECEIVES, o.receives),
-                (UPRIGHT, o.upright),
-            ] {
-                flags |= if on { flag } else { 0 };
+        // The shell that a rim is seen on is a shape like the others, and no solid.
+        let shells: Vec<_> = (scene.effects.iter())
+            .filter_map(|effect| match &effect.kind {
+                Kind::Rim { shell, .. } => Some(&**shell),
+                _ => None,
+            })
+            .collect();
+        let count = scene.objects.len();
+        let first = solids.take(SOLID * (count + shells.len()));
+        for (k, o) in scene.objects.iter().chain(shells).enumerate() {
+            let (mut number, mut flags) = (0, if o.upright { UPRIGHT } else { 0 });
+            if k < count {
+                let skin = o.surface.skin.map(|k| &scene.skins[usize::from(k)]);
+                let known = matters
+                    .iter()
+                    .position(|(surface, _)| *surface == o.surface);
+                number = known.unwrap_or_else(|| {
+                    let (rows, flags) = matter(&o.surface, skin, &mut layer);
+                    matters.push((o.surface, flags));
+                    said.extend(rows);
+                    matters.len() - 1
+                });
+                flags |= matters[number].1;
+                for (flag, on) in [(CASTS, o.casts), (RECEIVES, o.receives)] {
+                    flags |= if on { flag } else { 0 };
+                }
             }
             let root = o.mesh.as_ref().map_or(0, |mesh| {
                 let known = cut.iter().find(|(kept, _)| kept.shares(mesh));
@@ -305,7 +344,7 @@ impl GpuScene {
             let listed = std::array::from_fn(|e| row.get(e).map_or(-1., |&i| i as f64));
             solids.put(clear + k, listed);
         }
-        let boxes: Vec<_> = scene.objects.iter().map(bounds).collect();
+        let boxes: Vec<_> = scene.objects.iter().map(Object::bounds).collect();
         let (nodes, order) = tree::shallow(&boxes, 1, DEEP);
         let over = solids.tree(&nodes, |_, items| items[0] as usize, &order);
         let mut list = |rows: Vec<[f64; 4]>| {
@@ -319,6 +358,10 @@ impl GpuScene {
             list(said),
             list(scene.lights.iter().flat_map(lamp).collect()),
         );
+        // A metal and a clear body send rays another way.
+        let turns = !scene.media.is_empty() || matters.iter().any(|(m, _)| m.metal > 0.);
+        let through = layers(&mut solids, &scene, turns);
+        let places = placed(&mut solids, &scene, [width, height]);
         let mut defines = format!("#define RA_FACETS {}\n", scene.facets);
         let has = |shape: Shape| scene.objects.iter().any(|o| o.shape == shape);
         for (name, on) in [
@@ -330,6 +373,11 @@ impl GpuScene {
             ("RA_FOG", scene.air.fog.is_some()),
             ("RA_AROUND", scene.around.is_some()),
             ("RA_LIGHT", scene.post.draws()),
+            ("RA_LAYERS", !scene.kinds.is_empty()),
+            ("RA_WATERS", scene.kinds.contains("water")),
+            ("RA_MISTS", scene.kinds.contains("volume")),
+            ("RA_SHELLS", scene.kinds.contains("glow")),
+            ("RA_SQUARES", squared(&scene)),
         ] {
             if on {
                 writeln!(defines, "#define {name}").expect("a string");
@@ -342,7 +390,9 @@ impl GpuScene {
             defines,
             from: [first, over, said, lit].map(|at| at as i32),
             clear: clear as i32,
-            many: [scene.objects.len(), scene.media.len(), scene.lights.len()].map(|n| n as i32),
+            many: [count, scene.media.len(), scene.lights.len()].map(|n| n as i32),
+            over: through.map(|n| n as i32),
+            places: places.map(|n| n as i32),
             solids: solids.whole(),
             meshes: meshes.whole(),
             patterns,
@@ -375,10 +425,12 @@ impl GpuScene {
             ""
         };
         let screen = if self.finished() { "" } else { after("SCREEN") };
+        let through = if self.layered() { effects() } else { "" };
         [
             view("HEAD"),
             &self.defines,
             self.sky(),
+            through,
             law(),
             around,
             screen,
@@ -387,6 +439,10 @@ impl GpuScene {
         .concat()
     }
 
+    /// Whether a ray may go through something.
+    fn layered(&self) -> bool {
+        !self.scene.kinds.is_empty()
+    }
     /// Whether its picture is light, in a target with a depth of its own, that [`finishes`](Self::finishes) lead to the canvas.
     pub fn finished(&self) -> bool {
         self.scene.post.draws()
@@ -533,6 +589,8 @@ impl GpuScene {
         let whole = vec![[0, 0, self.width as i32, self.height as i32]];
         if let Some(old) = previous
             && (old.width, old.height, old.samples) == (self.width, self.height, self.samples)
+            // What a ray goes through is over all that is around it.
+            && self.scene.goes_through_the_same(&old.scene)
         {
             let regions = crate::scissor::regions(&old.scene, &self.scene, self.width, self.height);
             let (post, was) = (&self.scene.post, &old.scene.post);
@@ -576,6 +634,13 @@ impl GpuScene {
             send("raClear", Int(self.clear));
             let even: Vec<_> = (0..s.facets).flat_map(facets::even).collect();
             send("raEven", Words(&even));
+        }
+        if self.layered() {
+            send("raOver", Ints(&self.over));
+            send("raMoment", Float(s.crossed.time as f32));
+        }
+        if squared(s) {
+            send("raPlaces", Ints(&self.places));
         }
         for (name, axis) in [
             ("raEye", c.eye),
@@ -680,18 +745,6 @@ impl Around<'_> {
     }
 }
 
-/// The corners of the box, along the axes of the world, that holds an object.
-fn bounds(o: &Object) -> (V, V) {
-    let half = if o.shape == Shape::Plane {
-        o.half * V::new(1., 0., 1.)
-    } else {
-        o.half
-    };
-    let axes = [V::X, V::Y, V::Z].map(|axis| o.rotate(axis).abs() * axis.dot(half));
-    let wide = axes[0] + axes[1] + axes[2];
-    (o.position - wide, o.position + wide)
-}
-
 /// The triangles of a mesh, in the order of the leaves of its tree: where that starts.
 fn pieces(out: &mut Sheet, mesh: &Geometry) -> usize {
     let (nodes, order) = mesh.tree(DEEP);
@@ -764,6 +817,216 @@ fn matter(
     (rows, flags)
 }
 
+/// Whether some of what a ray may go through are squares that face the picture.
+fn squared(scene: &Scene) -> bool {
+    ["particles", "billboards"].map(|kind| scene.kinds.contains(kind)) != [false; 2]
+}
+/// In how many places a picture is parted, across and up, and how much wider a square is taken for than it is, in them.
+const PARTS: [usize; 2] = [32, 18];
+const AROUND: f64 = 0.02;
+/// The squares that a ray may go through on its way from the eye, by where it is in the picture, as a page writes them: for each
+/// place, two in a texel, where its list starts and how long that is; then the lists, four numbers in a texel, each from the
+/// nearest on. Of two that are as far the later one comes first.
+fn placed(out: &mut Sheet, scene: &Scene, [width, height]: [u32; 2]) -> [usize; 3] {
+    let camera = &scene.camera;
+    let square = |(k, (_, item)): (usize, &(usize, Item))| match item {
+        Item::Square { at, half, .. } => {
+            let from = *at - camera.eye;
+            let axes = [camera.right, camera.up, camera.forward];
+            Some((k, axes.map(|axis| from.dot(axis)), *half))
+        }
+        _ => None,
+    };
+    let all = scene.crossed.items.iter().enumerate();
+    let mut squares: Vec<_> = all.filter_map(square).collect();
+    if squares.is_empty() {
+        return [0, 1, 1];
+    }
+    squares.sort_by(|(a, p, _), (b, q, _)| (p[2] as f32).total_cmp(&(q[2] as f32)).then(b.cmp(a)));
+    let [across, up] = PARTS;
+    let mut lists = vec![Vec::new(); across * up];
+    let wide = f64::from(width) / f64::from(height);
+    let spread = |middle: f64, half: f64, count: usize| {
+        let at = |place: f64| (place + 1.) / 2. * count as f64;
+        let low = (at(middle - half) - AROUND).floor().max(0.) as usize;
+        let high = (at(middle + half) + AROUND).floor();
+        low..((high + 1.).clamp(0., count as f64) as usize)
+    };
+    for (k, [x, y, depth], [w, h]) in squares {
+        if depth < camera.near {
+            continue;
+        }
+        // Half of what is seen from side to side there, in metres.
+        let tall = camera.ortho.map_or(depth * camera.tan, |[_, tall]| {
+            tall * camera.fit(width, height)
+        });
+        for j in spread(y / tall, h / tall, up) {
+            for i in spread(x / (tall * wide), w / (tall * wide), across) {
+                lists[across * j + i].push(k as f64);
+            }
+        }
+    }
+    let first = out.take(lists.len() / 2);
+    let from = out.take(lists.iter().map(Vec::len).sum::<usize>().div_ceil(4));
+    let mut start = 4 * from;
+    for (k, pair) in lists.chunks(2).enumerate() {
+        let [a, b] = [pair[0].len(), pair[1].len()];
+        let told = [start, a, start + a, b];
+        out.put(first + k, told.map(|n| n as f64));
+        start += a + b;
+    }
+    for (k, some) in lists.concat().chunks(4).enumerate() {
+        let number = |c: usize| some.get(c).copied().unwrap_or(0.);
+        out.put(from + k, [0, 1, 2, 3].map(number));
+    }
+    [first, across, up]
+}
+
+/// What a ray goes through, four texels each, then what of water and of mist does not fit there, the tree over all but the
+/// squares that face the picture, and that over it all, where rays are turned: where that starts, where the last tree does, or
+/// zero, how much of it there is, and where the other tree does.
+fn layers(out: &mut Sheet, scene: &Scene, turns: bool) -> [usize; 4] {
+    const ADDS: u32 = 8;
+    let row = |v: V, w: f64| [v.x, v.y, v.z, w];
+    let crossed = &scene.crossed;
+    let first = out.take(LAYER * crossed.items.len());
+    let (mut parts, mut shell) = (Vec::new(), scene.objects.len());
+    for (k, (of, item)) in crossed.items.iter().enumerate() {
+        let effect = &scene.effects[*of];
+        let says =
+            |kind: u32, mark: u32| f64::from(kind + if effect.adds { ADDS } else { 0 } + 16 * mark);
+        let at = first + LAYER * k;
+        // The way from the world to its frame, and where the middle of that is.
+        let into = || {
+            let (back, middle) = (effect.frame.matrix3.inverse(), effect.frame.translation);
+            (0..3)
+                .map(|k| row(back.row(k), middle[k]))
+                .collect::<Vec<_>>()
+        };
+        let rows = match item {
+            &Item::Square {
+                at,
+                half,
+                mark,
+                seed,
+                light,
+                share,
+            } => [
+                row(at, says(0, mark as u32)),
+                [half[0], half[1], 0., seed],
+                [0.; 4],
+                row(light, share),
+            ],
+            &Item::Laid {
+                at,
+                across,
+                up,
+                mark,
+                seed,
+                light,
+                share,
+                ..
+            } => [
+                row(at, says(1, mark as u32)),
+                row(across, seed),
+                row(up, 0.),
+                row(light, share),
+            ],
+            Item::Piece {
+                corners: [a, b, c],
+                fades,
+            } => {
+                let left = *fades * effect.opacity;
+                [
+                    row(*a, says(2, 0)),
+                    row(*b, left.x),
+                    row(*c, left.y),
+                    row(effect.color, left.z),
+                ]
+            }
+            Item::Sea { .. } => {
+                let Kind::Water(sea) = &effect.kind else {
+                    continue;
+                };
+                let axes = effect.frame.matrix3;
+                let each = |k: usize| V::from_array(sea.waves.map(|w| w[k]));
+                let turned =
+                    V::from_array(sea.waves.each_ref().map(|w| sea.turned(w, crossed.time)));
+                let mut rows = into();
+                rows.extend([
+                    row(axes.x_axis, sea.size[0]),
+                    row(axes.y_axis, sea.size[1]),
+                    row(axes.z_axis, f64::from(sea.segments)),
+                    row(each(0), sea.depth),
+                    row(each(1), sea.opacity),
+                    row(each(2), sea.foam),
+                    row(turned, sea.tall),
+                ]);
+                rows.extend([sea.color, sea.deep, sea.sky, sea.horizon].map(|c| row(c, 0.)));
+                parts.push((at, 3., rows));
+                continue;
+            }
+            Item::Mist { .. } => {
+                let Kind::Mist(mist) = &effect.kind else {
+                    continue;
+                };
+                let mut rows = into();
+                rows.extend([
+                    row(mist.half, mist.dense),
+                    row(mist.light, mist.noise),
+                    row(effect.color, mist.shafts),
+                    [mist.seed, 0., 0., 0.],
+                ]);
+                parts.push((at, 4., rows));
+                continue;
+            }
+            Item::Rim => {
+                let Kind::Rim {
+                    strength, power, ..
+                } = &effect.kind
+                else {
+                    continue;
+                };
+                shell += 1;
+                [
+                    [(shell - 1) as f64, 0., 0., says(5, 0)],
+                    [*strength, *power, 0., 0.],
+                    [0.; 4],
+                    row(effect.color, 1.),
+                ]
+            }
+        };
+        for (k, texel) in rows.into_iter().enumerate() {
+            out.put(at + k, texel);
+        }
+    }
+    for (at, kind, rows) in parts {
+        let part = out.take(rows.len());
+        out.put(at, [part as f64, 0., 0., kind]);
+        for (k, texel) in rows.into_iter().enumerate() {
+            out.put(part + k, texel);
+        }
+    }
+    let (count, square) = (crossed.items.len(), |k: &usize| {
+        matches!(crossed.items[*k].1, Item::Square { .. })
+    });
+    let mut over = |some: Vec<usize>| {
+        if some.is_empty() {
+            return 0;
+        }
+        let bounds: Vec<_> = some.iter().map(|k| crossed.bounds[*k]).collect();
+        let (nodes, order) = tree::shallow(&bounds, 1, DEEP);
+        out.tree(&nodes, |_, items| some[items[0] as usize], &order)
+    };
+    let rest = over((0..count).filter(|k| !square(k)).collect());
+    let all = match turns {
+        true if (0..count).any(|k| square(&k)) => over((0..count).collect()),
+        true => rest,
+        false => 0,
+    };
+    [first, all, count, rest]
+}
+
 /// A lamp: its kind and its shadow, where it is, its light, where it looks.
 fn lamp(light: &Light) -> [[f64; 4]; LAMP] {
     let row = |v: V, w: f64| [v.x, v.y, v.z, w];
@@ -832,8 +1095,110 @@ mod tests {
     fn of(scene: &Value) -> GpuScene {
         GpuScene::parse(&scene.to_string(), 48, 36, 1).unwrap()
     }
+    /// One of those scenes at its moment, past the places that one of its nodes was in before.
+    fn at(name: &str) -> GpuScene {
+        let doc: Value = serde_json::from_str(SCENES).unwrap();
+        let frames = doc["frames"].as_array().unwrap();
+        let frame = frames.iter().find(|f| f["name"] == name).expect("a scene");
+        let (scene, time) = (&frame["scene"], frame["time"].as_f64().unwrap_or(0.));
+        let mut places = Places::default();
+        let mut draw = |scene: &Value, time| {
+            GpuScene::at(&scene.to_string(), 48, 36, 1, time, &mut places).unwrap()
+        };
+        let steps = match &frame["before"] {
+            Value::Null => vec![],
+            Value::Array(steps) => steps.clone(),
+            step => vec![step.clone()],
+        };
+        for step in &steps {
+            let mut was = scene.clone();
+            let nodes = was["nodes"].as_array_mut().unwrap();
+            let moved = nodes.iter_mut().find(|n| n["id"] == step["id"]).unwrap();
+            moved["position"] = step["position"].clone();
+            draw(&was, step["time"].as_f64().unwrap_or(time));
+        }
+        draw(scene, time)
+    }
     fn texel(data: &[f32], at: usize) -> [f32; 4] {
         std::array::from_fn(|k| data[4 * at + k])
+    }
+
+    /// By trying them all, against those that a page of a graphics processor would be told.
+    #[test]
+    fn a_place_of_the_picture_has_the_squares_that_are_there_from_the_nearest_on() {
+        let mut seed = 7_u64;
+        let mut between = |a: f64, b: f64| {
+            seed = seed * 48271 % 2147483647;
+            a + (b - a) * seed as f64 / 2147483647.
+        };
+        let level = |[left, right, bottom, top]: [i32; 4]| {
+            json!({"kind": "orthographic", "position": [0, 0, 5], "target": [0, 0, 0],
+                "left": left, "right": right, "bottom": bottom, "top": top})
+        };
+        for camera in [
+            json!({"position": [0, 0, 5], "target": [0, 0, 0], "fov": 50, "near": 0.5}),
+            json!({"position": [3, 2, 4], "target": [0, 0.5, 0], "fov": 75}),
+            // One that is as wide as it says and higher, and one that is as high as it says and wider.
+            level([-1, 4, 0, 1]),
+            level([-1, 2, -1, 3]),
+        ] {
+            // Some before the eye and behind it, and some as far as others.
+            let mut sign = |k: usize| {
+                let size = if k.is_multiple_of(32) {
+                    6.
+                } else {
+                    between(0.02, 1.)
+                };
+                let far = between(-6., 6.);
+                let far = if k.is_multiple_of(3) {
+                    far.round()
+                } else {
+                    far
+                };
+                let at = [between(-5., 5.), between(-4., 4.), far];
+                json!({"id": format!("s{k}"), "kind": "billboards", "icon": "star", "size": size, "position": at})
+            };
+            let signs: Vec<_> = (0..64).map(&mut sign).collect();
+            let doc = json!({"version": "2", "camera": camera, "effects": signs,
+                "nodes": [{"id": "a", "primitive": {"kind": "box"}}]});
+            let scene = GpuScene::parse(&doc.to_string(), 160, 100, 1).unwrap();
+            let (camera, items) = (&scene.scene.camera, &scene.scene.crossed.items);
+            let [first, across, up] = scene.places.map(|at| at as usize);
+            let number = |at: usize| scene.solids.0[at] as usize;
+            let tall = camera
+                .ortho
+                .map_or(camera.tan, |[_, tall]| tall * camera.fit(160, 100));
+            let mut met = 0;
+            for _ in 0..1000 {
+                let [x, y] = [0; 2].map(|_| between(-1., 1.));
+                let aside = camera.right * (x * tall * 1.6) + camera.up * (y * tall);
+                let (from, along) = match camera.ortho {
+                    Some(_) => (camera.eye + aside, camera.forward),
+                    None => (camera.eye, camera.forward + aside),
+                };
+                let mut through = Vec::new();
+                for (k, (_, item)) in items.iter().enumerate() {
+                    let Item::Square { at, half, .. } = item else {
+                        unreachable!("only signs are there")
+                    };
+                    let far = (*at - from).dot(camera.forward);
+                    let on = from + along * far - *at;
+                    let within = [on.dot(camera.right), on.dot(camera.up)];
+                    if far >= camera.near && (0..2).all(|c| within[c].abs() <= half[c]) {
+                        through.push((k, far as f32));
+                    }
+                }
+                through.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+                let place = |along: f64, count: usize| ((along + 1.) / 2. * count as f64) as usize;
+                let told = 4 * first + 2 * (across * place(y, up) + place(x, across));
+                let mut list = (0..number(told + 1)).map(|k| number(number(told) + k));
+                for (k, _) in &through {
+                    assert!(list.any(|other| other == *k), "{k} of {through:?}");
+                }
+                met += through.len();
+            }
+            assert!(met > 300, "{met}");
+        }
     }
 
     #[test]
@@ -841,13 +1206,25 @@ mod tests {
         let page: Value = serde_json::from_str(PAGE).unwrap();
         for told in page["scenes"].as_array().unwrap() {
             let name = told["name"].as_str().unwrap();
-            let scene = of(&named(name));
+            let scene = at(name);
             let row = |v: &Value| -> [f64; 4] { std::array::from_fn(|k| v[k].as_f64().unwrap()) };
             let [solids, _, matters, lamps] = scene.from.map(|at| at as usize);
-            for (kind, first) in [("solids", solids), ("matters", matters), ("lamps", lamps)] {
+            let [through, tree, count, rest] = scene.over.map(|at| at as usize);
+            let parts = through + LAYER * count;
+            let lists = [
+                ("solids", solids, scene.clear as usize - solids),
+                ("matters", matters, lamps - matters),
+                ("lamps", lamps, LAMP * scene.many[2] as usize),
+                ("layers", through, LAYER * count),
+                ("parts", parts, rest.saturating_sub(parts)),
+            ];
+            for (kind, first, many) in lists {
                 let rows = told[kind].as_array().unwrap();
                 for (k, theirs) in rows.iter().map(row).enumerate() {
-                    let ours = texel(&scene.solids.0, first + k).map(f64::from);
+                    let mut ours = texel(&scene.solids.0, first + k).map(f64::from);
+                    if kind == "layers" && k % LAYER == 0 && [3., 4.].contains(&ours[3]) {
+                        ours[0] -= through as f64;
+                    }
                     // Which triangles are under a tree is each one's own: a mesh is told apart by where that starts.
                     let tree = kind == "solids" && k % SOLID == 3;
                     for c in 0..if tree { 3 } else { 4 } {
@@ -858,11 +1235,6 @@ mod tests {
                         );
                     }
                 }
-                let many = match kind {
-                    "solids" => SOLID * scene.many[0] as usize,
-                    "matters" => lamps - matters,
-                    _ => LAMP * scene.many[2] as usize,
-                };
                 assert_eq!(rows.len(), many, "{name}, {kind}");
             }
             let clear: Vec<_> = (0..scene.many[1] as usize)
@@ -871,10 +1243,39 @@ mod tests {
             let theirs = told["clear"].as_array().unwrap();
             let theirs: Vec<_> = theirs.iter().map(|k| k.as_f64().unwrap()).collect();
             assert_eq!(clear, theirs, "{name}");
+            assert_eq!(told["turns"], tree > 0, "{name}");
+            // Which squares are in each place of the picture.
+            let [first, across, up] = scene.places.map(|at| at as usize);
+            let numbers_at = |at: usize| scene.solids.0[at] as usize;
+            let list = |k: usize| {
+                let [from, many] = [0, 1].map(|c| numbers_at(4 * first + 2 * k + c));
+                (from..from + many).map(numbers_at).collect::<Vec<_>>()
+            };
+            let ours: Vec<_> = (0..if first > 0 { across * up } else { 0 })
+                .map(list)
+                .collect();
+            let runs = told["places"].as_array().unwrap().iter();
+            let theirs: Vec<_> = runs
+                .flat_map(|run| {
+                    let run: Vec<usize> = serde_json::from_value(run.clone()).unwrap();
+                    vec![run[1..].to_vec(); run[0]]
+                })
+                .collect();
+            assert_eq!(ours, theirs, "{name}: places");
             let has = |name: &str| scene.defines.contains(&format!("#define {name}\n"));
             let features = told["features"].as_str().unwrap();
             let features: BTreeSet<_> = features.split_whitespace().collect();
-            for name in ["RA_MESHES", "RA_ARROWS", "RA_PATTERNS", "RA_CLEAR"] {
+            for name in [
+                "RA_MESHES",
+                "RA_ARROWS",
+                "RA_PATTERNS",
+                "RA_CLEAR",
+                "RA_LAYERS",
+                "RA_WATERS",
+                "RA_MISTS",
+                "RA_SHELLS",
+                "RA_SQUARES",
+            ] {
                 assert_eq!(has(name), features.contains(name), "{name}");
             }
             // A view of it is told the same, by the same names; where each list starts is each one's own.
@@ -882,7 +1283,8 @@ mod tests {
             scene.uniforms(|name, value| {
                 ours.insert(name.to_owned(), numbers(value));
             });
-            ours.retain(|name, _| name != "raFrom" && name != "raClear");
+            let apart = ["raFrom", "raClear", "raOver", "raPlaces"];
+            ours.retain(|name, _| !apart.contains(&name.as_str()));
             let theirs: Vec<(String, Vec<f64>)> =
                 serde_json::from_value(told["uniforms"].clone()).unwrap();
             let names: BTreeSet<_> = theirs.iter().map(|(name, _)| name).collect();

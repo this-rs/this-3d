@@ -78,6 +78,11 @@ test('Three draws every primitive at the contract extents, pivot, axes, normals 
           ok(uvs&&uvs.every(v=>v>=-slack-1e-6&&v<=1+slack+1e-6),name+' UVs within 0..1');
           if(slack)ok(near(Math.max(...uvs),1+slack,1e-6)&&near(Math.min(...uvs),-slack,1e-6),name+': the pole overshoot is measured, not a tolerance');
           ok(Math.max(...uvs)>.99&&Math.min(...uvs)<.01,name+' UVs span the unit square');
+        }else{
+          // Its foot and the back of its head look down, its shaft aside, its head aside and up: nothing is round where they meet.
+          const [wide,half_]=half,leans=wide/Math.hypot(wide,.66*half_),ups=normals.filter((_,k)=>k%3===1);
+          ok(ups.every(y=>[-1,0,leans].some(told=>near(y,told,1e-6))),name+' sides look their own way');
+          ok([-1,0,leans].every(told=>ups.some(y=>near(y,told,1e-6))),name+' has each of its sides');
         }
       });
     }finally{built.dispose();}

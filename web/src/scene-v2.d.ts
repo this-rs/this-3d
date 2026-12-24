@@ -49,19 +49,18 @@ export type MountedSceneOptions=SceneQualityOptions&{overlay?:HTMLElement;orbit?
    * How far light is followed. `screen`, the default, is Three's own: a clear node has one thickness for the whole of it, and
    * shows nothing of the scene in its faces; a metal shows a sky and lamps only. `followed` leads the light through each clear
    * node, over pictures of the whole scene. `traced` follows it through the document itself, from every surface, as the Rust
-   * tracer does: what metals show, what stands behind a clear body and the edge of a shadow are the tracer's, to a byte. What a
-   * host adds to the scene, an asset or an effect is drawn by Three over that, and no ray sees it.
+   * tracer does: what metals show, what stands behind a clear body, the edge of a shadow and effects are the tracer's, to a
+   * byte. What a host adds to the scene, an asset or letters, is drawn by Three over that, and no ray sees it.
    */
   light?:'screen'|'followed'|'traced';
   /** With `followed` and `traced`, how many facets of a rough body a pixel looks through: a power of two up to 256. Default 16. */
   facets?:number;
-  /** How many places of a pixel are looked at: 4, the default, for smooth edges, or 1. The Rust tracer is asked for the same. */
+  /** How many places of a pixel are looked at: 4, the default, for smooth edges, or 1, whatever the canvas has served with before. The Rust tracer is asked for the same. */
   samples?:1|4};
 type Mounted={
   /** High quality defaults to the device pixel ratio clamped to 1–2. Pass 1 for exact physical dimensions. */
   resize(width:number,height:number,pixelRatio?:number):void;
-  /** Draws one frame. `time` (seconds) drives effects deterministically; default is time since mount. */
-  /** Time in seconds for stateless effects and grain; omitted uses elapsed time since mount. History-dependent post effects are not rewound. */
+  /** Draws one frame, as it is at `time`, in seconds: its effects and its grain. Without one, as long after the mount as it is. What a trail or a motion blur keeps of the frames before is not rewound. */
   render(time?:number):void;
   fit():boolean;
 };
