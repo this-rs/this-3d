@@ -51,7 +51,7 @@ export function readClusters(file) {
  */
 export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   // All surfaces in one buffer, after a table that says where each begins.
-  const files = surfaces.map(readClusters), table = new Uint32Array(files.length), deep = Math.max(0, ...files.map(({depth}) => depth));
+  const files = surfaces.map(readClusters), table = new Uint32Array(files.length);
   let words = files.length;
   files.forEach((file, k) => { table[k] = words; words += file.words.length; });
   const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, pages: 1 << 10, casts: 1 << 16, ...rooms};
@@ -261,7 +261,6 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
         compute.setBindGroup(0, shared);
         let last = null;
         pass.compute.forEach((step, i) => {
-          if (step.step >= deep) return;
           if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
           last = step.program;
           compute.setBindGroup(1, groups[turn][k][i]);

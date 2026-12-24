@@ -693,6 +693,16 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
         let Some(Alone { mut stage, .. }) = Alone::new(&given, [320, 180], rooms) else {
             return;
         };
+        // A tree is gone down without any room but that for where one begins: what there is too little of is things.
+        let things = [Thing {
+            surface: 0,
+            rows: ONE,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        }; 9];
+        let many = if name == "nodes" { 9 } else { 1 };
+        (stage.drawing).stand(&stage.device, &stage.queue, &things[..many]);
         let view = View {
             shadow: true,
             ..stage.view([1.4, 1., 2.2], [0.; 3])

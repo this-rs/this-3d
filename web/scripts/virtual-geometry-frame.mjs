@@ -6,8 +6,8 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
-/** How many steps down a tree there is a place for. */
-const DEEPEST = 12;
+/** How many steps down a tree there is a place for, and how often what a group left to others is taken up. */
+const DEEPEST = 12, TIMES = 2;
 /** Where a binding may begin. */
 const APART = 256;
 
@@ -22,25 +22,28 @@ const tally = (buffer, words) => {
   return {buffer, offset: (held.length - 1) * APART, size: 32};
 };
 const room = name => ({room: name});
-/** `x`, `y` and `z` of a dispatch, how many there are, where they are and how many there is room for, and whether it is late. */
-const count = (buffer, name, groups = [0, 1, 1], late = 0) =>
-  tally(buffer, [...groups, 0, name ? {first: name} : 0, name ? room(name) : 0, late, 0]);
+/**
+ * `x`, `y` and `z` of a dispatch, how many there are, where they are and how many there is room for, whether it is late, and whether
+ * nobody comes after it.
+ */
+const count = (buffer, name, {groups = [0, 1, 1], late = 0, last = 0} = {}) =>
+  tally(buffer, [...groups, 0, name ? {first: name} : 0, name ? room(name) : 0, late, last]);
 
 const passes = [];
 const steps = late => {
   // Those of even steps are in one buffer and those of odd ones in another, for none may be read and written at once.
   const name = k => k % 2 ? 'nodes, odd steps' : 'nodes, even steps', where = k => k % 2 ? 'odd' : 'even';
-  const from = late ? 1 : 0, to = DEEPEST + from;
-  return Array.from({length: to - from + 1}, (_, k) => count(where(k + from), name(k + from)));
+  const from = late ? 1 : 0;
+  return Array.from({length: TIMES + 1}, (_, k) => count(where(k + from), name(k + from), {last: Number(k + from === TIMES - 1)}));
 };
 const clusters = count('clusters', 'clusters');
 const off = {nodes: count('later nodes', 'nodes, later'), clusters: count('later clusters', 'clusters, later'),
-  never: count('never', null, [0, 0, 0], 1)};
-const chosen = [count('chosen', 'drawn', [64, 0, 1]), count('chosen', 'drawn, later', [64, 0, 1])];
+  never: count('never', null, {groups: [0, 0, 0], late: 1})};
+const chosen = ['drawn', 'drawn, later'].map(name => count('chosen', name, {groups: [64, 0, 1]}));
 const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, 0, room('triangles'), 0]));
 const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
 // The shadow goes down the same trees, with counts of its own, in the lists that the eye has done with.
-const castSteps = Array.from({length: DEEPEST + 1}, (_, k) => count(k % 2 ? 'cast, odd' : 'cast, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps'));
+const castSteps = Array.from({length: TIMES + 1}, (_, k) => count(k % 2 ? 'cast, odd' : 'cast, even', k % 2 ? 'nodes, odd steps' : 'nodes, even steps', {last: Number(k === TIMES - 1)}));
 const castClusters = count('cast, clusters', 'clusters'), casting = tally('casting', [64, 0, 1, 0, 0, room('casts'), 0, 0]);
 const freshPages = tally('fresh pages', [64, 0, 1, 0, 0, room('pages'), 0, 0]), book = {buffer: 'book'}, pages = {buffer: 'pages'}, casts = {buffer: 'casts'}, doubt = {buffer: 'doubt'}, atlas = {buffer: 'atlas'};
 const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
@@ -48,7 +51,7 @@ const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
 
 // The bindings of a program are those of its second group: `now`, `next`, `found`, `later` are what `cull.wgsl` calls them.
 const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
-  program: 'descend', step, indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
+  program: 'descend', indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
 const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
 const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts}});
 const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
@@ -75,7 +78,7 @@ passes.push(
     {program: 'take', groups: [24], binds: {0: book, 1: pages, 3: freshPages}}]},
   {name: 'shadow, choose', compute: [
     {program: 'stand_cast', times: 'things', by: 64, high: 12, binds: {0: lists_, 2: castSteps[0], 4: book, 6: doubt}},
-    ...castSteps.slice(0, -1).map((now, step) => ({program: 'descend_cast', step, indirect: now, binds: {0: lists_, 1: now, 2: castSteps[step + 1], 3: castClusters, 4: book, 6: doubt}})),
+    ...castSteps.slice(0, -1).map((now, step) => ({program: 'descend_cast', indirect: now, binds: {0: lists_, 1: now, 2: castSteps[step + 1], 3: castClusters, 4: book, 6: doubt}})),
     {program: 'choose_cast', indirect: castClusters, binds: {0: lists_, 1: castClusters, 2: casting, 4: book, 5: casts, 6: doubt}}]},
   {name: 'shadow, draw', compute: [
     {program: 'scrub', indirect: freshPages, binds: {2: pages, 3: atlas}},

@@ -7,7 +7,7 @@ struct Count {
   first: u32,
   room: u32,
   late: u32,
-  spare: u32,
+  last: u32,
 }
 struct Tally {
   x: atomic<u32>,
@@ -99,17 +99,17 @@ fn stand_cast(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 }
 
-@compute @workgroup_size(128)
-fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let index = group.x * NODES + local / 8u;
-  if (index >= min(now.many, now.room)) {
-    return;
-  }
-  let item = lists[now.first + index];
+// As in `cull.wgsl`: a group goes down by itself, and leaves to others what is more than enough.
+var<workgroup> left: array<vec2<u32>, 1360>;
+var<workgroup> top: atomic<u32>;
+var<workgroup> turn: vec2<u32>;
+const ENOUGH = 64u;
+
+fn look_into(item: vec2<u32>, child: u32, alone: bool) {
   let level = item.x >> 28u;
   let thing = item.x & THING;
   let mesh = mesh_of(things[thing].mesh);
-  let at = mesh.nodes + (item.y * 8u + local % 8u) * 12u;
+  let at = mesh.nodes + (item.y * 8u + child) * 12u;
   if (off_by(mesh.step, words[at + 3u]) * things[thing].scale <= texel_of(level)) {
     return;
   }
@@ -118,7 +118,11 @@ fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
   }
   let what = words[at + 7u];
   if ((what >> 31u) == 0u) {
-    go_on(vec2<u32>(item.x, what));
+    if (alone) {
+      left[atomicAdd(&top, 1u)] = vec2<u32>(item.x, what);
+    } else {
+      go_on(vec2<u32>(item.x, what));
+    }
     return;
   }
   let first = what & 0x7ffffffu;
@@ -132,6 +136,36 @@ fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
       }
     } else {
       atomicStore(&doubt, 1u);
+    }
+  }
+}
+@compute @workgroup_size(128)
+fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let index = group.x * NODES + local;
+  if (local < NODES && index < min(now.many, now.room)) {
+    left[local] = lists[now.first + index];
+    atomicAdd(&top, 1u);
+  }
+  loop {
+    workgroupBarrier();
+    if (local == 0u) {
+      let held = atomicLoad(&top);
+      let many = min(held, NODES);
+      turn = vec2<u32>(held - many, many);
+      atomicStore(&top, held - many);
+    }
+    let own = workgroupUniformLoad(&turn);
+    if (own.y == 0u) {
+      break;
+    }
+    let there = local / 8u < own.y;
+    var item = vec2<u32>(0u);
+    if (there) {
+      item = left[own.x + local / 8u];
+    }
+    workgroupBarrier();
+    if (there) {
+      look_into(item, local % 8u, now.last == 1u || own.x < ENOUGH);
     }
   }
 }

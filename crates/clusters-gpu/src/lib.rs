@@ -200,7 +200,6 @@ pub struct Drawing {
     /// The buffers that count: their name, where they are in what they begin with, and how long they are.
     begins: Vec<(String, u64, u64)>,
     screen: Option<Screen>,
-    deep: u64,
     fresh: bool,
     /// Whether other things stand there than in the last frame.
     anew: bool,
@@ -255,7 +254,7 @@ impl Drawing {
         let apart = whole(&frame["apart"]);
         // All surfaces in one buffer, after a table that says where each begins.
         let mut table = Vec::with_capacity(surfaces.len());
-        let (mut words, mut deep) = (surfaces.len() as u64, 0);
+        let mut words = surfaces.len() as u64;
         for (k, surface) in surfaces.iter().enumerate() {
             if surface.len() < 32 || surface[0] != MAGIC || surface[1] != EDITION {
                 return Err(Refused::File(k));
@@ -263,7 +262,6 @@ impl Drawing {
             if surface[11] > DEEPEST {
                 return Err(Refused::Deep(k));
             }
-            deep = deep.max(u64::from(surface[11]));
             table.push(words as u32);
             words += surface.len() as u64;
         }
@@ -411,7 +409,6 @@ impl Drawing {
             counts,
             begins,
             screen: None,
-            deep,
             fresh: true,
             anew: true,
             stood: Vec::new(),
@@ -705,9 +702,6 @@ impl Drawing {
                 });
                 compute.set_bind_group(0, &*shared, &[]);
                 for (step, group) in list(steps).iter().zip(groups) {
-                    if step.get("step").is_some_and(|k| whole(k) >= self.deep) {
-                        continue;
-                    }
                     let Pipeline::Compute(pipeline) =
                         &self.programs[text(&step["program"])].pipeline
                     else {
