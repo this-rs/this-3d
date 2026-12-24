@@ -21,6 +21,8 @@ jobs:
         run: |
           node scripts/check-capabilities.mjs
           node --test scripts/check-capabilities.test.mjs
+      - name: What the package gives by name, and a changelog that tells what goes
+        run: node scripts/check-surface.mjs
       - name: Engine backlog qualification snapshot
         run: |
           node scripts/check-engine-backlog-qualification.mjs
@@ -106,6 +108,8 @@ jobs:
       - run: node scripts/checkpoint-producer.mjs --check && node --test scripts/checkpoint-producer.test.mjs
       - run: npm ci --ignore-scripts && npm test && npm run example
         working-directory: web
+      - name: Every name that an entry declares is there when it is opened
+        run: node --test scripts/check-surface.test.mjs
       - name: Cost of capturing and restoring a world, against a budget fixed in advance
         run: node scripts/checkpoint-cost.mjs --budget
         working-directory: web
