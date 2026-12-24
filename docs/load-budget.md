@@ -59,6 +59,8 @@ Everything is authored or seeded: the same run twice ends in the same state.
   page ask. It is `unsupported` elsewhere, and not worked out from anything else.
 - **`interval`**, from a frame to the next, is told and **held to nothing**: a browser
   that hands out thirty frames a second says nothing of the graphics processor.
+- **`queued`**: what the graphics processor still had to draw when a load was closed, in
+  milliseconds. It is drawn before the next one is opened, which would wait for it.
 - **`held`**: heap, WebAssembly memory, worlds, and every WebGL object with its bytes.
   `resident` is what the system counts for all the processes of the browser.
 
