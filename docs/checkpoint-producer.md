@@ -12,6 +12,7 @@ is promised, even if an opaque snapshot can be decoded.
 | --- | --- | --- |
 | `producer` | Exact build fingerprint; candidates for deterministic continuation with identical host/environment | Default restore rejects every different producer before decoding |
 | `stateCodec` | Binding schema ABI + exact Rapier version and lock integrity; ability to read trusted committed state | Explicit migration only; requires identical codec or a reviewed legacy mapping |
+| `physics.seal` | The bytes of the rigid state and what binds them to the world are those that were written | [Damaged states](malformed-input.md) are refused; required of a checkpoint of this build, absent from earlier ones |
 | Numeric `stateCodec` | Numeric state ABI and exact model format, independent of the Rapier package | Explicit migration only; known legacy producer or same numeric codec |
 | Authored source/options/assets | Identity of the world and outer owner-specific state (clocks, field kernel, configuration) | Existing owner checks; neither producer nor codec overrides them |
 

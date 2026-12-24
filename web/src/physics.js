@@ -3,7 +3,7 @@ import {watchAgain} from './unwatched.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
   validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateAngularVelocity,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
-import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics} from './physics-checkpoint.js';
+import {assertPhysicsCheckpointProducer, bindCheckpoint, capturePhysics, readPhysicsCheckpoint} from './physics-checkpoint.js';
 import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
 import {createHeightFields} from './height-fields.js';
@@ -180,8 +180,12 @@ function assertRapierVersion() {
 // What a saved state is read into is given back as soon as a world is made of it: two kilobytes, each time that a client goes back
 // to correct what it foresaw. Rapier's own `restoreSnapshot` leaves them to the garbage collector.
 function restored(bytes){
-  const pipeline=new RAPIER.SerializationPipeline(), raw=pipeline.raw.deserializeAll(bytes);
-  try{return RAPIER.World.fromRaw(raw);}finally{raw?.free();pipeline.free();}
+  const pipeline=new RAPIER.SerializationPipeline();
+  try{
+    const raw=pipeline.raw.deserializeAll(bytes);
+    if(!raw)throw new TypeError('Damaged physics checkpoint: its bytes cannot be read');
+    try{return RAPIER.World.fromRaw(raw);}finally{raw.free();}
+  }finally{pipeline.free();}
 }
 
 /** Another size for the box of a collider. Rapier's own `setHalfExtents` never gives back the vector that it is handed. */
@@ -265,9 +269,8 @@ export class PhysicsWorld{
       // Check again after initialization and guard the direct JS constructor.
       assertPhysicsCheckpointProducer(checkpoint,migration?.token===migratedCheckpoint?migration.mode:undefined);
       assertRapierVersion();
-      const bytes=checkpoint.bytes;
-      if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
-      this.world=restored(bytes);
+      readPhysicsCheckpoint(checkpoint);
+      this.world=restored(checkpoint.bytes);
     }else this.world=new RAPIER.World(gravity);
     this.#fields=createHeightFields(this.world,RAPIER);
     this.#cylinders=createCylinderHold(this.world,RAPIER,this.#fields);
@@ -630,6 +633,7 @@ export class PhysicsWorld{
   }
   attachPetAtFeet(id,x,y,z,radius,halfHeight=.2){
     if(this.pets.has(id))throw new RangeError('Duplicate actor ID');
+    if(![x,y,z,radius,halfHeight].every(Number.isFinite)||radius<=0||halfHeight<0)throw new RangeError('Invalid actor place or size');
     const height=(.02+halfHeight)+radius;
     const body=this.world.createRigidBody(this.R.RigidBodyDesc.kinematicPositionBased().setTranslation(x,y+height,z));
     const collider=this.world.createCollider(this.R.ColliderDesc.capsule(halfHeight,radius).setFriction(.9),body);

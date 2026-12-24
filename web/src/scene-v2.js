@@ -30,6 +30,7 @@ export {createAssembledSceneResidency} from './assembled-residency.js';
 export {createAssetDecodePool} from './asset-decode-pool.js';
 export {prepareSceneAssets} from './scene-assets.js';
 export {validateSceneV2,orthographicFrustum};
+export {alphaMode} from './scene-schema.js';
 const require = (ok,path,detail)=>{if(!ok)throw new TypeError(path+': '+detail)};
 const num = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const tuple = v => new Vector3(...v);

@@ -218,7 +218,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         if(solid!==undefined&&!solids.has(row.id))endow(row.id,readSolid(solid));
       }
       for(const row of saved.actorVelocity){
-        if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!Number.isFinite(row[1]))throw new TypeError('Invalid actor snapshot');
+        if(!Array.isArray(row)||row.length!==2||!byActor.has(row[0])||velocities.has(row[0])||!finite(row[1],-1e6,1e6))throw new TypeError('Invalid actor snapshot');
         velocities.set(row[0],row[1]);
       }
       for(const row of list(saved.despawned??[],bodies.length,'snapshot tombstones')){

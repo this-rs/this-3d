@@ -311,6 +311,7 @@ function inspect(bytes,limits,allowMorph){
       fail('clips must be named and unique');
     names.add(animation.name);
     const samplers=list(animation.samplers,256,'animation samplers');
+    if(!list(animation.channels,256,'animation channels').length)fail('a clip that moves nothing');
     for(const channel of list(animation.channels,256,'animation channels')){
       const s=item(samplers,channel?.sampler,'animation sampler');
       const a=item(accessors,s?.input,'animation input'), b=item(accessors,s?.output,'animation output');

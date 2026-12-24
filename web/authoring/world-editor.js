@@ -19,6 +19,8 @@ const freeze=value=>{
   return value;
 };
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Far more than any document has. Beyond, whoever reads it would run out of stack.
+const MAX_DEPTH=32, deeper=(value,most)=>value!==null&&typeof value==='object'&&!ArrayBuffer.isView(value)&&(most<0||Object.values(value).some(inner=>deeper(inner,most-1)));
 
 // --- transforms: 3 × 3 matrices by column, and where a node stands in the world
 const turn=([x,y,z,w])=>{
@@ -404,6 +406,7 @@ export function createWorldEditor(source,options={}){
     // A command is read once, as data: a getter or a value that cannot be cloned is a fault of the batch.
     try{input=structuredClone(commands);}
     catch{return refused('commands','commands must be plain data');}
+    if(deeper(input,MAX_DEPTH))return refused('commands','commands are nested in one another more than '+MAX_DEPTH+' times');
     const {draft,findings,refusal}=attempt(input,input.keys());
     if(refusal){
       // The same words about the same thing: that refusal, and not another one a part of the batch would meet.
