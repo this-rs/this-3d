@@ -38,6 +38,7 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
         sunlight: [1.15, 1.02, 0.84, 0.],
         above: [0.30, 0.38, 0.52, 0.],
         below: [0.13, 0.11, 0.09, 0.],
+        behind: [0.30, 0.38, 0.52, 0.],
     }
 }
 

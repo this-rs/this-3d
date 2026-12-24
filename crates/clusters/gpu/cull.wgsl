@@ -121,7 +121,7 @@ const CLUSTERS = 64u;
 
 @compute @workgroup_size(64)
 fn stand(@builtin(global_invocation_id) id: vec3<u32>) {
-  if (id.x >= view.instances) {
+  if (id.x >= view.things) {
     return;
   }
   let mesh = mesh_of(things[id.x].mesh);

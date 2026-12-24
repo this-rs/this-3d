@@ -84,6 +84,7 @@ fn main() {
             sunlight: numbers(&scene["light"]["sunlight"]),
             above: numbers(&scene["light"]["above"]),
             below: numbers(&scene["light"]["below"]),
+            behind: numbers(&scene["light"]["behind"]),
         };
         before = Some(clip);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

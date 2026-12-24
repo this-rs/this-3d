@@ -3,7 +3,7 @@ import {frame, modules} from './virtual-geometry-program.js';
 /** What a file of clusters begins with. */
 const MAGIC = 0x53554c43, EDITION = 1;
 /** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
-const VIEW = 256, THING = 112;
+const VIEW = 256, THING = 112, MATTER = 48;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -48,7 +48,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     view: device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST}),
     words: buffer('words', 4 * words),
     triangles: buffer('triangles', 4 * held.triangles),
+    table: buffer('table', 4 * frame.table.length),
   };
+  device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   device.queue.writeBuffer(buffers.words, 0, table);
   files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file));
 
@@ -135,6 +137,23 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     things = list.length;
   }
 
+  /**
+   * What things are made of: `{color, roughness, metalness, ior, emissive}`, light as it is and not as a screen is told of it. A
+   * thing begins at its `matter` in this list, and its surface says which of those that follow each of its parts is made of.
+   */
+  function make(list) {
+    const data = new Float32Array(MATTER / 4 * Math.max(1, list.length));
+    list.forEach(({color = [0.8, 0.8, 0.8], roughness = 1, metalness = 0, ior = 1.5, emissive = [0, 0, 0]}, k) =>
+      data.set([...color, roughness, ...emissive, metalness, ior], k * MATTER / 4));
+    if (!buffers.matters || buffers.matters.size < data.byteLength) {
+      buffers.matters?.destroy();
+      buffers.matters = buffer('matters', data.byteLength);
+      groups = null;
+    }
+    device.queue.writeBuffer(buffers.matters, 0, data);
+  }
+  make([{}]);
+
   const bound = (name, binds) => device.createBindGroup({label: name, layout: programs[name].group,
     entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.texture
       ? textures[what.texture].createView()
@@ -159,6 +178,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.sunlight, 48);
     floats.set(view.above, 52);
     floats.set(view.below, 56);
+    floats.set(view.behind ?? view.above, 60);
     device.queue.writeBuffer(buffers.view, 0, uniform);
     fresh = false;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
@@ -223,7 +243,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short};
   }
 
-  return {ready, resize, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },
+  return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },
     dispose() {
       for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
       if (textures) for (const texture of Object.values(textures)) texture.destroy();

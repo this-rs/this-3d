@@ -8,6 +8,7 @@ use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
 const VIEW: u64 = 256;
 const THING: usize = 112;
+const MATTER: usize = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -86,6 +87,28 @@ pub struct View {
     pub sunlight: [f32; 4],
     pub above: [f32; 4],
     pub below: [f32; 4],
+    pub behind: [f32; 4],
+}
+
+/// What a thing is made of: colours are light as it is, and not as a screen is told of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Matter {
+    pub color: [f32; 3],
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    pub metalness: f32,
+    pub ior: f32,
+}
+impl Default for Matter {
+    fn default() -> Self {
+        Self {
+            color: [0.8; 3],
+            roughness: 1.,
+            emissive: [0.; 3],
+            metalness: 0.,
+            ior: 1.5,
+        }
+    }
 }
 
 /// What a frame counted.
@@ -211,6 +234,15 @@ impl Drawing {
             buffer(device, "triangles", 4 * u64::from(rooms.triangles), storage),
         );
 
+        let table: Vec<u32> = list(&frame["table"])
+            .iter()
+            .map(|x| (x.as_f64().expect("a number of the frame") as f32).to_bits())
+            .collect();
+        let held = buffer(device, "table", 4 * table.len() as u64, storage);
+        queue.write_buffer(&held, 0, &bytes(&table));
+        buffers.insert("table".to_string(), held);
+        buffers.insert("matters".to_string(), matters(device, queue, &[Matter::default()]));
+
         // The lists, one after the other in one buffer; what counts them, and what each count begins with.
         let mut first = BTreeMap::new();
         let mut long = 0;
@@ -280,6 +312,15 @@ impl Drawing {
             fresh: true,
             frame,
         })
+    }
+
+    /// What things are made of. A thing begins at its `matter` in this list, and its surface says which of those that follow each
+    /// of its parts is made of.
+    pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
+        self.buffers.insert("matters".to_string(), matters(device, queue, list));
+        if let Some([width, height]) = self.screen.take().map(|s| s.size) {
+            self.resize(device, width, height);
+        }
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -408,6 +449,7 @@ impl Drawing {
         put(48, &view.sunlight);
         put(52, &view.above);
         put(56, &view.below);
+        put(60, &view.behind);
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.things;
         words[40] = u32::from(view.fast && !self.fresh) | (u32::from(view.fine) << 1);
@@ -568,6 +610,21 @@ impl Drawing {
             short,
         }
     }
+}
+
+fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu::Buffer {
+    let mut bytes = Vec::with_capacity(MATTER * list.len());
+    for own in list {
+        let [r, g, b] = own.color;
+        let [x, y, z] = own.emissive;
+        for v in [r, g, b, own.roughness, x, y, z, own.metalness, own.ior, 0., 0., 0.] {
+            bytes.extend(v.to_le_bytes());
+        }
+    }
+    bytes.resize(MATTER * list.len().max(1), 0);
+    let held = buffer(device, "matters", bytes.len() as u64, wgpu::BufferUsages::STORAGE);
+    queue.write_buffer(&held, 0, &bytes);
+    held
 }
 
 /// The lists in the order in which the frame has them: a JSON object of Rust has lost it.

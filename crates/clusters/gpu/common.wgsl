@@ -10,15 +10,17 @@ struct View {
   focal: f32,
   size: vec2<u32>,
   near: f32,
-  instances: u32,
+  things: u32,
   // Of the bits, 1: what the frame before hid is looked at last, behind what is drawn. 2: triangles are looked at one by one.
   flags: u32,
   show: u32,
   spare: vec2<f32>,
+  // Where the sun is, and what falls from it; what comes from above and from below; what is behind all.
   sun: vec4<f32>,
   sunlight: vec4<f32>,
   above: vec4<f32>,
   below: vec4<f32>,
+  behind: vec4<f32>,
 }
 
 // A thing in the world: the rows that put it there, now and in the frame before; what it is, how much larger it makes things,

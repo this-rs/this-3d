@@ -57,9 +57,35 @@ passes.push(
     ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
   draw('draw, later', 1),
   levels('pyramid, later'),
-  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: lists_, 1: {texture: 'seen'}}, color: 'screen'}});
+  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: lists_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
+    3: {buffer: 'matters'}}, color: 'screen'}});
 
-const program = (file, entry, binds) => ({modules: ['common.wgsl', file], entry, binds});
+const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
+
+/**
+ * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
+ * part that one bounce does not send back out, and the part of the rest that the grazing term weighs. A sum over the facets,
+ * each by how many there are of it, as `crates/optics/src/interface.rs` has it.
+ */
+function bounced(roughness, cos) {
+  const a2 = roughness ** 4, slant = Math.sqrt(1 - cos * cos), across = 96, around = 32;
+  const reach = (a, b) => a * Math.sqrt(a2 + (1 - a2) * b * b);
+  let whole = 0, grazing = 0;
+  for (let i = 0; i < across; i++) {
+    const u = (i + 0.5) / across, c = Math.sqrt((1 - u) / (1 + (a2 - 1) * u)), s = Math.sqrt(1 - c * c);
+    for (let j = 0; j < around; j++) {
+      const vh = s * Math.cos(Math.PI * (j + 0.5) / around) * slant + c * cos, nl = 2 * vh * c - cos;
+      if (nl <= 0 || vh <= 0) continue;
+      const one = 2 * nl * vh / c / (reach(nl, cos) + reach(cos, nl));
+      whole += one;
+      grazing += one * (1 - vh) ** 5;
+    }
+  }
+  return [1 - whole / (across * around), grazing / (across * around)];
+}
+const steps_ = Array.from({length: 16}, (_, k) => (k + 0.5) / 16);
+const table = steps_.flatMap(roughness => steps_.flatMap(cos => bounced(Math.max(roughness, 0.045), cos).map(x => Number(x.toPrecision(8)))));
+
 const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'read'};
 const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
 export const frame = {
@@ -76,8 +102,9 @@ export const frame = {
     fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
     coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
     draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
-    shade: {...program('shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers'}), color: 'screen'},
+    shade: {...program('light.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read'}), color: 'screen'},
   },
+  table,
   passes,
 };
 
