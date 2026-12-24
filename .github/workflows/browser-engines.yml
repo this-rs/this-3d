@@ -142,3 +142,55 @@ jobs:
           name: witnesses-${{ github.job }}
           path: witnesses.json
           retention-days: 90
+  virtual-geometry:
+    # Surfaces that were cut into clusters, drawn natively on a Vulkan in software and by a page on Chrome's own: the same frame.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # Each witness that is run says what became of it; the last steps read that for the matrix of capabilities.
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/witness.sh {0}
+    env:
+      # Without a graphics processor, or something that does as one, this job is to fail.
+      THIS_3D_GPU: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt,clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: web
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
+      - name: How a surface is cut, by what a reader of the file sees from two hundred places
+        run: |
+          cargo fmt -p this-3d-clusters -- --check
+          cargo clippy --locked -p this-3d-clusters --all-targets -- -D warnings
+          cargo test --release --locked -p this-3d-clusters
+      - name: What is drawn natively, held to a picture without a short cut and to the tracer
+        if: ${{ !cancelled() }}
+        run: |
+          cd crates/clusters-gpu
+          cargo fmt -- --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo test --locked --release
+      - name: The same frame in a page and natively, cluster by cluster
+        if: ${{ !cancelled() }}
+        working-directory: web
+        run: node scripts/virtual-geometry-browser.mjs blink
+      - name: Controlled defects of all this must be detected by their witnesses
+        if: ${{ !cancelled() }}
+        run: node scripts/check-controlled-defects.mjs --issue 390
+      - name: What the witnesses of the matrix of capabilities said of themselves here
+        if: ${{ !cancelled() }}
+        run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: witnesses-${{ github.job }}
+          path: witnesses.json
+          retention-days: 90

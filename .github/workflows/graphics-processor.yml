@@ -114,6 +114,10 @@ jobs:
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
           exit $failed
+      - name: The same frame in a page of three engines and natively, cluster by cluster
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        working-directory: web
+        run: node scripts/virtual-geometry-browser.mjs blink webkit gecko --gpu
       - name: A billion triangles in place, natively and in three engines, and what a walk through them costs
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
         run: |

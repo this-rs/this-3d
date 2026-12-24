@@ -40,7 +40,7 @@ struct Stage {
     size: [u32; 2],
 }
 impl Stage {
-    fn new(surfaces: &[&[u32]], size: [u32; 2]) -> Option<Self> {
+    fn new(surfaces: &[&[u32]], size: [u32; 2], rooms: Rooms) -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let found = wait(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
         let adapter = match found {
@@ -56,10 +56,6 @@ impl Stage {
             ..Default::default()
         }))
         .expect("a device");
-        let rooms = Rooms {
-            triangles: 1 << 22,
-            ..Rooms::default()
-        };
         let mut drawing = Drawing::new(&device, &queue, surfaces, FORMAT, rooms).expect("surfaces");
         drawing.resize(&device, size[0], size[1]);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
@@ -85,6 +81,13 @@ impl Stage {
             before: None,
             size,
         })
+    }
+
+    /// A frame that lacks nothing.
+    fn whole(&mut self, view: View) -> Drawn {
+        let drawn = self.draw(view);
+        assert_eq!(drawn.short, Vec::<String>::new());
+        drawn
     }
 
     fn view(&self, eye: P, at: P) -> View {
@@ -128,7 +131,6 @@ impl Stage {
             .draw(device, queue, &mut encoder, &view, &target, |_| None);
         queue.submit([encoder.finish()]);
         let told = self.drawing.tell(device, queue);
-        assert_eq!(told.short, Vec::<String>::new(), "{told:?}");
         let word = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let drawn = read(device, queue, self.drawing.buffer("drawn").expect("a list"));
         let seen = pixels(device, queue, self.drawing.seen().expect("a screen"));
@@ -143,6 +145,7 @@ impl Stage {
             .collect();
         let depth = pixels(device, queue, self.drawing.depth().expect("a screen"));
         Drawn {
+            short: told.short,
             triangles: told.triangles[0] + told.triangles[1],
             clusters: told.visible[0] + told.visible[1],
             late: told.visible[1],
@@ -160,6 +163,8 @@ impl Stage {
 }
 
 struct Drawn {
+    /// Of what there was no room for all.
+    short: Vec<String>,
     triangles: u32,
     clusters: u32,
     late: u32,
@@ -201,13 +206,17 @@ const ONE: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
 #[test]
 fn what_is_hidden_is_left_out_and_nothing_else() {
     let (_, _, _, words) = cooked(48, 7);
-    let Some(mut stage) = Stage::new(&[&words], [640, 360]) else {
+    let rooms = Rooms {
+        triangles: 1 << 22,
+        ..Rooms::default()
+    };
+    let Some(mut stage) = Stage::new(&[&words], [640, 360], rooms) else {
         return;
     };
     let mut dice = Dice(4);
     let things: Vec<Thing> = (0..400)
         .map(|_| {
-            let (turn, scale) = (dice.between(0., 6.283), dice.between(0.4, 1.5));
+            let (turn, scale) = (dice.between(0., 6.), dice.between(0.4, 1.5));
             let at = [(); 3].map(|()| dice.between(-1., 1.));
             let (s, c) = (turn.sin() * scale, turn.cos() * scale);
             let rows = [
@@ -239,8 +248,8 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
         let a = 0.09 * k as f32;
         let eye = [26. * a.cos(), 0.5 + 0.3 * k as f32, 26. * a.sin()];
         let view = stage.view(eye, [0.; 3]);
-        let quick = stage.draw(view);
-        let all = stage.draw(View {
+        let quick = stage.whole(view);
+        let all = stage.whole(View {
             fast: false,
             fine: false,
             ..view
@@ -334,9 +343,9 @@ fn shown(light: f32) -> f32 {
 }
 
 /// A stone that stands alone, and one material: what each picture of the tests below is of.
-fn alone(size: [u32; 2]) -> Option<(Stage, Matter, Vec<u8>)> {
+fn alone(size: [u32; 2], rooms: Rooms) -> Option<(Stage, Matter, Vec<u8>)> {
     let (p, n, t, words) = cooked(110, 6);
-    let mut stage = Stage::new(&[&words], size)?;
+    let mut stage = Stage::new(&[&words], size, rooms)?;
     let matter = Matter {
         color: [0.62, 0.5, 0.38],
         roughness: 0.55,
@@ -485,7 +494,7 @@ fn off(drawn: &Drawn, truth: &Truth, size: [u32; 2]) -> Off {
 #[test]
 fn it_looks_as_the_tracer_sees_the_whole_of_it() {
     let size = [480, 270];
-    let Some((mut stage, matter, file)) = alone(size) else {
+    let Some((mut stage, matter, file)) = alone(size, Rooms::default()) else {
         return;
     };
     let mut tracer = Renderer::default();
@@ -514,7 +523,7 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
                 focal: view.focal / error,
                 ..view
             };
-            let off = off(&stage.draw(view), &truth, size);
+            let off = off(&stage.whole(view), &truth, size);
             println!("{far} away, {error} of a pixel: {off:?}");
             // Never a pixel of the surface where there is none, nor a hole.
             assert_eq!(off.stray, 0, "{far} away, {error} of a pixel: {off:?}");
@@ -552,7 +561,7 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
 #[test]
 fn nobody_sees_that_another_level_was_taken() {
     let size = [480, 270];
-    let Some((mut stage, ..)) = alone(size) else {
+    let Some((mut stage, ..)) = alone(size, Rooms::default()) else {
         return;
     };
     // The same walk towards it twice, with every triangle and with as few as may be. What changes from one picture to the next
@@ -563,7 +572,7 @@ fn nobody_sees_that_another_level_was_taken() {
         for step in 0..120 {
             let eye = unit([0.5, 0.35, 0.8]).map(|x| x * 9. * 0.996_f32.powi(step));
             let view = stage.view(eye, [0.; 3]);
-            let drawn = stage.draw(View {
+            let drawn = stage.whole(View {
                 focal: view.focal / error,
                 ..view
             });
@@ -604,9 +613,54 @@ fn nobody_sees_that_another_level_was_taken() {
         (pixel / steps as f32, patch)
     };
     let (every, few) = (walk(1e-3), walk(1.));
-    println!("every triangle: {every:?}, as few as may be: {few:?}");
+
     // A picture of every triangle glitters as they pass under the middles of the pixels, and that of fewer does so less. No
     // patch of it changes at once by more than the walk itself changes some patch.
     assert!(few.0 < 0.85 * every.0, "{few:?} for {every:?}");
     assert!(few.1 < every.1 + 1.5, "{few:?} for {every:?}");
+}
+
+#[test]
+fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
+    let whole = Rooms::default();
+    let cases = [
+        (
+            "triangles",
+            Rooms {
+                triangles: 3000,
+                ..whole
+            },
+        ),
+        (
+            "visible",
+            Rooms {
+                visible: 90,
+                ..whole
+            },
+        ),
+        (
+            "clusters",
+            Rooms {
+                clusters: 600,
+                ..whole
+            },
+        ),
+        ("nodes", Rooms { nodes: 7, ..whole }),
+    ];
+    for (name, rooms) in cases {
+        let Some((mut stage, ..)) = alone([320, 180], rooms) else {
+            return;
+        };
+        let view = stage.view([1.4, 1., 2.2], [0.; 3]);
+        // Twice: the second is chosen by what the first one drew.
+        for _ in 0..2 {
+            let drawn = stage.draw(view);
+            assert_eq!(drawn.short, [name], "{rooms:?}");
+            assert!(drawn.triangles <= 2 * rooms.triangles);
+            assert!(
+                drawn.who.iter().flatten().count() > 0,
+                "{name}: nothing is drawn"
+            );
+        }
+    }
 }

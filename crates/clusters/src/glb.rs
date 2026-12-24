@@ -448,7 +448,7 @@ pub fn read(bytes: &[u8]) -> Result<Surface, String> {
                     all.ok_or("corners are not named by whole numbers")?
                 }
             };
-            if named.len() % 3 != 0 {
+            if !named.len().is_multiple_of(3) {
                 return Err("a triangle of it lacks a corner".into());
             }
             if named.iter().any(|&v| v as usize >= places.many) {

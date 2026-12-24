@@ -1,7 +1,7 @@
 import {frame, modules} from './virtual-geometry-program.js';
 
-/** What a file of clusters begins with. */
-const MAGIC = 0x53554c43, EDITION = 1;
+/** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
+const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view and of a thing, as `common.wgsl` lays them out. */
 const VIEW = 256, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48;
 
@@ -23,27 +23,40 @@ export function virtualView({eye, at, up = [0, 1, 0], fov = 50, near = 0.05, err
 }
 
 /**
+ * What a file of clusters says of itself, or a refusal by name: whole, and made for a frame that this edition draws. What its
+ * clusters hold is not looked at; a graphics processor reads nothing beyond the buffer that they are in.
+ */
+export function readClusters(file) {
+  const bytes = ArrayBuffer.isView(file) ? file : new Uint8Array(file), fail = why => { throw new TypeError('Clusters: ' + why); };
+  if (bytes.byteOffset % 4 || bytes.byteLength % 4 || bytes.byteLength < 4 * HEAD) fail('this is no file of clusters');
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), numbers = new Float32Array(bytes.buffer, bytes.byteOffset, HEAD);
+  if (words[0] !== MAGIC) fail('this is no file of clusters');
+  if (words[1] !== EDITION) fail(`it is of edition ${words[1]}, and edition ${EDITION} is read here`);
+  const [nodes, many, clusters, count, geometry, long] = words.subarray(2, 8), depth = words[11];
+  if (nodes !== HEAD || clusters !== nodes + NODE * many || geometry !== clusters + CLUSTER * count || words.length !== geometry + long) fail('it is not as long as it says');
+  if (!many || !count || !depth) fail('there is nothing in it');
+  if (depth > frame.deepest) fail(`its tree is ${depth} steps deep, and a frame goes down ${frame.deepest}`);
+  const real = numbers.subarray(8, 23);
+  if (!real.subarray(0, 3).every(Number.isFinite) || !real.subarray(8).every(Number.isFinite) || !(numbers[8] > 0)) fail('its measures are not numbers');
+  return {words, triangles: words[13], clusters: count, levels: words[12], depth, bytes: words.byteLength, materials: words[15],
+    center: [...numbers.subarray(16, 19)], radius: numbers[19], half: [...numbers.subarray(20, 23)]};
+}
+
+/**
  * Draws surfaces of any number of triangles that were cut into clusters (`crates/clusters`): a view draws the triangles that
  * its pixels can show, whatever the surfaces have. What happens in a frame is told in `frame`, the same for this page and for
  * the native twin; here it is carried out by WebGPU.
  */
 export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
+  // All surfaces in one buffer, after a table that says where each begins.
+  const files = surfaces.map(readClusters), table = new Uint32Array(files.length), deep = Math.max(0, ...files.map(({depth}) => depth));
+  let words = files.length;
+  files.forEach((file, k) => { table[k] = words; words += file.words.length; });
   const held = {nodes: 1 << 16, clusters: 1 << 18, visible: 1 << 16, triangles: 1 << 21, ...rooms};
   const usage = GPUBufferUsage, stage = GPUShaderStage;
   const buffer = (label, size, more = 0) => device.createBuffer({label, size: Math.max(16, Math.ceil(size / 4) * 4),
     usage: usage.STORAGE | usage.COPY_DST | usage.COPY_SRC | more});
 
-  // All surfaces in one buffer, after a table that says where each begins.
-  const files = surfaces.map(file => file instanceof Uint32Array ? file : new Uint32Array(file));
-  let words = files.length, deep = 0;
-  const table = new Uint32Array(files.length);
-  files.forEach((file, k) => {
-    if (file[0] !== MAGIC || file[1] !== EDITION) throw new TypeError(`surface ${k} is not a file of clusters that this edition reads`);
-    if (file[11] > frame.deepest) throw new RangeError(`the tree of surface ${k} is ${file[11]} deep, more than ${frame.deepest}`);
-    table[k] = words;
-    words += file.length;
-    deep = Math.max(deep, file[11]);
-  });
   const buffers = {
     view: device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST}),
     words: buffer('words', 4 * words),
@@ -52,7 +65,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   };
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
   device.queue.writeBuffer(buffers.words, 0, table);
-  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file));
+  files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[k], file.words));
 
   // The lists, one after the other in one buffer; what counts them, and what each count begins with.
   const first = {};
@@ -64,8 +77,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     }
     buffers[name] = buffer(name, bytes * long);
   }
-  const amount = word => typeof word === 'number' ? word : word.first !== undefined ? first[word.first]
-    : held[frame.lists[word.room] ?? frame.drawn[word.room] ?? word.room];
+  const roomOf = name => frame.lists[name] ?? frame.drawn[name] ?? name;
+  const amount = word => typeof word === 'number' ? word : word.first !== undefined ? first[word.first] : held[roomOf(word.room)];
   const begins = [];
   let told = 0;
   for (const [name, slots] of Object.entries(frame.tallies)) {
@@ -227,7 +240,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(buffers[name], 0, reading, at, bytes);
   }
 
-  /** What the last frame counted: how many of each there were, and which there was no room for. */
+  /** What the last frame counted: how many of each there were, and which of `rooms` was too small. */
   async function tell() {
     const copy = device.createBuffer({size: told, usage: usage.MAP_READ | usage.COPY_DST});
     const encoder = device.createCommandEncoder();
@@ -241,13 +254,14 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       return read.subarray(from, from + 8);
     };
     const sum = (name, at) => frame.tallies[name].reduce((all, _, k) => all + slot(name, k)[at], 0);
-    const short = Object.keys(frame.tallies).filter(name => name !== 'never' && frame.tallies[name].some((_, k) => {
-      const own = slot(name, k);
-      return name === 'drawing' ? own[5] > own[6] : own[3] > own[5];
-    }));
+    const short = new Set();
+    for (const [name, slots] of Object.entries(frame.tallies)) if (name !== 'never') slots.forEach((begins, k) => {
+      const own = slot(name, k), [many, room] = name === 'drawing' ? [5, 6] : [3, 5];
+      if (own[many] > own[room]) short.add(roomOf(begins[room].room));
+    });
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
-      visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short};
+      visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },

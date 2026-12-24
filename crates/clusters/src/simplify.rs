@@ -187,8 +187,8 @@ impl Four {
             let normal = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
             let square = dot(normal, normal);
             out.flat[k] = if square > 0. { 1. / square } else { 0. };
-            for axis in 0..3 {
-                out.normal[axis][k] = normal[axis];
+            for (to, own) in out.normal.iter_mut().zip(normal) {
+                to[k] = own;
             }
         }
         out

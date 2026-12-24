@@ -19,6 +19,15 @@ test('the manifest is well formed and every entry names an issue, a reason and a
   a.throws(() => validate([sample, sample]), /repeated/);
 });
 
+test('what one job leaves out another one runs', () => {
+  const ran = ['ci.yml', 'browser-engines.yml'].flatMap(file => [...readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8').matchAll(/check-controlled-defects\.mjs(?: --(but-)?issue (\d+))?$/gm)]);
+  const out = ran.filter(([, but]) => but).map(([, , issue]) => issue), own = ran.filter(([, but, issue]) => !but && issue).map(([, , issue]) => issue);
+  a.equal(ran.length, out.length + own.length + ran.filter(([, , issue]) => !issue).length);
+  a.ok(ran.length > own.length, 'one of them runs all, or all but some');
+  a.deepEqual(out.sort(), own.sort());
+  for (const issue of own) a.ok(manifest.defects.some(defect => defect.issue === Number(issue)), `there is none of ${issue}`);
+});
+
 test('failed test names are read from the TAP output, top level only', () => {
   a.deepEqual(failed('ok 1 - fine\nnot ok 2 - broken thing\n    not ok 1 - nested\nnot ok 3 - other\n'), ['broken thing', 'other']);
 });

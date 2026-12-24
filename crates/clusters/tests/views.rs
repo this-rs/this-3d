@@ -42,7 +42,10 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     for _ in 0..200 {
         // From inside, from against it, and from far away.
         let far = dice.between(-1.5, 4.).exp2();
-        let (a, z) = (dice.between(0., 6.283), dice.between(-1., 1.));
+        let (a, z) = (
+            dice.between(0., std::f32::consts::TAU),
+            dice.between(-1., 1.),
+        );
         let r = (1. - z * z).sqrt() * far;
         let eye = [r * a.cos(), r * a.sin(), z * far];
         let focal = dice.between(3., 11.).exp2();
@@ -229,9 +232,7 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
         unled += own.positions.len() as u32 - own.led;
         all += own.positions.len() as u32;
         for v in &own.positions {
-            for k in 0..3 {
-                assert!((v[k] - own.center[k]).abs() <= own.half[k]);
-            }
+            assert!((0..3).all(|k| (v[k] - own.center[k]).abs() <= own.half[k]));
         }
         let (axis, cut) = own.cone;
         if cut >= 1. {

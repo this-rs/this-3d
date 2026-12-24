@@ -1,5 +1,8 @@
 // Writes `crates/clusters/gpu/frame.json`: what happens in a frame, as data that whoever has a graphics processor carries out.
-// It says which buffers there are and what they begin with, which programs, and what each is given, in order.
+// It says which buffers there are and what they begin with, which programs, and what each is given, in order. And writes the
+// same, with the programs, as the module that a page has of it: `web/src/virtual-geometry-program.js`.
+//
+//   node scripts/virtual-geometry-frame.mjs [--check]
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
@@ -121,9 +124,16 @@ export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.s
     ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
     : JSON.stringify(value)}`).join(',\n')}\n}\n`;
 
-const file = fileURLToPath(new URL('../../crates/clusters/gpu/frame.json', import.meta.url));
+const gpu = new URL('../../crates/clusters/gpu/', import.meta.url), files = [...new Set(Object.values(frame.programs).flatMap(({modules}) => modules))];
+/** What a page has of it. */
+export const page = '// Written by scripts/virtual-geometry-frame.mjs, from crates/clusters/gpu.\n'
+  + `export const frame = ${JSON.stringify(frame)};\n`
+  + `export const modules = ${JSON.stringify(Object.fromEntries(files.map(file => [file, readFileSync(new URL(file, gpu), 'utf8')])))};\n`;
+/** Each file that is written, and what it is to be. */
+export const written = [[new URL('frame.json', gpu), text], [new URL('../src/virtual-geometry-program.js', import.meta.url), page]].map(([url, own]) => [fileURLToPath(url), own]);
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--check')) {
-    if (readFileSync(file, 'utf8') !== text) throw new Error('frame.json is not what virtual-geometry-frame.mjs writes');
-  } else writeFileSync(file, text);
+  for (const [file, own] of written) {
+    if (!process.argv.includes('--check')) writeFileSync(file, own);
+    else if (readFileSync(file, 'utf8') !== own) throw new Error(`${file} is not what virtual-geometry-frame.mjs writes`);
+  }
 }

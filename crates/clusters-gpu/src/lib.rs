@@ -127,7 +127,7 @@ pub struct Told {
     pub late: [u32; 2],
     pub visible: [u32; 2],
     pub triangles: [u32; 2],
-    /// Of which there was no room for all.
+    /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
 
@@ -296,9 +296,7 @@ impl Drawing {
             if let Some(name) = word.get("first") {
                 return first[text(name)];
             }
-            let name = text(&word["room"]);
-            let of = frame["lists"].get(name).or(frame["drawn"].get(name));
-            rooms.of(of.map_or(name, text))
+            rooms.of(room_of(&frame, text(&word["room"])))
         };
         let (mut begins, mut start) = (Vec::new(), Vec::new());
         for (name, slots) in pairs(&frame["tallies"]) {
@@ -708,21 +706,17 @@ impl Drawing {
         };
         let sum = |name: &str| slots(name).iter().map(|s| s[3]).sum::<u32>();
         let (chosen, drawing) = (slots("chosen"), slots("drawing"));
-        let short = self
-            .begins
-            .iter()
-            .filter(|(name, _, _)| {
-                name != "never"
-                    && slots(name).iter().any(|s| {
-                        if name == "drawing" {
-                            s[5] > s[6]
-                        } else {
-                            s[3] > s[5]
-                        }
-                    })
-            })
-            .map(|(name, _, _)| name.clone())
-            .collect();
+        let mut short: Vec<String> = Vec::new();
+        for (name, _, _) in self.begins.iter().filter(|(name, _, _)| name != "never") {
+            for (own, begins) in slots(name).iter().zip(list(&self.frame["tallies"][name])) {
+                let (many, room) = if name == "drawing" { (5, 6) } else { (3, 5) };
+                let of = room_of(&self.frame, text(&begins[room]["room"])).to_string();
+                if own[many] > own[room] && !short.contains(&of) {
+                    short.push(of);
+                }
+            }
+        }
+        short.sort();
         Told {
             nodes: sum("even") + sum("odd"),
             clusters: sum("clusters") + sum("later clusters"),
@@ -732,6 +726,12 @@ impl Drawing {
             short,
         }
     }
+}
+
+/// Which of `Rooms` a list has: its own, if it is none of the lists.
+fn room_of<'a>(frame: &'a Value, name: &'a str) -> &'a str {
+    let of = frame["lists"].get(name).or(frame["drawn"].get(name));
+    of.map_or(name, text)
 }
 
 fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu::Buffer {

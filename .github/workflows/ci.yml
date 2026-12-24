@@ -164,7 +164,7 @@ jobs:
             (cd web && npx playwright-core install --with-deps chromium)
           fi
           node --test scripts/check-controlled-defects.test.mjs
-          node scripts/check-controlled-defects.mjs
+          node scripts/check-controlled-defects.mjs --but-issue 390
       - name: Mesh budget and native digest of the optics tracer under WebAssembly
         run: node web/scripts/optics-mesh-budget.mjs
       - run: |

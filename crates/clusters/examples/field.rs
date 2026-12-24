@@ -272,7 +272,7 @@ fn main() {
         k += 1;
         in_place += place(
             1 + k % 4,
-            dice.between(0., 6.283),
+            dice.between(0., std::f32::consts::TAU),
             scale,
             [x, ground(x, z) + 0.3 * scale, z],
         );
