@@ -24442,7 +24442,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
    ],
    "fails": [
     "what_is_hidden_is_left_out_and_nothing_else"
@@ -24464,7 +24465,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
    ],
    "fails": [
     "what_is_hidden_is_left_out_and_nothing_else"
@@ -24486,7 +24488,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
    ],
    "fails": [
     "what_is_hidden_is_left_out_and_nothing_else"
@@ -24508,7 +24511,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
    ],
    "fails": [
     "what_is_hidden_is_left_out_and_nothing_else"
@@ -24530,7 +24534,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_is_hidden_is_left_out_and_nothing_else"
    ],
    "fails": [
     "what_is_hidden_is_left_out_and_nothing_else"
@@ -24552,7 +24557,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
    ],
    "fails": [
     "it_looks_as_the_tracer_sees_the_whole_of_it"
@@ -24574,7 +24580,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
    ],
    "fails": [
     "it_looks_as_the_tracer_sees_the_whole_of_it"
@@ -24596,7 +24603,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
    ],
    "fails": [
     "bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are"
@@ -24618,7 +24626,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
    ],
    "fails": [
     "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
@@ -24640,7 +24649,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
    ],
    "fails": [
     "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
@@ -24662,7 +24672,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
    ],
    "fails": [
     "a_triangle_as_large_as_the_screen_is_lit_as_the_tracer_lights_it"
@@ -24684,7 +24695,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "it_looks_as_the_tracer_sees_the_whole_of_it"
    ],
    "fails": [
     "it_looks_as_the_tracer_sees_the_whole_of_it"
@@ -24706,7 +24718,8 @@
     "--manifest-path",
     "../crates/clusters-gpu/Cargo.toml",
     "--test",
-    "frames"
+    "frames",
+    "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
    ],
    "fails": [
     "what_there_is_no_room_for_is_named_and_the_rest_is_drawn"
