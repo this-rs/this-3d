@@ -23326,6 +23326,20 @@
    "fails": [
     "a report that was kept is judged again as it was, to the last figure"
    ]
+  },
+  {
+   "id": "load-threads-not-held-to-the-machine",
+   "issue": 178,
+   "why": "Worlds that wait for one another are within the budget of a server.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": "share: {2: .8, 4: .8}, beyond: {2: 1.5, 4: 1.5}, swell:",
+   "replace": "share: {2: .8, 4: .8}, swell:",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them"
+   ]
   }
  ]
 }
