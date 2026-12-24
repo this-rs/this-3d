@@ -83,7 +83,8 @@ impl Rooms {
 pub struct Thing {
     pub surface: u32,
     pub rows: [f32; 12],
-    pub before: [f32; 12],
+    /// None: where it was told to be last.
+    pub before: Option<[f32; 12]>,
     pub scale: f32,
     pub matter: u32,
 }
@@ -137,6 +138,8 @@ pub struct Told {
     pub late: [u32; 2],
     pub visible: [u32; 2],
     pub triangles: [u32; 2],
+    /// Pages of the shadow that were drawn, and how many clusters stood in their light.
+    pub shadow: [u32; 2],
     /// Which of `Rooms` was too small, by its name: such a frame lacks something.
     pub short: Vec<String>,
 }
@@ -170,11 +173,14 @@ pub struct Drawing {
     /// The buffers that count: their name, where they are in what they begin with, and how long they are.
     begins: Vec<(String, u64, u64)>,
     screen: Option<Screen>,
-    things: u32,
     deep: u64,
     fresh: bool,
     /// Whether other things stand there than in the last frame.
     anew: bool,
+    /// What stands there, whether any of it moves, and whether a frame was drawn of it.
+    stood: Vec<Thing>,
+    moved: bool,
+    drawn: bool,
 }
 
 fn whole(value: &Value) -> u64 {
@@ -364,10 +370,12 @@ impl Drawing {
             counts,
             begins,
             screen: None,
-            things: 0,
             deep,
             fresh: true,
             anew: true,
+            stood: Vec::new(),
+            moved: false,
+            drawn: false,
             frame,
         })
     }
@@ -474,20 +482,27 @@ impl Drawing {
         })
     }
 
-    /// What stands in the world from now on.
+    /// What stands in the world from now on. A thing is known by its place in the list: where it was before is where it was told to
+    /// be last, unless `before` says otherwise.
     pub fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, things: &[Thing]) {
-        let mut bytes = Vec::with_capacity(THING * things.len().max(1));
-        for thing in things {
-            for x in thing.rows.iter().chain(&thing.before) {
-                bytes.extend(x.to_le_bytes());
-            }
-            bytes.extend(thing.surface.to_le_bytes());
-            bytes.extend(thing.scale.to_le_bytes());
-            bytes.extend(thing.matter.to_le_bytes());
-            bytes.extend([0; 4]);
+        self.anew |= self.stood.len() != things.len();
+        self.moved = false;
+        let mut stood = Vec::with_capacity(things.len());
+        for (k, thing) in things.iter().enumerate() {
+            let last = self
+                .stood
+                .get(k)
+                .filter(|last| last.surface == thing.surface);
+            let last = last.filter(|_| !self.anew).map(|last| last.rows);
+            let before = thing.before.or(last).unwrap_or(thing.rows);
+            self.anew |= last != Some(before);
+            self.moved |= before != thing.rows;
+            stood.push(Thing {
+                before: Some(before),
+                ..*thing
+            });
         }
-        bytes.resize(THING * things.len().max(1), 0);
-        let long = bytes.len() as u64;
+        let long = (THING * stood.len().max(1)) as u64;
         if self.buffers.get("things").is_none_or(|b| b.size() < long) {
             let held = buffer(device, "things", long, wgpu::BufferUsages::STORAGE);
             self.buffers.insert("things".to_string(), held);
@@ -497,9 +512,23 @@ impl Drawing {
             self.shared = None;
             self.bind(device);
         }
+        self.stood = stood;
+        self.drawn = false;
+        self.tell_things(queue);
+    }
+    fn tell_things(&self, queue: &wgpu::Queue) {
+        let mut bytes = Vec::with_capacity(THING * self.stood.len().max(1));
+        for thing in &self.stood {
+            for x in thing.rows.iter().chain(&thing.before.unwrap_or(thing.rows)) {
+                bytes.extend(x.to_le_bytes());
+            }
+            bytes.extend(thing.surface.to_le_bytes());
+            bytes.extend(thing.scale.to_le_bytes());
+            bytes.extend(thing.matter.to_le_bytes());
+            bytes.extend([0; 4]);
+        }
+        bytes.resize(THING * self.stood.len().max(1), 0);
         queue.write_buffer(&self.buffers["things"], 0, &bytes);
-        self.things = things.len() as u32;
-        self.anew = true;
     }
 
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
@@ -512,6 +541,15 @@ impl Drawing {
         target: &wgpu::TextureView,
         times: impl Fn(&str) -> Option<(&'a wgpu::QuerySet, u32)>,
     ) {
+        // What moved in the last frame has come to rest, unless it was told to move on.
+        if self.moved && self.drawn {
+            for thing in &mut self.stood {
+                thing.before = None;
+            }
+            self.tell_things(queue);
+            self.moved = false;
+        }
+        self.drawn = true;
         let screen = self
             .screen
             .as_ref()
@@ -533,7 +571,7 @@ impl Drawing {
         put(56, &view.below);
         put(60, &view.behind);
         words[36..38].copy_from_slice(&screen.size);
-        words[39] = self.things;
+        words[39] = self.stood.len() as u32;
         words[40] = u32::from(view.fast && !self.fresh)
             | (u32::from(view.fine) << 1)
             | (u32::from(self.anew) << 3)
@@ -603,7 +641,11 @@ impl Drawing {
                             compute.dispatch_workgroups(w.div_ceil(by), h.div_ceil(by), 1);
                         } else {
                             let high = step.get("high").map_or(1, whole) as u32;
-                            compute.dispatch_workgroups(self.things.div_ceil(by), high, 1);
+                            compute.dispatch_workgroups(
+                                (self.stood.len() as u32).div_ceil(by),
+                                high,
+                                1,
+                            );
                         }
                     }
                 }
@@ -683,6 +725,12 @@ impl Drawing {
         }
     }
 
+    /// What the passes of a frame are called, in order.
+    pub fn passes(&self) -> Vec<&str> {
+        let passes = list(&self.frame["passes"]).iter();
+        passes.map(|pass| text(&pass["name"])).collect()
+    }
+
     /// The buffers and textures of a frame, for whoever wants to look at them.
     pub fn buffer(&self, name: &str) -> Option<&wgpu::Buffer> {
         self.buffers.get(name)
@@ -749,6 +797,7 @@ impl Drawing {
             late: [sum("later nodes"), sum("later clusters")],
             visible: [chosen[0][3], chosen[1][3]],
             triangles: [drawing[0][0] / 3, drawing[1][0] / 3],
+            shadow: [sum("fresh pages"), sum("casting")],
             short,
         }
     }

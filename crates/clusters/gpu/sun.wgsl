@@ -57,6 +57,29 @@ fn entry_of(level: u32, page: vec2<u32>) -> u32 {
   return (level * ACROSS + page.y) * ACROSS + page.x;
 }
 
+// Which pages of a level a box is in the light of, from the first to the last: `z` and `w` are less than `x` and `y` if none.
+fn reach(sun: Sun, level: u32, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>) -> vec4<i32> {
+  let size = f32(OWN) * texel_of(level);
+  let middle = from_sun(sun, put(rows, center)).xy;
+  let x = from_sun(sun, turned(rows, vec3<f32>(half.x, 0.0, 0.0))).xy;
+  let y = from_sun(sun, turned(rows, vec3<f32>(0.0, half.y, 0.0))).xy;
+  let z = from_sun(sun, turned(rows, vec3<f32>(0.0, 0.0, half.z))).xy;
+  let wide = abs(x) + abs(y) + abs(z) + texel_of(level) * f32(RIM);
+  let corner = corner_page(sun, level);
+  let low = vec2<i32>(floor((middle - wide) / size)) - corner;
+  let high = vec2<i32>(floor((middle + wide) / size)) - corner;
+  return vec4<i32>(max(low, vec2<i32>(0)), min(high, vec2<i32>(i32(ACROSS) - 1)));
+}
+// Of a word of a row, the bits from the first page to the last.
+fn within(span: vec4<i32>, word: i32) -> u32 {
+  let low = max(span.x - 32 * word, 0);
+  let high = min(span.z - 32 * word, 31);
+  if (low > high) {
+    return 0u;
+  }
+  return (0xffffffffu << u32(low)) & (0xffffffffu >> u32(31 - high));
+}
+
 // Where a pixel is in the world, from how deep it is.
 fn spot_at(pixel: vec2<f32>, depth: f32) -> vec3<f32> {
   let x = vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x);
@@ -66,11 +89,11 @@ fn spot_at(pixel: vec2<f32>, depth: f32) -> vec3<f32> {
   let at = (pixel / vec2<f32>(view.size) * 2.0 - 1.0) * vec2<f32>(1.0, -1.0) * far;
   return view.eye + x * (at.x / dot(x, x)) + y * (at.y / dot(y, y)) + z * far;
 }
-// The level whose texels are no larger than a pixel is there.
-fn level_at(depth: f32) -> u32 {
+// The level whose texels are no larger than a pixel is there, or one that is so much coarser.
+fn level_at(depth: f32, coarser: u32) -> u32 {
   let tall = length(vec3<f32>(view.clip[0].y, view.clip[1].y, view.clip[2].y));
   let pixel = 2.0 * view.near / (depth * tall * f32(view.size.y));
-  return u32(clamp(floor(log2(pixel / FINEST)), 0.0, f32(LEVELS) - 1.0));
+  return u32(clamp(floor(log2(pixel / FINEST)) + f32(coarser), 0.0, f32(LEVELS) - 1.0));
 }
 
 // How high something is towards the sun, in steps of 2⁻¹⁷ m: whole numbers, of which the highest wins.

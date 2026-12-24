@@ -22,9 +22,12 @@ struct Tally {
 struct Book {
   sun: vec4<f32>,
   anew: u32,
+  coarser: u32,
   free: u32,
   idle: u32,
+  used: u32,
   taken: u32,
+  spare: vec2<u32>,
   many: array<u32, 12>,
   wanted: array<u32, 1536>,
   stirred: array<u32, 1536>,
@@ -47,34 +50,14 @@ struct Cast {
 @group(1) @binding(3) var<storage, read_write> found: Tally;
 @group(1) @binding(4) var<storage, read> book: Book;
 @group(1) @binding(5) var<storage, read_write> casts: array<Cast>;
+// Told where there was no room for something: what is drawn lacks it, and is not to be kept.
+@group(1) @binding(6) var<storage, read_write> doubt: atomic<u32>;
 
 const NODES = 16u;
 const CLUSTERS = 64u;
 // Of the first number of a pair, the lower bits are the thing, and those above them the level.
 const THING = 0x0fffffffu;
 
-// Which pages of a level a box is in the light of, from the first to the last: `z` and `w` are less than `x` and `y` if none.
-fn reach(sun: Sun, level: u32, rows: mat3x4<f32>, center: vec3<f32>, half: vec3<f32>) -> vec4<i32> {
-  let size = f32(OWN) * texel_of(level);
-  let middle = from_sun(sun, put(rows, center)).xy;
-  let x = from_sun(sun, turned(rows, vec3<f32>(half.x, 0.0, 0.0))).xy;
-  let y = from_sun(sun, turned(rows, vec3<f32>(0.0, half.y, 0.0))).xy;
-  let z = from_sun(sun, turned(rows, vec3<f32>(0.0, 0.0, half.z))).xy;
-  let wide = abs(x) + abs(y) + abs(z) + texel_of(level) * f32(RIM);
-  let corner = corner_page(sun, level);
-  let low = vec2<i32>(floor((middle - wide) / size)) - corner;
-  let high = vec2<i32>(floor((middle + wide) / size)) - corner;
-  return vec4<i32>(max(low, vec2<i32>(0)), min(high, vec2<i32>(i32(ACROSS) - 1)));
-}
-// Of a word of a row, the bits from the first page to the last.
-fn within(span: vec4<i32>, word: i32) -> u32 {
-  let low = max(span.x - 32 * word, 0);
-  let high = min(span.z - 32 * word, 31);
-  if (low > high) {
-    return 0u;
-  }
-  return (0xffffffffu << u32(low)) & (0xffffffffu >> u32(31 - high));
-}
 fn is_lit(level: u32, span: vec4<i32>) -> bool {
   for (var y = span.y; y <= span.w; y++) {
     for (var k = 0; k < 2; k++) {
@@ -93,6 +76,8 @@ fn go_on(item: vec2<u32>) {
     if (at % NODES == 0u) {
       atomicAdd(&next.x, 1u);
     }
+  } else {
+    atomicStore(&doubt, 1u);
   }
 }
 
@@ -145,6 +130,8 @@ fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
       if ((to + k) % CLUSTERS == 0u) {
         atomicAdd(&found.x, 1u);
       }
+    } else {
+      atomicStore(&doubt, 1u);
     }
   }
 }
@@ -195,6 +182,8 @@ fn choose_cast(@builtin(global_invocation_id) id: vec3<u32>) {
           if (to % CLUSTERS == 0u) {
             atomicAdd(&next.y, 1u);
           }
+        } else {
+          atomicStore(&doubt, 1u);
         }
       }
     }

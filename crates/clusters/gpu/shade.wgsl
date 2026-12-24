@@ -8,9 +8,12 @@
 struct Book {
   sun: vec4<f32>,
   anew: u32,
+  coarser: u32,
   free: u32,
   idle: u32,
+  used: u32,
   taken: u32,
+  spare: vec2<u32>,
   many: array<u32, 12>,
   wanted: array<u32, 1536>,
   stirred: array<u32, 1536>,
@@ -60,7 +63,7 @@ fn sunshine(pixel: vec2<f32>, deep: f32, face: vec3<f32>) -> f32 {
     return 0.0;
   }
   let here = from_sun(sun, spot_at(pixel, deep));
-  for (var level = level_at(deep); level < LEVELS; level++) {
+  for (var level = level_at(deep, book.coarser); level < LEVELS; level++) {
     let texel = texel_of(level);
     let at = here.xy / texel;
     let whole = floor(at / f32(OWN));

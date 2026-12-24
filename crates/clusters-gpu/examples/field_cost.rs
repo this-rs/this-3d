@@ -82,7 +82,7 @@ fn main() {
     let folder = Path::new(args.first().expect("the folder of a field"));
     let steps: usize = args
         .get(1)
-        .map_or(120, |s| s.parse().expect("how many steps"));
+        .map_or(180, |s| s.parse().expect("how many steps"));
     let began = Instant::now();
     let field: Value =
         serde_json::from_slice(&fs::read(folder.join("field.json")).expect("a field"))
@@ -149,7 +149,7 @@ fn main() {
             Thing {
                 surface: thing["surface"].as_u64().expect("a surface") as u32,
                 rows,
-                before: rows,
+                before: None,
                 scale: thing["scale"].as_f64().expect("a scale") as f32,
                 matter: 0,
             }
@@ -167,21 +167,15 @@ fn main() {
         .iter()
         .map(|p| numbers(p).try_into().expect("a place"))
         .collect();
-    let names = [
-        "choose",
-        "draw",
-        "pyramid",
-        "choose, later",
-        "draw, later",
-        "pyramid, later",
-        "shade",
-    ];
-    for (width, height, error) in [
-        (1280, 720, 1.),
-        (1280, 720, 0.5),
-        (1280, 720, 0.25),
-        (1920, 1080, 1.),
-        (3840, 2160, 1.),
+    let names: Vec<String> = drawing.passes().into_iter().map(String::from).collect();
+    // The whole walk takes a minute as one walks. In six seconds, ten times as much comes into sight from one frame to the next.
+    for (width, height, error, seconds, shadow) in [
+        (1280, 720, 1., 60., true),
+        (1280, 720, 1., 60., false),
+        (1280, 720, 1., 6., true),
+        (1280, 720, 0.5, 60., true),
+        (1920, 1080, 1., 60., true),
+        (3840, 2160, 1., 60., true),
     ] {
         drawing.resize(&device, width, height);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
@@ -201,9 +195,10 @@ fn main() {
         });
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = |k: usize, before: &mut Option<[f32; 16]>| {
-            let (eye, at) = step(&walk, k as f32 / steps as f32);
+            let (eye, at) = step(&walk, 0.3 + k as f32 / (60. * seconds));
             let mut own = view(eye, at, width, height);
             own.focal /= error;
+            own.shadow = shadow;
             own.before = before.replace(own.clip).unwrap_or(own.clip);
             own
         };
@@ -250,13 +245,13 @@ fn main() {
             Vec::new(),
             Vec::new(),
         );
-        let mut short = Vec::new();
+        let (mut short, mut pages) = (Vec::new(), Vec::new());
         for k in 0..steps {
             let own = frame(k, &mut before);
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |name| {
-                let at = names.iter().position(|n| *n == name)? as u32;
+                let at = names.iter().position(|n| n == name)? as u32;
                 set.as_ref().map(|set| (set, 2 * at))
             });
             if let Some(set) = &set {
@@ -282,6 +277,7 @@ fn main() {
             let told = drawing.tell(&device, &queue);
             triangles.push(told.triangles[0] + told.triangles[1]);
             visible.push(told.visible[0] + told.visible[1]);
+            pages.push(told.shadow[0]);
             short.extend(told.short);
         }
         let share = |list: &[f64], p: f64| {
@@ -292,12 +288,14 @@ fn main() {
                 .unwrap_or(f64::NAN)
         };
         println!(
-            "{width} × {height}, {error} of a pixel off: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters on the average{}",
+            "{width} × {height}, {error} of a pixel off, the walk in {seconds} s{}: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters and {} pages of the shadow on the average{}",
+            if shadow { "" } else { ", no shadow" },
             share(&alone, 0.5),
             share(&alone, 0.95),
             share(&alone, 1.),
             triangles.iter().sum::<u32>() as usize / steps,
             visible.iter().sum::<u32>() as usize / steps,
+            pages.iter().sum::<u32>() as usize / steps,
             if short.is_empty() {
                 String::new()
             } else {

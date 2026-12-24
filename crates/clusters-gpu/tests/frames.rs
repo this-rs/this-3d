@@ -150,6 +150,7 @@ impl Stage {
             triangles: told.triangles[0] + told.triangles[1],
             clusters: told.visible[0] + told.visible[1],
             late: told.visible[1],
+            shadow: told.shadow,
             who,
             depth: depth
                 .chunks_exact(4)
@@ -169,6 +170,8 @@ struct Drawn {
     triangles: u32,
     clusters: u32,
     late: u32,
+    /// Pages of the shadow that were drawn, and clusters in them.
+    shadow: [u32; 2],
     /// The thing, the cluster and the triangle that is seen at each pixel.
     who: Vec<Option<[u32; 3]>>,
     depth: Vec<f32>,
@@ -241,7 +244,7 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
             Thing {
                 surface: 0,
                 rows,
-                before: rows,
+                before: None,
                 scale,
                 matter: 0,
             }
@@ -359,7 +362,7 @@ impl Alone {
         let thing = Thing {
             surface: 0,
             rows: ONE,
-            before: ONE,
+            before: None,
             scale: 1.,
             matter: 0,
         };
@@ -683,17 +686,25 @@ fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn() {
             },
         ),
         ("nodes", Rooms { nodes: 7, ..whole }),
+        ("pages", Rooms { pages: 5, ..whole }),
+        ("casts", Rooms { casts: 20, ..whole }),
     ];
     let given = round(stone(110, 6));
     for (name, rooms) in cases {
         let Some(Alone { mut stage, .. }) = Alone::new(&given, [320, 180], rooms) else {
             return;
         };
-        let view = stage.view([1.4, 1., 2.2], [0.; 3]);
+        let view = View {
+            shadow: true,
+            ..stage.view([1.4, 1., 2.2], [0.; 3])
+        };
         // Twice: the second is chosen by what the first one drew.
         for _ in 0..2 {
             let drawn = stage.draw(view);
-            assert_eq!(drawn.short, [name], "{rooms:?}");
+            // Of pages there is always enough in the end: the shadow gets coarser.
+            if name != "pages" || !drawn.short.is_empty() {
+                assert_eq!(drawn.short, [name], "{rooms:?}");
+            }
             assert!(drawn.triangles <= 2 * rooms.triangles);
             assert!(
                 drawn.who.iter().flatten().count() > 0,
@@ -810,23 +821,44 @@ fn bumps_that_are_too_small_to_be_drawn_are_lit_as_what_they_are() {
 #[test]
 fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
     // A stone over a ground with hills, one surface of two pieces.
-    let (mut p, mut t) = sheet(96, |x, z| 0.12 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos());
+    let (mut p, mut t) = sheet(96, |x, z| {
+        0.12 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    });
     let (stone, faces) = stone(48, 5);
     let from = p.len() as u32;
-    p.extend(stone.iter().map(|p| [0.45 * p[0] + 0.2, 0.45 * p[1] + 0.75, 0.45 * p[2] - 0.1]));
+    p.extend(
+        stone
+            .iter()
+            .map(|p| [0.45 * p[0] + 0.2, 0.45 * p[1] + 0.75, 0.45 * p[2] - 0.1]),
+    );
     t.extend(faces.iter().map(|t| t.map(|v| v + from)));
     let size = [480, 270];
     let Some(mut alone) = Alone::new(&round((p, t)), size, Rooms::default()) else {
         return;
     };
-    for (sun, eye) in [([0.5, 0.7, 0.3], [1.5, 1.6, 2.4]), ([0.8, 0.25, -0.3], [1.5, 1.6, 2.4]), ([-0.6, 0.5, -0.5], [0.4, 0.6, 1.4]), ([0.5, 0.6, 0.3], [9., 8., 14.]), ([0.8, 0.3, 0.2], [30., 24., 40.])] {
+    for (sun, eye) in [
+        ([0.5, 0.7, 0.3], [1.5, 1.6, 2.4]),
+        ([0.8, 0.25, -0.3], [1.5, 1.6, 2.4]),
+        ([-0.6, 0.5, -0.5], [0.4, 0.6, 1.4]),
+        ([0.5, 0.6, 0.3], [9., 8., 14.]),
+        ([0.8, 0.3, 0.2], [30., 24., 40.]),
+    ] {
         let sun = unit(sun);
-        let view = View { sun: [sun[0], sun[1], sun[2], 0.], shadow: true, ..alone.stage.view(eye, [0., 0.2, 0.]) };
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            shadow: true,
+            ..alone.stage.view(eye, [0., 0.2, 0.])
+        };
         let mut look = |shadow: bool| {
             let scene = alone.scene(&View { shadow, ..view }, eye, [0., 0.2, 0.]);
             alone.tracer.look_aside([0.; 2]);
-            let seen = alone.tracer.render(&scene, size[0], size[1], 0., true).expect("a picture");
-            seen.chunks_exact(4).map(|c| [c[0], c[1], c[2]]).collect::<Vec<_>>()
+            let seen = alone
+                .tracer
+                .render(&scene, size[0], size[1], 0., true)
+                .expect("a picture");
+            seen.chunks_exact(4)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect::<Vec<_>>()
         };
         let (theirs, open) = (look(true), look(false));
         let drawn = alone.stage.whole(view);
@@ -837,10 +869,19 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
         for y in 3..size[1] as usize - 3 {
             for x in 3..wide - 3 {
                 let at = y * wide + x;
-                if drawn.who[at].is_none() { continue; }
-                let around = |far: isize| (-far..=far).flat_map(move |v| (-far..=far).map(move |u| (at as isize + v * wide as isize + u) as usize));
+                if drawn.who[at].is_none() {
+                    continue;
+                }
+                let around = |far: isize| {
+                    (-far..=far).flat_map(move |v| {
+                        (-far..=far).map(move |u| (at as isize + v * wide as isize + u) as usize)
+                    })
+                };
                 // An edge of the shadow, or of what is seen, passes near here.
-                if around(2).any(|k| dark(k) != dark(at) || drawn.who[k].is_none()) { edge += 1; continue; }
+                if around(2).any(|k| dark(k) != dark(at) || drawn.who[k].is_none()) {
+                    edge += 1;
+                    continue;
+                }
                 inside += 1;
                 shade += usize::from(dark(at));
                 let off = far(theirs[at], drawn.colour[at]);
@@ -848,9 +889,107 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
                 wrong += usize::from(off > 12);
             }
         }
-        println!("{sun:?} {eye:?}: {inside} inside, {shade} of them in the shadow, {edge} near an edge, {wrong} wrong, at most {most}");
+        println!(
+            "{sun:?} {eye:?}: {inside} inside, {shade} of them in the shadow, {edge} near an edge, {wrong} wrong, at most {most}"
+        );
         let name = format!("/tmp/best/sun-{:.1}-{:.1}", sun[0], eye[0]);
-        std::fs::write(format!("{name}.a"), drawn.colour.iter().flatten().copied().collect::<Vec<u8>>()).unwrap();
-        std::fs::write(format!("{name}.b"), theirs.iter().flatten().copied().collect::<Vec<u8>>()).unwrap();
+        std::fs::write(
+            format!("{name}.a"),
+            drawn.colour.iter().flatten().copied().collect::<Vec<u8>>(),
+        )
+        .unwrap();
+        std::fs::write(
+            format!("{name}.b"),
+            theirs.iter().flatten().copied().collect::<Vec<u8>>(),
+        )
+        .unwrap();
     }
+}
+
+#[test]
+fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
+    let ground = round(sheet(64, |x, z| {
+        0.1 * (x as f32 / 9.).sin() * (z as f32 / 7.).cos()
+    }));
+    let files = [cooked(&ground), cooked(&round(stone(40, 5)))];
+    let files = [&files[0][..], &files[1][..]];
+    let size = [480, 270];
+    let place = |scale: f32, at: P| {
+        [
+            scale, 0., 0., at[0], 0., scale, 0., at[1], 0., 0., scale, at[2],
+        ]
+    };
+    let things = |k: f32| {
+        let thing = |surface, rows, scale| Thing {
+            surface,
+            rows,
+            before: None,
+            scale,
+            matter: 0,
+        };
+        [
+            thing(0, place(3., [0.; 3]), 3.),
+            thing(1, place(0.4, [-2. + 0.05 * k, 0.9, 0.3]), 0.4),
+            thing(1, place(0.5, [2.2, 0.7, -1.2]), 0.5),
+        ]
+    };
+    let Some(mut stage) = Stage::new(&files, size, Rooms::default()) else {
+        return;
+    };
+    let low = unit([0.7, 0.45, 0.35]);
+    let view = View {
+        shadow: true,
+        sun: [low[0], low[1], low[2], 0.],
+        ..stage.view([1., 2.6, 5.5], [0., 0.2, 0.])
+    };
+    let stand =
+        |stage: &mut Stage, k: f32| stage.drawing.stand(&stage.device, &stage.queue, &things(k));
+    stand(&mut stage, 0.);
+    let first = stage.whole(view);
+    let still = stage.whole(view);
+    assert!(first.shadow[0] > 30, "{:?}", first.shadow);
+    // Nobody moved: nothing is drawn again.
+    assert_eq!(still.shadow, [0; 2]);
+    assert!(still.colour == first.colour);
+    let mut again = 0;
+    for k in 1..12 {
+        stand(&mut stage, k as f32);
+        let moved = stage.whole(view);
+        again += moved.shadow[0];
+        // As if it had always stood there.
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, k as f32);
+        let anew = other.whole(view);
+        let off = moved
+            .colour
+            .iter()
+            .zip(&anew.colour)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(off, 0, "{off} pixels keep something of before, at step {k}");
+        assert!(
+            moved.shadow[0] * 3 < anew.shadow[0],
+            "{:?} for {:?}",
+            moved.shadow,
+            anew.shadow
+        );
+    }
+    assert!(again > 11, "{again} pages");
+    // It has come to rest, without anybody telling so.
+    assert_eq!(stage.whole(view).shadow, [0; 2]);
+    // The eye goes on, and has most of what it needs.
+    let walked = stage.whole(View {
+        shadow: true,
+        sun: view.sun,
+        ..stage.view([1.1, 2.6, 5.5], [0.1, 0.2, 0.])
+    });
+    println!(
+        "{:?} at first, {again} in eleven steps, {:?} for an eye that walks",
+        first.shadow, walked.shadow
+    );
+    assert!(
+        walked.shadow[0] * 3 < first.shadow[0],
+        "{:?}",
+        walked.shadow
+    );
 }

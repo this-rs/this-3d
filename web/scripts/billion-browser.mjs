@@ -52,10 +52,15 @@ for (const engine of names.length ? names : ['blink']) {
       console.log(`${browser.version}, ${label}: ${JSON.stringify(told)}`);
     };
     // A canvas of WebGPU does not come on a screen that is drawn in software.
-    const quick = gpu ? {} : {shown: false, steps: 3};
+    const quick = gpu ? {} : {shown: false, steps: 5};
     await ask('720', {...quick});
     if (study) {
       await ask('720 again', {...quick});
+      // Everything in six seconds is ten times as fast as one walks: what comes into sight is ten times as much.
+      const walked = {from: 0.3, to: 0.4};
+      await ask('720, as one walks', {...quick, ...walked});
+      await ask('720, no shadow', {...quick, ...walked, more: {shadow: false}});
+      await ask('1080, as one walks', {...quick, ...walked, width: 1920, height: 1080});
       await ask('720, nothing hidden', {...quick, more: {fast: false}});
       await ask('720, triangles not sifted', {...quick, more: {fine: false}});
       await ask('720, half a pixel', {...quick, more: {error: 0.5}});

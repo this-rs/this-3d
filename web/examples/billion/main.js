@@ -2,7 +2,7 @@ import {createVirtualGeometry, virtualView} from '../../src/virtual-geometry.js'
 
 const told = document.querySelector('#told'), canvas = document.querySelector('canvas');
 const options = new URLSearchParams(location.search), folder = options.get('field') ?? './field/';
-const lights = {sun: [0.42, 0.62, 0.66, 0], sunlight: [1.15, 1.02, 0.84, 0], above: [0.30, 0.38, 0.52, 0], below: [0.13, 0.11, 0.09, 0]};
+const lights = {sun: [0.42, 0.62, 0.66, 0], sunlight: [2.9, 2.55, 2.1, 0], above: [0.30, 0.38, 0.52, 0], below: [0.13, 0.11, 0.09, 0]};
 
 /** The device, asked for all that its adapter has, and what it is called. */
 async function open() {
@@ -71,22 +71,24 @@ const next = () => new Promise(requestAnimationFrame);
  * What the walk costs: how regularly its frames come on the screen; how many the graphics processor does when none waits for a
  * screen; and what each pass takes, where that can be asked.
  */
-async function measure(own, {width = 1280, height = 720, seconds = 6, more = {}, steps = 48, shown = true} = {}) {
+async function measure(own, {width = 1280, height = 720, seconds = 6, from: start = 0, to: end = 1, more = {}, steps = 180, shown = true} = {}) {
   const {device, drawing, context, format, timed} = own;
   own.size(width, height);
+  // Where one is after so many seconds, from one share of the walk to another.
+  const at = time => own.walk(start + (end - start) * Math.min(1, time / seconds));
   // On the screen.
   const gaps = [], work = [];
   let from = await next(), last = from;
   for (let share = 0; shown && share < 1;) {
-    const at = performance.now();
-    device.queue.submit([own.frame(own.walk(share), context.getCurrentTexture(), more).finish()]);
-    work.push(performance.now() - at);
+    const began = performance.now();
+    device.queue.submit([own.frame(at(share * seconds), context.getCurrentTexture(), more).finish()]);
+    work.push(performance.now() - began);
     const now = await next();
     gaps.push(now - last);
     last = now;
     share = (now - from) / 1000 / seconds;
   }
-  // Without one: as fast as they are done, two on the way at any time.
+  // Without one: those of so many sixtieths of a second as fast as they are done, two on the way at any time.
   const screen = device.createTexture({size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT});
   const slots = drawing.passes.length * 2, set = timed ? device.createQuerySet({type: 'timestamp', count: slots}) : null;
   const resolved = timed ? device.createBuffer({size: 8 * slots, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC}) : null;
@@ -94,7 +96,7 @@ async function measure(own, {width = 1280, height = 720, seconds = 6, more = {},
   let done = Promise.resolve();
   from = performance.now();
   for (let k = 0; k < steps; k++) {
-    device.queue.submit([own.frame(own.walk(k / steps), screen, more).finish()]);
+    device.queue.submit([own.frame(at(k / 60), screen, more).finish()]);
     await done;
     done = device.queue.onSubmittedWorkDone();
   }
@@ -102,17 +104,17 @@ async function measure(own, {width = 1280, height = 720, seconds = 6, more = {},
   const through = (performance.now() - from) / steps;
   for (let k = 0; k < steps; k++) {
     const times = set && (name => ({querySet: set, beginningOfPassWriteIndex: 2 * drawing.passes.indexOf(name), endOfPassWriteIndex: 2 * drawing.passes.indexOf(name) + 1}));
-    const encoder = own.frame(own.walk(k / steps), screen, more, times);
+    const encoder = own.frame(at(k / 60), screen, more, times);
     let copy = null;
     if (set) {
       copy = device.createBuffer({size: 8 * slots, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
       encoder.resolveQuerySet(set, 0, slots, resolved, 0);
       encoder.copyBufferToBuffer(resolved, 0, copy, 0, 8 * slots);
     }
-    const at = performance.now();
+    const began = performance.now();
     device.queue.submit([encoder.finish()]);
     await device.queue.onSubmittedWorkDone();
-    each.push(performance.now() - at);
+    each.push(performance.now() - began);
     if (set) {
       await copy.mapAsync(GPUMapMode.READ);
       const read = new BigInt64Array(copy.getMappedRange());
@@ -126,12 +128,13 @@ async function measure(own, {width = 1280, height = 720, seconds = 6, more = {},
   const share = (list, p) => list.slice().sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * p))];
   const round = x => Math.round(x * 1000) / 1000;
   const mean = pick => Math.round(counts.reduce((all, count) => all + pick(count), 0) / counts.length);
-  return {width, height, more, ...shown && {frames: gaps.length, perSecond: round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0)),
+  return {width, height, more, walk: [start, end, seconds], ...shown && {frames: gaps.length, perSecond: round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0)),
     gap: {middle: round(middle(gaps)), p95: round(share(gaps, 0.95)), worst: round(Math.max(...gaps))}, submit: round(middle(work))},
     through: round(through), alone: {middle: round(middle(each)), p95: round(share(each, 0.95)), worst: round(Math.max(...each))},
     passes: set ? Object.fromEntries(Object.entries(passes).map(([name, list]) => [name, round(middle(list))])) : null,
     counts: {nodes: mean(c => c.nodes), clusters: mean(c => c.clusters), visible: mean(c => c.visible[0] + c.visible[1]), late: mean(c => c.visible[1]),
-      triangles: mean(c => c.triangles[0] + c.triangles[1]), most: Math.max(...counts.map(c => c.triangles[0] + c.triangles[1])), short: [...new Set(counts.flatMap(c => c.short))]}};
+      triangles: mean(c => c.triangles[0] + c.triangles[1]), most: Math.max(...counts.map(c => c.triangles[0] + c.triangles[1])),
+      shadow: {pages: mean(c => c.shadow.pages), clusters: mean(c => c.shadow.clusters), most: Math.max(...counts.map(c => c.shadow.pages))}, short: [...new Set(counts.flatMap(c => c.short))]}};
 }
 
 export const page = {start, measure};

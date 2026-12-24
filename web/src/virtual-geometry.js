@@ -116,7 +116,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     return [name, {group, pipeline}];
   }));
 
-  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true, anew = true;
+  let size = [0, 0], textures = null, things = 0, groups = null, shared = null, fresh = true;
+  // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
+  let stood = null, moved = false, drawn = false, anew = true;
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
   function resize(width, height) {
@@ -134,16 +136,26 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     fresh = true;
   }
 
-  /** What stands in the world: `{surface, rows, before?, scale, matter}`, the rows being the first three of a matrix. */
+  /**
+   * What stands in the world: `{surface, rows, before?, scale, matter}`, the rows being the first three of a matrix. A thing is
+   * known by its place in the list: where it was before is where it was told to be last, unless `before` says otherwise.
+   */
   function stand(list) {
-    const data = new ArrayBuffer(THING * Math.max(1, list.length));
+    const data = new ArrayBuffer(THING * Math.max(1, list.length)), before = stood && new Float32Array(stood), kinds = stood && new Uint32Array(stood);
+    if (!stood || stood.byteLength !== data.byteLength || list.length !== things) anew = true;
+    moved = false;
     list.forEach((thing, k) => {
-      const at = k * THING, f = new Float32Array(data, at, 24), u = new Uint32Array(data, at + 96, 4);
+      const at = k * THING / 4, f = new Float32Array(data, k * THING, THING / 4), u = new Uint32Array(data, k * THING, THING / 4);
+      const known = !anew && kinds[at + 24] === thing.surface;
       f.set(thing.rows, 0);
-      f.set(thing.before ?? thing.rows, 12);
-      u[0] = thing.surface;
-      new Float32Array(data, at + 100, 1)[0] = thing.scale ?? 1;
-      u[2] = thing.matter ?? 0;
+      f.set(thing.before ?? (known ? before.subarray(at, at + 12) : thing.rows), 12);
+      u[24] = thing.surface;
+      f[25] = thing.scale ?? 1;
+      u[26] = thing.matter ?? 0;
+      for (let i = 0; i < 12; i++) {
+        if (f[i] !== f[12 + i]) moved = true;
+        if (!known || before[at + i] !== f[12 + i]) anew = true;
+      }
     });
     if (!buffers.things || buffers.things.size < data.byteLength) {
       buffers.things?.destroy();
@@ -153,8 +165,16 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
+    stood = data;
     things = list.length;
-    anew = true;
+    drawn = false;
+  }
+  /** What moved in the last frame has come to rest, unless it is told to move on. */
+  function settle() {
+    const f = new Float32Array(stood);
+    for (let at = 0; at < f.length; at += THING / 4) f.copyWithin(at + 12, at, at + 12);
+    device.queue.writeBuffer(buffers.things, 0, stood);
+    moved = false;
   }
 
   /**
@@ -200,7 +220,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.below, 56);
     floats.set(view.behind ?? view.above, 60);
     device.queue.writeBuffer(buffers.view, 0, uniform);
+    if (moved && drawn) settle();
     fresh = anew = false;
+    drawn = true;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds))
@@ -264,7 +286,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     });
     return {nodes: sum('even', 3) + sum('odd', 3), clusters: sum('clusters', 3) + sum('later clusters', 3),
       late: {nodes: sum('later nodes', 3), clusters: sum('later clusters', 3)},
-      visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3], short: [...short].sort()};
+      visible: [slot('chosen', 0)[3], slot('chosen', 1)[3]], triangles: [slot('drawing', 0)[0] / 3, slot('drawing', 1)[0] / 3],
+      shadow: {pages: sum('fresh pages', 3), clusters: sum('casting', 3)}, short: [...short].sort()};
   }
 
   return {ready, resize, make, stand, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), get textures() { return textures; },

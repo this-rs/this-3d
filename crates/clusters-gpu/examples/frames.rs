@@ -54,7 +54,7 @@ fn main() {
         .map(|thing| Thing {
             surface: thing["surface"].as_u64().expect("a surface") as u32,
             rows: numbers(&thing["rows"]),
-            before: numbers(thing.get("before").unwrap_or(&thing["rows"])),
+            before: thing.get("before").map(numbers),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
             matter: thing["matter"].as_u64().unwrap_or(0) as u32,
         })
@@ -155,7 +155,7 @@ fn main() {
         fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
         told.push(
             json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "short": counted.short}),
+            "visible": counted.visible, "triangles": counted.triangles, "shadow": counted.shadow, "short": counted.short}),
         );
     }
     let told = json!({"name": name, "views": told});

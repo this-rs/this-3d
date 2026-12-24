@@ -4,9 +4,14 @@ struct Book {
   // The sun that the pages were drawn for.
   sun: vec4<f32>,
   anew: u32,
+  // By how many levels all is coarser than it should be: that many pages there is room for.
+  coarser: u32,
+  // Pages that nobody has; those that nobody looks at; those that a pixel looks at and that are there; and those that are not.
   free: atomic<u32>,
   idle: atomic<u32>,
+  used: atomic<u32>,
   taken: atomic<u32>,
+  spare: vec2<u32>,
   // How many pages of each level are to be drawn.
   many: array<atomic<u32>, 12>,
   // A bit for each page of each level: those that a pixel looks at; those that something moved in; those that are to be drawn.
@@ -36,6 +41,8 @@ struct Tally {
 @group(1) @binding(0) var<storage, read_write> book: Book;
 @group(1) @binding(1) var<storage, read_write> pages: Pages;
 @group(1) @binding(2) var depth: texture_depth_2d;
+// Whether the frame before had no room for something that casts a shadow.
+@group(1) @binding(4) var<storage, read_write> doubt: u32;
 // What counts those that are to be drawn: its room is how many pages the atlas has.
 @group(1) @binding(3) var<storage, read_write> next: Tally;
 
@@ -54,14 +61,49 @@ fn wipe(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&book.many[id.x], 0u);
   }
   if (id.x == 0u) {
-    // Another sun, or other things: nothing of what was drawn is of use.
-    let same = all(book.sun == view.sun) && (view.flags & ANEW) == 0u;
+    // Another sun, other things, or something that is lacking: nothing of what was drawn is of use.
+    let same = all(book.sun == view.sun) && (view.flags & ANEW) == 0u && doubt == 0u;
+    doubt = 0u;
     book.anew = select(1u, 0u, same);
     book.sun = view.sun;
+    // By what the frame before asked for: a level more makes four pages of one.
+    let asked = atomicLoad(&book.used) + atomicLoad(&book.taken);
+    if (asked > next.room && book.coarser < 6u) {
+      book.coarser += 1u;
+    } else if (asked * 5u < next.room && book.coarser > 0u) {
+      book.coarser -= 1u;
+    }
+    atomicStore(&book.used, 0u);
     atomicStore(&book.free, 0u);
     atomicStore(&book.idle, 0u);
     atomicStore(&book.taken, 0u);
   }
+}
+
+// Whatever moved is looked for where it was and where it is: the pages that it stood and stands in the light of are drawn again.
+fn stir_in(level: u32, span: vec4<i32>) {
+  for (var y = span.y; y <= span.w; y++) {
+    for (var k = 0; k < 2; k++) {
+      let bits = within(span, k);
+      if (bits != 0u) {
+        atomicOr(&book.stirred[level * BITS + u32(2 * y + k)], bits);
+      }
+    }
+  }
+}
+@compute @workgroup_size(64)
+fn stir(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x >= view.things || book.anew == 1u) {
+    return;
+  }
+  let own = things[id.x];
+  if (all(own.now[0] == own.before[0]) && all(own.now[1] == own.before[1]) && all(own.now[2] == own.before[2])) {
+    return;
+  }
+  let mesh = mesh_of(own.mesh);
+  let sun = the_sun();
+  stir_in(id.y, reach(sun, id.y, own.now, mesh.center, mesh.half));
+  stir_in(id.y, reach(sun, id.y, own.before, mesh.center, mesh.half));
 }
 
 @compute @workgroup_size(8, 8)
@@ -74,7 +116,7 @@ fn want(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let sun = the_sun();
-  let level = level_at(deep);
+  let level = level_at(deep, book.coarser);
   let at = from_sun(sun, spot_at(vec2<f32>(id.xy) + 0.5, deep)).xy;
   let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
   if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
@@ -108,6 +150,7 @@ fn keep(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&book.held[entry_of(level, page)], id.x + 1u);
         if (asked) {
           atomicAnd(&book.wanted[word], ~bit);
+          atomicAdd(&book.used, 1u);
           pages.owners[id.x].age = 0u;
         } else {
           pages.owners[id.x].age = own.age + 1u;
@@ -137,10 +180,13 @@ fn take(@builtin(global_invocation_id) id: vec3<u32>) {
     let bit = countTrailingZeros(bits);
     bits &= bits - 1u;
     let page = vec2<u32>((row & 1u) * 32u + bit, row >> 1u);
-    let order = atomicAdd(&next.many, 1u);
+    let order = atomicAdd(&book.taken, 1u);
     if (order >= free + idle) {
+      // More than there is room for in all, which is what is said of it.
+      atomicAdd(&next.many, next.room);
       continue;
     }
+    atomicAdd(&next.many, 1u);
     var spot = 0u;
     if (order < free) {
       spot = pages.free[order];
