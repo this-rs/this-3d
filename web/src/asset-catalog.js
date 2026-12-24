@@ -1,4 +1,7 @@
 /** Host-only, network-free GLB profile. See Khronos' glTF 2.0 binary format. */
+import {declared,levelsAreThere,measureAsset} from './asset-card.js';
+export {assetLevels,placeAsset} from './asset-card.js';
+
 export const ASSET_LIMITS=Object.freeze({
   bytes:8*1024*1024,jsonBytes:256*1024,assets:128,catalogBytes:32*1024*1024,
   nodes:512,accessors:1024,bufferViews:1024,vertices:120_000,triangles:160_000,
@@ -339,7 +342,7 @@ function inspect(bytes,limits,allowMorph){
       }
     }
   }
-  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names],uvs,colors,still:still&&!names.size};
+  return {bytes:bytes.byteLength,vertices,triangles,decodedBytes,texturePixels,clips:[...names],uvs,colors,still:still&&!names.size,...measureAsset({doc,nodes,roots,accessors,reader})};
 }
 
 export function inspectLocalGlb(input, limits={},profile){
@@ -351,7 +354,7 @@ export async function createAssetCatalog(records,limits={},profile){
   const bounded=options(limits),assets=new Map(),allowMorph=morphProfile(profile);
   let total=0;
   for(const record of list(records,bounded.assets,'assets')){
-    const {id,sha256,license,provenance,bytes}=object(record,'asset record');
+    const {id,sha256,license,provenance,bytes,collider,lod}=object(record,'asset record');
     if(!isAssetId(id)||assets.has(id)||typeof sha256!=='string'||!HEX.test(sha256)||
        typeof license!=='string'||!license.trim()||license.length>128||
        typeof provenance!=='string'||!provenance.trim()||provenance.length>512)fail('invalid asset manifest');
@@ -364,8 +367,9 @@ export async function createAssetCatalog(records,limits={},profile){
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',owned)),b=>b.toString(16).padStart(2,'0')).join('');
     if(actual!==sha256)fail('asset hash mismatch');
     const statistics=inspect(owned,bounded,allowMorph);
-    assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics}});
+    assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics,...declared(id,{collider,lod})}});
   }
+  levelsAreThere(new Map([...assets].map(([id,{metadata}])=>[id,metadata])));
   const catalog=Object.freeze({
     list:()=>[...assets.values()].map(({metadata:{id,clips}})=>({id,clips:[...clips]})),
     metadata(id){const entry=assets.get(id);return entry?structuredClone(entry.metadata):undefined;},

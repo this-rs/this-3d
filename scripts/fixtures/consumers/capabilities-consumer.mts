@@ -1,9 +1,11 @@
 // What no other consumer imports. Each of these entries is used here for what it is for, from the installed package, and what comes
 // out of it is held to what can be worked out by hand.
 import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {AnimationClip, Group, Object3D, PerspectiveCamera, VectorKeyframeTrack} from 'three';
 import {createAssetAnimator} from '@this-rs/3d/asset-animation';
 import {createAssetLod} from '@this-rs/3d/asset-lod';
+import {assetLevels, createAssetCatalog, placeAsset, type AssetMetadata, type AssetRecord, type PlacedAsset} from '@this-rs/3d/assets';
 import {createHydrostaticPlate1D} from '@this-rs/3d/hydrostatic-plate';
 import {replayTrial, runPairedExperiment} from '@this-rs/3d/lab';
 import {MOTION_STEP, engineMotion} from '@this-rs/3d/motion';
@@ -16,7 +18,7 @@ import {createSceneSimulation} from '@this-rs/3d/simulation';
 import {createSpatialWaterExchange1D} from '@this-rs/3d/spatial-water-exchange';
 import {createStagedReplacement} from '@this-rs/3d/staged-replacement';
 import {createViscousChannel1D} from '@this-rs/3d/viscous-channel';
-import type {WorldDocument} from '@this-rs/3d/world';
+import {createWorld, type WorldDocument} from '@this-rs/3d/world';
 
 const near = (value: number, expected: number, within: number, what: string) => ok(Math.abs(value - expected) <= within, `${what}: ${value}, not ${expected}`);
 
@@ -96,6 +98,27 @@ const fallen = 9.81 * .5 ** 2 / 2;
   equal(fine.visible && !coarse.visible, true); lod.dispose();
 }
 
+// A model by its ID: how large it is, what touches the others in its place, and what stands for it from ten metres on.
+{
+  // `sheets` squares of two triangles, a tenth of a metre apart, one metre by two.
+  const model = (sheets: number): Uint8Array => {
+    const points = Float32Array.from(Array.from({length: sheets}, (_, k) => [-.5, 0, .1 * k, .5, 0, .1 * k, .5, 2, .1 * k, -.5, 0, .1 * k, .5, 2, .1 * k, -.5, 2, .1 * k]).flat()), bin = Buffer.from(points.buffer);
+    const raw = Buffer.from(JSON.stringify({asset: {version: '2.0'}, scene: 0, scenes: [{nodes: [0]}], nodes: [{mesh: 0, translation: [0, 1, 0]}], meshes: [{primitives: [{attributes: {POSITION: 0}}]}], buffers: [{byteLength: bin.length}],
+      bufferViews: [{buffer: 0, byteLength: bin.length}], accessors: [{bufferView: 0, componentType: 5126, type: 'VEC3', count: points.length / 3}]})), json = Buffer.concat([raw, Buffer.alloc((4 - raw.length % 4) % 4, 0x20)]);
+    const words = (...list: number[]) => Buffer.from(Uint32Array.from(list).buffer);
+    return Buffer.concat([words(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), json, words(bin.length, 0x004e4942), bin]);
+  };
+  const record = (id: string, bytes: Uint8Array): AssetRecord => ({id, bytes, sha256: createHash('sha256').update(bytes).digest('hex'), license: 'CC0-1.0', provenance: 'drawn by this consumer'});
+  const catalog = await createAssetCatalog([{...record('door', model(3)), collider: {kind: 'compound', parts: [{shape: {kind: 'box', halfExtents: [.5, 1, .1]}, position: [0, 2, .1]}]}, lod: {levels: [{asset: 'door.far', from: 10}]}}, record('door.far', model(1))]);
+  const card: AssetMetadata = catalog.metadata('door')!; deepEqual([card.bounds.min, card.bounds.max.map(Math.fround)], [[-.5, 1, 0], [.5, 3, .2].map(Math.fround)]);
+  deepEqual(assetLevels(catalog, 'door').levels.map(({asset, from, triangles}) => [asset, from, triangles]), [['door', 0, 6], ['door.far', 10, 2]]);
+  const {node, body}: PlacedAsset = placeAsset(catalog, {id: 'way-out', asset: 'door', position: [4, 0, 0], mode: 'fixed'});
+  // @ts-expect-error What stands still has no speed.
+  throws(() => placeAsset(catalog, {id: 'way-out', asset: 'door', mode: 'fixed', velocity: [1, 0, 0]}));
+  const document: WorldDocument = {format: 'this.world/1', scene: {version: '2', nodes: [node]}, simulation: {bodies: [body]}}, world = await createWorld(document, {assetCatalog: catalog});
+  near(world.raycast({origin: [4, 2, 5], direction: [0, 0, -1], maxDistance: 10})!.distance, 4.8, 1e-5, 'how far the door is'); world.dispose();
+}
+
 // Sparks that are where they are at a time, whatever was drawn before.
 {
   const view = buildSceneV2({version: '2', nodes: [{id: 'post', primitive: {kind: 'box', width: 1, height: 1, depth: 1}}]}), camera = new PerspectiveCamera(50, 1, .1, 100); camera.position.set(0, 1, 6);
@@ -106,4 +129,4 @@ const fallen = 9.81 * .5 ** 2 / 2;
   effects.dispose(); view.dispose();
 }
 
-console.log('Capabilities consumer: thirteen entries that no other one uses, each held to a figure worked out by hand.');
+console.log('Capabilities consumer: what no other one uses, each held to a figure worked out by hand.');
