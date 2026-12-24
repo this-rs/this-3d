@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
 import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
 import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, readable, weigh, written} from '../examples/load-budget/measure.mjs';
+import {cpus} from 'node:os';
 import {runParallel} from '../examples/load-budget/parallel.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
@@ -226,7 +227,12 @@ test('of three rounds the middle figure is told, whichever round it is of; one t
 });
 
 test('worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them',async()=>{
-  const {differs,others,stopped,threw,runs,share}=await runParallel({threads:[1,2],ticks:120,warm:30,scale:1,cycles:4});
+  const {differs,others,stopped,threw,runs,share,beyond}=await runParallel({threads:[1,2],ticks:120,warm:30,scale:1,cycles:4,counts:2e6,repeat:1});
   deepEqual([differs,others,stopped,threw],[0,0,{stopped:true},{error:'a fault that nobody caught'}]);
-  ok(runs[1].ticksASecond>0&&runs[2].p95>=runs[2].p50&&share[1]===1&&share[2]>0);
+  ok(runs[1].ticksASecond>0&&runs[2].p95>=runs[2].p50&&share[1]===1&&share[2]>0&&beyond[1]===1&&beyond[2]>0);
+  // Two that wait for one another go no faster than one, on a machine where two that only count do: beyond what a server is held
+  // to, unless something else had a processor at that moment.
+  const limit=PROFILES['headless-m1'].budget.parallel.beyond[2],seen=[];
+  while(cpus().length>1&&!(seen.at(-1)>limit)&&seen.length<4)seen.push((await runParallel({threads:[1,2],ticks:400,warm:60,scale:4,cycles:0,counts:6e7,repeat:1,queue:true})).beyond[2]);
+  ok(cpus().length<2||seen.at(-1)>limit,seen.join(' '));
 });

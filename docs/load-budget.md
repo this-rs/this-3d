@@ -89,12 +89,17 @@ On the bodies at 2×, one after the other, while the load goes on:
 
 The axis of the worlds has them one after the other in one thread. A server that has several
 processors gives each world a thread of its own (`parallel.mjs`: a `worker_threads` worker, its
-own WebAssembly instance, the bodies at 4×), and a `headless` profile holds that to four things:
+own WebAssembly instance, the bodies at 4×), and a `headless` profile holds that to five things:
 
 - **Each is what it is alone**: the checkpoint after 1,200 ticks of a world among two or four has the
   same bytes as that of the world by itself (`differs`: 0).
 - **It is worth it**: what a tick of one world takes of the clock with two and with four
   beside one another, against one alone (`share`). A half and a quarter, had each a processor.
+- **They wait for nothing that is shared**: how much more of the clock that is than threads take
+  which only count, before and after them (`beyond`). What a machine really gives four threads is
+  not the number of its processors, and a hosted one may be giving them to another machine. Two
+  worlds that wait for one another are 1.8 to 2.8 beyond, and the limit is 1.5
+  (`web/test/load-budget.test.mjs`).
 - **Who falls falls alone**: of four worlds one is stopped from outside in the middle of a tick and
   one throws what nobody catches. The two others end with the bytes that they have alone
   (`others`: 0), and the host is told what happened to each.
@@ -216,6 +221,11 @@ The limits were not met at first. Where the time went:
   A crowd of 128 walkers costs half of what it did. In passing: a world restored from a
   checkpoint left two kilobytes in the memory of the backend, and a box that changes size a
   vector; both are given back (`web/test/backend-objects.test.mjs` counts them).
+- **Four worlds in four threads** took 0.65 of the clock of one after the other, for a limit of 0.5, where
+  two took 0.63: this Mac has three processors, and gave these threads about one and a half.
+  Whether worlds wait for one another could not be told from that. Threads that only count now
+  run before and after them, and the worlds are held to those; and both numbers to 0.8, for which
+  a thread is still worth having.
 - **The first opening of Firefox**, 5.2 s for a limit of 1.5: the browser itself takes 3.3 to 5.5 s
   for the first WebGL context that it gives, whatever the page, and the engine 0.5 s after it.
   The limit is on the engine; the other is told, and there is nothing to be done about it here.

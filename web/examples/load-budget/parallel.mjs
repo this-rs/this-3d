@@ -14,19 +14,33 @@ function digest(world) {
   const hash = createHash('sha256'), rest = JSON.stringify(world.checkpoint(), (_, value) => ArrayBuffer.isView(value) ? (hash.update(value), 0) : value);
   return hash.update(rest).digest('hex');
 }
+// One clock for all the threads: `performance` begins anew in each of them.
+const clock = () => Number(process.hrtime.bigint()) / 1e6;
+/** A thread that only counts, and shares nothing with the others but the processors. */
+if (!isMainThread && workerData?.this3d === 'counting') {
+  parentPort.once('message', () => {
+    let sum = 0; const from = clock();
+    for (let k = 0; k < workerData.counts; k++) sum = Math.imul(sum ^ k, 0x9e3779b1) + (sum >>> 7) | 0;
+    parentPort.postMessage({done: {from, to: clock(), sum}}); parentPort.close();
+  });
+  parentPort.postMessage({ready: true});
+}
 if (!isMainThread && workerData?.this3d === 'parallel') {
-  const {seed, scale, ticks, warm, throwsAt} = workerData, source = loadCorpus(scale, seed), walkers = source.simulation.actors.map(({id}) => id), world = await createWorld(source, {journalLimit: 0});
-  const step = () => world.step(walkers.map((id, k) => ({actor: id, observedAt: world.tick, move: [Math.cos(world.tick / 40 + k), Math.sin(world.tick / 40 + k)]})));
+  const {seed, scale, ticks, warm, throwsAt, turns} = workerData, source = loadCorpus(scale, seed), walkers = source.simulation.actors.map(({id}) => id), world = await createWorld(source, {journalLimit: 0});
+  const alone = () => world.step(walkers.map((id, k) => ({actor: id, observedAt: world.tick, move: [Math.cos(world.tick / 40 + k), Math.sin(world.tick / 40 + k)]})));
+  // What worlds that had something in common would do, for a gate that has to see it: one at a time.
+  const step = !turns ? alone : () => { while (Atomics.compareExchange(turns, 0, 0, 1)) Atomics.wait(turns, 0, 1); try { alone(); } finally { Atomics.store(turns, 0, 0); Atomics.notify(turns, 0); } };
+  // Warm before it is said to be there: they are let go together, and none is still being compiled while another is measured.
+  for (let k = 0; k < warm; k++) alone();
   const run = () => {
-    for (let k = 0; k < warm; k++) step();
-    const took = new Float64Array(ticks), begun = performance.now();
+    const took = new Float64Array(ticks), from = clock();
     for (let k = 0; k < ticks; k++) {
       const since = performance.now(); step(); took[k] = performance.now() - since;
       if (k === ticks >> 1) parentPort.postMessage({half: true});
       if (k === throwsAt) throw new Error('a fault that nobody caught');
     }
-    const all = performance.now() - begun; took.sort();
-    parentPort.postMessage({done: {digest: digest(world), tick: world.tick, all, p50: took[ticks >> 1], p95: took[Math.ceil(.95 * ticks) - 1]}}); world.dispose(); parentPort.close();
+    const to = clock(); took.sort();
+    parentPort.postMessage({done: {digest: digest(world), tick: world.tick, from, to, p50: took[ticks >> 1], p95: took[Math.ceil(.95 * ticks) - 1]}}); world.dispose(); parentPort.close();
   };
   parentPort.once('message', run); parentPort.postMessage({ready: true});
 }
@@ -45,24 +59,41 @@ async function together(rows) {
   return {worlds, ends: Promise.all(worlds.map(({end}) => end))};
 }
 
-/** The same worlds alone and together, then four of which one is stopped and one throws, then as many as `cycles` that come and go. */
-export async function runParallel({threads = [1, 2, 4], ticks = 1200, warm = 240, scale = 4, cycles = 24} = {}) {
-  const plain = seed => ({seed, scale, ticks, warm}), alone = new Map();
-  for (let seed = 1; seed <= Math.max(4, ...threads); seed++) alone.set(seed, (await (await together([plain(seed)])).ends)[0]);
-  const runs = {}; let differs = 0;
+// How many of what each of them did were done in a second, from the first that began to the last that ended: one that waits while
+// another goes on has not gone on.
+const pace = told => 1000 * told.length / (Math.max(...told.map(({to}) => to)) - Math.min(...told.map(({from}) => from)));
+/**
+ * The same worlds alone and together, then four of which one is stopped and one throws, then as many as `cycles` that come and go;
+ * without `cycles`, neither of the last two. With `queue` they wait for one another.
+ */
+export async function runParallel({threads = [1, 2, 4], ticks = 1200, warm = 240, scale = 4, cycles = 24, counts = 2e8, repeat = 3, queue = false} = {}) {
+  const turns = queue ? new Int32Array(new SharedArrayBuffer(4)) : undefined, plain = seed => ({seed, scale, ticks, warm}), alone = new Map();
+  for (let seed = 1; seed <= Math.max(cycles ? 4 : 1, ...threads); seed++) alone.set(seed, (await (await together([plain(seed)])).ends)[0]);
+  // How much faster threads go together that have nothing to wait for: what the machine gives at that moment, which one that others
+  // share does not say. Before the worlds and after them.
+  const counted = async many => pace(await (await together(Array.from({length: many}, () => ({this3d: 'counting', counts})))).ends);
+  const runs = {}, given = {}; let differs = 0;
   for (const many of threads) {
-    const told = await (await together(Array.from({length: many}, (_, k) => plain(k + 1)))).ends;
-    differs += told.filter(({digest}, k) => digest !== alone.get(k + 1).digest).length;
-    runs[many] = {ticksASecond: told.reduce((sum, {all}) => sum + 1000 * ticks / all, 0), p50: Math.max(...told.map(({p50}) => p50)), p95: Math.max(...told.map(({p95}) => p95))};
+    const rounds = [];
+    for (let k = 0; k < repeat; k++) {
+      const before = await counted(many), told = await (await together(Array.from({length: many}, (_, k) => ({...plain(k + 1), turns})))).ends;
+      differs += told.filter(({digest}, k) => digest !== alone.get(k + 1).digest).length;
+      rounds.push({given: (before + await counted(many)) / 2, ticksASecond: ticks * pace(told), p50: Math.max(...told.map(({p50}) => p50)), p95: Math.max(...told.map(({p95}) => p95))});
+    }
+    // The middle one of the rounds: a machine that others share is held up now and then.
+    ({given: given[many], ...runs[many]} = Object.fromEntries(Object.keys(rounds[0]).map(key => [key, rounds.map(round => round[key]).sort((a, b) => a - b)[repeat >> 1]])));
   }
   // What a tick of one world takes of the clock, against what it takes when there is one: a half with two, had each a processor of its own.
   const share = Object.fromEntries(threads.map(many => [many, runs[threads[0]].ticksASecond / runs[many].ticksASecond]));
+  // And how much more of it that is than threads take which only count.
+  const beyond = Object.fromEntries(threads.map(many => [many, share[many] / (given[threads[0]] / given[many])]));
+  if (!cycles) return {cores: cpus().length, ticks, differs, runs, share, beyond};
   const {worlds, ends} = await together([plain(1), {...plain(2), throwsAt: ticks >> 1}, plain(3), plain(4)]); await worlds[0].half; await worlds[0].stop();
   const told = await ends, others = told.slice(2).filter(({digest}, k) => digest !== alone.get(k + 3).digest).length;
   const resident = []; for (let k = 0; k < cycles; k++) { const {worlds: [world]} = await together([{...plain(1), warm: 0, ticks: 60}]); await world.half; await world.stop(); resident.push(process.memoryUsage().rss); }
   // A runtime gives memory back when it likes: the most that is held stops rising.
   const [first, last] = [resident.slice(0, cycles >> 1), resident.slice(cycles >> 1)].map(list => Math.max(...list));
-  return {cores: cpus().length, ticks, differs, runs, share, stopped: told[0], threw: told[1], others, resident: last, swell: last / first};
+  return {cores: cpus().length, ticks, differs, runs, share, beyond, stopped: told[0], threw: told[1], others, resident: last, swell: last / first};
 }
 
 if (isMainThread && process.argv[1] === here) {
