@@ -4,6 +4,8 @@
 mod cluster;
 mod cook;
 mod geometry;
+#[cfg(feature = "glb")]
+pub mod glb;
 pub mod gpu;
 mod pack;
 mod partition;
@@ -13,5 +15,7 @@ mod weld;
 pub use cluster::{MOST_TRIANGLES, MOST_VERTICES};
 pub use cook::{Options, Told, cook};
 pub use geometry::{P, Sphere};
-pub use pack::{CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold, unfold};
+pub use pack::{
+    CHILD, CLUSTER, DEEPEST, EDITION, HEAD, LEAF, MAGIC, Packed, Parts, WIDE, fold, unfold,
+};
 pub use weld::{Refused, Source};

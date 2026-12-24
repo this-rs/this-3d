@@ -68,12 +68,12 @@ async function remote(engine, {browser, driver, safari}, {env, width, height, pr
       async close() { try { await call('DELETE', base); } catch { /* it may be gone already */ } finally { child.kill(); } }};
   } catch (error) { child.kill(); throw error; }
 }
-async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless, gpu}) {
+async function blink({browser}, {env, width = 1100, height = 800, args = [], ignore, headless, gpu, homemade}) {
   const {chromium} = await import('playwright-core');
   // Without `gpu`, a rasteriser that is the same on every machine.
   const drawing = process.env.CHROME_ARGS?.split(' ') ?? (gpu ? ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']);
   const instance = await chromium.launch({executablePath: browser, headless, env, ...(ignore ? {ignoreDefaultArgs: ignore} : {}), args: ['--no-proxy-server', ...drawing, `--window-size=${width},${height}`, ...args]});
-  const context = await instance.newContext({viewport: headless ? {width, height} : null}), page = await context.newPage(), errors = [];
+  const context = await instance.newContext({viewport: headless ? {width, height} : null, ignoreHTTPSErrors: !!homemade}), page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   return {engine: 'blink', version: 'chrome ' + instance.version(), goto: url => page.goto(url),
     evaluate: (work, ...args) => page.evaluate(({text, args}) => (0, eval)(`(${text})`)(...args), {text: String(work), args}),

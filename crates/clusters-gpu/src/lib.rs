@@ -24,10 +24,16 @@ pub enum Refused {
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::File(k) => write!(f, "surface {k} is not a file of clusters that this edition reads"),
+            Self::File(k) => write!(
+                f,
+                "surface {k} is not a file of clusters that this edition reads"
+            ),
             Self::Deep(k) => write!(f, "the tree of surface {k} is deeper than {DEEPEST}"),
             Self::Large { bytes, most } => {
-                write!(f, "the surfaces are {bytes} bytes, and this graphics processor takes {most} at once")
+                write!(
+                    f,
+                    "the surfaces are {bytes} bytes, and this graphics processor takes {most} at once"
+                )
             }
         }
     }
@@ -198,7 +204,8 @@ impl Drawing {
         format: wgpu::TextureFormat,
         rooms: Rooms,
     ) -> Result<Self, Refused> {
-        let frame: Value = serde_json::from_str(gpu::FRAME).expect("the frame that this crate was built with");
+        let frame: Value =
+            serde_json::from_str(gpu::FRAME).expect("the frame that this crate was built with");
         let apart = whole(&frame["apart"]);
         // All surfaces in one buffer, after a table that says where each begins.
         let mut table = Vec::with_capacity(surfaces.len());
@@ -216,25 +223,45 @@ impl Drawing {
         }
         let most = device.limits().max_storage_buffer_binding_size;
         if 4 * words > most {
-            return Err(Refused::Large { bytes: 4 * words, most });
+            return Err(Refused::Large {
+                bytes: 4 * words,
+                most,
+            });
         }
         let storage = wgpu::BufferUsages::STORAGE;
         let mut buffers = BTreeMap::new();
         let held = buffer(device, "words", 4 * words, storage);
-        let bytes = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        let bytes = |words: &[u32]| {
+            words
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .collect::<Vec<u8>>()
+        };
         queue.write_buffer(&held, 0, &bytes(&table));
         for (surface, at) in surfaces.iter().zip(&table) {
             // In parts, so that a copy of it is never held twice.
             for (k, part) in surface.chunks(1 << 22).enumerate() {
-                queue.write_buffer(&held, 4 * (u64::from(*at) + ((k as u64) << 22)), &bytes(part));
+                queue.write_buffer(
+                    &held,
+                    4 * (u64::from(*at) + ((k as u64) << 22)),
+                    &bytes(part),
+                );
             }
         }
         buffers.insert("words".to_string(), held);
-        buffers.insert("view".to_string(), buffer(device, "view", VIEW, wgpu::BufferUsages::UNIFORM));
+        buffers.insert(
+            "view".to_string(),
+            buffer(device, "view", VIEW, wgpu::BufferUsages::UNIFORM),
+        );
         let corners = 12 * u64::from(rooms.triangles);
         buffers.insert(
             "corners".to_string(),
-            buffer(device, "corners", corners, storage | wgpu::BufferUsages::INDEX),
+            buffer(
+                device,
+                "corners",
+                corners,
+                storage | wgpu::BufferUsages::INDEX,
+            ),
         );
 
         let table: Vec<u32> = list(&frame["table"])
@@ -244,7 +271,10 @@ impl Drawing {
         let held = buffer(device, "table", 4 * table.len() as u64, storage);
         queue.write_buffer(&held, 0, &bytes(&table));
         buffers.insert("table".to_string(), held);
-        buffers.insert("matters".to_string(), matters(device, queue, &[Matter::default()]));
+        buffers.insert(
+            "matters".to_string(),
+            matters(device, queue, &[Matter::default()]),
+        );
 
         // The lists, one after the other in one buffer; what counts them, and what each count begins with.
         let mut first = BTreeMap::new();
@@ -254,7 +284,10 @@ impl Drawing {
                 first.insert(*name, long);
                 long += rooms.of(text(&frame[of][*name]));
             }
-            buffers.insert(of.to_string(), buffer(device, of, each * u64::from(long), storage));
+            buffers.insert(
+                of.to_string(),
+                buffer(device, of, each * u64::from(long), storage),
+            );
         }
         let amount = |word: &Value| -> u32 {
             if let Some(n) = word.as_u64() {
@@ -276,7 +309,10 @@ impl Drawing {
                 start.resize(from + (apart / 4) as usize, 0);
             }
             let size = 4 * start.len() as u64 - at;
-            buffers.insert(name.clone(), buffer(device, name, size, storage | wgpu::BufferUsages::INDIRECT));
+            buffers.insert(
+                name.clone(),
+                buffer(device, name, size, storage | wgpu::BufferUsages::INDIRECT),
+            );
             begins.push((name.clone(), at, size));
         }
         let told = 4 * start.len() as u64;
@@ -323,12 +359,17 @@ impl Drawing {
     /// What things are made of. A thing begins at its `matter` in this list, and its surface says which of those that follow each
     /// of its parts is made of.
     pub fn make(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) {
-        self.buffers.insert("matters".to_string(), matters(device, queue, list));
+        self.buffers
+            .insert("matters".to_string(), matters(device, queue, list));
         self.bind(device);
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self.screen.as_ref().is_some_and(|s| s.size == [width, height]) {
+        if self
+            .screen
+            .as_ref()
+            .is_some_and(|s| s.size == [width, height])
+        {
             return;
         }
         let texture = |label, format| {
@@ -385,9 +426,10 @@ impl Drawing {
 
     fn bound(&self, device: &wgpu::Device, screen: &Screen, step: &Value) -> wgpu::BindGroup {
         let name = text(&step["program"]);
-        let views: BTreeMap<&str, wgpu::TextureView> = [("seen", &screen.seen), ("depth", &screen.depth)]
-            .map(|(name, t)| (name, t.create_view(&wgpu::TextureViewDescriptor::default())))
-            .into();
+        let views: BTreeMap<&str, wgpu::TextureView> =
+            [("seen", &screen.seen), ("depth", &screen.depth)]
+                .map(|(name, t)| (name, t.create_view(&wgpu::TextureViewDescriptor::default())))
+                .into();
         let entries: Vec<_> = pairs(&step["binds"])
             .map(|(binding, what)| wgpu::BindGroupEntry {
                 binding: binding.parse().expect("the number of a binding"),
@@ -402,7 +444,9 @@ impl Drawing {
                             &self.buffers[name]
                         },
                         offset: what.get("offset").map_or(0, whole),
-                        size: what.get("size").and_then(|size| whole(size).try_into().ok()),
+                        size: what
+                            .get("size")
+                            .and_then(|size| whole(size).try_into().ok()),
                     })
                 },
             })
@@ -451,7 +495,10 @@ impl Drawing {
         target: &wgpu::TextureView,
         times: impl Fn(&str) -> Option<(&'a wgpu::QuerySet, u32)>,
     ) {
-        let screen = self.screen.as_ref().expect("a screen that was given its size");
+        let screen = self
+            .screen
+            .as_ref()
+            .expect("a screen that was given its size");
         let mut words = [0_u32; (VIEW / 4) as usize];
         let mut put = |at: usize, numbers: &[f32]| {
             for (word, x) in words[at..].iter_mut().zip(numbers) {
@@ -491,7 +538,13 @@ impl Drawing {
             })
         });
         for (name, at, size) in &self.begins {
-            encoder.copy_buffer_to_buffer(&self.beginning, *at, &self.buffers[name], 0, Some(*size));
+            encoder.copy_buffer_to_buffer(
+                &self.beginning,
+                *at,
+                &self.buffers[name],
+                0,
+                Some(*size),
+            );
         }
         for (pass, groups) in list(&self.frame["passes"]).iter().zip(&screen.groups) {
             let name = text(&pass["name"]);
@@ -510,7 +563,9 @@ impl Drawing {
                     if step.get("step").is_some_and(|k| whole(k) >= self.deep) {
                         continue;
                     }
-                    let Pipeline::Compute(pipeline) = &self.programs[text(&step["program"])].pipeline else {
+                    let Pipeline::Compute(pipeline) =
+                        &self.programs[text(&step["program"])].pipeline
+                    else {
                         unreachable!("a program that computes");
                     };
                     compute.set_pipeline(pipeline);
@@ -532,8 +587,12 @@ impl Drawing {
             }
             let told = &pass["render"];
             let load = told.get("load").and_then(Value::as_bool).unwrap_or(false);
-            let own = screen.seen.create_view(&wgpu::TextureViewDescriptor::default());
-            let depth = screen.depth.create_view(&wgpu::TextureViewDescriptor::default());
+            let own = screen
+                .seen
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let depth = screen
+                .depth
+                .create_view(&wgpu::TextureViewDescriptor::default());
             let to_screen = text(&told["color"]) == "screen";
             let clear = wgpu::Color {
                 r: if to_screen { 0. } else { f64::from(u32::MAX) },
@@ -548,17 +607,27 @@ impl Drawing {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: if load { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) },
+                        load: if load {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(clear)
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: told.get("depth").map(|_| wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: if load { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(0.) },
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
+                depth_stencil_attachment: told.get("depth").map(|_| {
+                    wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: if load {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(0.)
+                            },
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }
                 }),
                 timestamp_writes: when.map(|(query_set, k)| wgpu::RenderPassTimestampWrites {
                     query_set,
@@ -577,7 +646,10 @@ impl Drawing {
             if let Some(indirect) = told.get("indirect") {
                 let corners = &self.buffers[text(&told["indices"]["buffer"])];
                 render.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
-                render.draw_indexed_indirect(&self.buffers[text(&indirect["buffer"])], whole(&indirect["offset"]));
+                render.draw_indexed_indirect(
+                    &self.buffers[text(&indirect["buffer"])],
+                    whole(&indirect["offset"]),
+                );
             } else {
                 render.draw(0..whole(&told["corners"]) as u32, 0..1);
             }
@@ -598,6 +670,24 @@ impl Drawing {
         self.screen.as_ref().map(|s| &s.depth)
     }
 
+    /// The clusters that the last frame drew, each by its thing and by its number: `told` is what was counted of it. They are in
+    /// order, for in which one they were chosen is not said.
+    pub fn chosen(&self, device: &wgpu::Device, queue: &wgpu::Queue, told: &Told) -> Vec<[u32; 2]> {
+        let bytes = read(device, queue, &self.buffers["drawn"]);
+        let word = |at: usize| {
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+        };
+        let each = DRAWN as usize;
+        let half = bytes.len() / each / DRAWINGS.len();
+        let own = |k: usize| (k * half..).take(told.visible[k] as usize);
+        let mut out: Vec<[u32; 2]> = own(0)
+            .chain(own(1))
+            .map(|k| [word(k * each + 24), word(k * each + 28)])
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// What the last frame counted. Waits for it.
     pub fn tell(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Told {
         let bytes = read(device, queue, &self.counts);
@@ -607,8 +697,14 @@ impl Drawing {
             .collect();
         let apart = whole(&self.frame["apart"]) as usize / 4;
         let slots = |name: &str| -> Vec<&[u32]> {
-            let (_, at, size) = self.begins.iter().find(|b| b.0 == name).expect("what counts something");
-            words[(*at / 4) as usize..((at + size) / 4) as usize].chunks(apart).collect()
+            let (_, at, size) = self
+                .begins
+                .iter()
+                .find(|b| b.0 == name)
+                .expect("what counts something");
+            words[(*at / 4) as usize..((at + size) / 4) as usize]
+                .chunks(apart)
+                .collect()
         };
         let sum = |name: &str| slots(name).iter().map(|s| s[3]).sum::<u32>();
         let (chosen, drawing) = (slots("chosen"), slots("drawing"));
@@ -617,7 +713,13 @@ impl Drawing {
             .iter()
             .filter(|(name, _, _)| {
                 name != "never"
-                    && slots(name).iter().any(|s| if name == "drawing" { s[5] > s[6] } else { s[3] > s[5] })
+                    && slots(name).iter().any(|s| {
+                        if name == "drawing" {
+                            s[5] > s[6]
+                        } else {
+                            s[3] > s[5]
+                        }
+                    })
             })
             .map(|(name, _, _)| name.clone())
             .collect();
@@ -637,12 +739,30 @@ fn matters(device: &wgpu::Device, queue: &wgpu::Queue, list: &[Matter]) -> wgpu:
     for own in list {
         let [r, g, b] = own.color;
         let [x, y, z] = own.emissive;
-        for v in [r, g, b, own.roughness, x, y, z, own.metalness, own.ior, 0., 0., 0.] {
+        for v in [
+            r,
+            g,
+            b,
+            own.roughness,
+            x,
+            y,
+            z,
+            own.metalness,
+            own.ior,
+            0.,
+            0.,
+            0.,
+        ] {
             bytes.extend(v.to_le_bytes());
         }
     }
     bytes.resize(MATTER * list.len().max(1), 0);
-    let held = buffer(device, "matters", bytes.len() as u64, wgpu::BufferUsages::STORAGE);
+    let held = buffer(
+        device,
+        "matters",
+        bytes.len() as u64,
+        wgpu::BufferUsages::STORAGE,
+    );
     queue.write_buffer(&held, 0, &bytes);
     held
 }
@@ -715,47 +835,56 @@ fn program(
     });
     let pipeline = if draws {
         let deep = told.get("depth").is_some();
-        Pipeline::Render(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(name),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some(text(&entry[0])),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                cull_mode: deep.then_some(wgpu::Face::Back),
-                ..wgpu::PrimitiveState::default()
-            },
-            depth_stencil: deep.then(|| wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
+        Pipeline::Render(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(name),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(text(&entry[0])),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: deep.then_some(wgpu::Face::Back),
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: deep.then(|| wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(text(&entry[1])),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(
+                        if text(&told["color"]) == "screen" {
+                            format
+                        } else {
+                            wgpu::TextureFormat::R32Uint
+                        }
+                        .into(),
+                    )],
+                }),
+                multiview_mask: None,
+                cache: None,
             }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(text(&entry[1])),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(
-                    if text(&told["color"]) == "screen" { format } else { wgpu::TextureFormat::R32Uint }.into(),
-                )],
-            }),
-            multiview_mask: None,
-            cache: None,
-        }))
+        )
     } else {
-        Pipeline::Compute(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(name),
-            layout: Some(&layout),
-            module: &module,
-            entry_point: Some(text(entry)),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        }))
+        Pipeline::Compute(
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(&layout),
+                module: &module,
+                entry_point: Some(text(entry)),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            }),
+        )
     };
     Program { group, pipeline }
 }
@@ -820,7 +949,11 @@ fn mapped(device: &wgpu::Device, copy: &wgpu::Buffer) -> Vec<u8> {
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("a graphics processor that answers");
-    let out = copy.slice(..).get_mapped_range().expect("a buffer that was mapped").to_vec();
+    let out = copy
+        .slice(..)
+        .get_mapped_range()
+        .expect("a buffer that was mapped")
+        .to_vec();
     copy.unmap();
     out
 }

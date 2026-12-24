@@ -50,7 +50,11 @@ fn boulder(n: usize, seed: f32) -> (Vec<P>, Vec<[u32; 3]>) {
             if half < 0 { -at } else { at }
         })
         .collect();
-    let stretch = [1. + 0.35 * noise([seed, 0.3, 0.1]), 0.75 + 0.2 * noise([0.7, seed, 0.2]), 1.];
+    let stretch = [
+        1. + 0.35 * noise([seed, 0.3, 0.1]),
+        0.75 + 0.2 * noise([0.7, seed, 0.2]),
+        1.,
+    ];
     for face in 0..6 {
         let from = p.len() as u32;
         for &v in &grid {
@@ -110,16 +114,22 @@ const SIDE: f32 = 40.;
 fn ground(x: f32, z: f32) -> f32 {
     // Four grounds, each let go of on the way to its own edge.
     let (u, v) = ((x / SIDE).rem_euclid(1.), (z / SIDE).rem_euclid(1.));
-    let one = |x: f32, z: f32| 1.6 * noise([x / 11., 0.5, z / 11.]) + 0.16 * rough([x, 2.5, z], 2.4, 0.05);
+    let one = |x: f32, z: f32| {
+        1.6 * noise([x / 11., 0.5, z / 11.]) + 0.16 * rough([x, 2.5, z], 2.4, 0.05)
+    };
     let (x, z) = (u * SIDE, v * SIDE);
     let ease = |t: f32| t * t * (3. - 2. * t);
     let (a, b) = (ease(u), ease(v));
-    (one(x, z) * (1. - a) + one(x - SIDE, z) * a) * (1. - b) + (one(x, z - SIDE) * (1. - a) + one(x - SIDE, z - SIDE) * a) * b
+    (one(x, z) * (1. - a) + one(x - SIDE, z) * a) * (1. - b)
+        + (one(x, z - SIDE) * (1. - a) + one(x - SIDE, z - SIDE) * a) * b
 }
 
 /// A tile of it, and how it is lit: as the ground is there, whichever tile tells of it.
 fn land(n: usize) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>) {
-    let (mut p, mut lit) = (Vec::with_capacity((n + 1) * (n + 1)), Vec::with_capacity((n + 1) * (n + 1)));
+    let (mut p, mut lit) = (
+        Vec::with_capacity((n + 1) * (n + 1)),
+        Vec::with_capacity((n + 1) * (n + 1)),
+    );
     for z in 0..=n {
         for x in 0..=n {
             // Its edges are told by the same numbers, for the next tile of it meets them there.
@@ -131,7 +141,10 @@ fn land(n: usize) -> (Vec<P>, Vec<P>, Vec<[u32; 3]>) {
         for x in 0..=n {
             let high = |x: usize, z: usize| p[z % n * (n + 1) + x % n][1];
             let across = 2. * SIDE / n as f32;
-            let slope = [high(x + 1, z) - high(x + n - 1, z), high(x, z + 1) - high(x, z + n - 1)];
+            let slope = [
+                high(x + 1, z) - high(x + n - 1, z),
+                high(x, z + 1) - high(x, z + n - 1),
+            ];
             let long = (slope[0] * slope[0] + across * across + slope[1] * slope[1]).sqrt();
             lit.push([-slope[0] / long, across / long, -slope[1] / long]);
         }
@@ -177,7 +190,9 @@ impl Dice {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = Path::new(args.first().expect("a folder to write to"));
-    let millions: f64 = args.get(1).map_or(10., |m| m.parse().expect("how many millions"));
+    let millions: f64 = args
+        .get(1)
+        .map_or(10., |m| m.parse().expect("how many millions"));
     fs::create_dir_all(folder).expect("a folder");
     // A fifth of it is the ground, and each of four boulders another.
     let each = millions * 1e6 / 5.;
@@ -197,11 +212,20 @@ fn main() {
             ..Source::default()
         };
         let packed = cook(&source, Options::default()).expect("a surface");
-        let name = if k == 0 { "ground.clus".to_string() } else { format!("boulder-{k}.clus") };
+        let name = if k == 0 {
+            "ground.clus".to_string()
+        } else {
+            format!("boulder-{k}.clus")
+        };
         let bytes = packed.bytes();
         fs::write(folder.join(&name), &bytes).expect("a place to write");
         let took = start.elapsed().as_secs_f64();
-        println!("{name}: {} triangles, {:.1} MB, {:.1} bytes each, {took:.1} s", t.len(), bytes.len() as f64 / 1e6, bytes.len() as f64 / t.len() as f64);
+        println!(
+            "{name}: {} triangles, {:.1} MB, {:.1} bytes each, {took:.1} s",
+            t.len(),
+            bytes.len() as f64 / 1e6,
+            bytes.len() as f64 / t.len() as f64
+        );
         files.push(format!("\"{name}\""));
         told.push(took);
         unique.push(t.len());
@@ -210,8 +234,23 @@ fn main() {
     let mut things = Vec::new();
     let mut place = |surface: usize, turn: f32, scale: f32, at: P| {
         let (s, c) = turn.sin_cos();
-        let rows = [scale * c, 0., scale * s, at[0], 0., scale, 0., at[1], -scale * s, 0., scale * c, at[2]];
-        things.push(format!("{{\"surface\":{surface},\"scale\":{scale},\"rows\":{rows:?}}}"));
+        let rows = [
+            scale * c,
+            0.,
+            scale * s,
+            at[0],
+            0.,
+            scale,
+            0.,
+            at[1],
+            -scale * s,
+            0.,
+            scale * c,
+            at[2],
+        ];
+        things.push(format!(
+            "{{\"surface\":{surface},\"scale\":{scale},\"rows\":{rows:?}}}"
+        ));
         unique[surface]
     };
     let mut in_place = 0;
@@ -231,7 +270,12 @@ fn main() {
             continue;
         }
         k += 1;
-        in_place += place(1 + k % 4, dice.between(0., 6.283), scale, [x, ground(x, z) + 0.3 * scale, z]);
+        in_place += place(
+            1 + k % 4,
+            dice.between(0., 6.283),
+            scale,
+            [x, ground(x, z) + 0.3 * scale, z],
+        );
     }
     let walk: Vec<String> = (0..=60)
         .map(|k| {

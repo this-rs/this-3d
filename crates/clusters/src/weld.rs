@@ -192,7 +192,10 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
         (n, uv.map(|x| (x + 0.).to_bits()))
     };
     let mut same = spot.clone();
-    for held in order.chunk_by(|a, b| a.0 == b.0).filter(|held| held.len() > 1) {
+    for held in order
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter(|held| held.len() > 1)
+    {
         for (k, &(_, v)) in held.iter().enumerate() {
             let first = held[..k]
                 .iter()
@@ -226,7 +229,8 @@ pub fn weld(source: &Source<'_>, asked: f32) -> Result<Welded, Refused> {
                 out.positions.push(positions[here]);
                 out.normals.push(unit(normals[c as usize]));
                 out.areas.push(0.);
-                out.uvs.push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
+                out.uvs
+                    .push(source.uvs.get(c as usize).copied().unwrap_or([0.; 2]));
                 out.materials.push(material);
                 if home[here] == u32::MAX {
                     home[here] = name;
@@ -273,5 +277,7 @@ fn shade(source: &Source<'_>, spot: &[u32]) -> Vec<P> {
             }
         }
     }
-    (0..sum.len()).map(|v| unit(sum[spot[v] as usize])).collect()
+    (0..sum.len())
+        .map(|v| unit(sum[spot[v] as usize]))
+        .collect()
 }

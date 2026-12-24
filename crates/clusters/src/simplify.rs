@@ -325,10 +325,22 @@ impl<'a> Piece<'a> {
         }
         let mut piece = Self {
             points,
-            lit: who.iter().map(|&v| points.vertices.normals[v as usize]).collect(),
-            area: who.iter().map(|&v| points.vertices.areas[v as usize]).collect(),
-            uv: who.iter().map(|&v| points.vertices.uvs[v as usize]).collect(),
-            material: who.iter().map(|&v| points.vertices.materials[v as usize]).collect(),
+            lit: who
+                .iter()
+                .map(|&v| points.vertices.normals[v as usize])
+                .collect(),
+            area: who
+                .iter()
+                .map(|&v| points.vertices.areas[v as usize])
+                .collect(),
+            uv: who
+                .iter()
+                .map(|&v| points.vertices.uvs[v as usize])
+                .collect(),
+            material: who
+                .iter()
+                .map(|&v| points.vertices.materials[v as usize])
+                .collect(),
             who,
             at,
             zero,
@@ -421,7 +433,8 @@ impl<'a> Piece<'a> {
     fn witness(&mut self, v: u32) -> u32 {
         self.next.push(NONE);
         self.hung.push(v);
-        self.spots.push(sub(self.points.vertices.positions[v as usize], self.zero));
+        self.spots
+            .push(sub(self.points.vertices.positions[v as usize], self.zero));
         self.next.len() as u32 - 1
     }
 
@@ -463,9 +476,7 @@ impl<'a> Piece<'a> {
         let wide = dot(after, after);
         let same = dot(before, after);
         // No more than some seventy degrees, and no thinner than a fiftieth of its length.
-        same > 0.
-            && same * same > 0.09 * dot(before, before) * wide
-            && wide > 0.0004 * long * long
+        same > 0. && same * same > 0.09 * dot(before, before) * wide && wide > 0.0004 * long * long
     }
 
     /// Whether `u` may go onto `v`, and both to where the pair says. `near` has who is beside `u`; `map` is given who takes over
@@ -745,7 +756,11 @@ impl<'a> Piece<'a> {
             let (a, b) = (a as usize, b as usize);
             // It is lit as all that it stands for is, on the average.
             let whole = self.area[a] + self.area[b];
-            let part = if whole > 0. { self.area[a] / whole } else { 0.5 };
+            let part = if whole > 0. {
+                self.area[a] / whole
+            } else {
+                0.5
+            };
             self.lit[b] = add(by(self.lit[a], part), by(self.lit[b], 1. - part));
             self.area[b] = whole;
             let uv = [0, 1].map(|k| self.uv[a][k] * (1. - t) + self.uv[b][k] * t);
@@ -905,9 +920,10 @@ fn finish(piece: &Piece<'_>) -> Reduced {
             out.hung.push((to, v));
             let (share, off) = nearest(piece.spots[w as usize], face);
             out.far = out.far.max(off);
-            let normal = unit([0, 1, 2].map(|k| {
-                lit[0][k] * share[0] + lit[1][k] * share[1] + lit[2][k] * share[2]
-            }));
+            let normal = unit(
+                [0, 1, 2]
+                    .map(|k| lit[0][k] * share[0] + lit[1][k] * share[1] + lit[2][k] * share[2]),
+            );
             let turn = 2. * (1. - dot(normal, piece.points.vertices.normals[v as usize])).max(0.);
             sum += turn * area;
             many += 1.;

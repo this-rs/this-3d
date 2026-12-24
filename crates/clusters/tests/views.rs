@@ -33,7 +33,11 @@ fn from_wherever_it_is_seen_the_surface_is_closed() {
     let read = Read::new(&packed.words);
     let mut dice = Dice(1);
     let mut met = std::collections::BTreeSet::new();
-    let whole = volume(&t.iter().map(|t| t.map(|v| p[v as usize])).collect::<Vec<_>>());
+    let whole = volume(
+        &t.iter()
+            .map(|t| t.map(|v| p[v as usize]))
+            .collect::<Vec<_>>(),
+    );
     let mut mixed = 0;
     for _ in 0..200 {
         // From inside, from against it, and from far away.
@@ -108,7 +112,10 @@ fn going_down_the_tree_finds_what_looking_at_all_does() {
             let under: Vec<(P, P, [f32; 2])> = match child.what {
                 Err(node) => {
                     open.push(node);
-                    read.children(node).iter().map(|c| (c.center, c.half, [c.far, c.lit])).collect()
+                    read.children(node)
+                        .iter()
+                        .map(|c| (c.center, c.half, [c.far, c.lit]))
+                        .collect()
                 }
                 Ok((first, many)) => all[first as usize..(first + many) as usize]
                     .iter()
@@ -202,7 +209,11 @@ fn from_near_everything_is_what_was_given() {
     }
     assert_eq!(given.len(), 0);
     assert!(furthest.0 < 0.0015, "normals off by {}", furthest.0);
-    assert!(furthest.1 <= 0.51 / 16384., "pictures off by {}", furthest.1);
+    assert!(
+        furthest.1 <= 0.51 / 16384.,
+        "pictures off by {}",
+        furthest.1
+    );
 }
 
 #[test]
@@ -237,8 +248,15 @@ fn a_cluster_keeps_to_its_box_and_to_its_cone() {
             assert!(along > 0. && along * along >= (1. - cut * cut) * 0.999);
         }
     }
-    assert!(unled * 200 < all, "no triangle begins with {unled} of {all} vertices");
-    assert!(cones * 2 > read.clusters(), "{cones} cones of {}", read.clusters());
+    assert!(
+        unled * 200 < all,
+        "no triangle begins with {unled} of {all} vertices"
+    );
+    assert!(
+        cones * 2 > read.clusters(),
+        "{cones} cones of {}",
+        read.clusters()
+    );
 }
 
 #[test]
@@ -282,13 +300,24 @@ fn borders_seams_and_matters_stay_where_they_were() {
     let packed = cook(&source, Options::default()).expect("a surface");
     let read = Read::new(&packed.words);
     let rim = |triangles: &[[P; 3]]| {
-        open_edges(triangles).into_iter().map(|(a, b)| [a, b, a].map(|p| p.map(f32::from_bits))).collect::<Vec<_>>()
+        open_edges(triangles)
+            .into_iter()
+            .map(|(a, b)| [a, b, a].map(|p| p.map(f32::from_bits)))
+            .collect::<Vec<_>>()
     };
     let source: Vec<[P; 3]> = t.iter().map(|t| t.map(|v| p[v as usize])).collect();
-    let line = |of: &[[P; 3]]| of.iter().map(|&[a, b, _]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()).sum::<f32>();
+    let line = |of: &[[P; 3]]| {
+        of.iter()
+            .map(|&[a, b, _]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt())
+            .sum::<f32>()
+    };
     let (border, long) = (rim(&source), line(&rim(&source)));
     let matter = |at: P, triangles: &[([P; 3], u32)]| {
-        triangles.iter().min_by(|a, b| support::apart(at, a.0).total_cmp(&support::apart(at, b.0))).expect("one").1
+        triangles
+            .iter()
+            .min_by(|a, b| support::apart(at, a.0).total_cmp(&support::apart(at, b.0)))
+            .expect("one")
+            .1
     };
     let mut fewest = usize::MAX;
     for focal in [4000., 500., 200., 90., 40.] {
@@ -302,7 +331,9 @@ fn borders_seams_and_matters_stay_where_they_were() {
                 let far = t.map(|v| own.uvs[v as usize][0] > 3.);
                 assert!(far == [false; 3] || far == [true; 3]);
                 let (at, uv) = (own.positions[t[0] as usize], own.uvs[t[0] as usize]);
-                assert!((at[0] - uv[0].rem_euclid(5.)).abs() < 0.05 && (at[1] - uv[1]).abs() < 0.05);
+                assert!(
+                    (at[0] - uv[0].rem_euclid(5.)).abs() < 0.05 && (at[1] - uv[1]).abs() < 0.05
+                );
             }
         }
         let bare: Vec<[P; 3]> = shape.iter().map(|s| s.0).collect();
@@ -311,28 +342,52 @@ fn borders_seams_and_matters_stay_where_they_were() {
         // The border is where it was, all of it, and nothing else is one: no gap along the seam, nor between two matters.
         let (there, back) = (Grid::new(border.clone()), Grid::new(here.clone()));
         for [a, _, _] in &here {
-            assert!(there.apart(*a) <= error + 2. * read.step, "{a:?} at {}", there.apart(*a));
+            assert!(
+                there.apart(*a) <= error + 2. * read.step,
+                "{a:?} at {}",
+                there.apart(*a)
+            );
         }
         for [a, _, _] in &border {
-            assert!(back.apart(*a) <= error + 2. * read.step, "{a:?} at {}", back.apart(*a));
+            assert!(
+                back.apart(*a) <= error + 2. * read.step,
+                "{a:?} at {}",
+                back.apart(*a)
+            );
         }
-        assert!((line(&here) / long - 1.).abs() < 0.05, "{} for {long}", line(&here));
+        assert!(
+            (line(&here) / long - 1.).abs() < 0.05,
+            "{} for {long}",
+            line(&here)
+        );
         // And each matter has its half.
         for k in 0..40 {
-            let at = [0.02 + 0.024 * k as f32, 0.375 + if k % 2 == 0 { -0.03 } else { 0.03 }, 0.];
+            let at = [
+                0.02 + 0.024 * k as f32,
+                0.375 + if k % 2 == 0 { -0.03 } else { 0.03 },
+                0.,
+            ];
             if (at[0] - 0.625).abs() > 0.15 {
                 assert_eq!(matter(at, &shape), if k % 2 == 0 { 0 } else { 3 });
             }
         }
         fewest = fewest.min(bare.len());
     }
-    assert!(fewest * 12 < t.len(), "{fewest} at the least, of {}", t.len());
+    assert!(
+        fewest * 12 < t.len(),
+        "{fewest} at the least, of {}",
+        t.len()
+    );
 }
 
 #[test]
 fn the_same_whatever_works_on_it() {
     let (p, t) = stone(40, 6);
-    let source = Source { positions: &p, triangles: &t, ..Source::default() };
+    let source = Source {
+        positions: &p,
+        triangles: &t,
+        ..Source::default()
+    };
     let words = |threads| {
         let options = Options {
             threads,
@@ -367,7 +422,11 @@ fn a_heap_of_triangles_that_hold_to_nothing_is_drawn_all_the_same() {
     let near = read.view([5.; 3], 1e6);
     // All but those that are no triangles: two corners at one place, or all three on a line.
     let (drawn, flat) = (shape(&read, &near).len(), 300);
-    assert!(drawn <= t.len() - flat && drawn + 3 >= t.len() - flat, "{drawn} of {}", t.len());
+    assert!(
+        drawn <= t.len() - flat && drawn + 3 >= t.len() - flat,
+        "{drawn} of {}",
+        t.len()
+    );
     for c in 0..read.clusters() {
         assert!(read.cluster(c).positions.len() <= 128);
     }
@@ -383,17 +442,84 @@ fn what_is_no_surface_is_refused_by_name() {
         };
         cook(&source, options).map(|_| ())
     };
-    let good = Source { positions: &p, triangles: &[[0, 1, 2]], ..Source::default() };
+    let good = Source {
+        positions: &p,
+        triangles: &[[0, 1, 2]],
+        ..Source::default()
+    };
     assert_eq!(build(good, 0.), Ok(()));
-    assert_eq!(build(Source { triangles: &[[0, 1, 3]], ..good }, 0.), Err(Refused::Corner(0)));
-    assert_eq!(build(Source { triangles: &[], ..good }, 0.), Err(Refused::Empty));
-    assert_eq!(build(Source { triangles: &[[0, 0, 1]], ..good }, 0.), Err(Refused::Empty));
-    assert_eq!(build(Source { normals: &p[..2], ..good }, 0.), Err(Refused::Length("normals")));
-    assert_eq!(build(Source { materials: &[1, 2], ..good }, 0.), Err(Refused::Length("materials")));
+    assert_eq!(
+        build(
+            Source {
+                triangles: &[[0, 1, 3]],
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::Corner(0))
+    );
+    assert_eq!(
+        build(
+            Source {
+                triangles: &[],
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::Empty)
+    );
+    assert_eq!(
+        build(
+            Source {
+                triangles: &[[0, 0, 1]],
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::Empty)
+    );
+    assert_eq!(
+        build(
+            Source {
+                normals: &p[..2],
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::Length("normals"))
+    );
+    assert_eq!(
+        build(
+            Source {
+                materials: &[1, 2],
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::Length("materials"))
+    );
     assert_eq!(build(good, f32::NAN), Err(Refused::Step));
     assert_eq!(build(good, -1.), Err(Refused::Step));
     let bad = [[0., f32::NAN, 0.], p[1], p[2]];
-    assert_eq!(build(Source { positions: &bad, ..good }, 0.), Err(Refused::NotANumber(0)));
+    assert_eq!(
+        build(
+            Source {
+                positions: &bad,
+                ..good
+            },
+            0.
+        ),
+        Err(Refused::NotANumber(0))
+    );
     let huge = [[f32::MAX, 0., 0.], [-f32::MAX, 0., 0.], [0., 1., 0.]];
-    assert!(build(Source { positions: &huge, ..good }, 0.).is_err());
+    assert!(
+        build(
+            Source {
+                positions: &huge,
+                ..good
+            },
+            0.
+        )
+        .is_err()
+    );
 }

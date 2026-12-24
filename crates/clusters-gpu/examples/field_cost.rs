@@ -9,7 +9,11 @@ fn dot(a: P, b: P) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: P, b: P) -> P {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn unit(a: P) -> P {
     let long = dot(a, a).sqrt();
@@ -23,7 +27,12 @@ fn view(eye: P, at: P, width: u32, height: u32) -> View {
     let (tall, near) = (1. / 25_f32.to_radians().tan(), 0.05);
     let wide = tall * height as f32 / width as f32;
     let row = |v: P, k: f32| [v[0] * k, v[1] * k, v[2] * k, -dot(v, eye) * k];
-    let rows = [row(right, wide), row(top, tall), [0., 0., 0., near], row(back, -1.)];
+    let rows = [
+        row(right, wide),
+        row(top, tall),
+        [0., 0., 0., near],
+        row(back, -1.),
+    ];
     let clip = std::array::from_fn(|k| rows[k % 4][k / 4]);
     View {
         clip,
@@ -57,15 +66,26 @@ fn step(walk: &[P], share: f32) -> (P, P) {
     };
     let (eye, at) = (place(share), place(share + 0.03));
     let k = (share * 9.).sin() * 0.5;
-    (eye, [at[0] + k * (at[2] - eye[2]), eye[1] + (at[1] - eye[1]) * 0.5 - 0.15, at[2]])
+    (
+        eye,
+        [
+            at[0] + k * (at[2] - eye[2]),
+            eye[1] + (at[1] - eye[1]) * 0.5 - 0.15,
+            at[2],
+        ],
+    )
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = Path::new(args.first().expect("the folder of a field"));
-    let steps: usize = args.get(1).map_or(120, |s| s.parse().expect("how many steps"));
+    let steps: usize = args
+        .get(1)
+        .map_or(120, |s| s.parse().expect("how many steps"));
     let began = Instant::now();
-    let field: Value = serde_json::from_slice(&fs::read(folder.join("field.json")).expect("a field")).expect("JSON");
+    let field: Value =
+        serde_json::from_slice(&fs::read(folder.join("field.json")).expect("a field"))
+            .expect("JSON");
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = wait(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
@@ -76,11 +96,19 @@ fn main() {
     let limits = adapter.limits();
     println!(
         "{} ({:?}, {}): {} storage buffers, {} bytes at once",
-        info.name, info.backend, info.driver_info, limits.max_storage_buffers_per_shader_stage, limits.max_storage_buffer_binding_size
+        info.name,
+        info.backend,
+        info.driver_info,
+        limits.max_storage_buffers_per_shader_stage,
+        limits.max_storage_buffer_binding_size
     );
     let timed = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
     let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: if timed { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+        required_features: if timed {
+            wgpu::Features::TIMESTAMP_QUERY
+        } else {
+            wgpu::Features::empty()
+        },
         required_limits: limits,
         ..Default::default()
     }))
@@ -90,17 +118,26 @@ fn main() {
         .expect("files")
         .iter()
         .map(|file| {
-            let bytes = fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
-            bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+            let bytes =
+                fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
+            bytes
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect()
         })
         .collect();
     let loaded = began.elapsed();
     let began = Instant::now();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Bgra8Unorm;
-    let mut drawing = Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let mut drawing =
+        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
     let numbers = |from: &Value| -> Vec<f32> {
-        from.as_array().expect("numbers").iter().map(|x| x.as_f64().expect("a number") as f32).collect()
+        from.as_array()
+            .expect("numbers")
+            .iter()
+            .map(|x| x.as_f64().expect("a number") as f32)
+            .collect()
     };
     let things: Vec<Thing> = field["things"]
         .as_array()
@@ -119,15 +156,40 @@ fn main() {
         .collect();
     drawing.stand(&device, &queue, &things);
     queue.submit([]);
-    device.poll(wgpu::PollType::wait_indefinitely()).expect("a graphics processor that answers");
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("a graphics processor that answers");
     println!("read in {loaded:.0?}, ready in {:.0?}", began.elapsed());
-    let walk: Vec<P> = field["walk"].as_array().expect("a walk").iter().map(|p| numbers(p).try_into().expect("a place")).collect();
-    let names = ["choose", "draw", "pyramid", "choose, later", "draw, later", "pyramid, later", "shade"];
-    for (width, height, error) in [(1280, 720, 1.), (1280, 720, 0.5), (1280, 720, 0.25), (1920, 1080, 1.), (3840, 2160, 1.)] {
+    let walk: Vec<P> = field["walk"]
+        .as_array()
+        .expect("a walk")
+        .iter()
+        .map(|p| numbers(p).try_into().expect("a place"))
+        .collect();
+    let names = [
+        "choose",
+        "draw",
+        "pyramid",
+        "choose, later",
+        "draw, later",
+        "pyramid, later",
+        "shade",
+    ];
+    for (width, height, error) in [
+        (1280, 720, 1.),
+        (1280, 720, 0.5),
+        (1280, 720, 0.25),
+        (1920, 1080, 1.),
+        (3840, 2160, 1.),
+    ] {
         drawing.resize(&device, width, height);
         let screen = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -149,17 +211,23 @@ fn main() {
         let mut last = None;
         for k in 0..steps {
             let own = frame(k, &mut before);
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
             let done = queue.submit([encoder.finish()]);
             // Two on the way at any time.
             if let Some(last) = last.replace(done) {
                 device
-                    .poll(wgpu::PollType::Wait { submission_index: last, timeout: None })
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: last,
+                        timeout: None,
+                    })
                     .expect("a graphics processor that answers");
             }
         }
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("a graphics processor that answers");
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("a graphics processor that answers");
         let through = start.elapsed().as_secs_f64() * 1000. / steps as f64;
         // One after the other, with what each pass takes.
         let set = timed.then(|| {
@@ -175,11 +243,17 @@ fn main() {
             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let (mut alone, mut passes, mut triangles, mut visible) = (Vec::new(), vec![Vec::new(); names.len()], Vec::new(), Vec::new());
+        let (mut alone, mut passes, mut triangles, mut visible) = (
+            Vec::new(),
+            vec![Vec::new(); names.len()],
+            Vec::new(),
+            Vec::new(),
+        );
         let mut short = Vec::new();
         for k in 0..steps {
             let own = frame(k, &mut before);
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let mut encoder =
+                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             drawing.draw(&device, &queue, &mut encoder, &own, &target, |name| {
                 let at = names.iter().position(|n| *n == name)? as u32;
                 set.as_ref().map(|set| (set, 2 * at))
@@ -189,11 +263,16 @@ fn main() {
             }
             let start = Instant::now();
             queue.submit([encoder.finish()]);
-            device.poll(wgpu::PollType::wait_indefinitely()).expect("a graphics processor that answers");
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("a graphics processor that answers");
             alone.push(start.elapsed().as_secs_f64() * 1000.);
             if set.is_some() {
                 let bytes = read(&device, &queue, &resolved);
-                let ticks: Vec<u64> = bytes.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().expect("eight"))).collect();
+                let ticks: Vec<u64> = bytes
+                    .chunks_exact(8)
+                    .map(|b| u64::from_le_bytes(b.try_into().expect("eight")))
+                    .collect();
                 for (i, pass) in passes.iter_mut().enumerate() {
                     let took = ticks[2 * i + 1].saturating_sub(ticks[2 * i]);
                     pass.push(took as f64 * f64::from(queue.get_timestamp_period()) / 1e6);
@@ -207,7 +286,9 @@ fn main() {
         let share = |list: &[f64], p: f64| {
             let mut list = list.to_vec();
             list.sort_by(f64::total_cmp);
-            list.get(((list.len() as f64 * p) as usize).min(list.len().max(1) - 1)).copied().unwrap_or(f64::NAN)
+            list.get(((list.len() as f64 * p) as usize).min(list.len().max(1) - 1))
+                .copied()
+                .unwrap_or(f64::NAN)
         };
         println!(
             "{width} × {height}, {error} of a pixel off: {through:.2} ms a frame when none waits; alone {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters on the average{}",
@@ -216,11 +297,22 @@ fn main() {
             share(&alone, 1.),
             triangles.iter().sum::<u32>() as usize / steps,
             visible.iter().sum::<u32>() as usize / steps,
-            if short.is_empty() { String::new() } else { format!("; no room for all: {short:?}") }
+            if short.is_empty() {
+                String::new()
+            } else {
+                format!("; no room for all: {short:?}")
+            }
         );
         if set.is_some() {
-            let list: Vec<String> = names.iter().zip(&passes).map(|(name, p)| format!("{name} {:.2}", share(p, 0.5))).collect();
-            println!("  of the graphics processor's own time, in ms: {}", list.join(", "));
+            let list: Vec<String> = names
+                .iter()
+                .zip(&passes)
+                .map(|(name, p)| format!("{name} {:.2}", share(p, 0.5)))
+                .collect();
+            println!(
+                "  of the graphics processor's own time, in ms: {}",
+                list.join(", ")
+            );
         }
     }
 }

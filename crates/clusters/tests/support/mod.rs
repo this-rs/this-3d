@@ -174,7 +174,8 @@ impl Grid {
         out
     }
     fn cell(&self, p: P) -> [i32; 3] {
-        [0, 1, 2].map(|k| (((p[k] - self.low[k]) / self.step).floor() as i32).clamp(0, self.many[k] - 1))
+        [0, 1, 2]
+            .map(|k| (((p[k] - self.low[k]) / self.step).floor() as i32).clamp(0, self.many[k] - 1))
     }
     /// How far `p` is from the nearest of them.
     pub fn apart(&self, p: P) -> f32 {
@@ -191,7 +192,8 @@ impl Grid {
                     while x <= at[0] + ring {
                         if x >= 0 && x < self.many[0] {
                             let c = ((z * self.many[1] + y) * self.many[0] + x) as usize;
-                            for &t in &self.held[self.first[c] as usize..self.first[c + 1] as usize] {
+                            for &t in &self.held[self.first[c] as usize..self.first[c + 1] as usize]
+                            {
                                 best = best.min(apart(p, self.triangles[t as usize]));
                             }
                         }
@@ -333,7 +335,11 @@ impl<'a> Read<'a> {
         let positions = (0..vertices as usize)
             .map(|v| {
                 let told = u64::from(self.words[from + many * v])
-                    | if long { u64::from(self.words[from + many * v + 1]) << 32 } else { 0 };
+                    | if long {
+                        u64::from(self.words[from + many * v + 1]) << 32
+                    } else {
+                        0
+                    };
                 let x = told & ((1 << bits[0]) - 1);
                 let y = (told >> bits[0]) & ((1 << bits[1]) - 1);
                 let z = (told >> (bits[0] + bits[1])) & ((1 << bits[2]) - 1);
@@ -349,7 +355,11 @@ impl<'a> Read<'a> {
         let (mut normals, mut lengths, mut uvs) = (Vec::new(), Vec::new(), Vec::new());
         for v in 0..vertices as usize {
             let told = u64::from(self.words[from + many * v])
-                | if many == 2 { u64::from(self.words[from + 2 * v + 1]) << 32 } else { 0 };
+                | if many == 2 {
+                    u64::from(self.words[from + 2 * v + 1]) << 32
+                } else {
+                    0
+                };
             let back = |c: u64| (c & 2047) as f32 / 1023. - 1.;
             let (x, y) = (back(told), back(told >> 11));
             let z = 1. - x.abs() - y.abs();
@@ -401,7 +411,8 @@ impl<'a> Read<'a> {
                     Err(node) => open.push(node),
                     Ok((first, many)) => {
                         for c in first..first + many {
-                            let told = out[c as usize].replace((child.sphere, child.far, child.lit));
+                            let told =
+                                out[c as usize].replace((child.sphere, child.far, child.lit));
                             assert!(told.is_none(), "a cluster that is in two leaves");
                             // The cluster names the leaf too.
                             let leaf = self.words[self.words[4] as usize + c as usize * 16 + 15];

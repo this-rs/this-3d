@@ -156,7 +156,13 @@ pub fn cook(source: &Source<'_>, options: Options) -> Result<Packed, Refused> {
         vertices, textured, ..
     } = kitchen;
     drop(vertices);
-    Ok(assemble(done, step, rounded, textured, source.triangles.len()))
+    Ok(assemble(
+        done,
+        step,
+        rounded,
+        textured,
+        source.triangles.len(),
+    ))
 }
 
 impl Kitchen {
@@ -239,7 +245,12 @@ impl Kitchen {
     }
 
     /// Those that take the place of `current`, and those of it that nothing could take the place of.
-    fn coarser(&mut self, current: Vec<Open>, done: &mut Vec<Vec<Cluster>>, most: u32) -> Vec<Open> {
+    fn coarser(
+        &mut self,
+        current: Vec<Open>,
+        done: &mut Vec<Vec<Cluster>>,
+        most: u32,
+    ) -> Vec<Open> {
         let place = &self.vertices.place;
         // The edges of each cluster that it has on one side only.
         let borders = work(self.threads, (0..current.len()).collect(), |k| {
@@ -382,9 +393,9 @@ impl Kitchen {
         let level = 1 + held.iter().map(|c| c.level).max()?;
         let sphere = held.iter().map(|c| c.own.sphere).reduce(Sphere::with)?;
         // Never less than what came before, or a view could take both, or neither.
-        let before = held
-            .iter()
-            .fold([0_f32; 2], |m, c| [m[0].max(c.own.far), m[1].max(c.own.lit)]);
+        let before = held.iter().fold([0_f32; 2], |m, c| {
+            [m[0].max(c.own.far), m[1].max(c.own.lit)]
+        });
         let told = Told {
             sphere,
             // Witnesses are where the grid has them, not where they were.

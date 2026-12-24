@@ -137,7 +137,8 @@ impl Stage {
             .map(|b| {
                 let who = word(b);
                 let at = (who >> 7) as usize * 32;
-                (who != u32::MAX).then(|| [word(&drawn[at + 24..]), word(&drawn[at + 28..]), who & 127])
+                (who != u32::MAX)
+                    .then(|| [word(&drawn[at + 24..]), word(&drawn[at + 28..]), who & 127])
             })
             .collect();
         let depth = pixels(device, queue, self.drawing.depth().expect("a screen"));
@@ -210,9 +211,18 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
             let at = [(); 3].map(|()| dice.between(-1., 1.));
             let (s, c) = (turn.sin() * scale, turn.cos() * scale);
             let rows = [
-                c, 0., s, 24. * at[0], //
-                0., scale, 0., 3. * at[1], //
-                -s, 0., c, 24. * at[2],
+                c,
+                0.,
+                s,
+                24. * at[0], //
+                0.,
+                scale,
+                0.,
+                3. * at[1], //
+                -s,
+                0.,
+                c,
+                24. * at[2],
             ];
             Thing {
                 surface: 0,
@@ -238,9 +248,18 @@ fn what_is_hidden_is_left_out_and_nothing_else() {
         assert!(all.who.iter().flatten().count() > 60_000);
         // The same triangle at the same depth, at every pixel. Two that meet there at one depth may change places.
         for (at, (a, b)) in quick.who.iter().zip(&all.who).enumerate() {
-            assert_eq!(quick.depth[at].to_bits(), all.depth[at].to_bits(), "pixel {at} of view {k}: {a:?} for {b:?}");
+            assert_eq!(
+                quick.depth[at].to_bits(),
+                all.depth[at].to_bits(),
+                "pixel {at} of view {k}: {a:?} for {b:?}"
+            );
         }
-        let other = quick.who.iter().zip(&all.who).filter(|(a, b)| a != b).count();
+        let other = quick
+            .who
+            .iter()
+            .zip(&all.who)
+            .filter(|(a, b)| a != b)
+            .count();
         assert!(other <= 4, "{other} pixels show another triangle");
         spared += all.triangles - quick.triangles;
         late += quick.late;
@@ -261,7 +280,10 @@ fn glb(p: &[P], n: &[P], t: &[[u32; 3]]) -> Vec<u8> {
         bin.extend(v.to_le_bytes());
     }
     let (low, high) = p.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(l, h), p| {
-        ([0, 1, 2].map(|k| l[k].min(p[k])), [0, 1, 2].map(|k| h[k].max(p[k])))
+        (
+            [0, 1, 2].map(|k| l[k].min(p[k])),
+            [0, 1, 2].map(|k| h[k].max(p[k])),
+        )
     });
     let (long, corners) = (12 * p.len(), 3 * t.len());
     let text = json!({
@@ -296,20 +318,25 @@ fn glb(p: &[P], n: &[P], t: &[[u32; 3]]) -> Vec<u8> {
 /// The light that a byte of the screen stands for, and the byte that stands for some.
 fn linear(byte: u8) -> f32 {
     let v = f32::from(byte) / 255.;
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
 }
 fn shown(light: f32) -> f32 {
-    let v = if light <= 0.0031308 { light * 12.92 } else { 1.055 * light.powf(1. / 2.4) - 0.055 };
+    let v = if light <= 0.0031308 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1. / 2.4) - 0.055
+    };
     v * 255.
 }
 
-#[test]
-fn it_looks_as_the_tracer_sees_the_whole_of_it() {
+/// A stone that stands alone, and one material: what each picture of the tests below is of.
+fn alone(size: [u32; 2]) -> Option<(Stage, Matter, Vec<u8>)> {
     let (p, n, t, words) = cooked(110, 6);
-    let size = [480, 270];
-    let Some(mut stage) = Stage::new(&[&words], size) else {
-        return;
-    };
+    let mut stage = Stage::new(&[&words], size)?;
     let matter = Matter {
         color: [0.62, 0.5, 0.38],
         roughness: 0.55,
@@ -324,7 +351,143 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
         matter: 0,
     };
     stage.drawing.stand(&stage.device, &stage.queue, &[thing]);
-    let file = glb(&p, &n, &t);
+    Some((stage, matter, glb(&p, &n, &t)))
+}
+
+/// What the tracer sees of the whole surface: through the middle of each pixel, and as the mean of many rays all over it, that
+/// is what a surface looks like whose bumps are smaller than a pixel. The second is there where the surface fills the pixel.
+struct Truth {
+    middle: Vec<Option<[u8; 3]>>,
+    whole: Vec<Option<[f32; 3]>>,
+}
+fn truth(tracer: &mut Renderer, scene: &str, size: [u32; 2]) -> Truth {
+    const ACROSS: usize = 6;
+    let mut look = |aside: [f64; 2]| {
+        tracer.look_aside(aside);
+        let seen = tracer.render(scene, size[0], size[1], 0., true);
+        seen.expect("a picture").to_vec()
+    };
+    let middle = look([0.; 2]);
+    let nothing = [middle[0], middle[1], middle[2]];
+    let mut sums = vec![([0_f32; 3], 0); middle.len() / 4];
+    for k in 0..ACROSS * ACROSS {
+        let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
+        let seen = look([place(k % ACROSS), place(k / ACROSS)]);
+        for ((sum, many), c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+            if c[..3] != nothing {
+                *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]));
+                *many += 1;
+            }
+        }
+    }
+    let all = ACROSS * ACROSS;
+    let of = |c: &[u8]| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]);
+    Truth {
+        middle: middle.chunks_exact(4).map(of).collect(),
+        whole: sums
+            .into_iter()
+            .map(|(sum, many)| (many == all).then(|| sum.map(|x| x / all as f32)))
+            .collect(),
+    }
+}
+
+/// How far what was drawn is from that.
+#[derive(Debug)]
+struct Off {
+    triangles: u32,
+    pixels: usize,
+    /// Pixels that are more than 2 of 255 off what the tracer sees through their middle.
+    other: usize,
+    /// Pixels that only one of the two has, and that are further than one pixel from where both have the surface.
+    stray: usize,
+    /// How far a pixel is on the average from the mean of what is in it, of 255.
+    noise: f32,
+    /// The same for eight by eight pixels at once, that a bump does not explain: a surface that is darker or lighter there.
+    stain: f32,
+    blocks: usize,
+}
+fn off(drawn: &Drawn, truth: &Truth, size: [u32; 2]) -> Off {
+    let wide = size[0] as usize;
+    let own = |at: usize| {
+        drawn
+            .who
+            .get(at)
+            .copied()
+            .flatten()
+            .map(|_| drawn.colour[at])
+    };
+    let theirs = |at: usize| truth.middle.get(at).copied().flatten();
+    let (mut pixels, mut other, mut stray) = (0, 0, 0);
+    for at in 0..drawn.who.len() {
+        match (theirs(at), own(at)) {
+            (Some(a), Some(b)) => {
+                pixels += 1;
+                other += usize::from((0..3).any(|k| a[k].abs_diff(b[k]) > 2));
+            }
+            (None, None) => (),
+            (a, _) => {
+                let around = (0..9).map(|k| (at + (k / 3) * wide + k % 3).wrapping_sub(wide + 1));
+                let there = |k: usize| if a.is_some() { own(k) } else { theirs(k) };
+                stray += usize::from(!around.into_iter().any(|k| there(k).is_some()));
+            }
+        }
+    }
+    let (mut noise, mut many) = (0., 0);
+    for (at, whole) in truth.whole.iter().enumerate() {
+        if let (Some(a), Some(b)) = (whole, own(at)) {
+            noise += (0..3)
+                .map(|k| (shown(a[k]) - f32::from(b[k])).abs())
+                .sum::<f32>()
+                / 3.;
+            many += 1;
+        }
+    }
+    let mean = |x: usize, y: usize, of: &dyn Fn(usize) -> Option<[f32; 3]>| {
+        let mut sum = [0_f32; 3];
+        for k in 0..64 {
+            let c = of((y + k / 8) * wide + x + k % 8)?;
+            sum = [0, 1, 2].map(|i| sum[i] + c[i] / 64.);
+        }
+        Some(sum.map(shown))
+    };
+    let (mut stain, mut blocks) = (0., 0);
+    for y in (1..size[1] as usize - 8).step_by(4) {
+        for x in (1..wide - 8).step_by(4) {
+            let Some(here) = mean(x, y, &|at| own(at).map(|c| c.map(linear))) else {
+                continue;
+            };
+            // An edge may be a pixel further on: that is what is said of all that is drawn.
+            let near =
+                (0..9).filter_map(|k| mean(x + k % 3 - 1, y + k / 3 - 1, &|at| truth.whole[at]));
+            let far = near.map(|there| {
+                (0..3)
+                    .map(|i| (there[i] - here[i]).abs())
+                    .fold(0., f32::max)
+            });
+            let far = far.fold(f32::INFINITY, f32::min);
+            if far < f32::INFINITY {
+                blocks += 1;
+                stain += far;
+            }
+        }
+    }
+    Off {
+        triangles: drawn.triangles,
+        pixels,
+        other,
+        stray,
+        noise: noise / many as f32,
+        stain: stain / blocks as f32,
+        blocks,
+    }
+}
+
+#[test]
+fn it_looks_as_the_tracer_sees_the_whole_of_it() {
+    let size = [480, 270];
+    let Some((mut stage, matter, file)) = alone(size) else {
+        return;
+    };
     let mut tracer = Renderer::default();
     let record = StaticAsset {
         id: "stone",
@@ -345,106 +508,105 @@ fn it_looks_as_the_tracer_sees_the_whole_of_it() {
             "materials": [{"id": "m", "baseColor": matter.color, "roughness": matter.roughness}],
             "nodes": [{"id": "a", "asset": "stone", "material": "m"}]
         });
-        // Through the middle of each pixel, and then all over it: what a surface looks like whose bumps are smaller than that.
-        let scene = scene.to_string();
-        let mut look = |aside: [f64; 2]| {
-            tracer.look_aside(aside);
-            tracer
-                .render(&scene, size[0], size[1], 0., true)
-                .expect("a picture")
-                .to_vec()
+        let truth = truth(&mut tracer, &scene.to_string(), size);
+        let mut at = |error: f32| {
+            let view = View {
+                focal: view.focal / error,
+                ..view
+            };
+            let off = off(&stage.draw(view), &truth, size);
+            println!("{far} away, {error} of a pixel: {off:?}");
+            // Never a pixel of the surface where there is none, nor a hole.
+            assert_eq!(off.stray, 0, "{far} away, {error} of a pixel: {off:?}");
+            off
         };
-        let middle = look([0.; 2]);
-        let nothing = [middle[0], middle[1], middle[2]];
-        let traced: Vec<Option<[u8; 3]>> = middle
-            .chunks_exact(4)
-            .map(|c| (c[..3] != nothing).then(|| [c[0], c[1], c[2]]))
-            .collect();
-        const ACROSS: usize = 6;
-        let mut whole: Vec<([f32; 3], u32)> = vec![([0.; 3], 0); traced.len()];
-        for k in 0..ACROSS * ACROSS {
-            let place = |k: usize| (k as f64 + 0.5) / ACROSS as f64 - 0.5;
-            let seen = look([place(k % ACROSS), place(k / ACROSS)]);
-            for (sum, c) in whole.iter_mut().zip(seen.chunks_exact(4)) {
-                if c[..3] != nothing {
-                    for i in 0..3 {
-                        sum.0[i] += linear(c[i]);
-                    }
-                    sum.1 += 1;
-                }
-            }
+        // Every triangle that there is: the same picture, but for a triangle that is thinner than what either tells apart.
+        let whole = at(1e-3);
+        assert!(whole.other * 150 <= whole.pixels, "{far} away: {whole:?}");
+        // Fewer, by what is said of how far they are off. A picture of every triangle is itself this far from the truth, one
+        // ray a pixel being all that it has; what is left out may add that much to it, and stains nothing.
+        let mut before = whole.triangles;
+        for (error, more) in [(0.25, 0.1), (0.5, 0.5), (1., 1.6)] {
+            let fewer = at(error);
+            assert!(
+                fewer.noise <= whole.noise + more,
+                "{far} away, {error} of a pixel: {fewer:?}"
+            );
+            assert!(
+                fewer.blocks < 100 || fewer.stain < 0.8,
+                "{far} away, {error} of a pixel: {fewer:?}"
+            );
+            assert!(
+                fewer.triangles < before,
+                "{far} away, {error} of a pixel: {fewer:?}"
+            );
+            before = fewer.triangles;
         }
-        // Where the surface is all over the pixel.
-        let whole: Vec<Option<[f32; 3]>> = whole
-            .into_iter()
-            .map(|(sum, many)| {
-                let all = (ACROSS * ACROSS) as u32;
-                (many == all).then(|| sum.map(|x| x / all as f32))
-            })
-            .collect();
-        std::fs::write(format!("/tmp/best/t-{far}-truth.rgba"), whole.iter().flat_map(|c| { let c = c.unwrap_or([0.; 3]).map(shown); [c[0] as u8, c[1] as u8, c[2] as u8, 255] }).collect::<Vec<u8>>()).expect("written");
-        for error in if std::env::var_os("SHORT").is_some() { vec![1.] } else { vec![1e-3, 0.25, 0.5, 1.] } {
+        assert!(
+            before as usize * 20 < 11 * whole.triangles as usize || far < 3.,
+            "{far} away: {before} triangles"
+        );
+    }
+}
+
+#[test]
+fn nobody_sees_that_another_level_was_taken() {
+    let size = [480, 270];
+    let Some((mut stage, ..)) = alone(size) else {
+        return;
+    };
+    // The same walk towards it twice, with every triangle and with as few as may be. What changes from one picture to the next
+    // is the walk, and with fewer triangles, those that others took the place of.
+    let mut walk = |error: f32| {
+        let mut last: Option<Drawn> = None;
+        let (mut pixel, mut patch, mut steps) = (0., 0_f32, 0);
+        for step in 0..120 {
+            let eye = unit([0.5, 0.35, 0.8]).map(|x| x * 9. * 0.996_f32.powi(step));
+            let view = stage.view(eye, [0.; 3]);
             let drawn = stage.draw(View {
                 focal: view.focal / error,
                 ..view
             });
-            let own: Vec<Option<[u8; 3]>> = drawn
-                .who
-                .iter()
-                .zip(&drawn.colour)
-                .map(|(who, c)| who.map(|_| *c))
-                .collect();
-            let off = |at: usize| {
-                let (a, b) = (traced[at]?, own[at]?);
-                Some([0, 1, 2].map(|k| i32::from(b[k]) - i32::from(a[k])))
-            };
-            let all: Vec<[i32; 3]> = (0..own.len()).filter_map(off).collect();
-            let far_off = |most: i32| all.iter().filter(|d| d.iter().any(|x| x.abs() > most)).count();
-            // The outline: nowhere is the surface seen by one alone further than a pixel from where both see it.
-            let wide = size[0] as usize;
-            let alone = (0..own.len()).filter(|&at| traced[at].is_some() != own[at].is_some());
-            let stray = alone.clone().filter(|&at| {
-                let there = if own[at].is_some() { &traced } else { &own };
-                let near = [-1_isize, 0, 1].iter().flat_map(|y| [-1, 0, 1].map(|x| at as isize + y * wide as isize + x));
-                !near.into_iter().any(|k| there.get(k as usize).is_some_and(Option::is_some))
-            });
-            let (alone, stray) = (alone.clone().count(), stray.count());
-            // Stains: eight by eight pixels that are all of the surface, and are darker or lighter than they should be.
-            let mut worst = 0_f32;
-            let (mut sum, mut blocks) = (0., 0);
-            let mean = |x: usize, y: usize, of: &dyn Fn(usize) -> Option<[f32; 3]>| {
-                let mut sum = [0_f32; 3];
-                for k in 0..64 {
-                    let c = of((y + k / 8) * wide + x + k % 8)?;
-                    for i in 0..3 {
-                        sum[i] += c[i] / 64.;
+            if let Some(last) = last {
+                let both = |at: usize| {
+                    let there = drawn.who[at].is_some() && last.who[at].is_some();
+                    there.then(|| (last.colour[at], drawn.colour[at]))
+                };
+                let (mut sum, mut many) = (0., 0);
+                for (a, b) in (0..drawn.who.len()).filter_map(both) {
+                    sum += (0..3).map(|k| f32::from(a[k].abs_diff(b[k]))).sum::<f32>() / 3.;
+                    many += 1;
+                }
+                pixel += sum / many as f32;
+                steps += 1;
+                // Eight by eight pixels at once: one of the clusters, that gives way to another.
+                let wide = size[0] as usize;
+                let mut worst = 0_f32;
+                for y in (1..size[1] as usize - 8).step_by(4) {
+                    for x in (1..wide - 8).step_by(4) {
+                        let here: Vec<_> = (0..64)
+                            .map_while(|k| both((y + k / 8) * wide + x + k % 8))
+                            .collect();
+                        if here.len() == 64 {
+                            let by = |k: usize| {
+                                here.iter()
+                                    .map(|(a, b)| f32::from(b[k]) - f32::from(a[k]))
+                                    .sum::<f32>()
+                            };
+                            worst = (0..3).fold(worst, |worst, k| worst.max((by(k) / 64.).abs()));
+                        }
                     }
                 }
-                Some(sum.map(shown))
-            };
-            for y in (1..size[1] as usize - 8).step_by(4) {
-                for x in (1..wide - 8).step_by(4) {
-                    let Some(here) = mean(x, y, &|at| own[at].map(|c| c.map(linear))) else {
-                        continue;
-                    };
-                    // An edge may be a pixel further on: that is what is said of all that is drawn.
-                    let near = (0..9).filter_map(|k| mean(x + k % 3 - 1, y + k / 3 - 1, &|at| whole[at]));
-                    let off = near.map(|there| (0..3).map(|i| (there[i] - here[i]).abs()).fold(0., f32::max));
-                    let off = off.fold(f32::INFINITY, f32::min);
-                    if off < f32::INFINITY {
-                        blocks += 1;
-                        worst = worst.max(off);
-                        sum += off;
-                    }
-                }
+                patch = patch.max(worst);
             }
-            std::fs::write(format!("/tmp/best/t-{far}-{error}.rgba"), drawn.colour.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect::<Vec<u8>>()).expect("written");
-            {
-                let (mut sum, mut n) = (0., 0);
-                for (a, b) in whole.iter().zip(&own) { if let (Some(a), Some(b)) = (a, b) { sum += (0..3).map(|k| (shown(a[k]) - f32::from(b[k])).abs()).sum::<f32>() / 3.; n += 1; } }
-                print!("[{:.2} from the truth] ", sum / n as f32);
-            }
-            println!("{far} {error}: {} triangles, {} pixels, {} over 2, {} over 8, {} over 24; seen by one alone {alone}, stray {stray}; stain {worst:.2}, {:.2} on the average, of {blocks}", drawn.triangles, all.len(), far_off(2), far_off(8), far_off(24), sum / blocks as f32);
+            last = Some(drawn);
         }
-    }
+        (pixel / steps as f32, patch)
+    };
+    let (every, few) = (walk(1e-3), walk(1.));
+    println!("every triangle: {every:?}, as few as may be: {few:?}");
+    // A picture of every triangle glitters as they pass under the middles of the pixels, and that of fewer does so less. No
+    // patch of it changes at once by more than the walk itself changes some patch.
+    assert!(few.0 < 0.85 * every.0, "{few:?} for {every:?}");
+    assert!(few.1 < every.1 + 1.5, "{few:?} for {every:?}");
 }

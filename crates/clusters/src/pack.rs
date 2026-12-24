@@ -96,7 +96,11 @@ pub fn unfold(code: u32) -> P {
 
 /// The directions that the triangles of a cluster face: around which, and from how much of it on none is seen.
 fn cone(normals: &[P]) -> (P, f32) {
-    let axis = unit(normals.iter().fold([0.; 3], |s, n| [0, 1, 2].map(|k| s[k] + n[k])));
+    let axis = unit(
+        normals
+            .iter()
+            .fold([0.; 3], |s, n| [0, 1, 2].map(|k| s[k] + n[k])),
+    );
     let least = normals.iter().fold(1_f32, |m, &n| m.min(dot(axis, n)));
     if least <= 0.1 {
         return ([0., 0., 1.], 1.);
@@ -283,7 +287,8 @@ pub fn tell(
                 let off = t[k].wrapping_sub(low[k]) as u32;
                 u64::from(off.min((1 << UV_BITS) - 1))
             });
-            let told = u64::from(look) | (a << 22) | (b << (22 + UV_BITS)) | (u64::from(long) << 56);
+            let told =
+                u64::from(look) | (a << 22) | (b << (22 + UV_BITS)) | (u64::from(long) << 56);
             out.push(told as u32);
             out.push((told >> 32) as u32);
         } else {
@@ -346,10 +351,18 @@ impl Packed {
 }
 
 /// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry.
-pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured: bool, given: usize) -> Packed {
+pub fn assemble(
+    mut groups: Vec<Vec<Cluster>>,
+    step: f32,
+    rounded: f32,
+    textured: bool,
+    given: usize,
+) -> Packed {
     groups.retain(|held| !held.is_empty());
     let bounds = |held: &[Cluster]| held.iter().fold(Box3::NONE, |b, c| b.and(&c.bounds));
-    let whole = groups.iter().fold(Box3::NONE, |b, held| b.and(&bounds(held)));
+    let whole = groups
+        .iter()
+        .fold(Box3::NONE, |b, held| b.and(&bounds(held)));
     let scale = whole.scale();
     // Those that are drawn from far come first; of a level, those that are near one another are.
     let mut order: Vec<(u32, u64, u32)> = groups
@@ -385,7 +398,13 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
     while roots.len() > WIDE {
         roots = roots
             .chunks(WIDE)
-            .map(|some| if some.len() == 1 { some[0] } else { node(some.to_vec(), &mut nodes) })
+            .map(|some| {
+                if some.len() == 1 {
+                    some[0]
+                } else {
+                    node(some.to_vec(), &mut nodes)
+                }
+            })
             .collect();
     }
     nodes[0] = roots;
@@ -394,7 +413,11 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
     let many = first as usize;
     let mut leaf = vec![0; many];
     for (n, held) in nodes.iter().enumerate() {
-        for (k, child) in held.iter().enumerate().filter(|(_, child)| child.what & LEAF != 0) {
+        for (k, child) in held
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.what & LEAF != 0)
+        {
             let first = (child.what & ((1 << MANY) - 1)) as usize;
             let many = ((child.what & !LEAF) >> MANY) as usize + 1;
             leaf[first..first + many].fill(((n * WIDE + k) * CHILD) as u32);
@@ -437,7 +460,11 @@ pub fn assemble(mut groups: Vec<Vec<Cluster>>, step: f32, rounded: f32, textured
         words.extend(std::iter::repeat_n(0, (WIDE - held.len()) * CHILD));
     }
     let mut offset = 0;
-    for (cluster, leaf) in order.iter().flat_map(|&(_, _, g)| &groups[g as usize]).zip(leaf) {
+    for (cluster, leaf) in order
+        .iter()
+        .flat_map(|&(_, _, g)| &groups[g as usize])
+        .zip(leaf)
+    {
         let (center, half) = cluster.bounds.middle();
         words.extend(center.map(f32::to_bits));
         words.push(off(&cluster.own, step));
@@ -516,11 +543,15 @@ fn over(mut held: Vec<Child>, nodes: &mut Vec<Vec<Child>>) -> Child {
             break;
         }
         let some = &mut held[from..to];
-        let span = some.iter().fold(Box3::NONE, |b, c| b.point(c.bounds.middle().0));
+        let span = some
+            .iter()
+            .fold(Box3::NONE, |b, c| b.point(c.bounds.middle().0));
         let axis = (0..3)
             .max_by(|&a, &b| (span.high[a] - span.low[a]).total_cmp(&(span.high[b] - span.low[b])))
             .unwrap_or(0);
-        let half = ((to - from).div_ceil(2)).next_multiple_of(WIDE).min(to - from - 1);
+        let half = ((to - from).div_ceil(2))
+            .next_multiple_of(WIDE)
+            .min(to - from - 1);
         some.sort_by(|a, b| a.bounds.middle().0[axis].total_cmp(&b.bounds.middle().0[axis]));
         parts[k] = (from, from + half);
         parts.push((from + half, to));

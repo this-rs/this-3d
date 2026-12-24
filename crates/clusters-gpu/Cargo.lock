@@ -788,6 +788,9 @@ dependencies = [
 [[package]]
 name = "this-3d-clusters"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "this-3d-clusters-gpu"

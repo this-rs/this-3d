@@ -150,7 +150,9 @@ fn polish(graph: &Graph, part: &mut [u32], many: u32, most: u32) {
             else {
                 continue;
             };
-            if weight > inside || (weight == inside && held[to as usize] + size < held[own as usize]) {
+            if weight > inside
+                || (weight == inside && held[to as usize] + size < held[own as usize])
+            {
                 part[node as usize] = to;
                 held[own as usize] -= size;
                 held[to as usize] += size;
@@ -359,10 +361,7 @@ fn first_cut(graph: &Graph, aim: u32, caps: [u32; 2]) -> Vec<bool> {
         refine(graph, &mut side, caps);
         let over = excess(graph, &side, caps);
         let cut = cut_of(graph, &side);
-        if best
-            .as_ref()
-            .is_none_or(|&(o, c, _)| (over, cut) < (o, c))
-        {
+        if best.as_ref().is_none_or(|&(o, c, _)| (over, cut) < (o, c)) {
             best = Some((over, cut, side));
         }
     }
@@ -413,9 +412,8 @@ fn refine(graph: &Graph, side: &mut [bool], caps: [u32; 2]) {
         moved.fill(false);
         let (mut trail, mut now, mut best, mut kept) = (Vec::new(), 0_i64, 0_i64, 0);
         let mut spare = held;
-        let over_at = |held: [u32; 2]| {
-            held[0].saturating_sub(caps[0]) + held[1].saturating_sub(caps[1])
-        };
+        let over_at =
+            |held: [u32; 2]| held[0].saturating_sub(caps[0]) + held[1].saturating_sub(caps[1]);
         let mut best_over = over_at(held);
         while let Some((told, _, node)) = heap.pop() {
             let k = node as usize;

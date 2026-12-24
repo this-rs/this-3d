@@ -1,8 +1,8 @@
 //! Draws the views of a scene that is told in JSON, natively, and writes what came of each: the picture, who is seen at each
-//! pixel, and what was counted. `cargo run --release --example frames -- scene.json folder [--software]`.
+//! pixel, which clusters were drawn, and what was counted. `cargo run --release --example frames -- scene.json folder`.
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use this_3d_clusters_gpu::{Drawing, Rooms, Thing, View, pixels, read, wait};
+use this_3d_clusters_gpu::{Drawing, Matter, Rooms, Thing, View, pixels, read, wait};
 
 fn numbers<const N: usize>(from: &Value) -> [f32; N] {
     let list = from.as_array().expect("a list of numbers");
@@ -19,7 +19,8 @@ fn main() {
         ..Default::default()
     }))
     .expect("a graphics processor");
-    println!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
+    let info = adapter.get_info();
+    let name = format!("{} ({:?})", info.name, info.backend);
     let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
         required_limits: adapter.limits(),
         ..Default::default()
@@ -31,13 +32,18 @@ fn main() {
         .expect("files")
         .iter()
         .map(|file| {
-            let bytes = fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
-            bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+            let bytes =
+                fs::read(folder.join(file.as_str().expect("a name"))).expect("a file of clusters");
+            bytes
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect()
         })
         .collect();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut drawing = Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let mut drawing =
+        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
     let size = |name: &str| scene[name].as_u64().expect("a size") as u32;
     let (width, height) = (size("width"), size("height"));
     drawing.resize(&device, width, height);
@@ -50,13 +56,36 @@ fn main() {
             rows: numbers(&thing["rows"]),
             before: numbers(thing.get("before").unwrap_or(&thing["rows"])),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
-            matter: 0,
+            matter: thing["matter"].as_u64().unwrap_or(0) as u32,
         })
         .collect();
     drawing.stand(&device, &queue, &things);
+    let matters: Vec<Matter> = scene["matters"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|own| {
+            let one = |name: &str, none: f32| own[name].as_f64().map_or(none, |x| x as f32);
+            let none = Matter::default();
+            Matter {
+                color: numbers(&own["color"]),
+                roughness: one("roughness", none.roughness),
+                metalness: one("metalness", none.metalness),
+                ior: one("ior", none.ior),
+                emissive: own.get("emissive").map_or(none.emissive, numbers),
+            }
+        })
+        .collect();
+    if !matters.is_empty() {
+        drawing.make(&device, &queue, &matters);
+    }
     let screen = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("screen"),
-        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -91,11 +120,17 @@ fn main() {
         drawing.draw(&device, &queue, &mut encoder, &own, &target, |_| None);
         queue.submit([encoder.finish()]);
         let counted = drawing.tell(&device, &queue);
-        fs::write(to.join(format!("{k}.rgba")), pixels(&device, &queue, &screen)).expect("a place to write");
+        fs::write(
+            to.join(format!("{k}.rgba")),
+            pixels(&device, &queue, &screen),
+        )
+        .expect("a place to write");
         let seen = pixels(&device, &queue, drawing.seen().expect("a screen"));
         // Who is seen: the thing, the cluster and the triangle, whatever the order in which they were chosen.
         let drawn = read(&device, &queue, drawing.buffer("drawn").expect("a list"));
-        let word = |at: usize| u32::from_le_bytes([drawn[at], drawn[at + 1], drawn[at + 2], drawn[at + 3]]);
+        let word = |at: usize| {
+            u32::from_le_bytes([drawn[at], drawn[at + 1], drawn[at + 2], drawn[at + 3]])
+        };
         let named: Vec<u8> = seen
             .chunks_exact(4)
             .flat_map(|b| {
@@ -110,9 +145,18 @@ fn main() {
             })
             .collect();
         fs::write(to.join(format!("{k}.seen")), named).expect("a place to write");
-        println!("{k}: {counted:?}");
-        told.push(json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
-            "visible": counted.visible, "triangles": counted.triangles, "short": counted.short}));
+        let chosen = drawing.chosen(&device, &queue, &counted);
+        let chosen: Vec<u8> = chosen
+            .iter()
+            .flatten()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        fs::write(to.join(format!("{k}.drawn")), chosen).expect("a place to write");
+        told.push(
+            json!({"nodes": counted.nodes, "clusters": counted.clusters, "late": counted.late,
+            "visible": counted.visible, "triangles": counted.triangles, "short": counted.short}),
+        );
     }
-    fs::write(to.join("told.json"), json!(told).to_string()).expect("a place to write");
+    let told = json!({"name": name, "views": told});
+    fs::write(to.join("told.json"), told.to_string()).expect("a place to write");
 }

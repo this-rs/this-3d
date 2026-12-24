@@ -19,19 +19,27 @@ fn main() {
         let read = Read::new(&words);
         let parents = read.parents();
         let all: Vec<_> = (0..read.clusters()).map(|c| read.cluster(c)).collect();
-        let whole: usize = all.iter().filter(|c| c.level == 0).map(|c| c.triangles.len()).sum();
+        let whole: usize = all
+            .iter()
+            .filter(|c| c.level == 0)
+            .map(|c| c.triangles.len())
+            .sum();
         let mut errors: Vec<f32> = all.iter().map(|c| c.far).collect();
         errors.sort_by(f32::total_cmp);
         errors.dedup();
         let cut = |e: f32| {
-            let held = move |(c, p): &(&support::Drawn, &((support::P, f32), f32, f32))| c.far <= e && p.1 > e;
+            let held = move |(c, p): &(&support::Drawn, &((support::P, f32), f32, f32))| {
+                c.far <= e && p.1 > e
+            };
             all.iter().zip(&parents).filter(held).map(|(c, _)| c)
         };
         let size = |e: f32| cut(e).map(|c| c.triangles.len()).sum::<usize>();
         // Each has a quarter of the triangles of the one before it.
         let (mut data, mut levels, mut aim) = (Vec::<u8>::new(), Vec::new(), whole);
         while aim > 300 {
-            let k = errors.partition_point(|&e| size(e) > aim).min(errors.len() - 1);
+            let k = errors
+                .partition_point(|&e| size(e) > aim)
+                .min(errors.len() - 1);
             let e = if levels.is_empty() { 0. } else { errors[k] };
             let mut names: HashMap<([u32; 3], [i8; 3]), u32> = HashMap::new();
             let (mut vertices, mut indices) = (Vec::<u8>::new(), Vec::<u8>::new());
@@ -59,14 +67,25 @@ fn main() {
             data.extend(indices);
             aim /= 4;
         }
-        println!("{name}: {} levels, {:.1} MB", levels.len(), data.len() as f64 / 1e6);
+        println!(
+            "{name}: {} levels, {:.1} MB",
+            levels.len(),
+            data.len() as f64 / 1e6
+        );
         fs::write(folder.join(format!("{name}.levels")), data).expect("a place to write");
         let ball = |k: usize| f32::from_bits(words[k]);
         told.push(format!(
             "{{\"file\":\"{name}.levels\",\"center\":[{},{},{}],\"radius\":{},\"levels\":[{}]}}",
-            ball(16), ball(17), ball(18), ball(19),
+            ball(16),
+            ball(17),
+            ball(18),
+            ball(19),
             levels.join(",")
         ));
     }
-    fs::write(folder.join("levels.json"), format!("[\n{}\n]\n", told.join(",\n"))).expect("a place to write");
+    fs::write(
+        folder.join("levels.json"),
+        format!("[\n{}\n]\n", told.join(",\n")),
+    )
+    .expect("a place to write");
 }
