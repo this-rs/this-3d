@@ -77,8 +77,10 @@ fn a_native_program_reads_runs_and_draws_what_a_page_does() {
         for (own, [column, row]) in arrows.into_iter().enumerate() {
             let at = 3 * (row * SIZE[0] as usize + column);
             let seen = [0, 1, 2].map(|c| f64::from(picture[at + c]));
+            // Under a lamp, and of one colour: what is behind is a dark blue.
             let alone = |c| c == own || seen[own] > 1.5 * seen[c];
-            assert!([0, 1, 2].into_iter().all(alone), "{tick} {own}: {seen:?}");
+            let held = seen[own] > 120. && [0, 1, 2].into_iter().all(alone);
+            assert!(held, "tick {tick}, axis {own}: {seen:?}");
         }
     }
 }

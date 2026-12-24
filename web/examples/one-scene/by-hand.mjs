@@ -12,11 +12,11 @@ export function pixel([x, y, z], [width, height]) {
   const long = Math.hypot(2.15, 6.4), [down, away] = [2.15 / long, 6.4 / long], [right, up, near] = [x - .1, y - 2.9, z - 6.4], depth = -up * down - near * away, f = height / 2 / Math.tan(19 * Math.PI / 180);
   return [Math.floor(width / 2 + f * right / depth), Math.floor(height / 2 - f * (up * away - near * down) / depth)];
 }
-/** Each arrow ends in the colour of its axis: red along X, green along Y, blue along Z. */
+/** Each arrow ends in the colour of its axis, red along X, green along Y, blue along Z, and under a lamp: what is behind is a dark blue. */
 export function axes(tick, pixels, size) {
   return Object.entries(tips(tick)).map(([axis, tip], own) => {
     const [column, row] = pixel(tip, size), seen = [0, 1, 2].map(c => pixels[3 * (row * size[0] + column) + c]);
-    return {axis, at: [column, row], seen, held: [0, 1, 2].every(c => c === own || seen[own] > 1.5 * seen[c])};
+    return {axis, at: [column, row], seen, held: seen[own] > 120 && [0, 1, 2].every(c => c === own || seen[own] > 1.5 * seen[c])};
   });
 }
 
