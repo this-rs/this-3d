@@ -16,7 +16,7 @@ import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {judge} from '../examples/load-budget/measure.mjs';
+import {judge, qualificationExit} from '../examples/load-budget/measure.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 import {machine, resident} from '../support/machine.mjs';
 import {openDisplay, openEngine} from './support/engines.mjs';
@@ -25,6 +25,8 @@ const web = fileURLToPath(new URL('..', import.meta.url)), root = resolve(web, '
 if (!['headless', 'web', 'desktop'].includes(kind)) throw new Error('headless, web or desktop');
 const profile = told('profile') ? PROFILES[told('profile')] : null, fault = told('fault'), out = told('out'), commit = spawnSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).stdout.trim() || null;
 if (told('profile') && profile?.kind !== kind) throw new Error(`${told('profile')} is no profile of ${kind}`);
+const expected = told('expect') === 'fail';
+if (expected && (!profile || !['slow','kept'].includes(fault))) throw new Error('an expected failure needs a profile and a controlled fault');
 
 const run = (command, args, cwd) => { const done = spawnSync(command, args, {cwd, encoding: 'utf8', maxBuffer: 1 << 26}); if (done.error || done.status !== 0) throw new Error(`${command} ${args.join(' ')}\n${done.stdout}${done.stderr}`, {cause: done.error}); return done.stdout; };
 const staging = mkdtempSync(join(tmpdir(), 'this-3d-load-')), project = join(staging, 'consumer'), installed = join(project, 'node_modules/@this-rs/3d');
@@ -62,8 +64,8 @@ async function serve(heard = () => {}) {
 const tidy = value => JSON.stringify(value, (_, v) => typeof v === 'number' && !Number.isInteger(v) ? Math.round(1000 * v) / 1000 : v, 1), verdicts = [];
 /** Says what came out, holds it to the profile and keeps it. */
 function close(report) {
-  const here = machine(), row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
-  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
+  const here = {...machine(), platform: process.platform, arch: process.arch}, row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
+  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, engine: row.engine, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
   console.log(tidy(row));
   if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), tidy(row) + '\n'); }
 }
@@ -115,6 +117,5 @@ try {
     } finally { await browser?.close(); stop(); display?.close(); }
   }
 } finally { rmSync(staging, {recursive: true, force: true}); }
-const failed = verdicts.some(({verdict}) => verdict === 'fail'), expected = told('expect') === 'fail';
-for (const {profile, verdict, exceeded, missing} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`)].join('\n'));
-process.exit(failed !== expected ? 1 : 0);
+for (const {profile, verdict, exceeded, missing, invalid} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`), ...invalid.map(path => `  ${path} invalid measurement`)].join('\n'));
+process.exit(qualificationExit(verdicts,{qualify:!!profile,...(expected?{expectedFault:fault}:{})}));
