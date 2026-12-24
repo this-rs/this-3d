@@ -42,6 +42,8 @@ function names() {
   for (const [name, {import: path}] of Object.entries(exports)) if (path) map['@this-rs/3d' + name.slice(1)] = '/node_modules/@this-rs/3d' + path.slice(1);
   return `<script type="importmap">${JSON.stringify({imports: map})}</script>`;
 }
+// A page that shares its process with no other is given a finer clock: a millisecond is as long as a tick, elsewhere than in Chrome.
+const isolated = {'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin'};
 /** Serves the project; `heard` is told what a page sends of itself. */
 async function serve(heard = () => {}) {
   const map = names(), server = createServer(async (req, res) => {
@@ -50,7 +52,7 @@ async function serve(heard = () => {}) {
       if (req.method === 'POST' && pathname === '/report') { const chunks = []; for await (const chunk of req) chunks.push(chunk); heard(JSON.parse(Buffer.concat(chunks))); res.writeHead(204).end(); return; }
       if (req.method !== 'GET' || pathname.includes('..') || !pathname.startsWith('/node_modules/') && pathname !== instrument) throw new Error('not served');
       const body = await readFile(pathname === instrument ? join(web, 'test/fixtures/webgl-ledger.mjs') : join(project, pathname));
-      res.writeHead(200, {'Content-Type': pathname.endsWith('.html') ? 'text/html' : pathname.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'Cache-Control': 'no-store'}).end(pathname === page ? String(body).replace('<style>', map + '<style>') : body);
+      res.writeHead(200, {'Content-Type': pathname.endsWith('.html') ? 'text/html' : pathname.endsWith('.wasm') ? 'application/wasm' : 'text/javascript', 'Cache-Control': 'no-store', ...isolated}).end(pathname === page ? String(body).replace('<style>', map + '<style>') : body);
     } catch { res.writeHead(404).end(); }
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
