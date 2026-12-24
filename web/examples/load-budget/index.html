@@ -25,7 +25,7 @@ const {cycle, openRun} = await import('./page.mjs'), {AXES, COUNT} = await impor
 const show = (axis, scale, {width = 1280, height = 720} = {}) => canvases.forEach((canvas, k) => { const several = axis === 'worlds', on = several ? k < scale : k === 0; canvas.hidden = !on; Object.assign(canvas.style, {width: (several ? width / 2 : width) + 'px', height: (several ? height / 2 : height) + 'px'}); });
 let run = null;
 window.bench = {ready: true, ledger,
-  async open(axis, scale, options = {}) { show(axis, scale, options); run = await openRun(axis, scale, canvases, {...options, ledger}); return {start: run.start, count: COUNT(axis, scale)}; },
+  async open(axis, scale, options = {}) { show(axis, scale, options); run = await openRun(axis, scale, canvases, {...options, ledger}); return {start: run.start, picture: run.picture, count: COUNT(axis, scale)}; },
   steady: (...told) => run.steady(...told), overload: (...told) => run.overload(...told), sleep: (...told) => run.sleep(...told), lose: (...told) => run.lose(...told), leave: () => run.leave(), back: () => run.back(), held: () => run.held(), ticks: () => run.ticks,
   /** What the world is after its ticks, for who compares it with one that nobody drew. */
   world: () => run.load.world ? {tick: run.load.world.tick, checkpoint: JSON.stringify(run.load.world.checkpoint())} : null,

@@ -1,4 +1,5 @@
 import {ACTOR_SKIN,isSupported,resolveActorMotion} from './actor-motion.js';
+import {watchAgain} from './unwatched.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {DYNAMIC_POSITION_LIMIT,LINEAR_VELOCITY_LIMIT,STATIC_POSITION_LIMIT,hasFields,isRotation,point,rotate,tupleIn,unitRotation,validateCollisionGroups,validateLinearVelocity,
   validatePrismaticJoint,validateRevoluteJoint,validateRevoluteLimits,validateAngularVelocity,validateRigidShape,validateSphericalJoint,xyz} from './rigid-admission.js';
@@ -7,6 +8,8 @@ import {CHECKPOINT_RAPIER_VERSION} from './checkpoint-producer-generated.js';
 import {createCylinderHold} from './cylinder-hold.js';
 import {createHeightFields} from './height-fields.js';
 import {MAX_APRON,reachOf} from './surfaces.js';
+
+watchAgain();
 
 // The admission of plain data lives apart from the backend; it is named here
 // for the hosts that import it from this module.
@@ -174,6 +177,19 @@ function assertRapierVersion() {
     throw new Error('Physics checkpoint requires Rapier '+CHECKPOINT_RAPIER_VERSION+'; loaded '+actual);
 }
 
+// What a saved state is read into is given back as soon as a world is made of it: two kilobytes, each time that a client goes back
+// to correct what it foresaw. Rapier's own `restoreSnapshot` leaves them to the garbage collector.
+function restored(bytes){
+  const pipeline=new RAPIER.SerializationPipeline(), raw=pipeline.raw.deserializeAll(bytes);
+  try{return RAPIER.World.fromRaw(raw);}finally{raw?.free();pipeline.free();}
+}
+
+/** Another size for the box of a collider. Rapier's own `setHalfExtents` never gives back the vector that it is handed. */
+export function resizeBox(collider,halfExtents){
+  const raw=RAPIER.VectorOps.intoRaw(halfExtents);
+  try{collider.colliderSet.raw.coSetHalfExtents(collider.handle,raw);}finally{raw.free();}
+}
+
 // Only the checked static factory can authorize decoding a legacy snapshot.
 const migratedCheckpoint=Symbol('migrated checkpoint');
 // Rapier's loader instantiates its WebAssembly module again for every call
@@ -251,7 +267,7 @@ export class PhysicsWorld{
       assertRapierVersion();
       const bytes=checkpoint.bytes;
       if(!(bytes instanceof Uint8Array))throw new TypeError('Expected Uint8Array physics checkpoint bytes');
-      this.world=RAPIER.World.restoreSnapshot(bytes);
+      this.world=restored(bytes);
     }else this.world=new RAPIER.World(gravity);
     this.#fields=createHeightFields(this.world,RAPIER);
     this.#cylinders=createCylinderHold(this.world,RAPIER,this.#fields);

@@ -11,8 +11,8 @@ export async function runPlan(bench, {axes = Object.keys(AXES), scales = SCALES,
     report[axis] = {};
     for (const scale of scales) {
       tell(`${axis} ${scale}`);
-      const {start} = await bench.open(axis, scale, asked), {early, interval, tick, submit, work, graphics, held} = await bench.steady(frames, warm);
-      report[axis][scale] = {count: COUNT(axis, scale), start, early, interval, tick, submit, work, graphics, held};
+      const {start, picture} = await bench.open(axis, scale, asked), {early, interval, tick, submit, work, graphics, held} = await bench.steady(frames, warm);
+      report[axis][scale] = {count: COUNT(axis, scale), start, picture, early, interval, tick, submit, work, graphics, held};
       await bench.close();
     }
   }

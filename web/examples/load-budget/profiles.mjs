@@ -18,7 +18,8 @@ const headless = (slower = 1) => { const by = list => list.map(value => value * 
 // A page: what a tick takes, what it takes to tell the graphics processor a frame, both of them in a frame, and the first picture.
 const page = ({graphics, start = 1500, resident, away = true}) => {
   const load = (tick, submit, work, drawn) => each([tick, submit, work, drawn, start], ([tick, submit, work, drawn, start]) => ({start, tick: {p95: tick}, submit: {p95: submit}, work: {p95: work, p99: 16.7}, ...(graphics && drawn ? {graphics: {p50: drawn}} : {})}));
-  return {bodies: load([2, 3, 6], [3, 4, 6], [6, 8, 12], [3, 4, 6]), instances: load(2, [2, 2, 3], [4, 4, 5], [4, 6, 10]), rigs: load([2, 2, 3], [4, 5, 8], [6, 8, 12], [4, 6, 9]), cells: load([2, 3, 4], [2, 3, 4], [5, 7, 10], [3, 3, 4]), worlds: load([2, 4, 8], [3, 5, 8], [6, 9, 14]),
+  // One limit for the graphics processor whatever the scale: a frame has as many pixels, and a processor with little to do goes slower (docs, first run).
+  return {bodies: load([2, 3, 6], [3, 4, 6], [6, 8, 12], 6), instances: load(2, [2, 2, 3], [4, 4, 5], 10), rigs: load([2, 2, 3], [4, 5, 8], [6, 8, 12], 9), cells: load([2, 3, 4], [2, 3, 4], [5, 7, 10], 4), worlds: load([2, 4, 8], [3, 5, 8], [6, 9, 14]),
     // Asked 60 ms more than it has for 45 frames, asleep for 4 s, without its contexts for 0.6 s: five ticks in a frame at most,
     // no rush afterwards, as before within twelve frames, everything there again, and a world that never knew. `away` is a page
     // that another tab hides for 4 s.

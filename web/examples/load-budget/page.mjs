@@ -24,12 +24,13 @@ function yard(source) {
   return {version: '2', camera: {position: [middle, 5 + .55 * wide, 6 + .8 * wide], target: [middle, .4, 1.5], fov: 45}, lights: LIGHTS(Math.min(48, wide)), materials: MATERIALS,
     nodes: nodes.filter(({id}) => !id.startsWith('zone')).map((node, k) => ({...node, material: node.id.startsWith('floor') ? 'ground' : k % 2 ? 'one' : 'two', castsShadow: !node.id.startsWith('floor'), receivesShadow: true}))};
 }
-/** A thousand solids for each node, of four kinds, on a field that is seen whole. */
+/** As many solids, of four kinds in equal parts at any scale, on a field that is seen whole. */
 function field(count) {
-  const side = 32, step = .8, kinds = [{kind: 'box', width: .5, height: .5, depth: .5}, {kind: 'sphere', radius: .3}, {kind: 'cylinder', radius: .25, height: .6}, {kind: 'capsule', radius: .2, halfHeight: .2}], parts = count / side ** 2;
+  const step = .8, kinds = [{kind: 'box', width: .5, height: .5, depth: .5}, {kind: 'sphere', radius: .3}, {kind: 'cylinder', radius: .25, height: .6}, {kind: 'capsule', radius: .2, halfHeight: .2}], wide = count > 1024 ? 64 : 32, deep = count / wide;
+  const places = Array.from({length: count}, (_, k) => ({x: k % wide, z: Math.floor(k / wide), k}));
   return {version: '2', camera: {position: [0, 26, 40], target: [0, 0, 0], fov: 50}, lights: LIGHTS(40), materials: MATERIALS, nodes: [{id: 'ground', material: 'ground', receivesShadow: true, primitive: {kind: 'plane', width: 70, depth: 70}},
-    ...Array.from({length: parts}, (_, part) => ({id: 'part-' + part, material: part % 2 ? 'one' : 'two', castsShadow: true, receivesShadow: true, primitive: kinds[part % 4],
-      instances: Array.from({length: side ** 2}, (_, k) => ({position: [((k % side) - side / 2 + .5) * step + (part % 2 ? .5 : -.5) * side * step * (parts > 1), .4, (Math.floor(k / side) - side / 2 + .5) * step + (part > 1 ? .5 : -.5) * side * step * (parts > 2)], rotation: [0, k * 37 % 360, 0]}))}))]};
+    ...kinds.map((primitive, kind) => ({id: primitive.kind, material: kind % 2 ? 'one' : 'two', castsShadow: true, receivesShadow: true, primitive,
+      instances: places.filter(({x, z}) => x % 2 + 2 * (z % 2) === kind).map(({x, z, k}) => ({position: [(x - wide / 2 + .5) * step, .4, (z - deep / 2 + .5) * step], rotation: [0, k * 37 % 360, 0]}))}))]};
 }
 let rig;
 async function cloths(count) {
@@ -81,9 +82,10 @@ export const told = list => { const sorted = [...list].sort((a, b) => a - b); re
  * (`slow` milliseconds, one in twelve) or keeps what should be released (`kept`): what a gate has to see.
  */
 export async function openRun(axis, scale, canvases, {width = 1280, height = 720, quality = 'standard', fault = {}, ledger = null} = {}) {
-  const since = performance.now(), {views, load, draw, dispose} = await openView(axis, scale, canvases, {width, height, quality}), gls = views.map((_, k) => canvases[k].getContext('webgl2')), pixel = new Uint8Array(4);
+  const since = performance.now(), {views, load, draw, dispose} = await openView(axis, scale, canvases, {width, height, quality}), built = performance.now(), gls = views.map((_, k) => canvases[k].getContext('webgl2')), pixel = new Uint8Array(4);
+  // A first picture is there once its bytes are.
   draw(0); for (const gl of gls) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-  const start = performance.now() - since, timers = gls.map(gl => createGpuTimer(gl, {keep: 2000}));
+  const start = performance.now() - since, picture = start - (built - since), timers = gls.map(gl => createGpuTimer(gl, {keep: 2000}));
   let ticks = 0, pending = 0, last = null, on = true, frames = [], stall = 0, failed = null, closed = false;
   const busy = ms => { for (const until = performance.now() + ms; performance.now() < until;); };
   function frame(now) {
@@ -116,7 +118,7 @@ export async function openRun(axis, scale, canvases, {width = 1280, height = 720
   const held = async () => ({heap: await heap(), wasm: wasm.bytes(), worlds: book.live, ...(ledger ? {gl: ledger.live()} : {})});
   go();
   const run = {
-    start, get ticks() { return ticks; }, load, views,
+    start, picture, get ticks() { return ticks; }, load, views,
     /** `count` frames once the first `warm` ones are past, while what runs often is still being compiled. */
     async steady(count, warm = 240) {
       const early = figures(await collect(warm)), list = await collect(count), {status, passes} = timers[0].report();

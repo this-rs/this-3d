@@ -65,7 +65,7 @@ function close(report) {
   const here = machine(), row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
   if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
   console.log(tidy(row));
-  if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${report.engine ? '-' + report.engine.split(' ')[0].toLowerCase() : ''}.json`), tidy(row) + '\n'); }
+  if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${kind === 'headless' ? '' : '-' + report.engine.split(' ')[0].toLowerCase()}.json`), tidy(row) + '\n'); }
 }
 const plan = {...(told('axis') ? {axes: told('axis') === 'none' ? [] : told('axis').split(',')} : {}), ...(told('frames') ? {frames: Number(told('frames'))} : {}), ...(fault ? {fault: fault === 'slow' ? {slow: 25} : {kept: true}} : {}), ...(profile?.plan ?? {})};
 /** Follows a page that runs the plan by itself, and what its processes hold meanwhile. */

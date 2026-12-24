@@ -1,7 +1,7 @@
 import {assertWorldCheckpointProducer, WORLD_SNAPSHOT_FORMAT} from './world-checkpoint.js';
 import {samplePointSpring,validatePointSpring} from './point-spring.js';
-import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin} from './physics.js';
-import {readSolid,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
+import {DYNAMIC_POSITION_LIMIT,ORIGIN_LIMIT,PhysicsWorld,STATIC_POSITION_LIMIT,isOrigin,resizeBox} from './physics.js';
+import {enclosingRadius,readSolid,validateAngularVelocity,validateLinearVelocity} from './rigid-admission.js';
 import {MOTION_STEP} from './motion.js';
 import {isSceneId} from './scene-schema.js';
 import {BODY_MODES,MAX_BIRTHS,MAX_BODIES,MAX_COLLIDERS,MAX_PUBLISHED,MAX_PUBLISHED_COLLIDERS,MAX_TICK,MAX_WRENCH_MAGNITUDE,WORLD_FORMAT,boxExtents,finite,int,list,normalizeWorldDocument,object,quaternion,validateJoint,
@@ -19,6 +19,14 @@ const MAX_CARRIED_TRIANGLES=4_194_304;
 const pt=([x,y,z])=>({x,y,z});
 const xyz=({x,y,z})=>[x,y,z];
 const wrenchVector=v=>vec(v,3,-MAX_WRENCH_MAGNITUDE,MAX_WRENCH_MAGNITUDE)&&Math.hypot(...v)<=MAX_WRENCH_MAGNITUDE;
+// A receipt is plain data under names that are written here: copied by hand, it takes a sixth of a structured clone.
+const copied=value=>{
+  if(value===null||typeof value!=='object')return value;
+  if(Array.isArray(value))return value.map(copied);
+  const out={};
+  for(const key in value)out[key]=copied(value[key]);
+  return out;
+};
 // JSON has no negative zero: a state told in text must not hold one.
 const told=values=>values.map(v=>v||0);
 
@@ -185,7 +193,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       for(const row of visible.boxes??[]){
         object(row,['id','halfExtents'],'visible box');
         if(!boxExtents(row.halfExtents))throw new TypeError('Invalid visible box');
-        world.props.get(row.id).body.collider(0).setHalfExtents(pt(row.halfExtents));
+        resizeBox(world.props.get(row.id).body.collider(0),pt(row.halfExtents));
       }
       world.queriesStale=true;
       world.refreshQueries();
@@ -288,23 +296,38 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
     compilePairs();
     const transitBodies=new Set(pairs.filter(pair=>pair.transit).map(pair=>pair.body));
     const volumes=new WeakMap();
+    // Where each body is, read once for all the pairs that ask about it in one look.
+    const places=new Map(); let look=0;
+    const placed=(id,body)=>{
+      let at=places.get(id);
+      if(!at)places.set(id,at={look:0,x:0,y:0,z:0});
+      if(at.look!==look){body.translation(at);at.look=look;}
+      return at;
+    };
     function overlaps(pair){
       const target=world.props.get(pair.body)?.body;
-      const zone=world.props.get(pair.sensor)?.body.collider(0);
+      const zone=world.props.get(pair.sensor)?.body;
       if(!target||!zone)return false;
       const {shape}=authoredBodies.get(pair.body);
       if(pair.shape!==shape){
         if(!volumes.has(shape))volumes.set(shape,solidParts(shape));
         pair.shape=shape;pair.parts=volumes.get(shape);
+        // Five centimetres more than both reach: the backend rounds, by a millimetre at ten kilometres.
+        pair.reach=enclosingRadius(shape)+enclosingRadius(authoredBodies.get(pair.sensor).shape)+.05;
       }
+      // Nearly all pairs are of two that are nowhere near each other: the backend is asked about the others.
+      const a=placed(pair.body,target), b=placed(pair.sensor,zone);
+      if((a.x-b.x)**2+(a.y-b.y)**2+(a.z-b.z)**2>pair.reach**2)return false;
+      const area=zone.collider(0);
       for(let i=0;i<target.numColliders();i++){
         const part=target.collider(i);
-        if(zone.intersectsShape(pair.parts[i]??part.shape,part.translation(),part.rotation()))return true;
+        if(area.intersectsShape(pair.parts[i]??part.shape,part.translation(),part.rotation()))return true;
       }
       return false;
     }
     // A checkpoint after tick 0 already emitted any initial entries. Recover
     // its baseline from saved Rapier poses without snapshotting a second cache.
+    look++;
     for(const pair of pairs)pair.inside=world.tickCount>0&&overlaps(pair);
 
     const getBody=id=>world.pets.get(id)?.body??world.props.get(id)?.body;
@@ -680,7 +703,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
           if(hasTorque)body.addTorque(pt(torque),true);
         }
         for(const {collider,halfExtents} of boxResizes)
-          collider.setHalfExtents(pt(halfExtents));
+          resizeBox(collider,pt(halfExtents));
         removed=world.step();
         // Read now: a birth makes the backend run again, for no duration.
         if(profile){
@@ -739,6 +762,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       const events=planned.map(p=>({...p,position:pose(p.id).position}));
       const receipt={tick:tickNow(),...(options.origin!==undefined||world.origin.some(Boolean)?{origin:[...world.origin]}:{}),commands:ordered.filter(id=>input.has(id)).map(actor=>({actor,observedAt:current,...input.get(actor)})),events,despawned};
       if(pairs.length){
+        look++;
         const sensorEvents=[];
         for(const pair of pairs){
           const {sensor,body,transit}=pair, inside=overlaps(pair);
@@ -756,7 +780,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
       // An admitted identity is forgotten once its last events are reported:
       // its name is free again, and its next life has another generation.
       if(gone.length){
-        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);}
+        for(const id of gone){admitted.delete(id);authoredBodies.delete(id);sceneNodes.delete(id);dynamicBodies.delete(id);published.delete(id);births.delete(id);places.delete(id);}
         listBodies();
         const left=new Set(gone);
         pairs=pairs.filter(pair=>!left.has(pair.body));
@@ -776,7 +800,7 @@ export async function createWorld(source,{snapshot,visible,journalLimit=1024,ass
         receipt.spawns=spawns;
         receipt.spawned=spawns.map(({body:id})=>{const {at,...birth}=births.get(id);return {...birth,position:pose(id).position};});
       }
-      if(journalLimit)reports[receiptCount%journalLimit]=structuredClone(receipt);
+      if(journalLimit)reports[receiptCount%journalLimit]=copied(receipt);
       receiptCount++;
       if(profile){
         lap('report');

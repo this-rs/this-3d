@@ -9,7 +9,7 @@ import {SCALES, loadCorpus} from './corpus.mjs';
 
 /** What each axis multiplies, and how many of them there are at one time. `drawn` ones have nothing to do without a picture. */
 export const AXES = Object.freeze({
-  bodies: {of: 'falling crates and balls', count: 24}, instances: {of: 'instanced solids that cast shadows', count: 1024, drawn: true}, rigs: {of: 'characters of 64 bones in a blend of two clips', count: 8},
+  bodies: {of: 'falling crates and balls', count: 24}, instances: {of: 'instanced solids of four kinds that cast shadows', count: 1024, drawn: true}, rigs: {of: 'characters of 64 bones in a blend of two clips', count: 8},
   cells: {of: 'cells of 32 × 32 around travellers at 32 m/s', count: 25}, worlds: {of: 'worlds of 24 falling bodies at a time', count: 1}});
 export const COUNT = (axis, scale) => AXES[axis].count * scale;
 
