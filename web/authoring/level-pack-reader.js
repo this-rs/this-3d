@@ -71,10 +71,12 @@ function toBase64(bytes) {
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000));
   return btoa(binary);
 }
+/** What was declared of an asset besides its bytes (`src/asset-card.js`), where there is any: a pack without it is what it was. */
+export const declaredOf = ({collider, lod}) => ({...(collider === undefined ? {} : {collider}), ...(lod === undefined ? {} : {lod})});
 /** What a level's digest is taken over; the cooker hashes the same text. */
 export const levelDigestText = (format, id, document, assets) => canonical({
   format, id, document,
-  assets: assets.map(({id, sha256, license, provenance}) => ({id, sha256, license, provenance})),
+  assets: assets.map(({id, sha256, license, provenance, ...asset}) => ({id, sha256, license, provenance, ...declaredOf(asset)})),
 });
 export function identify(value) {
   require(typeof value === 'string' && value.length <= 64 && /^[a-z0-9]+([-.][a-z0-9]+)*$/.test(value),
@@ -82,6 +84,12 @@ export function identify(value) {
   return value;
 }
 export const dependencyIds = scene => [...new Set(scene.nodes.flatMap(node => node.asset === undefined ? [] : [node.asset]))].sort();
+/** Those that a level needs: what its nodes name, and what stands for them from further away. */
+export function closureIds(scene, catalog) {
+  const ids = new Set(dependencyIds(scene));
+  for (const id of ids) for (const {asset} of catalog.metadata(id)?.lod?.levels ?? []) ids.add(asset);
+  return [...ids].sort();
+}
 export function sortedEntries(entries, max, checkId, key = 'id') {
   require(Array.isArray(entries) && entries.length <= max, 'invalid entry count');
   const index = new Map();
@@ -126,7 +134,7 @@ export async function loadPackedLevel(text, levelId, {format = LEVEL_PACK_FORMAT
   // A small pack may reference one texture many times: every part is counted
   // against the remaining budget before the asset bytes are put together.
   const assemble = async (asset, budget) => {
-    exactKeys(asset, ['id', 'sha256', 'license', 'provenance', 'parts']);
+    exactKeys(asset, ['id', 'sha256', 'license', 'provenance', 'parts', ...Object.keys(declaredOf(asset))]);
     const {parts} = asset, chunks = [];
     require(Array.isArray(parts) && parts.length >= 1 && parts.length <= MAX_PARTS, 'invalid asset parts');
     let total = 0, literal = false;
@@ -169,7 +177,7 @@ export async function loadPackedLevel(text, levelId, {format = LEVEL_PACK_FORMAT
     let bytes;
     if (shared) bytes = await assemble(asset, MAX_ASSET_BYTES - assetBytes);
     else {
-      exactKeys(asset, ['id', 'sha256', 'license', 'provenance', 'base64']);
+      exactKeys(asset, ['id', 'sha256', 'license', 'provenance', 'base64', ...Object.keys(declaredOf(asset))]);
       const {base64} = asset;
       require(typeof base64 === 'string', 'invalid asset bytes');
       require(base64.length <= Math.ceil((MAX_ASSET_BYTES - assetBytes) / 3) * 4, 'asset byte budget exceeded');
@@ -178,14 +186,14 @@ export async function loadPackedLevel(text, levelId, {format = LEVEL_PACK_FORMAT
     }
     const {sha256, license, provenance} = asset;
     assetBytes += bytes.byteLength;
-    records.push({id, sha256, license, provenance, bytes});
+    records.push({id, sha256, license, provenance, ...declaredOf(asset), bytes});
     closure.push(asset);
   }
   require(typeof entry.sha256 === 'string' && DIGEST.test(entry.sha256) &&
     await sha256(utf8(levelDigestText(format, levelId, entry.document, closure))) === entry.sha256, 'level digest mismatch');
   const assetCatalog = await createAssetCatalog(records,{},profile);
   const scene = validateSceneV2(entry.document.scene, {assetCatalog});
-  require(canonical(entry.assetIds) === canonical(dependencyIds(scene)), 'asset dependency closure mismatch');
+  require(canonical(entry.assetIds) === canonical(closureIds(scene, assetCatalog)), 'asset dependency closure mismatch');
   const loaded = {document: entry.document, assetCatalog, fingerprint: entry.sha256};
   if (shared) loaded.textures = [...decoded].sort((a, b) => a[0] < b[0] ? -1 : 1)
     .map(([sha256, {bytes, assets}]) => ({sha256, bytes: bytes.length, assets: assets.sort()}));

@@ -22233,6 +22233,174 @@
    ]
   },
   {
+   "id": "card-forgets-the-nodes-above",
+   "issue": 6,
+   "why": "What hangs from a node is measured as if the node stood at the origin.",
+   "file": "web/src/asset-card.js",
+   "find": "pending.push([child,here])",
+   "replace": "pending.push([child,IDENTITY])",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-without-the-bones",
+   "issue": 6,
+   "why": "A mesh that bones carry is measured where its node is.",
+   "file": "web/src/asset-card.js",
+   "find": "        if(carried){\n",
+   "replace": "        if(!carried){\n",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-without-the-shape-at-rest",
+   "issue": 6,
+   "why": "A file that rests in a morph is measured without it.",
+   "file": "web/src/asset-card.js",
+   "find": "const by=weights[k]??0;",
+   "replace": "const by=0;",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-clip-as-long-as-its-first-channel",
+   "issue": 6,
+   "why": "A clip lasts as long as the first thing that it moves.",
+   "file": "web/src/asset-card.js",
+   "find": "seconds=Math.max(seconds,times.at(-1));",
+   "replace": "seconds=seconds||times.at(-1);",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-clip-that-always-closes",
+   "issue": 6,
+   "why": "A clip that ends elsewhere than it began is said to loop without a jump.",
+   "file": "web/src/asset-card.js",
+   "find": "<=1e-4;",
+   "replace": "<=1e9;",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-turn-of-another-sign",
+   "issue": 6,
+   "why": "A turn written with the other sign is taken for another turn.",
+   "file": "web/src/asset-card.js",
+   "find": "target.path==='rotation'?apart(-1):Infinity",
+   "replace": "Infinity",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "the size at rest and the length of the clips are those that Three finds in the same bytes"
+   ]
+  },
+  {
+   "id": "card-level-of-any-weight",
+   "issue": 6,
+   "why": "What stands for an asset from far away may be heavier than it.",
+   "file": "web/src/asset-card.js",
+   "find": "if(level.triangles>=above)fail(",
+   "replace": "if(false)fail(",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "what stands for an asset from further away is declared with it, and is lighter"
+   ]
+  },
+  {
+   "id": "placed-asset-of-any-field",
+   "issue": 6,
+   "why": "An address said of a placed asset is taken without a word.",
+   "file": "web/src/asset-card.js",
+   "find": "fail('unknown field of a placed asset');",
+   "replace": "{}",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "placed-asset-without-a-solid",
+   "issue": 6,
+   "why": "An asset that was approved without a collider is given a body that has none.",
+   "file": "web/src/asset-card.js",
+   "find": "if(!card.collider)fail(asset+' was approved without a collider: place it with mode none, or give it one');",
+   "replace": "",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "placed-hull-that-moves",
+   "issue": 6,
+   "why": "A hull is given to a body that moves.",
+   "file": "web/src/asset-card.js",
+   "find": "if(mode!=='fixed'&&card.collider.kind==='convexHull')",
+   "replace": "if(false)",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "an asset is placed by its ID: the world has the solid that was approved with it, and the picture is nobody to it"
+   ]
+  },
+  {
+   "id": "pack-leaves-the-far-level-behind",
+   "issue": 6,
+   "why": "A pack does not hold what stands for its assets from further away.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": ".lod?.levels ?? []) ids.add(asset);",
+   "replace": ".lod?.levels ?? []) ids.has(asset);",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "a pack of levels carries the card, and what stands for an asset that its nodes name"
+   ]
+  },
+  {
+   "id": "pack-digest-forgets-the-card",
+   "issue": 6,
+   "why": "A collider that is changed in a pack is taken for the one that was approved.",
+   "file": "web/authoring/level-pack-reader.js",
+   "find": "({id, sha256, license, provenance, ...declaredOf(asset)}))",
+   "replace": "({id, sha256, license, provenance}))",
+   "tests": [
+    "test/asset-card.test.mjs"
+   ],
+   "fails": [
+    "a pack of levels carries the card, and what stands for an asset that its nodes name"
+   ]
+  },
+  {
    "id": "budget-qualified-by-default",
    "issue": 178,
    "why": "A run is that of the machine that is named unless somebody says that it is not.",

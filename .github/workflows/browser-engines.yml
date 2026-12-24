@@ -53,6 +53,9 @@ jobs:
       - name: One scene from end to end, by the numbers of Node and the pictures of the Rust tracer, under load and once everything was lost
         working-directory: web
         run: node scripts/one-scene-browser.mjs blink gecko webkit
+      - name: From how far a coarser level may stand for a model, by the pixels that it changes, in three engines
+        working-directory: web
+        run: node scripts/level-distances.mjs blink gecko webkit
       - name: A page that is asked too much, sleeps, is hidden, loses its context and is opened ten times, in three engines, and a gate that sees what is kept
         working-directory: web
         run: |
