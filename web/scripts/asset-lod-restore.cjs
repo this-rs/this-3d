@@ -43,7 +43,7 @@ function verify(result){
   }
   assert.deepEqual(beforeAudit,restoredAudit);
   assert.deepEqual(beforeAudit.images,[[2,2]]);
-  assert.ok(beforeAudit.restoreListeners.includes('applyClearColor'));
+  assert.ok(beforeAudit.restoreListeners.includes('restore'));
   assert.equal(final.tick,120);
   assert.ok(final.sourceUnchanged&&final.gateUnchanged&&final.equalReceipts&&final.blocked>0);
   assert.deepEqual(final.pose,final.reference);
