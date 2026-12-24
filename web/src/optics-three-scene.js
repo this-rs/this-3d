@@ -4,6 +4,7 @@ import {
 } from 'three';
 import {validateSceneV2} from './scene-schema.js';
 import {changesOf} from './shade.js';
+import {detached} from './detached.js';
 
 const require = (ok,why) => {if(!ok) throw new TypeError('Optics capture: '+why)};
 const zero=new Vector3(), one=new Vector3(1,1,1), identity=new Quaternion();
@@ -215,7 +216,7 @@ function captureMaterials(doc){
 
 /** Snapshot a buildSceneV2 primitive graph for the optical renderer. */
 export function captureOpticsScene({scene,camera,objects,target},source){
-  const doc=validateSceneV2(structuredClone(source));
+  const doc=validateSceneV2(detached(source,'scene'));
   require(!Object.values(doc).includes(null) &&
     !doc.textures?.length && !scene.parent && !scene.background && !scene.environment &&
     !scene.fog && !scene.overrideMaterial,'unsupported scene effects');

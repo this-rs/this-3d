@@ -1,5 +1,5 @@
 import type {EntityRecord} from '../src/entities.js';
-import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldContacts, WorldDocument, WorldProfile} from '../src/world.js';
+import type {BodyWrench, Despawn, Intent, Pose, RigidBodyKinematics, TickReceipt, WorldContacts, WorldDocument, WorldJointState, WorldProfile} from '../src/world.js';
 
 export const PROBE_KINDS: readonly ['raycast', 'overlapSphere', 'overlapBox', 'overlapCapsule', 'sweepSphere', 'sweepBox', 'sweepCapsule', 'overlap', 'sweep', 'sweepAll'];
 export type ProbeKind = typeof PROBE_KINDS[number];
@@ -48,11 +48,35 @@ export type TouchingPairs = {
   truncated: boolean;
 };
 
+/** The box around all that a body or an actor touches the others with, in the frame of the world. */
+export type InspectedBounds = {id: string; min: [number, number, number]; max: [number, number, number]};
+
+/** A joint of the document, by its index in `simulation.joints`. */
+export type InspectedJoint = {joint: number; kind: 'spherical' | 'revolute' | 'prismatic'; a: string; b: string} & (
+  /** One of its two bodies has left the world. */
+  {present: false} |
+  {
+    present: true;
+    /** Where it holds `a`, in the frame of the world. */
+    at: [number, number, number];
+    /** How far `b` is from where the joint has it, in metres: from that point, or from the axis along which it slides. */
+    apart: number;
+    /** The direction about which it turns, or along which it slides. */
+    axis?: [number, number, number];
+    /** How far `b` leans from the direction that the joint has it in, in radians: about the axis of a hinge it may turn. */
+    lean?: number;
+    /** How far `b` has slid along the axis, in metres. `limits` are then those of the travel. */
+    travel?: number;
+  } & Partial<Omit<WorldJointState, 'joint' | 'tick'>>);
+
 export type CaptureRequest = {
   entities?: boolean;
+  /** One box for each body and actor that the world holds, whoever was admitted since included; sensors have none. */
+  bounds?: boolean;
   contacts?: boolean;
   /** What the solver did with each contact, for a world created with `contacts: true`. */
   solver?: boolean;
+  joints?: boolean;
   /** Named queries of the world, at most 64. */
   probes?: readonly {id: string; kind: ProbeKind; query: object}[];
   resources?: boolean;
@@ -61,8 +85,10 @@ export type Capture = {
   status: 'ok';
   tick: number;
   entities?: InspectedEntity[];
+  bounds?: InspectedBounds[];
   contacts?: TouchingPairs;
   solver?: WorldContacts;
+  joints?: InspectedJoint[];
   /** `result` is the world's own answer, or null when it found nothing. */
   probes?: {id: string; kind: ProbeKind; result: unknown}[];
   resources?: {

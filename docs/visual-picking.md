@@ -29,7 +29,8 @@ ancestors, hidden materials, camera layers and near/far clipping are respected.
 
 This is Three geometry raycasting, not pixel-perfect composition. Shader
 discard, texture alpha, postprocessing, custom camera projections, and
-render-order effects are outside the contract. Animated and instanced meshes
-must maintain their Three bounding volumes. The query traverses registered
+render-order effects are outside the contract. Figures that bones carry are
+[found where they are](out-of-sight.md); a host that moves the instances of a batch
+has its bounds measured again. The query traverses registered
 geometry: measure representative scenes before using it on every pointer move.
 A visual hit does not imply a physics collider or change simulation state.

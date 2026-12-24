@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene levels figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load, or windows; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -66,6 +66,17 @@ jobs:
           cargo build --locked --quiet -p this-3d-native-world --example one-scene
           cd web
           THIS_3D_NATIVE_HOST="$PWD/../target/debug/examples/one-scene" node scripts/one-scene-browser.mjs blink gecko webkit --gpu
+      - name: What is out of sight is not drawn, and nothing that is in sight is left out
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sight')) }}
+        working-directory: web
+        run: node scripts/out-of-sight-browser.mjs blink gecko webkit --gpu
+      - name: A box of sand and what falls on it, and what a step of it takes
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'sand')) }}
+        working-directory: web
+        run: |
+          node support/granular-study.mjs speed
+          node support/soft-ground-study.mjs speed
+          node scripts/sandbox-browser.mjs blink gecko webkit --gpu
       - name: From how far a coarser level may stand for a model, and what a row of them costs with its levels and without
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'levels')) }}
         working-directory: web
@@ -85,6 +96,10 @@ jobs:
           bash wasm/build.sh --optics
           cd web
           node scripts/detailed-figure-browser.mjs blink gecko webkit --gpu
+      - name: A bust sculpted while it looks about, in three engines, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        working-directory: web
+        run: node scripts/moving-figure-browser.mjs blink gecko webkit --gpu
       - name: Load budgets of a server, of a page in three engines and of an application, held by a consumer that installed the package
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         working-directory: web

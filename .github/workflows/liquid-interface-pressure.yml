@@ -1,9 +1,14 @@
 name: Bounded frozen interface pressure qualification
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   push:
+    branches: [main]
     paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_interface.rs', 'tests/data/liquid-interface-rational.txt', 'scripts/liquid-interface-oracle.py', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-interface-pressure.yml']
   pull_request:
     paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_interface.rs', 'tests/data/liquid-interface-rational.txt', 'scripts/liquid-interface-oracle.py', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-interface-pressure.yml']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

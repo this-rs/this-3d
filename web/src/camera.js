@@ -6,6 +6,8 @@ export function frameScene(scene,camera,target,aspect){
   scene.updateMatrixWorld(true);
   scene.traverseVisible(node=>{
     if(!node.isMesh)return;
+    // What bones carry is where they have it, and may be a hundred times smaller than its points say.
+    if(node.isSkinnedMesh){node.computeBoundingBox();box.union(part.copy(node.boundingBox).applyMatrix4(node.matrixWorld));return;}
     if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
     const bounds=node.geometry.boundingBox;
     if(!bounds||bounds.isEmpty())return;

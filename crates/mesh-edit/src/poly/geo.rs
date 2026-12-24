@@ -1,17 +1,20 @@
-//! Les vecteurs du noyau : trois `f64`, des fonctions libres, rien d'autre.
+//! Les vecteurs du noyau : trois `f64`, des fonctions libres, rien d'autre. Ce qui se fait nombre à nombre vaut pour toute
+//! longueur : un poids suit la règle d'un point.
+
+use std::array::from_fn;
 
 pub type V = [f64; 3];
 
-pub fn plus(a: V, b: V) -> V {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+pub fn plus<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
+    from_fn(|i| a[i] + b[i])
 }
 
 pub fn moins(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-pub fn fois(a: V, k: f64) -> V {
-    [a[0] * k, a[1] * k, a[2] * k]
+pub fn fois<const N: usize>(a: [f64; N], k: f64) -> [f64; N] {
+    a.map(|x| x * k)
 }
 
 pub fn scalaire(a: V, b: V) -> f64 {
@@ -44,7 +47,7 @@ pub fn unite(a: V) -> V {
     }
 }
 
-pub fn entre(a: V, b: V, t: f64) -> V {
+pub fn entre<const N: usize>(a: [f64; N], b: [f64; N], t: f64) -> [f64; N] {
     plus(fois(a, 1.0 - t), fois(b, t))
 }
 
@@ -60,8 +63,8 @@ pub fn newell(points: &[V]) -> V {
     n
 }
 
-pub fn centre(points: &[V]) -> V {
-    let mut c = [0.0; 3];
+pub fn centre<const N: usize>(points: &[[f64; N]]) -> [f64; N] {
+    let mut c = [0.0; N];
     for p in points {
         c = plus(c, *p);
     }

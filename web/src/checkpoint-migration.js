@@ -1,4 +1,5 @@
 import {CHECKPOINT_PRODUCER,CHECKPOINT_RAPIER_VERSION,CHECKPOINT_RAPIER_INTEGRITY} from './checkpoint-producer-generated.js';
+import {detached} from './detached.js';
 
 // A versioned codec registry, deliberately not a glob over producer hashes.
 // These builds share the complete physics/2 binding schema and the same
@@ -31,7 +32,7 @@ export const ACCEPT_PHYSICS_CHANGE='accept-physics-change';
 const NUMERIC_BINDING='this-3d.numeric-state/1';
 const numericFormats=new Set(['this-3d.shallow-water/1','this-3d.shallow-water-2d/5',
   'this-3d.hydrostatic-plate/1','this-3d.hydrostatic-plate-2d/1','this-3d.hydrostatic-plate-pair-2d/1',
-  'this.spring-lattice/1','this.coupling-port/1','this.coupling-network/1','this.porous-coupon/1','this.film/1','this.porous-medium/1','this.free-surface/1']);
+  'this.granular-layer/1','this.spring-lattice/1','this.coupling-port/1','this.coupling-network/1','this.porous-coupon/1','this.film/1','this.porous-medium/1','this.free-surface/1']);
 export const numericStateCodec=format=>NUMERIC_BINDING+':'+format;
 function leaves(snapshot){
   if(numericFormats.has(snapshot?.format))return [snapshot];
@@ -113,7 +114,7 @@ export async function migrateTrustedCheckpoint(snapshot,{restore,mode}={}){
   if(typeof restore!=='function')throw new TypeError('A checkpoint owner restore function is required');
   const originalClocks=clocks(snapshot), originalFormat=snapshot.format;
   // Stage a detached copy; owner validation cannot mutate the source save.
-  const target=await restore(structuredClone(snapshot),mode);
+  const target=await restore(detached(snapshot,'checkpoint'),mode);
   try{
     const checkpoint=target.checkpoint();
     if(checkpoint.format!==originalFormat||planCheckpointMigration(checkpoint).mode!=='exact-producer'||

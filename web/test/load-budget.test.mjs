@@ -5,7 +5,9 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {SCALES, corpusCounts, loadCorpus} from '../examples/load-budget/corpus.mjs';
 import {AXES, COUNT, openLoad} from '../examples/load-budget/loads.mjs';
-import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, weigh} from '../examples/load-budget/measure.mjs';
+import {curveOf, gate, growth, judge, ledger, limitsOf, measureLoad, measureResidency, measureRun, middleOf, qualificationExit, readable, weigh, written} from '../examples/load-budget/measure.mjs';
+import {runParallel} from '../examples/load-budget/parallel.mjs';
+import {runPlan} from '../examples/load-budget/plan.mjs';
 import {PROFILES} from '../examples/load-budget/profiles.mjs';
 
 const named={profile:'synthetic clock, no hardware',fixedAt:'2026-12-21'};
@@ -189,6 +191,15 @@ test('a profile fails on one limit, and claims nothing that it has not measured 
   deepEqual(curveOf({bodies:{1:{tick:{p50:2}},4:{tick:{p50:9},graphics:'unsupported'}},cells:{1:{tick:{p50:0}},4:{tick:{p50:1}}}},['bodies','cells','rigs']),{bodies:{tick:4.5}});
 });
 
+test('a report that was kept is judged again as it was, to the last figure', () => {
+  const profile = {name: 'one', hardware: 'a machine that is named', fixedAt: '2026-12-24', budget: {rigs: {1: {tick: {p95: 1.5}}}, cycles: {heapGrowth: 60_000}}}, judged = report => judge(report, profile, {matches: true});
+  for (const [p95, heapGrowth, verdict] of [[1.5004, 10, 'fail'], [1.5, 10, 'pass'], [1.4999999, -2.5, 'pass'], [NaN, 10, 'fail'], [Infinity, 10, 'fail'], [null, 10, 'unqualified']]) {
+    const report = {rigs: {1: {tick: {p95}}}, cycles: {heapGrowth}}, told = judged(report); equal(told.verdict, verdict, String(p95));
+    deepEqual(judged(JSON.parse(written(report))), told, `${p95}, once it was written and read`);
+  }
+  // What is printed for people is not for that: over its limit, it is printed as if it were not.
+  equal(judged(JSON.parse(readable({rigs: {1: {tick: {p95: 1.5004}}}, cycles: {heapGrowth: 10}}))).verdict, 'pass');
+});
 test('the budgets of a server are all measured, and the gate sees a slow tick and a world that is kept',()=>{
   for(const [name,profile] of Object.entries(PROFILES)){
     equal(profile.name,name);ok(['headless','web','desktop'].includes(profile.kind)&&limitsOf(profile.budget).length>(name==='web-ci'?10:40)&&typeof profile.matches==='function',name);
@@ -213,4 +224,25 @@ test('of three rounds the middle figure is told, whichever round it is of; one t
   const {tick,start}=middleOf([round(1,2,3,4),{...round(1,2,3,4),tick:{p50:1,p99:2}},round(1,2,3,4)]);
   deepEqual([tick,start],[{p50:1,p95:null,p99:2},4]);
   equal(middleOf([7]),7);
+});
+
+test('the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst',async()=>{
+  const nights=[[27.5,5,.1],[31.3,6,.2],[33.5,5,1.9]].map(([work,first,rush])=>({slept:4000,first,ticks:65,rush,work,tick:work/7,submit:work/4,after:{work:{p95:work/10}}})), calm={interval:{p50:16.7},work:{p95:2}};
+  const bench={open:async()=>({}),close:async()=>({}),steady:async()=>calm,overload:async()=>({steps:5,frames:1}),sleep:async()=>nights.shift(),lose:async()=>({}),world:()=>({tick:0,checkpoint:''})};
+  const {trouble:{sleep}}=await runPlan(bench,{axes:[],cycles:0,trouble:{}});
+  deepEqual([sleep.work,sleep.first,sleep.rush,sleep.after.work.p95,sleep.each],[31.3,6,1.9,3.13,[27.5,31.3,33.5]]);
+  equal(nights.length,0);
+});
+
+test('worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them',async()=>{
+  const {differs,others,stopped,threw,runs,share,beyond}=await runParallel({threads:[1,2],ticks:120,warm:30,scale:1,cycles:4,repeat:1});
+  deepEqual([differs,others,stopped,threw],[0,0,{stopped:true},{error:'a fault that nobody caught'}]);
+  ok(runs[1].ticksASecond>0&&runs[2].p95>=runs[2].p50&&share[1]===1&&share[2]>0&&beyond[1]===1&&beyond[2]>0);
+  // Worlds that wait for one another go no faster than one, on whatever machine. What a gate says of that is asked where nothing
+  // else runs beside it: `load-profiles.mjs headless --fault=waiting --expect=fail`. That they are held to it is asked here, and
+  // so is that they are held to what the machine gives.
+  const {verdict,exceeded}=judge({parallel:{share:{2:1.03,4:1.14},beyond:{2:1.9,4:3.4}}},PROFILES['headless-ci']);
+  deepEqual([verdict,exceeded.map(({path})=>path)],['fail',['parallel.share.2','parallel.share.4','parallel.beyond.2','parallel.beyond.4']]);
+  const waiting=[{verdict,exceeded}],slow=[judge({bodies:{4:{tick:{p95:99}}}},PROFILES['headless-ci'])];
+  deepEqual([waiting,slow].map(verdicts=>qualificationExit(verdicts,{qualify:true,expectedFault:'waiting'})),[0,1]);
 });

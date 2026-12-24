@@ -1,5 +1,12 @@
 name: Standalone consumers
-on: [push, pull_request]
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -12,3 +19,11 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check-consumers.mjs
+      - name: The candidate that this commit is, taken by npm and by Cargo in two projects that have nothing else of it
+        run: node scripts/check-candidate.mjs --out=candidate
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: candidate
+          path: candidate
+          if-no-files-found: error

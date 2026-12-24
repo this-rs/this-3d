@@ -1,9 +1,12 @@
-// Presentation only: move the mounted roots of static visual assets from one
-// approved catalog revision to another, between two ticks, with one undo.
+// Presentation only: move the mounted roots of visual assets from one approved
+// catalog revision to another, between two ticks, with one undo. One that has
+// bones, shapes or clips goes on as it was: its animator plays on the other one.
 // It never receives a World: colliders, poses, receipts and checkpoints
 // cannot be reached from here.
 import {disposeAssetRoots} from '../src/asset-scene-resources.js';
 import {isAssetCatalog} from '../src/asset-catalog.js';
+import {motionOf, requireSameMotion} from '../src/asset-motion.js';
+import {detached} from '../src/detached.js';
 import {replaceAsset, validateSceneV2} from '../src/scene-v2.js';
 
 function need(ok, message) {
@@ -19,11 +22,32 @@ const budgetOf = (value, name) => {
   return value ?? Infinity;
 };
 
+const moves = ({clips, joints, still}) => clips.length > 0 || joints > 0 || still === false;
+/** Has an asset stand as another of the same bones does: these, what its clips move, and what each of its shapes weighs. */
+function stand(from, to, clips) {
+  const named = root => { const found = new Map(); root.traverse(node => { if (node !== root && node.name) found.set(node.name, found.has(node.name) ? null : node); }); return found; };
+  const mine = named(from), theirs = named(to), moving = new Set(clips.flatMap(({tracks}) => tracks.map(({name}) => name.slice(0, name.lastIndexOf('.')))));
+  for (const [name, node] of mine) if (node?.isBone) moving.add(name);
+  for (const name of [...moving]) for (let node = mine.get(name)?.parent; node && node !== from; node = node.parent) moving.add(node.name);
+  for (const name of moving) {
+    const node = mine.get(name), other = theirs.get(name);
+    if (node && other) { other.position.copy(node.position); other.quaternion.copy(node.quaternion); other.scale.copy(node.scale); }
+  }
+  const weighed = new Map();
+  from.traverse(({name, morphTargetDictionary: shapes, morphTargetInfluences: weights}) => { if (shapes) for (const [shape, at] of Object.entries(shapes)) for (const key of [name + '.' + shape, '.' + shape]) if (!weighed.has(key)) weighed.set(key, weights[at]); });
+  to.traverse(({name, morphTargetDictionary: shapes, morphTargetInfluences: weights}) => { if (shapes) for (const [shape, at] of Object.entries(shapes)) weights[at] = weighed.get(name + '.' + shape) ?? weighed.get('.' + shape) ?? weights[at]; });
+}
+
 /**
  * `built` is the result of `buildSceneV2WithAssets(scene, {assetCatalog})`
- * for this same `scene` and catalog.
+ * for this same `scene` and catalog. `animators` says who moves each node
+ * whose asset has bones, shapes or clips: `{node: animator}`, what
+ * `createAssetAnimator`, `createGraphAnimator` or `bindPose` gave for it, or
+ * `null` where nobody does.
  */
-export function createAssetRevisions(built, scene, {assetCatalog, load, budget = {}} = {}) {
+export function createAssetRevisions(built, scene, {assetCatalog, load, budget = {}, animators = {}} = {}) {
+  // It is read again for each revision, and whoever wrote it may go on writing in it.
+  scene = detached(scene, 'scene');
   need(built?.assets instanceof Map && built?.objects instanceof Map, 'expected a scene built with assets');
   need(typeof assetCatalog?.metadata === 'function', 'expected the catalog the scene was built with');
   need(budget !== null && typeof budget === 'object', 'invalid budget');
@@ -39,11 +63,18 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
     if (!users.has(node.asset)) users.set(node.asset, []);
     users.get(node.asset).push(node.id);
   }
-  const mounted = new Map();
+  const mounted = new Map(), sources = new Map();
   for (const id of users.keys()) {
     const metadata = assetCatalog.metadata(id);
     need(metadata, 'catalog lacks asset ' + id);
     mounted.set(id, metadata.sha256);
+    sources.set(id, assetCatalog);
+  }
+  need(animators !== null && typeof animators === 'object', 'animators go by the ids of their nodes');
+  const movers = new Map(animators instanceof Map ? animators : Object.entries(animators));
+  for (const [node, animator] of movers) {
+    need([...users.values()].some(nodes => nodes.includes(node)), 'node ' + node + ' shows no asset, and has an animator');
+    need(animator === null || (typeof animator?.prepare === 'function' && typeof animator?.moveTo === 'function'), 'the animator of ' + node + ' cannot play on another root');
   }
   const log = [];
   let staged, previous, staging = false, disposed = false, lastTick = 0, epoch = 0;
@@ -54,9 +85,18 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
   // One synchronous pass: no frame can see half of a revision.
   function swap(changes, kind, tick) {
     const replaced = changes.map(change => {
-      const roots = new Map(change.nodes.map(node => [node, replaceAsset(built.assets, node, change.roots.get(node))]));
+      const back = {asset: change.asset, from: change.to, to: change.from, nodes: change.nodes, moving: change.moving, source: sources.get(change.asset), roots: new Map(), clips: new Map(), prepared: new Map()};
+      for (const node of change.nodes) {
+        const {root: shown, clips} = built.assets.get(node), root = change.roots.get(node), prepared = change.prepared.get(node);
+        // It stands as the one that it replaces does at this moment, whoever put that there; then its clips go on from there.
+        if (change.moving) stand(shown, root, clips);
+        back.roots.set(node, replaceAsset(built.assets, node, root, change.clips.get(node)));
+        back.clips.set(node, clips);
+        if (prepared) back.prepared.set(node, movers.get(node).moveTo(prepared));
+      }
       mounted.set(change.asset, change.to);
-      return {asset: change.asset, from: change.to, to: change.from, nodes: change.nodes, roots};
+      sources.set(change.asset, change.source);
+      return back;
     });
     lastTick = tick;
     epoch++;
@@ -84,12 +124,16 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
         const metadata = nextCatalog.metadata(asset);
         need(metadata, 'revision catalog lacks asset ' + asset);
         if (metadata.sha256 === mounted.get(asset)) { unchanged.push(asset); continue; }
-        need(!metadata.clips.length && nodes.every(node => !built.assets.get(node).clips.length),
-          'animated asset ' + asset + ' is not replaced by this view');
+        const moving = moves(metadata) || moves(sources.get(asset).metadata(asset)) || nodes.some(node => built.assets.get(node).clips.length > 0);
+        if (moving) {
+          for (const node of nodes) need(movers.has(node), 'animated asset ' + asset + ': say in animators who moves node ' + node + ', or null where nobody does');
+          // By what the two files say, before either is decoded: nobody sees a figure that takes another pose.
+          requireSameMotion(motionOf(sources.get(asset).read(asset)), motionOf(nextCatalog.read(asset)));
+        }
         const triangles = metadata.triangles * nodes.length, vertices = metadata.vertices * nodes.length;
         cost.triangles += triangles;
         cost.vertices += vertices;
-        changes.push({asset, from: mounted.get(asset), to: metadata.sha256, nodes: [...nodes], triangles, vertices, roots: new Map()});
+        changes.push({asset, from: mounted.get(asset), to: metadata.sha256, nodes: [...nodes], triangles, vertices, moving, source: nextCatalog, roots: new Map(), clips: new Map(), prepared: new Map()});
       }
       // Refused on declared metadata alone, before any decode.
       need(cost.triangles <= maxTriangles, 'staged revisions need ' + cost.triangles + ' triangles, budget is ' + maxTriangles);
@@ -101,10 +145,12 @@ export function createAssetRevisions(built, scene, {assetCatalog, load, budget =
       staging = true;
       try {
         for (const change of changes) for (const node of change.nodes) {
-          const {scene: root} = await decode(nextCatalog, change.asset);
+          const {scene: root, animations: clips = []} = await decode(nextCatalog, change.asset);
           change.roots.set(node, root);
+          change.clips.set(node, clips);
           signal?.throwIfAborted();
           need(!disposed && epoch === started, 'the mounted revisions changed while staging');
+          if (movers.get(node)) change.prepared.set(node, movers.get(node).prepare(root, clips));
         }
       } catch (error) {
         release(rootsOf(changes));

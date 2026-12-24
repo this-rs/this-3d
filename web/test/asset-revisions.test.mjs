@@ -5,7 +5,7 @@ import {Box3, Vector3} from 'three';
 import {createAssetRevisions} from '@this-rs/3d/asset-revisions';
 import {createAssetCatalog} from '@this-rs/3d/assets';
 import {cookStaticMeshGlb} from '@this-rs/3d/mesh-authoring';
-import {buildSceneV2WithAssets} from '@this-rs/3d/scene-v2';
+import {buildSceneV2, buildSceneV2WithAssets, prepareSceneAssets} from '@this-rs/3d/scene-v2';
 import {createWorld} from '@this-rs/3d/world';
 import {loadAssetGlb} from '../src/asset-three.js';
 import {makeBanner} from '../examples/asset-witness/banner.mjs';
@@ -221,7 +221,7 @@ test('refusals leave the mounted revisions, the staged roots and the decoder as 
   await rejects(plain.view.stage(await createAssetCatalog([record('marker', plate(1))])), /revision catalog lacks asset statue/);
   const banner = makeBanner();
   await rejects(plain.view.stage(await createAssetCatalog([record('statue', banner), record('marker', plate(1))])),
-    /animated asset statue is not replaced/);
+    /animated asset statue: say in animators who moves node statue-a, or null/);
   const aborted = new AbortController();
   aborted.abort();
   await rejects(plain.view.stage(second, {signal: aborted.signal}), {name: 'AbortError'});
@@ -258,4 +258,18 @@ test('refusals leave the mounted revisions, the staged roots and the decoder as 
   throws(() => createAssetRevisions({}, scene, {assetCatalog: first}), /expected a scene built with assets/);
   throws(() => createAssetRevisions(plain.built, {nodes: [{id: 'ghost', asset: 'statue'}]}, {assetCatalog: first}), /node ghost is not mounted/);
   throws(() => createAssetRevisions(plain.built, scene, {assetCatalog: first, budget: {triangles: -1}}), /triangle budget/);
+});
+
+test('what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards', async t => {
+  const first = await catalogOf(FLAT), next = await catalogOf(SCULPTED), assets = await prepareSceneAssets(first); t.after(() => assets.dispose());
+  for (const awaited of [true, false]) {
+    const written = structuredClone(scene), built = awaited ? await buildSceneV2WithAssets(written, {assetCatalog: first}) : buildSceneV2(written, {assets}), revisions = createAssetRevisions(built, written, {assetCatalog: first});
+    const shade = id => { const seen = []; built.assets.get(id).root.traverse(o => { if (o.isMesh) seen.push(o.castShadow); }); return seen; };
+    deepEqual([shade('statue-a'), shade('statue-b')], [[false], [true]]);
+    // Whoever wrote it goes on: another statue casts the shadow, a node is gone, and one is of nothing that there is.
+    Object.assign(written.nodes.find(({id}) => id === 'statue-a'), {castsShadow: true}); delete written.nodes.find(({id}) => id === 'statue-b').castsShadow; written.nodes.splice(3, 1, {id: 'nobody', asset: 'nothing'});
+    await revisions.stage(next); const {changes} = revisions.commit(5);
+    deepEqual(changes.map(({asset, nodes}) => [asset, nodes]), [['statue', ['statue-a', 'statue-b']]]); deepEqual([shade('statue-a'), shade('statue-b')], [[false], [true]], awaited ? 'awaited' : 'at once');
+    revisions.dispose(); built.dispose();
+  }
 });

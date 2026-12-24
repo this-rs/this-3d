@@ -254,6 +254,10 @@
       "types": "./web/authoring/sculpt.d.ts",
       "import": "./web/authoring/sculpt.js"
     },
+    "./figure-asset": {
+      "types": "./web/authoring/figure-asset.d.ts",
+      "import": "./web/authoring/figure-asset.js"
+    },
     "./assets/three": {
       "types": "./web/src/asset-three.d.ts",
       "import": "./web/src/asset-three.js"
@@ -318,6 +322,10 @@
       "types": "./web/src/lattice-world.d.ts",
       "import": "./web/src/lattice-world.js"
     },
+    "./ground-skin": {
+      "types": "./web/presentation/ground-skin.d.ts",
+      "import": "./web/presentation/ground-skin.js"
+    },
     "./lattice-skin": {
       "types": "./web/presentation/lattice-skin.d.ts",
       "import": "./web/presentation/lattice-skin.js"
@@ -333,6 +341,14 @@
     "./coupling-sides": {
       "types": "./web/src/coupling-sides.d.ts",
       "import": "./web/src/coupling-sides.js"
+    },
+    "./granular": {
+      "types": "./web/src/granular.d.ts",
+      "import": "./web/src/granular.js"
+    },
+    "./soft-ground": {
+      "types": "./web/src/soft-ground.d.ts",
+      "import": "./web/src/soft-ground.js"
     },
     "./thin-film": {
       "types": "./web/src/thin-film.d.ts",

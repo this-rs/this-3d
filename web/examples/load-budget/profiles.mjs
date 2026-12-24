@@ -23,7 +23,11 @@ const ticks = (tick95, tick99, start = 250) => each([tick95, tick99, start], ([p
 const headless = (slower = 1) => { const by = list => list.map(value => value * slower); return {
   engine: {start: 600 * slower}, bodies: ticks(by([1.5, 3, 6]), by([4, 6, 10])), rigs: ticks(by([.5, 1, 2]), by([2, 3, 4])), cells: ticks(by([.5, 1, 2]), by([4, 4, 6])), worlds: ticks(by([1.5, 3, 6]), by([4, 6, 10])),
   // Four times the load may cost six times as much, and no more.
-  curve: {bodies: {tick: 6}, rigs: {tick: 6}, cells: {tick: 6}, worlds: {tick: 6}}, cycles: {worlds: 0, heapGrowth: 60_000}, memory: {resident: 700e6}}; };
+  curve: {bodies: {tick: 6}, rigs: {tick: 6}, cells: {tick: 6}, worlds: {tick: 6}}, cycles: {worlds: 0, heapGrowth: 60_000}, memory: {resident: 700e6},
+  // Threads: each world to the bit what it is alone, whoever stops or throws beside it; what a tick of one takes of the clock, and
+  // how much more of it that is than threads take which only count, on a machine that may be giving its processors to another;
+  // and what is held by those that come and go.
+  parallel: {differs: 0, others: 0, share: {2: .8, 4: .8}, beyond: {2: 1.5, 4: 1.5}, swell: slower > 1 ? 1.5 : 1.3}}; };
 
 // A page: what a tick takes, what it takes to tell the graphics processor a frame, both of them in a frame, and the first picture.
 const page = ({graphics, cold = 1500, start = 600, resident, away = true}) => {
@@ -44,7 +48,7 @@ export const PROFILES = Object.freeze({
   // What a pull request is held to: a shared machine, given three times as much.
   'headless-ci': {kind: 'headless', name: 'headless-ci', hardware: 'GitHub-hosted ubuntu-latest, x64, Node 24, shared', matches: linux, fixedAt: '2026-12-24', budget: {...headless(3), curve: {bodies: {tick: 7}, rigs: {tick: 7}, cells: {tick: 7}, worlds: {tick: 7}}}},
   // What a page is held to without a graphics processor: how many there are of each thing, and no time at all.
-  'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: row => linux(row) && drawnBySoftware(row), fixedAt: '2026-12-24', plan: {width: 480, height: 270, rounds: 1, warm: 10, trouble: {stalled: 20, quiet: 20, seen: 20}, cycles: 6},
+  'web-ci': {kind: 'web', name: 'web-ci', hardware: 'GitHub-hosted ubuntu, software rasteriser: counts, and no time', matches: row => linux(row) && drawnBySoftware(row), fixedAt: '2026-12-24', plan: {width: 480, height: 270, rounds: 1, warm: 10, trouble: {stalled: 20, quiet: 20, seen: 20, sleeps: 1}, cycles: 6},
     budget: {trouble: {overload: {steps: 5, rush: 1.1}, sleep: {first: 5, rush: 1.1}, context: {lost: 0, excess: 0}, world: {differs: 0}}, away: {first: 5, rush: 1.1}, cycles: {worlds: 0, objectsGrowth: 0, bufferGrowth: 0, left: {buffers: 0, textures: 0, programs: 0, vertexArrays: 0, bufferBytes: 0}, wasmGrowth: 0}}},
   'web-m1-chrome': {kind: 'web', name: 'web-m1-chrome', ...M1, matches: drawnByM1(/^chrome /i), fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({graphics: true, resident: 1.8e9})},
   'web-m1-firefox': {kind: 'web', name: 'web-m1-firefox', ...M1, matches: drawnByM1(/^firefox /i), fixedAt: '2026-12-24', plan: {width: 1280, height: 720, quality: 'standard'}, budget: page({resident: 3e9})},

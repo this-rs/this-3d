@@ -1716,7 +1716,7 @@
    "issue": 179,
    "why": "The document admission offered to tools checks nothing.",
    "file": "web/src/world-document.js",
-   "find": "  normalizeWorldDocument(structuredClone(source),assetCatalog);\n}",
+   "find": "  normalizeWorldDocument(detached(source,'world document'),assetCatalog);\n}",
    "replace": "}",
    "tests": [
     "test/world-tools.test.mjs"
@@ -9152,7 +9152,7 @@
    "id": "expand-fractions-left-whole",
    "issue": 319,
    "why": "A normalized integer is written as the integer and not as the fraction it stands for.",
-   "file": "web/authoring/glb-expand.js",
+   "file": "web/authoring/glb-file.js",
    "find": "out[i*width+k]=normalized?Math.max(value/whole,-1):value;",
    "replace": "out[i*width+k]=value;",
    "tests": [
@@ -9210,9 +9210,9 @@
    "id": "expand-reads-past-its-view",
    "issue": 319,
    "why": "An accessor is read without checking that it stays in its view.",
-   "file": "web/authoring/glb-expand.js",
-   "find": "||!int(count,1,view.data.length)||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)",
-   "replace": "||!int(count,1,view.data.length))",
+   "file": "web/authoring/glb-file.js",
+   "find": "||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)fail(",
+   "replace": ")fail(",
    "tests": [
     "test/glb-expand.test.mjs"
    ],
@@ -9590,8 +9590,8 @@
    "issue": 323,
    "why": "Stopping puts back a bone that now belongs to something else.",
    "file": "web/presentation/pose-three.js",
-   "find": "apply(pick(rest,bone=>inside(root,bound.get(bone))),",
-   "replace": "apply(rest,",
+   "find": "at.apply(pick(at.rest,bone=>inside(at.root,at.bound.get(bone))),",
+   "replace": "at.apply(at.rest,",
    "tests": [
     "test/pose-three.test.mjs"
    ],
@@ -20671,24 +20671,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
-   ]
-  },
-  {
-   "id": "gathered-light-across-an-edge",
-   "issue": 364,
-   "why": "A beam whose corners came by different faces is one, spread between them.",
-   "file": "web/src/caustics.js",
-   "find": "return dot(cbUnfold(p.xy), cbUnfold(q.xy)) > .94 && dot(cbUnfold(p.zw), cbUnfold(q.zw)) > .94;",
-   "replace": "return true;",
-   "command": [
-    "node",
-    "scripts/liquid-light-browser.mjs",
-    "--only=fallen",
-    "--light=traced"
-   ],
-   "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -20756,7 +20739,7 @@
     "--light=traced"
    ],
    "fails": [
-    "glass-held: {\"surface\""
+    "glass-held: {\"frame\":\"glass-held\",\"surface\":\"a-floor\""
    ]
   },
   {
@@ -21317,8 +21300,8 @@
    "issue": 209,
    "why": "An edge that was declared sharp is smoothed as any other.",
    "file": "crates/mesh-edit/src/lib.rs",
-   "find": "(true, Some(d)) if !explicit => {",
-   "replace": "(true, Some(d)) => {",
+   "find": "(Scheme::Loop, Some(d)) if !self.sharp.contains(&(a, b)) => {",
+   "replace": "(Scheme::Loop, Some(d)) => {",
    "command": [
     "cargo",
     "test",
@@ -21377,8 +21360,8 @@
    "issue": 209,
    "why": "A stroke that is refused on the finest level stays on the others.",
    "file": "web/authoring/sculpt.js",
-   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], document)).mesh.positions});",
-   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], document)).mesh.positions});",
+   "find": "for (const document of documents) next.push({...document, positions: (await run([stroke], bare(document))).mesh.positions});",
+   "replace": "for (const [k, document] of documents.entries()) next.push(documents[k] = {...document, positions: (await run([stroke], bare(document))).mesh.positions});",
    "tests": [
     "test/sculpt.test.mjs"
    ],
@@ -21463,20 +21446,6 @@
    "file": "web/authoring/sculpt.js",
    "find": "sharp_edges: creases.map(([a, b]) => [a, b, 255])",
    "replace": "sharp_edges: []",
-   "tests": [
-    "test/sculpt.test.mjs"
-   ],
-   "fails": [
-    "a journal makes the same figure again, at any level, from the same source and no other"
-   ]
-  },
-  {
-   "id": "stroke-that-its-host-still-holds",
-   "issue": 209,
-   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
-   "file": "web/authoring/sculpt.js",
-   "find": "  return structuredClone(value);\n}",
-   "replace": "  return value;\n}",
    "tests": [
     "test/sculpt.test.mjs"
    ],
@@ -21707,20 +21676,6 @@
    "file": "web/src/physics.js",
    "find": "coSetHalfExtents(collider.handle,raw);}finally{raw.free();}",
    "replace": "coSetHalfExtents(collider.handle,raw);}finally{}",
-   "tests": [
-    "test/backend-objects.test.mjs"
-   ],
-   "fails": [
-    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
-   ]
-  },
-  {
-   "id": "backend-state-kept",
-   "issue": 178,
-   "why": "The backend keeps what each saved state was read into.",
-   "file": "web/src/physics.js",
-   "find": "return RAPIER.World.fromRaw(raw);}finally{raw?.free();pipeline.free();}",
-   "replace": "return RAPIER.World.fromRaw(raw);}finally{}",
    "tests": [
     "test/backend-objects.test.mjs"
    ],
@@ -22401,6 +22356,91 @@
    ]
   },
   {
+   "id": "surface-lets-anything-go",
+   "issue": 15,
+   "why": "A name may go without the changelog saying so.",
+   "file": "scripts/check-surface.mjs",
+   "find": "  return gone.filter(one => !one.split(' ').some(name => told.has(name)));",
+   "replace": "  return [];",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-told-in-an-old-version",
+   "issue": 15,
+   "why": "What the changelog said of a version that is out counts for what goes now.",
+   "file": "scripts/check-surface.mjs",
+   "find": "told = new Set([...part.matchAll(",
+   "replace": "told = new Set([...changelog.matchAll(",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-without-types",
+   "issue": 15,
+   "why": "A type that goes is not seen.",
+   "file": "scripts/check-surface.mjs",
+   "find": "...types.map(name => `${entry} ${name}`)]), ...formats]",
+   "replace": "]), ...formats]",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "what goes is seen, whether a name, a type, an entry or the version of a format, and has to be told"
+   ]
+  },
+  {
+   "id": "surface-of-one-file",
+   "issue": 15,
+   "why": "What a declaration file passes on from another is not counted.",
+   "file": "scripts/check-surface.mjs",
+   "find": "for (const name of other.names) names.add(name); for (const name of other.types) types.add(name);",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "a declaration file gives what a compiler finds in it, and in those that it passes on"
+   ]
+  },
+  {
+   "id": "declared-name-that-is-not-given",
+   "issue": 15,
+   "why": "An entry declares a name and does not give it.",
+   "file": "web/src/scene-v2.js",
+   "find": "\nexport {alphaMode} from './scene-schema.js';",
+   "replace": "",
+   "command": [
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    "../scripts/check-surface.test.mjs"
+   ],
+   "fails": [
+    "the names that are written down are there when an entry is opened"
+   ]
+  },
+  {
    "id": "budget-qualified-by-default",
    "issue": 178,
    "why": "A run is that of the machine that is named unless somebody says that it is not.",
@@ -22566,6 +22606,1318 @@
    ],
    "fails": [
     "separate contexts and VAOs keep the correct bindings and byte counts"
+   ]
+  },
+  {
+   "id": "figure-looked-for-where-it-was",
+   "issue": 15,
+   "why": "A figure of a catalogue is looked for where it was when it was first drawn.",
+   "file": "web/src/asset-three.js",
+   "find": "holdPictures(boundMeshes(root))",
+   "replace": "holdPictures(root)",
+   "command": [
+    "node",
+    "scripts/out-of-sight-browser.mjs",
+    "blink"
+   ],
+   "fails": [
+    "pixels are missing towards"
+   ]
+  },
+  {
+   "id": "figure-without-its-shapes",
+   "issue": 15,
+   "why": "The shapes that a mesh takes are not counted in how far it goes.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    for (let t = 0; t < each; t++) far += Math.abs(taken?.[t] ?? 0) * shifts[k * each + t];\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-bones-that-do-not-stretch",
+   "issue": 15,
+   "why": "A bone that stretches what it carries is taken for one that turns it.",
+   "file": "web/src/figure-bounds.js",
+   "find": "far *= bound * stretch(inverse) * stretch(now);",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-bones-that-do-not-lean",
+   "issue": 15,
+   "why": "Axes that are not square to one another are taken for square.",
+   "file": "web/src/figure-bounds.js",
+   "find": "return Math.sqrt(Math.max(a * a + b * b + c * c + ab + ac, d * d + e * e + f * f + ab + bc, g * g + h * h + i * i + ac + bc));",
+   "replace": "return Math.sqrt(Math.max(a * a + b * b + c * c, d * d + e * e + f * f, g * g + h * h + i * i));",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-first-bone-alone",
+   "issue": 15,
+   "why": "Only the first of the bones that carry a point counts.",
+   "file": "web/src/figure-bounds.js",
+   "find": "for (let c = 0; c < 4; c++) {\n        const weight",
+   "replace": "for (let c = 0; c < 1; c++) {\n        const weight",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the sphere goes round every point, wherever bones and shapes have it, and not much further"
+   ]
+  },
+  {
+   "id": "figure-measured-once",
+   "issue": 15,
+   "why": "The sphere is worked out once.",
+   "file": "web/src/figure-bounds.js",
+   "find": "updateMatrixWorld(force) { super.updateMatrixWorld(force); moved(this); }",
+   "replace": "updateMatrixWorld(force) { super.updateMatrixWorld(force); }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "one whose clip takes it away is drawn, shaded and found where it has gone, and no longer where it was"
+   ]
+  },
+  {
+   "id": "figure-node-moved-between-frames",
+   "issue": 15,
+   "why": "A pointer looks for a figure where its node was at the last frame.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (this.bindMode === AttachedBindMode) this.bindMatrixInverse.copy(this.matrixWorld).invert();\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "one whose clip takes it away is drawn, shaded and found where it has gone, and no longer where it was"
+   ]
+  },
+  {
+   "id": "figure-box-that-stays",
+   "issue": 15,
+   "why": "A box that was asked for once bounds what a pointer finds from then on.",
+   "file": "web/src/figure-bounds.js",
+   "find": "row.stale = true; row.box = null;",
+   "replace": "row.stale = true;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "the box that a host asked for once is not the one that a pointer goes by later"
+   ]
+  },
+  {
+   "id": "figure-one-shape-at-a-time",
+   "issue": 15,
+   "why": "A pointer goes by one shape at a time.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  raycast(raycaster, intersects) { within(this.geometry, this.boundingSphere, () => super.raycast(raycaster, intersects)); }",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "shapes that are taken together, and further than whole, are found"
+   ]
+  },
+  {
+   "id": "figure-of-a-class-of-the-host",
+   "issue": 15,
+   "why": "A mesh of a class of the host is made one of ours.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (Object.getPrototypeOf(mesh) !== plain.prototype) return;\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "a class of the host is left as it is, and what nothing stretches has the very sphere of its geometry"
+   ]
+  },
+  {
+   "id": "figure-framed-by-its-points",
+   "issue": 15,
+   "why": "A figure is framed by its points as they are written, whatever its bones make of them.",
+   "file": "web/src/camera.js",
+   "find": "    if(node.isSkinnedMesh){node.computeBoundingBox();box.union(part.copy(node.boundingBox).applyMatrix4(node.matrixWorld));return;}\n",
+   "replace": "",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "a figure whose points are in centimetres is framed as large as it is"
+   ]
+  },
+  {
+   "id": "inspect-box-of-the-first-part",
+   "issue": 15,
+   "why": "The box of a solid of several parts is that of the last.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "      if(!boxes.has(id))boxes.set(id,",
+   "replace": "      boxes.set(id,",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "the box that each solid is in, whatever it is made of, where the world has it at that tick"
+   ]
+  },
+  {
+   "id": "inspect-box-without-the-walkers",
+   "issue": 15,
+   "why": "Who walks has no box.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "targets:['bodies','actors'],maxTriangles",
+   "replace": "targets:['bodies'],maxTriangles",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "the box that each solid is in, whatever it is made of, where the world has it at that tick"
+   ]
+  },
+  {
+   "id": "inspect-joint-in-its-own-frame",
+   "issue": 15,
+   "why": "A joint is told to hold where its body would have it if it had never turned.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "turned(rotation,anchor).map((v,k)=>v+position[k])",
+   "replace": "anchor.map((v,k)=>v+position[k])",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "inspect-slide-told-as-a-gap",
+   "issue": 15,
+   "why": "What slides along its axis is told to be off its joint.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "apart:Math.hypot(...gap.map((v,k)=>v-travel*axis[k]))",
+   "replace": "apart:Math.hypot(...gap)",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "inspect-joint-of-one-body",
+   "issue": 15,
+   "why": "A joint whose body has left is told to hold.",
+   "file": "web/authoring/world-inspect.js",
+   "find": "if(!first||!second)return {...named,present:false};",
+   "replace": "if(!first)return {...named,present:false};",
+   "tests": [
+    "test/world-bounds-joints.test.mjs"
+   ],
+   "fails": [
+    "where each joint holds, how far its two ends are from there, and how far it has gone"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-not-looked-at",
+   "issue": 15,
+   "why": "A checkpoint whose bytes were damaged is taken.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "saved.seal !== sealOf(saved.bytes, rowsOf(saved))",
+   "replace": "false",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-that-may-be-missing",
+   "issue": 15,
+   "why": "A checkpoint of this build that lost its seal is taken.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "saved.seal === undefined ? saved.producer === CHECKPOINT_PRODUCER :",
+   "replace": "saved.seal === undefined ? false :",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-of-the-bytes-alone",
+   "issue": 15,
+   "why": "What binds the bytes to the world is not under the seal.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "  return {...saved, seal: sealOf(saved.bytes, rowsOf(saved))};",
+   "replace": "  return {...saved, seal: sealOf(saved.bytes, '')};",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-by-the-order-of-names",
+   "issue": 15,
+   "why": "A checkpoint that was stored with its names in another order is told to be damaged.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "  pets.map(({key, body, collider, radius, height}) => [key, body, collider, radius, height]), props",
+   "replace": "  pets, props",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-seal-that-forgets-its-start",
+   "issue": 15,
+   "why": "The first words of a state are not under its seal.",
+   "file": "web/src/seal.js",
+   "find": "for (let k = 0; k < whole; k++) take(words[k]);",
+   "replace": "for (let k = whole >> 1; k < whole; k++) take(words[k]);",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint that was damaged on its way is refused whole, whatever was damaged, and nobody beside it notices"
+   ]
+  },
+  {
+   "id": "checkpoint-rows-taken-as-they-come",
+   "issue": 15,
+   "why": "The rows of a checkpoint are read before anybody looks at them.",
+   "file": "web/src/physics.js",
+   "find": "      readPhysicsCheckpoint(checkpoint);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a checkpoint: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "edits-nested-without-end",
+   "issue": 15,
+   "why": "A batch that is nested without end is followed to its end.",
+   "file": "web/authoring/world-editor.js",
+   "find": "const MAX_DEPTH=32,",
+   "replace": "const MAX_DEPTH=1e9,",
+   "tests": [
+    "test/world-editor.test.mjs"
+   ],
+   "fails": [
+    "commands refuse what they can see for themselves, and name the field"
+   ]
+  },
+  {
+   "id": "actor-without-a-size",
+   "issue": 15,
+   "why": "An actor that has no size is put in a world.",
+   "file": "web/src/physics.js",
+   "find": "    if(![x,y,z,radius,halfHeight].every(Number.isFinite)||radius<=0||halfHeight<0)throw new RangeError('Invalid actor place or size');\n",
+   "replace": "",
+   "tests": [
+    "test/checkpoint-producer.test.mjs"
+   ],
+   "fails": [
+    "direct authored checkpoint binds before an incompatible opaque read, including the JS constructor"
+   ]
+  },
+  {
+   "id": "backend-state-kept",
+   "issue": 178,
+   "why": "The backend keeps what each saved state was read into.",
+   "file": "web/src/physics.js",
+   "find": "try{return RAPIER.World.fromRaw(raw);}finally{raw.free();}",
+   "replace": "return RAPIER.World.fromRaw(raw);",
+   "tests": [
+    "test/backend-objects.test.mjs"
+   ],
+   "fails": [
+    "whatever is asked of the physics backend is given back: ticks, questions, sizes, states restored fifteen hundred times"
+   ]
+  },
+  {
+   "id": "document-copied-before-its-depth-is-seen",
+   "issue": 15,
+   "why": "A document that is in itself a hundred thousand times has the copy run out of stack.",
+   "file": "web/src/detached.js",
+   "find": "if (depth > DEEPEST) throw",
+   "replace": "if (depth > DEEPEST && depth < 0) throw",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a world: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "checkpoint-body-named-by-a-number",
+   "issue": 15,
+   "why": "A state whose host named its bodies with numbers cannot be read again.",
+   "file": "web/src/physics-checkpoint.js",
+   "find": "keyed = value => named(value) || finite(value)",
+   "replace": "keyed = value => named(value)",
+   "tests": [
+    "test/scene.test.mjs"
+   ],
+   "fails": [
+    "custom ground, collisions and checkpoint replay use real Rapier"
+   ]
+  },
+  {
+   "id": "grains-lean-along-the-cells-alone",
+   "issue": 14,
+   "why": "A heap is steeper across the cells than along them.",
+   "file": "web/src/granular.js",
+   "find": "const across = near(fa, thickX, urgeX, first ? -1 : fa + 1, fb, last ? -1 : fb + 1), all",
+   "replace": "const across = 0, all",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-creep-for-ever",
+   "issue": 14,
+   "why": "A heap never quite comes to rest, and is worked on for ever.",
+   "file": "web/src/granular.js",
+   "find": "HOLDS = 1 + 1e-6",
+   "replace": "HOLDS = 1",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains poured slowly at one place stand as the cone of their angle, as wide along the cells as across them"
+   ]
+  },
+  {
+   "id": "grains-that-do-not-rub-as-they-slide",
+   "issue": 14,
+   "why": "Grains that move are held back by nothing.",
+   "file": "web/src/granular.js",
+   "find": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along * (1 - hold / all);\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "replace": "let speed = all <= hold * HOLDS ? 0 : tau * gravity * along;\n      if (speed > 0 ? first || !last && !(bed[a] + h[a] > bed[b] && h[a] > 0) : speed < 0 && (last || !first && !(bed[b] + h[b] > bed[a] && h[b] > 0))) speed = 0;\n      u[f] = speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a sheet of grains goes down a plane as a block does, and stops as one"
+   ]
+  },
+  {
+   "id": "grains-lost-over-the-edge",
+   "issue": 14,
+   "why": "What falls over an open side is not counted.",
+   "file": "web/src/granular.js",
+   "find": "gone[1] += carryX[k * row + nx];",
+   "replace": "gone[1] += 0;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "over an open side grains fall, and are counted; a wall holds them"
+   ]
+  },
+  {
+   "id": "grains-poured-on-a-layer-asleep",
+   "issue": 14,
+   "why": "Grains poured on a layer at rest hang where they were poured.",
+   "file": "web/src/granular.js",
+   "find": "work = join(work, trade(exchange, h, u, w)); }",
+   "replace": "trade(exchange, h, u, w); }",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-dug-that-are-not-there",
+   "issue": 14,
+   "why": "A cell gives more than it has.",
+   "file": "web/src/granular.js",
+   "find": "need(has >= -4 * Number.EPSILON * h[cell] && has <= 1e4,",
+   "replace": "need(has <= 1e4,",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "grains are given and taken, whole or not at all"
+   ]
+  },
+  {
+   "id": "grains-slip-under-a-lid",
+   "issue": 14,
+   "why": "Those who were on their way under a lid when it came down get there.",
+   "file": "web/src/granular.js",
+   "find": "    if (covered) for (let c = 0; c < n; c++) if (shut[c]) {\n",
+   "replace": "    if (covered) for (let c = 0; c < 0; c++) if (shut[c]) {\n",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "no grain goes under a lid; what had been on its way there is told; and it comes out from under one"
+   ]
+  },
+  {
+   "id": "grains-left-behind-by-their-momentum",
+   "issue": 14,
+   "why": "Speed goes with the cells and not with the grains.",
+   "file": "web/src/granular.js",
+   "find": "let has = before * speed - east * (east > 0 || last ? speed : u[f + 1]) + west * (west > 0 && !first ? u[f - 1] : speed);",
+   "replace": "let has = thick * speed;",
+   "tests": [
+    "test/granular.test.mjs"
+   ],
+   "fails": [
+    "a dam that breaks on a slope: nearer to the exact solution as the cells get smaller"
+   ]
+  },
+  {
+   "id": "ground-that-bears-anything",
+   "issue": 14,
+   "why": "The ground gives way under nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + MOST] = share * bearing * load; R[o + TRY]",
+   "replace": "R[o + MOST] = 1e6 * load; R[o + TRY]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "ground-bears-along-as-down",
+   "issue": 14,
+   "why": "What goes along the ground is borne as what comes straight down.",
+   "file": "web/src/soft-ground.js",
+   "find": "const SIDEWAYS = .37,",
+   "replace": "const SIDEWAYS = 1,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "ground bears less what goes along it: a slab that is drawn sinks until it is borne again"
+   ]
+  },
+  {
+   "id": "ground-forgets-what-it-bore",
+   "issue": 14,
+   "why": "A cell that was pressed bears as if it had not been.",
+   "file": "web/src/soft-ground.js",
+   "find": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]) + sunk[c]; }",
+   "replace": "level[c] = bed[c] + Math.max(0, grains.h[c] + more[c]); }",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a crate that is let down goes as deep as its weight asks; one that is let go goes twice as deep, and both stay"
+   ]
+  },
+  {
+   "id": "grains-gone-under-a-body",
+   "issue": 14,
+   "why": "What a body takes the place of is not there any more.",
+   "file": "web/src/soft-ground.js",
+   "find": "if (round > 0) for (const c of rim) more[c] += round / rim.size;",
+   "replace": "",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a wheel that is drawn along sinks and holds back as a rigid wheel does on paper, and the ground keeps its volume"
+   ]
+  },
+  {
+   "id": "grains-in-the-way-weigh-nothing",
+   "issue": 14,
+   "why": "A body that comes fast is slowed as one that comes slowly.",
+   "file": "web/src/soft-ground.js",
+   "find": "R[o + TRY] = stir * into * dt;",
+   "replace": "R[o + TRY] = 0;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "balls let fall go as deep as in the laboratory, four sizes and three heights of them, and nothing was fitted"
+   ]
+  },
+  {
+   "id": "ground-keeps-what-it-stopped",
+   "issue": 14,
+   "why": "What slides against a body pushes it with nothing.",
+   "file": "web/src/soft-ground.js",
+   "find": "const push = [density * stopped[2 * c] * dt / period, 0,",
+   "replace": "const push = [0 * dt / period, 0,",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what slides against a crate pushes it on; behind a wall it does not"
+   ]
+  },
+  {
+   "id": "ground-never-closes",
+   "issue": 14,
+   "why": "A shaft stays open over what has gone under.",
+   "file": "web/src/soft-ground.js",
+   "find": "met[1] - at[1] < bed[c] + grains.h[c] + pressed[c] || met[0]",
+   "replace": "met[0]",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "grains close over what goes under them, and it is not borne less for that"
+   ]
+  },
+  {
+   "id": "ground-saved-without-its-hollows",
+   "issue": 14,
+   "why": "A state that is brought back has forgotten where it was pressed.",
+   "file": "web/src/soft-ground.js",
+   "find": "pressed: Array.from(pressed), stopped",
+   "replace": "pressed: Array.from(pressed, () => 0), stopped",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what one gets the other gives; the pair goes on from text to the last bit, and a World that refuses leaves the ground alone"
+   ]
+  },
+  {
+   "id": "skin-of-a-ball-that-does-not-bulge",
+   "issue": 14,
+   "why": "A ball is borne as if it were cut flat.",
+   "file": "web/src/skins.js",
+   "find": "const bend = radius * area * all / (4 * Math.PI), place",
+   "replace": "const bend = 0, place",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "what bears a ball is what the grains would weigh that are in its place, so many times (Kang and others 2018)"
+   ]
+  },
+  {
+   "id": "column-through-a-ball-of-another-size",
+   "issue": 14,
+   "why": "The columns through a solid are those of another one.",
+   "file": "web/src/skins.js",
+   "find": "root = f * f - dot(p, p) + shape.radius * shape.radius;",
+   "replace": "root = f * f - dot(p, p) + 1.05 * shape.radius * shape.radius;",
+   "tests": [
+    "test/soft-ground.test.mjs"
+   ],
+   "fails": [
+    "a solid is as large by the pieces of its skin as by the columns that go through it, however it is turned"
+   ]
+  },
+  {
+   "id": "ground-skin-over-a-bare-bed",
+   "issue": 14,
+   "why": "Ground is drawn where there is none.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "if (covered) if (",
+   "replace": "if (covered || true) if (",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
+  },
+  {
+   "id": "ground-skin-that-does-not-tell",
+   "issue": 14,
+   "why": "Whoever draws is not told that there are other triangles.",
+   "file": "web/presentation/ground-skin.js",
+   "find": "      return other;",
+   "replace": "      return false;",
+   "tests": [
+    "test/ground-skin.test.mjs"
+   ],
+   "fails": [
+    "where nothing lies on the bed nothing is drawn, and it is drawn again when something does"
+   ]
+  },
+  {
+   "id": "load-report-kept-rounded",
+   "issue": 178,
+   "why": "A report that was kept passes for what it failed for.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "export const written=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isFinite(value)?String(value):value,1);",
+   "replace": "export const written=report=>readable(report);",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
+  },
+  {
+   "id": "load-figure-that-is-no-number-not-told",
+   "issue": 178,
+   "why": "A figure that cannot be is taken for one that was not measured, once it was written.",
+   "file": "web/examples/load-budget/measure.mjs",
+   "find": "typeof value==='string'&&NO_NUMBER.test(value)?'invalid':typeof value!=='number'",
+   "replace": "typeof value!=='number'",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "a report that was kept is judged again as it was, to the last figure"
+   ]
+  },
+  {
+   "id": "load-threads-not-held-to-the-machine",
+   "issue": 178,
+   "why": "Worlds that wait for one another are within the budget of a server.",
+   "file": "web/examples/load-budget/profiles.mjs",
+   "find": "share: {2: .8, 4: .8}, beyond: {2: 1.5, 4: 1.5}, swell:",
+   "replace": "share: {2: .8, 4: .8}, swell:",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "worlds in threads of their own are to the bit what each is alone, whoever stops or throws beside them"
+   ]
+  },
+  {
+   "id": "bounds-by-the-longest-side",
+   "issue": 15,
+   "why": "A corner of what is turned inside something longer one way is not drawn: its sphere is carried as Three does, by the longest side of a matrix.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  return more > 1 + 1e-9 ? more : 1;",
+   "replace": "  return 1;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-of-many-by-the-longest-side",
+   "issue": 15,
+   "why": "The sphere round many of a mesh is that of its node, whatever that node is turned in.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  get boundingSphere() { const {all} = of(this); return all ? wide(this, all) : null; }",
+   "replace": "  get boundingSphere() { return of(this).all ?? null; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery",
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "bounds-pointer-in-a-ball-too-small",
+   "issue": 15,
+   "why": "A corner is drawn and no pointer finds it: Three looks for it in the ball of its geometry.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (sphere === this.geometry.boundingSphere) super.raycast(raycaster, intersects); else within(this.geometry, sphere, () => super.raycast(raycaster, intersects));",
+   "replace": "    if (sphere) super.raycast(raycaster, intersects);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-pointer-one-of-many",
+   "issue": 15,
+   "why": "Of many that a long node turns, a pointer finds none by its corner.",
+   "file": "web/src/figure-bounds.js",
+   "find": "    if (more === 1) { super.raycast(raycaster, intersects); return; }",
+   "replace": "    if (more) { super.raycast(raycaster, intersects); return; }",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "what is turned inside something longer one way than the other is in sight as far as it goes, and found there",
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "bounds-too-wide-for-anything",
+   "issue": 15,
+   "why": "Every sphere is ten times as wide as it is: nothing is left out of a picture.",
+   "file": "web/src/figure-bounds.js",
+   "find": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= more;",
+   "replace": "  const {wide: other} = of(mesh); other.copy(sphere).radius *= 10 * more;",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "no point is out of its sphere under nodes that stretch and turn one another, and the sphere is not much too wide"
+   ]
+  },
+  {
+   "id": "scene-nodes-in-the-ball-of-three",
+   "issue": 15,
+   "why": "The nodes of a scene are left out as Three does it, corner by corner.",
+   "file": "web/src/scene-v2.js",
+   "find": "visual=boundMeshes(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "replace": "visual=(spec.instances?createInstancedMesh(geometry,material,spec.instances):new Mesh(geometry,material));",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "scenery-in-the-ball-of-three",
+   "issue": 15,
+   "why": "A batch of scenery is left out as Three does it, corner by corner.",
+   "file": "web/src/three.js",
+   "find": "batch = boundMeshes(new InstancedMesh(first.geometry, first.material, group.length));",
+   "replace": "batch = new InstancedMesh(first.geometry, first.material, group.length);",
+   "tests": [
+    "test/figure-bounds.test.mjs"
+   ],
+   "fails": [
+    "so are the nodes of a scene, alone or many, those of an asset and a batch of scenery"
+   ]
+  },
+  {
+   "id": "scene-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "What is built without waiting goes on reading the document of who wrote it, and changes with it.",
+   "file": "web/src/scene-v2.js",
+   "find": "export const buildSceneV2=(document,options)=>build(detached(document,'scene'),options);",
+   "replace": "export const buildSceneV2=(document,options)=>build(document,options);",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "revisions-read-in-the-document-of-its-author",
+   "issue": 15,
+   "why": "A revision is held to a document that was written in since the scene was built.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "  scene = detached(scene, 'scene');\n",
+   "replace": "",
+   "tests": [
+    "test/asset-revisions.test.mjs"
+   ],
+   "fails": [
+    "what is shown stays that of the document as it was, awaited or not, whatever is written in it afterwards"
+   ]
+  },
+  {
+   "id": "caustics-without-half-floats",
+   "issue": 14,
+   "why": "Without half floats to draw in, the light of a clear body is followed into a picture that is not there.",
+   "file": "web/src/caustics.js",
+   "find": "if(!renderer.extensions.has('EXT_color_buffer_float')&&!renderer.extensions.has('EXT_color_buffer_half_float'))fail(",
+   "replace": "if(!renderer.extensions)fail(",
+   "tests": [
+    "test/clear-bodies.test.mjs"
+   ],
+   "fails": [
+    "a graphics processor that draws no half floats is refused by name, before anything of the scene is touched"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-comment",
+   "issue": 165,
+   "why": "A witness that was taken away still holds its line, by a comment that names it.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "text.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/(^|\\s)\\/\\/.*$/gm, '$1')",
+   "replace": "text",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a name that only a comment has, or another text, is declared by nobody"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-test-that-was-skipped",
+   "issue": 165,
+   "why": "A test that was skipped counts as one that was run and held.",
+   "file": "scripts/witness.mjs",
+   "find": "data.skip !== undefined || data.todo !== undefined ? 'skipped' : 'held'",
+   "replace": "'held'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "a test, a script and a crate each tell what became of them, and nobody does who was not asked"
+   ]
+  },
+  {
+   "id": "capability-shown-by-a-script-that-failed",
+   "issue": 165,
+   "why": "A script that said its line, and then failed, holds up its capability.",
+   "file": "scripts/check-capabilities.mjs",
+   "find": "code === 0 && said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "replace": "said.includes(name) ? 'held' : code === 0 ? 'skipped' : 'failed'",
+   "tests": [
+    "../scripts/check-capabilities.test.mjs"
+   ],
+   "fails": [
+    "what was run tells for itself: held, failed or not there, and what was skipped was not run"
+   ]
+  },
+  {
+   "id": "gathered-light-across-an-edge",
+   "issue": 364,
+   "why": "A beam whose corners came by different faces is one, spread between them.",
+   "file": "web/src/caustics.js",
+   "find": "  if (dot(cbUnfold(p.xy), cbUnfold(q.xy)) <= .94 || dot(cbUnfold(p.zw), cbUnfold(q.zw)) <= .94) return false;\n",
+   "replace": "",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=traced"
+   ],
+   "fails": [
+    "glass-held: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-on-the-floor-around",
+   "issue": 14,
+   "why": "What falls away from a clear body falls on the plane of the floor around it, whatever is there.",
+   "file": "web/src/caustics.js",
+   "find": "      met = cbFall(here, bent, plane);",
+   "replace": "      met = cbGroundMeet(here, bent, at, look); cbPlane((cbMap * vec4(here + bent * max(met, 0.), 1.)).xy, plane);",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-between-two-floors",
+   "issue": 14,
+   "why": "A beam whose corners fall on two floors is spread over what is between them.",
+   "file": "web/src/caustics.js",
+   "find": "  return min(abs(down - dot(p.zw, way)), abs(down - dot(q.zw, way))) < .3 * length(way) + 1e-3 * cbReach.z;",
+   "replace": "  return true;",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "gathered-light-seen-from-close-only",
+   "issue": 14,
+   "why": "What the lamp sees far from the bodies is that of the edge of the picture around them.",
+   "file": "web/src/caustics.js",
+   "find": "bool cbFine(vec2 p) { return max(abs(p.x), abs(p.y)) < 1. - 3. / cbSize; }",
+   "replace": "bool cbFine(vec2 p) { return true; }",
+   "command": [
+    "node",
+    "scripts/liquid-light-browser.mjs",
+    "--only=fallen",
+    "--light=followed"
+   ],
+   "fails": [
+    "glass-over-floors: {\"frame\""
+   ]
+  },
+  {
+   "id": "weights-cut-another-way-than-places",
+   "issue": 374,
+   "why": "What a point carries is cut by its middles where its place is smoothed: a figure bends beside its bones.",
+   "file": "crates/mesh-edit/src/lib.rs",
+   "find": "            out.push(match (self.scheme, edge.second_opposite) {",
+   "replace": "            out.push(match (if N == 3 { self.scheme } else { Scheme::Middle }, edge.second_opposite) {",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "what_points_carry_is_cut_as_their_places_are"
+   ]
+  },
+  {
+   "id": "weights-from-the-back-of-another-face",
+   "issue": 374,
+   "why": "A point takes its bones from the nearest face, even one that looks the other way: two fingers that touch are one.",
+   "file": "crates/mesh-edit/src/poly/transfer.rs",
+   "find": "                    .nearest(p, Some(normal).filter(|n| *n != [0.0; 3]))\n                    .or_else(|| faces.nearest(p, None))?;",
+   "replace": "                    .nearest(p, None)?;\n                let _ = normal;",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "attributes"
+   ],
+   "fails": [
+    "nothing_is_taken_from_a_face_that_looks_the_other_way"
+   ]
+  },
+  {
+   "id": "numbers-read-in-a-hurry",
+   "issue": 374,
+   "why": "A number that the editor wrote is read by it as another one, by its last digit.",
+   "file": "crates/mesh-edit/Cargo.toml",
+   "find": "serde_json = { version = \"1\", features = [\"float_roundtrip\"] }",
+   "replace": "serde_json = \"1\"",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "-p",
+    "this-3d-mesh-edit",
+    "--test",
+    "wire"
+   ],
+   "fails": [
+    "a_number_that_the_editor_was_told_is_told_again_as_it_was"
+   ]
+  },
+  {
+   "id": "figure-with-the-first-four-bones",
+   "issue": 374,
+   "why": "A point keeps four of its bones, and not those that weigh the most.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    else found.sort(([i, v], [j, w]) => w - v || i - j);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-lighter-than-one",
+   "issue": 374,
+   "why": "What is left of the bones of a point does not weigh one together: it shrinks towards the origin.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "weights[4 * point + k] = w / whole;",
+   "replace": "weights[4 * point + k] = w;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a point goes with the four bones that weigh the most, which weigh one together, and what it loses is told"
+   ]
+  },
+  {
+   "id": "figure-open-at-its-seams",
+   "issue": 374,
+   "why": "Points that a file has twice stay two: a figure opens where its texture or its material changes.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "      for (const [p, q] of ends) join(3 * one.f + p, 3 * other.f + q);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "its parts and the seams of its texture stay closed however it bends, cut, stroked or made coarser"
+   ]
+  },
+  {
+   "id": "motion-whatever-the-rest",
+   "issue": 374,
+   "why": "A figure whose bones rest elsewhere takes the place of another.",
+   "file": "web/src/asset-motion.js",
+   "find": "    if (!rest.every((v, k) => Math.abs(v - other.rest[k]) <= ALIKE)) fail(`${name} does not rest where it did`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "motion-by-the-names-of-its-clips",
+   "issue": 374,
+   "why": "Two clips of one name are one, whatever they do.",
+   "file": "web/src/asset-motion.js",
+   "find": "        if (!a.every((v, k) => Math.abs(v - sign * b[k]) <= ALIKE)) fail(`clip ${name} has ${track} elsewhere at ${Number(time.toFixed(4))} s`);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "what would not stand the same way is refused by name before it is decoded, and nothing has moved"
+   ]
+  },
+  {
+   "id": "revision-that-starts-again",
+   "issue": 374,
+   "why": "A figure that is replaced stands as it rests until its animator is asked again.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (change.moving) stand(shown, root, clips);\n",
+   "replace": "",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "who moves a node has to be told, and what stands still by itself keeps the pose that it was given"
+   ]
+  },
+  {
+   "id": "revision-that-leaves-its-animator",
+   "issue": 374,
+   "why": "The animator of a figure that was replaced goes on moving the one that is gone.",
+   "file": "web/presentation/asset-revisions.js",
+   "find": "        if (prepared) back.prepared.set(node, movers.get(node).moveTo(prepared));\n",
+   "replace": "        if (prepared) back.prepared.set(node, prepared);\n",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "animator-that-forgets-its-fade",
+   "issue": 374,
+   "why": "An animator that goes to another root ends the fade that it was in.",
+   "file": "web/src/asset-animation.js",
+   "find": "      if (fade) fade = {...fade, from: carried(fade.from),",
+   "replace": "      if (fade) fade = false && {...fade, from: carried(fade.from),",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "replaced between two ticks, a figure goes on where it was, whoever moves it; undone, it is the one of before and goes on still"
+   ]
+  },
+  {
+   "id": "level-that-plays-another-clip",
+   "issue": 374,
+   "why": "A catalogue takes for a level of a figure one that moves in another way.",
+   "file": "web/src/asset-catalog.js",
+   "find": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&!still)for(const {asset} of lod.levels){",
+   "replace": "  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&still===null)for(const {asset} of lod.levels){",
+   "tests": [
+    "test/figure-revisions.test.mjs"
+   ],
+   "fails": [
+    "a level of a figure that moves is one that moves as it does, or its catalogue is refused"
+   ]
+  },
+  {
+   "id": "sculptor-with-a-level-nobody-looked-at",
+   "issue": 374,
+   "why": "A level that is neither cut nor stroked is held to no limit.",
+   "file": "web/authoring/sculpt.js",
+   "find": "    if (!ops.length) await run([{op: 'transform', translate: [0, 0, 0]}], root, true);\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a level that is neither cut nor stroked is held to the limits as any other"
+   ]
+  },
+  {
+   "id": "press-where-it-is-seen",
+   "issue": 374,
+   "why": "A press on a figure that has moved is a stroke where it is seen, and not where its file has it.",
+   "file": "web/examples/moving-figure/play.mjs",
+   "find": "    place.addScaledVector(corner.fromBufferAttribute(position, vertex), share);",
+   "replace": "    place.addScaledVector(mesh.getVertexPosition(vertex, corner), share);",
+   "tests": [
+    "test/moving-figure.test.mjs"
+   ],
+   "fails": [
+    "a place that is pressed on a figure that has moved is where its file has it, and so is the way of a pull"
+   ]
+  },
+  {
+   "id": "budget-sleep-told-by-the-last",
+   "issue": 178,
+   "why": "What the frame after a sleep takes is that of the last sleep.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "{...middleOf(slept), first",
+   "replace": "{...slept.at(-1), first",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "budget-rush-once-forgiven",
+   "issue": 178,
+   "why": "A page that ran after its time once in three sleeps passes.",
+   "file": "web/examples/load-budget/plan.mjs",
+   "find": "first: worst('first'), rush: worst('rush'), ",
+   "replace": "",
+   "tests": [
+    "test/load-budget.test.mjs"
+   ],
+   "fails": [
+    "the one frame that follows a sleep is told by the middle one of three sleeps, and what has to hold every time by the worst"
+   ]
+  },
+  {
+   "id": "figure-clip-cut-at-its-last-key",
+   "issue": 374,
+   "why": "A clip that is held after its last key ends with it in the file.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (keys.at(-1).tick < length) keys.push({...keys.at(-1), tick: length});\n",
+   "replace": "",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a clip lasts as long as it is said to, with its last pose held, and has a key wherever it was given one"
+   ]
+  },
+  {
+   "id": "stroke-that-its-host-still-holds",
+   "issue": 209,
+   "why": "A stroke changes once it is made, as its host changes the object that it gave.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  return detached(value, 'stroke');\n}",
+   "replace": "  return value;\n}",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a journal makes the same figure again, at any level, from the same source and no other"
+   ]
+  },
+  {
+   "id": "sculptor-with-the-list-of-its-caller",
+   "issue": 374,
+   "why": "What a caller does with its own list of levels changes what an undo makes.",
+   "file": "web/authoring/sculpt.js",
+   "find": "  ({levels, limits, journal} = detached({levels, limits, journal}, 'options of a sculptor'));\n",
+   "replace": "",
+   "tests": [
+    "test/sculpt.test.mjs"
+   ],
+   "fails": [
+    "a figure stays at the levels and within the limits that it was opened with, whatever becomes of what said them"
+   ]
+  },
+  {
+   "id": "figure-of-few-faces",
+   "issue": 374,
+   "why": "The parts of a figure are counted with as many arguments as it has faces.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "const slots = (Array.isArray(mesh?.faces) ? mesh.faces : []).reduce((most, face) => Number.isInteger(face?.material) ? Math.max(most, face.material) : most, 0) + 1;",
+   "replace": "const slots = Math.max(0, ...(Array.isArray(mesh?.faces) ? mesh.faces : []).map(face => Number.isInteger(face?.material) ? face.material : 0)) + 1;",
+   "tests": [
+    "test/figure-asset.test.mjs"
+   ],
+   "fails": [
+    "a figure of as many triangles as an asset may have is made, taken apart and put together"
+   ]
+  },
+  {
+   "id": "figure-coordinates-looked-at-too-late",
+   "issue": 374,
+   "why": "The texture coordinates of a figure are read before anybody looked whether they are any.",
+   "file": "web/authoring/figure-asset.js",
+   "find": "    if (uv !== undefined && !(Array.isArray(uv) && uv.length === 3 && uv.every(pair => tuple(pair, 2)))) fail(`${name}: texture coordinates are two numbers a corner`);\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "the surface of a figure: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "journal-copied-without-end",
+   "issue": 15,
+   "why": "A journal that is in itself without end is copied until the stack is gone.",
+   "file": "web/src/world-journal.js",
+   "find": "  journal=detached(journal,'journal');\n",
+   "replace": "  journal=structuredClone(journal);\n",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a journal: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "story-read-without-end",
+   "issue": 15,
+   "why": "A story that is in itself without end is said back until the stack is gone.",
+   "file": "web/src/narrative.js",
+   "find": "  source=detached(source,'story');\n",
+   "replace": "",
+   "tests": [
+    "test/malformed-input.test.mjs"
+   ],
+   "fails": [
+    "a story: taken as it is, and refused by somebody who looked when it is not"
+   ]
+  },
+  {
+   "id": "script-that-nobody-read",
+   "issue": 165,
+   "why": "A script that only a browser runs declares a name twice, and is no script.",
+   "file": "web/scripts/open-country-browser.mjs",
+   "find": "const {memory} = report, [first] = memory,",
+   "replace": "const {memory} = report, [first] = memory, first = memory[0],",
+   "tests": [
+    "test/scripts-parse.test.mjs"
+   ],
+   "fails": [
+    "every module of the package, of its examples and of its scripts reads as one, whoever runs it"
    ]
   }
  ]

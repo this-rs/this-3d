@@ -1,7 +1,7 @@
 // Terrain tiles in the physics world: static height fields a host adds,
 // replaces and removes by ID after the world was created.
 import test from 'node:test';
-import {deepEqual, equal, ok, throws} from 'node:assert/strict';
+import {deepEqual, equal, ok, rejects, throws} from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {PhysicsWorld, advanceFrame} from '@this-rs/3d';
 import {createTerrainTiles} from '@this-rs/3d/terrain';
@@ -249,9 +249,10 @@ test('tiles survive a checkpoint with their IDs', async () => {
   equal(restored.removeTerrainTile('a'), true);
   settle(restored, 60);
   ok(restored.getRigidPose('ball').position[1] < 0);
-  // A checkpoint written before tiles existed has no list: it restores with none.
-  const {terrainTiles, ...older} = physics.checkpoint();
-  const plain = await PhysicsWorld.restore(older, {groundHeight: () => -1e9});
+  // One of this build that lost its list is damaged. One written before tiles existed has none, and no seal either: it restores with none.
+  const {terrainTiles, ...lost} = physics.checkpoint(), {seal, ...older} = {...lost, producer: lost.producer.replace(/[0-9a-f]{64}$/, '0'.repeat(64))};
+  await rejects(PhysicsWorld.restore(lost, {groundHeight: () => -1e9}), /Damaged physics checkpoint/);
+  const plain = await PhysicsWorld.restore(older, {groundHeight: () => -1e9}, {checkpointMigration: 'accept-physics-change'});
   equal(plain.terrainTileCount, 0);
   for (const world of [physics, restored, plain]) world.dispose();
 });

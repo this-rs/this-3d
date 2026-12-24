@@ -1,9 +1,14 @@
 name: Liquid slab pressure qualification
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   push:
+    branches: [main]
     paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_pressure.rs', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-pressure.yml']
   pull_request:
     paths: ['src/fluid3d.rs', 'src/fluid3d/**', 'tests/fluid3d_liquid_pressure.rs', 'Cargo.toml', 'Cargo.lock', '.github/workflows/liquid-pressure.yml']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

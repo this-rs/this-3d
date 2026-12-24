@@ -17,7 +17,7 @@ const fresh=async(t,document=yard)=>{const world=await createWorld(document);t.a
 const sphere={kind:'sphere',radius:.2}, padShape={kind:'box',halfExtents:[.5,.25,.5]};
 const bouncy=[{kind:'setBody',id:'ball',body:{mode:'dynamic',shape:sphere,restitution:.8}},
   {kind:'setBody',id:'pad',body:{mode:'fixed',shape:padShape,restitution:.8}}];
-const everything={entities:true,contacts:true,resources:true,
+const everything={entities:true,bounds:true,contacts:true,joints:true,resources:true,
   probes:[{id:'down',kind:'raycast',query:{origin:[0,5,0],direction:[0,-1,0],maxDistance:10}},
     {id:'near the ball',kind:'overlapSphere',query:{center:[3,.7,0],radius:.5}}]};
 

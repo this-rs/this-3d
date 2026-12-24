@@ -14,12 +14,13 @@ import {validateSceneV2} from './scene-schema.js';
 import {buildSceneV2} from './scene-v2.js';
 import {lawOf, mapsOf} from './sky-maps.js';
 import {skyOf} from './sky.js';
+import {detached} from './detached.js';
 
 const FACETS = 16;
 
 /** Admits what this path draws, which is what the tracer draws but for the light that clear bodies gather, and detaches it. `assets` are those that its nodes show, if they do (`prepareSceneAssets`). */
 export function validateGpuOpticsScene(source, {assets} = {}) {
-  const scene = validateSceneV2(structuredClone(source), {assetCatalog: catalogOf(assets)}), materials = new Map((scene.materials ?? []).map(m => [m.id, m]));
+  const scene = validateSceneV2(detached(source, 'scene'), {assetCatalog: catalogOf(assets)}), materials = new Map((scene.materials ?? []).map(m => [m.id, m]));
   if (scene.lights?.some(light => light.shadow?.caustics)) throw new TypeError('GPU optics does not gather the light of clear bodies: shadow.caustics is for the Rust tracer and for Three');
   for (const {id, primitive, mesh, material} of scene.nodes) {
     if (materials.get(material ?? mesh?.material)?.transmission > 0 && ['plane', 'quad'].includes(primitive?.kind)) throw new TypeError(`Glass requires a closed primitive: node ${id}`);

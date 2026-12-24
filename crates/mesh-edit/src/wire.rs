@@ -68,9 +68,12 @@ struct MeshDocument {
     /// One RGBA colour per vertex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     colors: Option<Vec<[f64; 4]>>,
-    /// Named per-vertex weights.
+    /// Named per-vertex weights: those of a skeleton have the names of its bones.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     groups: std::collections::BTreeMap<String, Vec<f64>>,
+    /// Named shapes: how far each vertex goes when one weighs one.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    shapes: std::collections::BTreeMap<String, Vec<[f64; 3]>>,
     /// Frozen shading normals, one per face corner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     normals: Option<Vec<Vec<[f64; 3]>>>,
@@ -131,8 +134,9 @@ fn to_poly(doc: MeshDocument) -> Result<Maillage, String> {
     let (v, f) = (m.positions.len(), m.faces.len());
     if doc.colors.as_ref().is_some_and(|c| c.len() != v)
         || doc.groups.values().any(|g| g.len() != v)
+        || doc.shapes.values().any(|s| s.len() != v)
     {
-        return Err("colors and groups need one value per vertex".into());
+        return Err("colors, groups and shapes need one value per vertex".into());
     }
     if doc.normals.as_ref().is_some_and(|n| {
         n.len() != f
@@ -145,6 +149,7 @@ fn to_poly(doc: MeshDocument) -> Result<Maillage, String> {
     m.attrs = poly::attrs::Attributes {
         colors: doc.colors,
         groups: doc.groups,
+        shapes: doc.shapes,
         normals: doc.normals,
     };
     Ok(m)
@@ -170,6 +175,7 @@ fn from_poly(m: Maillage) -> MeshDocument {
             .collect(),
         colors: m.attrs.colors,
         groups: m.attrs.groups,
+        shapes: m.attrs.shapes,
         normals: m.attrs.normals,
     }
 }

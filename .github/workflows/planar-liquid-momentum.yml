@@ -1,6 +1,8 @@
 name: Experimental planar liquid momentum
+# A branch is run by its pull request, once for a commit, and no longer when another commit has come; each commit of main is.
 on:
   push:
+    branches: [main]
     paths:
       - 'experimental/planar-liquid-momentum/**'
       - '.github/workflows/planar-liquid-momentum.yml'
@@ -8,6 +10,9 @@ on:
     paths:
       - 'experimental/planar-liquid-momentum/**'
       - '.github/workflows/planar-liquid-momentum.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

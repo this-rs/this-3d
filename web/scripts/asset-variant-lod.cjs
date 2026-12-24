@@ -84,6 +84,7 @@ async function main(){
     assert.match(await page.getByRole('status').textContent(),/gate-detail: 144/);
     console.log(JSON.stringify({version:browser.version(),frames,blockedTicks:result.blocked,
       pose:result.pose,networkRequests:loadRequests.length}));
+    console.log('Levels of an asset, by its pixels: OK');
   }finally{await browser?.close();server.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

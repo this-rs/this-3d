@@ -6,7 +6,16 @@ const isNamed=value=>typeof value==='string'&&value.trim().length>0;
 const isDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
 // A slope may go down. Nothing else that is measured here can be less than nothing.
 const SLOPES=new Set(['heapGrowthPerCycle','cycles.heapGrowth','cycles.residentGrowth','cycles.wasmGrowth','cycles.objectsGrowth','cycles.bufferGrowth']);
-const amiss=(value,path)=>typeof value!=='number'?'not-measured':!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null;
+const NO_NUMBER=/^(?:NaN|-?Infinity)$/;
+const amiss=(value,path)=>typeof value==='string'&&NO_NUMBER.test(value)?'invalid':typeof value!=='number'?'not-measured':!Number.isFinite(value)||value<0&&!SLOPES.has(path)?'invalid':null;
+
+/**
+ * A report as text. The one that is kept has every figure as it was, so that whoever holds it to the same limits finds the same:
+ * 1.5004 for a limit of 1.5 is over it, and 1.5 is not. What is no number is told by its name, which JSON has none for.
+ */
+export const written=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isFinite(value)?String(value):value,1);
+/** The same for whoever reads it, to three places: nothing is to be judged by it. */
+export const readable=report=>JSON.stringify(report,(_,value)=>typeof value==='number'&&!Number.isInteger(value)?Math.round(1000*value)/1000:value,1);
 
 /** What a checkpoint weighs: its bytes as they are, the rest of it as text. Written as text, a byte would weigh ten. */
 export function weigh(checkpoint){
@@ -152,7 +161,7 @@ export function judge(report,{name,hardware,fixedAt,budget},{matches=false}={}){
     closest:checks.filter(({verdict})=>verdict==='within').map(({path,limit,value})=>({path,limit,value,share:limit?value/limit:0})).sort((a,b)=>b.share-a.share).slice(0,8)};
 }
 // What each fault is made to exceed: a gate that fails for something else has not seen it.
-const FAULTS={slow:/^(?:bodies|rigs|cells|worlds)\.[124]\.(?:tick|work)\.p(?:95|99)$/,kept:/^cycles\.(?:worlds|objectsGrowth|bufferGrowth|left\.(?:buffers|textures|programs|vertexArrays|bufferBytes))$/};
+const FAULTS={waiting:/^parallel\.share\.[24]$/,slow:/^(?:bodies|rigs|cells|worlds)\.[124]\.(?:tick|work)\.p(?:95|99)$/,kept:/^cycles\.(?:worlds|objectsGrowth|bufferGrowth|left\.(?:buffers|textures|programs|vertexArrays|bufferBytes))$/};
 /**
  * With what a command ends: 0 once each profile passes, 1 when one fails, 2 when one is not qualified, for want of a figure or
  * of the machine that it names. `elsewhere` looks for a failure alone, on whatever machine, and claims nothing. Without a

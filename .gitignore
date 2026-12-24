@@ -1,3 +1,7 @@
 /web/build/
 /web/node_modules/
 /target/
+/witnesses/
+/witnesses.json
+/pictures/
+/held/

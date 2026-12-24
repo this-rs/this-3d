@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {captureOpticsScene, mountThreeOptics} from '@this-rs/3d/optics/three';
 import {validateGpuOpticsScene} from '@this-rs/3d/optics/gpu';
-import {BoxGeometry, Group, MeshBasicMaterial, type DirectionalLight, type Object3D, type WebGLRenderer} from 'three';
+import {Bone, BoxGeometry, BufferAttribute, Group, MeshBasicMaterial, Skeleton, SkinnedMesh, Vector3, type DirectionalLight, type Object3D, type WebGLRenderer} from 'three';
 import {createTileStage} from '@this-rs/3d/cell-three';
 import {createLatticeView, type LatticeView} from '@this-rs/3d/lattice-three';
 import {createSpringLattice, ropeLattice} from '@this-rs/3d/spring-lattice';
@@ -15,7 +15,7 @@ import {createAssetCatalog} from '@this-rs/3d/assets';
 import {expandGlb, GLB_EXPANDED, type GlbExpandReport} from '@this-rs/3d/glb-expand';
 import {importGlb, type GlbImportReport} from '@this-rs/3d/glb-import';
 import {createHash} from 'node:crypto';
-import {createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
+import {boundMeshes, createScenePickRegistry, pickSceneObject, projectScenePoint, rayFromClientPoint, type SceneProjection, type SceneClientRay} from '@this-rs/3d/three';
 
 const model=validateGpuOpticsScene({version:'2', nodes:[{id:'bead',primitive:{kind:'sphere'}}]});
 const qualityView=buildSceneV2(model,{quality:'high'});
@@ -54,6 +54,20 @@ try {
   assert.equal(pickSceneObject(view.camera, registry, pointer), null);
 } finally {
   view.dispose();
+}
+{
+  // A figure of the host's own, that its bone takes three metres away: it is looked for there.
+  const shape = new BoxGeometry(1, 1, 1), points = shape.getAttribute('position').count, bone = new Bone();
+  shape.setAttribute('skinIndex', new BufferAttribute(new Uint8Array(4 * points), 4));
+  shape.setAttribute('skinWeight', new BufferAttribute(Float32Array.from({length: 4 * points}, (_, k) => k % 4 ? 0 : 1), 4));
+  const figure = new SkinnedMesh(shape, new MeshBasicMaterial()), place = new Group().add(figure, bone);
+  figure.bind(new Skeleton([bone]));
+  const bound: Group = boundMeshes(place);
+  assert.equal(bound, place);
+  for (const away of [0, 3]) {
+    bone.position.x = away; place.updateMatrixWorld(true);
+    assert.ok(figure.boundingSphere && figure.boundingSphere.center.distanceTo(new Vector3(away, 0, 0)) < 1e-6);
+  }
 }
 {
   // A scene that shares fewer particles than its emitters ask for.

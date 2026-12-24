@@ -179,6 +179,47 @@ fn attributes_round_trip_through_the_document() {
     again["mesh"] = bad;
     assert!(run(&again).unwrap_err().contains("one value per vertex"));
 }
+/// The text itself is looked for: a reader that is one unit off in the last place would excuse itself.
+#[test]
+fn a_number_that_the_editor_was_told_is_told_again_as_it_was() {
+    let mut seed = 9_u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    // One triangle under the brush, and two hundred beyond its reach.
+    let mut positions = vec![[0.; 3], [0.1, 0., 0.], [0., 0.1, 0.]];
+    positions.extend((0..600).map(|_| [5. + next(), next(), next()]));
+    let faces: Vec<_> = (0..201)
+        .map(|k| json!({"vertices": [3 * k, 3 * k + 1, 3 * k + 2]}))
+        .collect();
+    let weights: Vec<f64> = positions.iter().map(|_| next()).collect();
+    let told: Vec<String> = positions[3..]
+        .iter()
+        .flatten()
+        .chain(&weights)
+        .map(f64::to_string)
+        .collect();
+    let request = json!({
+        "version": 1,
+        "mesh": {"positions": positions, "faces": faces, "groups": {"bone": weights}},
+        "operation": {"kind": "apply_stack", "ops": [
+            {"op": "sculpt", "brush": "grab", "center": [0, 0, 0], "radius": 1, "strength": 0.1, "direction": [0, 0, 1]},
+        ]},
+    });
+    let out = String::from_utf8(edit_mesh_json(&serde_json::to_vec(&request).unwrap()).unwrap());
+    let out = out.unwrap();
+    let said: std::collections::HashSet<_> = out.split([',', '[', ']']).collect();
+    let lost: Vec<_> = told.iter().filter(|v| !said.contains(v.as_str())).collect();
+    assert!(
+        lost.is_empty(),
+        "{} of {}: {lost:?}",
+        lost.len(),
+        told.len()
+    );
+}
 #[test]
 fn the_operation_catalogue_is_served_by_the_engine() {
     let out = run(&json!({"version": 1, "operation": {"kind": "operations"}})).unwrap();
@@ -188,7 +229,7 @@ fn the_operation_catalogue_is_served_by_the_engine() {
         .iter()
         .map(|o| o["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 54);
+    assert_eq!(names.len(), 55);
     for n in [
         "box",
         "boolean",
@@ -202,6 +243,7 @@ fn the_operation_catalogue_is_served_by_the_engine() {
         "paint",
         "normals",
         "symmetrize",
+        "transfer",
     ] {
         assert!(names.contains(&n), "{n}");
     }

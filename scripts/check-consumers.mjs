@@ -38,8 +38,10 @@ try{
   npmConsumer('tools-consumer',[tarball],{headless:true});
   npmConsumer('country-consumer',[tarball],{headless:true});
   npmConsumer('lattice-consumer',[tarball],{headless:true});
+  npmConsumer('ground-consumer',[tarball],{headless:true});
   npmConsumer('liquids-consumer',[tarball],{headless:true});
   npmConsumer('visual-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
+  npmConsumer('figure-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
   npmConsumer('capabilities-consumer',[tarball,'three@0.183.2','@types/three@0.183.1']);
   // Every entry opens from where it was installed, with the names that it declares; without Three, all but those that draw.
   for(const name of ['headless-consumer','capabilities-consumer']){

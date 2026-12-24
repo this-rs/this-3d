@@ -1,5 +1,6 @@
 /** Host-only, network-free GLB profile. See Khronos' glTF 2.0 binary format. */
 import {declared,levelsAreThere,measureAsset} from './asset-card.js';
+import {motionOf,requireSameMotion} from './asset-motion.js';
 export {assetLevels,placeAsset} from './asset-card.js';
 
 export const ASSET_LIMITS=Object.freeze({
@@ -311,6 +312,7 @@ function inspect(bytes,limits,allowMorph){
       fail('clips must be named and unique');
     names.add(animation.name);
     const samplers=list(animation.samplers,256,'animation samplers');
+    if(!list(animation.channels,256,'animation channels').length)fail('a clip that moves nothing');
     for(const channel of list(animation.channels,256,'animation channels')){
       const s=item(samplers,channel?.sampler,'animation sampler');
       const a=item(accessors,s?.input,'animation input'), b=item(accessors,s?.output,'animation output');
@@ -370,6 +372,12 @@ export async function createAssetCatalog(records,limits={},profile){
     assets.set(id,{owned,metadata:{id,sha256,license,provenance,...statistics,...declared(id,{collider,lod})}});
   }
   levelsAreThere(new Map([...assets].map(([id,{metadata}])=>[id,metadata])));
+  // What stands for one that moves is to move as it does: from further away it is the same play.
+  const motion=id=>motionOf(assets.get(id).owned.slice().buffer);
+  for(const [id,{metadata:{still,lod}}] of assets)if(lod&&!still)for(const {asset} of lod.levels){
+    try{requireSameMotion(motion(id),motion(asset));}
+    catch(error){fail('levels of '+id+': '+asset+' does not move as it does: '+error.message.replace(/^asset motion: /,''));}
+  }
   const catalog=Object.freeze({
     list:()=>[...assets.values()].map(({metadata:{id,clips}})=>({id,clips:[...clips]})),
     metadata(id){const entry=assets.get(id);return entry?structuredClone(entry.metadata):undefined;},

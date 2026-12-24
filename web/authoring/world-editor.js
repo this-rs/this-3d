@@ -4,6 +4,7 @@
 // `createWorld` applies, without creating any physics.
 import {SCENE_TABLE} from '../src/scene-table.js';
 import {quaternion,validateWorldDocument} from '../src/world-document.js';
+import {detached} from '../src/detached.js';
 
 export const MAX_COMMANDS=256, MAX_HISTORY=64, MAX_DIAGNOSES=64;
 const TRANSFORM=['position','rotation','quaternion','scale'];
@@ -19,6 +20,8 @@ const freeze=value=>{
   return value;
 };
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// Far more than any document has. Beyond, whoever reads it would run out of stack.
+const MAX_DEPTH=32, deeper=(value,most)=>value!==null&&typeof value==='object'&&!ArrayBuffer.isView(value)&&(most<0||Object.values(value).some(inner=>deeper(inner,most-1)));
 
 // --- transforms: 3 × 3 matrices by column, and where a node stands in the world
 const turn=([x,y,z,w])=>{
@@ -374,7 +377,7 @@ export function createWorldEditor(source,options={}){
   const {assetCatalog,historyLimit=32}=options;
   if(!Number.isInteger(historyLimit)||historyLimit<1||historyLimit>MAX_HISTORY)throw new RangeError('world edit: history limit must be 1 to '+MAX_HISTORY);
   validateWorldDocument(source,{assetCatalog});
-  let current=freeze(structuredClone(source)), revision=0;
+  let current=freeze(detached(source,'world document')), revision=0;
   const undone=[], redone=[];
 
   // These commands on a copy of the document: the faults of the commands
@@ -404,6 +407,7 @@ export function createWorldEditor(source,options={}){
     // A command is read once, as data: a getter or a value that cannot be cloned is a fault of the batch.
     try{input=structuredClone(commands);}
     catch{return refused('commands','commands must be plain data');}
+    if(deeper(input,MAX_DEPTH))return refused('commands','commands are nested in one another more than '+MAX_DEPTH+' times');
     const {draft,findings,refusal}=attempt(input,input.keys());
     if(refusal){
       // The same words about the same thing: that refusal, and not another one a part of the batch would meet.

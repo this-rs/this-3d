@@ -78,6 +78,7 @@ async function main(){
     console.log(JSON.stringify({version:browser.version(),blocked:result.blocked,walker:result.walker,
       warmPixels:result.frames.map(({red,yellow,centroid})=>({red,yellow,centroid})),
       embeddedBlobRequests:loadRequests.length,externalRequests:denied.length}));
+    console.log('Assets of a catalogue, and nothing asked of the network: OK');
   }finally{await browser?.close();server.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

@@ -8,6 +8,7 @@ import {placedShape,shapeDistance} from './convex-distance.js';
 import {indexMesh} from './mesh-index.js';
 import {MOTION_STEP} from './motion.js';
 import {digest} from './digest.js';
+import {cosine,sine} from './portable-math.js';
 import {basinSide,waterOnLattice} from './water-sides.js';
 
 const fail=message=>{throw new RangeError('lattice world: '+message);};
@@ -28,7 +29,7 @@ const back=([x,y,z,w],v)=>turned([-x,-y,-z,w],v);
 const spun=(q,spin,t)=>{
   const rate=size(spin);
   if(rate===0)return q;
-  const half=rate*t/2, s=Math.sin(half)/rate, [a,b,c,d]=[spin[0]*s,spin[1]*s,spin[2]*s,Math.cos(half)], [x,y,z,w]=q;
+  const half=rate*t/2, s=sine(half)/rate, [a,b,c,d]=[spin[0]*s,spin[1]*s,spin[2]*s,cosine(half)], [x,y,z,w]=q;
   return [d*x+a*w+b*z-c*y,d*y-a*z+b*w+c*x,d*z+a*y-b*x+c*w,d*w-a*x-b*y-c*z];
 };
 const STILL=Object.freeze([0,0,0]), conjugate=([x,y,z,w])=>[-x,-y,-z,w], product=([ax,ay,az,aw],[bx,by,bz,bw])=>[aw*bx+ax*bw+ay*bz-az*by,aw*by-ax*bz+ay*bw+az*bx,aw*bz+ax*by-ay*bx+az*bw,aw*bw-ax*bx-ay*by-az*bz];
@@ -125,12 +126,13 @@ const lasting=(a,b)=>dot(a,b)>0?dot(a,a)<dot(b,b)?a:b:STILL;
  * a channel of its own. `given` holds the `commands` of the actors and the `options` of the step.
  *
  * With `turns: false` it exchanges momentum alone, and every push is at a centre of mass. `gives` names other quantities
- * that its bodies give off or take in, and that it keeps no account of.
+ * that its bodies give off or take in, and that it keeps no account of. With `foretold`, what the host pushes a body with in a
+ * step is known from the start of it, and is not guessed from what became of the body in the step before.
  */
 export function worldSide(world,options={}){
-  only(options,['id','pace','turns','gives'],'world side options');
-  const {id='world',pace=1,turns=true,gives=[]}=options, period=MOTION_STEP, fine=period/pace;
-  if(typeof id!=='string'||!int(pace,1,64)||typeof turns!=='boolean'||!Array.isArray(gives)||!gives.every(name=>typeof name==='string'))fail('invalid world side options');
+  only(options,['id','pace','turns','gives','foretold'],'world side options');
+  const {id='world',pace=1,turns=true,gives=[],foretold=false}=options, period=MOTION_STEP, fine=period/pace;
+  if(typeof id!=='string'||!int(pace,1,64)||typeof turns!=='boolean'||typeof foretold!=='boolean'||!Array.isArray(gives)||!gives.every(name=>typeof name==='string'))fail('invalid world side options');
   // So many times as far as at its new speed does a push take a body in the tick in which it comes, that it may be at the
   // end where the World will have it.
   const reach=pace*(FAR-.5)+.5;
@@ -148,7 +150,12 @@ export function worldSide(world,options={}){
     const gain=push.map((p,c)=>p/body.mass+body.drift[c]*fine), whirl=apply(body.inverse,twist).map((v,c)=>v+body.twist[c]*fine);
     body.now={center:center.map((v,c)=>v+fine*(velocity[c]+reach*gain[c])),velocity:plus(velocity,gain),spin:plus(spin,whirl),rotation:spun(rotation,spin.map((v,c)=>v+reach*whirl[c]),fine)};
   }
-  function find(now,body){
+  // What the host pushes a body with in this step, as accelerations.
+  const pushedBy=(given,body,mass,inverse)=>{
+    const row=foretold?given?.options?.wrenches?.find(row=>row?.body===body):undefined;
+    return row?[(row.force??STILL).map(v=>v/mass),apply(inverse,row.torque??STILL)]:null;
+  };
+  function find(now,body,given){
     if(!now.index.has(body)){
       const state=world.rigidBodyKinematics(body);
       if(!state)now.index.set(body,-1);
@@ -158,6 +165,8 @@ export function worldSide(world,options={}){
         const pull=row?velocity.map((v,k)=>(v-row.velocity[k])/period):world.gravity, whirl=row?spin.map((v,k)=>(v-row.spin[k])/period):STILL;
         const found={id:body,mass:state.mass,center:state.centerOfMass,velocity,spin,inverse:state.worldInverseInertia,position:pose.position,rotation:pose.rotation,
           pull,whirl,drift:row?lasting(pull,row.pull):world.gravity,twist:row?lasting(whirl,row.whirl):STILL,had:[0,0,0,0,0,0]};
+        const by=pushedBy(given,body,found.mass,found.inverse);
+        if(by){found.drift=plus(found.drift,by[0]);found.twist=plus(found.twist,by[1]);}
         found.now={center:found.center,velocity,spin,rotation:found.rotation};
         for(let i=0;i<now.since;i++)go(found,NOTHING,NOTHING);
         now.index.set(body,now.bodies.length);
@@ -171,7 +180,7 @@ export function worldSide(world,options={}){
     if(!now.near.has(key))now.near.set(key,world.around({center,halfExtents,within:period,targets,...(excludeBodyIds?.length?{excludeBodyIds}:{})}).solids);
     return now.near.get(key);
   };
-  const view=(now,given,bank)=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body),
+  const view=(now,given,bank)=>({since:now.since*fine,left:period-now.since*fine,find:body=>find(now,body,given),
     // Where anybody was when the World last stepped, and whom the host pushes himself in this step.
     place:who=>world.pose(who),pushed:body=>given?.options?.wrenches?.some(row=>row?.body===body)===true,around:(...place)=>around(now,...place),areas:now.areas,home:k=>now.bodies[k],
     // As it is about to set out, and as light as the way it goes under a push makes it.
@@ -189,7 +198,7 @@ export function worldSide(world,options={}){
         position:now.since===0?body.position:plus(center,turned(rotation,back(body.rotation,minus(body.position,body.center))))};
     })()});
   return {
-    id,observes:'bodies',period,last:true,exchanges:{momentum:MAX_PUSHED+1,...(turns?{'angular momentum':MAX_PUSHED+1}:{}),...Object.fromEntries(gives.map(name=>[name,1]))},resolution:{period},identity:'world:'+pace,
+    id,observes:'bodies',period,last:true,exchanges:{momentum:MAX_PUSHED+1,...(turns?{'angular momentum':MAX_PUSHED+1}:{}),...Object.fromEntries(gives.map(name=>[name,1]))},resolution:{period},identity:'world:'+pace+(foretold?':foretold':''),
     initial:()=>({tick:world.tick,moving:[]}),
     // A window that is tried again starts again.
     view(state,given){if(seen?.since>0)seen=null;return view(at(state),given);},
@@ -214,7 +223,8 @@ export function worldSide(world,options={}){
           const was=wrenches.get(body.id), add=(a,b=STILL)=>a.map((v,c)=>v/period+b[c]);
           wrenches.set(body.id,{...was,body:body.id,atTick,force:add(push,was?.force),torque:add(twist,was?.torque)});
         }
-        return {id:body.id,velocity:velocity.map((v,c)=>v+push[c]/mass),spin:plus(spin,apply(body.inverse,twist)),pull:body.pull,whirl:body.whirl};
+        const by=pushedBy(given,body.id,mass,body.inverse)??[STILL,STILL];
+        return {id:body.id,velocity:velocity.map((v,c)=>v+push[c]/mass+by[0][c]*period),spin:plus(spin,apply(body.inverse,twist)).map((v,c)=>v+by[1][c]*period),pull:body.pull,whirl:body.whirl};
       });
       const receipt=world.step(commands,{...options,...(wrenches.size?{wrenches:[...wrenches.values()]}:{})});
       return {tick:receipt.tick,moving,receipt};

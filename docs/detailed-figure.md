@@ -24,7 +24,7 @@ node scripts/detailed-figure-browser.mjs blink gecko webkit [--gpu] [--native=PA
    puts them under every node that has the figure, between two ticks.
 4. **Levels by distance.** The hero shows 200,832 triangles from close by, in six assets
    for no GLB may have more than 160,000, then 50,208, then 12,552
-   (`createAssetLod`).
+   (`createAssetLod`). While it does, the three others stand at 12,552.
 
 | | Triangles | GLB |
 | --- | --- | --- |
@@ -34,7 +34,10 @@ node scripts/detailed-figure-browser.mjs blink gecko webkit [--gpu] [--native=PA
 | From close by | 200,832 | 3.7 MB in six parts |
 | What the documents say of all this | | 1.5 kB for the scene, 0.8 kB for the levels |
 
-An asset may have 160,000 triangles and a scene 320,000: they were not raised.
+An asset may have 160,000 triangles and a scene 320,000: they were not raised. A scene is held
+to its ceiling by its document, and what a page puts in it beside that is for the page to add:
+this one has 238,500 in view with its finest hero. With the three others as they were edited
+there would be 351,468, which it refuses before anything is changed (`levels`, in `stage.mjs`).
 
 ## What is checked
 
@@ -102,8 +105,8 @@ of 2,006 triangles, 350 while they are edited, 400 with the finest one.
 
 ## Limits
 
-- Still figures. One with a skeleton has weights, morphs and clips to carry over to other
-  points: that is another piece of work.
+- Still figures. One that has a skeleton, shapes and clips goes the same way, with
+  [more to carry](moving-figure.md).
 - A stroke moves points and makes none: a horn drawn out of a head stretches its
   triangles. Cut finer where that shows, or `remesh` and start another source.
 - A journal is of one source to the last bit. Keep the source with it: `remesh` on another

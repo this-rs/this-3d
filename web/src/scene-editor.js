@@ -1,5 +1,6 @@
 import {validateSceneV2} from './scene-schema.js';
 import {SCENE_PRIMITIVE_FIELDS as PRIMITIVE_FIELDS} from './scene-primitive-fields.js';
+import {detached} from './detached.js';
 
 const FIELDS = ['position', 'rotation', 'quaternion', 'scale'];
 const MAX_HISTORY = 64;
@@ -94,7 +95,7 @@ export function createSceneEditor(source, {assetCatalog, historyLimit = 32} = {}
     throw new RangeError('scene edit: historyLimit must be an integer from 1 to 64');
   }
   const validation = {assetCatalog};
-  let current = structuredClone(source);
+  let current = detached(source, 'scene');
   validateSceneV2(current, validation);
   const past = [], future = [];
   let revision = 0;

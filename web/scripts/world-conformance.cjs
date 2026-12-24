@@ -82,6 +82,7 @@ async function main(){
     console.log(JSON.stringify({node:process.version,chrome:browser.version(),
       ticks:direct.frames.length,spatial:{samples:phases.length*phases[0].points.length,firstDifference:null},clearance:{ticks:clearance.frames.length,route:clearance.selected,
         minimumSampledClearanceM:clearance.minimumClearance,checkpointTick:clearance.checkpointTick,firstDifference:null},compared:['Node','Chrome','Chrome restored at 0 and 80'],firstDifference:null}));
+    console.log('World in Node and in Chrome, restored on the way: OK');
   }finally{await browser?.close();server.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

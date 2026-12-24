@@ -76,7 +76,8 @@ On the bodies at 2×, one after the other, while the load goes on:
   engine (`fixedFrame`) gives five ticks to a frame at the most and lets the rest go: the
   world is late and does not run after its time. Once that is over, how many frames until
   they come as before, and whether any runs more ticks than its time (`rush`).
-- **Sleep.** No frame for 4 s, then one: five ticks, no more.
+- **Sleep.** No frame for 4 s, then one: five ticks, no more. Three times: what that one frame
+  takes is the middle one, how many ticks it has the most of them.
 - **Away.** Another tab hides the page for 4 s, in the browsers that tell their page so.
 - **A lost context**, for 0.6 s: the world goes on, everything comes back, and the
   graphics processor is given the same bytes as before.
@@ -84,6 +85,29 @@ On the bodies at 2×, one after the other, while the load goes on:
   was stepped as many times with nobody looking.
 - **Ten cycles**: opened, run, closed on the same canvas. Of the WebGL objects and their
   bytes nothing is left, no world is, and WebAssembly memory does not grow.
+
+## Worlds in threads
+
+The axis of the worlds has them one after the other in one thread. A server that has several
+processors gives each world a thread of its own (`parallel.mjs`: a `worker_threads` worker, its
+own WebAssembly instance, the bodies at 4×), and a `headless` profile holds that to five things:
+
+- **Each is what it is alone**: the checkpoint after 1,200 ticks of a world among two or four has the
+  same bytes as that of the world by itself (`differs`: 0).
+- **It is worth it**: what a tick of one world takes of the clock with two and with four
+  beside one another, against one alone (`share`). A half and a quarter, had each a processor.
+- **They wait for nothing that is shared**: how much more of the clock that is than the same worlds
+  take in processes of their own, which can have nothing in common (`beyond`). What a machine
+  really gives four of them is not the number of its processors: four hosted ones are two cores,
+  and their caches and memory are shared by all. Held to threads that only count, as this was at
+  first, worlds that waited for nothing were 1.75 and 1.87 beyond on two of the machines that
+  GitHub lends. The limit is 1.5; what a machine does not give is not held against them.
+- **Who falls falls alone**: of four worlds one is stopped from outside in the middle of a tick and
+  one throws what nobody catches. The two others end with the bytes that they have alone
+  (`others`: 0), and the host is told what happened to each.
+- **Nothing is kept**: twenty-four worlds, one after the other, opened and stopped without having
+  been disposed of. The most that the process holds in the second half of them, against the
+  first (`swell`).
 
 ## Rules of the gate
 
@@ -93,16 +117,20 @@ On the bodies at 2×, one after the other, while the load goes on:
   processor, its cores, its memory, its Node, the browser and what draws there, as the report has
   them, and not as they were asked for. Anything less is `unqualified`: the figures are
   printed and nothing is claimed.
+- The report that is kept (`--out`) has every figure as it was measured: held to the same limits again,
+  it is judged the same. What is printed is rounded, for reading. The profile of a server was judged on
+  rounded figures until 24 December 2026: a tick of 1.5004 ms would have passed for 1.5.
 - A command that is given a profile ends with 0 once it passes, 1 when it fails, 2 when it is
   not qualified: a job is not green for having measured something else. `--elsewhere` takes any
   machine, to look for a failure alone.
 - Limits are in `profiles.mjs` with the day that they were fixed. Those of the M1 were
   committed before the first run there (`2714481`). One that was exceeded is looked into:
   [what became of each](#what-the-first-runs-found).
-- `--fault=slow` waits 25 ms in one tick out of twelve and `--fault=kept` does not close
-  one opening in three (one in two on a page): the gate fails on both, and CI checks that
-  it does (`--expect=fail`), on a tick for the one and on what is left for the other. A
-  failure of something else is not it.
+- `--fault=slow` waits 25 ms in one tick out of twelve, `--fault=kept` does not close one
+  opening in three (one in two on a page), and `--fault=waiting` has the worlds of a server
+  take turns, which no machine makes faster than one of them. The gate fails on each, and CI
+  checks that it does (`--expect=fail`): on a tick, on what is left, on what two and four of
+  them take of the clock. A failure of something else is not it.
 - The first gate, a budget in a file for the bodies alone, is still there: `node
   --expose-gc examples/load-budget/run.mjs budget.json`. It can fail and qualifies nothing.
 
@@ -196,6 +224,11 @@ The limits were not met at first. Where the time went:
   A crowd of 128 walkers costs half of what it did. In passing: a world restored from a
   checkpoint left two kilobytes in the memory of the backend, and a box that changes size a
   vector; both are given back (`web/test/backend-objects.test.mjs` counts them).
+- **Four worlds in four threads** took 0.65 of the clock of one after the other, for a limit of 0.5, where
+  two took 0.63: this Mac has three processors, and gave these threads about one and a half.
+  Whether worlds wait for one another could not be told from that. Threads that only count now
+  run before and after them, and the worlds are held to those; and both numbers to 0.8, for which
+  a thread is still worth having.
 - **The first opening of Firefox**, 5.2 s for a limit of 1.5: the browser itself takes 3.3 to 5.5 s
   for the first WebGL context that it gives, whatever the page, and the engine 0.5 s after it.
   The limit is on the engine; the other is told, and there is nothing to be done about it here.
@@ -207,7 +240,9 @@ The limits were not met at first. Where the time went:
   multiply one thing. They are now the same mix at every scale.
 - **The first frame after a sleep** takes 23 ms in Firefox, before as after the ticks were
   made shorter: five ticks at once, on a machine that has just been woken. It was allowed a
-  sixtieth of a second and is allowed two.
+  sixtieth of a second and is allowed two. A run of the same commit twice then had 31.3 ms and
+  33.52, for a limit of 33.4: a tick takes there four times what it does while nothing sleeps, and
+  one frame was all that was looked at. The limit stays, and the page is put to sleep three times.
 - **A load that opened slowly after another one**, 1.0 s for a limit of 1.0 in the application:
   it waited for what the one before had left to draw. That is drawn and told now (`queued`)
   before a load is closed. What it shows: at 1920 × 1080 in `high` quality, 2,048 and 4,096

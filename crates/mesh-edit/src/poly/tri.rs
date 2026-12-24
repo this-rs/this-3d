@@ -2,9 +2,11 @@
 //! un seul modèle d'édition (le polygonal), le triangulaire en est le cas particulier.
 //! Les uv par coin et la matière passent ; la matière absente vaut 0 (et 0 ressort absente).
 
-use crate::Mesh;
+use crate::poly::attrs::Attributes;
 use crate::poly::geo;
 use crate::poly::{Code, Erreur, Face, Maillage, Plafonds, Res};
+use crate::{Mesh, Scheme};
+use std::collections::BTreeSet;
 
 pub fn from_mesh(mesh: &Mesh) -> Res<Maillage> {
     let mut m = Maillage {
@@ -46,7 +48,8 @@ pub fn to_mesh(m: &Maillage) -> Mesh {
 }
 
 /// Subdivision triangulaire du moteur appliquée au maillage polygonal : `loop_` (Loop, arêtes
-/// vives respectées) ou milieu d'arête. Les polygones sont triangulés d'abord.
+/// vives respectées) ou milieu d'arête. Les polygones sont triangulés d'abord. Les arêtes vives
+/// se transmettent à leurs deux moitiés, et ce que les sommets portent suit la règle de leur place.
 pub fn subdivide_triangles(
     m: &Maillage,
     levels: u32,
@@ -54,17 +57,27 @@ pub fn subdivide_triangles(
     limits: Plafonds,
 ) -> Res<Maillage> {
     let mesh = to_mesh(m);
-    if loop_ {
-        let creases: Vec<[u32; 2]> = m.vives.keys().map(|(a, b)| [*a, *b]).collect();
-        let r = crate::subdivide_loop(&mesh, levels, &creases, limits)?;
-        let mut out = from_mesh(&r.mesh)?;
-        out.vives = r
-            .creases
-            .iter()
-            .map(|[a, b]| (crate::poly::arete(*a, *b), crate::poly::VIVE_INFINIE))
-            .collect();
-        Ok(out)
+    let mut vives: BTreeSet<_> = m.vives.keys().copied().collect();
+    let scheme = if loop_ {
+        Scheme::Loop
     } else {
-        Ok(from_mesh(&crate::subdivide(&mesh, levels, limits)?)?)
-    }
+        // Une marque sans arête ne change rien à des milieux.
+        let aretes = m.aretes();
+        vives.retain(|e| aretes.binary_search(e).is_ok());
+        Scheme::Middle
+    };
+    let mut attrs = Attributes {
+        normals: None,
+        ..m.attrs.clone()
+    };
+    let (mesh, vives) = crate::refine(&mesh, levels, limits, scheme, vives, |level| {
+        attrs = attrs.carried(level);
+    })?;
+    let mut out = from_mesh(&mesh)?;
+    out.vives = vives
+        .into_iter()
+        .map(|e| (e, crate::poly::VIVE_INFINIE))
+        .collect();
+    out.attrs = attrs;
+    Ok(out)
 }

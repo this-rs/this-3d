@@ -15,6 +15,7 @@ import {
 } from 'three';
 import {FACING,PLACED,PLACES,SIDES,clearOf,evenly,meeting,photographer,swap} from './clear-light.js';
 import {solidOf} from './clear-solids.js';
+import {sphereOf} from './figure-bounds.js';
 import {skyGlsl} from './sky.js';
 
 const fail=message=>{throw new TypeError('clear bodies: '+message);};
@@ -316,8 +317,8 @@ export function createClearBodies(renderer,scene,camera,meshes,{around=128,facet
   // Of the flat faces that look at the eye, the widest from there is the mirror. Whatever else is seen needs what is all around.
   const looks=({mesh})=>{
     const {geometry,matrixWorld}=mesh, shape=shapeOf(geometry);
-    if(mesh.isInstancedMesh){mesh.computeBoundingSphere();sphere.copy(mesh.boundingSphere);}else{if(!geometry.boundingSphere)geometry.computeBoundingSphere();sphere.copy(geometry.boundingSphere);}
-    sphere.applyMatrix4(matrixWorld);
+    if(mesh.isInstancedMesh)mesh.computeBoundingSphere();
+    sphereOf(mesh,sphere).applyMatrix4(matrixWorld);
     let plane=null, most=0;
     const scale=matrixWorld.getMaxScaleOnAxis();
     if(!mesh.isInstancedMesh)for(const face of shape.flat){
