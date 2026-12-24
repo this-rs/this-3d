@@ -48,7 +48,7 @@ test('high quality refines curved geometry with the same optics and dimensions',
     const floor=view.objects.get('floor');
     equal(floor.receiveShadow,true);
     deepEqual(light.shadow.mapSize.toArray(),refined?[2048,2048]:[1024,1024]);
-    equal(light.shadow.normalBias,refined?10/2048:.018);
+    equal(light.shadow.normalBias,0);
     const map=floor.material.map;
     equal(map.generateMipmaps,refined);
     equal(map.minFilter,refined?LinearMipmapLinearFilter:NearestFilter);

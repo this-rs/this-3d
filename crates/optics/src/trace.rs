@@ -737,15 +737,12 @@ impl Scene {
             // Under a relief the light still falls on the face that carries it.
             let (level, slant) = if cos > 0. { (n, cos) } else { (smooth, 1.) };
             let falls = match shade {
-                // A face that looks away from the lamp is in the shade of its own solid.
-                Some(shade)
-                    if object.receives && shade.wide > 0. && object.casts && face.dot(l) < 0. =>
-                {
-                    V::ZERO
-                }
                 Some(shade) if object.receives => {
+                    // It leaves on the side of the lamp: a face that looks away from it, and is shaded as a part of something
+                    // round or by its relief, is not in its own shade.
+                    let side = BIAS.copysign(face.dot(l));
                     let ray = Ray {
-                        origin: h.point + face * BIAS,
+                        origin: h.point + face * side,
                         direction: l,
                     };
                     self.arrives(&shade, ray, face, level, gathers)

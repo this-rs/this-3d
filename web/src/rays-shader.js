@@ -585,8 +585,8 @@ bool raTrace(RaRay r, float low, float high, int asks, RaHit last, out RaHit h, 
     again = -1;
     #ifdef RA_SOFT
       if (asks == RA_NEAR) {
-        // No solid without a hollow stands before a face of its own.
-        if ((s.flags & RA_CASTS) == 0 || s.id == r.own && s.shape != RA_MESH && s.shape != RA_ARROW) continue;
+        // No solid without a hollow stands before a face of its own, nor is it met from within if it shows its outside alone.
+        if ((s.flags & RA_CASTS) == 0 || s.id == r.own && s.shape != RA_MESH && s.shape != RA_ARROW && (r.side < 0 || (s.flags & (RA_BOTH | RA_GLASS)) == 0)) continue;
         h.solid = s.id;
         return true;
       }
@@ -851,11 +851,10 @@ void raDirect(RaSolid s, RaHit h, RaMatter m, vec3 n, vec3 smooth_, vec3 face, v
     float slant = cosine > 0. ? cosine : 1.;
     vec3 level = cosine > 0. ? n : smooth_, falls = vec3(dot(level, l));
     if (a.y > 0. && (s.flags & RA_RECEIVES) != 0) {
-      if (dot(l, face) < 0. && (s.flags & RA_CASTS) != 0) falls = vec3(0.);
       #ifdef RA_GATHERED
-      else if (a.z > 0.) falls = raGathered(h.point, level, l) * left;
+      if (a.z > 0.) falls = raGathered(h.point, level, l) * left; else
       #endif
-      else falls *= left;
+      falls *= left;
     }
     if (cosine > 0.) sum += raSends(f, l) * power * falls;
     if (sent > 0.) over += power * falls * (sent / max(slant, 1e-9));
@@ -1103,14 +1102,14 @@ vec3 raSee(vec3 eye, vec3 along, float low, float high, RaBeside beside, bool gi
       bool entering = dot(p.ray.along, h.outward) < 0.;
       if (raShade >= 0 && p.fan == 0 && (flags & RA_RECEIVES) != 0 && (entering || (flags & RA_GLASS) == 0)) {
         vec3 l = raGet(raFrom.w + 4 * raShade + 1).xyz, face = entering ? h.outward : -h.outward;
-        if (dot(l, face) >= 0. || (flags & RA_CASTS) == 0) {
-          ask = RaRay(h.point + face * raStep(h.point), l, h.solid, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
-          asks = RA_LAMP;
-          #ifdef RA_SOFT
-            asks = RA_NEAR; spot = 0; got = vec3(0.); point = ask.from; slope = raSlope(face, l);
-          #endif
-          continue;
-        }
+        // It leaves on the side of the lamp: a face that looks away from it, and is shaded as a part of something round or by
+        // its relief, is not in its own shade.
+        ask = RaRay(h.point + (dot(l, face) < 0. ? -face : face) * raStep(h.point), l, h.solid, dot(l, h.outward) < 0. ? 1 : -1, h.piece);
+        asks = RA_LAMP;
+        #ifdef RA_SOFT
+          asks = RA_NEAR; spot = 0; got = vec3(0.); point = ask.from; slope = raSlope(face, l);
+        #endif
+        continue;
       }
     }
     #ifdef RA_SOFT

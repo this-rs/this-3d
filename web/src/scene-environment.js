@@ -83,15 +83,14 @@ export function extraLight(l) {
 
 /**
  * A softness is how many parts of the map that the document asks for, or of one of 1,024 a side, the edge is mixed over each way:
- * as many metres whatever map is drawn. `light.userData.soft` is that, for `softenShadow` and for the rays of a page.
+ * as many metres whatever map is drawn. `light.userData.soft` is that, for `castShadows` and for the rays of a page.
  */
 export function applyDirectionalShadow(light, shadow, extent = 8) {
   if (!shadow) return;
   const parts = shadow.mapSize ?? 1024;
   if (shadow.mapSize) light.shadow.mapSize.set(parts, parts);
-  if (shadow.softness !== undefined) light.shadow.radius = shadow.softness * light.shadow.mapSize.x / parts;
-  // Where the light of clear bodies is gathered its edge is sharp.
-  if (shadow.softness > 0 && !shadow.caustics) { light.userData.soft = shadow.softness * 2 * extent / parts; light.shadow.normalBias = 0; }
+  // Where none is asked for, or where the light of clear bodies is gathered, the edge is a part of the map wide each way.
+  if (shadow.softness > 0 && !shadow.caustics) { light.shadow.radius = shadow.softness * light.shadow.mapSize.x / parts; light.userData.soft = shadow.softness * 2 * extent / parts; }
   // It is a share of the depth that the map had from the lamp on, half of what it has.
   if (shadow.bias !== undefined) light.shadow.bias = shadow.bias / 2;
 }

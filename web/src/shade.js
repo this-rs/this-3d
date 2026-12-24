@@ -1,42 +1,49 @@
-// The shadow of the one lamp that casts any: the box in which it does, and its edge where that is asked to be soft, for the
-// materials of Three. crates/optics/src/shade.rs has the same for the Rust tracer, and `rays-shader.js` for its rays.
+// The shadow of the one lamp that casts any, for the materials of Three: the box in which it does, and its edge, over as many
+// metres as is asked for or over one part of its map. crates/optics/src/shade.rs has the same for the Rust tracer, whose edge is
+// sharp where none is asked for, and `rays-shader.js` for its rays.
 import {ShaderChunk} from 'three';
 
 /** Half of how deep the box is along the light, whose square is `extent` metres each way across it from the origin. */
 export const deepOf = extent => 4 * extent + 10;
 
 /** What Three asks how much of the light of a lamp comes, by its map; and the same for an edge that is `shadowRadius` of its parts wide. */
-const THREES = 'float getShadow( sampler2DShadow shadowMap,', SOFT = `
+const THREES = 'float getShadow( sampler2DShadow shadowMap,', OURS = `
 // How many depths of the map a metre aside is, for a surface as steep as may be and for a place that rises as it goes; and a hair.
 uniform vec3 shRise;
-// The share of the light of a lamp that comes: the mean of what 64 places around say, as full everywhere, each in the plane of the
+// The share of the light of a lamp that comes: the mean of what some places around say, as full everywhere, each in the plane of the
 // surface and a little nearer to the lamp. A part of the map knows its middle: that is where each is asked for, or a surface that
 // leans would shade itself.
 float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
   vec3 p = shadowCoord.xyz / shadowCoord.w, x = dFdx( p ), y = dFdy( p );
   float turned = x.x * y.y - x.y * y.x, sum = 0.;
+  if ( turned == 0. ) turned = 1e-30;
   if ( p.z < 0. || p.z > 1. ) return 1.;
-  // It looks away from the lamp.
-  if ( turned <= 0. ) return 1. - shadowIntensity;
   vec2 slope = vec2( x.z * y.y - y.z * x.y, y.z * x.x - x.z * y.x ) / turned, way = vec2( 1., 0. );
   slope *= shRise.x / max( length( slope ), shRise.x );
-  for ( int k = 0; k < 64; k ++ ) {
-    float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / 64. );
+  #if SH_PLACES < 64 && ! defined( DOUBLE_SIDED )
+    // Of what shows its outside alone the map has the faces that look away from the lamp: this one, and those beside it, which are
+    // nearer to the lamp than its plane.
+    if ( turned < 0. ) p.z -= 1.5 * length( slope ) / shadowMapSize.x;
+  #endif
+  for ( int k = 0; k < SH_PLACES; k ++ ) {
+    float far = shadowRadius / shadowMapSize.x * sqrt( ( float( k ) + .5 ) / float( SH_PLACES ) );
     vec2 at = ( floor( ( p.xy + far * way ) * shadowMapSize ) + .5 ) / shadowMapSize;
     bool within = all( greaterThanEqual( at, vec2( 0. ) ) ) && all( lessThanEqual( at, vec2( 1. ) ) );
     sum += within ? textureLod( shadowMap, vec3( at, p.z + shadowBias + dot( slope, at - p.xy ) - shRise.y * far - shRise.z ), 0. ) : 1.;
     way = mat2( -.7373688781, .6754902942, -.6754902942, -.7373688781 ) * way;
   }
-  return mix( 1., sum / 64., shadowIntensity );
+  return mix( 1., sum / float( SH_PLACES ), shadowIntensity );
 }
 `;
 
 /**
- * Has every material of a scene that receives shadows mix the edge of that of `light`, whose square is `extent` metres each way
- * from the origin. What it is worth is told by `light.shadow.radius`, in parts of the map.
+ * Has every material of a scene that receives shadows look for those of a lamp so, whose square is `extent` metres each way from
+ * the origin. How wide their edge is is told by its `shadow.radius`, in parts of its map: what a document asks for, at 64 places
+ * (`userData.soft`), or else the part of a map that its sharp edge is worth, at sixteen, half as much nearer to the lamp as that:
+ * what is a little hollow and seen from both sides does not draw its creases then.
  */
-export function softenShadow(scene, extent) {
-  const map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [20 * map / deep, map / deep / 16, 4e-6]}, dressed = new Set();
+export function castShadows(scene, {shadow: {mapSize}, userData: {soft}}, extent) {
+  const places = soft ? 64 : 16, map = 2 * extent, deep = 2 * deepOf(extent), rise = {value: [(soft ? 20 : 1000) * map / deep, map / deep / 16, 4e-6 + (soft ? 0 : map / mapSize.x / 2 / deep)]}, dressed = new Set();
   scene.traverse(mesh => {
     if (!mesh.isMesh || !mesh.receiveShadow) return;
     for (const material of [mesh.material].flat()) {
@@ -49,9 +56,9 @@ export function softenShadow(scene, extent) {
         if (!chunk.includes(THREES) || !shader.fragmentShader.includes(include)) throw new TypeError('Scene: this version of Three casts its shadows in another way');
         shader.uniforms.shRise = rise;
         // Its own is still there, by another name.
-        shader.fragmentShader = shader.fragmentShader.replace(include, () => chunk.replace(THREES, 'float getShadowOfThree( sampler2DShadow shadowMap,') + '\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0' + SOFT + '#endif\n');
+        shader.fragmentShader = shader.fragmentShader.replace(include, () => chunk.replace(THREES, 'float getShadowOfThree( sampler2DShadow shadowMap,') + `\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n#define SH_PLACES ${places}` + OURS + '#endif\n');
       };
-      material.customProgramCacheKey = () => key + '/soft';
+      material.customProgramCacheKey = () => key + '/shade ' + places;
     }
   });
 }
