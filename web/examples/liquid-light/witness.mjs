@@ -145,18 +145,22 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
   }
   if (wants('life')) {
     // 7. Lost and found: the pictures it looks at are taken again.
-    const frame = frames.find(({name}) => name === 'glass'), before = await show(frame.scene, frame);
+    const frame = frames.find(({name}) => name === 'glass'), before = await show(frame.scene, frame), off = (a, b, by = 2) => a.filter((value, k) => Math.abs(value - b[k]) > by).length;
+    // Firefox on a Mac draws a view twice, and here and there a byte or two is not the same: what is lost and found is as close to
+    // it as another picture of it is, and the very same wherever that one is.
+    let steady = true;
+    for (let turn = 0; turn < 3; turn++) steady &&= off((await call('capture')).pixels, before, 0) === 0;
     const loss = await call('loseAndRestore');
     ok(loss.during && !loss.after, 'the context is lost, then there again');
-    const same = (a, b) => a.length === b.length && a.every((value, k) => value === b[k]);
-    ok(same((await call('capture')).pixels, before), 'the picture after the restored context is the one before the loss');
+    const found = (await call('capture')).pixels, others = off(found, before, 0);
+    ok(found.length === before.length && off(found, before) === 0 && others < (steady ? 1 : before.length / 1000), `the picture after the restored context is the one before the loss: ${others} bytes are not`);
     // Moved, a body takes its light with it: the picture is that of a scene that has it there. Back, it is as it was.
     await call('move', 'b-ball', .25);
     const moved = (await call('capture')).pixels, there = structuredClone(frame.scene);
     let changed = 0; for (let k = 0; k < moved.length; k++) if (Math.abs(moved[k] - before[k]) > 8) changed++;
     await call('move', 'b-ball', -.25);
     // There and back is not to the last bit of a double: here and there a graphics processor rounds another way.
-    const off = (a, b) => a.filter((value, k) => Math.abs(value - b[k]) > 2).length, again = off((await call('capture')).pixels, before);
+    const again = off((await call('capture')).pixels, before);
     ok(changed > 1000 && again < before.length / 1000, `moved and put back: ${changed}, then ${again}`);
     there.nodes.find(({id}) => id === 'b-ball').position[0] += .25;
     ok(off(await show(there, frame), moved) < moved.length / 1000, 'a body that moved is drawn, with its light, as one that was there from the start');
@@ -164,7 +168,7 @@ export async function liquidLightWitness(call, {films, filmTracer, scenes, trace
     const left = [];
     for (let turn = 0; turn < 4; turn++) { await show(frames[turn % 2 ? 1 : 6].scene, frames[turn % 2 ? 1 : 6]); await call('dispose'); left.push(await call('live')); }
     for (const count of left) ok(Object.values(count).every(value => value === 0), 'nothing is left alive: ' + JSON.stringify(count));
-    report.life = {changed, idle: Object.values(idle).every(value => value === 0)};
+    report.life = {steady, changed, idle: Object.values(idle).every(value => value === 0)};
   }
   await call('dispose');
   return tidy(report);
