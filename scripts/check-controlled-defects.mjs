@@ -4,10 +4,9 @@
 // happens. A defect nobody notices, or one whose `find` text is gone, fails
 // this script.
 //
-//   node scripts/check-controlled-defects.mjs [--issue 168 | --but-issue 390] [--id geo-...] [--part 1/6]
+//   node scripts/check-controlled-defects.mjs [--issue 168] [--id geo-...] [--part 1/6]
 //
-// Those of an issue whose witnesses need more than a machine of CI has by itself are run by the job that has it, and left out by the
-// other. One after the other they take an hour and a half: `--part` gives each of several machines its share.
+// One after the other they take an hour and a half: `--part` gives each of several machines its share.
 import {spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -110,8 +109,8 @@ export function check(defects, {log = () => {}} = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const option = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
-  const issue = option('--issue'), but = option('--but-issue'), id = option('--id'), part = option('--part')?.split('/').map(Number);
-  const asked = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && defect.issue !== Number(but) && (id === undefined || defect.id === id));
+  const issue = option('--issue'), id = option('--id'), part = option('--part')?.split('/').map(Number);
+  const asked = validate(manifest.defects).filter(defect => (issue === undefined || defect.issue === Number(issue)) && (id === undefined || defect.id === id));
   const selected = part ? shared(asked, ...part) : asked;
   if (!selected.length) { console.error('no controlled defect selected'); process.exit(1); }
   const results = check(selected, {log: line => console.log(line)});

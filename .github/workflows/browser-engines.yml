@@ -182,9 +182,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web
         run: node scripts/virtual-geometry-browser.mjs blink
-      - name: Controlled defects of all this must be detected by their witnesses
-        if: ${{ !cancelled() }}
-        run: node scripts/check-controlled-defects.mjs --issue 390
       - name: What the witnesses of the matrix of capabilities said of themselves here
         if: ${{ !cancelled() }}
         run: node scripts/check-capabilities.mjs --ran "$WITNESSES" witnesses.json
