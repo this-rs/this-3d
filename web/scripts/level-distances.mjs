@@ -4,14 +4,15 @@
 //   node scripts/level-distances.mjs [blink] [gecko] [webkit] [--gpu] [--frames=200]
 //
 // Fails when a level that takes over changes more than was allowed, when it could have taken over from much nearer, or when the
-// levels save nothing. `--gpu` refuses a software rasteriser, whose times say nothing.
+// levels save nothing. `--gpu` refuses a software rasteriser, whose times say nothing. Without it a tenth more pixels may
+// change: such a rasteriser puts some of an edge elsewhere.
 import {CHANGED, DISTANCES, FROM, ROW, STEPS, statues} from '../examples/level-distances/statues.mjs';
 import {machine} from '../support/machine.mjs';
 import {LEDGER, openConsumer} from './support/consumer.mjs';
 import {openDisplay, openEngine} from './support/engines.mjs';
 import {asked} from './support/stage.mjs';
 
-const {engines, gpu} = asked(), frames = Number(process.argv.find(name => name.startsWith('--frames='))?.slice(9) ?? (gpu ? 200 : 10)), check = (held, message) => { if (!held) throw new Error(message); };
+const {engines, gpu} = asked(), most = gpu ? CHANGED : 1.1 * CHANGED, frames = Number(process.argv.find(name => name.startsWith('--frames='))?.slice(9) ?? (gpu ? 200 : 10)), check = (held, message) => { if (!held) throw new Error(message); };
 const consumer = openConsumer('levels'), page = consumer.path('web/examples/level-distances/index.html'), rows = statues(), short = value => typeof value === 'number' && !Number.isInteger(value) ? Number(value.toPrecision(3)) : value;
 try {
   for (const engine of engines) {
@@ -27,8 +28,8 @@ try {
       for (const level of ['medium', 'far']) {
         curves[level] = {}; for (const distance of DISTANCES) curves[level][distance] = await call('changed', 'statue.' + level, distance, STEPS);
         const from = FROM[level], before = DISTANCES[DISTANCES.indexOf(from) - 1];
-        for (const distance of DISTANCES) if (distance >= from) check(curves[level][distance].share <= CHANGED, `${engine}: at ${distance} m the ${level} level changes ${JSON.stringify(curves[level][distance])}`);
-        check(curves[level][before].share > CHANGED, `${engine}: the ${level} level could take over from ${before} m`);
+        for (const distance of DISTANCES) if (distance >= from) check(curves[level][distance].share <= most, `${engine}: at ${distance} m the ${level} level changes ${JSON.stringify(curves[level][distance])}`);
+        check(curves[level][before].share > most, `${engine}: the ${level} level could take over from ${before} m`);
       }
       const whole = await call('row', ROW, false, frames), leveled = await call('row', ROW, true, frames);
       check(JSON.stringify(leveled.shown) === JSON.stringify(ROW.map(distance => levels.findLast(({from}) => distance >= from).asset)), engine + ' shows ' + leveled.shown);
