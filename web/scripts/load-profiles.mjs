@@ -63,7 +63,7 @@ const tidy = value => JSON.stringify(value, (_, v) => typeof v === 'number' && !
 /** Says what came out, holds it to the profile and keeps it. */
 function close(report) {
   const here = machine(), row = {kind, profile: told('profile') ?? null, commit, at: new Date().toISOString(), machine: here, ...(fault ? {fault} : {}), ...report};
-  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict.verdict); }
+  if (profile) { row.verdict = judge(row, profile, {matches: profile.matches({...here, drawnBy: row.drawnBy ?? null})}); verdicts.push(row.verdict); }
   console.log(tidy(row));
   if (out) { mkdirSync(out, {recursive: true}); writeFileSync(join(out, `load-${kind}${report.engine ? '-' + report.engine.split(' ')[0].toLowerCase() : ''}.json`), tidy(row) + '\n'); }
 }
@@ -115,6 +115,6 @@ try {
     } finally { await browser?.close(); stop(); display?.close(); }
   }
 } finally { rmSync(staging, {recursive: true, force: true}); }
-const failed = verdicts.includes('fail'), expected = told('expect') === 'fail';
-if (profile) console.log(`${told('profile')}: ${verdicts.join(', ')}`);
+const failed = verdicts.some(({verdict}) => verdict === 'fail'), expected = told('expect') === 'fail';
+for (const {profile, verdict, exceeded, missing} of verdicts) console.log([`${profile}: ${verdict}`, ...exceeded.map(({path, limit, value}) => `  ${path} ${Math.round(1000 * value) / 1000} > ${limit}`), ...missing.map(path => `  ${path} not measured`)].join('\n'));
 process.exit(failed !== expected ? 1 : 0);
