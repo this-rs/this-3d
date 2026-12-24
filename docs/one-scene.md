@@ -12,7 +12,8 @@ they hold up together. It compares this engine with nothing else, and stands for
 | a floor in two parts, a wall, a rock (a convex hull and the same mesh), a box, a ball, a capsule, a cylinder | each shape, seen and touched |
 | a post with three arrows, a rod and a ball each, the ball hung from the rod and the rod from the post | parts under parts, and which way X, Y and Z go |
 | a head by the name of an [asset](mesh-authoring.md): 10 kB that the host approves by their digest | a typed resource; three balls touch for it |
-| somebody who walks to the wall | an actor |
+| a board that hangs from a hook on the wall, let go at 40 degrees | a joint: a hinge |
+| somebody who walks to the wall | an actor and its commands |
 | tick 40: two are born and one leaves | a batch, taken whole |
 | tick 100: one is born, and one that is there already | a batch, refused whole |
 | ticks 120 to 139: a push that tips the drum over | what a journal has to remember |
@@ -50,8 +51,10 @@ on the body that it is given to.
 sine is -4/5, so that its arrows end at decimal numbers, and each has to be seen in its
 own colour in the pixel where the camera has it; a ball at 12 m/s goes 20 cm a tick, falls
 by quarters of a tick, and stops its radius short of the wall; what lies on the floor is
-as high as its size says; the walker stands a centimetre short of the wall; the rays meet
-a corner, a slope and a wall at distances that anyone can work out.
+as high as its size says; the board swings as the pendulum that it is, back after 59 ticks,
+and its edge stays on the hook to half a millimetre; the walker stands a centimetre short
+of the wall; the rays meet a corner, a slope and a wall at distances that anyone can work
+out.
 
 ## Under load, and once everything was lost
 
@@ -78,7 +81,7 @@ refused, and go on; otherwise it ends there, as before.
 
 ## Limits
 
-- Twelve bodies, one actor, four seconds. [Load budgets](load-budget.md) have more of each.
+- Thirteen bodies, one joint, one actor, four seconds. [Load budgets](load-budget.md) have more of each.
 - An asset that moves by itself, has pictures or has joints is drawn by Three alone.
 - The document says where the feet of an actor are, and the world where its middle is.
 - The native runner has neither checkpoints nor a journal: it is given one, and writes none.

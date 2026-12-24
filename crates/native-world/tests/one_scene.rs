@@ -69,7 +69,7 @@ fn a_native_program_reads_runs_and_draws_what_a_page_does() {
     assert_eq!(trace["frames"].as_array().unwrap().len(), 240);
     // What hangs from something is in the scene, and is nothing to the physics.
     let roots = frame(&trace, 1)["poses"].as_array().unwrap().len();
-    assert_eq!(roots, 12);
+    assert_eq!(roots, 13);
     for (tick, arrows) in ARROWS {
         let scene = host::posed(&told["fixture"]["world"], frame(&trace, tick));
         assert!(same(&scene, &stored(tick)), "tick {tick}");
