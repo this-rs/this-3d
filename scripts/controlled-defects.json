@@ -22952,15 +22952,15 @@
   {
    "id": "edits-nested-without-end",
    "issue": 15,
-   "why": "A batch that is nested without end is read to its end.",
+   "why": "A batch that is nested without end is followed to its end.",
    "file": "web/authoring/world-editor.js",
    "find": "const MAX_DEPTH=32,",
    "replace": "const MAX_DEPTH=1e9,",
    "tests": [
-    "test/malformed-input.test.mjs"
+    "test/world-editor.test.mjs"
    ],
    "fails": [
-    "a batch of edits: taken as it is, and refused by somebody who looked when it is not"
+    "commands refuse what they can see for themselves, and name the field"
    ]
   },
   {

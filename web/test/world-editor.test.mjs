@@ -235,6 +235,9 @@ test('commands refuse what they can see for themselves, and name the field',()=>
   refuse({kind:'addJoint',joint:[]},'joint',/expected a joint/);
   refuse({kind:'removeEffect',id:'none'},'id',/unknown effect/);
   refuse({kind:'constructor'},'kind',/unknown command/);
+  // Nested deeper than a document goes, a batch is refused for that, whatever it is: nobody follows it to its end.
+  const nested=depth=>{let value=1;for(let k=0;k<depth;k++)value=[value];return value;},told=depth=>editor.validate([{kind:'setNode',id:'chest',fields:{label:nested(depth)}}]).findings[0].message;
+  equal(told(40),'commands are nested in one another more than 32 times');ok(!/nested/.test(told(20)),told(20));
   // An entity refused halfway leaves no half of it for the commands after: only its own fault is told.
   const {findings}=editor.validate([{kind:'addEntity',node:{id:'cart',primitive:box(1,1,1)},body:'x'},{kind:'setTransform',id:'cart',position:[0,1,0]}]);
   deepEqual(findings.map(finding=>finding.path),['commands[0].body','commands[1].id']);
