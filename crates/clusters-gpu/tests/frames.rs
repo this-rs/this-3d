@@ -877,7 +877,9 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
                 .tracer
                 .render(&scene, size[0], size[1], 0., true)
                 .expect("a picture");
-            seen.chunks_exact(4)
+            seen.as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| [c[0], c[1], c[2]])
                 .collect::<Vec<_>>()
         };
@@ -1085,7 +1087,7 @@ fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
                 .tracer
                 .render(&scene, size[0], size[1], 0., true)
                 .expect("a picture");
-            for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+            for (sum, c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / MANY as f32);
             }
         }
@@ -1160,7 +1162,7 @@ fn by_many_rays(alone: &mut Alone, view: &View, eye: P) -> Vec<[f32; 3]> {
         (alone.tracer).look_aside([place(k % ACROSS), place(k / ACROSS)]);
         let seen = (alone.tracer.render(&scene, size[0], size[1], 0., true)).expect("a picture");
         let nothing = [seen[0], seen[1], seen[2]];
-        for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+        for (sum, c) in sums.iter_mut().zip(seen.as_chunks::<4>().0.iter()) {
             if c[..3] != nothing {
                 *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / (ACROSS * ACROSS) as f32);
             }
