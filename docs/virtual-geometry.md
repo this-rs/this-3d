@@ -54,6 +54,10 @@ writes them, and any server of files shows the page.
   that were drawn, and two rasterisers put an edge a hair apart: at the limit one draws a cluster
   that the other leaves out, and nobody sees it.
 - **The light is that of the [tracer](hybrid-optics.md)**, which is that of [Three](same-picture.md).
+- **The shadow of the sun is where the [tracer](hybrid-optics.md) has it**, a texel for each pixel from
+  the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
+  is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
+  What was kept is, to the last bit, what would be drawn anew.
 - **What there is no room for is named.** Buffers have the size that `rooms` says. What goes over
   one is not drawn, and `tell()` says which `rooms` is too small.
 - **A file is whole or refused**, and so is a GLB that says what clusters cannot: bones, other
@@ -83,8 +87,20 @@ far. Then each pixel is lit once, from the triangle itself. A normal is the mean
 a vertex stands for, as long as it is: where it is short, there are bumps too small to be drawn,
 and they are lit as the mean of what they are.
 
+**The shadow**. From the sun the world is told in twelve levels, each with texels twice as large as
+the one before, from half a millimetre on, each around the eye. A level is cut into pages of 128
+× 128 texels, and only those that a pixel looks at are there, in an atlas. Which these are is asked of
+the depths of the frame; each takes the level whose texels are as large as it is there. The pages
+that are not there yet are drawn by a program of its own, not by the rasteriser: the same tree
+is gone down for the sun, the triangles are filled in by hand, and of each texel the highest is kept, in
+steps of 2⁻¹⁷ m. A pixel looks at 4 × 4 texels, each held to the plane of the face that is seen
+there. For a sun that is no point it first looks three levels coarser at how far above it is what stands
+in the way, and then at the level where the edge is four texels wide. Where the atlas is too small
+for all pages, all is told a level coarser, until it is large enough.
+
 It was made after Nanite (Karis, Stubbe and Wihlidal 2021), whose ideas these are: clusters, groups
-with a locked border, an error for each, two passes against what is hidden, a buffer of who is seen.
+with a locked border, an error for each, two passes against what is hidden, a buffer of who is seen;
+and after the virtual shadow maps that go with it.
 
 ## What was measured
 
@@ -150,7 +166,9 @@ drawn: 5.6 and 4.9 of 255 at the most.
 - **What stands still in itself.** A thing may move, turn and grow, not bend. Leaves with holes in
   them, glass, and what is seen from both sides are not drawn here: from its back a triangle is not there.
 - **A colour for a matter, no pictures yet.** Places in a picture are kept in the file.
-- **A sun, a sky and a ground.** No shadow is cast yet, and nothing lights its neighbour.
+- **One sun, a sky and a ground.** There are no lamps, the sky is in nobody's shade, and nothing lights
+  its neighbour. What moves is drawn again wherever its box stands in the light, and with the sun itself
+  all moves.
 - **Lit once a pixel**, and not smoothed over time: edges are as sharp as the pixels are.
 - **All in memory.** A file is loaded whole; nothing comes by parts from the network.
 - **All one scale.** `rows` turns, moves and grows alike all ways.

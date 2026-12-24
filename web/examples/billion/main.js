@@ -2,7 +2,7 @@ import {createVirtualGeometry, virtualView} from '../../src/virtual-geometry.js'
 
 const told = document.querySelector('#told'), canvas = document.querySelector('canvas');
 const options = new URLSearchParams(location.search), folder = options.get('field') ?? './field/';
-const lights = {sun: [0.42, 0.62, 0.66, 0], sunlight: [2.9, 2.55, 2.1, 0], above: [0.30, 0.38, 0.52, 0], below: [0.13, 0.11, 0.09, 0]};
+const lights = {sun: [-0.88, 0.385, -0.275, 0.00465], sunlight: [2.9, 2.55, 2.1, 0], above: [0.30, 0.38, 0.52, 0], below: [0.13, 0.11, 0.09, 0]};
 
 /** The device, asked for all that its adapter has, and what it is called. */
 async function open() {

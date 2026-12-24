@@ -116,17 +116,21 @@ fn want(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
   let sun = the_sun();
-  let level = level_at(deep, book.coarser);
   let at = from_sun(sun, spot_at(vec2<f32>(id.xy) + 0.5, deep)).xy;
-  let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
-  if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
-    return;
-  }
-  let own = vec2<u32>(page);
-  let word = word_of(level, own);
-  // Others beside it have mostly asked already.
-  if ((atomicLoad(&book.wanted[word]) & bit_of(own)) == 0u) {
-    atomicOr(&book.wanted[word], bit_of(own));
+  // A sun that is no point has a shadow with a soft edge, which is looked for in coarser levels too.
+  let first = level_at(deep, book.coarser);
+  let last = min(first + select(0u, SOFTER, view.sun.w > 0.0), LEVELS - 1u);
+  for (var level = first; level <= last; level++) {
+    let page = vec2<i32>(floor(at / (f32(OWN) * texel_of(level)))) - corner_page(sun, level);
+    if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+      continue;
+    }
+    let own = vec2<u32>(page);
+    let word = word_of(level, own);
+    // Others beside it have mostly asked already.
+    if ((atomicLoad(&book.wanted[word]) & bit_of(own)) == 0u) {
+      atomicOr(&book.wanted[word], bit_of(own));
+    }
   }
 }
 

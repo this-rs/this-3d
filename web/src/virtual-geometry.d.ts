@@ -54,9 +54,12 @@ export interface Seen {
 }
 export function virtualView(look: Look, width: number, height: number): Seen;
 
-/** Light as it is, and not as a screen is told of it. Fourth numbers are not read. */
+/** Light as it is, and not as a screen is told of it. Where nothing is said of it, a fourth number is not read. */
 export interface Lights {
-  /** Towards the sun, one long; and what falls from it on what faces it. */
+  /**
+   * Towards the sun, one long, and the tangent of half the angle that it is seen under: 0.00465 for ours, 0 for a point, whose shadow
+   * has a sharp edge. And what falls from it on what faces it.
+   */
   sun: Quadruple | number[];
   sunlight: Quadruple | number[];
   /** What comes from the sky and from the ground, and what is behind all (default `above`). */

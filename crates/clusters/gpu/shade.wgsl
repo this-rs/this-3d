@@ -54,8 +54,49 @@ fn normal_at(face: Face, part: vec3<f32>) -> vec3<f32> {
   return normalize(face.normal[0] * share.x + face.normal[1] * share.y + face.normal[2] * share.z);
 }
 
-// How much of the sun gets to a pixel, past all that stands in its way: of the texels around it, those that nothing is above.
-// `face` is what the surface is across there, and tells how high it goes on from texel to texel.
+// Where a pixel is in the light of the sun: how high it is, and by how much more for each metre that one goes across the light on
+// the face that is seen there.
+struct Spot {
+  at: vec2<f32>,
+  high: f32,
+  slope: vec2<f32>,
+  steep: f32,
+}
+// Four by four texels of a level around it, by a weight that goes to nothing two texels away. In `x`, how many of them nothing is
+// above; in `y` and `z`, how much of the rest there is, and how far above it is.
+fn looked_at(sun: Sun, level: u32, spot: Spot) -> vec4<f32> {
+  let texel = texel_of(level);
+  let at = spot.at / texel;
+  let whole = floor(at / f32(OWN));
+  let page = vec2<i32>(whole) - corner_page(sun, level);
+  if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+    return vec4<f32>(0.0);
+  }
+  let held = book.held[entry_of(level, vec2<u32>(page))];
+  if (held == 0u) {
+    return vec4<f32>(0.0);
+  }
+  let place = at - whole * f32(OWN) + f32(RIM) - 0.5;
+  let first = floor(place);
+  let part = place - first;
+  let x = vec4<f32>(1.0 - part.x, 1.0, 1.0, part.x);
+  let y = vec4<f32>(1.0 - part.y, 1.0, 1.0, part.y);
+  let start = (held - 1u) * WIDE * WIDE + (u32(first.y) - 1u) * WIDE + u32(first.x) - 1u;
+  // What casts the shadow and what is seen are both off by a little, each by its own.
+  let slack = 1.5 * texel * spot.steep;
+  var sum = vec3<f32>(0.0);
+  for (var v = 0u; v < 4u; v++) {
+    for (var u = 0u; u < 4u; u++) {
+      let height = spot.high + dot(spot.slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part) * texel;
+      let above = high_of(atlas[start + v * WIDE + u]) - height;
+      let weight = x[u] * y[v];
+      sum += select(vec3<f32>(weight, 0.0, 0.0), vec3<f32>(0.0, weight, weight * above), above > slack);
+    }
+  }
+  return vec4<f32>(sum / 9.0, 1.0);
+}
+
+// How much of the sun gets to a pixel, past all that stands in its way. `face` is what the surface is across there.
 fn sunshine(pixel: vec2<f32>, deep: f32, face: vec3<f32>) -> f32 {
   let sun = the_sun();
   let across = from_sun(sun, face);
@@ -63,36 +104,30 @@ fn sunshine(pixel: vec2<f32>, deep: f32, face: vec3<f32>) -> f32 {
     return 0.0;
   }
   let here = from_sun(sun, spot_at(pixel, deep));
-  for (var level = level_at(deep, book.coarser); level < LEVELS; level++) {
-    let texel = texel_of(level);
-    let at = here.xy / texel;
-    let whole = floor(at / f32(OWN));
-    let page = vec2<i32>(whole) - corner_page(sun, level);
-    if (any(page < vec2<i32>(0)) || any(page >= vec2<i32>(i32(ACROSS)))) {
+  let steep = 1.0 / max(across.z, 0.08);
+  let spot = Spot(here.xy, here.z, -across.xy * steep, steep);
+  var level = level_at(deep, book.coarser);
+  var soft = 0.0;
+  if (view.sun.w > 0.0) {
+    // As wide as the sun is, seen from there, past what is in its way: twice that is how wide the edge is.
+    let around = looked_at(sun, min(level + SOFTER, LEVELS - 1u), spot);
+    if (around.y > 0.0) {
+      let wide = view.sun.w * around.z / around.y;
+      soft = clamp(log2(max(wide / (2.0 * texel_of(level)), 1.0)), 0.0, f32(SOFTER));
+    }
+  }
+  level += u32(soft);
+  for (; level < LEVELS; level++) {
+    let seen = looked_at(sun, level, spot);
+    if (seen.w == 0.0) {
       continue;
     }
-    let held = book.held[entry_of(level, vec2<u32>(page))];
-    if (held == 0u) {
-      continue;
+    let part = fract(soft);
+    if (part == 0.0 || level + 1u >= LEVELS) {
+      return seen.x;
     }
-    let steep = max(across.z, 0.08);
-    let slope = -across.xy / steep * texel;
-    // What casts the shadow and what is seen are both off by a little, each by its own.
-    let slack = 1.5 * texel / steep;
-    let place = at - whole * f32(OWN) + f32(RIM) - 0.5;
-    let first = floor(place);
-    let part = place - first;
-    let x = vec4<f32>(1.0 - part.x, 1.0, 1.0, part.x);
-    let y = vec4<f32>(1.0 - part.y, 1.0, 1.0, part.y);
-    let start = (held - 1u) * WIDE * WIDE + (u32(first.y) - 1u) * WIDE + u32(first.x) - 1u;
-    var open = 0.0;
-    for (var v = 0u; v < 4u; v++) {
-      for (var u = 0u; u < 4u; u++) {
-        let height = here.z + dot(slope, vec2<f32>(f32(u), f32(v)) - 1.0 - part) + slack;
-        open += select(0.0, x[u] * y[v], atlas[start + v * WIDE + u] <= height_of(height));
-      }
-    }
-    return open / 9.0;
+    let next = looked_at(sun, level + 1u, spot);
+    return select(seen.x, mix(seen.x, next.x, part), next.w > 0.0);
   }
   return 1.0;
 }

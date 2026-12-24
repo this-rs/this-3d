@@ -836,12 +836,12 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
     let Some(mut alone) = Alone::new(&round((p, t)), size, Rooms::default()) else {
         return;
     };
-    for (sun, eye) in [
-        ([0.5, 0.7, 0.3], [1.5, 1.6, 2.4]),
-        ([0.8, 0.25, -0.3], [1.5, 1.6, 2.4]),
-        ([-0.6, 0.5, -0.5], [0.4, 0.6, 1.4]),
-        ([0.5, 0.6, 0.3], [9., 8., 14.]),
-        ([0.8, 0.3, 0.2], [30., 24., 40.]),
+    // How many of the pixels that no edge passes near may be otherwise: where the shadow of a bump is less than a pixel.
+    for (sun, eye, most) in [
+        ([0.5, 0.7, 0.3], [1.5, 1.6, 2.4], 0.003),
+        ([0.8, 0.25, -0.3], [1.5, 1.6, 2.4], 0.003),
+        ([-0.6, 0.5, -0.5], [0.4, 0.6, 1.4], 0.001),
+        ([0.5, 0.6, 0.3], [9., 8., 14.], 0.03),
     ] {
         let sun = unit(sun);
         let view = View {
@@ -865,7 +865,7 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
         let wide = size[0] as usize;
         let far = |a: [u8; 3], b: [u8; 3]| (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap_or(0);
         let dark = |at: usize| far(theirs[at], open[at]) > 6;
-        let (mut edge, mut inside, mut shade, mut wrong, mut most) = (0, 0, 0, 0, 0);
+        let (mut edge, mut inside, mut shade, mut wrong) = (0, 0, 0, 0);
         for y in 3..size[1] as usize - 3 {
             for x in 3..wide - 3 {
                 let at = y * wide + x;
@@ -884,25 +884,14 @@ fn the_shadow_of_the_sun_is_where_the_tracer_has_it() {
                 }
                 inside += 1;
                 shade += usize::from(dark(at));
-                let off = far(theirs[at], drawn.colour[at]);
-                most = most.max(off);
-                wrong += usize::from(off > 12);
+                wrong += usize::from(far(theirs[at], drawn.colour[at]) > 12);
             }
         }
         println!(
-            "{sun:?} {eye:?}: {inside} inside, {shade} of them in the shadow, {edge} near an edge, {wrong} wrong, at most {most}"
+            "{sun:?} from {eye:?}: {inside} pixels, {shade} of them in the shadow, {wrong} otherwise, and {edge} near an edge"
         );
-        let name = format!("/tmp/best/sun-{:.1}-{:.1}", sun[0], eye[0]);
-        std::fs::write(
-            format!("{name}.a"),
-            drawn.colour.iter().flatten().copied().collect::<Vec<u8>>(),
-        )
-        .unwrap();
-        std::fs::write(
-            format!("{name}.b"),
-            theirs.iter().flatten().copied().collect::<Vec<u8>>(),
-        )
-        .unwrap();
+        assert!(wrong as f32 <= most * inside as f32, "{wrong} of {inside}");
+        assert!(shade > 1000 || eye[0] > 5., "{shade} pixels in the shadow");
     }
 }
 
@@ -992,4 +981,122 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         "{:?}",
         walked.shadow
     );
+}
+
+/// A block, by its middle and half its size.
+fn block(middle: P, half: P) -> (Vec<P>, Vec<[u32; 3]>) {
+    let (mut p, mut t) = (Vec::new(), Vec::new());
+    for axis in 0..3 {
+        for side in [-1., 1.] {
+            let from = p.len() as u32;
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                let mut at = middle;
+                at[axis] += side * half[axis];
+                at[u] += side * a * half[u];
+                at[v] += b * half[v];
+                p.push(at);
+            }
+            t.push([from, from + 1, from + 2]);
+            t.push([from, from + 2, from + 3]);
+        }
+    }
+    (p, t)
+}
+
+#[test]
+fn the_edge_of_a_shadow_is_as_soft_as_the_sun_is_wide() {
+    // A stone and a slab over a level ground: far from what casts it an edge is wider.
+    let (mut p, mut t) = sheet(8, |_, _| 0.);
+    let (stone, faces) = stone(32, 4);
+    let from = p.len() as u32;
+    p.extend(
+        stone
+            .iter()
+            .map(|p| [0.4 * p[0] - 0.7, 0.4 * p[1] + 0.42, 0.4 * p[2]]),
+    );
+    t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    let from = p.len() as u32;
+    let (slab, faces) = block([0.9, 1.48, 0.], [0.24, 0.02, 0.6]);
+    p.extend(slab);
+    t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    let size = [480, 270];
+    let Some(mut alone) = Alone::new(&round((p, t)), size, Rooms::default()) else {
+        return;
+    };
+    let toward = unit([-0.35, 0.8, 0.3]);
+    let (eye, at) = ([0.6, 2.4, 3.2], [-0.2, 0., 0.]);
+    let mut edges = Vec::new();
+    for wide in [0.00465, 0.02, 0.06] {
+        let view = View {
+            sun: [toward[0], toward[1], toward[2], wide],
+            shadow: true,
+            ..alone.stage.view(eye, at)
+        };
+        // Hard shadows from all over the sun, and their mean.
+        let right = unit(cross([0., 1., 0.], toward));
+        let up = cross(toward, right);
+        const MANY: usize = 64;
+        let mut sums = vec![[0_f32; 3]; (size[0] * size[1]) as usize];
+        for k in 0..MANY {
+            let far = wide * ((k as f32 + 0.5) / MANY as f32).sqrt();
+            let (y, x) = (2.399_963 * k as f32).sin_cos();
+            let sun = unit([0, 1, 2].map(|i| toward[i] + far * (x * right[i] + y * up[i])));
+            let scene = alone.scene(
+                &View {
+                    sun: [sun[0], sun[1], sun[2], 0.],
+                    ..view
+                },
+                eye,
+                at,
+            );
+            alone.tracer.look_aside([0.; 2]);
+            let seen = alone
+                .tracer
+                .render(&scene, size[0], size[1], 0., true)
+                .expect("a picture");
+            for (sum, c) in sums.iter_mut().zip(seen.chunks_exact(4)) {
+                *sum = [0, 1, 2].map(|i| sum[i] + linear(c[i]) / MANY as f32);
+            }
+        }
+        let open = {
+            let scene = alone.scene(
+                &View {
+                    shadow: false,
+                    ..view
+                },
+                eye,
+                at,
+            );
+            alone
+                .tracer
+                .render(&scene, size[0], size[1], 0., true)
+                .expect("a picture")
+                .to_vec()
+        };
+        let drawn = alone.stage.whole(view);
+        let (mut many, mut sum, mut near) = (0, 0., 0);
+        for (k, truth) in sums.iter().enumerate() {
+            if drawn.who[k].is_none() {
+                continue;
+            }
+            let full = linear(open[4 * k]);
+            let (here, there) = (linear(drawn.colour[k][0]) / full, truth[0] / full);
+            // Neither in the whole light nor in none of it.
+            if there < 0.97 && there > 0.4 {
+                many += 1;
+                let off = (here - there).abs();
+                sum += off;
+                near += usize::from(off < 0.15);
+            }
+        }
+        let mean = sum / many as f32;
+        println!(
+            "a sun of {wide}: {many} pixels of an edge, {mean:.3} of its light off on the average, {near} less than 0.15"
+        );
+        assert!(many > 250 && mean < 0.1 && near * 5 > many * 4);
+        edges.push(many);
+    }
+    // Far from what casts it an edge is as much wider as the sun is, and next to it as sharp as ever.
+    assert!(edges[2] > 5 * edges[0], "{edges:?}");
 }

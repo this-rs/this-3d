@@ -11,6 +11,8 @@ const WIDE = 128u;
 const ACROSS = 64u;
 const LEVELS = 12u;
 const FINEST = 0.00048828125;
+// How many levels coarser the shadow is looked at, where its edge is soft.
+const SOFTER = 3u;
 // Words of a bit for each page of a level.
 const BITS = 128u;
 
@@ -99,4 +101,7 @@ fn level_at(depth: f32, coarser: u32) -> u32 {
 // How high something is towards the sun, in steps of 2⁻¹⁷ m: whole numbers, of which the highest wins.
 fn height_of(h: f32) -> u32 {
   return bitcast<u32>(i32(clamp(h, -16000.0, 16000.0) * 131072.0)) ^ 0x80000000u;
+}
+fn high_of(told: u32) -> f32 {
+  return f32(bitcast<i32>(told ^ 0x80000000u)) / 131072.0;
 }

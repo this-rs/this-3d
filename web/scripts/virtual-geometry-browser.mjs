@@ -31,7 +31,7 @@ for (let k = 0; k < 600; k++) {
 }
 const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
   {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}];
-const lights = {sun: [0.48, 0.64, 0.6, 0], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
+const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
 const matters = [{baseColor: [0.42, 0.38, 0.34], roughness: 0.8}, {baseColor: [0.12, 0.2, 0.07], roughness: 0.95}, {baseColor: [0.4, 0.3, 0.2], roughness: 0.7},
   {baseColor: [0.9, 0.6, 0.3], roughness: 0.35, metallic: 1}];
 const scene = {width: SIZE[0], height: SIZE[1], files: ['stone.clus', 'ground.clus'], things, matters, light: lights, 
@@ -142,7 +142,8 @@ for (const engine of names.length ? names : ['blink']) {
       if (all && word([counts.visible, counts.clusters, counts.nodes]) !== word([own.visible, own.clusters, own.nodes])) wrong.push(`view ${k}: ${word(counts)} and not ${word(own)}`);
       if (covered < 0.3) wrong.push(`view ${k}: next to nothing is seen`);
       if (same < 0.97) wrong.push(`view ${k}: another triangle at ${(100 - 100 * same).toFixed(2)} % of the pixels`);
-      if (over) wrong.push(`view ${k}: the same triangle has another light at ${over} pixels, at most ${most} of 255 off`);
+      // An edge of a shadow goes by the depth that was drawn.
+      if (over > covered * scene.width * scene.height / 1000) wrong.push(`view ${k}: the same triangle has another light at ${over} pixels, at most ${most} of 255 off`);
     }
     if (wrong.length) throw new Error(wrong.join('\n'));
     console.log(`${browser.version}: the clusters that Rust chose, all of them and no other, and its picture of each triangle`);
