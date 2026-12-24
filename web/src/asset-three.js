@@ -2,6 +2,7 @@ import {LoadingManager,Texture} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {inspectLocalGlb,isAssetCatalog} from './asset-catalog.js';
 import {disposeAssetRoots,holdPictures,pictureOpen} from './asset-scene-resources.js';
+import {boundFigures} from './figure-bounds.js';
 
 // What identifies each picture embedded in an approved GLB: a digest of its own bytes, by image index. An approved
 // catalog never changes, so its assets are digested once whatever the number of their placements.
@@ -86,7 +87,7 @@ export async function loadAssetGlb(catalog,id,{pictures:held}={}){
   // A resolved parse hands us ownership even when an embedded texture failed
   // and Three filled its map with null. Dispose successful sibling resources
   // before rejecting. If parsing itself rejects, no result graph is available.
-  for(const root of result.scenes)holdPictures(root);
+  for(const root of result.scenes)holdPictures(boundFigures(root));
   try{
     if(embeddedDecodeFailed)throw decodeError();
     if(result.animations.length!==metadata.clips.length||

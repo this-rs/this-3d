@@ -1,6 +1,7 @@
 import {Box3, BufferAttribute, BufferGeometry, Group, InstancedMesh, Mesh, Raycaster, Sphere, Vector2, Vector3, Vector4, WebGLCoordinateSystem} from 'three';
 import {insidePickScene,pickRegistryState,transferPickBatch} from './scene-pick-registry.js';
 export {createScenePickRegistry} from './scene-pick-registry.js';
+export {boundFigures} from './figure-bounds.js';
 
 /**
  * Replace explicitly opted-in static, single-material direct children by

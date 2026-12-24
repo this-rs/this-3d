@@ -10,6 +10,7 @@ import {
 } from 'three';
 import {FACING,PLACED,PLACES,SIDES,clearOf,meeting,photographer,swap} from './clear-light.js';
 import {solidOf} from './clear-solids.js';
+import {sphereOf} from './figure-bounds.js';
 
 const fail=message=>{throw new TypeError('caustics: '+message);};
 /** How far around the bodies their light is looked for, in sizes of what the lamp sees of them; and in how many times as far each way it is, in as many times fewer texels. */
@@ -366,8 +367,7 @@ export function createCaustics(renderer,scene,lamp,meshes,{size=1024,grid=Math.m
           else{taker.alone(near,eye,[mesh],'near');taker.alone(far,eye,[mesh],'far');}
           renderer.autoClear=false;
           follows.children[0].material=followed(solid?.name??'');
-          if(!mesh.geometry.boundingSphere)mesh.geometry.computeBoundingSphere();
-          sphere.copy(mesh.geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+          sphereOf(mesh,sphere).applyMatrix4(mesh.matrixWorld);
           uniforms.cbBall.value.set(...sphere.center.toArray(),sphere.radius);
           // How many texels a beam covers before it comes to the body.
           const covers=(box[0][1]-box[0][0])*(box[1][1]-box[1][0])/grid**2/(uniforms.cbTexelSize.value.x*uniforms.cbTexelSize.value.y);

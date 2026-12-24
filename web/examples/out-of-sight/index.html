@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Out of sight · This 3D</title>
+<link rel="icon" href="data:,">
+<style>:root {color-scheme:dark; background:#0b141c} body {margin:0} canvas {display:block}</style>
+<canvas></canvas>
+<script type="module">
+// The names of the package are given by who serves the page, and the two sheets by who opens it.
+import {open} from './page.mjs';
+let page = null;
+window.sight = {ready: true, async open(rows, options) { page = await open(document.querySelector('canvas'), rows, options); return page.meshes; }, look: (...told) => page.look(...told), freeze: () => page.freeze(), drawnBy: () => page.drawnBy(), close: () => page.close()};
+</script>
