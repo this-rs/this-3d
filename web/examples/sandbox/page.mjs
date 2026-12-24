@@ -29,7 +29,7 @@ export async function open(canvas, {cells = 64} = {}) {
     resize(width, height, ratio = 1) { renderer.setPixelRatio(ratio); renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix(); },
     show() { tell(); renderer.render(scene, camera); },
     /** So many steps at once; what they came to and what they took. */
-    run(ticks) { took.length = 0; for (let t = 0; t < ticks; t++) page.step(); const sorted = took.slice().sort((a, b) => a - b); return {tick: page.tick, digest: box.digest(), missing: box.missing(), moving: box.ground.moving(), middle: sorted[ticks >> 1], late: sorted[Math.floor(.95 * ticks)]}; },
+    run(ticks) { took.length = 0; for (let t = 0; t < ticks; t++) page.step(); const sorted = took.slice().sort((a, b) => a - b); return {tick: page.tick, digest: box.digest(), missing: box.missing(), moving: box.ground.moving(), took: took.slice(), middle: sorted[ticks >> 1], late: sorted[Math.floor(.95 * ticks)]}; },
     /**
      * The ground alone from above, each height a grey, read back in the middle of each cell: by how much the picture and the numbers
      * are apart at most, in metres, and how fine a grey tells it.
