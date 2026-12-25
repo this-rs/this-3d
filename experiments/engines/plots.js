@@ -16,13 +16,19 @@ async function load(folder, many) {
   return {...plot, folder, places, across, positions: new Float32Array(data, 0, 3 * vertices), normals: new Float32Array(data, 12 * vertices, 3 * vertices), uvs: new Float32Array(data, 24 * vertices, 2 * vertices),
     indices: new Uint32Array(data, 32 * vertices, 3 * triangles)};
 }
-/** How many bytes of textures there are, by what a page asks its graphics processor for. */
+/** How many bytes of textures there are, and of the buffers of WebGPU, by what a page asks its graphics processor for. */
 export function counted() {
-  const each = {rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, r8unorm: 1, rg8unorm: 2};
+  const each = {rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, r8unorm: 1, rg8unorm: 2, 'bc7-rgba-unorm-srgb': 1, 'bc5-rg-unorm': 1, 'bc4-r-unorm': 0.5};
   let bytes = 0;
   const all = (wide, high, layers, levels, of) => { let sum = 0; for (let k = 0; k < levels; k++) sum += Math.max(1, wide >> k) * Math.max(1, high >> k) * layers * of; return sum; };
   if (globalThis.GPUDevice) {
-    const make = GPUDevice.prototype.createTexture;
+    const make = GPUDevice.prototype.createTexture, room = GPUDevice.prototype.createBuffer;
+    GPUDevice.prototype.createBuffer = function (told) {
+      const own = room.call(this, told), {size} = own, end = own.destroy;
+      bytes += size;
+      own.destroy = function () { bytes -= size; own.destroy = end; return end.call(own); };
+      return own;
+    };
     GPUDevice.prototype.createTexture = function (told) {
       const own = make.call(this, told), size = all(own.width, own.height, own.depthOrArrayLayers, own.mipLevelCount, each[told.format] ?? 0), end = own.destroy;
       bytes += size;
