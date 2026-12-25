@@ -1,4 +1,4 @@
-import {frame, modules} from './virtual-geometry-v-noshadow-program.js';
+import {frame, modules} from './virtual-geometry-v-nostir-program.js';
 
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
@@ -170,7 +170,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     return [name, {group, pipeline: made(), fewer: (program.without ?? []).map(without => ({without, pipeline: made(without)}))}];
   }));
 
-  let tile = 1, tiles = [0, 0], size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
+  let tile = 1, tiles = [0, 0], blocks = null, size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
   // How many passes of a frame are carried out: all, but for who measures what each of them takes.
   let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
@@ -218,6 +218,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     const side = ways => Math.sqrt(size[0] * size[1] / ways);
     tile = Math.max(1, Math.round(side(frame.ways)), Math.ceil(side(1.3 * frame.ways)));
     tiles = size.map(side => Math.ceil(side / tile));
+    blocks = {side: frame.blocks.least, many: size.map(side => Math.ceil(side / frame.blocks.least))};
+    while (blocks.many[0] * blocks.many[1] > frame.blocks.most) blocks = {side: 2 * blocks.side, many: size.map(side => Math.ceil(side / (2 * blocks.side)))};
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
     textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, tiles: small, if: only}]) => {
@@ -356,7 +358,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     whole.set(size, 36);
     floats[38] = view.near;
     whole[39] = things;
-    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0);
+    whole[40] = (view.fast !== false && !fresh ? 1 : 0) | (view.fine !== false ? 2 : 0) | (anew ? 8 : 0) | (view.shadow === false ? 16 : 0) | (still ? 0 : 32) | (view.cut !== true && !fresh ? 64 : 0) | (view.bounced === true ? 128 : 0) | (view.whole === true ? 256 : 0);
     whole[41] = view.show ?? 0;
     whole.set(outer, 42);
     floats.set(view.sun, 44);
@@ -384,10 +386,12 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       binding, resource: {buffer: buffers[name]}}))});
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
       : bound(pass.render.program, pass.render.binds, k % 2, k >> 1)));
+    // What pixels find out about the lamps they tell by blocks: as small ones as there is room for.
+    if (lamps) device.queue.writeBuffer(buffers.lamps, 8, new Uint32Array([blocks.side, blocks.many[0]]));
     const when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null, tried: lamps > 0 && view.steady === true};
     // Of a program that was also made without what this frame has nothing of, that one. The shadow of each lamp is looked for at each pixel
     // where no frame came before that knew of what this one shows: later ones look for one of them.
-    const has = {LAMPS: lamps > 0, EACH: (whole[40] & 112) !== 96, SHOWS: whole[41] > 0};
+    const has = {LAMPS: lamps > 0, EACH: (whole[40] & 368) !== 96, SHOWS: whole[41] > 0};
     const pipelineOf = name => (programs[name].fewer.find(({without}) => !without.some(what => has[what])) ?? programs[name]).pipeline;
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
@@ -411,6 +415,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
           else if (step.times === 'lumps') compute.dispatchWorkgroups(Math.ceil(held.near / parts), 1, told.all ? parts : 1);
           else if (step.times === 'tiles') compute.dispatchWorkgroups(...tiles.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))), step.deep ?? 1);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
+          else if (step.times === 'blocks') compute.dispatchWorkgroups(...blocks.many);
           else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
           else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high === 'lamps' ? lamps : step.high ?? 1);
         });
