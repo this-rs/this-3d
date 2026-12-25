@@ -82,20 +82,34 @@ fn tell_guide(p: vec3<f32>, way: vec3<f32>, light: f32, counts: u32) {
   atomicAdd(&cells[own], u32(min(light, 1000.0) * 512.0 * f32(counts) + 0.5));
   atomicAdd(&cells[own + 1u], counts);
 }
+// Four fields that follow one another: how much each is worth to go to from a surface that looks that way. Of what nobody has looked at
+// it is taken that it is as all others are; and a field that the plane of the surface cuts is in part over it.
+fn worth_of_four(at: u32, k: u32, normal: vec3<f32>, mean: f32) -> vec4<f32> {
+  let told = glow_four(at + k);
+  let a = unpack2x16float(told.x);
+  let b = unpack2x16float(told.y);
+  let c = unpack2x16float(told.z);
+  let d = unpack2x16float(told.w);
+  let many = vec4<f32>(a.y, b.y, c.y, d.y);
+  // The middles of the sectors, of which the second four look the other way.
+  let x = vec4<f32>(0.9238795, 0.3826834, -0.3826834, -0.9238795);
+  let y = vec4<f32>(0.3826834, 0.9238795, 0.9238795, 0.3826834);
+  let z = f32(k >> 3u) * 0.25 - 0.875;
+  let slant = (normal.x * x + normal.y * y) * select(1.0, -1.0, (k & 4u) != 0u) * sqrt(1.0 - z * z) + normal.z * z;
+  return (vec4<f32>(a.x, b.x, c.x, d.x) * many + mean) / (many + 1.0) * (max(slant, vec4<f32>(0.0)) + 0.08);
+}
+fn worth_of_field(at: u32, field: u32, normal: vec3<f32>, mean: f32) -> f32 {
+  return worth_of_four(at, field & ~3u, normal, mean)[field & 3u];
+}
 // A way from a place, and by how much what comes along it counts.
 fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
   let at = guide_here(p, false);
-  if (at == NOWHERE) {
-    return vec4<f32>(way_out(normal, u), 1.0);
-  }
-  var told: array<vec2<f32>, 64>;
   var bright = 0.0;
   var many = 0.0;
-  for (var k = 0u; k < 64u; k += 4u) {
-    let four = glow_four(at + k);
+  for (var k = 0u; k < 64u && at != NOWHERE; k += 4u) {
+    let told = glow_four(at + k);
     for (var i = 0u; i < 4u; i++) {
-      let own = unpack2x16float(four[i]);
-      told[k + i] = own;
+      let own = unpack2x16float(told[i]);
       bright += own.x * min(own.y, 1.0);
       many += min(own.y, 1.0);
     }
@@ -103,31 +117,41 @@ fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {
   if (bright == 0.0) {
     return vec4<f32>(way_out(normal, u), 1.0);
   }
-  // Of what nobody has looked at it is taken that it is as all others are. And a field that the plane of the surface cuts is in part
-  // over it.
   let mean = bright / many;
-  var worth: array<f32, 64>;
+  // Four of the fields, each four as often as they are worth it, with one number for all: what is left of it chooses among these four, and
+  // where in the field the way goes.
+  var left = clamp(u.x / (1.0 - ANYWHERE), 0.0, 1.0);
   var all_ = 0.0;
-  for (var k = 0u; k < 64u; k++) {
-    let own = (told[k].x * told[k].y + mean) / (told[k].y + 1.0) * (max(dot(way_in(k, vec2<f32>(0.5)), normal), 0.0) + 0.08);
-    worth[k] = own;
-    all_ += own;
+  var chosen = 0u;
+  var own = vec4<f32>(0.0);
+  for (var k = 0u; k < 64u; k += 4u) {
+    let four = worth_of_four(at, k, normal, mean);
+    let sum = dot(four, vec4<f32>(1.0));
+    all_ += sum;
+    let share = sum / all_;
+    if (left < share) {
+      left /= share;
+      chosen = k;
+      own = four;
+    } else {
+      left = (left - share) / max(1.0 - share, 1e-6);
+    }
   }
   var way: vec3<f32>;
-  if (u.x < ANYWHERE) {
-    way = way_out(normal, vec2<f32>(u.x / ANYWHERE, u.y));
+  if (u.x >= 1.0 - ANYWHERE) {
+    way = way_out(normal, vec2<f32>((u.x - 1.0 + ANYWHERE) / ANYWHERE, u.y));
   } else {
-    var left = (u.x - ANYWHERE) / (1.0 - ANYWHERE) * all_;
-    var field = 0u;
-    for (; field < 63u && left >= worth[field]; field++) {
-      left -= worth[field];
+    left *= dot(own, vec4<f32>(1.0));
+    var i = 0u;
+    for (; i < 3u && left >= own[i]; i++) {
+      left -= own[i];
     }
-    way = way_in(field, vec2<f32>(clamp(left / max(worth[field], 1e-20), 0.0, 0.999), u.y));
+    way = way_in(chosen + i, vec2<f32>(clamp(left / max(own[i], 1e-20), 0.0, 0.999), u.y));
     // One that goes under the surface goes over it instead.
     way = way - 2.0 * min(dot(way, normal), 0.0) * normal;
   }
   let slant = max(dot(way, normal), 1e-4);
   let even = slant * 2.0 / TURN;
-  let likely = (worth[field_of(way)] + worth[field_of(way - 2.0 * slant * normal)]) / all_ * (64.0 / (2.0 * TURN));
+  let likely = (worth_of_field(at, field_of(way), normal, mean) + worth_of_field(at, field_of(way - 2.0 * slant * normal), normal, mean)) / all_ * (64.0 / (2.0 * TURN));
   return vec4<f32>(way, even / (ANYWHERE * even + (1.0 - ANYWHERE) * likely));
 }

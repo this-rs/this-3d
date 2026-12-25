@@ -3003,6 +3003,12 @@ fn light_goes_on_round_a_corner() {
     for next in [4, 8, 16, 32, 64, 128, 256] {
         let [off, more, change] = own.after(next - frames, &truth);
         frames = next;
+        {
+            // PROVISOIRE
+            let light = own.told("light");
+            let text: String = truth.iter().map(|(at, t, _)| { let c = light[*at].map(|x| x * std::f32::consts::PI); format!("{at} {} {} {} {} {} {}\n", t[0], t[1], t[2], c[0], c[1], c[2]) }).collect();
+            std::fs::write(format!("/tmp/best/corr-{next}.txt"), text).expect("a file");
+        }
         println!(
             "  {frames} frames later {:.1} % off, {:+.1} % in all, {:.2} % from the last one",
             100. * off,

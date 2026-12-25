@@ -42,30 +42,18 @@ const MET_INSIDE = 0xfffffffeu;
 const GUIDE_AT = 5113860u;
 const GUIDES_ROOM = 4096u;
 const GUIDE = 64u;
-const SIDE = 8u;
-// All ways there are, on a square of so many fields across and down, each as wide as any other (Clarberg 2008): where one lies on it,
-// and which one lies in the middle of a field, or at some other place in it.
+// All ways there are, in eight bands from under to over, each as high as the others, and each band in eight sectors: so each of these
+// fields is as wide as any other. Which one a way lies in, and a way in a field, so far up it and so far along.
 fn field_of(way: vec3<f32>) -> u32 {
-  let a = abs(way);
-  let r = sqrt(max(1.0 - a.z, 0.0));
-  let turn = atan2(min(a.x, a.y), max(max(a.x, a.y), 1e-9)) * 0.6366197723675814 * r;
-  var p = select(vec2<f32>(turn, r - turn), vec2<f32>(r - turn, turn), a.x >= a.y);
-  if (way.z < 0.0) {
-    p = 1.0 - p.yx;
-  }
-  p = select(-p, p, way.xy >= vec2<f32>(0.0));
-  let c = vec2<u32>(clamp((p * 0.5 + 0.5) * f32(SIDE), vec2<f32>(0.0), vec2<f32>(f32(SIDE) - 0.5)));
-  return c.y * SIDE + c.x;
+  let band = u32(clamp(way.z * 4.0 + 4.0, 0.0, 7.5));
+  let steep = u32(abs(way.y) > abs(way.x));
+  let half = select(steep, 3u - steep, way.x < 0.0);
+  return 8u * band + select(half, 7u - half, way.y < 0.0);
 }
 fn way_in(field: u32, part: vec2<f32>) -> vec3<f32> {
-  let p = (vec2<f32>(f32(field % SIDE), f32(field / SIDE)) + part) * (2.0 / f32(SIDE)) - 1.0;
-  let a = abs(p);
-  let over = 1.0 - a.x - a.y;
-  let r = 1.0 - abs(over);
-  let turn = 0.7853981633974483 * ((a.y - a.x) / max(r, 1e-9) + 1.0);
-  let flat_ = r * sqrt(max(2.0 - r * r, 0.0));
-  let xy = vec2<f32>(cos(turn), sin(turn)) * flat_;
-  return vec3<f32>(select(-xy, xy, p >= vec2<f32>(0.0)), select(-1.0, 1.0, over >= 0.0) * (1.0 - r * r));
+  let z = (f32(field >> 3u) + part.x) * 0.25 - 1.0;
+  let turn = (f32(field & 7u) + part.y) * 0.7853981633974483;
+  return vec3<f32>(vec2<f32>(cos(turn), sin(turn)) * sqrt(max(1.0 - z * z, 0.0)), z);
 }
 
 fn glow_number(at: u32) -> f32 {
