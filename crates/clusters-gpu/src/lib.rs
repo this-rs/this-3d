@@ -686,7 +686,14 @@ impl Drawing {
         let [width, height] = size;
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
-            let [width, height] = if is("outer") { outer } else { size };
+            let [width, height] =
+                if told.get("if").is_some_and(|own| own == "fewer") && size == outer {
+                    [1, 1]
+                } else if is("outer") {
+                    outer
+                } else {
+                    size
+                };
             let make = |_| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(name),
@@ -972,7 +979,15 @@ impl Drawing {
             );
         }
         let passes = list(&self.frame["passes"]).iter().zip(&screen.groups[turn]);
+        let other = if screen.size == screen.outer {
+            "fewer"
+        } else {
+            "all"
+        };
         for (pass, groups) in passes.take(self.until) {
+            if pass.get("if").is_some_and(|only| only == other) {
+                continue;
+            }
             let name = text(&pass["name"]);
             let when = times(name);
             if let Some(steps) = pass.get("compute") {

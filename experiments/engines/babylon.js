@@ -14,10 +14,10 @@ import '@babylonjs/core/Meshes/thinInstanceMesh.js';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js';
 import '@babylonjs/core/Engines/WebGPU/Extensions/index.js';
 import {BoundingInfo} from '@babylonjs/core/Culling/boundingInfo.js';
-import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
+import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, box, fence, lights} from './scene.js';
 
 /** Babylon, through WebGL or through WebGPU: one mesh with thin instances for each level of each surface, and its own cascades. */
-export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.02}) {
+export async function open(canvas, {surfaces, field}, batches, {webgpu, shadow, sunlight, bias = 0.02, slope = 0.001}) {
   let engine;
   if (webgpu) {
     engine = new WebGPUEngine(canvas, {antialias: false, powerPreference: 'high-performance'});
@@ -36,7 +36,11 @@ export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunligh
   if (shadow) {
     sun.position = new Vector3(...lights.sun).scale(200);
     cascades = new CascadedShadowGenerator(TEXELS, sun, undefined, camera);
-    Object.assign(cascades, {numCascades: CASCADES, shadowMaxZ: SHADOWS, lambda: 0.7, depthClamp: true, usePercentageCloserFiltering: true, bias: 0.001, normalBias: bias});
+    Object.assign(cascades, {numCascades: CASCADES, shadowMaxZ: SHADOWS, lambda: 0.7, depthClamp: true, usePercentageCloserFiltering: true, bias: slope, normalBias: bias});
+    // It asks its meshes where they are, and these do not know where their instances stand.
+    const [low, high] = box({surfaces, field});
+    cascades.freezeShadowCastersBoundingInfo = true;
+    cascades.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(...low), new Vector3(...high));
     cascades.splitFrustum();
   }
   const sky = new HemisphericLight('sky', new Vector3(0, 1, 0), scene);

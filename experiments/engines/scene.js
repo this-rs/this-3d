@@ -23,6 +23,17 @@ export async function load(folder) {
   return {field, surfaces, folder};
 }
 
+/** The box that holds everything: its lowest corner and its highest. */
+export function box({field, surfaces}) {
+  const low = [Infinity, Infinity, Infinity], high = low.map(x => -x);
+  for (const {surface, rows: r, scale} of field.things) for (let i = 0; i < 3; i++) {
+    const {center: c, radius} = surfaces[surface], middle = r[4 * i] * c[0] + r[4 * i + 1] * c[1] + r[4 * i + 2] * c[2] + r[4 * i + 3];
+    low[i] = Math.min(low[i], middle - radius * scale);
+    high[i] = Math.max(high[i], middle + radius * scale);
+  }
+  return [low, high];
+}
+
 /** When all that a WebGL context was asked for is done. */
 export const fence = gl => new Promise(done => {
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), {port1, port2} = new MessageChannel();

@@ -5,7 +5,7 @@
 //   cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field
 //   cargo run --release -p this-3d-clusters --example levels -- web/examples/billion/field
 //   cd experiments/engines && npm install && node run.mjs [--gpu] [--rounds=3] [--field=folder] [--only=this-3d,three,babylon,playcanvas] [--picture=folder] [--size=1280x720]
-//     [--api=webgl|webgpu] [--skip=time,whole,shadow,looks]
+//     [--api=webgl|webgpu] [--skip=time,whole,shadow,looks] [--tune={"bias":0.1,"slope":0.01}]
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -44,7 +44,7 @@ async function ask(what, then = () => {}) {
   const browser = await openEngine('blink', {headless: !gpu, gpu, width: width + 60, height: height + 140, args: gpu ? [] : ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader']});
   try {
     await browser.goto(`http://127.0.0.1:${server.address().port}/`);
-    const asked = {folder: '/field/', width, height, ...gpu ? {} : {shown: !what.webgpu, steps: 2, tries: 1, seconds: 1}, ...what};
+    const asked = {folder: '/field/', width, height, ...what.engine !== 'this-3d' && JSON.parse(told('tune') ?? '{}'), ...gpu ? {} : {shown: !what.webgpu, steps: 2, tries: 1, seconds: 1}, ...what};
     const report = await browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines.measure(asked); }, asked);
     await then(browser, report);
     return report;

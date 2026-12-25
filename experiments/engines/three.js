@@ -5,7 +5,7 @@ import {CSMShadowNode} from 'three/addons/csm/CSMShadowNode.js';
 import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
 
 /** Three, through WebGL or through WebGPU: one instanced mesh for each level of each surface, and its own cascades for the shadow. */
-export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.06}) {
+export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.06, slope = 0}) {
   const T = webgpu ? GPU : THREE;
   const renderer = webgpu ? new T.WebGPURenderer({canvas, antialias: false}) : new T.WebGLRenderer({canvas, antialias: false, powerPreference: 'high-performance'});
   if (webgpu) {
@@ -25,7 +25,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunligh
   if (shadow && !webgpu) {
     // Its cascades are as many lights of their own.
     cascades = new CSM({...own, parent: scene, camera, shadowMapSize: TEXELS, lightDirection: new T.Vector3(...lights.sun).negate(), lightIntensity: 1, lightMargin: 60, lightFar: 600});
-    for (const light of cascades.lights) { light.color.setRGB(...sunlight); light.shadow.normalBias = bias; }
+    for (const light of cascades.lights) { light.color.setRGB(...sunlight); light.shadow.normalBias = bias; light.shadow.bias = -slope; }
   } else {
     sun.position.set(...lights.sun);
     scene.add(sun, sun.target);
@@ -34,6 +34,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunligh
     sun.castShadow = true;
     sun.shadow.mapSize.set(TEXELS, TEXELS);
     sun.shadow.normalBias = bias;
+    sun.shadow.bias = -slope;
     Object.assign(sun.shadow.camera, {near: 1, far: 600});
     cascades = new CSMShadowNode(sun, {...own, lightMargin: 60});
     sun.shadow.shadowNode = cascades;

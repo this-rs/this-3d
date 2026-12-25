@@ -2,7 +2,7 @@ import * as pc from 'playcanvas';
 import {CASCADES, FAR, FOV, NEAR, SHADOWS, TEXELS, fence, lights} from './scene.js';
 
 /** PlayCanvas, through WebGL or through WebGPU: one hardware-instanced mesh for each level of each surface, and its own cascades. */
-export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.05}) {
+export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunlight, bias = 0.05, slope = 0.1}) {
   const device = await pc.createGraphicsDevice(canvas, {deviceTypes: [webgpu ? 'webgpu' : 'webgl2'], antialias: false, powerPreference: 'high-performance'});
   if (device.isWebGPU !== webgpu) throw new Error('PlayCanvas has no WebGPU here');
   const app = new pc.Application(canvas, {graphicsDevice: device});
@@ -17,7 +17,7 @@ export async function open(canvas, {surfaces}, batches, {webgpu, shadow, sunligh
   app.root.addChild(camera);
   const sun = new pc.Entity('sun');
   sun.addComponent('light', {type: 'directional', color: color(sunlight), intensity: 1, ...shadow && {castShadows: true, shadowType: pc.SHADOW_PCF3_32F,
-    shadowResolution: TEXELS, numCascades: CASCADES, cascadeDistribution: 0.7, shadowDistance: SHADOWS, shadowBias: 0.1, normalOffsetBias: bias}});
+    shadowResolution: TEXELS, numCascades: CASCADES, cascadeDistribution: 0.7, shadowDistance: SHADOWS, shadowBias: slope, normalOffsetBias: bias}});
   // It shines along its own way down.
   sun.setRotation(new pc.Quat().setFromDirections(new pc.Vec3(0, 1, 0), new pc.Vec3(...lights.sun)));
   app.root.addChild(sun);

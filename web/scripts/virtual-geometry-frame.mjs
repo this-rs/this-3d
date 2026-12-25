@@ -60,6 +60,8 @@ const levels = name => ({name, compute: [
   {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
   {program: 'coarse', times: 'pixels', by: 1024, binds: {1: pyramid}}]});
 
+/** What is looked at of the frame before, and how a shadow was then. */
+const seen = {3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'}, 5: {texture: 'lit'}, 6: {texture: 'lit', before: true}};
 passes.push(
   {name: 'choose', compute: [
     {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid, 6: fronts}},
@@ -91,15 +93,19 @@ passes.push(
     {program: 'burn', indirect: casting, binds: {0: casts, 1: casting, 3: atlas}}]},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: {buffer: 'matters'}, 4: fronts, 5: book, 6: atlas, 7: {texture: 'depth'}, 8: lamps}, color: ['light', 'moved', 'lit']}},
-  {name: 'steady', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'},
-    3: {texture: 'steady', before: true}, 4: {sampler: 'smooth'},
-    5: {texture: 'lit'}, 6: {texture: 'lit', before: true}}, color: ['steady']}},
+  // As many pixels as the screen has, or fewer: only one of the two is done, as `if` says.
+  {name: 'steady', if: 'all', render: {program: 'steady', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}, ...seen}, color: ['steady']}},
+  {name: 'around', if: 'fewer', render: {program: 'around', corners: 3, binds: {0: {texture: 'light'}, 1: {texture: 'moved'}, 2: {texture: 'depth'}}, color: ['mean', 'spread']}},
+  {name: 'steady, of fewer', if: 'fewer', render: {program: 'steady_of_fewer', corners: 3, binds: {0: {texture: 'light'}, 2: {texture: 'depth'}, ...seen, 7: {texture: 'mean'}, 8: {texture: 'spread'}}, color: ['steady']}},
   {name: 'show', render: {program: 'show', corners: 3, binds: {0: {texture: 'steady'}}, color: ['screen']}});
 
 const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
-/** What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; and `twice`, as it is and as it was in the frame before. */
+/**
+ * What a frame is drawn on: as large as what is drawn, or, `outer`, as the screen; `twice`, as it is and as it was in the frame before;
+ * and of what is only used where fewer pixels are drawn than the screen has, one pixel otherwise.
+ */
 const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, light: {format: 'rgba16float'}, moved: {format: 'rg16float'},
-  lit: {format: 'rg8unorm', twice: true},  steady: {format: 'rgba16float', outer: true, twice: true}};
+  lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 53784}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14044, each: 'lamps', head: 16}};
@@ -156,7 +162,9 @@ export const frame = {
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),
     burn: program('sun.wgsl burn.wgsl', 'burn', {0: 'read', 1: 'read', 3: 'write'}),
     shade: {...program('light.wgsl air.wgsl sun.wgsl lamps.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'uniform', 3: 'read', 4: 'read', 5: 'read', 6: 'read', 7: 'depth', 8: 'read'}), color: ['light', 'moved', 'lit']},
-    steady: {...program('steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady']},
+    steady: {...program('nine.wgsl steady.wgsl', ['whole', 'steady'], {0: 'light', 1: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light'}), color: ['steady']},
+    around: {...program('nine.wgsl around.wgsl', ['whole', 'around'], {0: 'light', 1: 'light', 2: 'depth'}), color: ['mean', 'spread']},
+    steady_of_fewer: {...program('nine.wgsl steady.wgsl', ['whole', 'steady_of_fewer'], {0: 'light', 2: 'depth', 3: 'light', 4: 'sampler', 5: 'light', 6: 'light', 7: 'light', 8: 'light'}), color: ['steady']},
     show: {...program('show.wgsl', ['whole', 'show'], {0: 'light'}), color: ['screen']},
   },
   table,

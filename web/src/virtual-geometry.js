@@ -161,6 +161,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   const release = () => { if (textures) for (const texture of Object.values(textures).flat()) texture.destroy(); };
 
   /** In pixels of the screen. Of each side of it, `share` is drawn: the rest is told by the frames before, if a view is steady. */
+  const fewer = () => size[0] < outer[0] || size[1] < outer[1];
   function resize(width, height, share = 1) {
     const drawn = [width, height].map(side => Math.min(side, Math.max(1, Math.round(side * share))));
     if (outer[0] === width && outer[1] === height && size[0] === drawn[0] && size[1] === drawn[1]) return;
@@ -168,8 +169,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     outer = [width, height];
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
-    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice}]) => {
-      const made = () => device.createTexture({label, size: whole ? outer : size, format, usage});
+    textures = Object.fromEntries(Object.entries(frame.textures).map(([label, {format, outer: whole, twice, if: only}]) => {
+      const made = () => device.createTexture({label, size: only === 'fewer' && !fewer() ? [1, 1] : whole ? outer : size, format, usage});
       return [label, twice ? [made(), made()] : [made()]];
     }));
     let boxes = 0;
@@ -325,6 +326,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       : bound(pass.render.program, pass.render.binds, turn)));
     for (const {name, at, size: bytes} of begins) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     frame.passes.slice(0, until).forEach((pass, k) => {
+      if (pass.if === (fewer() ? 'all' : 'fewer')) return;
       const timestampWrites = times?.(pass.name) ?? undefined;
       if (pass.compute) {
         const compute = encoder.beginComputePass({label: pass.name, timestampWrites});

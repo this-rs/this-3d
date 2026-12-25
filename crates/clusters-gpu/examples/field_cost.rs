@@ -2,7 +2,7 @@
 //! programs as `web/examples/billion`. `cargo run --release --example field_cost -- folder [steps]`
 use serde_json::Value;
 use std::{fs, path::Path, time::Instant};
-use this_3d_clusters_gpu::{Drawing, Environment, Rooms, Thing, View, read, wait};
+use this_3d_clusters_gpu::{Drawing, Environment, Lamp, Rooms, Thing, View, read, wait};
 
 type P = [f32; 3];
 fn dot(a: P, b: P) -> f32 {
@@ -65,6 +65,59 @@ struct Asked {
     seconds: f32,
     shadow: bool,
     steady: bool,
+    lamps: usize,
+}
+impl Asked {
+    /// What is seen from there. With lamps it is night, as in `web/examples/billion/main.js`.
+    fn view(&self, eye: P, at: P) -> View {
+        let mut view = view(eye, at, self.size[0], self.size[1]);
+        view.focal /= self.error;
+        view.shadow = self.shadow;
+        view.steady = self.steady;
+        if self.lamps > 0 {
+            view.sun = [-0.88, 0.385, -0.275, 0.00465];
+            view.sunlight = [0.012, 0.016, 0.03, 0.];
+            view.above = [0.006, 0.009, 0.018, 0.];
+            view.below = [0.002, 0.002, 0.003, 0.];
+            view.behind = view.above;
+        }
+        view
+    }
+}
+/// The lamps along the walk that the page has there.
+fn lamps_of(walk: &[P], many: usize) -> Vec<Lamp> {
+    let mut seed = 7_u64;
+    let mut chance = |a: f64, b: f64| {
+        seed = seed * 48271 % 2_147_483_647;
+        a + (b - a) * seed as f64 / 2_147_483_647.
+    };
+    let colours = [
+        [1., 0.6, 0.28],
+        [1., 0.72, 0.42],
+        [0.45, 0.68, 1.],
+        [1., 0.35, 0.2],
+        [0.5, 1., 0.75],
+    ];
+    (0..many)
+        .map(|k| {
+            let at = (k as f64 + chance(0., 1.)) / many as f64 * (walk.len() - 1) as f64;
+            let place = walk[at as usize];
+            let color = colours[chance(0., 5.) as usize];
+            let off = [chance(-9., 9.), chance(0., 1.9) - 1.2, chance(-1., 1.)];
+            let position = [0, 1, 2].map(|i| place[i] + off[i] as f32);
+            // Where in its swing it is, which only the page asks for.
+            chance(0., 1.);
+            Lamp {
+                position,
+                color,
+                intensity: chance(6., 14.) as f32,
+                distance: chance(5., 8.) as f32,
+                radius: 0.03,
+                casts_shadow: true,
+                ..Lamp::default()
+            }
+        })
+        .collect()
 }
 
 fn step(walk: &[P], share: f32) -> (P, P) {
@@ -227,6 +280,7 @@ fn main() {
         seconds: 60.,
         shadow: true,
         steady: false,
+        lamps: 0,
     };
     let large = Asked {
         name: "1920 × 1080",
@@ -248,6 +302,11 @@ fn main() {
         Asked {
             name: "1280 × 720, from many frames",
             steady: true,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, by 256 lamps",
+            lamps: 256,
             ..walked
         },
         Asked {
@@ -286,22 +345,17 @@ fn main() {
         let Asked {
             size: [width, height],
             share: part,
-            error,
             seconds,
-            shadow,
-            steady,
+            lamps,
             ..
         } = *own;
         drawing.resize(&device, width, height, part);
+        drawing.shine(&queue, &lamps_of(&walk, lamps));
         let screen = screen_of(&device, width, height, format);
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = |k: usize| {
             let (eye, at) = step(&walk, 0.3 + k as f32 / (60. * seconds));
-            let mut own = view(eye, at, width, height);
-            own.focal /= error;
-            own.shadow = shadow;
-            own.steady = steady;
-            own
+            own.view(eye, at)
         };
         let start = Instant::now();
         let mut last = None;
@@ -428,12 +482,21 @@ fn main() {
         names.join(" | "),
         " --- |".repeat(names.len())
     );
-    for own in [asked[0], asked[6]] {
+    let each = [
+        "1280 × 720",
+        "1280 × 720, by 256 lamps",
+        "1920 × 1080, from many frames",
+        "3840 × 2160, a quarter drawn",
+    ];
+    for own in asked.iter().filter(|own| each.contains(&own.name)) {
         let Asked {
             size: [width, height],
+            share: part,
+            lamps,
             ..
-        } = own;
-        drawing.resize(&device, width, height, 1.);
+        } = *own;
+        drawing.resize(&device, width, height, part);
+        drawing.shine(&queue, &lamps_of(&walk, lamps));
         let screen = screen_of(&device, width, height, format);
         let target = screen.create_view(&wgpu::TextureViewDescriptor::default());
         let mut least = vec![f64::MAX; names.len() + 1];
@@ -444,8 +507,7 @@ fn main() {
                 let mut last = None;
                 for k in 0..steps {
                     let (eye, at) = step(&walk, 0.3 + k as f32 / 3600.);
-                    let mut view = view(eye, at, width, height);
-                    view.steady = own.steady;
+                    let view = own.view(eye, at);
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                     drawing.draw(&device, &queue, &mut encoder, &view, &target, |_| None);
