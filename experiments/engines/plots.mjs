@@ -58,7 +58,7 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-const tunes = {own: {}, early: {first: 3072}, twice: {hang: {most: 256, words: 1 << 21}}, both: {first: 3072, hang: {most: 256, words: 1 << 21}}, late: {first: 384}};
+const tunes = {own: {}, twice: {hang: {most: 256, words: 1 << 21}}, hasty: {calm: 1}, few: {hang: {most: 64}, calm: 0.5}};
 for (let round = 0; round < Number(told('rounds') ?? 2); round++) for (const [name, tune] of Object.entries(tunes)) {
   const report = await ask({stream: true, side: Math.max(...sizes), tune: {...tune, timed: gpu, wait: !gpu}, ...gpu ? {} : {seconds: 3, leaps: 3}});
   console.log(JSON.stringify({tune: name, round, ...report, line: undefined}));

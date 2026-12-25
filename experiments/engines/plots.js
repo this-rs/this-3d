@@ -141,7 +141,7 @@ export async function measureStream({side, many, folder, width, height, tune, se
       own.draw(view);
       if (tune.wait) await own.done();
       const now = await next(), p = globalThis.PEEK?.() ?? {away: 0, waits: 0, lacking: 0, looked: 0, finer: 1};
-      line.push([Math.round(now - from), p.looked, p.lacking, p.away, p.waits, +p.finer.toFixed(2)]);
+      line.push([Math.round(now - from), p.looked, p.lacking, p.away, p.waits, +p.finer.toFixed(2), p.lag, p.window]);
       if (p.away || p.waits || p.lacking) { calm = 0; whole = now - from; } else calm++;
       if (calm > 24 || now - from > most) return {whole: Math.round(whole), line};
     }
@@ -159,7 +159,8 @@ export async function measureStream({side, many, folder, width, height, tune, se
     share = (await next() - from) / 1000 / seconds;
   }
   const order = frames.map((x, k) => [x, k]).sort((a, b) => a[0] - b[0]), about = p => Object.fromEntries(Object.entries(all[order[Math.floor(p * order.length)][1]]).map(([name, x]) => [name, +x.toFixed(2)]));
-  const walk = {frames: frames.length, main50: sorted(frames)[frames.length >> 1].toFixed(2), main95: sorted(frames)[Math.floor(0.95 * frames.length)].toFixed(2), at50: about(0.5), at95: about(0.95), pages: globalThis.HUNG.reduce((sum, [n]) => sum + n, 0), most: Math.max(0, ...globalThis.HUNG.map(([n]) => n))};
+  const pages = sorted(globalThis.PAGES.slice(-frames.length));
+  const walk = {hung: [pages[pages.length >> 1], pages[Math.floor(0.95 * pages.length)], pages.at(-1)], frames: frames.length, main50: sorted(frames)[frames.length >> 1].toFixed(2), main95: sorted(frames)[Math.floor(0.95 * frames.length)].toFixed(2), at50: about(0.5), at95: about(0.95), pages: globalThis.HUNG.reduce((sum, [n]) => sum + n, 0), most: Math.max(0, ...globalThis.HUNG.map(([n]) => n))};
   globalThis.HUNG.length = 0;
   const jumps = [];
   for (let k = 0; k < leaps; k++) jumps.push(await still(look((0.37 + 0.618 * (k + 1)) % 1)));
