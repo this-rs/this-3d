@@ -17,7 +17,7 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
     let sum = f32(atomicExchange(&cells[STIR_ALL], 0u));
     let all = f32(atomicExchange(&cells[STIR_ALL + 1u], 0u));
     let before = select(1.0, glow_number(UNREST_AT), (view.flags & KNOWN) != 0u);
-    put_word(UNREST_AT, bitcast<u32>(max(0.92 * before, sum / max(all, 1.0))));
+    put_word(UNREST_AT, bitcast<u32>(max(0.88 * before, sum / max(all, 1.0))));
   }
   let at = OF_CELL * id.x;
   if (id.x >= CELLS_ROOM || atomicLoad(&cells[at]) == 0u) {

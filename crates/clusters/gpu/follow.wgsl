@@ -55,7 +55,7 @@ fn begin_first(ways: Ways, id: u32) -> bool {
     return false;
   }
   let place = glow_triple(spot);
-  if (glow_word(kept + 6u) == NOT_DONE && (view.flags & KNOWN) != 0u && distance(glow_triple(kept), place) < 4.0 * far * pixel_wide() * f32(view.tile)) {
+  if (glow_word(kept + 6u) == NOT_DONE && (view.flags & KNOWN) != 0u && distance(glow_triple(kept), place) < 4.0 * tile_wide(far)) {
     set_out(glow_triple(kept), opened_out(glow_word(kept + 3u)), glow_number(kept + 4u), 1e9, glow_number(kept + 7u));
     return true;
   }

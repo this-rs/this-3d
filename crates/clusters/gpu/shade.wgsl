@@ -427,7 +427,7 @@ fn told_by_tile(c: vec2<i32>, share: f32, place: vec3<f32>, normal: vec3<f32>, m
 }
 fn from_around(at: vec2<f32>, place: vec3<f32>, normal: vec3<f32>, mirror: vec3<f32>, otherwise: vec3<f32>) -> Around {
   let t = at / f32(view.tile) - 0.5;
-  let wide = 0.5 * distance(place, view.eye) * pixel_wide() * f32(view.tile);
+  let wide = 0.5 * tile_wide(distance(place, view.eye));
   var sum = Around(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
   if ((view.flags & STEADY) != 0u) {
     // One tile by chance, as often as it is near: from many frames that comes to the same.
