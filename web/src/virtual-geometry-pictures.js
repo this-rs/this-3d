@@ -103,7 +103,7 @@ export function isWhole(bytes) {
  * Pages that lie no further apart in a file than so many bytes are read at once, some at a time; and so many reads are on their way at once. A
  * browser has six from one server, and what waits for these with it can not be called back.
  */
-const APART = globalThis.TUNE?.apart ?? 1 << 14, AT_ONCE = globalThis.TUNE?.together ?? 64, READS = globalThis.TUNE?.reads ?? 8;
+const APART = globalThis.TUNE?.apart ?? 1 << 16, AT_ONCE = globalThis.TUNE?.together ?? 64, READS = globalThis.TUNE?.reads ?? 8;
 /** What is to be read of all files, those parts first that have what was asked for first; how many reads are on their way; and how often a page was asked for. */
 const queue = {runs: [], reads: 0, asks: 0};
 function read() {
@@ -112,7 +112,10 @@ function read() {
     queue.runs.shift().read().finally(() => { queue.reads--; read(); });
   }
 }
-/** A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. */
+/**
+ * A thread that reads files, so that nothing of it is on the one that draws: a part of a file at an address, or of a `Blob`. It asks past what a
+ * browser keeps: there parts of one file wait for each other, and are asked for again all the same.
+ */
 const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
     let bytes;
@@ -132,7 +135,7 @@ function handOf() {
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return null;
   const {waits} = hand;
   try {
-    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND.replace('CACHE', globalThis.TUNE?.cache ?? 'default')], {type: 'text/javascript'})));
+    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND.replace('CACHE', globalThis.TUNE?.cache ?? 'no-store')], {type: 'text/javascript'})));
     hand.thread.onmessage = ({data: {id, bytes, failed}}) => {
       const {good, bad} = waits.get(id);
       waits.delete(id);
