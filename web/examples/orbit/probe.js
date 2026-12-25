@@ -68,7 +68,7 @@ function compactFittings(geometry) {
 
 // One draw per finish, including the small fittings. The origin is the dish's
 // vertex. Lengths are in metres, with the antenna boresight along local +Z.
-export function createProbe() {
+export function createProbe({compact=true}={}) {
   const probe = new THREE.Group();
   const batches = new Map();
   function finish(color, roughness, metalness, options) {
@@ -247,7 +247,7 @@ export function createProbe() {
   rod(alloy, head, [-.72, -3.4, -2.76], .018);
   for (const [material, parts] of batches) {
     const geometry = mergeGeometries(parts);
-    if (!material.map) compactFittings(geometry);
+    if (compact && !material.map) compactFittings(geometry);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = mesh.receiveShadow = true;
     probe.add(mesh);

@@ -27,6 +27,29 @@ to jump to a shot. Drag on the image or focus it and use the arrow keys to
 rotate around the probe. **Gros plan** moves in for inspection. **Recentrer**
 returns to the camera track. **PNG** saves the current frame at canvas resolution.
 
+## Reference captures
+
+The three gallery frames first shipped in commit `56f9406`. The rendering
+sources came from `4cadb1f`. The capture script calls `createFlight` at
+full quality, resizes the canvas to 1600 × 900, draws the original camera
+pose at each integer tick, and encodes JPEG at quality 0.925. No screen
+capture or external image editor is involved.
+
+From `web/`, render to a separate directory and compare the manifest with
+the one in the repository.
+
+```sh
+node examples/orbit/capture.mjs /tmp/orbit-gallery
+diff -u examples/orbit/gallery.json /tmp/orbit-gallery/gallery.json
+```
+
+The checked-in manifest records the tick, SHA-256 of each JPEG, Three.js
+version, Chromium version, driver and sample count from a byte-identical
+reproduction. A different browser, encoder or graphics driver can change
+the bytes. Review the frames before replacing references and their manifest
+together. The browser test checks the committed hashes and compares the live
+render with tolerances.
+
 ## Rendering
 
 Probe meshes are batched by material. The visible fraction of the solar
@@ -72,8 +95,12 @@ covered samples. Paused camera changes reuse the light's shadow map. The
 player batches inputs before a paint, and still redraws synchronously for
 PNG export. The browser check counts actual draw calls for those cases.
 It also compares three exported frames against the gallery after reducing
-both to 96 × 54 pixels. This catches large rendering regressions while
-allowing for JPEG rounding, viewport size and antialiasing differences.
+both to 96 × 54 pixels. On that grid, RGB RMS must stay below 8 across
+the frame and below 24 in every sliding 8 × 8 window. The largest absolute
+channel error must stay below 128. These limits allow JPEG rounding and
+differences in antialiasing and view size. Details smaller than a sample
+can disappear during reduction. The browser check exercises three small
+corruptions that satisfy the global limit but must fail a local check.
 
 The sky uses two shader variants with shared textures. Only the flyby needs
 the additional crater samples. Both variants run before playback. The second
@@ -82,3 +109,5 @@ The probe keeps the original triangle order and the solar panel UVs.
 Untextured fittings omit UVs and share adjacent vertices only when their
 positions and normals match exactly. The check covers the triangle count,
 valid indices, textured UVs and a 1.03 MB budget for vertex and index data.
+It expands both the original and compacted index streams in triangle order
+and compares every float word for positions, normals and textured UVs.

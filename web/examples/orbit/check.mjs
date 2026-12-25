@@ -1,5 +1,7 @@
 // From web/ run node examples/orbit/check.mjs. No HTTP server or external assets.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import gallery from './gallery.json' with {type:'json'};
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {buildOrbit} from './offline.mjs';
@@ -26,7 +28,10 @@ assert.ok(Math.abs(crossing[1]+crossing[3]-1)<1e-10);
 // Keep the full model and the UVs on the solar cells when compacting the
 // untextured fittings. Count only the buffers uploaded for probe geometry.
 let triangles=0,bytes=0,textured=0;
-for(const {geometry,material} of createProbe().children){
+const original=createProbe({compact:false}).children;
+const compact=createProbe().children;
+assert.equal(compact.length,original.length);
+for(const [batch,{geometry,material}] of compact.entries()){
   const {index,attributes}=geometry;
   assert.equal(attributes.position.count,attributes.normal.count);
   if(material.map){
@@ -34,6 +39,21 @@ for(const {geometry,material} of createProbe().children){
     assert.equal(attributes.uv.count,attributes.position.count);
   }else assert.equal(attributes.uv,undefined);
   assert.ok(index.array.every(i=>i<attributes.position.count));
+  // Walk each triangle in draw order, including repeated corners. Compare
+  // raw float words so even a changed sign bit or one altered UV is visible.
+  const source=original[batch];
+  assert.equal(!!material.map,!!source.material.map);
+  const expanded=geometry.toNonIndexed(),reference=source.geometry.toNonIndexed();
+  for(const name of material.map?['position','normal','uv']:['position','normal']){
+    const words=mesh=>{
+      const a=mesh.attributes[name].array;
+      return new Uint32Array(a.buffer,a.byteOffset,a.length);
+    };
+    const a=words(expanded),b=words(reference);
+    assert.equal(a.length,b.length);
+    const changed=a.findIndex((v,i)=>v!==b[i]);
+    assert.equal(changed,-1,`probe batch ${batch} changed ${name} word ${changed}`);
+  }
   triangles+=index.count/3;
   bytes+=index.array.byteLength;
   for(const attr of Object.values(attributes))bytes+=attr.array.byteLength;
@@ -42,7 +62,50 @@ assert.ok(textured>0);
 assert.equal(triangles,45588);
 assert.ok(bytes<=1030000,`probe geometry exceeds budget: ${bytes} bytes`);
 
+// Inspect RGB at the common comparison resolution. Sliding the window
+// by one pixel also catches defects straddling a tile boundary.
+function difference(a,b){
+  const width=96,height=54,side=8;
+  assert.equal(a.length,width*height*4);
+  assert.equal(b.length,a.length);
+  const squared=new Float64Array(width*height);
+  let sum=0,peak=0,patch=0;
+  for(let i=0;i<squared.length;i++)for(let c=0;c<3;c++){
+    const d=a[4*i+c]-b[4*i+c];
+    peak=Math.max(peak,Math.abs(d));
+    sum+=d*d;
+    squared[i]+=d*d;
+  }
+  for(let y=0;y<=height-side;y++)for(let x=0;x<=width-side;x++){
+    let area=0;
+    for(let j=0;j<side;j++)for(let i=0;i<side;i++)area+=squared[(y+j)*width+x+i];
+    patch=Math.max(patch,area);
+  }
+  return {rms:Math.sqrt(sum/(3*width*height)),patch:Math.sqrt(patch/(3*side*side)),peak};
+}
+const matches=({rms,patch,peak})=>rms<8 && patch<24 && peak<128;
+
+// These defects fit under the old whole-frame limit. One 150-level
+// pixel still passes the patch test, while the 8×16 block passes peak.
+const black=new Uint8Array(96*54*4);
+assert.ok(matches(difference(black,black)));
+for(const [width,height,delta] of [[5,1,255],[8,16,50],[1,1,150]]){
+  const image=black.slice();
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const offset=((y+7)*96+x+11)*4;
+    image.fill(delta,offset,offset+3);
+  }
+  const score=difference(black,image);
+  assert.ok(score.rms<8 && !matches(score));
+}
+
 const html=buildOrbit();
+assert.deepEqual(gallery.frames.map(f=>f.tick),[165,360,692]);
+for(const {file,sha256} of gallery.frames){
+  const jpeg=await readFile(new URL(file,import.meta.url));
+  assert.equal(createHash('sha256').update(jpeg).digest('hex'),sha256,
+    `reference changed without updating gallery.json: ${file}`);
+}
 const browser=await chromium.launch({executablePath:engines().blink?.browser,headless:true,
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const errors=[];
@@ -145,10 +208,10 @@ try{
   assert.ok(views.has((await save()).toString('base64')));
   // Compare fresh canvas exports against the gallery at a common scale.
   // Spatial averaging tolerates different MSAA coverage and JPEG rounding.
-  for(const [index,tick] of [165,360,692].entries()){
+  for(const [index,{tick}] of gallery.frames.entries()){
     await seek.fill(String(tick));
     const png=await save();
-    const rms=await page.evaluate(async({index,src})=>{
+    const [a,b]=await page.evaluate(async({index,src})=>{
       const reference=document.querySelectorAll('figure img')[index];
       reference.loading='eager';
       const frame=new Image();
@@ -158,15 +221,13 @@ try{
       ctx.imageSmoothingQuality='high';
       function sample(image){
         ctx.drawImage(image,0,0,96,54);
-        return ctx.getImageData(0,0,96,54).data;
+        return Array.from(ctx.getImageData(0,0,96,54).data);
       }
-      const a=sample(reference),b=sample(frame);
-      let sum=0;
-      for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;
-      return Math.sqrt(sum/(96*54*3));
+      return [sample(reference),sample(frame)];
     },{index,src:'data:image/png;base64,'+png.toString('base64')});
-    console.log('Gallery comparison, tick',tick,'RGB RMS',rms.toFixed(2));
-    assert.ok(rms<8,`render diverged from gallery at tick ${tick}`);
+    const score=difference(a,b);
+    console.log('Gallery comparison, tick',tick,score);
+    assert.ok(matches(score),`render diverged from gallery at tick ${tick}`);
   }
   await seek.fill('899');
   await play.click();
