@@ -62,8 +62,11 @@ for (let round = 0; round < Number(told('rounds') ?? 1); round++) for (const eng
   const bare = await ask({engine, webgpu, side: 0});
   if (bare.failed) { failed++; console.log(`${engine}: ${bare.failed}`); continue; }
   for (const side of engine === 'this-3d' ? [Math.max(...sizes)] : sizes) {
-    const own = await ask({engine, webgpu, side});
-    console.log(JSON.stringify({engine, webgpu, side, round, ...own}));
+    // Four bytes for each texel of three maps, with a third more for their levels. What does not even go into the memory of the whole
+    // machine is not tried: a browser that ran out of it leaves the next one little.
+    const all = many * 3 * 4 * side * side * 4 / 3, room = machine().memoryGB * 2 ** 30;
+    const own = engine !== 'this-3d' && all > 0.8 * room ? {failed: `${Math.round(all / 1e9)} GB, and the machine has ${Math.round(room / 1e9)}`} : await ask({engine, webgpu, side});
+    console.log(JSON.stringify({engine, webgpu, side, round, without: bare.ms, ...own}));
     line(bare.name, side, {...own, bytes: own.bytes - bare.bytes, without: bare.ms});
     // What it has no room for it will have no more room for when it is larger.
     if (own.failed) { if (engine === 'this-3d') failed++; break; }
