@@ -19,9 +19,12 @@ struct Book {
   held: array<u32, 49152>,
   asked: array<atomic<u32>, 1536>,
 }
-@group(1) @binding(0) var<storage, read> near: array<u32>;
+@group(1) @binding(0) var<storage, read> near: array<vec4<u32>>;
+fn near_four(at: u32) -> vec4<u32> {
+  return near[at >> 2u];
+}
 fn near_word(at: u32) -> u32 {
-  return near[at];
+  return near[at >> 2u][at & 3u];
 }
 @group(1) @binding(1) var<storage, read_write> book: Book;
 @group(1) @binding(2) var<storage, read> atlas: array<u32>;

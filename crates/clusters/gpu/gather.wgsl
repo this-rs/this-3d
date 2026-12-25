@@ -96,8 +96,8 @@ fn choose_near(@builtin(global_invocation_id) id: vec3<u32>) {
   let to = atomicAdd(&next.many, 1u);
   if (to < next.room) {
     let own = lump_at(to);
-    atomicStore(&near[own + 7u], item.x);
-    atomicStore(&near[own + 15u], item.y);
+    atomicStore(&near[own + LUMP_THING], item.x);
+    atomicStore(&near[own + LUMP_CLUSTER], item.y);
     atomicAdd(&next.x, 1u);
   }
 }

@@ -126,7 +126,7 @@ const textures = {seen: {format: 'r32uint'}, depth: {format: 'depth32float'}, li
   lit: {format: 'rg8unorm', twice: true}, steady: {format: 'rgba16float', outer: true, twice: true}, mean: {format: 'rgba16float', if: 'fewer'}, spread: {format: 'rgba16float', if: 'fewer'}};
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
-  lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 736, each: 'near', head: 236608},
+  lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 592, each: 'near', head: 236608},
   glow: {words: 2893828, if: 'near'}, cells: {words: 724996, if: 'near'}};
 
 /**

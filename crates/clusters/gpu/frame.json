@@ -29,7 +29,7 @@
   "atlas": {"words":16384,"each":"pages"},
   "casts": {"words":20,"each":"casts"},
   "lamps": {"words":14440,"each":"lamps","head":16},
-  "near": {"words":736,"each":"near","head":236608},
+  "near": {"words":592,"each":"near","head":236608},
   "glow": {"words":2893828,"if":"near"},
   "cells": {"words":724996,"if":"near"}},
  "textures": {

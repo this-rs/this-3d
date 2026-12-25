@@ -21,14 +21,22 @@ const NEAR_EYE = 8u;
 const NEAR_LOW = 12u;
 const NEAR_HIGH = 16u;
 const FAR_UNDER = 1048576.0;
-// Where the list of each cell begins, from one on. A bit for each cell that has one, block after block. What is known of each cluster.
-// Then the lists: the next of it, from one on, and which cluster is there with which of its parts. And the triangles.
+// Where the list of each cell begins, from one on. A bit for each cell that has one, block after block. What is known of each cluster:
+// its box, by its lowest corner and how large it is, how many triangles it has, and which one of which thing it is; the light that it
+// sends back and that it gives; and the boxes of its parts, four by four, in 255ths of its own. Then the lists: the next of it, from one
+// on, and which cluster is there with which of its parts. And the triangles, each corner in 14 bits an axis. All of it goes by four
+// words, that a graphics processor reads at once.
 const HEADS = 64u;
 const FILLED = 229440u;
 const LUMPS = 236608u;
-const LUMP = 64u;
+const LUMP = 48u;
 const NOTES = 32u;
-const FACES = 640u;
+const FACES = 512u;
+const FINE_STEPS = 16383.0;
+// Which words of a cluster tell the thing that it is of, and its own number; and where its boxes begin.
+const LUMP_THING = 7u;
+const LUMP_CLUSTER = 11u;
+const LUMP_BOXES = 16u;
 
 fn near_number(at: u32) -> f32 {
   return bitcast<f32>(near_word(at));
@@ -65,4 +73,20 @@ fn note_at(k: u32) -> u32 {
 }
 fn faces_at(k: u32) -> u32 {
   return LUMPS + (LUMP + NOTES) * near_word(NEAR_ROOM) + FACES * k;
+}
+// A triangle in four words, and back.
+fn face_told(a: vec3<u32>, b: vec3<u32>, c: vec3<u32>) -> vec4<u32> {
+  return vec4<u32>(a.x | (a.y << 14u) | (a.z << 28u), (a.z >> 4u) | (b.x << 10u) | (b.y << 24u), (b.y >> 8u) | (b.z << 6u) | (c.x << 20u), (c.x >> 12u) | (c.y << 2u) | (c.z << 16u));
+}
+struct Face {
+  a: vec3<f32>,
+  b: vec3<f32>,
+  c: vec3<f32>,
+}
+fn face_at(v: vec4<u32>) -> Face {
+  let a = vec3<u32>(v.x, v.x >> 14u, (v.x >> 28u) | (v.y << 4u));
+  let b = vec3<u32>(v.y >> 10u, (v.y >> 24u) | (v.z << 8u), v.z >> 6u);
+  let c = vec3<u32>((v.z >> 20u) | (v.w << 12u), v.w >> 2u, v.w >> 16u);
+  let most = vec3<u32>(16383u);
+  return Face(vec3<f32>(a & most), vec3<f32>(b & most), vec3<f32>(c & most));
 }

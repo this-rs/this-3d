@@ -28,7 +28,7 @@ fn note(at: u32, x: f32) {
   atomicStore(&near[at], bitcast<u32>(x));
 }
 
-// The places of a cluster in steps of a grid of its own, of 65,535 to each side of its box; and the box of each of its parts.
+// The places of a cluster in steps of a grid of its own, of 16,383 to each side of its box; and the box of each of its parts.
 var<workgroup> spots: array<vec3<f32>, 128>;
 var<workgroup> low: array<vec3<f32>, 16>;
 var<workgroup> high: array<vec3<f32>, 16>;
@@ -37,8 +37,8 @@ var<workgroup> high: array<vec3<f32>, 16>;
 fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
   let there = group.x < min(now.many, now.room);
   let own = lump_at(select(0u, group.x, there));
-  let thing = select(0u, near_word(own + 7u), there);
-  let cluster = select(0u, near_word(own + 15u), there);
+  let thing = select(0u, near_word(own + LUMP_THING), there);
+  let cluster = select(0u, near_word(own + LUMP_CLUSTER), there);
   let rows = things[thing].now;
   let mesh = mesh_of(things[thing].mesh);
   let source = mesh.clusters + 16u * cluster;
@@ -49,7 +49,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   let corner = put(rows, triple(source)) - 0.5 * size;
   if (there) {
     for (var v = local; v < vertices_of(it.how); v += 128u) {
-      spots[v] = round(clamp((put(rows, place_of(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * 65535.0);
+      spots[v] = round(clamp((put(rows, place_of(it, v) * mesh.step) - corner) / size, vec3<f32>(0.0), vec3<f32>(1.0)) * FINE_STEPS);
     }
   }
   workgroupBarrier();
@@ -66,23 +66,14 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     }
     low[local] = a;
     high[local] = b;
-    if (b.x >= a.x) {
-      for (var i = 0u; i < 3u; i++) {
-        atomicStore(&near[own + 16u + 3u * local + i], u32(a[i]) | (u32(b[i]) << 16u));
-      }
-    }
   }
   if (there) {
     let faces = faces_at(group.x);
     for (var t = local; t < many; t += 128u) {
-      let a = vec3<u32>(spots[corner_of(it, t, 0u)]);
-      let b = vec3<u32>(spots[corner_of(it, t, 1u)]);
-      let c = vec3<u32>(spots[corner_of(it, t, 2u)]);
-      atomicStore(&near[faces + 5u * t], a.x | (a.y << 16u));
-      atomicStore(&near[faces + 5u * t + 1u], a.z | (b.x << 16u));
-      atomicStore(&near[faces + 5u * t + 2u], b.y | (b.z << 16u));
-      atomicStore(&near[faces + 5u * t + 3u], c.x | (c.y << 16u));
-      atomicStore(&near[faces + 5u * t + 4u], c.z);
+      let told = face_told(vec3<u32>(spots[corner_of(it, t, 0u)]), vec3<u32>(spots[corner_of(it, t, 1u)]), vec3<u32>(spots[corner_of(it, t, 2u)]));
+      for (var i = 0u; i < 4u; i++) {
+        atomicStore(&near[faces + 4u * t + i], told[i]);
+      }
     }
     if (local == 0u) {
       let matter = matters[things[thing].matter + (words[source + 14u] & 0xffffu)];
@@ -100,14 +91,27 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
   if (!there) {
     return;
   }
+  if (local < 4u) {
+    // Four of the boxes, axis by axis: a little larger than they are, as eight bits have it.
+    for (var i = 0u; i < 3u; i++) {
+      var a = 0u;
+      var b = 0u;
+      for (var k = 0u; k < 4u; k++) {
+        a |= u32(clamp(floor(low[4u * local + k][i] * 255.0 / FINE_STEPS - 0.02), 0.0, 255.0)) << (8u * k);
+        b |= u32(clamp(ceil(high[4u * local + k][i] * 255.0 / FINE_STEPS + 0.02), 0.0, 255.0)) << (8u * k);
+      }
+      atomicStore(&near[own + LUMP_BOXES + 8u * local + i], a);
+      atomicStore(&near[own + LUMP_BOXES + 8u * local + 3u + i], b);
+    }
+  }
   var lowest = low[0];
   var highest = high[0];
   for (var r = 1u; r < RUNS; r++) {
     lowest = min(lowest, low[r]);
     highest = max(highest, high[r]);
   }
-  let from_ = corner + lowest / 65535.0 * size;
-  let to = corner + highest / 65535.0 * size;
+  let from_ = corner + lowest / FINE_STEPS * size;
+  let to = corner + highest / FINE_STEPS * size;
   if (local < 3u) {
     atomicMin(&near[NEAR_LOW + local], u32(floor((from_[local] + FAR_UNDER) * 64.0)));
     atomicMax(&near[NEAR_HIGH + local], u32(ceil((to[local] + FAR_UNDER) * 64.0)));
@@ -138,8 +142,8 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
         continue;
       }
       // The cell in the steps of the cluster, and which of its parts are in it.
-      let lower = ((vec3<f32>(first + c) - 1e-3) * cell - corner) / size * 65535.0;
-      let upper = lower + 1.002 * cell / size * 65535.0;
+      let lower = ((vec3<f32>(first + c) - 1e-3) * cell - corner) / size * FINE_STEPS;
+      let upper = lower + 1.002 * cell / size * FINE_STEPS;
       var parts = 0u;
       for (var r = 0u; r < RUNS; r++) {
         if (all(low[r] <= upper) && all(high[r] >= lower)) {
