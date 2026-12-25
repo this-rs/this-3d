@@ -1,5 +1,6 @@
 //! What the walk through a field of boulders costs a graphics processor, natively: the same scene, the same frames and the same
-//! programs as `web/examples/billion`. `cargo run --release --example field_cost -- folder [steps]`
+//! programs as `web/examples/billion`. `cargo run --release --example field_cost -- folder [steps] [words]`: of all ways of walking
+//! there, those whose name has one of these words, that a `|` parts.
 use serde_json::Value;
 use std::{fs, path::Path, time::Instant};
 use this_3d_clusters_gpu::{Drawing, Environment, Lamp, Rooms, Thing, View, read, wait};
@@ -67,6 +68,7 @@ struct Asked {
     shadow: bool,
     steady: bool,
     lamps: usize,
+    bounced: bool,
 }
 impl Asked {
     /// What is seen from there. With lamps it is night, as in `web/examples/billion/main.js`.
@@ -75,6 +77,7 @@ impl Asked {
         view.focal /= self.error;
         view.shadow = self.shadow;
         view.steady = self.steady;
+        view.bounced = self.bounced;
         if self.lamps > 0 {
             view.sun = [-0.88, 0.385, -0.275, 0.00465];
             view.sunlight = [0.012, 0.016, 0.03, 0.];
@@ -237,8 +240,11 @@ fn main() {
     let began = Instant::now();
     let list: Vec<&[u32]> = surfaces.iter().map(Vec::as_slice).collect();
     let format = wgpu::TextureFormat::Bgra8Unorm;
-    let mut drawing =
-        Drawing::new(&device, &queue, &list, format, Rooms::default()).expect("surfaces");
+    let rooms = Rooms {
+        near: 1 << 13,
+        ..Rooms::default()
+    };
+    let mut drawing = Drawing::new(&device, &queue, &list, format, rooms).expect("surfaces");
     let numbers = |from: &Value| -> Vec<f32> {
         from.as_array()
             .expect("numbers")
@@ -282,6 +288,7 @@ fn main() {
         shadow: true,
         steady: false,
         lamps: 0,
+        bounced: false,
     };
     let large = Asked {
         name: "1920 × 1080",
@@ -311,6 +318,17 @@ fn main() {
             ..walked
         },
         Asked {
+            name: "1280 × 720, light goes on",
+            bounced: true,
+            ..walked
+        },
+        Asked {
+            name: "1280 × 720, light goes on, from many frames",
+            bounced: true,
+            steady: true,
+            ..walked
+        },
+        Asked {
             name: "1280 × 720, ten times as fast",
             seconds: 6.,
             ..walked
@@ -323,6 +341,12 @@ fn main() {
         large,
         Asked {
             name: "1920 × 1080, from many frames",
+            steady: true,
+            ..large
+        },
+        Asked {
+            name: "1920 × 1080, light goes on, from many frames",
+            bounced: true,
             steady: true,
             ..large
         },
@@ -340,6 +364,11 @@ fn main() {
             ..vast
         },
     ];
+    let words = args.get(2).map(|own| own.split('|').collect::<Vec<_>>());
+    let named = |own: &&Asked| {
+        (words.as_ref()).is_none_or(|words| words.iter().any(|word| own.name.contains(word)))
+    };
+    let asked: Vec<Asked> = asked.iter().filter(named).copied().collect();
     // All of them again and again: what else the machine does falls on each alike, and the quickest was the least disturbed.
     let mut all = vec![Vec::new(); asked.len()];
     for (k, own) in (0..3).flat_map(|_| asked.iter().enumerate()) {
@@ -394,7 +423,7 @@ fn main() {
             Vec::new(),
             Vec::new(),
         );
-        let (mut short, mut pages) = (Vec::new(), Vec::new());
+        let (mut short, mut pages, mut near) = (Vec::new(), Vec::new(), Vec::new());
         for k in 0..steps {
             let own = frame(k);
             let mut encoder =
@@ -427,6 +456,7 @@ fn main() {
             triangles.push(told.triangles[0] + told.triangles[1]);
             visible.push(told.visible[0] + told.visible[1]);
             pages.push(told.shadow[0]);
+            near.push(told.near);
             short.extend(told.short);
         }
         let share = |list: &[f64], p: f64| {
@@ -439,7 +469,7 @@ fn main() {
         let mean = |list: &[u32]| list.iter().map(|x| *x as usize).sum::<usize>() / steps;
         all[k].push([through, share(&alone, 0.5), share(&alone, 0.95)]);
         println!(
-            "{}: {through:.2} ms a frame, two on the way; one at a time {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters, {} pages of the shadow{}",
+            "{}: {through:.2} ms a frame, two on the way; one at a time {:.2} in the middle, {:.2} at 95 %, {:.2} at worst; {} triangles in {} clusters, {} pages of the shadow, {} clusters for light that goes on{}",
             own.name,
             share(&alone, 0.5),
             share(&alone, 0.95),
@@ -447,6 +477,7 @@ fn main() {
             mean(&triangles),
             mean(&visible),
             mean(&pages),
+            mean(&near),
             if short.is_empty() {
                 String::new()
             } else {
@@ -486,7 +517,9 @@ fn main() {
     let each = [
         "1280 × 720",
         "1280 × 720, by 256 lamps",
+        "1280 × 720, light goes on",
         "1920 × 1080, from many frames",
+        "1920 × 1080, light goes on, from many frames",
         "3840 × 2160, a quarter drawn",
     ];
     for own in asked.iter().filter(|own| each.contains(&own.name)) {

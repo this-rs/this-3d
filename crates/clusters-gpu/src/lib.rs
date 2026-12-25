@@ -979,7 +979,7 @@ impl Drawing {
         self.last = Some((clip, aside));
         self.count += 1;
         words[92..94].copy_from_slice(&screen.tiles);
-        words[94..96].copy_from_slice(&[screen.tile, self.count as u32]);
+        words[94..96].copy_from_slice(&[screen.tile, self.count]);
         self.fresh = false;
         self.anew = false;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

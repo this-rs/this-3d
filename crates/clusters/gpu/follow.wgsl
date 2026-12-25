@@ -66,10 +66,11 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
   if ((view.flags & BRIGHT) != 0u) {
     return slant;
   }
-  let here = from_sun(sun, p);
   let first = u32(clamp(ceil(log2(foot / FINEST)), 0.0, f32(LEVELS) - 1.0));
   for (var level = first; level < LEVELS; level++) {
     let texel = texel_of(level);
+    // From a little over the surface: there nothing of the surface itself is in the way, however much the light grazes it.
+    let here = from_sun(sun, p + face * max(foot, 2.0 * texel));
     let at = here.xy / texel;
     let whole = floor(at / f32(OWN));
     let page = vec2<i32>(whole) - corner_page(sun, level);
@@ -85,7 +86,7 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
     }
     let place = vec2<u32>(at - whole * f32(OWN) + f32(RIM));
     let high = high_of(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
-    return select(slant, 0.0, high > here.z + (1.5 * texel + foot) / max(slant, 0.1));
+    return select(slant, 0.0, high > here.z + texel);
   }
   return 0.0;
 }
@@ -109,11 +110,12 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
       sum += lamp.light * share;
       continue;
     }
-    let which = face_of(way);
-    let on = on_face(which, way);
-    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * on.z))), 0.0, f32(STEPS_OF_LAMP) - 1.0));
+    let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far))), 0.0, f32(STEPS_OF_LAMP) - 1.0));
     for (var level = first; level < STEPS_OF_LAMP; level++) {
       let wide = texels_of_lamp(level);
+      let over = way + face * max(foot, 4.0 * far / wide);
+      let which = face_of(over);
+      let on = on_face(which, over);
       let spot = clamp((on.xy / on.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
       let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
       let row = lamp_row(which, level, page.y);
@@ -126,9 +128,7 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
       }
       let place = vec2<u32>(spot - vec2<f32>(page * OWN) + f32(RIM));
       let nearest = bitcast<f32>(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
-      // One over how far the nearest thing is there: as far as this place, less what both may be off by.
-      let slack = (3.0 * on.z / wide + foot) / max(slant, 0.1);
-      if (nearest <= 1.0 / max(on.z - slack, TOO_NEAR)) {
+      if (nearest <= 1.0 / max(on.z - 2.0 * on.z / wide, TOO_NEAR)) {
         sum += lamp.light * share;
       }
       break;

@@ -8,7 +8,7 @@ fn near_word(at: u32) -> u32 {
 
 // How many pixels this world may be off by, if there is room for it; how far around the eye it goes, in metres; and what has fewer
 // pixels than this has no light to give that anybody would see.
-const LEAST_OFF = 4.0;
+const LEAST_OFF = 2.0;
 const AROUND = 200.0;
 const SMALL = 3.0;
 

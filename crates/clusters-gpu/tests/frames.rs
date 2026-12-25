@@ -211,6 +211,18 @@ fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     let normals = p.iter().map(|p| unit(sum[&key(*p)])).collect();
     (p, normals, t)
 }
+/// Lit as flat as it is: each triangle has corners of its own.
+fn flat((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
+    let (mut places, mut normals) = (Vec::new(), Vec::new());
+    for corners in &t {
+        let own = corners.map(|v| p[v as usize]);
+        let [x, y] = [1, 2].map(|c: usize| [0, 1, 2].map(|k| own[c][k] - own[0][k]));
+        places.extend(own);
+        normals.extend([unit(cross(x, y)); 3]);
+    }
+    let faces = (0..t.len() as u32).map(|k| [3 * k, 3 * k + 1, 3 * k + 2]);
+    (places, normals, faces.collect())
+}
 fn cooked(given: &Given) -> Vec<u32> {
     cooked_on(given, 0.)
 }
@@ -2411,7 +2423,7 @@ impl Blocks {
         let (mut p, mut t, mut colours) = (Vec::new(), Vec::new(), Vec::new());
         let (mut given, mut things, mut matters) = (Vec::new(), Vec::new(), Vec::new());
         for (k, &(middle, half, turn, colour)) in list.iter().enumerate() {
-            let own = round(block([0.; 3], half));
+            let own = flat(block([0.; 3], half));
             let (s, c) = turn.sin_cos();
             let rows = [
                 c, 0., s, middle[0], 0., 1., 0., middle[1], -s, 0., c, middle[2],
@@ -2566,13 +2578,6 @@ fn light_goes_on_as_it_does_along_many_ways() {
         below: four(own.below),
         ..stage.view(eye, [0., 1.45, 0.])
     };
-    let names: Vec<String> = stage.drawing.passes().into_iter().map(String::from).collect();
-    for (k, name) in names.iter().enumerate() {
-        eprintln!("{name}");
-        stage.drawing.only(k + 1);
-        stage.draw(view);
-    }
-    stage.drawing.only(usize::MAX);
     // What it is at some of the pixels.
     let first = stage.draw(view);
     let wide = size[0] as usize;
