@@ -27,13 +27,16 @@ const browser=await chromium.launch({
 try{
   const page=await browser.newPage({offline:true});
   page.on('pageerror',error=>console.error(error));
-  await page.evaluate(w=>{window.offlineCapture=w},width);
+  await page.evaluate(({width,photo})=>{
+    window.offlineCapture=width;
+    window.offlinePhoto=photo;
+  },{width,photo:previews||still});
   await page.setContent(buildStreet({capture:true}),{timeout:120_000});
   for(const [i,{time,outside,name}] of shots.entries()){
     const url=await page.evaluate(({time,outside,quality})=>{
       window.renderFrame(time,outside);
       return document.querySelector('canvas').toDataURL('image/jpeg',quality);
-    },{time,outside,quality:previews?.91:.961});
+    },{time,outside,quality:previews?.954:.961});
     await writeFile(resolve(dir,name+'.jpg'),Buffer.from(url.split(',')[1],'base64'));
     if(i%24===0)console.log(i+1,'/',shots.length);
   }

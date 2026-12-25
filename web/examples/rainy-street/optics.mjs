@@ -17,3 +17,22 @@ export function focusAfterSweep(elapsed) {
   const away=ramp(.72,1.55)*(1-ramp(2.84,4.91));
   return 1/((1-away)/1.45+away/6.4);
 }
+
+// One inverse-depth surface for the incident ray and the defocus pass.
+// A point on the windscreen is D * vec3(u,1) / f(u). Its surface normal
+// is proportional to (df/du, f - u dot df/du). Screen Y points down.
+const gate=2*Math.tan(optics.vertical*Math.PI/360);
+export const windshieldOptics=/* glsl */ `
+const vec2 sensor=vec2(${gate*16/9},${gate});
+const float tiltY=-1.145;
+const float crown=.078;
+const float glassDistance=1.455;
+float windshieldInvZ(vec2 uv){
+ vec2 u=(uv-.5)*sensor;
+ return (1.+tiltY*u.y+crown*u.x*u.x)/glassDistance;
+}
+vec3 windshieldNormal(vec2 uv){
+ float x=(uv.x-.5)*sensor.x;
+ return normalize(vec3(2.*crown*x,tiltY,1.-crown*x*x));
+}
+`;

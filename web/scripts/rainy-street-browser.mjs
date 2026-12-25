@@ -1,6 +1,7 @@
 // Exercise the bundled scene with actual WebGL pixels and no network.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
+import finish from '../examples/rainy-street/finish.frag.js';
 import {buildStreet} from '../examples/rainy-street/offline.mjs';
 
 const browser=await chromium.launch({
@@ -47,6 +48,56 @@ try {
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',req=>{if(/^https?:/.test(req.url()))errors.push(req.url())});
   page.setDefaultTimeout(90_000);
+  // Feed the actual camera pass a uniform field. Every fragment sees the
+  // same point on the film, so varying pixel coordinates or time must not
+  // introduce speckle. Include HDR inputs beyond the display white point.
+  const response=await page.evaluate(fragment=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=16;
+    const gl=canvas.getContext('webgl2');
+    const program=gl.createProgram();
+    function attach(type,source){
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,'#version 300 es\nprecision highp float;\n'+source);
+      gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);
+    }
+    attach(gl.VERTEX_SHADER,`out vec2 v;
+      void main(){
+        v=vec2(.5);
+        gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);
+      }`);
+    attach(gl.FRAGMENT_SHADER,`out vec4 color;
+#define varying in
+#define gl_FragColor color
+#define texture2D texture
+`+fragment);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    const set=(name,x)=>gl.uniform1f(gl.getUniformLocation(program,name),x);
+    set('outside',1);set('exposure',1);set('focus',6);
+    gl.uniform2f(gl.getUniformLocation(program,'clipPlanes'),.06,145);
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    const pixels=new Uint8Array(16*16*4);
+    return [0,.003,.018,.18,1,4,16].map(x=>{
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,1,1,0,gl.RGBA,gl.FLOAT,new Float32Array([x,x,x,1]));
+      let sample;
+      for(const t of [0,.127,.641]){
+        set('time',t);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+        gl.readPixels(0,0,16,16,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        sample??=pixels.slice(0,4);
+        if(!pixels.every((value,i)=>value===sample[i%4]))throw Error('Unstable uniform field at '+x);
+      }
+      return Math.max(...sample.slice(0,3));
+    });
+  },finish);
+  assert(response[0]<10 && response.at(-1)>240);
+  assert(response.every((x,i)=>!i||x>response[i-1]),'lost shadow or highlight separation: '+response);
   await page.setContent(buildStreet(),{timeout:120_000});
   await page.waitForSelector('#controls');
   assert.equal(await page.innerText('#play'),'Lecture');

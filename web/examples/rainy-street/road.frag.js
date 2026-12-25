@@ -1,6 +1,7 @@
 export default /* glsl */ `
 varying vec3 world;
-uniform sampler2D planar;
+uniform sampler2D planar,planarDepth;
+uniform mat4 projectionMatrix;
 uniform sampler2D grain;
 uniform vec2 size;
 uniform float time;
@@ -101,15 +102,24 @@ void main(){
    shadow*=.62+.38*smoothstep(.012,.205,curb);
  }
  vec2 ripples=ring(p*1.92)+ring(p*3.1+48.7)*.69;
- float textureWeight=.18+.82*fine;
- vec2 slope=(micro.gb*.92*textureWeight+grit.rg*.76+dents.gb*.41)*rough
+ float textureWeight=.13+.87*fine;
+ vec2 slope=(micro.gb*.58*textureWeight+grit.rg*.55+dents.gb*.39)*rough
     +swell.xy*(.048+.21*rough)+ripples*(.108+.77*wet*wet)*textureWeight;
  vec2 uv=scr+vec2(.016,.089)*slope;
- // The sidewalk is 13 cm above the plane used by the mirrored camera.
  vec3 viewDir=normalize(cameraPosition-world);
- uv.y-=world.y*2.*1.178/max(1.,length(cameraPosition-world));
- float spread=.0018+.226*rough*rough;
- float shift=.94*grit.b+.32*speck;
+ if(sidewalk){
+   // The reflected scene below this raised plane is displaced by 2h
+   // relative to the road mirror. Reproject at the reflected object's
+   // depth rather than translating all the storefronts by the kerb depth.
+   vec4 delta=projectionMatrix*viewMatrix*vec4(0.,-2.*world.y,0.,0.);
+   vec2 shiftUV=.5*(delta.xy-(2.*scr-1.)*delta.w);
+   float estimate=gl_FragCoord.w;
+   float z=texture2D(planarDepth,scr+shiftUV*estimate).r;
+   float inverseZ=(2.*z-1.+projectionMatrix[2][2])/projectionMatrix[3][2];
+   uv+=shiftUV*clamp(inverseZ,0.,estimate);
+ }
+ float spread=.0018+.196*rough*rough;
+ float shift=.63*grit.b+.26*speck;
  vec3 refl=vec3(0.);
  float sum=0.;
  // The same HDR reflection is sharp in retained water and elongated
@@ -118,16 +128,16 @@ void main(){
    float k=(float(i)+shift)/5.5;
    float w=exp(-3.2*k*k);
    vec2 r=uv+vec2(.102*spread*sin(k*33.+shift*8.),spread*k);
-   refl+=textureLod(planar,r,rough*2.46+abs(k)*rough*1.97).rgb*w;
+   refl+=textureLod(planar,r,rough*2.85+abs(k)*rough*1.97).rgb*w;
    sum+=w;
  }
  refl/=sum;
  float fresnel=.022+.978*pow(1.-clamp(viewDir.y,0.,1.),5.);
- vec3 illum=vec3(.014,.016,.024);
- illum+=vec3(.08,.048,.022)*beam(p-vec2(4.95,-10.),2.5,4.0);
- illum+=vec3(.04,.023,.012)*beam(p-vec2(-7.3,-11.),3.8,4.);
- illum+=vec3(.052,.073,.105)*beam(p-vec2(-6.34,-13.),2.,1.5);
- illum+=vec3(.045,.033,.02)*beam(p-vec2(-1.5,-18.),5.,5.);
+ vec3 illum=vec3(.010,.012,.017);
+ illum+=vec3(.108,.065,.028)*beam(p-vec2(4.67,-10.52),2.3,3.1);
+ illum+=vec3(.058,.034,.016)*beam(p-vec2(-8.60,-10.39),3.1,3.6);
+ illum+=vec3(.064,.099,.156)*beam(p-vec2(-6.37,-12.05),2.3,1.65);
+ illum+=vec3(.061,.047,.03)*beam(p-vec2(-1.63,-18.70),5.,5.);
  illum+=vec3(.026,.029,.035)*beam(p-vec2(.25,-5.7),2.6,3.8);
  vec3 shine=vec3(0.);
  vec3 normal=normalize(vec3(.24*slope.x,1.,.24*slope.y));
@@ -164,7 +174,18 @@ void main(){
        vec3 power=stop?vec3(.89,.004,.001):vec3(1.37,1.58,1.93);
        shine+=power*pair*smoothstep(.01,.45,reach)*(1.-smoothstep(17.,23.,reach));
      }
-     if(stop)illum+=vec3(.114,.004,.001)*beam(vec2(abs(x-at.x)-.68,reach-.26),.46,.63);
+     if(stop){
+       illum+=vec3(.127,.004,.001)*beam(vec2(abs(x-at.x)-.68,reach-.26),.46,.63);
+       // The two recessed plate lights throw a short cone behind the bumper.
+       float lateral=abs(x-at.x)-.158;
+       illum+=vec3(.11,.104,.09)*beam(vec2(lateral,reach-.32),.21,.37);
+       if(reach>.03 && reach<4.){
+         vec3 led=vec3(at.x,.681,at.y+2.215);
+         float pair=glint(led+vec3(.158,0.,0.),viewDir,normal,alpha)
+                   +glint(led-vec3(.158,0.,0.),viewDir,normal,alpha);
+         shine+=vec3(.077,.071,.058)*pair*(1.-smoothstep(.73,3.,reach));
+       }
+     }
    }
  }
  float stripe=edge(x+1.51,.062,aa)*(1.-smoothstep(2.49,2.55,mod(-z+.84,4.5)));
@@ -175,7 +196,7 @@ void main(){
    if((z< -13.58&&z> -15.62)||(z< -23.8&&z> -25.6))stripe=max(stripe,edge(fract(1.18*x)-.5,.266,aa));
  }
  stripe*=smoothstep(-.35,.043,coarse+.16*speck)*(.9-.3*track);
- float graininess=1.+.82*speck+.35*coarse;
+ float graininess=1.+.52*speck+.31*coarse;
  float base=mix(.484+.14*swell.b-.089*repair-.053*track,2.48,stripe);
  if(sidewalk)base=(.4+.22*paver)*(1.-.72*joint);
  float specStrength=mix(.35,1.2,wet)*(.57+fresnel);
@@ -201,6 +222,6 @@ void main(){
  // In deeper water the sharp planar image already carries the direct lamp.
  color+=shine*graininess*(.92-.56*pool)*(.87+.16*grit.g);
  color*=shadow;
- gl_FragColor=vec4(mix(color,vec3(.085,.076,.072),smoothstep(23.,99.,-z)*.52),1.);
+ gl_FragColor=vec4(mix(color,vec3(.062,.059,.067),smoothstep(28.,107.,-z)*.39),1.);
 }
 `;

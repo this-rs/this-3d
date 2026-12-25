@@ -96,8 +96,8 @@ export function props(){
    }
    c.strokeStyle='#ffb68f61';c.lineWidth=4;c.beginPath();c.arc(128,128,106,3.6,4.62);c.stroke();
  },13);
- const amber=lit(0x411a07,.42),green=lit(0x0e422d,.32),warm=lit(0xffe6bc,6.6),white=lit(0xfcf1da,.75);
- const sodium=lit(0xffad59,4.7),pearl=lit(0xfff0d7,4.8);
+ const amber=matte(0x643516,.24,.31),green=matte(0x0e5134,.24,.31),white=lit(0xfcf1da,.75);
+ const sodium=lit(0xffad59,4.7);
  // Soft occlusion on the wet paving, centred at each object's footprint.
  const shade=label(96,96,c=>{
    const falloff=c.createRadialGradient(48,48,1,48,48,48);
@@ -119,7 +119,10 @@ export function props(){
    for(let i=0;i<3;i++){
      const h=y-i*.34;
      put(new T.CylinderGeometry(.156,.158,.096,24),iron,x+.144*dx,h,z+.144*dz,yaw,Math.PI/2);
-     put(new T.CircleGeometry(.13,28),[red,amber,green][i],x+.196*dx,h,z+.196*dz,yaw);
+     // The dark lenses pick up a moving reflection as the camera turns.
+     const face=i===0?new T.CircleGeometry(.13,28):
+       new T.SphereGeometry(1,16,4,0,Math.PI*2,0,Math.PI/2).scale(.13,.025,.13).rotateX(Math.PI/2);
+     put(face,[red,amber,green][i],x+.196*dx,h,z+.196*dz,yaw);
      put(new T.CylinderGeometry(.156,.155,.174,19,1,true,-Math.PI*.57,Math.PI*1.14),enamel,x+.27*dx,h,z+.27*dz,yaw,-Math.PI/2);
    }
    box(.105,.205,.135,iron,x,1.2,z+.045);
@@ -144,23 +147,73 @@ export function props(){
    rod(.062,.041,zinc,side,.934,z);
    put(new T.SphereGeometry(.062,12,8),iron,side,1.015,z);
  }
- // Suspended luminaires, festoon cables and ornamental wall lamps.
- for(let i=0;i<7;i++){
-   const z=-18.7-12.5*i,x=-1.63+.32*Math.sin(i*2);
-   line([[-9.65,7.83,z],[x,6.12,z],[5.53,7.89,z]],.016,iron);
-   rod(.022,.24,iron,x,6.02,z);
-   rod(.14,.125,iron,x,5.91,z,.37);
-   rod(.27,.083,i===1||i===4?sodium:warm,x,5.817,z,.225);
-   rod(.153,.03,zinc,x,5.75,z);
+ // Opaline pendants and the six frosted panes of each wall lantern share
+ // one HDR batch. Ring radiance falls towards the retaining collars. The
+ // prismatic ribs and pane edges attenuate light before the lens pass.
+ const opal=new T.MeshBasicMaterial({vertexColors:true});
+ function lathe(points,sides,material,x,y,z,tint){
+   const shape=new T.LatheGeometry(points.map(([r,h])=>new T.Vector2(r,h)),sides);
+   if(tint){
+     const colors=[],hue=new T.Color(tint);
+     for(let i=0;i<=sides;i++){
+       const rib=sides===6||i%2===0?1:.84;
+       for(const [,,power] of points){
+         const lum=power*rib;
+         colors.push(hue.r*lum,hue.g*lum,hue.b*lum);
+       }
+     }
+     shape.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+   }
+   put(shape,material,x,y,z);
  }
+ for(let i=0;i<7;i++){
+   const z=-18.7-12.5*i,x=-1.63+.32*Math.sin(i*2),y=5.81;
+   // Over the intersection the stays reach the four actual building
+   // corners. The remaining pendants hang from a single cross-street span.
+   for(const anchor of i?[z]:[-14.8,-24.2]){
+     line([[-9.55,7.83,anchor],[x,6.37,z],[5.49,7.89,anchor]],.016,enamel);
+   }
+   rod(.034,.32,enamel,x,6.23,z);
+   // The fittings project to less than a pixel past the first block.
+   if(i<2){
+     rod(.066,.065,enamel,x,6.346,z);
+     rod(.061,.039,iron,x,y-.171,z,.037);
+   }
+   const detail=i<2?20:8;
+   lathe([[.26,.105],[.369,.119],[.37,.153],[.24,.19],[.128,.261],[.062,.282],[.052,.32]],detail,enamel,x,y,z);
+   lathe([[.003,-.161,3.8],[.157,-.13,13.1],[.23,-.074,8.2],[.259,-.011,3.4],
+     [.265,.078,1.15],[.259,.109,.23]],detail,opal,x,y,z,i===1||i===4?0xffad59:0xffd8a6);
+ }
+ function lantern(x,y,z,anchor,tint){
+   const reach=anchor-x;
+   if(z< -20){
+     box(Math.abs(reach),.051,.051,iron,x+.5*reach,y+.36,z);
+   }else{
+     // The curved bracket is fixed below the shop sign.
+     box(.065,.237,.141,iron,anchor,y+.039,z);
+     line([[anchor,y+.092,z],[x+.66*reach,y+.382,z],[x+.16*reach,y+.478,z],[x,y+.337,z]],.024,iron);
+     if(Math.abs(reach)>.6){
+       line([[anchor,y-.034,z],[x+.69*reach,y+.076,z],[x+.66*reach,y+.382,z]],.017,iron);
+       rod(.049,.074,zinc,x,y+.384,z,.035);
+     }
+   }
+   lathe([[.165,.201],[.226,.216],[.226,.243],[.18,.244],[.056,.335],[.039,.365]],6,enamel,x,y,z);
+   lathe([[.106,-.204,.12],[.125,-.099,.85],[.141,-.024,4.78],[.151,.019,12.4],
+     [.157,.058,5.9],[.175,.135,1.18],[.185,.206,.21]],6,opal,x,y,z,tint);
+   lathe([[.022,-.323],[.039,-.299],[.041,-.279],[.132,-.229],[.134,-.196],[.099,-.186]],6,enamel,x,y,z);
+   if(z< -20)return;
+   // Incline the glazing bars with the glass. Vertical rods would sink
+   // into the upper half of the diffuser and float outside the foot.
+   for(let i=0;i<6;i++){
+     const a=i*Math.PI/3;
+     const bar=new T.CylinderGeometry(.013,.01,.427,5,1,true).rotateX(.19);
+     put(bar,iron,x+.148*Math.sin(a),y,z+.148*Math.cos(a),a);
+   }
+ }
+ lantern(4.67,2.96,-10.52,5.332,0xffc787);
  for(const x of [-9.09,5.04])for(const z of [-13.97,-7.05,-24.55,-31.6,-37.4,-42.7]){
    if(x<0&&z===-37.4||x>0&&z>-31)continue;
-   const sign=Math.sign(x);
-   line([[x+sign*.46,3.28,z],[x+sign*.13,3.26,z],[x,3.12,z],[x,3.02,z]],.028,iron);
-   rod(.089,.136,iron,x,2.984,z,.195);
-   rod(.157,.333,x<0?pearl:z===-13.97||z===-31.6?sodium:warm,x,2.75,z,.105);
-   rod(.127,.099,iron,x,2.53,z,.034);
-   for(let i=0;i<4;i++){const a=i*Math.PI/2+.63;rod(.012,.39,iron,x+.127*Math.sin(a),2.778,z+.127*Math.cos(a));}
+   lantern(x,2.75,z,x+Math.sign(x)*.39,x<0?0xfff0d7:z===-31.6?0xffad59:0xffe6bc);
  }
  const panel=label(480,760,c=>{
    const gr=c.createLinearGradient(0,0,270,760);gr.addColorStop(0,'#1b385d');gr.addColorStop(.67,'#75b2e2');gr.addColorStop(1,'#edc3ad');c.fillStyle=gr;c.fillRect(0,0,480,760);

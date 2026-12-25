@@ -55,8 +55,15 @@ function run(){
    throw Error(ctx.getProgramInfoLog(program)+ctx.getShaderInfoLog(fragment)+ctx.getShaderInfoLog(vertex));
  };
  if(!gl.extensions.has('EXT_color_buffer_float'))throw Error('HDR unavailable');
- const view=world(gl,w,h);
- const camera=new T.Camera(),glass=target(w,h,true,false);
+ // Supersample the exterior and water before tone mapping a still.
+ // Bound the working set on smaller devices and keep playback at native size.
+ function sampleWidth(width,photo){
+   if(!photo||gl.capabilities.maxTextureSize<2560)return width;
+   return Math.min(2560,width*2);
+ }
+ const sw=sampleWidth(w,exporting&&window.offlinePhoto);
+ const view=world(gl,sw,sw*9/16,w,h);
+ const camera=new T.Camera(),glass=target(sw,sw*9/16,true,false);
  const ridge=new T.DataTexture(new Uint8Array(bladeStrips),bladeStrips,1,T.RedFormat);
  ridge.magFilter=ridge.minFilter=T.LinearFilter;
  const uniforms={ridge:value(ridge),ridgeSpan:value(bladeStrips*bladePitch),
@@ -169,10 +176,11 @@ function run(){
  };
  // Re-render all passes at capture resolution. This preserves manual focus,
  // wiper timing and camera orientation without replaying the simulation.
- function resize(width,height){
+ function resize(width,height,photo=false){
    gl.setSize(width,height,false);
-   view.resize(width,height);
-   glass.setSize(width,height);
+   const pixels=sampleWidth(width,photo);
+   view.resize(pixels,pixels*9/16,width,height);
+   glass.setSize(pixels,pixels*9/16);
    cachedTime=-1;
    glassValid=false;
  }
@@ -185,7 +193,7 @@ function run(){
    await new Promise(f=>requestAnimationFrame(()=>requestAnimationFrame(f)));
    if(!viewer.open)return;
    try{
-     resize(1920,1080);
+     resize(1920,1080,true);
      draw(t);
      const url=canvas.toDataURL('image/jpeg',.961);
      if(!url.startsWith('data:image/'))throw Error('Capture unavailable');

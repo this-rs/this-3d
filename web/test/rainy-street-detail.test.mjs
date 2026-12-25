@@ -20,12 +20,20 @@ test('rainy street: dipped beam rises on the right, with a vertical-only reflect
 
 test('rainy street: wet-glass highlights follow both the camera and moving lamps',()=>{
   const camera=new PerspectiveCamera(46,16/9,.06,145);
-  const lights=Array.from({length:11},()=>new Vector3());
+  const lights=Array.from({length:12},()=>new Vector3());
   camera.position.y=1.2;
   camera.updateMatrixWorld();
   projectLights(lights,camera,traffic(0));
   const [left,right,bar]=lights;
   ok(left.x<bar.x && bar.x<right.x && bar.y<left.y);
+  // Back-project the recorded highlights to the actual emitters. Positions
+  // on the glass use Y down, while NDC uses Y up.
+  for(const [index,x,y,z] of [[3,2.455,3.55,-13.407],[4,-1.63,5.81,-18.7],[11,4.67,2.96,-10.52]]){
+    const l=lights[index];
+    ok(l.z>0);
+    const ray=new Vector3(2*l.x-1,1-2*l.y,0).unproject(camera).sub(camera.position);
+    ok(ray.multiplyScalar(z/ray.z).add(camera.position).distanceTo(new Vector3(x,y,z))<1e-10);
+  }
   const initialX=left.x, incoming=lights[5].clone();
   projectLights(lights,camera,traffic(1.335));
   equal(left.x,initialX);

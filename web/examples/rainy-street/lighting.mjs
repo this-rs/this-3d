@@ -50,8 +50,9 @@ export function projectLights(lights,camera,poses){
   put(0,x-.759,.87,z+2.21,1);
   put(1,x+.759,.87,z+2.21,1);
   put(2,x,1.437,z+1.745,.49);
-  put(3,2.49,3.55,-13.404,.57);
+  put(3,2.455,3.55,-13.407,.57);
   put(4,-1.63,5.81,-18.7,1.1);
+  put(11,4.67,2.96,-10.52,.62);
   for(let i=1;i<=3;i++){
     const [u,,v]=poses[i].position;
     const intensity=Math.min(1.46,112/(1+(v+2.2)**2));

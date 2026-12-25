@@ -1,3 +1,4 @@
+import {windshieldOptics} from './optics.mjs';
 import hood from './hood.glsl.js';
 export default /* glsl */ `
 varying vec2 v;
@@ -9,7 +10,11 @@ float hash(vec2 p){
  q+=dot(q,q.yzx+33.33);
  return fract((q.x+q.y)*q.z);
 }
-vec3 world(vec2 p,float lod){return textureLod(street,vec2(p.x,1.-p.y),lod).rgb;}
+// The scatter and aperture kernels are specified on a 1280-pixel film
+// gate. When a still is oversampled, the mip footprints scale with it.
+float filmLod(){return log2(float(textureSize(street,0).x)/1280.);}
+vec3 world(vec2 p,float lod){return textureLod(street,vec2(p.x,1.-p.y),max(0.,lod+filmLod())).rgb;}
+${windshieldOptics}
 ${hood}
 uniform sampler2D depth;
 uniform float focus,radius;
@@ -20,9 +25,9 @@ vec3 lens(vec2 p){
  float z=texture2D(depth,vec2(p.x,1.-p.y)).r;
  float invZ=mix(1./clipPlanes.x,1./clipPlanes.y,z);
  float r=radius*abs(1.-focus*invZ);
- float pixels=r*float(textureSize(street,0).x);
+ float pixels=r*1280.;
  if(pixels<.63)return world(p,.11);
- float lod=max(.28,log2(max(.01,pixels*.48)));
+ float lod=max(.16,log2(max(.01,pixels*.39)));
  vec2 axis=vec2(1.,0.);
  vec3 col=world(p,lod);
  for(int i=1;i<=12;i++){
@@ -53,18 +58,35 @@ vec3 windshield(){
  uv+=vec2(.0008,-.00165)*film;
 
  vec3 c=lens(uv);
- vec3 halo=.174*soft(uv,2.57)+.107*soft(uv,3.84)+.054*soft(uv,5.4)+.034*soft(uv,6.84);
- c=c*.79+halo;
- // Forward scattering in the wet windshield. Preserve the sharp base image
- // and add a much weaker, broad lobe for the brightest light sources.
- if(rain>.5){
-   vec3 bloom=max(vec3(.0),soft(uv,5.86)-vec3(.075));
-   c+=.072*bloom+.016*soft(uv+vec2(.002,-.008),7.2);
- }
+ // Light scattered in the objective and wet glass. Estimate the local
+ // highlight excess over the surround before redistributing radiance.
+ // A uniform grey field keeps its exposure at every focus distance.
+ vec3 wide=soft(uv,6.43);
+ vec3 fine=soft(uv,2.52),medium=soft(uv,3.98),broad=soft(uv,5.21);
+ vec3 excess=max(vec3(0.),medium-wide-.025);
+ vec3 halo=.13*fine+.083*medium+.056*broad+.031*wide;
+ float scatter=.58+.42*rain;
+ c=mix(c,halo/.30,.24*scatter);
+ c+=scatter*(.072*excess+.057*max(broad-wide-.04,vec3(0.)));
  if(outside<.5&&uv.y>.535&&uv.y<.79)c=hoodPaint(uv,c);
  if(rain<.5)return c;
- vec4 water=textureLod(glass,vec2(v.x,1.-v.y),clamp(.24+1.97*abs(v.y-.345)+1.55*max(0.,1.-1.55/focus),0.,2.8));
- c=c*(1.-water.a)+water.rgb+halo*water.a*.39;
+ // The slanted windshield is closer to the eye at its upper edge.
+ // Its vergence changes linearly along a projected plane. Integrate both
+ // the premultiplied glass and its coverage, using the same focus as the street.
+ vec2 st=vec2(v.x,1.-v.y);
+ float blur=radius*abs(1.-focus*windshieldInvZ(v));
+ float lod=max(0.,filmLod()+log2(max(1.35,.76*blur*1280.)));
+ // An overlapping disc avoids copies of isolated highlights at the corners
+ // of a square filter. Integrate in HDR before applying the sensor curve.
+ vec2 support=vec2(1.,1.777778)*max(.00054,.84*blur);
+ vec2 axis=vec2(1.,0.);
+ vec4 water=textureLod(glass,st,lod);
+ for(int i=1;i<=8;i++){
+   axis=mat2(-.73737,.67549,-.67549,-.73737)*axis;
+   water+=textureLod(glass,st+support*axis*sqrt(float(i)/8.),lod);
+ }
+ water/=9.;
+ c=c*(1.-water.a)+water.rgb+halo*water.a*.22;
  c*=1.-min(.31,.39*film);
  // Integrate the blade footprint over a short shutter interval. The
  // tip is narrower than the driver arm, with a folded joint near the base.
@@ -95,8 +117,19 @@ vec3 windshield(){
  c+=.13*exp(-abs(across+armWidth)*.235)*world(uv,2.)*rain*tip;
  return c;
 }
+// Retain the colour of the lamp through the midtones, then let each
+// channel approach saturation independently. The linear part of the sRGB
+// transfer preserves a dark interior without raising black to a constant.
+vec3 sensorResponse(vec3 radiance){
+ vec3 x=max(vec3(0.),radiance);
+ // Residual black level and short-range charge spill in the red channel.
+ x.gb+=vec2(.004,.002)*max(0.,x.r-max(x.g,x.b)*1.48-.12);
+ vec3 toe=.00173+x*(1.+.25/(1.+12.*x));
+ vec3 film=toe*(1.+.024*toe)/(1.+1.1*toe);
+ film=clamp(film,0.,1.);
+ return mix(12.92*film,1.055*pow(film,vec3(1./2.4))-.055,step(vec3(.0031308),film));
+}
 void main(){
- float noise=hash(gl_FragCoord.xy+fract(time)*122.);
  vec4 interior=vec4(0.);
  vec3 c=vec3(0.);
  if(outside<.5){
@@ -113,18 +146,12 @@ void main(){
    float dashReflection=smoothstep(.467,.533,v.y)*(1.-smoothstep(.59,.64,v.y));
    if(outside<.5)c+=textureLod(cabin,reflected,0.).rgb*vec3(.023,.026,.032)*dashReflection;
  }
- c=c*(1.-interior.a)+interior.rgb*.72;
- c*=exposure*(1.025-.57*dot(v-.5,v-.5));
- c=max(c-vec3(.0019,.00186,.00194),vec3(.0006,.00055,.0007));
- // A red photosite near saturation spills into adjacent channels.
- float red=max(0.,c.r-max(c.b,c.g)*1.32);
- c.gb+=vec2(.006,.011)*red;
- // Toe and per-channel shoulder retain the saturated stop-lamp cores.
- c=c*(1.+c*.028)/(1.+c);
- c=pow(c,vec3(.491,.493,.493));
- // Keep sensor grain independent of the motion of the glass.
- float chroma=hash(gl_FragCoord.yx+fract(time)*73.7);
- c+=vec3(.003,.002,.006)+.016*(noise-.5)+.008*(chroma-.5)*vec3(.85,-.25,1.);
+ c=c*(1.-interior.a)+interior.rgb*.605;
+ // Lens falloff and a single exposure are applied after compositing.
+ c*=exposure*(.984-.49*dot(v-.5,v-.5));
+ c*=vec3(1.038,1.,.977);
+ c=sensorResponse(c);
+ c*=1.-.265*interior.a*(1.-smoothstep(.0,.21,max(c.r,max(c.g,c.b))));
  gl_FragColor=vec4(c,1.);
 }
 `;

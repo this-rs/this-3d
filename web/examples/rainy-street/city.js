@@ -464,7 +464,7 @@ export function city() {
       const center=mid+dx/2, door=!wine&&i===Math.floor(pane/2);
       const b=door?base:.51;
       const tint=.89+.19*Math.sin(2.3*i+x*7+id+origin.elements[14]);
-      const br=tint*(door?.58:wine?2.8:close?1.30:.77);
+      const br=tint*(door?.66:wine?4.1:close?1.66:.84);
       const backing=!open&&i%2===0?shutters:cafe?(i%2===1&&id===3?lobby:restaurant):display[grade];
       panel(backing,new T.Color(br,br,br),center,(b+3.26)/2,wine?-.327:close?-.328:-.044,dx+.03,3.26-b);
       if(door){

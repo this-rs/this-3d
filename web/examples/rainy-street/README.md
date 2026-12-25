@@ -47,6 +47,10 @@ Select **Photo HD** to pause and render the current view at 1920 × 1080.
 Click a detail in the image to see the original pixels, or use the zoom
 button. **Télécharger** saves the JPEG. Closing the viewer restores the
 interactive resolution and keeps the chosen instant and camera.
+Still captures and the two previews render the street and windshield at up
+to 2560 × 1440 before compositing. This costs extra GPU memory while taking
+a picture. Playback and sequence exports keep their native resolution.
+Devices with a maximum texture size below 2560 skip this extra sampling.
 
 ## Reproduce the pictures
 
@@ -75,7 +79,9 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
   Faces and clothing use simplified geometry.
 - Geometry, paint, displays and signage are generated locally. A reflected pass of
   the street, cars and lights supplies wet-road reflections. The pavement shader
-  approximates roughness, puddle ripples, moving highlights and contact shadows.
+  uses the reflected depth to estimate parallax over shallow puddles. It
+  filters the asphalt grain with distance and approximates roughness, moving
+  highlights and contact shadows. Reflections can miss occluded surfaces.
   For the lead car and the oncoming lane, a GGX highlight uses the actual
   lamp position, local road slope and view direction. Its contribution fades
   in deeper puddles where the planar reflection already carries the light.
@@ -86,9 +92,14 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
   mirrored vertically in the road pass. The distribution is approximate.
   There is no coupled fluid solver.
 - The windshield uses a 60 Hz simulation of pinned spherical caps in screen
-  coordinates. Merging adds volumes proportional to radius cubed. Droplet optics
-  sample the current street. For the bright glints, projected lamps determine
-  the required exit normal at the air-water interface. A trail follows each
+  coordinates. Merging adds volumes proportional to radius cubed. The shader
+  deforms each footprint and uses its slope to refract the street through
+  water (index 1.333). Focus and refraction share a curved windshield model
+  with locally parallel glass faces. Projected lamp positions locate glints
+  and the current HDR image supplies their colours. Fresnel transmission
+  falls to zero at the critical angle. The shader approximates internal
+  reflection with a dark cabin and cannot follow multiple bounces or recover
+  off-screen lights. A trail follows each
   fast droplet for up to 66 ticks. The blade pushes water into 192 radial
   strips, drains it towards the hub and clears the remaining ridge at rest.
   Drainage, pinning and streaks are visual models.
@@ -101,6 +112,10 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
 - The exterior depth buffer controls a thin-lens blur in HDR. Focus moves from
   1.45 m to 6.4 m and back after the sweep. The windshield and dashboard use
   separate layers. Adjusting focus while paused reuses the rendered street.
+  A local estimate of excess brightness controls the glow around lamps.
+  The final pass applies one exposure and an sRGB transfer without adding
+  film grain. The browser check renders uniform light levels at three times
+  to catch flickering, crushed shadows and clipped highlights.
 - The cockpit combines shaped meshes and procedural textures. A rear-facing
   camera draws passing cars in the mirror using the same vehicle transforms.
   The static background reuses the street geometry in a cached projection.

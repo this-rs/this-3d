@@ -188,10 +188,10 @@ function optics(style,add){
           float glass=.64+.24*flutes+.29*ribs;
           float lens=1.-.96*exp(-sq((u-.429)/.018));
           c+=vec3(.058,.002,.001)*glass;
-          c+=vec3(4.19,.006,.003)*bounce*(.41+.34*flutes+.33*ribs);
+          c+=vec3(5.2,.007,.003)*bounce*(.41+.34*flutes+.33*ribs);
           c+=vec3(.411,.001,.0005)*groove*emitter(minor,vec2(.206,.31));
           c+=vec3(1.,.006,.0025)*glass*(.127+.842*brake)*(7.7*broad+2.4*hot);
-          c+=vec3(21.,1.16,.71)*hot*(.61+.39*flutes)*brake;
+          c+=vec3(23.,1.12,.64)*hot*(.61+.39*flutes)*brake;
           c+=vec3(.64,.008,.001)*brake*emitter(vec2(u-.744,v-.52-.19*(u-.65)),vec2(.203,.113));
           // Tangential grooves in the reflector bowl catch the filament.
           float rings=length(major*vec2(2.94,1.));
@@ -205,7 +205,7 @@ function optics(style,add){
           float prism=facets(119.38*u);
           float stripe=exp(-sq((v-.56)/.318))*(.55+.45*prism);
           float bar=exp(-sq((v-.67)/.145));
-          c+=brake*vec3(14.9,.093,.044)*(stripe+.16*bar)*smoothstep(.0,.069,edge);
+          c+=brake*vec3(16.6,.108,.051)*(stripe+.16*bar)*smoothstep(.0,.069,edge);
         }else{
           bool warm=variant>1.5;
           vec2 axis=p-vec2(.467,.49);

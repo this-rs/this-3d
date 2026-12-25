@@ -20,65 +20,112 @@ function texture(){
   for(let i=0;i<data.length;i++)data[i]=rand()*256;
   const t=new T.DataTexture(data,256,256);
   t.wrapS=t.wrapT=T.RepeatWrapping;
-  t.magFilter=t.minFilter=T.LinearFilter;t.needsUpdate=true;
+  // Filter the road relief as a pixel covers more aggregate at grazing incidence.
+  t.generateMipmaps=true;t.minFilter=T.LinearMipmapLinearFilter;
+  t.magFilter=T.LinearFilter;t.needsUpdate=true;
   return t;
 }
 export function target(w,h,mips=false,depth=true){
   return new T.WebGLRenderTarget(w,h,{depthBuffer:depth,type:T.HalfFloatType,generateMipmaps:mips,
     minFilter:mips?T.LinearMipmapLinearFilter:T.LinearFilter});
 }
-function showers(){
- const rng=randomness(),xyz=[];
- for(let i=0;i<5300;i++){
-   const x=(rng()-.5)*16,y=rng()*9,z=-rng()*32-1.6;
-   xyz.push(x,y,z,x,y,z);
+function showers(cars,height){
+ // A shutter integrates each moving drop along its projected velocity.
+ // Give unresolved drops a pixel footprint and conserve their line energy.
+ const count=5300,rand=randomness(),seeds=new Float32Array(count*4);
+ for(let i=0;i<seeds.length;i+=4){
+   seeds[i]=(rand()-.5)*16;
+   seeds[i+1]=rand()*9;
+   seeds[i+2]=-rand()*32-1.6;
+   seeds[i+3]=rand();
  }
- const geom=new T.BufferGeometry();
- geom.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
- const u={t:value(0)};
+ const quad=new T.PlaneGeometry(2,2);
+ const geom=new T.InstancedBufferGeometry();
+ geom.setIndex(quad.index);
+ geom.setAttribute('position',quad.attributes.position);
+ geom.setAttribute('seed',new T.InstancedBufferAttribute(seeds,4));
+ geom.instanceCount=count;
+ const u={t:value(0),height:value(height),cars};
  const mat=new T.ShaderMaterial({uniforms:u,transparent:true,blending:T.AdditiveBlending,depthWrite:false,
-   vertexShader:`uniform float t;varying float intensity;
+   vertexShader:`
+    uniform float t,height;
+    uniform vec4 cars[8];
+    attribute vec4 seed;
+    varying vec2 local;
+    varying vec3 power;
+    float falloff(vec3 delta){return 1./(.6+dot(delta,delta));}
     void main(){
-      vec3 p=position;
-      float v=.79+.35*fract(p.x*224.74);
-      float y=mod(position.y-8.5*t*v,9.);
-      p.y=y+(.12+.09*fract(p.z*54.1))*mod(float(gl_VertexID),2.);
+      vec3 p=seed.xyz;
+      float v=6.7+3.1*seed.w;
+      p.y=mod(p.y-v*t,9.);
       p.x+=.107*p.y+.028*sin(2.4*t+p.z);
-      intensity=(.009+.047*pow(fract(p.z*54.1),5.))*(1.-smoothstep(8.,29.,-p.z));
-      gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
-    }`,fragmentShader:`varying float intensity;void main(){gl_FragColor=vec4(.8,.87,1.,intensity);}`});
- const mesh=new T.LineSegments(geom,mat);mesh.frustumCulled=false;
- return {mesh,update:t=>{u.t.value=t}};
+      vec3 trail=vec3(.107,1.,0.)*v*.009;
+      vec4 eye=viewMatrix*vec4(p,1.);
+      vec3 d=mat3(viewMatrix)*trail;
+      vec2 axis=normalize(d.xy-d.z*eye.xy/min(-.1,eye.z));
+      float pixel=max(.0001,-2.*eye.z/(height*projectionMatrix[1][1]));
+      float r=.00042+.00108*seed.w, width=max(1.05*pixel,r);
+      eye.xyz+=position.y*d;
+      eye.xy+=vec2(-axis.y,axis.x)*width*position.x;
+      gl_Position=projectionMatrix*eye;
+      local=position.xy;
+      vec3 amber=vec3(1.,.68,.37);
+      vec3 light=vec3(.014,.017,.024);
+      light+=amber*(1.9*falloff(p-vec3(-1.63,5.81,-18.7))+
+                     .97*falloff(p-vec3(4.67,2.96,-10.52)));
+      vec3 tail=p-vec3(cars[0].x,.87,cars[0].y+2.21);
+      tail.x=abs(tail.x)-.75;
+      light+=vec3(.26,.003,.001)*falloff(tail)*smoothstep(0.,.42,tail.z);
+      for(int i=1;i<=3;i++){
+        vec3 head=p-vec3(cars[i].x,.69,cars[i].y+2.20);
+        head.x=abs(head.x)-.71;
+        light+=vec3(.63,.78,1.)*falloff(head)*smoothstep(.0,.55,head.z);
+      }
+      power=light*(r/width)*(.31+seed.w*seed.w)*(1.-smoothstep(12.,32.,-p.z));
+    }`,
+    fragmentShader:`
+      varying vec2 local;
+      varying vec3 power;
+      void main(){
+        float line=exp(-3.8*local.x*local.x)*(1.-smoothstep(.53,1.,abs(local.y)));
+        gl_FragColor=vec4(power,line);
+      }`
+ });
+ const mesh=new T.Mesh(geom,mat);mesh.frustumCulled=false;
+ return {mesh,update:(t,h)=>{u.t.value=t;u.height.value=h}};
 }
-export function world(gl,w,h){
+export function world(gl,w,h,cabinW=w,cabinH=h){
  const stage=new T.Scene(),group=new T.Group();
  const camera=new T.PerspectiveCamera(optics.vertical,16/9,optics.near,optics.far);
  const cabin=new T.Scene(),eye=new T.PerspectiveCamera(48,16/9,.01,6);
  const rear=target(384,96,true);
  const interior=cockpit(rear.texture);
  cabin.add(interior.root);
- stage.background=new T.Color(0x252229);
- stage.fog=new T.FogExp2(0x403733,.010);
+ stage.background=new T.Color(0x242531);
+ stage.fog=new T.FogExp2(0x413f41,.0078);
  stage.add(group);
  const block=new T.Group();
  block.add(city(),props());group.add(block);
- const hemi=new T.HemisphereLight(0xffefda,0x797581,.54);
- const key=new T.DirectionalLight(0xffdeb7,.31);
+ const hemi=new T.HemisphereLight(0xd3e0ff,0x887166,.39);
+ const key=new T.DirectionalLight(0xffeddb,.205);
  key.position.set(-2,5,4);
  stage.add(hemi,key);
  function bulb(hex,strength,r,x,y,z){
    const b=new T.PointLight(hex,strength,r,2);b.position.set(x,y,z);stage.add(b);return b
  }
- bulb(0xffdb9c,12.4,10,4.67,2.96,-10.52);
- bulb(0xffd5aa,29,17,-1.7,5.62,-17.5);
- bulb(0x9bc1ff,6,6,-6.37,1.92,-12.05);
+ bulb(0xffc787,10.6,9,4.67,2.96,-10.52);
+ bulb(0xffd8a6,37,17,-1.63,5.81,-18.7);
+ bulb(0x99beff,10.5,8,-6.37,1.92,-12.05);
  const direct=beamTexture(),virtual=beamTexture(true);
  for (const side of [-1,1]){
    const {x,z}=fleet[0];
-   bulb(0xff1025,.07,.72,x+side*.747,.862,z+2.365);
+   bulb(0xff1025,.105,.87,x+side*.747,.862,z+2.365);
    const lamp=dippedBeam(side,direct);
    stage.add(lamp,lamp.target);
  }
+ // Warm spill from the bottles and the low bar lighting on the opposite side.
+ bulb(0xffc07d,6.1,6.2,4.92,1.62,-9.41);
+ bulb(0xffc482,8.6,8.1,-8.60,2.03,-10.39);
  const pass=bulb(0xcfe8ff,3.4,8,-3.15,.98,-10.);
  const back=new T.WebGLCubeRenderTarget(128,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
  const probe=new T.CubeCamera(.08,122,back);probe.position.set(.13,1.21,-7.65);
@@ -101,11 +148,12 @@ export function world(gl,w,h){
  const people=pedestrians();group.add(people.root);
  const vehicles=fleet.map(spec=>car(spec));
  for(const item of vehicles)group.add(item.root);
- const mirror=target(Math.round(w*.55),Math.round(h*.55),true),exterior=target(w,h,true),inside=target(w,h);
+ const mirror=target(Math.round(w*.55),Math.round(h*.55),true),exterior=target(w,h,true),inside=target(cabinW,cabinH);
  exterior.depthTexture=new T.DepthTexture(w,h,T.UnsignedIntType);
+ mirror.depthTexture=new T.DepthTexture(mirror.width,mirror.height,T.UnsignedIntType);
  const ground=new T.Group();stage.add(ground);
  const cars=fleet.map(()=>new T.Vector4());
- const inputs={cars:value(cars),grain:value(texture()),planar:value(mirror.texture),size:value(new T.Vector2(w,h)),time:value(0)};
+ const inputs={cars:value(cars),grain:value(texture()),planar:value(mirror.texture),planarDepth:value(mirror.depthTexture),size:value(new T.Vector2(w,h)),time:value(0)};
  const pavement=new T.ShaderMaterial({uniforms:inputs,vertexShader:`varying vec3 world;
    void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}`,
    fragmentShader:asphalt});
@@ -119,7 +167,7 @@ export function world(gl,w,h){
    surface(-8,.13,-(a+b)/2,4.95,b-a);
  }
  const spray=wheelSpray(fleet);stage.add(spray.root);
- const weather=showers();stage.add(weather.mesh);
+ const weather=showers(inputs.cars,h);stage.add(weather.mesh);
  const hood={eyeToWorld:value(camera.matrixWorld),projection:value(new T.Matrix4()),noiseMap:inputs.grain,carFront:value(fleet[0].z+2.22)};
  function rearView(poses){
    // Share car models with the main pass. The base image has no depth,
@@ -134,7 +182,7 @@ export function world(gl,w,h){
    stage.background=background;
    people.root.visible=block.visible=ground.visible=weather.mesh.visible=spray.root.visible=true;
  }
- const wetLights=value(Array.from({length:11},()=>new T.Vector3()));
+ const wetLights=value(Array.from({length:12},()=>new T.Vector3()));
  function reflect(){
    group.scale.y*=-1;
    for(const o of stage.children){
@@ -175,7 +223,7 @@ export function world(gl,w,h){
    reflect();
    stage.environmentIntensity=.62;
    ground.visible=weather.mesh.visible=spray.root.visible=true;
-   gl.setRenderTarget(exterior);weather.update(t);spray.update(t,poses,camera);gl.render(stage,camera);
+   gl.setRenderTarget(exterior);weather.update(t,exterior.height);spray.update(t,poses,camera);gl.render(stage,camera);
    if(outside)return;
    projectLights(wetLights.value,camera,poses);
    hood.projection.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
@@ -185,9 +233,9 @@ export function world(gl,w,h){
    eye.rotation.y=pan*.033;
    gl.setRenderTarget(inside);gl.render(cabin,eye);
  }
- function resize(width,height){
+ function resize(width,height,insideW=width,insideH=height){
    exterior.setSize(width,height);
-   inside.setSize(width,height);
+   inside.setSize(insideW,insideH);
    mirror.setSize(Math.round(width*.55),Math.round(height*.55));
    inputs.size.value.set(width,height);
  }
