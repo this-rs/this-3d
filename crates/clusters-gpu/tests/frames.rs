@@ -2673,12 +2673,16 @@ impl Lit {
     /// and how much of it is another than in the frame before.
     fn after(&mut self, frames: usize, truth: &Asked) -> [f32; 3] {
         let (mut last, mut now) = (Vec::new(), Vec::new());
-        for _ in 0..frames {
-            let drawn = self.stage.whole(self.view);
+        for k in 0..frames {
+            self.stage.whole(self.view);
+            if k + 2 < frames {
+                continue;
+            }
+            let light = self.told("light");
             last = std::mem::replace(
                 &mut now,
                 (truth.iter())
-                    .map(|(at, ..)| drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI))
+                    .map(|(at, ..)| light[*at].map(|x| x * std::f32::consts::PI))
                     .collect::<Vec<P>>(),
             );
         }
@@ -2757,6 +2761,22 @@ impl Lit {
             apart(&now, &last),
         ]
     }
+    /// A picture of the last frame as the light that it is, pixel by pixel.
+    fn told(&self, name: &str) -> Vec<P> {
+        let from = self.stage.drawing.texture(name).expect("a picture");
+        let half = |b: &[u8; 2]| {
+            let x = u32::from(u16::from_le_bytes(*b));
+            // Of a number in sixteen bits that is not below nothing.
+            f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
+        };
+        let bytes = pixels(&self.stage.device, &self.stage.queue, from);
+        (bytes.as_chunks::<8>().0.iter())
+            .map(|c| {
+                let c = c.as_chunks::<2>().0;
+                [half(&c[0]), half(&c[1]), half(&c[2])]
+            })
+            .collect()
+    }
     /// By how much the light of what many frames make of it is another from one to the next, as a share of it: the mean of eight.
     fn trembles(&mut self) -> f32 {
         let view = View {
@@ -2765,22 +2785,7 @@ impl Lit {
         };
         let mut look = || {
             self.stage.whole(view);
-            let (device, queue) = (&self.stage.device, &self.stage.queue);
-            let from = self.stage.drawing.texture("steady").expect("a picture");
-            let light = pixels(device, queue, from);
-            let half = |b: &[u8; 2]| {
-                let x = u32::from(u16::from_le_bytes(*b));
-                // Of a number in sixteen bits that is not below nothing.
-                f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
-            };
-            (light.as_chunks::<8>().0.iter())
-                .flat_map(|c| {
-                    c.as_chunks::<2>().0[..3]
-                        .iter()
-                        .map(half)
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<f32>>()
+            self.told("steady")
         };
         for _ in 0..32 {
             look();
@@ -2788,8 +2793,9 @@ impl Lit {
         let (mut last, mut sum) = (look(), 0.);
         for _ in 0..8 {
             let now = look();
-            let apart: f32 = now.iter().zip(&last).map(|(a, b)| (a - b).abs()).sum();
-            sum += apart / now.iter().sum::<f32>() / 8.;
+            let pairs = now.iter().flatten().zip(last.iter().flatten());
+            let apart: f32 = pairs.map(|(a, b)| (a - b).abs()).sum();
+            sum += apart / now.iter().flatten().sum::<f32>() / 8.;
             last = now;
         }
         sum
@@ -2927,6 +2933,44 @@ fn light_goes_on_in_a_room() {
 }
 
 #[test]
+fn light_goes_on_as_one_walks() {
+    let parts = room();
+    let sun = [0.1, 1., 0.25];
+    let ways = [
+        ([-1.4, 1.1, 3.4], [-0.2, 0.9, -1.], [1.2, 1.3, 2.9], [0.2, 0.9, -1.]),
+        ([0.4, 1.7, 5.9], [0., 1.4, 0.], [-0.3, 1.5, 3.4], [-0.6, 1., -1.]),
+    ];
+    for (eye, at, to, there) in ways {
+        let Some(mut own) = Lit::new(&parts, sun, eye, at) else {
+            return;
+        };
+        let look = |own: &mut Lit, share: f32| {
+            let between = |a: P, b: P| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * share);
+            let view = own.stage.view(between(eye, to), between(at, there));
+            own.view = View {
+                clip: view.clip,
+                eye: view.eye,
+                focal: view.focal,
+                ..own.view
+            };
+        };
+        for _ in 0..64 {
+            own.stage.whole(own.view);
+        }
+        for k in 1..30 {
+            look(&mut own, k as f32 / 30.);
+            own.stage.whole(own.view);
+        }
+        look(&mut own, 1.);
+        let truth = own.truth(36, 1600);
+        let [off, more, _] = own.after(1, &truth);
+        println!("half a second later {:.1} % off, {:+.1} % in all", 100. * off, 100. * more);
+        own.picture("walked");
+        assert!(off < 0.1, "{off}");
+    }
+}
+
+#[test]
 fn light_goes_on_round_a_corner() {
     let Some(mut own) = Lit::new(
         &corridor(65.),
@@ -2967,14 +3011,15 @@ fn light_goes_on_round_a_corner() {
         );
     }
     own.picture("corridor");
-    let drawn = own.stage.whole(own.view);
+    own.stage.whole(own.view);
+    let light_ = own.told("light");
     let mut text = String::new();
     for (at, light, _) in &truth {
         let to = place_of(&own.view, own.stage.size, *at, own.view.near);
         let way = unit([0, 1, 2].map(|k| to[k] - own.view.eye[k]));
         let (far, n, _) = own.ways.first(own.view.eye, way, 0.).expect("something");
         let p = [0, 1, 2].map(|k| own.view.eye[k] + far * way[k]);
-        let c = drawn.colour[*at].map(|c| linear(c) * std::f32::consts::PI);
+        let c = light_[*at].map(|x| x * std::f32::consts::PI);
         text += &format!(
             "{at} {} {} {} {} {} {} {} {} {} {} {} {}\n",
             p[0], p[1], p[2], n[0], n[1], n[2], light[0], light[1], light[2], c[0], c[1], c[2]
@@ -3015,6 +3060,60 @@ fn light_goes_on_among_stones() {
         );
     }
     own.picture("stones");
+}
+
+/// A room with walls of ten centimetres, that nothing gets into, with a few things in it.
+fn closed() -> Vec<Part> {
+    vec![
+        stood([0., -0.05, 0.], [2.1, 0.05, 2.1], 0., WHITE),
+        stood([0., 2.55, 0.], [2.1, 0.05, 2.1], 0., WHITE),
+        stood([0., 1.25, -2.05], [2.1, 1.25, 0.05], 0., WHITE),
+        stood([0., 1.25, 2.05], [2.1, 1.25, 0.05], 0., WHITE),
+        stood([-2.05, 1.25, 0.], [0.05, 1.25, 2.], 0., WHITE),
+        stood([2.05, 1.25, 0.], [0.05, 1.25, 2.], 0., WHITE),
+        stood([-0.9, 0.5, -1.], [0.4, 0.5, 0.4], 0.4, WHITE),
+    ]
+}
+
+#[test]
+fn no_light_gets_into_a_closed_room() {
+    let Some(mut own) = Lit::new(&closed(), [0.5, 0.8, 0.4], [1.7, 1.6, 1.7], [-1., 0.9, -1.4])
+    else {
+        return;
+    };
+    let mut most = 0f32;
+    for turn in 0..3 {
+        let a = turn as f32 * 2.1;
+        let sun = unit([a.cos(), 0.7, a.sin()]);
+        own.view.sun = [sun[0], sun[1], sun[2], 0.];
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        // What the light all around would be, by which a pixel is told.
+        let (device, queue) = (&own.stage.device, &own.stage.queue);
+        let glow = read(device, queue, own.stage.drawing.buffer("glow").expect("light"));
+        let number =
+            |at: usize| f32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
+        let word =
+            |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
+        let half = |x: u32| {
+            let x = x & 0xffff;
+            f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 })
+        };
+        let (mut sum, mut many, mut worst) = (0., 0., 0f32);
+        for k in 0..57_600 {
+            let at = 1_835_008 + 8 * k;
+            if number(at + 7) > 0. {
+                let light = half(word(at + 4));
+                sum += light;
+                many += 1.;
+                worst = worst.max(light);
+            }
+        }
+        println!("{turn}: {} on the average, {worst} at the most, of {}", sum / many, own.view.sunlight[0]);
+        most = most.max(sum / many);
+    }
+    assert!(most < 1e-3 * own.view.sunlight[0], "{most}");
 }
 
 /// Walls of ten centimetres: a corridor, closed at both ends, and beside it a room with a window. The parts of it, from corner to

@@ -105,10 +105,11 @@ passes.push(
   {name: 'near, unfold', if: 'near', compute: [{program: 'unfold', indirect: lumps, binds: {0: near, 1: lumps, 2: matters}}]},
   {name: 'light, follow', if: 'bounced', compute: [
     {program: 'leave', times: 'tiles', by: 8, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {texture: 'depth'}, 3: glow, 4: cells}},
-    {program: 'set_walks', times: 'tiles', by: 8, binds: {0: near, 4: glow, 5: cells}},
+    {program: 'set_walks', times: 'tiles', by: [8, 4], binds: {0: near, 4: glow, 5: cells}},
     {program: 'follow', groups: [64], binds: {0: near, 4: glow, 5: cells, 6: met}},
     {program: 'back', indirect: met, binds: {0: near, 1: book, 2: atlas, 3: lamps, 4: glow, 5: cells}},
-    {program: 'settle_cells', groups: [1024], binds: {4: glow, 5: cells}}]},
+    {program: 'settle_cells', groups: [1024], binds: {4: glow, 5: cells}},
+    {program: 'settle_guides', groups: [4096], binds: {4: glow, 5: cells}}]},
   {name: 'light, settle', if: 'bounced', compute: ['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(program => ({program, times: 'tiles', by: 8, binds: {0: glow}}))},
   {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
     3: matters, 4: fronts, 5: book, 6: {sheet: 'shadows'}, 7: {texture: 'depth'}, 8: lamps, 9: glow, 10: {sampler: 'nearest'}}, color: ['light', 'moved', 'lit']}},
@@ -130,7 +131,7 @@ const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608},
-  glow: {words: 5376004, if: 'near'}, cells: {words: 733188, if: 'near'}};
+  glow: {words: 5376004, if: 'near'}, cells: {words: 1257476, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
@@ -192,6 +193,7 @@ export const frame = {
     follow: {...program('near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl follow.wgsl', 'follow', {0: 'read', 4: 'write', 5: 'write', 6: 'write'}), room: 'near'},
     back: {...program('sun.wgsl lamps.wgsl near.wgsl meet.wgsl glow.wgsl guide.wgsl cells.wgsl back.wgsl', 'back', {0: 'read', 1: 'write', 2: 'read', 3: 'write', 4: 'write', 5: 'write'}), room: 'near'},
     settle_cells: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_cells', {4: 'write', 5: 'write'}), room: 'near'},
+    settle_guides: {...program('near.wgsl glow.wgsl guide.wgsl cells.wgsl forget.wgsl', 'settle_guides', {4: 'write', 5: 'write'}), room: 'near'},
     ...Object.fromEntries(['go_on_from', 'smooth_one', 'smooth_two', 'smooth_four'].map(name => [name, {...program('glow.wgsl settle.wgsl', name, {0: 'write'}), room: 'near'}])),
     unfold: {...program('near.wgsl unfold.wgsl', 'unfold', {0: 'write', 1: 'read', 2: 'read'}), room: 'near'},
     scrub: program('sun.wgsl burn.wgsl', 'scrub', {2: 'read', 3: 'write'}),

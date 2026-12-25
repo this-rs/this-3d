@@ -115,27 +115,31 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, wort
   let walk = walk_of(id);
   let come = glow_word(walk + 4u);
   let first = stop_of(id, come);
+  // How it came there is told already.
+  let came = glow_word(first + 10u);
   put_four(first, glow_four(walk));
   put_with(first + 4u, vec3<f32>(0.0), bitcast<u32>(far));
-  put_four(first + 8u, vec4<u32>(color_told(vec3<f32>(1.0)), 0u, 0u));
+  put_four(first + 8u, vec4<u32>(color_told(vec3<f32>(1.0)), came, 0u));
   let over = !there || come + 1u >= LONGEST_WALK;
   for (var k = 0u; k < STOPS; k++) {
     if (k <= come) {
       let stop = stop_of(id, come - k);
-      let sent_on = color_of(glow_four(stop + 8u).xy) * worth;
+      let last = glow_four(stop + 8u);
+      let sent_on = color_of(last.xy) * worth;
       let told = glow_four(stop + 4u);
       let sum = bitcast<vec3<f32>>(told.xyz) + sent_on * bare;
       let rest = sent_on * color;
       if (over || k + 1u == STOPS) {
-        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, bitcast<f32>(told.w), select(1u, 8u, !there || around.a > 0.0));
+        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, bitcast<f32>(told.w), bitcast<f32>(last.z) * select(UNKNOWN_COUNTS, 1.0, !there || around.a > 0.0));
       } else {
         put_with(stop + 4u, sum, told.w);
-        put_four(stop + 8u, vec4<u32>(color_told(rest), 0u, 0u));
+        put_four(stop + 8u, vec4<u32>(color_told(rest), last.z, 0u));
       }
     }
   }
   put_with(walk, place, select(folded(face) | 1u, 0u, over));
   put_word(walk + 4u, come + 1u);
+  put_word(stop_of(id, come + 1u) + 10u, bitcast<u32>(worth));
 }
 
 @compute @workgroup_size(64)
@@ -195,7 +199,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let falls = bare + color * around.rgb;
   // As long as nobody knows what lights that place in its turn, this counts for little.
   let counts = select(UNKNOWN_COUNTS, 1.0, !there || around.a > 0.0);
-  tell_guide(start, way, brightness(falls), counts);
+  tell_guide(start, way, brightness(falls), select(1u, 8u, !there || around.a > 0.0));
   if (walks) {
     let worth = glow_number(walk + 7u);
     let tile = glow_word(walk + 5u);

@@ -43,3 +43,19 @@ fn settle_cells(@builtin(global_invocation_id) id: vec3<u32>) {
   }
   atomicStore(&cells[at + 4u], bitcast<u32>(known + many));
 }
+
+// And from where light came to each part of the world.
+@compute @workgroup_size(64)
+fn settle_guides(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
+  let own = GUIDE_SUMS + 2u * (GUIDE * group.x + local);
+  let counts = f32(atomicLoad(&cells[own + 1u]));
+  if (counts == 0.0) {
+    return;
+  }
+  let sum = f32(atomicExchange(&cells[own], 0u));
+  atomicStore(&cells[own + 1u], 0u);
+  let at = GUIDE_AT + GUIDE * group.x + local;
+  let told = unpack2x16float(glow_word(at));
+  let many = min(told.y + counts / 8.0, LATELY);
+  put_word(at, pack2x16float(vec2<f32>(mix(told.x, sum / 512.0 / counts, min(counts / 8.0 / many, 1.0)), many)));
+}

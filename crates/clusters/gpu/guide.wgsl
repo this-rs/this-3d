@@ -28,6 +28,8 @@ fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
 const GRAIN = 0.0625;
 const WIDER = 1u;
 const GUIDE_NAMES = 724996u;
+// And what came of this frame, for each way: how bright, in steps of 1/4096, and how many eighths of a way that is.
+const GUIDE_SUMS = 733188u;
 // From how many ways one is known at the most: what came long ago is forgotten.
 const LATELY = 32.0;
 const ANYWHERE = 0.5;
@@ -69,16 +71,16 @@ fn guide_here(p: vec3<f32>, make: bool) -> u32 {
   }
   return GUIDE_AT + GUIDE * free;
 }
-// So bright was what came along a way from there.
-fn tell_guide(p: vec3<f32>, way: vec3<f32>, light: f32, many: f32) {
+// So bright was what came along a way from there, that counts for so many eighths of one. It is summed up, whoever comes first, and told
+// to the next frame.
+fn tell_guide(p: vec3<f32>, way: vec3<f32>, light: f32, counts: u32) {
   let at = guide_here(p, true);
   if (at == NOWHERE) {
     return;
   }
-  let own = at + field_of(way);
-  let told = unpack2x16float(glow_word(own));
-  let sum = min(told.y + many, LATELY);
-  put_word(own, pack2x16float(vec2<f32>(sqrt(mix(told.x * told.x, light * light, min(many / sum, 1.0))), sum)));
+  let own = GUIDE_SUMS + 2u * (at - GUIDE_AT + field_of(way));
+  atomicAdd(&cells[own], u32(min(light, 1000.0) * 512.0 * f32(counts) + 0.5));
+  atomicAdd(&cells[own + 1u], counts);
 }
 // A way from a place, and by how much what comes along it counts.
 fn way_from(p: vec3<f32>, normal: vec3<f32>, u: vec2<f32>) -> vec4<f32> {

@@ -27,7 +27,7 @@ const WALK_AT = 3934212u;
 const WALK = 8u;
 const WALKERS = 8u;
 // And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
-// much of what else falls on the last place would; and how near what it met first there was.
+// much of what else falls on the last place would; how near what it met first there was; and by how much the way there counted.
 const STOPS_AT = 4065284u;
 const STOP = 12u;
 const STOPS = 4u;
@@ -38,7 +38,7 @@ const MET = 4u;
 const MET_NOBODY = 0xffffffffu;
 const MET_INSIDE = 0xfffffffeu;
 // And of each part of the world that ways set out from, from where light came there of late: for each of so many ways into the world how
-// bright it is, by the square, and from how many that is known.
+// bright it is, and from how many that is known.
 const GUIDE_AT = 5113860u;
 const GUIDES_ROOM = 4096u;
 const GUIDE = 64u;

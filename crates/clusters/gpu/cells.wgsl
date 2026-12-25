@@ -111,8 +111,9 @@ fn known_at(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
   }
   return known_in(own.at);
 }
-// `counts` is for how much of a way it does, in eighths: one that came to a place of which nobody knows what lights it tells little.
-fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32, counts: u32) {
+// `counts` is for how much of a way it does: one that came to a place of which nobody knows what lights it tells little, and one that set
+// out from where many come because it is bright there less than one that few come to.
+fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32, counts: f32) {
   let own = cell_here(p, n, true);
   var at = own.at;
   if (at == NOWHERE) {
@@ -126,12 +127,14 @@ fn learn(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, far: f32, counts: u32) {
       return;
     }
   }
-  let steps = min(light, vec3<f32>(4000.0)) * 512.0 * f32(counts) + vec3<f32>(chance(), chance(), chance());
+  // In eighths: what is less goes to the next one now and then.
+  let eighths = u32(min(8.0 * counts, 64.0) + chance());
+  let steps = min(light, vec3<f32>(4000.0)) * 512.0 * f32(eighths) + vec3<f32>(chance(), chance(), chance());
   atomicStore(&cells[at + 5u], view.count);
   atomicAdd(&cells[at + 6u], u32(steps.x));
   atomicAdd(&cells[at + 7u], u32(steps.y));
   atomicAdd(&cells[at + 8u], u32(steps.z));
-  atomicAdd(&cells[at + 9u], counts);
+  atomicAdd(&cells[at + 9u], eighths);
 }
 
 // What comes from beyond all things: as much, on what has nothing before it, as `above` and `below` say.
