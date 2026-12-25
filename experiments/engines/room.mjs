@@ -78,7 +78,7 @@ for (const engine of only) {
   const bare = await ask({engine, bounced: false, through: timed ? 120 : 0});
   if (!bare) { failed++; continue; }
   const nothing = look(false), plain = looks.get(`${engine}-webgpu-bare`);
-  for (let tune of told('tune') ? [JSON.parse(told('tune'))] : TRIED[engine]) for (let round = 0; round < (tune.intensity ? 3 : 1); round++) {
+  for (let tune of told('tune') ? [JSON.parse(told('tune'))] : TRIED[engine]) for (let round = 0; round < (tune.intensity && !told('tune') ? 3 : 1); round++) {
     const report = await ask({engine, tune, through: 0});
     if (!report) { failed++; break; }
     const light = look(true), own = {...off(light), tune, name: report.name, picture: looks.get(`${engine}-webgpu-bounced`)};

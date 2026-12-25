@@ -218,16 +218,19 @@ The same as one walks, a tenth of that way in as many seconds, and what else a f
 | 1920 × 1080, the shadow of the sun | 60 | 7.5 to 7.6 |
 | 1920 × 1080, and the picture told from many frames | 60 | 8.9 to 9.0 |
 | 1920 × 1080, the same, a quarter of the pixels drawn | 60 | 4.2 to 4.4 |
+| 1920 × 1080, told from many frames, and light that goes on | 59 | 12.8 to 13.5 |
+| 1920 × 1080, the same, and eight of the things move | 58 | 14.2 to 14.4 |
 | 3840 × 2160, told from many frames, a quarter of the pixels drawn | 58 | 12.9 to 13.2 |
 
 What each part of it takes, in ms, by drawing with it and without:
 
-| | what is chosen and drawn | the shadows | each pixel lit | over time | shown |
-| --- | --- | --- | --- | --- | --- |
-| 1280 × 720, as one walks | 1.7 | 0.8 | 1.0 | | 0.1 |
-| 1280 × 720, by 256 lamps | 1.7 | 1.8 | 18.8 | | 0.1 |
-| 1920 × 1080, from many frames | 1.7 | 1.5 | 3.8 | 1.5 | 0.2 |
-| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | 4.7 | 4.7 | 0.5 |
+| | what is chosen and drawn | the shadows | the light that goes on | each pixel lit | over time | shown |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1280 × 720, as one walks | 1.7 | 0.8 | | 1.0 | | 0.1 |
+| 1280 × 720, by 256 lamps | 1.7 | 1.8 | | 18.8 | | 0.1 |
+| 1920 × 1080, from many frames | 1.7 | 1.5 | | 3.8 | 1.5 | 0.2 |
+| 1920 × 1080, the same, and light that goes on | 2.5 | 0.9 | 1.9 | 5.5 | 1.9 | 0.2 |
+| 3840 × 2160, a quarter of the pixels drawn | 2.0 | 1.0 | | 4.7 | 4.7 | 0.5 |
 
 **Lamps are what is dear**: each pixel looks up the shadow of every lamp that reaches it. Natively, through Metal, the
 same frames take about twice as long: 8.8 to 17.9 ms at 1280 × 720.
@@ -319,6 +322,19 @@ This is at 1280 × 720. The corridor is the hardest of them: from one run to ano
 off after a second and 7.4 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.6 to 11.8 % and 9.2 to 9.7 %.
 
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
+
+**The same room in other engines**, in Chrome at 1920 × 1080 on that M1 (`experiments/engines/room.mjs`), each with what it has for that
+light when nothing is made beforehand. How strong it is and how far it looks is for others to choose, and no rule says how: of 27 and of 18
+ways to have it, the one is told here that comes nearest. What is off is that of the places where no light falls straight.
+
+| | with | off by, with that light | without it | ms a frame, with it | without it |
+| --- | --- | --- | --- | --- | --- |
+| this-3d | ways through the world around the eye | **4.8 %** | 49.7 % | 11.8 | 13.0 |
+| Three 188, WebGPU | what the screen shows, looked at again (SSGI) | 28.9 % | 50.2 % | 37.7 | 2.0 |
+| Babylon 9.40, WebGPU | what the sun sees, once (RSM) | 25.5 % | 49.4 % | 202.4 | 3.7 |
+
+PlayCanvas 2.25 has nothing of the kind without baking. A room of a hundred triangles is little to do, and an M1 that has little to do goes
+slowly: that this engine took no longer with that light than without says nothing but that, and what it costs is in the tables above.
 
 **Pictures on surfaces**, against 256 rays through each pixel of the ground, on which a picture of 2048 × 2048 texels lies. It has patches of
 all sizes, each size as strong as the others, and as strong as in the strongest of what was photographed for three objects of

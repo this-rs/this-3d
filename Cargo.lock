@@ -787,6 +787,7 @@ name = "this-3d-optics"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
+ "png",
  "serde_json",
  "sha2",
  "this-3d-cinematic",
