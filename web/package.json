@@ -249,6 +249,10 @@
       "types": "./src/prescribed-fluid.d.ts",
       "import": "./src/prescribed-fluid.js"
     },
+    "./fluid3d": {
+      "types": "./src/fluid3d.d.ts",
+      "import": "./src/fluid3d.js"
+    },
     "./shallow-water": {
       "types": "./src/shallow-water.d.ts",
       "import": "./src/shallow-water.js"
@@ -394,10 +398,10 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && node --test test/*.test.mjs",
+    "test": "bash ../wasm/build.sh && bash ../wasm/build.sh --field && bash ../wasm/build.sh --fluid3d && bash ../wasm/build.sh --optics && bash ../wasm/build.sh --terrain && node --test test/*.test.mjs",
     "vivarium": "bash ../wasm/build.sh --field && python3 -m http.server 8030 --bind 127.0.0.1",
     "example": "node examples/scene.mjs",
-    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs && node scripts/ui-anchors-browser.cjs && node scripts/devices-browser.cjs && node scripts/audio-output.mjs --render && node scripts/render-colour-browser.mjs && node scripts/liquid-light-browser.mjs && node scripts/same-picture-browser.mjs && node scripts/shadow-depth-browser.mjs && node scripts/level-pack-browser.mjs && node scripts/module-sandbox-browser.mjs && node scripts/world-studio-browser.mjs && node scripts/cell-streaming-browser.cjs && node scripts/open-country-browser.mjs && node scripts/lattice-browser.mjs && node scripts/film-optics-browser.cjs",
+    "test:browser": "bash ../wasm/build.sh --field && bash ../wasm/build.sh --fluid3d && node ../scripts/check-fluid3d-parity.mjs --browser && bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/browser-world.cjs && node scripts/box-contact-browser.cjs && node scripts/optics-offline.mjs && node scripts/optics.cjs && node scripts/optics-quad.mjs && node scripts/optics-orthographic.mjs && node scripts/cinematic-browser.mjs && node scripts/triplanar-instancing.cjs && node scripts/post-host-time.cjs && node scripts/particle-upload.cjs && node scripts/position-morph-browser.cjs && node scripts/primitive-display-browser.cjs && node scripts/ui-anchors-browser.cjs && node scripts/devices-browser.cjs && node scripts/audio-output.mjs --render && node scripts/render-colour-browser.mjs && node scripts/liquid-light-browser.mjs && node scripts/same-picture-browser.mjs && node scripts/shadow-depth-browser.mjs && node scripts/water-studio-browser.mjs && node scripts/level-pack-browser.mjs && node scripts/module-sandbox-browser.mjs && node scripts/world-studio-browser.mjs && node scripts/cell-streaming-browser.cjs && node scripts/open-country-browser.mjs && node scripts/lattice-browser.mjs && node scripts/film-optics-browser.cjs",
     "optics": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && python3 -m http.server 8031 --bind 127.0.0.1",
     "optics:offline": "bash ../wasm/build.sh --optics && bash ../crates/leptos/build.sh && node scripts/optics-offline.mjs && node scripts/leptos-offline.mjs"
   },

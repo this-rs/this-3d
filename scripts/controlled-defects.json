@@ -14549,8 +14549,8 @@
    "issue": 336,
    "why": "A step ends where the first of its two stages does.",
    "file": "web/src/water-scheme.js",
-   "find": "          nextH[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;nextX[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;nextZ[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;\n",
-   "replace": "          nextH[i]=h1[i];nextX[i]=x1[i];nextZ[i]=z1[i];\n",
+   "find": "          h1[i]=(H[i]+(h1[i]+dt*rateH[i]))/2;x1[i]=(X0[i]+(x1[i]+dt*rateX[i]))/2;z1[i]=(Z0[i]+(z1[i]+dt*rateZ[i]))/2;\n",
+   "replace": "          // Accept the predictor without applying the corrector.\n",
    "command": [
     "node",
     "--test",

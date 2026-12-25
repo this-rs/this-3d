@@ -29,7 +29,7 @@ physics feature, and an isolated numerical experiment is not a World feature.
 | Host integration | Headless World, plus optional Three.js and Leptos views. | No shipped Bevy adapter. |
 | Terrain | An [open country](docs/cell-publication.md) read from [files](docs/cell-tiles.md): ground laid around whoever moves, seen farther out at several levels without a crack, in [a frame that follows](docs/world-origin.md). Budgeted fixed-resolution chunks in Rust for up to 16 interests. | No caves or overhangs in a tile, no blend between two levels. |
 | Mechanics | Rapier advances rigid bodies, contacts and joints. [Ropes, sheets and cloth](docs/lattice-world.md) lie on them, tie them, catch the wind and tear, with every joule and newton-second accounted for. The separate structural checks calculate load margins. | No fracture of a solid, no whole-world energy balance. A negative margin never breaks a body. |
-| Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. | No general moving free-surface solver or cross-solver energy ledger. |
+| Fluid physics | [Reduced fluid models](#experimental-fluid-flow) and an [isolated planar momentum stage](experimental/planar-liquid-momentum/README.md) with local impulse and work checks. An isolated [free-surface tank](docs/free-surface.md) handles splashes. | No cross-solver energy ledger. |
 
 **Proposed order of work** (not release commitments):
 
@@ -86,7 +86,7 @@ Python 3 to serve the checkout on loopback. Node 22+ and WebGL 2 are required.
 | --- | --- |
 | [coupled-world](docs/coupled-world.md) | Coordinate World, the Rust WASM field, moving emitters and replay at 60 Hz. |
 | [coupling-network](docs/coupling-network.md) | Join solvers that exchange what is conserved: one clock, one publication, every account closed. |
-| [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. |
+| [free-surface](docs/free-surface.md) | A liquid and the gas over it, resolved in two directions or three: waves that turn over, jets, drops, bubbles; its surface as triangles. [Water Studio](docs/free-surface.md#water-studio) exports a picture or a SceneV2 mesh. |
 | [granular](docs/granular.md) | Sand that is poured, heaps up and slides, and the bodies of a World that sink into it, roll over it and leave their mark. |
 | [same-picture](docs/same-picture.md) | One document, the same picture from Three and from the Rust tracer: what is held to the byte, and what is not yet. |
 | [virtual-geometry](docs/virtual-geometry.md) | Surfaces of many millions of triangles, cut beforehand in Rust and drawn on a graphics processor with no more than a pixel can show, with the shadows of the sun and of hundreds of lamps, the same in a page and natively. |
@@ -546,6 +546,10 @@ For a reduced one-way hydrostatics and current model, see the [prescribed-fluid 
 
 ## Experimental fluid flow
 
+The [native water solvers](docs/native-liquids.md#shallow-water-and-viscous-flow)
+use the same first- and second-order schemes as the web solvers for reaches
+and rectangular basins. The crate also includes viscous channel flow.
+
 For reduced bidirectional backpressure between constant-area reservoirs, see
 [the submerged-orifice operator](docs/submerged-reservoir-link.md).
 
@@ -571,6 +575,9 @@ Le module `chimie` est pur et ne depend pas d’une allocation ; il n’est pas 
 La parite testee avec `scripts/chimie-parity.mjs` porte sur les cas echantillonnes seulement ; ce n’est pas une parite exhaustive. Si un gaz reactif est deja present, Rust le conserve dans la charge alors que la reference JS l’en retire ; les seuils de residus solides different egalement (1e-12 contre 1e-9 kg).
 
 ## Rust 3D incompressible fluid (`this_3d::fluid3d`)
+
+Use [`@this-rs/3d/fluid3d`](docs/fluid3d-web.md) to run the same Rust kernel
+in WebAssembly and copy velocities or a passive volume fraction into Three.js.
 
 A fully filled, constant-density MAC grid with caller-owned `f64` face velocities.
 `Grid::new` is periodic. With `Grid::with_boundaries`, each non-periodic axis

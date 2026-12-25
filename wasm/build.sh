@@ -23,9 +23,9 @@ if [[ "${1:-}" == --terrain ]]; then
 fi
 module=motion
 asset=this_3d
-if [[ "${1:-}" == --field ]]; then
-  module=field
-  asset=field
+if [[ "${1:-}" == --field || "${1:-}" == --fluid3d ]]; then
+  module="${1#--}"
+  asset="$module"
   shift
 fi
 out="${1:-"$root/web/build/$asset.wasm"}"

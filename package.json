@@ -274,6 +274,10 @@
       "types": "./web/src/prescribed-fluid.d.ts",
       "import": "./web/src/prescribed-fluid.js"
     },
+    "./fluid3d": {
+      "types": "./web/src/fluid3d.d.ts",
+      "import": "./web/src/fluid3d.js"
+    },
     "./shallow-water": {
       "types": "./web/src/shallow-water.d.ts",
       "import": "./web/src/shallow-water.js"
