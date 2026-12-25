@@ -15,8 +15,10 @@ fn tell(at: u32, it: Glow) {
   glow[at + 7u] = bitcast<u32>(it.many);
 }
 
-// From how many ways something is known at the most.
-const LONGEST = 32.0;
+// From how many ways something is known at the most, where all is at rest, and where something changed of late: what comes from there
+// by other ways takes some frames more.
+const LONGEST = 64.0;
+const SHORTER = 12.0;
 // How far off the plane of a place another one may lie and still have the same light, for each metre between them on the screen.
 fn alike(place: vec3<f32>, normal: vec3<f32>, other: Glow, wide: f32) -> f32 {
   let off = abs(dot(other.place - place, normal)) / wide;
@@ -69,13 +71,26 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
     if (all_ > 0.02) {
       sum.light /= all_;
       sum.lean /= all_;
-      sum.many = min(sum.many / all_, LONGEST) * min(4.0 * all_, 1.0);
+      sum.many = min(sum.many / all_, mix(LONGEST, SHORTER, smoothstep(0.0, 0.05, glow_number(UNREST_AT)))) * min(4.0 * all_, 1.0);
     } else {
       sum.light = vec3<f32>(0.0);
       sum.lean = vec3<f32>(0.0);
       sum.many = 0.0;
     }
   }
+  // Where some of it has changed, the rest is of less use: the mean of the blocks around.
+  let on = vec2<f32>(id.xy) / 8.0 - 0.4375;
+  let corner = vec2<i32>(floor(on));
+  let in_ = on - floor(on);
+  let blocks = vec2<i32>((view.tiles + 7u) / 8u);
+  var changed = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let c = clamp(corner + vec2<i32>(i32(k & 1u), i32(k >> 1u)), vec2<i32>(0), blocks - 1);
+    let near_ = select(1.0 - in_, in_, vec2<bool>((k & 1u) != 0u, (k >> 1u) != 0u));
+    changed += near_.x * near_.y * glow_number(STIR_AT + u32(c.y * blocks.x + c.x));
+  }
+  // No more of them than have changed by a tenth in all.
+  sum.many = min(sum.many, 0.1 / max(changed, 1e-6));
   let share = 1.0 / (sum.many + 1.0);
   sum.light = mix(sum.light, came.light, share);
   sum.lean = mix(sum.lean, came.lean, share);

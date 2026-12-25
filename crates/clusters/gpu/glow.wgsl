@@ -9,6 +9,11 @@ const PAST = 8u;
 const SOFT = 8u;
 const PAST_AT = 786432u;
 const SOFT_AT = 1835008u;
+// And of each block of eight by eight tiles, by how much what comes along a way is another than a frame ago, and how much that is.
+const STIR_AT = 2883584u;
+const BLOCKS_ROOM = 2048u;
+// And, in a word, how much has changed of late in all that is seen: 1 is all of it.
+const UNREST_AT = 2885632u;
 
 fn glow_number(at: u32) -> f32 {
   return bitcast<f32>(glow_word(at));
