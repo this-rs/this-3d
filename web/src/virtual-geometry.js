@@ -138,8 +138,10 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     {binding: 1, visibility: everywhere, buffer: {type: 'read-only-storage'}},
     {binding: 2, visibility: everywhere, buffer: {type: 'read-only-storage'}}]});
   const kinds = {read: {buffer: {type: 'read-only-storage'}}, write: {buffer: {type: 'storage'}}, uniform: {buffer: {type: 'uniform'}},
-    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}};
-  const formatOf = name => name === 'screen' ? format : frame.textures[name].format, smooth = device.createSampler({magFilter: 'linear', minFilter: 'linear'});
+    depth: {texture: {sampleType: 'depth'}}, numbers: {texture: {sampleType: 'uint'}}, light: {texture: {sampleType: 'float'}}, sampler: {sampler: {}}, nearest: {sampler: {type: 'non-filtering'}}, laid: {storageTexture: {access: 'write-only', format: 'r32uint'}}};
+  const formatOf = name => name === 'screen' ? format : frame.textures[name].format, samplers = {smooth: device.createSampler({magFilter: 'linear', minFilter: 'linear'}), nearest: device.createSampler()};
+  const sheets = Object.fromEntries(Object.entries(frame.sheets).map(([label, {format, wide, across, each}]) => [label, device.createTexture({label, format, size: [wide * across, wide * Math.ceil(held[each] / across)],
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING})]));
   const programs = Object.fromEntries(Object.entries(frame.programs).map(([name, program]) => {
     const draws = Array.isArray(program.entry);
     const module = device.createShaderModule({label: name, code: program.modules.map(file => modules[file]).join('\n')});
@@ -276,7 +278,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   // Of what there is twice, a frame draws on one and looks at the other.
   const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
   const bound = (name, binds, turn) => device.createBindGroup({label: name, layout: programs[name].group,
-    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? smooth : what.texture
+    entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView() : what.texture
       ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
       : {buffer: buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
@@ -395,7 +397,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   return {ready, resize, make, stand, shine, draw, tell, buffers, first, passes: frame.passes.map(pass => pass.name), only(many = Infinity) { until = many; }, get textures() { return textures && Object.fromEntries(Object.entries(textures).map(([name, own]) => [name, own[0]])); },
     dispose() {
-      for (const own of [...Object.values(buffers), beginning, reading]) own?.destroy();
+      for (const own of [...Object.values(buffers), ...Object.values(sheets), beginning, reading]) own?.destroy();
       release();
     }};
 }
