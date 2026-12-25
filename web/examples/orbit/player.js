@@ -122,7 +122,16 @@ try{
   observer.observe(canvas);
   draw();
   for(const button of document.querySelectorAll('button,input'))button.disabled=false;
-  status.textContent='';
+  $('main').classList.add('live');
+  // The cloud atlas is a render target. A restored context would need a new
+  // bake, so retain all three stills until the viewer reloads the scene.
+  canvas.addEventListener('webglcontextlost',()=>{
+    stop();
+    cancelAnimationFrame(request);
+    observer.disconnect();
+    $('main').classList.remove('live');
+    status.textContent='Rendu 3D interrompu. Recharge la page pour relancer la scène.';
+  },{once:true});
   addEventListener('pagehide',event=>{
     stop();
     if(event.persisted)return;
@@ -132,6 +141,6 @@ try{
   });
 }catch(error){
   view?.dispose();
-  status.textContent='Rendu indisponible. Vérifie que WebGL 2 est actif dans ton navigateur.';
+  status.textContent='Trois captures du moteur. La vue interactive n’a pas pu démarrer.';
   console.error(error);
 }

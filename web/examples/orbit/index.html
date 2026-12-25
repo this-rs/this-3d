@@ -28,8 +28,15 @@ button span{font-size:11px;color:var(--soft)}
 .stage{position:relative;background:#02050a;border-radius:12px;overflow:hidden}
 canvas{display:block;width:100%;aspect-ratio:16/9;cursor:grab;touch-action:none}
 canvas:active{cursor:grabbing}
-#status{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);text-align:center;pointer-events:none}
-#status:empty{display:none}
+/* Keep the canvas measurable for the first frame, even in gallery mode. */
+main:not(.live){display:block;padding:18px 0}
+main:not(.live) .stage{height:0;visibility:hidden}
+main:not(.live) :is(nav,footer,.transport),main.live #gallery{display:none}
+#gallery{color:var(--soft);font-size:14px}
+figure{margin:0 0 24px}
+figure img{display:block;width:100%;height:auto;border-radius:12px}
+figcaption{margin-top:8px}
+figcaption strong{color:var(--mint);margin-right:8px}
 .transport{gap:16px;margin:14px 0}
 #play{background:var(--mint);color:#08241f;border:0;min-width:98px;font-weight:650}
 input{accent-color:var(--mint);flex:1;min-width:36px;height:30px;cursor:pointer}
@@ -77,8 +84,22 @@ svg{fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-
 </header>
 <div class="stage">
  <canvas tabindex="0" aria-label="Survol d’une planète à anneaux. Faites glisser ou utilisez les flèches pour tourner autour de la sonde."></canvas>
- <div id="status" role="status">Création de la sonde et des reliefs…</div>
 </div>
+<section id="gallery" aria-label="Captures du moteur">
+ <p id="status" role="status">Trois captures du moteur. La vue interactive nécessite JavaScript et WebGL 2.</p>
+ <figure>
+  <img src="anneaux.jpg" width="1600" height="900" alt="La sonde devant la planète à anneaux. Une petite lune à gauche projette son ombre sur les nuages.">
+  <figcaption><strong>01 · Anneaux</strong> L’ombre de la lune traverse les nuages.</figcaption>
+ </figure>
+ <figure>
+  <img src="survol.jpg" width="1600" height="900" loading="lazy" alt="La sonde passe au-dessus d’une surface grise criblée de cratères.">
+  <figcaption><strong>02 · Survol</strong> La lumière rasante révèle le relief des cratères.</figcaption>
+ </figure>
+ <figure>
+  <img src="eclipse.jpg" width="1600" height="900" loading="lazy" alt="Vue à contre-jour de la sonde et des anneaux à la sortie de l’éclipse.">
+  <figcaption><strong>03 · Éclipse</strong> Le Soleil réapparaît derrière la planète.</figcaption>
+ </figure>
+</section>
 <div class="transport">
  <button id="play" disabled>Lecture</button>
  <input id="seek" type="range" min="0" max="900" step="1" value="0" aria-label="Temps du film" disabled>

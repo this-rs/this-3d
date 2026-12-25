@@ -12,6 +12,10 @@ export function buildOrbit(){
   const js=bundle.outputFiles[0].text.replace(/<\/script/gi,m=>'<\\/'+m.slice(2));
   const license=source('../../node_modules/three/LICENSE');
   return source('index.html').replace(/<script type="importmap">.*?<\/script>/,'')
+    .replace(/src="([a-z]+\.jpg)"/g,(_,name)=>{
+      const jpeg=readFileSync(new URL(name,import.meta.url));
+      return 'src="data:image/jpeg;base64,'+jpeg.toString('base64')+'"';
+    })
     .replace('<script type="module" src="./player.js"></script>',()=>'<!-- '+license+' -->\n<script>'+js+'</script>');
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){

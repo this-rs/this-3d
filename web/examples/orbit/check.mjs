@@ -4,7 +4,24 @@ import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 import {buildOrbit} from './offline.mjs';
 import {createProbe} from './probe.js';
+import {solarVisibility} from './flight.js';
+import {polarRadius,sunRadius} from './sky.js';
+import {Vector3} from 'three';
 import {readFile} from 'node:fs/promises';
+
+// A tangent crosses the centre of the solar disc at either radius.
+const pole=new Vector3(0,1,0),sun=new Vector3(0,0,-1);
+const visible=(x,y,z=-3)=>solarVisibility(new Vector3(x,y,z),pole,sun);
+assert.equal(visible(0,0),0);
+assert.equal(visible(0,0,3),1);
+assert.equal(visible(1,0),.5);
+assert.ok(Math.abs(visible(0,polarRadius)-.5)<1e-10);
+assert.equal(visible(0,1),1);
+const crossing=[-2,-.5,0,.5,2].map(k=>visible(1+3*k*sunRadius,0));
+assert.equal(crossing[0],0);
+assert.equal(crossing.at(-1),1);
+assert.ok(crossing.slice(1).every((f,i)=>f>crossing[i]));
+assert.ok(Math.abs(crossing[1]+crossing[3]-1)<1e-10);
 
 // Keep the full model and the UVs on the solar cells when compacting the
 // untextured fittings. Count only the buffers uploaded for probe geometry.
@@ -30,12 +47,37 @@ const browser=await chromium.launch({executablePath:engines().blink?.browser,hea
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 const errors=[];
 try{
+  // A viewer may disable scripts altogether or expose a canvas without WebGL.
+  for(const javaScriptEnabled of [false,true]){
+    const preview=await browser.newPage({offline:true,javaScriptEnabled,viewport:{width:390,height:844}});
+    if(javaScriptEnabled)await preview.evaluate(()=>{
+      const get=HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext=function(type,...args){
+        return type==='webgl2'?null:get.call(this,type,...args);
+      };
+    });
+    await preview.setContent(html);
+    if(javaScriptEnabled)await preview.getByText(/pas pu démarrer/).waitFor();
+    assert.ok(await preview.locator('#gallery').isVisible());
+    assert.ok(await preview.locator('#play').isHidden());
+    const photos=preview.locator('figure img');
+    assert.equal(await photos.count(),3);
+    for(const photo of await photos.all()){
+      await photo.scrollIntoViewIfNeeded();
+      await photo.evaluate(image=>image.decode());
+      assert.ok(await photo.evaluate(image=>image.naturalWidth===1600 && image.naturalHeight===900));
+    }
+    assert.ok(await preview.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await preview.close();
+  }
   const page=await browser.newPage({viewport:{width:1152,height:834},offline:true});
   page.on('pageerror',err=>errors.push(err.message));
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
   page.on('request',req=>{if(!req.url().startsWith('data:'))errors.push(req.url());});
   await page.setContent(html);
   assert.deepEqual(errors,[]);
+  assert.ok(await page.locator('#gallery').isHidden());
+  assert.ok(await page.locator('canvas').isVisible());
   const canvas=page.locator('canvas'),seek=page.locator('#seek'),play=page.locator('#play');
   const save=async()=>{
     const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#save').click()]);
@@ -101,6 +143,31 @@ try{
   assert.ok(!(await save()).equals(close));
   await page.locator('#home').click();
   assert.ok(views.has((await save()).toString('base64')));
+  // Compare fresh canvas exports against the gallery at a common scale.
+  // Spatial averaging tolerates different MSAA coverage and JPEG rounding.
+  for(const [index,tick] of [165,360,692].entries()){
+    await seek.fill(String(tick));
+    const png=await save();
+    const rms=await page.evaluate(async({index,src})=>{
+      const reference=document.querySelectorAll('figure img')[index];
+      reference.loading='eager';
+      const frame=new Image();
+      frame.src=src;
+      await Promise.all([reference.decode(),frame.decode()]);
+      const ctx=new OffscreenCanvas(96,54).getContext('2d');
+      ctx.imageSmoothingQuality='high';
+      function sample(image){
+        ctx.drawImage(image,0,0,96,54);
+        return ctx.getImageData(0,0,96,54).data;
+      }
+      const a=sample(reference),b=sample(frame);
+      let sum=0;
+      for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;
+      return Math.sqrt(sum/(96*54*3));
+    },{index,src:'data:image/png;base64,'+png.toString('base64')});
+    console.log('Gallery comparison, tick',tick,'RGB RMS',rms.toFixed(2));
+    assert.ok(rms<8,`render diverged from gallery at tick ${tick}`);
+  }
   await seek.fill('899');
   await play.click();
   await page.waitForFunction(()=>document.querySelector('#play').textContent==='Rejouer');
@@ -116,6 +183,9 @@ try{
     assert.ok((await canvas.boundingBox()).height>140);
     await save();
   }
+  await canvas.evaluate(c=>c.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await page.locator('#gallery').waitFor();
+  assert.ok(await play.isHidden());
   assert.deepEqual(errors,[]);
-  console.log('Chromium',browser.version(),'offline WebGL, batched input, shadow reuse, cuts, PNG export, inspection, rotation, reset, seek, replay and mobile layouts passed');
+  console.log('Chromium',browser.version(),'static gallery, context loss, eclipse, offline WebGL, batched input, shadow reuse, cuts, PNG export, inspection, rotation, reset, seek, replay and mobile layouts passed');
 }finally{await browser.close();}
