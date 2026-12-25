@@ -42,7 +42,13 @@ const BLOCK = 14316u;
 fn lamp_room() -> u32 {
   return lamp_word(0u);
 }
+// Whether a program knows of lamps. What is never done takes its time all the same where a program has it: a frame that has no lamps is
+// drawn by one that was made without them.
+override LAMPS: bool = true;
 fn lamp_count() -> u32 {
+  if (!LAMPS) {
+    return 0u;
+  }
   return lamp_word(1u);
 }
 fn lamp_number(at: u32) -> f32 {

@@ -409,6 +409,15 @@ pub struct Told {
 struct Program {
     group: wgpu::BindGroupLayout,
     pipeline: Pipeline,
+    /// The same without what a frame may have nothing of, and what that is.
+    fewer: Vec<(Vec<String>, Pipeline)>,
+}
+impl Program {
+    /// The one for a frame that `has` this and that: the first that was made without nothing of it.
+    fn of(&self, has: impl Fn(&str) -> bool) -> &Pipeline {
+        let own = (self.fewer.iter()).find(|(without, _)| !without.iter().any(|what| has(what)));
+        own.map_or(&self.pipeline, |(_, pipeline)| pipeline)
+    }
 }
 enum Pipeline {
     Compute(wgpu::ComputePipeline),
@@ -1236,6 +1245,12 @@ impl Drawing {
             encoder.copy_buffer_to_buffer(from, 0, to, 0, Some(64));
         }
         let wanted = |of: &Value| of.get("if").is_none_or(|only| asked(text(only)));
+        // Of a program that was also made without what this frame has nothing of, that one.
+        let has = |what: &str| match what {
+            "LAMPS" => lamps > 0,
+            "SHOWS" => view.show > 0,
+            _ => true,
+        };
         let passes = list(&self.frame["passes"]).iter().enumerate();
         for (k, pass) in passes.take(self.until) {
             if !wanted(pass) {
@@ -1260,8 +1275,7 @@ impl Drawing {
                     if !wanted(step) || lamps == 0 && ["times", "high"].into_iter().any(by_lamps) {
                         continue;
                     }
-                    let Pipeline::Compute(pipeline) =
-                        &self.programs[text(&step["program"])].pipeline
+                    let Pipeline::Compute(pipeline) = self.programs[text(&step["program"])].of(has)
                     else {
                         unreachable!("a program that computes");
                     };
@@ -1386,7 +1400,7 @@ impl Drawing {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let Pipeline::Render(pipeline) = &self.programs[text(&told["program"])].pipeline else {
+            let Pipeline::Render(pipeline) = self.programs[text(&told["program"])].of(has) else {
                 unreachable!("a program that draws");
             };
             render.set_pipeline(pipeline);
@@ -1643,57 +1657,79 @@ fn program(
         bind_group_layouts: &[Some(common), Some(&group)],
         immediate_size: 0,
     });
-    let pipeline = if draws {
-        let deep = told.get("depth").is_some();
-        let targets: Vec<_> = list(&told["color"])
-            .iter()
-            .map(|name| Some(formats(text(name)).into()))
-            .collect();
-        Pipeline::Render(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(name),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some(text(&entry[0])),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: deep.then_some(wgpu::Face::Back),
-                    ..wgpu::PrimitiveState::default()
-                },
-                depth_stencil: deep.then(|| wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
+    // As it stands, and without what a frame may have nothing of.
+    let made = |without: &[String]| {
+        let constants: Vec<_> = without.iter().map(|what| (what.as_str(), 0.)).collect();
+        let compilation_options = wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..wgpu::PipelineCompilationOptions::default()
+        };
+        if draws {
+            let deep = told.get("depth").is_some();
+            let targets: Vec<_> = list(&told["color"])
+                .iter()
+                .map(|name| Some(formats(text(name)).into()))
+                .collect();
+            Pipeline::Render(
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(text(&entry[0])),
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: deep.then_some(wgpu::Face::Back),
+                        ..wgpu::PrimitiveState::default()
+                    },
+                    depth_stencil: deep.then(|| wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Greater),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(text(&entry[1])),
+                        compilation_options,
+                        targets: &targets,
+                    }),
+                    multiview_mask: None,
+                    cache: None,
                 }),
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
+            )
+        } else {
+            Pipeline::Compute(
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&layout),
                     module: &module,
-                    entry_point: Some(text(&entry[1])),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &targets,
+                    entry_point: Some(text(entry)),
+                    compilation_options,
+                    cache: None,
                 }),
-                multiview_mask: None,
-                cache: None,
-            }),
-        )
-    } else {
-        Pipeline::Compute(
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(name),
-                layout: Some(&layout),
-                module: &module,
-                entry_point: Some(text(entry)),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            }),
-        )
+            )
+        }
     };
-    Program { group, pipeline }
+    let fewer = (told.get("without").into_iter().flat_map(list))
+        .map(|own| {
+            let without: Vec<_> = list(own)
+                .iter()
+                .map(|what| text(what).to_string())
+                .collect();
+            let pipeline = made(&without);
+            (without, pipeline)
+        })
+        .collect();
+    Program {
+        group,
+        pipeline: made(&[]),
+        fewer,
+    }
 }
 
 /// What a buffer holds, once everything that was asked before is done.

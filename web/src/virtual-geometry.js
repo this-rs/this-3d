@@ -157,13 +157,17 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     const group = device.createBindGroupLayout({label: name, entries: Object.entries(program.binds).map(([binding, kind]) => ({
       binding: Number(binding), visibility: draws ? stage.VERTEX | stage.FRAGMENT : stage.COMPUTE, ...kinds[kind]}))});
     const layout = device.createPipelineLayout({bindGroupLayouts: [common, group]});
-    const pipeline = draws ? device.createRenderPipelineAsync({label: name, layout,
-      vertex: {module, entryPoint: program.entry[0]},
-      fragment: {module, entryPoint: program.entry[1], targets: program.color.map(name => ({format: formatOf(name)}))},
-      primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
-      ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
-      : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry}});
-    return [name, {group, pipeline}];
+    // As it stands, and without what a frame may have nothing of.
+    const made = (without = []) => {
+      const constants = Object.fromEntries(without.map(what => [what, 0]));
+      return draws ? device.createRenderPipelineAsync({label: name, layout,
+        vertex: {module, entryPoint: program.entry[0]},
+        fragment: {module, entryPoint: program.entry[1], constants, targets: program.color.map(name => ({format: formatOf(name)}))},
+        primitive: {topology: 'triangle-list', cullMode: program.depth ? 'back' : 'none'},
+        ...program.depth && {depthStencil: {format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater'}}})
+        : device.createComputePipelineAsync({label: name, layout, compute: {module, entryPoint: program.entry, constants}});
+    };
+    return [name, {group, pipeline: made(), fewer: (program.without ?? []).map(without => ({without, pipeline: made(without)}))}];
   }));
 
   let tile = 1, tiles = [0, 0], size = [0, 0], outer = [0, 0], textures = null, count = 0, last = null, things = 0, groups = null, shared = null, fresh = true;
@@ -329,7 +333,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   async function ready() {
-    for (const program of Object.values(programs)) program.pipeline = await program.pipeline;
+    for (const own of Object.values(programs)) for (const one of [own, ...own.fewer]) one.pipeline = await one.pipeline;
   }
 
   /** Writes a frame of `view` into `encoder`, that ends on `screen`. `times` are where the passes write when they began and ended. */
@@ -381,6 +385,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
       : bound(pass.render.program, pass.render.binds, k % 2, k >> 1)));
     const when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null};
+    // Of a program that was also made without what this frame has nothing of, that one.
+    const has = {LAMPS: lamps > 0, SHOWS: whole[41] > 0};
+    const pipelineOf = name => (programs[name].fewer.find(({without}) => !without.some(what => has[what])) ?? programs[name]).pipeline;
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
     // How much coarser the world has to be for its room is learnt from one to the next.
@@ -395,7 +402,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
         let last = null;
         pass.compute.forEach((step, i) => {
           if (!asked(step.if) || !lamps && [step.times, step.high].includes('lamps')) return;
-          if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
+          if (last !== step.program) compute.setPipeline(pipelineOf(step.program));
           last = step.program;
           compute.setBindGroup(1, own[i]);
           if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
@@ -419,7 +426,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
             clearValue: name === 'seen' ? [0xffffffff, 0, 0, 0] : [0, 0, 0, 1], storeOp: 'store'})),
           ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
             depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
-        render.setPipeline(programs[program].pipeline);
+        render.setPipeline(pipelineOf(program));
         render.setBindGroup(0, shared);
         render.setBindGroup(1, own);
         if (indirect) {

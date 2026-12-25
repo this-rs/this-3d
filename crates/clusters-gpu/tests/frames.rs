@@ -2666,6 +2666,36 @@ fn light_goes_on_in_a_room() {
     held(&mut own, "a wall has gone aside", 16);
 }
 
+/// A frame that has no lamps is drawn by programs that know of none, and one that has a lamp by those that do: what they have in common they
+/// tell alike.
+#[test]
+fn a_lamp_that_is_out_changes_nothing() {
+    let seen = |lamps: Vec<Lamp>| {
+        let mut own = Lit::new(&room(), [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.])?;
+        own.view.show = 0;
+        own.view.steady = true;
+        own.shine(lamps);
+        for _ in 0..24 {
+            own.stage.whole(own.view);
+        }
+        Some(own.told("steady"))
+    };
+    let Some(without) = seen(Vec::new()) else {
+        return;
+    };
+    let out = Lamp {
+        position: [1.2, 2.4, 0.9],
+        intensity: 0.,
+        casts_shadow: true,
+        ..Lamp::default()
+    };
+    let with = seen(vec![out]).expect("the same");
+    let off = |(a, b): (&P, &P)| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0., f32::max);
+    let worst = with.iter().zip(&without).map(off).fold(0., f32::max);
+    println!("a lamp that is out changes a pixel by {worst} at the most");
+    assert!(worst < 0.01, "{worst}");
+}
+
 #[test]
 fn light_goes_on_as_one_walks() {
     // Half a second: past a block, and from the door into the room.

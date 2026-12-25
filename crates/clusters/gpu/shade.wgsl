@@ -479,11 +479,15 @@ fn gone(at: vec2<f32>, before: vec4<f32>) -> vec2<f32> {
   return (at - view.aside.xy) / vec2<f32>(view.size) - then_;
 }
 
+// Whether a program can show something else than what is seen: which triangles there are, how fine they are, and the like.
+override SHOWS: bool = true;
+
 @fragment
 fn shade(@builtin(position) at: vec4<f32>) -> Told {
+  let show = select(0u, view.show, SHOWS);
   let who = textureLoad(seen, vec2<u32>(at.xy), 0).x;
   if (who == 0xffffffffu) {
-    return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), view.show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
+    return Told(vec4<f32>(select(sky_light(normalize(way_of(at.xy)), 1.0), decoded(view.behind.rgb), show != 0u), 1.0), gone(at.xy, view.before * vec4<f32>(way_of(at.xy), 0.0)), vec2<f32>(1.0, 0.0));
   }
   let it = drawn[who >> 7u];
   let mesh = mesh_of(things[it.thing].mesh);
@@ -536,11 +540,11 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let deep = textureLoad(depth, vec2<u32>(at.xy), 0);
     lit = vec2<f32>(sunshine(at.xy, deep, seen_as), select(0.0, 1.0, is_stirred(at.xy, deep)));
   }
-  if (view.show == 4u) {
+  if (show == 4u) {
     return Told(vec4<f32>(sky / PI, 1.0), moved, lit);
   }
-  if (view.show != 0u) {
-    let told = select(chance(select(who, it.cluster * 31u + it.thing, view.show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, view.show == 3u);
+  if (show != 0u) {
+    let told = select(chance(select(who, it.cluster * 31u + it.thing, show == 1u)) * (0.35 + 0.65 * slant * lit.x), normal * 0.5 + 0.5, show == 3u);
     return Told(vec4<f32>(decoded(told), 1.0), moved, lit);
   }
   var sum = reflected(told, view.sun.xyz, slant) * view.sunlight.rgb * slant * lit.x + sky * told.ambient + mirrored / PI * told.shine + matter.emission;
