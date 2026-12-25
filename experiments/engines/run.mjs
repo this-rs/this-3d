@@ -5,7 +5,7 @@
 //   cargo run --release -p this-3d-clusters --example field -- web/examples/billion/field
 //   cargo run --release -p this-3d-clusters --example levels -- web/examples/billion/field
 //   cd experiments/engines && npm install && node run.mjs [--gpu] [--rounds=3] [--field=folder] [--only=this-3d,three,babylon,playcanvas] [--picture=folder] [--size=1280x720]
-//     [--api=webgl|webgpu] [--skip=time,whole,shadow,looks] [--tune={"bias":0.1,"slope":0.01}]
+//     [--api=webgl|webgpu] [--skip=time,whole,shadow,looks,truth] [--tune={"bias":0.1,"slope":0.01}]
 import {build} from 'esbuild';
 import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -79,7 +79,7 @@ for (const key of new Set(reports.map(called))) {
 if (!skip.has('looks')) {
   const shares = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8], names = new Map(), linear = Float32Array.from({length: 256}, (_, k) => k / 255 <= 0.04045 ? k / 255 / 12.92 : ((k / 255 + 0.055) / 1.055) ** 2.4);
   const all = only.filter(name => name !== 'nothing').flatMap(engine => engine === 'this-3d' ? [{engine, webgpu: true, whole: true}] : apis.map(webgpu => ({engine, webgpu})));
-  for (const one of [{engine: 'this-3d', webgpu: true, whole: true, error: 0.25}, ...all]) for (const more of [{dark: true}, {}, {shadow: true}]) {
+  for (const one of [...skip.has('truth') ? [] : [{engine: 'this-3d', webgpu: true, whole: true, error: 0.25}], ...all]) for (const more of [{dark: true}, {}, {shadow: true}]) {
     const report = await ask({...one, ...more, looks: shares});
     if (report) names.set(`${one.engine}-${one.webgpu ? 'webgpu' : 'webgl'}-${one.error ?? 1}`, report.name);
   }
