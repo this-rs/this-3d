@@ -26,10 +26,10 @@ fn way_out(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
 // How large the smallest cells are by which light is known in the world, in metres; how much larger, by twos, the parts are of which it
 // is told where light comes from; and where their names are: for each, which one it is, and when it was last of use.
 const GRAIN = 0.0625;
-const WIDER = 2u;
+const WIDER = 1u;
 const GUIDE_NAMES = 724996u;
 // From how many ways one is known at the most: what came long ago is forgotten.
-const LATELY = 8.0;
+const LATELY = 32.0;
 const ANYWHERE = 0.5;
 
 // Where the part of the world that a place is in is told, or nowhere: with `make` it is given the room of one that nobody has asked for
