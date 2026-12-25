@@ -1,4 +1,4 @@
-import {frame, modules} from './virtual-geometry-v-p20-program.js';
+import {frame, modules} from './virtual-geometry-v-compact2-program.js';
 
 /** What a file of clusters begins with, and how many words of 32 bits its nodes, its clusters and its head are. */
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
@@ -177,6 +177,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     near = {eye, focal, count, many: (near?.many ?? 0) + 1};
     return true;
   }
+  const views = [buffers.view, device.createBuffer({label: 'view', size: VIEW, usage: usage.UNIFORM | usage.COPY_DST})];
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
   const release = () => { if (textures) for (const texture of Object.values(textures).flat()) texture.destroy(); };
@@ -295,12 +296,13 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   }
   shine([]);
 
+  const others = {}, other = name => others[name]?.size === buffers[name].size ? others[name] : others[name] = buffer(name, buffers[name].size);
   // Of what there is twice, a frame draws on one and looks at the other.
   const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
   const bound = (name, binds, turn) => programs[name] && device.createBindGroup({label: name, layout: programs[name].group,
     entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView() : what.texture
       ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
-      : {buffer: buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
+      : {buffer: turn && ['drawn', 'fronts'].includes(what.buffer) ? other(what.buffer) : buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   async function ready() {
     for (const program of Object.values(programs)) program.pipeline = await program.pipeline;
@@ -335,7 +337,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.behind ?? view.above, 60);
     tellAir(view.environment ?? {}, whole, floats);
     whole.set([...tiles, tile, count], 92);
-    device.queue.writeBuffer(buffers.view, 0, uniform);
+    device.queue.writeBuffer(views[turn], 0, uniform);
     if (moved && drawn) settle();
     if (seen !== shining) seen = shining;
     else if (turned) {
@@ -347,8 +349,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     }
     fresh = anew = false;
     drawn = true;
-    shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
-      binding, resource: {buffer: buffers[name]}}))});
+    shared ??= views.map(view => device.createBindGroup({layout: common, entries: [view, buffers.words, buffers.things].map((buffer, binding) => ({binding, resource: {buffer}}))}));
     groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
       : bound(pass.render.program, pass.render.binds, turn)));
     const goesOn = view.bounced === true && held.near > 0, when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: goesOn, near: goesOn && isTold(view)};
@@ -359,7 +360,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       const timestampWrites = times?.(pass.name) ?? undefined;
       if (pass.compute) {
         const compute = encoder.beginComputePass({label: pass.name, timestampWrites});
-        compute.setBindGroup(0, shared);
+        compute.setBindGroup(0, shared[turn]);
         let last = null;
         pass.compute.forEach((step, i) => {
           if (!asked(step.if) || !lamps && [step.times, step.high].includes('lamps')) return;
@@ -382,7 +383,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
           ...depth && {depthStencilAttachment: {view: textureOf(depth, turn).createView(), depthClearValue: 0,
             depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
         render.setPipeline(programs[program].pipeline);
-        render.setBindGroup(0, shared);
+        render.setBindGroup(0, shared[turn]);
         render.setBindGroup(1, groups[turn][k]);
         if (indirect) {
           render.setIndexBuffer(buffers[indices.buffer], 'uint32');
