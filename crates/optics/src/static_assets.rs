@@ -55,6 +55,7 @@ pub struct PreparedCpuHighDetailAssets {
 #[cfg(not(target_arch = "wasm32"))]
 impl PreparedCpuHighDetailAssets {
     /// Logical RGBA8 bytes admitted by this catalogue, not RSS.
+    /// Each ID is counted even when it shares decoded images with another ID.
     pub fn decoded_texture_bytes(&self) -> usize {
         self.decoded_bytes
     }
@@ -1625,6 +1626,103 @@ mod tests {
                 .render_with_assets(&wrong, 64, 64, 1, &assets)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn bitmap_refused_frame_preserves_material_and_opaque_contact() {
+        use crate::trace::{Contact, Ray};
+        use glam::DVec3 as V;
+        let row = pbr_quad(-1., [191, 159, 255, 255]);
+        let input = source(json!([{"id":"photo","asset":"bitmap"}]));
+        let assets = PreparedStaticAssets::new(&records(&[row])).unwrap();
+        let mut scene =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&assets)).unwrap();
+        let point = V::new(-0.5, 0.5, 0.);
+        let ray = Ray {
+            origin: point + V::Z,
+            direction: -V::Z,
+        };
+        let before = scene.hit(ray, 0., 10.).unwrap();
+        let obj = &scene.objects[0];
+        let contact = obj
+            .mesh
+            .as_ref()
+            .unwrap()
+            .hit(
+                obj.local(ray.origin),
+                obj.to_local(ray.direction),
+                0.,
+                10.,
+                true,
+                false,
+            )
+            .unwrap();
+        let c = Contact {
+            t: contact.t,
+            outward: V::Z,
+            shading: V::Z,
+            patch: contact.patch,
+        };
+        let k = usize::from(obj.surface.skin.unwrap());
+        let good = scene.skins[k].seen(obj, &c, point, -V::Z).unwrap();
+        assert_ne!(good.shading, V::Z);
+        assert_eq!(good.surface.color, V::X);
+        assert!((good.surface.roughness - 0.8 * 64. / 255.).abs() < 1e-12);
+        assert!((good.surface.metal - 0.5 * 192. / 255.).abs() < 1e-12);
+        // Deliberate internal fault after successful admission. A malformed
+        // frame does not turn a valid opaque texture into bare material.
+        scene.skins[k].bitmap_tangents = Some(Arc::new(Vec::new()));
+        let fallback = scene.skins[k].seen(obj, &c, point, -V::Z).unwrap();
+        assert_eq!(fallback.surface, good.surface);
+        assert_eq!(fallback.layers, good.layers);
+        assert_eq!(fallback.shading, V::Z);
+        let after = scene.hit(ray, 0., 10.).unwrap();
+        assert_eq!(
+            (after.object, after.t, after.point),
+            (before.object, before.t, before.point)
+        );
+        // A genuine alpha hole remains a hole, even with a bad frame. Not an
+        // admitted bitmap profile: this is a fault-injection control only.
+        let mut translucent = obj.clone();
+        translucent.surface.opacity = 0.25;
+        scene.skins[k].cutoff = 0.5;
+        scene.skins[k].fades = false;
+        let hole = scene.skins[k].seen(&translucent, &c, point, -V::Z);
+        assert!(hole.is_none());
+    }
+
+    #[test]
+    fn bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels() {
+        let row = pbr_quad(-1., [191, 159, 255, 255]);
+        let rows = [
+            StaticAsset {
+                id: "a",
+                sha256: row.1,
+                glb: &row.2,
+            },
+            StaticAsset {
+                id: "b",
+                sha256: row.1,
+                glb: &row.2,
+            },
+        ];
+        let initial = PreparedStaticAssets::default();
+        let admitted = initial.revised_bounded(&rows, DecodeBudget::standard());
+        let (first, pixels) = admitted.unwrap();
+        assert_eq!(pixels, 24);
+        let base = |catalogue: &PreparedStaticAssets, id: &str| {
+            Arc::clone(&catalogue.get(id).unwrap().bitmap.as_ref().unwrap().base)
+        };
+        let a = base(&first, "a");
+        let b = base(&first, "b");
+        assert!(!Arc::ptr_eq(&a, &b));
+        let admitted = first.revised_bounded(&rows, DecodeBudget::standard());
+        let (revised, pixels) = admitted.unwrap();
+        assert_eq!(pixels, 24);
+        let aa = base(&revised, "a");
+        let bb = base(&revised, "b");
+        assert!(Arc::ptr_eq(&aa, &bb));
+        assert!(Arc::ptr_eq(&a, &aa));
     }
 
     #[test]

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load, or windows; all of the first if left out'
+        description: 'Some of: contract pass country lattice liquid light picture scene sight sand levels figure load billion engines, or cost, or windows, or cook; all of the first if left out'
         default: ''
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
   graphics-processor:
     # Apple silicon. The runner is a virtual machine whose graphics are done by the processor of its host, through Metal;
     # the witness refuses a software rasteriser. Safari is the second engine, Firefox the third.
-    if: ${{ !contains(inputs.only, 'windows') }}
+    if: ${{ !contains(inputs.only, 'windows') && inputs.only != 'cook' }}
     runs-on: macos-26
     timeout-minutes: 100
     steps:
@@ -96,6 +96,10 @@ jobs:
           bash wasm/build.sh --optics
           cd web
           node scripts/detailed-figure-browser.mjs blink gecko webkit --gpu
+      - name: A bust sculpted while it looks about, in three engines, and what that costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'figure')) }}
+        working-directory: web
+        run: node scripts/moving-figure-browser.mjs blink gecko webkit --gpu
       - name: Load budgets of a server, of a page in three engines and of an application, held by a consumer that installed the package
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         working-directory: web
@@ -110,6 +114,32 @@ jobs:
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=bodies --rounds=1 --fault=slow --expect=fail > /dev/null || failed=1
           node scripts/load-profiles.mjs web blink --gpu --profile=web-m1-chrome --axis=none --fault=kept --expect=fail > /dev/null || failed=1
           exit $failed
+      - name: The same frame in a page of three engines and natively, cluster by cluster
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        working-directory: web
+        run: node scripts/virtual-geometry-browser.mjs blink webkit gecko --gpu
+      - name: A billion triangles in place, natively and in three engines, and what a walk through them costs
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion')) }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink webkit gecko --gpu --study
+      - name: What each part of a frame costs on the way through it, natively and in Chrome
+        if: ${{ !cancelled() && contains(inputs.only, 'cost') }}
+        run: |
+          cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          (cd crates/clusters-gpu && cargo run --release --locked --quiet --example field_cost -- ../../web/examples/billion/field)
+          cd web
+          node scripts/billion-browser.mjs blink --gpu --study
+      - name: The same field in this engine, in Three, in Babylon and in PlayCanvas, by one clock
+        if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'billion') || contains(inputs.only, 'engines')) }}
+        run: |
+          [ -e web/examples/billion/field/field.json ] || cargo run --release --locked --quiet -p this-3d-clusters --example field -- web/examples/billion/field
+          cargo run --release --locked --quiet -p this-3d-clusters --example levels -- web/examples/billion/field
+          cd experiments/engines
+          npm ci --ignore-scripts
+          node run.mjs --gpu --rounds=3
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (inputs.only == '' || contains(inputs.only, 'load')) }}
         with:
@@ -137,3 +167,14 @@ jobs:
         run: |
           node scripts/same-picture-browser.mjs blink --only=none --cost
           node scripts/same-picture-browser.mjs blink
+  cook:
+    # What it takes to cut a surface of fifty million triangles needs more memory than a small machine has.
+    if: ${{ inputs.only == 'cook' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          grep -m1 'model name' /proc/cpuinfo; nproc; free -g | head -2
+          cargo run --release --locked --quiet -p this-3d-clusters --example cost -- 1 10 50

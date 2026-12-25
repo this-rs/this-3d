@@ -9,19 +9,15 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {STROKES} from '../examples/detailed-figure/figure.mjs';
 import {machine, rounded} from '../support/machine.mjs';
-import {nativeEditor} from '../support/mesh-editor.mjs';
+import {serveFigure} from './support/figure-server.mjs';
 import {openDisplay, openEngine} from './support/engines.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)), options = process.argv.slice(2), told = name => options.find(option => option.startsWith(`--${name}=`))?.slice(name.length + 3);
 const tracer = existsSync(resolve(root, 'build/optics.wasm')), hardware = options.includes('--gpu'), native = told('native'), out = told('out'), page = '/examples/detailed-figure/index.html';
-const allowed = path => !path.includes('..') && /^\/(?:examples\/(?:detailed-figure\/[\w-]+\.(?:mjs|html)|mesh-authoring\/wasm\/mesh_edit(?:_bg)?\.(?:js|wasm))|test\/fixtures\/webgl-ledger\.mjs|build\/optics\.wasm|(?:src|authoring|support|presentation)\/[\w.-]+\.js|node_modules\/(?:three\/build|three\/examples\/jsm|@dimforge\/rapier3d-compat\/dist)\/[\w./-]+\.m?js)$/.test(path);
-const edit = native && nativeEditor(native), TYPES = {html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', wasm: 'application/wasm'};
 
 /** The memory of the processes that this one started, as the system counts it; null where it cannot be known. */
 function resident() {
@@ -36,7 +32,7 @@ function resident() {
 const MADE = {far: ['3af7886c'], medium: ['e14f6e23'], near: ['d1d4b78c', 'd7df2d05', '0c19ac55', 'f109ffb6', '726429ce', '86a6edae']};
 /** What has to be so on every machine. What it costs is told, and not judged. */
 function held(report) {
-  const {triangles, bytes, digests, undo, steady, replay, world, turns, borders, levels, document, frames, revisions, portrait, left} = report, total = list => list.reduce((sum, value) => sum + value, 0);
+  const {triangles, bytes, digests, undo, steady, replay, world, turns, borders, levels, ceiling, document, frames, revisions, portrait, left} = report, total = list => list.reduce((sum, value) => sum + value, 0);
   // From about two thousand triangles to about two hundred thousand, in parts that a page admits.
   assert.deepEqual([triangles.start, triangles.even, triangles.far, triangles.medium, triangles.near], [2006, 3138, 12552, 50208, 200832]);
   assert.ok(bytes.near.length === 6 && total(bytes.near) + total(bytes.medium) + total(bytes.far) < 5.5e6, JSON.stringify(bytes));
@@ -52,9 +48,11 @@ function held(report) {
   // Another outline and another relief, from all around, and no hole nor seam between two parts.
   for (const turn of turns) assert.ok(turn.added > .04 * turn.was && turn.relief > .1 * turn.was && turn.holes === 0 && turn.seam <= 1 && turn.seams < .001 * turn.is && turn.medium < .01 * turn.is && turn.far < .025 * turn.is, JSON.stringify(turn));
   assert.ok(borders.parts === 6 && borders.shared > 1000 && borders.split === 0, JSON.stringify(borders));
-  assert.deepEqual(levels.map(({level, triangles}) => [level, triangles]), [['near', 200832], ['medium', 50208], ['far', 12552], ['near', 200832]]);
+  assert.deepEqual(levels.map(({level, triangles, inView}) => [level, triangles, inView]), [['near', 200832, 200844 + 3 * 12552], ['medium', 50208, 12 + 4 * 50208], ['far', 12552, 12 + 12552 + 3 * 50208], ['near', 200832, 200844 + 3 * 12552]]);
+  // What a page puts in a scene counts with what the scene has: the finest hero beside three heads as they were is too much, and is refused before anything changes; and it has its levels once.
+  assert.deepEqual([ceiling.refused, ceiling.before, ceiling.twice], ['at its near level 351468 triangles would be in view, for 320000', 12 + 4 * 50208, 'the hero has its levels']);
   // By reference: what the documents say of it does not grow with it.
-  assert.ok(document.scene < 2048 && document.hero < 1024, JSON.stringify(document));
+  assert.ok(document.scene < 2048 && document.levels < 2048, JSON.stringify(document));
   // One picture: of the tracer, of its shader and of Three whose light is traced; the shadows of Three's own materials are those of
   // a map, where something close to what shades it may be lit.
   for (const [way, measured] of Object.entries(portrait.ways)) {
@@ -85,25 +83,10 @@ async function byHand(browser, origin) {
 }
 
 async function witness(engine) {
-  const display = engine !== 'blink' && process.platform === 'linux' ? await openDisplay() : null, refused = [];
-  const server = createServer(async (req, res) => {
-    const {pathname} = new URL(req.url, 'http://127.0.0.1');
-    try {
-      if (native && req.method === 'POST' && pathname === '/edit') {
-        const chunks = []; for await (const chunk of req) chunks.push(chunk);
-        try { const answer = await edit(Buffer.concat(chunks)); res.writeHead(200, {'Content-Type': 'application/json'}).end(answer); } catch (error) { res.writeHead(422).end(String(error.message)); }
-        return;
-      }
-      if (req.method !== 'GET' || !allowed(pathname)) throw new Error('not served');
-      const body = await readFile(resolve(root, '.' + pathname));
-      res.writeHead(200, {'Content-Type': TYPES[pathname.split('.').at(-1)], 'Cache-Control': 'no-store'}).end(body);
-    } catch { refused.push(pathname); res.writeHead(404).end(); }
-  });
-  await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
+  const display = engine !== 'blink' && process.platform === 'linux' ? await openDisplay() : null, {origin, refused, close} = await serveFigure({native});
   let browser;
   try {
     browser = await openEngine(engine, {env: display?.env, headless: engine === 'blink' && !hardware, gpu: hardware});
-    const origin = `http://127.0.0.1:${server.address().port}`;
     await browser.goto(`${origin}${page}?witness${native ? '&edit=/edit' : ''}${tracer ? '&tracer' : ''}`);
     for (let k = 0; !await browser.evaluate(() => window.figure?.ready ?? false); k++) { if (k > 150) throw new Error('The page did not start: refused ' + refused); await new Promise(done => setTimeout(done, 100)); }
     // The page works by itself: it is asked from time to time how far it is, and the system what it takes meanwhile.
@@ -132,7 +115,7 @@ async function witness(engine) {
     report.byHand = await byHand(browser, origin);
     if (hardware) assert.ok(drawnBy && !/swiftshader|llvmpipe|software|basic render/i.test(drawnBy), 'not a graphics processor: ' + drawnBy);
     return {engine: browser.version, drawnBy, ...held(report)};
-  } finally { await browser?.close(); server.close(); display?.close(); }
+  } finally { await browser?.close(); await close(); display?.close(); }
 }
 
 const engines = options.filter(name => !name.startsWith('--')), reports = [];

@@ -138,21 +138,46 @@ function bindNodes(nodes,bones){
     for(const [name,weight] of Object.entries(morphs))for(const [node,index] of targets.get(name)??[])node.morphTargetInfluences[index]=weight;
   }};
 }
+/** What nodes and morph targets stand at, for others of the same names. */
+function stand({bound,targets},other){
+  for(const [name,node] of bound){
+    const to=other.bound.get(name);
+    for(const field of ['quaternion','position','scale'])if(node[field])to[field].fromArray(node[field].toArray());
+  }
+  for(const [name,[[node,index]]] of targets)for(const [to,at] of other.targets.get(name)??[])to.morphTargetInfluences[at]=node.morphTargetInfluences[index];
+}
+/** Things that were prepared, each known by a token of its own: only who gave it knows what it stands for. */
+function tokens(){
+  const held=new WeakMap();
+  return {give(value){const token=Object.freeze({});held.set(token,value);return token;},take:token=>held.get(token)??fail('it moves to what it prepared')};
+}
 /**
  * Bind named bones below `root` once. `apply` writes a pose (and named morph
  * weights) to them; `read` returns their current local pose. A missing or
  * ambiguous bone fails here, before the first frame. A weight is written to
  * every mesh that has a target of that name, or, as `mesh.target`, to one.
+ * `prepare` finds the same bones below another root, and `moveTo` writes to
+ * them from now on, once they stand as those that are left do: it returns
+ * what goes back.
  */
 export function bindPose(root,bones){
   if(!root||typeof root.traverse!=='function'||!Array.isArray(bones)||bones.length<1)fail('expected a root object and a list of bone names');
-  const {bound,apply}=bindNodes(survey(root),bones);
+  const {give,take}=tokens();
+  let at=bindNodes(survey(root),bones);
   return {
-    apply(pose,morphs={}){apply(pose,morphs);},
+    apply(pose,morphs={}){at.apply(pose,morphs);},
     read(){
       const pose={};
-      for(const [name,node] of bound)pose[name]={rotation:node.quaternion.toArray(),position:node.position.toArray(),...(node.scale&&{scale:node.scale.toArray()})};
+      for(const [name,node] of at.bound)pose[name]={rotation:node.quaternion.toArray(),position:node.position.toArray(),...(node.scale&&{scale:node.scale.toArray()})};
       return pose;
+    },
+    prepare:other=>give(bindNodes(survey(other),bones)),
+    moveTo(token){
+      const next=take(token);
+      if(next===at)return token;
+      const left=give(at);
+      stand(at,next);at=next;
+      return left;
     },
   };
 }
@@ -174,7 +199,60 @@ export function createGraphAnimator(root,animations,options){
   if(options===null||typeof options!=='object')fail('expected options');
   only(options,['clips','ticksPerSecond','parameters','events','states','initial','transitions']);
   const {clips,ticksPerSecond=60,...document}=options;
-  if(!Array.isArray(animations)||clips===null||typeof clips!=='object'||Array.isArray(clips)||!Object.keys(clips).length)fail('expected animations, and the clips to use by name');
+  if(clips===null||typeof clips!=='object'||Array.isArray(clips)||!Object.keys(clips).length)fail('expected animations, and the clips to use by name');
+  let at=graphOf(root,animations,clips,ticksPerSecond), written=false;
+  const graph=admitPoseGraph({...document,format:GRAPH_FORMAT,...at.document}), {give,take}=tokens();
+  return {
+    graph,
+    sample(state,parameters,poseOptions){
+      const out=poseOf(graph,state,parameters,poseOptions), lost=at.nodes.find(node=>!inside(at.root,node));
+      // Nothing is written unless everything can be.
+      if(lost)throw new Error('Animation target '+lost.name+' no longer belongs to the visual subtree');
+      at.apply(out.pose,out.morphs);written=true;
+      return out;
+    },
+    stop(){
+      if(!written)return false;
+      // What has left the asset is no longer this animator's to write.
+      at.apply(pick(at.rest,bone=>inside(at.root,at.bound.get(bone))),pick(at.still,name=>inside(at.root,at.targets.get(name)[0][0])));written=false;
+      return true;
+    },
+    /**
+     * What it takes to play the same graph below another root: refused when its bones do not hang and rest the same way, or when a
+     * clip has one of them elsewhere at some tick. Nothing is written there.
+     */
+    prepare(other,otherAnimations){
+      const next=graphOf(other,otherAnimations,clips,ticksPerSecond);
+      requireAlike(at.document,next.document,'');
+      return give(next);
+    },
+    /** Plays below what was prepared from now on, once it stands as what is left does: that is returned, prepared to go back to. */
+    moveTo(token){
+      const next=take(token);
+      if(next===at)return token;
+      const left=give(at);
+      stand(at,next);at=next;
+      return left;
+    },
+  };
+}
+
+// Two assets move alike when no number of a pose is further apart than that: metres, or parts of a turn, of a size, of a shape.
+const ALIKE=1e-5;
+/** Refuses the bones and clips of another asset by the first thing that is not the same. */
+function requireAlike(a,b,path){
+  if(typeof a==='number'&&typeof b==='number'){if(!(Math.abs(a-b)<=ALIKE))fail('it does not move the same way: '+path+' is '+b+', not '+a);return;}
+  if(a===null||b===null||typeof a!=='object'||typeof b!=='object'){if(a!==b)fail('it does not move the same way: '+path+' is '+b+', not '+a);return;}
+  // A turn and its opposite are one.
+  if(path.endsWith('.rotation')&&b.length===4&&a.reduce((sum,v,k)=>sum+v*b[k],0)<0)b=b.map(v=>-v);
+  const names=Object.keys(a), more=Object.keys(b).find(name=>!Object.hasOwn(a,name));
+  if(more!==undefined)fail('it does not move the same way: '+path+'.'+more+' was not there');
+  for(const name of names){if(!Object.hasOwn(b,name))fail('it does not move the same way: '+path+'.'+name+' is not there');requireAlike(a[name],b[name],path?path+'.'+name:name);}
+}
+
+/** The clips to use of an asset, over the nodes that they move and as these rest: a rig and clips of the pose graph. */
+function graphOf(root,animations,clips,ticksPerSecond){
+  if(!Array.isArray(animations))fail('expected animations, and the clips to use by name');
   const carried=Object.entries(clips).map(([name,own])=>{
     only(own,['loop','ticks']);
     const found=animations.filter(animation=>animation?.name===name);
@@ -189,25 +267,8 @@ export function createGraphAnimator(root,animations,options){
   const bones=[...channels.keys()], {bound,targets,apply}=bindNodes(survey(root),bones);
   for(const [bone,used] of channels)rest[bone]=pick(restOf(bound.get(bone)),channel=>used.has(channel));
   for(const [,{keys:[{morphs={}}]}] of carried)for(const name of Object.keys(morphs)){const [[node,index]]=targets.get(name);still[name]=node.morphTargetInfluences[index];}
-  const graph=admitPoseGraph({...document,format:GRAPH_FORMAT,rig:bones.length?rigFromObject(root,bones):{bones:[{name:'root'}]},
-    clips:Object.fromEntries(carried.map(([name,{length,loop,keys}])=>[name,{length,loop,keys:keys.map(({tick,pose,morphs})=>({tick,morphs:{...still,...morphs},
-      pose:Object.fromEntries(bones.map(bone=>[bone,{...rest[bone],...pose[bone]}]))}))}]))});
-  const nodes=[...bound.values(),...Object.keys(still).map(name=>targets.get(name)[0][0])];
-  let written=false;
-  return {
-    graph,
-    sample(state,parameters,poseOptions){
-      const out=poseOf(graph,state,parameters,poseOptions), lost=nodes.find(node=>!inside(root,node));
-      // Nothing is written unless everything can be.
-      if(lost)throw new Error('Animation target '+lost.name+' no longer belongs to the visual subtree');
-      apply(out.pose,out.morphs);written=true;
-      return out;
-    },
-    stop(){
-      if(!written)return false;
-      // What has left the asset is no longer this animator's to write.
-      apply(pick(rest,bone=>inside(root,bound.get(bone))),pick(still,name=>inside(root,targets.get(name)[0][0])));written=false;
-      return true;
-    },
-  };
+  return {root,bound,targets,apply,rest,still,nodes:[...bound.values(),...Object.keys(still).map(name=>targets.get(name)[0][0])],
+    document:{rig:bones.length?rigFromObject(root,bones):{bones:[{name:'root'}]},
+      clips:Object.fromEntries(carried.map(([name,{length,loop,keys}])=>[name,{length,loop,keys:keys.map(({tick,pose,morphs})=>({tick,morphs:{...still,...morphs},
+        pose:Object.fromEntries(bones.map(bone=>[bone,{...rest[bone],...pose[bone]}]))}))}]))}};
 }

@@ -9,6 +9,8 @@
 // to the world, the branch, the incarnation and the tick it came from, and a
 // write is idempotent on that anchor. Nothing here calls a model.
 
+import {detached} from './detached.js';
+
 export const STORY_FORMAT='this.story/1';
 export const MEMORY_FORMAT='this.memory/1';
 export const TURN_FORMAT='this.turn/1';
@@ -30,6 +32,7 @@ const only=(value,keys,label)=>need(plain(value)&&Object.keys(value).every(key=>
 // --- The story: game data -------------------------------------------------
 /** A versioned story: chapters of canonical facts, and for each character a versioned profile and what it knows. */
 export function createStory(source){
+  source=detached(source,'story');
   only(source,['format','id','revision','chapters','characters'],'story');
   need(source.format===STORY_FORMAT,'unsupported story format '+String(source.format));
   need(name(source.id)&&int(source.revision,1,0x7fffffff),'invalid story identity or revision');

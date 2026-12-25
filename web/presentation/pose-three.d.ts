@@ -42,8 +42,19 @@ export function poseClipFromAnimation(animation: AnimationLike, options?: {
  */
 export function rigFromObject(root: PoseTargetLike, bones: readonly string[]): Rig;
 
+declare const prepared: unique symbol;
+/** Another root that was found to be moved the same way, known to who prepared it alone. */
+export type PreparedRoot = {readonly [prepared]: true};
+/** Who moves an asset, and goes on with another one that moves the same way. */
+export type Movable<Clips> = {
+  /** What it takes to go on below another root. Refused when it does not move the same way; nothing is written there. */
+  prepare(root: PoseTargetLike, animations: Clips): PreparedRoot;
+  /** Goes on there, once it stands as what is left does. That is returned, prepared to go back to. */
+  moveTo(root: PreparedRoot): PreparedRoot;
+};
+
 /** Bind named descendants once; fails before the first frame when one is missing or ambiguous. */
-export function bindPose(root: PoseTargetLike, bones: readonly string[]): {
+export function bindPose(root: PoseTargetLike, bones: readonly string[]): Movable<unknown> & {
   /** Write local values, then morph weights: `target` to every mesh that has it, `mesh.target` to one. */
   apply(pose: Pose, morphs?: Readonly<Record<string, number>>): void;
   /** The current local pose of every bound bone. A Three object always has a scale. */
@@ -53,7 +64,7 @@ export function bindPose(root: PoseTargetLike, bones: readonly string[]): {
 /** The states of a graph over the animations of an asset: a graph document without its rig and its clips. */
 export type AssetGraph = Pick<PoseGraphDocument, 'parameters' | 'events' | 'states' | 'initial' | 'transitions'>;
 export type AssetGraphClips = {readonly [animation: string]: {loop?: boolean; ticks?: number}};
-export type GraphAnimator = {
+export type GraphAnimator = Movable<readonly AnimationLike[]> & {
   /** To be advanced by the host with `advanceGraph`; its state is the host's to keep. */
   readonly graph: PoseGraph;
   /** Write the pose of a state to the asset, and return it. Nothing is written when a bone has left the asset. */

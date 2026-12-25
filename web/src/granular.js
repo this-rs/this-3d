@@ -28,9 +28,10 @@ const only = (value, names, what) => need(plain(value) && Object.keys(value).eve
  */
 export function granularCore(options) {
   only(options, ['nx', 'nz', 'dx', 'dz', 'depth', 'friction', 'bedElevation', 'gravity', 'pull', 'open', 'snapshot', 'checkpointMigration'], 'options');
-  const {nx, nz, dx, dz = dx, friction, gravity = 9.81, pull = [0, 0], open = [], snapshot, checkpointMigration} = options, n = nx * nz, area = dx * dz;
-  need([nx, nz].every(count => Number.isInteger(count) && count >= 1 && count <= 4096) && nx > 1 && n <= MAX_CELLS, 'grid');
+  const {nx, nz, dx, dz = dx, friction, gravity = 9.81, pull = [0, 0], open = [], snapshot, checkpointMigration} = options;
+  need([nx, nz].every(count => Number.isInteger(count) && count >= 1 && count <= 4096) && nx > 1 && nx * nz <= MAX_CELLS, 'grid');
   need(finite(dx, .001, 1000) && finite(dz, .001, 1000) && finite(gravity, .001, 100), 'units');
+  const n = nx * nz, area = dx * dz;
   need(Array.isArray(pull) && pull.length === 2 && pull.every(value => finite(value, -100, 100)), 'pull');
   need(Array.isArray(open) && open.every(side => SIDES.includes(side)) && new Set(open).size === open.length, 'open sides');
   const list = (given, name, least, most) => {

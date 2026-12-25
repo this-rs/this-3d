@@ -1,7 +1,8 @@
 // What no host meant to write: a document with one thing in it lost, turned into another, or out of all proportion; and bytes
 // that were cut, stretched or flipped. Everything is drawn from a seed, so that what went wrong can be drawn again.
 const random = seed => () => ((seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0) >>> 0) / 2 ** 32;
-const DEEP = (() => { let inner = []; for (let k = 0; k < 100_000; k++) inner = [inner]; return inner; })();
+// Nobody writes in it, or it would be deep no more for those that come after.
+const DEEP = (() => { let inner = Object.freeze([]); for (let k = 0; k < 100_000; k++) inner = Object.freeze([inner]); return inner; })();
 /** What takes the place of a value, by name. */
 const VALUES = {
   nothing: undefined, null: null, true: true, text: 'x', 'empty text': '', 'long text': 'x'.repeat(200_000), proto: '__proto__', 'text of a number': '1',
@@ -17,6 +18,15 @@ function placesOf(value, path = [], out = []) {
 }
 const reach = (value, path) => path.reduce((at, key) => at[key], value);
 
+/** `sample` with a list that is in itself a hundred thousand times, in `count` of its places, from its first to its last. */
+export function* deepDocuments(sample, count) {
+  const places = placesOf(sample), every = Math.max(1, Math.floor(places.length / count));
+  for (let k = 0; k < places.length; k += every) {
+    const document = structuredClone(sample), path = places[k];
+    reach(document, path.slice(0, -1))[path.at(-1)] = DEEP;
+    yield {document, said: `${path.join('.')} is very deep`};
+  }
+}
 /** `count` documents that differ from `sample` in one place, two at times, each with what was done to it. */
 export function* hostileDocuments(sample, count, seed = 1) {
   const r = random(seed), places = placesOf(sample), pick = list => list[Math.floor(r() * list.length)];
@@ -25,12 +35,12 @@ export function* hostileDocuments(sample, count, seed = 1) {
     for (let edits = r() < .2 ? 2 : 1; edits > 0; edits--) {
       const path = pick(places), name = path.at(-1), kind = r();
       let holder; try { holder = reach(document, path.slice(0, -1)); } catch { continue; }
-      if (!inside(holder) || !(name in holder)) continue;
+      if (!inside(holder) || Object.isFrozen(holder) || !(name in holder) || holder[name] === DEEP) continue;
       const own = holder[name];
       if (kind < .62) { const [word, value] = pick(Object.entries(VALUES)); holder[name] = inside(value) && word !== 'very deep' ? structuredClone(value) : value; said.push(`${path.join('.')} is ${word}`); }
       else if (kind < .72) { if (Array.isArray(holder)) holder.splice(name, 1); else delete holder[name]; said.push(`${path.join('.')} is not there`); }
       else if (kind < .8 && !Array.isArray(holder)) { holder[pick(['x', 'constructor', 'toString', '__proto__x', name + ' '])] = 1; said.push(`something else beside ${path.join('.')}`); }
-      else if (kind < .88 && Array.isArray(own) && own.length) { own.push(...structuredClone(own)); said.push(`${path.join('.')} twice over`); }
+      else if (kind < .88 && Array.isArray(own) && own.length) { let again; try { again = structuredClone(own); } catch { continue; } own.push(...again); said.push(`${path.join('.')} twice over`); }
       else if (typeof own === 'number') { holder[name] = own * pick([-1, 1e-9, 1e3, 1e9, 1.5]); said.push(`${path.join('.')} is ${holder[name]}`); }
       else if (typeof own === 'string') { holder[name] = pick([own + own, own.slice(1), own.toUpperCase(), own + '\u0000']); said.push(`${path.join('.')} reads ${JSON.stringify(holder[name]).slice(0, 40)}`); }
       else { const other = pick(places); holder[name] = structuredClone(reach(sample, other)); said.push(`${path.join('.')} is what ${other.join('.')} is`); }

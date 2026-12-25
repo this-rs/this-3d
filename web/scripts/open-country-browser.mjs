@@ -78,8 +78,8 @@ async function witness(engine) {
     // The memory of the engine is that of the ground that is there, not of all that was. How much of it is there at once depends on
     // when files come: for each tile more than there ever was, 16 kB at the most, and a page; and once there are no more, it does
     // not grow, however many come and go.
-    const {memory} = report, [start] = memory, most = memory.find(({tiles}) => tiles === memory.at(-1).tiles);
-    assert.ok(memory.every(({wasm, tiles}) => wasm <= start.wasm + 65536 + 16384 * (tiles - start.tiles)) && memory.at(-1).wasm <= 1.1 * most.wasm, JSON.stringify(memory));
+    const {memory} = report, [first] = memory, most = memory.find(({tiles}) => tiles === memory.at(-1).tiles);
+    assert.ok(memory.every(({wasm, tiles}) => wasm <= first.wasm + 65536 + 16384 * (tiles - first.tiles)) && memory.at(-1).wasm <= 1.1 * most.wasm, JSON.stringify(memory));
     // 5. The graphics processor, where it can be asked.
     if (hardware) assert.ok(!/swiftshader|llvmpipe|software/i.test(report.renderer), 'a graphics processor was expected here: ' + report.renderer);
     assert.ok(['ok', 'unsupported'].includes(report.gpu.status), JSON.stringify(report.gpu));
