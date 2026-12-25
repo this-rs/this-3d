@@ -786,9 +786,10 @@ impl Drawing {
             return;
         }
         let [width, height] = size;
-        // As many ways are gone whatever is drawn: a tile is as large as that makes it.
+        // As many ways are gone whatever is drawn, or nearly: a tile is as large as that makes it, and no smaller than there is room for.
         let ways = whole(&self.frame["ways"]) as f64;
-        let tile = (f64::from(width) * f64::from(height) / ways).sqrt().ceil() as u32;
+        let side = |ways: f64| (f64::from(width) * f64::from(height) / ways).sqrt();
+        let tile = side(ways).round().max(side(1.3 * ways).ceil()) as u32;
         let tiles = size.map(|side| side.div_ceil(tile));
         let textures = pairs(&self.frame["textures"]).map(|(name, told)| {
             let is = |what: &str| told.get(what).is_some_and(|own| own == true);
@@ -1006,12 +1007,12 @@ impl Drawing {
         let focal = f64::from(view.focal);
         if let Some(own) = near
             && own.many >= 8
-            && count.wrapping_sub(own.count) < 32
+            && count.wrapping_sub(own.count) < 240
             && (focal - own.focal).abs() < 0.1 * own.focal
             && (0..3)
                 .map(|k| eye[k] - own.eye[k])
                 .fold(0., |sum, x| sum + x * x)
-                < 0.25
+                < 1.
         {
             return false;
         }

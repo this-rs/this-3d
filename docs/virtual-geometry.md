@@ -141,13 +141,14 @@ as its edge is there.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
-anew when the eye has gone half a metre, when something moves, and twice a second. The screen is cut in up to 40,000 tiles, 8 pixels
-wide at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
+anew when the eye has gone a metre, when something moves, and now and then. The screen is cut in some 46,000 tiles, 4 pixels wide at
+1280 × 720 and 7 at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
 for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
 walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
 where light came from of late, as each part of the world has found out, and count by as much less as they are likelier; that finds the gap of
 a door. A tile takes what is known from the frames before from where its place was, and then from the tiles around that lie in its plane, as far as
-half of the way to what lights it. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
+half of the way to what lights it; and where two surfaces share it, so that it shows now one and now the other, from those beside it that have
+seen the same one. Where a way that is gone again brings another light than a frame ago, what is known around there counts for less by
 as much. A pixel takes the light of the tiles beside it that lie on the same surface.
 
 **The air**. What is behind all things is looked up by the way that a pixel looks; a fog is mixed in by how far
@@ -280,13 +281,16 @@ added up, as a share of all that comes there from around, and what is off in all
 
 | | in each place | in all |
 | --- | --- | --- |
-| A room that the sun shines into by a window, a second after it is first seen | 3.1 % | −0.3 % |
-| A corridor that has no light but that of the next room, through a door ajar | 9.7 % | +1.8 % |
-| Stones on the ground, under the sky and in the sun | 2.3 % | −0.6 % |
-| The room, 16 frames after a lamp was lit | 6.8 % | −5.8 % |
-| 16 frames after that lamp went elsewhere | 4.7 % | −0.8 % |
-| 16 frames after a wall went aside | 7.0 % | +1.0 % |
-| At the end of a walk of half a second, past a block and in by the door | 5.1 %, 3.3 % | −0.5 %, +0.2 % |
+| A room that the sun shines into by a window, a second after it is first seen | 3.2 % | −0.5 % |
+| A corridor that has no light but that of the next room, through a door ajar | 8.8 % | +0.7 % |
+| Stones on the ground, under the sky and in the sun | 2.4 % | −0.6 % |
+| The room, 16 frames after a lamp was lit | 6.8 % | −5.9 % |
+| 16 frames after that lamp went elsewhere | 4.8 % | −0.9 % |
+| 16 frames after a wall went aside | 7.0 % | +0.9 % |
+| At the end of a walk of half a second, past a block and in by the door | 5.0 %, 3.3 % | −0.5 %, 0.0 % |
+
+This is at 1280 × 720. The corridor is the hardest of them: from one run to another, that differ by nothing but chance, it is 8.7 to 9.8 %
+off after a second and 7.6 to 8.1 % after two; and at 1920 × 1080, where a tile is larger as well, 10.7 to 12.1 % and 9.6 to 9.9 %.
 
 Where nothing changes it goes up and down by 0.15 % from a frame to the next. The truth itself is known to 1.3 to 1.7 %.
 

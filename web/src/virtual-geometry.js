@@ -173,8 +173,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   /** Whether a frame tells it anew: when it is another, when the eye has gone on, and now and then, for it makes the best of its room. */
   function isTold(view) {
     const eye = view.eye.map(Math.fround), focal = Math.fround(view.focal);
-    if (near && near.many >= 8 && count - near.count < 32 && Math.abs(focal - near.focal) < 0.1 * near.focal
-      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 0.25) return false;
+    if (near && near.many >= 8 && count - near.count < 240 && Math.abs(focal - near.focal) < 0.1 * near.focal
+      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 1) return false;
     near = {eye, focal, count, many: (near?.many ?? 0) + 1};
     return true;
   }
@@ -189,8 +189,9 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     if (outer[0] === width && outer[1] === height && size[0] === drawn[0] && size[1] === drawn[1]) return;
     size = drawn;
     outer = [width, height];
-    // As many ways are gone whatever is drawn: a tile is as large as that makes it.
-    tile = Math.max(1, Math.ceil(Math.sqrt(size[0] * size[1] / frame.ways)));
+    // As many ways are gone whatever is drawn, or nearly: a tile is as large as that makes it, and no smaller than there is room for.
+    const side = ways => Math.sqrt(size[0] * size[1] / ways);
+    tile = Math.max(1, Math.round(side(frame.ways)), Math.ceil(side(1.3 * frame.ways)));
     tiles = size.map(side => Math.ceil(side / tile));
     release();
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;

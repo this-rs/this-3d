@@ -78,7 +78,30 @@ fn go_on_from(@builtin(global_invocation_id) id: vec3<u32>) {
       sum.near += old.near * share;
       all_ += share;
     }
-    if (all_ > 0.02) {
+    if (all_ <= 0.02) {
+      // Where two surfaces share a tile it shows now one and now the other, and what it knew a frame ago is of the other. What is known of
+      // this one is with the tiles around, of which the nearest count for the most: seen from the side the next one is far away.
+      let middle = vec2<i32>(floor(at + 0.5));
+      for (var k = 0; k < 8; k++) {
+        let m = select(k, k + 1, k > 3);
+        let c = middle + vec2<i32>(m % 3, m / 3) - 1;
+        if (any(c < vec2<i32>(0)) || any(c >= vec2<i32>(view.tiles))) {
+          continue;
+        }
+        let old = glow_at(past_of(tile_at(c), 1u));
+        if (old.many <= 0.0) {
+          continue;
+        }
+        let away = distance(old.place, before) / (2.0 * wide);
+        let share = alike(before, normal, old, wide) / (1.0 + away * away);
+        sum.light += old.light * share;
+        sum.lean += old.lean * share;
+        sum.many += old.many * share;
+        sum.near += old.near * share;
+        all_ += share;
+      }
+    }
+    if (all_ > 0.002) {
       sum.light /= all_;
       sum.lean /= all_;
       sum.near /= all_;

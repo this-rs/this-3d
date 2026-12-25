@@ -10,8 +10,11 @@ import {fileURLToPath} from 'node:url';
 const DEEPEST = 12, TIMES = 2;
 /** Where a binding may begin. */
 const APART = 256;
-/** How many tiles the screen is cut in for the light that goes on, at the most: eight pixels wide where 1920 × 1080 are drawn. */
-const WAYS = 40000;
+/**
+ * In how many tiles the screen is cut for the light that goes on, as near as whole pixels allow: each is seven pixels wide where 1920 × 1080
+ * are drawn, and four where 1280 × 720 are.
+ */
+const WAYS = 46000;
 
 const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
   ['clusters', 'clusters'], ['clusters, later', 'clusters']];

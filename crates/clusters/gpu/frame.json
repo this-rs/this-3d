@@ -1,7 +1,7 @@
 {
  "edition": 1,
  "apart": 256,
- "ways": 40000,
+ "ways": 46000,
  "deepest": 12,
  "lists": {"nodes, even steps":"nodes","nodes, odd steps":"nodes","nodes, later":"nodes","clusters":"clusters","clusters, later":"clusters"},
  "drawn": {"drawn":"visible","drawn, later":"visible"},
