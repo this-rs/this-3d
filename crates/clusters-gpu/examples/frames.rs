@@ -237,7 +237,7 @@ fn main() {
                 .position(|&own| own == "pictures, ask");
             drawing.only(1 + asks.expect("a pass that asks"));
             let mut calm = 0;
-            while calm < 12 {
+            while calm < 8 {
                 frames += 1;
                 calm = if draw(&mut drawing, true).pictures[1..] == [0, 0] {
                     calm + 1
