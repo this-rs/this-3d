@@ -1,6 +1,7 @@
-//! Bounded static geometry editing. Faces index topological positions; UVs are
-//! per corner, so texture seams do not split topology. No skin, morph, or
-//! collider data are consumed or produced.
+//! Bounded geometry editing. Faces index topological positions; UVs are per
+//! corner, so texture seams do not split topology. What a figure's points carry,
+//! the weights of its bones and the displacements of its shapes, goes with them
+//! ([`poly::attrs`]). No collider data are consumed or produced.
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Point = [f64; 3];
@@ -233,7 +234,15 @@ fn midpoint<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
 /// One midpoint is allocated per topological edge, with independent UVs on
 /// either face. This is linear refinement, not Loop smoothing.
 pub fn subdivide(mesh: &Mesh, levels: u32, limits: Limits) -> Result<Mesh, Error> {
-    refine(mesh, levels, limits, None).map(|(mesh, _)| mesh)
+    refine(
+        mesh,
+        levels,
+        limits,
+        Scheme::Middle,
+        BTreeSet::new(),
+        |_| (),
+    )
+    .map(|(mesh, _)| mesh)
 }
 
 /// Loop geometry refinement. Open borders are implicit creases. Explicit
@@ -253,7 +262,7 @@ pub fn subdivide_loop(
     if edges.len() != creases.len() {
         return Err(Error::InvalidCrease);
     }
-    let (mesh, creases) = refine(mesh, levels, limits, Some(edges))?;
+    let (mesh, creases) = refine(mesh, levels, limits, Scheme::Loop, edges, |_| ())?;
     Ok(LoopResult {
         mesh,
         creases: creases.into_iter().map(|(a, b)| [a, b]).collect(),
@@ -266,20 +275,61 @@ pub struct LoopResult {
     pub creases: Vec<[u32; 2]>,
 }
 
-fn refine(
+/// Where a refinement puts its points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scheme {
+    /// Old points stay, new ones are in the middle of their edge.
+    Middle,
+    /// All are smoothed, but across creases and open borders.
+    Loop,
+}
+
+/// One level of a refinement: what each of its points takes from those before it, first the ones that were there and then one
+/// for each edge in canonical order.
+pub(crate) struct Level<'a> {
+    edges: &'a BTreeMap<Key, Edge>,
+    scheme: Scheme,
+    sharp: &'a BTreeSet<Key>,
+}
+
+impl poly::attrs::Rule for Level<'_> {
+    fn carry<const N: usize>(&self, values: &[[f64; N]]) -> Vec<[f64; N]> {
+        let mut out = match self.scheme {
+            Scheme::Loop => loop_vertices(values, self.edges, self.sharp),
+            Scheme::Middle => values.to_vec(),
+        };
+        out.reserve_exact(self.edges.len());
+        for (&(a, b), edge) in self.edges {
+            let [left, right] = [a, b].map(|i| values[i as usize]);
+            out.push(match (self.scheme, edge.second_opposite) {
+                (Scheme::Loop, Some(d)) if !self.sharp.contains(&(a, b)) => {
+                    let [c, d] = [edge.opposite, d].map(|i| values[i as usize]);
+                    std::array::from_fn(|i| {
+                        (left[i] + right[i]) * (3.0 / 8.0) + (c[i] + d[i]) * (1.0 / 8.0)
+                    })
+                }
+                _ => midpoint(left, right),
+            });
+        }
+        out
+    }
+}
+
+/// Cuts each triangle in four, `levels` times. Sharp edges are cut in two that are sharp. `each` is told the rule of every level,
+/// for whatever else the points carry.
+pub(crate) fn refine(
     mesh: &Mesh,
     levels: u32,
     limits: Limits,
-    mut sharp: Option<BTreeSet<Key>>,
+    scheme: Scheme,
+    mut sharp: BTreeSet<Key>,
+    mut each: impl FnMut(&Level),
 ) -> Result<(Mesh, BTreeSet<Key>), Error> {
     if levels > MAX_LEVELS {
         return Err(Error::Budget);
     }
     let mut edges = topology(mesh, limits)?;
-    if sharp
-        .as_ref()
-        .is_some_and(|creases| creases.iter().any(|e| !edges.contains_key(e)))
-    {
+    if sharp.iter().any(|e| !edges.contains_key(e)) {
         return Err(Error::InvalidCrease);
     }
     let (mut vertices, mut count_edges, mut faces) =
@@ -296,39 +346,22 @@ fn refine(
     let mut out = mesh.clone();
     for level in 0..levels {
         let mut ids = BTreeMap::new();
-        let before = sharp.as_ref().map(|creases| {
-            let smoothed = loop_vertices(&out.positions, &edges, creases);
-            std::mem::replace(&mut out.positions, smoothed)
-        });
         let mut children = BTreeSet::new();
-        out.positions.reserve(edges.len());
-        for (&(a, b), edge) in &edges {
-            let id = out.positions.len() as u32;
+        for (id, &(a, b)) in (out.positions.len() as u32..).zip(edges.keys()) {
             ids.insert((a, b), id);
-            let input = before.as_deref().unwrap_or(&out.positions);
-            let (left, right) = (input[a as usize], input[b as usize]);
-            let explicit = sharp
-                .as_ref()
-                .is_some_and(|creases| creases.contains(&(a, b)));
-            if explicit {
+            if sharp.contains(&(a, b)) {
                 children.insert(key(a, id));
                 children.insert(key(b, id));
             }
-            let point = match (before.is_some(), edge.second_opposite) {
-                (true, Some(d)) if !explicit => {
-                    let c = input[edge.opposite as usize];
-                    let d = input[d as usize];
-                    std::array::from_fn(|i| {
-                        (left[i] + right[i]) * (3.0 / 8.0) + (c[i] + d[i]) * (1.0 / 8.0)
-                    })
-                }
-                _ => midpoint(left, right),
-            };
-            out.positions.push(point);
         }
-        if sharp.is_some() {
-            sharp = Some(children);
-        }
+        let rule = Level {
+            edges: &edges,
+            scheme,
+            sharp: &sharp,
+        };
+        each(&rule);
+        out.positions = poly::attrs::Rule::carry(&rule, &out.positions);
+        sharp = children;
         let mut next = Vec::with_capacity(out.faces.len() * 4);
         for face in &out.faces {
             let [a, b, c] = face.vertices;
@@ -356,22 +389,28 @@ fn refine(
             validate(&out, limits)?;
         }
     }
-    Ok((out, sharp.unwrap_or_default()))
+    Ok((out, sharp))
 }
 
-fn loop_vertices(
-    positions: &[Point],
+fn loop_vertices<const N: usize>(
+    positions: &[[f64; N]],
     edges: &BTreeMap<Key, Edge>,
     creases: &BTreeSet<Key>,
-) -> Vec<Point> {
-    #[derive(Default, Clone, Copy)]
-    struct Ring {
-        sum: Point,
-        sharp_sum: Point,
+) -> Vec<[f64; N]> {
+    #[derive(Clone, Copy)]
+    struct Ring<const N: usize> {
+        sum: [f64; N],
+        sharp_sum: [f64; N],
         count: usize,
         sharp_count: usize,
     }
-    let mut rings = vec![Ring::default(); positions.len()];
+    let alone = Ring {
+        sum: [0.0; N],
+        sharp_sum: [0.0; N],
+        count: 0,
+        sharp_count: 0,
+    };
+    let mut rings = vec![alone; positions.len()];
     for (&(a, b), edge) in edges {
         let sharp = edge.second_opposite.is_none() || creases.contains(&(a, b));
         for (center, adjacent) in [(a, b), (b, a)] {

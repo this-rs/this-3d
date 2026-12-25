@@ -7,7 +7,7 @@
 // out, no file and no network.
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {ASSET_LIMITS} from '../src/asset-catalog.js';
-import {plain,readGlb,writeGlb} from './glb-file.js';
+import {ELEMENTS,gatherGlb,numbersOf,plain,readGlb,writeGlb} from './glb-file.js';
 export const GLB_EXPAND_FORMAT='this.glb-expand/1';
 /** The extensions that are gone from the result. Any other is carried through, and refused at admission. */
 export const GLB_EXPANDED=Object.freeze(['EXT_meshopt_compression','KHR_meshopt_compression','KHR_mesh_quantization','KHR_texture_transform']);
@@ -44,21 +44,6 @@ function plan(json,binary,limit){
   });
 }
 
-const READ={5120:['getInt8',1,127],5121:['getUint8',1,255],5122:['getInt16',2,32767],5123:['getUint16',2,65535],5126:['getFloat32',4]};
-const ELEMENTS={SCALAR:1,VEC2:2,VEC3:3,VEC4:4};
-/** The numbers of an accessor, as glTF says a normalized integer stands for a fraction. `claim` hears of their size first. */
-function numbers(accessor,view,claim){
-  const [read,size,whole]=READ[accessor.componentType]??fail('accessor component'), width=ELEMENTS[accessor.type]??fail('accessor type');
-  const {byteOffset=0,count,normalized=false}=accessor, stride=view.stride??size*width;
-  if(accessor.sparse!==undefined||(normalized&&!whole)||!int(byteOffset,0,view.data.length)||!int(count,1,view.data.length)||stride<size*width||byteOffset+(count-1)*stride+size*width>view.data.length)fail('accessor outside its view');
-  claim(4*count*width);
-  const data=new DataView(view.data.buffer,view.data.byteOffset,view.data.byteLength), out=new Float32Array(count*width);
-  for(let i=0;i<count;i++)for(let k=0;k<width;k++){
-    const value=data[read](byteOffset+i*stride+k*size,true);
-    out[i*width+k]=normalized?Math.max(value/whole,-1):value;
-  }
-  return out;
-}
 const unit=(values,width,length)=>{
   for(let i=0;i<values.length;i+=width){
     const norm=Math.hypot(...values.subarray(i,i+length));
@@ -130,7 +115,7 @@ export async function expandGlb(bytes,{decodedBytes=ASSET_LIMITS.decodedBytes,de
     const key=[index,length,stretch].join('/');
     if(!rewrites.has(key)){
       const claim=bytes=>{room-=bytes;if(room<0)fail(`the file expands to more than ${decodedBytes} bytes`);};
-      const values=numbers(accessor,item(views,accessor.bufferView,'accessor view'),claim), width=ELEMENTS[accessor.type];
+      const values=numbersOf(accessor,item(views,accessor.bufferView,'accessor view'),fail,claim), width=ELEMENTS[accessor.type];
       if(length)unit(values,width,length);
       if(stretch)for(let i=0;i<values.length;i++)values[i]=stretch[i%2]+values[i]*stretch[2+i%2];
       const bound=pick=>Array.from({length:width},(_,k)=>{let best=values[k];for(let i=k;i<values.length;i+=width)best=pick(best,values[i]);return best;});
@@ -168,41 +153,14 @@ export async function expandGlb(bytes,{decodedBytes=ASSET_LIMITS.decodedBytes,de
 
   /** Only what is still used is written, each view after the one before it. */
   async function assemble(){
-    const out={...json,buffers:[],bufferViews:[],accessors:[],...(json.materials?{materials:materials.map(flatten)}:{}),meshes,...(json.animations?{animations}:{})};
-    const all=[...accessors,...written], kept=new Map(), placed=new Map(), parts=[];
-    let size=0;
-    const place=index=>{
-      if(!placed.has(index)){
-        const {data,stride,target=json.bufferViews[index]?.target}=item(views,index,'view index');
-        placed.set(index,out.bufferViews.length);
-        out.bufferViews.push({buffer:0,byteOffset:size,byteLength:data.length,...(stride===undefined?{}:{byteStride:stride}),...(target===undefined?{}:{target})});
-        parts.push([size,data]);size+=(data.length+3)&~3;
-      }
-      return placed.get(index);
-    };
-    const keep=index=>{
-      if(!kept.has(index)){
-        const accessor=item(all,index,'accessor index');
-        kept.set(index,out.accessors.length);
-        out.accessors.push({...accessor,...(accessor.bufferView===undefined?{}:{bufferView:place(accessor.bufferView)})});
-      }
-      return kept.get(index);
-    };
-    const over=object=>Object.fromEntries(Object.entries(object).map(([name,index])=>[name,keep(index)]));
-    out.meshes=meshes.map(mesh=>({...mesh,primitives:mesh.primitives.map(primitive=>({...primitive,attributes:over(primitive.attributes),
-      ...(primitive.indices===undefined?{}:{indices:keep(primitive.indices)}),...(primitive.targets?{targets:primitive.targets.map(over)}:{})}))}));
-    if(json.skins)out.skins=list(json.skins,'skins').map(skin=>({...skin,...(skin.inverseBindMatrices===undefined?{}:{inverseBindMatrices:keep(skin.inverseBindMatrices)})}));
-    if(json.animations)out.animations=animations.map(animation=>({...animation,samplers:animation.samplers.map(sampler=>({...sampler,input:keep(sampler.input),output:keep(sampler.output)}))}));
-    if(json.images)out.images=list(json.images,'images').map(image=>({...image,...(image.bufferView===undefined?{}:{bufferView:place(image.bufferView)})}));
+    const {document:out,binary}=gatherGlb({...json,buffers:[],bufferViews:[],accessors:[],...(json.materials?{materials:materials.map(flatten)}:{}),meshes,...(json.animations?{animations}:{})},
+      views.map(({data,stride,target},index)=>({data,stride,target:target??json.bufferViews[index]?.target})),[...accessors,...written],fail);
     for(const name of ['extensionsUsed','extensionsRequired']){
       const left=(Array.isArray(json[name])?json[name]:[]).filter(extension=>!GLB_EXPANDED.includes(extension));
       if(left.length)out[name]=left;else delete out[name];
     }
     const digest=await crypto.subtle.digest('SHA-256',bytes), sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
     out.extras={...json.extras,'this.expand':{format:GLB_EXPAND_FORMAT,removed,sha256}};
-    out.buffers=[{byteLength:size}];
-    const packed=new Uint8Array(size);
-    for(const [offset,data] of parts)packed.set(data,offset);
-    return writeGlb(out,packed);
+    return writeGlb(out,binary);
   }
 }

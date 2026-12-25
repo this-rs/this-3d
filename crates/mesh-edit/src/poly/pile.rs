@@ -302,8 +302,10 @@ pub const OPERATIONS: &[(&str, &str, &[&str], &str)] = &[
 ];
 
 /// Les opérations qui gardent l'indexation des sommets et des faces : les attributs (couleurs,
-/// groupes, normales figées) leur survivent, à condition que les comptes n'aient pas changé.
-/// Les autres les abandonnent (le journal le dit) : peins et fixe les normales en fin de pile.
+/// groupes, formes, normales figées) leur survivent, à condition que les comptes n'aient pas changé.
+/// `subdivide` donne aux sommets nouveaux ce que sa règle leur donne pour place, et n'abandonne que
+/// les normales figées. Les autres abandonnent tout (le journal le dit) : `transfer` le rend à la
+/// surface refaite ; fixe les normales en fin de pile.
 pub const CONSERVENT: &[&str] = &[
     "transform",
     "crease",
@@ -325,6 +327,7 @@ pub const CONSERVENT: &[&str] = &[
     "shrinkwrap",
     "symmetry",
     "symmetrize",
+    "transfer",
 ];
 
 /// Toutes les opérations de la pile : celles de `modelage` puis celles ajoutées par le moteur.
@@ -351,6 +354,8 @@ pub(crate) struct Contexte {
     pub(crate) etiquettes: BTreeMap<String, u32>,
     pub(crate) profondeur: usize,
     pub(crate) symmetry: crate::poly::symmetry::Symmetry,
+    /// Le maillage tel qu'il était avant la dernière opération qui a fait perdre leurs attributs à ses sommets, quand un `transfer` suit.
+    pub(crate) porteur: Option<Maillage>,
 }
 
 /// Applique la pile à `depart`. Tout ou rien : la première erreur arrête et dit son rang.
@@ -400,6 +405,7 @@ pub(crate) fn jouer_la_pile(
         etiquettes: BTreeMap::new(),
         profondeur,
         symmetry: Default::default(),
+        porteur: None,
     };
     let mut journal = Vec::with_capacity(ops.len());
     if ops.is_empty() {
@@ -408,6 +414,9 @@ pub(crate) fn jouer_la_pile(
             "ops : la pile est vide — au moins une opération",
         ));
     }
+    let dernier_report = ops
+        .iter()
+        .rposition(|op| op.get("op").and_then(Value::as_str) == Some("transfer"));
     for (rang, op) in ops.iter().enumerate() {
         let nom = op
             .get("op")
@@ -419,14 +428,24 @@ pub(crate) fn jouer_la_pile(
             motif: format!("ops[{rang}] — {}", e.motif),
         };
         let (sommets, faces) = (m.positions.len(), m.faces.len());
+        let garde = CONSERVENT.contains(&nom.as_str());
+        let (figees, porte) = (m.attrs.normals.is_some(), !m.attrs.of_points_is_empty());
+        let avant = (porte && !garde && nom != "subdivide" && Some(rang) < dernier_report)
+            .then(|| m.clone());
         let mut fait = jouer(&mut m, op, &mut ctx).map_err(situer)?;
-        if !m.attrs.is_empty()
-            && !(CONSERVENT.contains(&nom.as_str())
-                && (sommets, faces) == (m.positions.len(), m.faces.len()))
+        if nom == "subdivide" {
+            if figees {
+                fait.push_str(" (normales figées abandonnées : l'indexation a changé)");
+            }
+        } else if !m.attrs.is_empty()
+            && !(garde && (sommets, faces) == (m.positions.len(), m.faces.len()))
         {
             m.attrs = Default::default();
+            if avant.is_some() {
+                ctx.porteur = avant;
+            }
             fait.push_str(
-                " (couleurs, groupes et normales figées abandonnés : l'indexation a changé)",
+                " (couleurs, groupes, formes et normales figées abandonnés : l'indexation a changé)",
             );
         }
         m.dans(plafonds).map_err(|e| situer(Erreur { code: e.code, motif: format!("{nom} : {} — allège (moins de segments, moins de niveaux, {{op: \"decimate\"}})", e.motif) }))?;
@@ -570,18 +589,20 @@ fn jouer(m: &mut Maillage, op: &Value, ctx: &mut Contexte) -> Res<String> {
                     .map(|(p, _)| *p),
             );
             let pivot = a.vec3("pivot", Some(geo::entre(min, max, 0.5)))?;
+            let place = |d: geo::V| {
+                geo::tourner(
+                    [d[0] * echelle[0], d[1] * echelle[1], d[2] * echelle[2]],
+                    tour,
+                )
+            };
             for (p, _) in m.positions.iter_mut().zip(&sel).filter(|(_, s)| **s) {
-                let d = geo::moins(*p, pivot);
-                *p = geo::plus(
-                    geo::plus(
-                        pivot,
-                        geo::tourner(
-                            [d[0] * echelle[0], d[1] * echelle[1], d[2] * echelle[2]],
-                            tour,
-                        ),
-                    ),
-                    deplace,
-                );
+                *p = geo::plus(geo::plus(pivot, place(geo::moins(*p, pivot))), deplace);
+            }
+            // Un déplacement tourne et grandit avec ce qu'il déplace.
+            for forme in m.attrs.shapes.values_mut() {
+                for (d, _) in forme.iter_mut().zip(&sel).filter(|(_, s)| **s) {
+                    *d = place(*d);
+                }
             }
             if echelle.iter().filter(|x| **x < 0.0).count() % 2 == 1 {
                 // Une échelle négative sur un nombre impair d'axes retourne les faces : on les remet.

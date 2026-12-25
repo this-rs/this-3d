@@ -1,5 +1,5 @@
 //! Les opérations de pile ajoutées par le moteur à celles de `modelage` : sculpture, peinture de
-//! sommets, normales, couteau, shrinkwrap, remaillage, retopologie, symétrie globale.
+//! sommets, normales, couteau, shrinkwrap, remaillage, retopologie, symétrie globale, report d'attributs.
 
 use crate::poly::args::Args;
 use crate::poly::geo;
@@ -9,6 +9,7 @@ use crate::poly::sculpt::{self, Brush, Falloff, Kind, PaintMode};
 use crate::poly::selection::Vue;
 use crate::poly::shrinkwrap::{self, Mode, Surface};
 use crate::poly::symmetry::{self, Symmetry};
+use crate::poly::transfer::Transfer;
 use crate::poly::{Code, DERNIER, Erreur, Maillage, Res, knife, remesh};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -117,6 +118,12 @@ pub const NEW_OPS: &[(&str, &str, &[&str], &str)] = &[
         "surface",
         &["axis", "at", "keep", "tolerance"],
         "rend le maillage exactement symétrique sans changer la topologie : les sommets du côté keep (positive | negative) imposent leur image à leur vis-à-vis à tolerance près",
+    ),
+    (
+        "transfer",
+        "surface",
+        &["max_distance"],
+        "rend aux sommets ce que ceux de la surface portaient (couleurs, groupes, formes) avant que la pile ne la refasse (decimate, remesh, retopo, boolean…) : chacun d'après l'endroit le plus proche de celle d'avant, regardé du même côté ; max_distance (mètres) : refuse si un sommet en est plus loin",
     ),
 ];
 
@@ -487,6 +494,43 @@ pub(crate) fn jouer(
                 a.nombre("factor", Some(1.0), 0.0, 1.0)?,
             )?;
             format!("{n} sommets collés")
+        }
+        "transfer" => {
+            let before = ctx.porteur.take().ok_or_else(|| {
+                refuse(
+                    nom,
+                    "rien à rendre : aucune opération de cette pile n'a refait une surface dont les sommets portaient quelque chose",
+                )
+            })?;
+            let most = a.nombre(
+                "max_distance",
+                Some(crate::poly::BORNE),
+                0.0,
+                crate::poly::BORNE,
+            )?;
+            let rule = Transfer::between(&before, m);
+            if rule.farthest > most {
+                return Err(refuse(
+                    nom,
+                    format!(
+                        "un sommet est à {} m de la surface d'avant, max_distance vaut {most}",
+                        rule.farthest
+                    ),
+                ));
+            }
+            // Ce qui a été peint depuis reste.
+            let mut attrs = before.attrs.carried(&rule);
+            let since = std::mem::take(&mut m.attrs);
+            attrs.colors = since.colors.or(attrs.colors);
+            attrs.groups.extend(since.groups);
+            attrs.shapes.extend(since.shapes);
+            attrs.normals = since.normals;
+            m.attrs = attrs;
+            format!(
+                "{} sommets, le plus loin à {:.3} mm de la surface d'avant",
+                m.positions.len(),
+                rule.farthest * 1000.0
+            )
         }
         "remesh" => {
             let (before, v0) = (m.faces.len(), m.positions.len());

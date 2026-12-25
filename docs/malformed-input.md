@@ -5,23 +5,25 @@ may be cut, damaged, or written by somebody who read another page. The engine ta
 says what is wrong with it, before anything of it is used. It does not stumble over it,
 wait for it, write into it, or go on with half of it.
 
-`cd web && node --test test/malformed-input.test.mjs` holds it to that, for 24 kinds of
-document and 9 of bytes: scenes and worlds, checkpoints, journals and what a world lets be
+`cd web && node --test test/malformed-input.test.mjs` holds it to that, for 33 kinds of
+document and 10 of bytes: scenes and worlds, checkpoints, journals and what a world lets be
 seen, the records of a catalogue, compositions, edits, cinematics, graphs of poses, stories,
-ropes, films, lakes, cloths and tanks, bindings and what a device sends, sounds, letters,
-where one may walk; models, tiles of ground, packs of levels, messages in both codecs.
+ropes, films, lakes, sand, cloths and tanks, bindings and what a device sends, sounds, letters,
+where one may walk, trials, meshes and figures with their strokes; models, tiles of ground,
+packs of levels, messages in both codecs.
 
 - Each has one thing in it lost, turned into another, or out of all proportion: a list of five
   thousand, lists in one another a hundred thousand deep, 10³⁰⁸, a name of 200,000 letters,
   `__proto__`, a number that is none. Bytes are cut, stretched, flipped, moved. From a seed:
-  what goes wrong once can be drawn again (`web/support/hostile.mjs`).
+  what goes wrong once can be drawn again (`web/support/hostile.mjs`). The list without an end
+  is besides put in twelve places of each, whatever the seed.
 - It is taken, or refused with an error whose words are the engine's. *Cannot read properties
   of undefined* is the code going astray, and fails the test; so does one that lasts three
   seconds, and a document that somebody wrote into.
 - Then the same document as it was is taken again.
 
-Every run has 160 of each, 320 for bytes. `HOSTILE=3000` has twenty times that: 119,250 in a
-minute on 24 December 2026, 16,183 of them taken and 103,067 refused. Two worlds that are coupled
+Every run has 160 of each, 320 for bytes. `HOSTILE=3000` has twenty times that: 150,750 in a
+minute on 24 December 2026, 25,669 of them taken and 125,081 refused. Two worlds that are coupled
 were not among them: they need a module built from Rust, which the runs of CI have.
 
 ## What it found
@@ -36,6 +38,14 @@ were not among them: they need a module built from Rust, which the runs of CI ha
 - An actor without a size could be put in a `PhysicsWorld`; a clip that moves nothing could
   be approved; a batch of edits nested without end was refused with the words of the
   JavaScript engine.
+
+- **The witness wrote in its own list without an end.** The first case that went into it left it
+  short for all that came after, and the run said that nothing stumbles. Nobody writes in it
+  now, and it found five that did: a journal, compositions, a story, a trial that was kept, the
+  effects of a scene. They were copied, or named in a refusal, before anybody had looked how
+  deep they go.
+- What edits a mesh was not among the kinds. A face that is none, an edge that is no pair or a
+  part of number 10³⁰⁸ were refused in the words of JavaScript.
 
 ## Limits
 

@@ -27,6 +27,8 @@ export interface SculptOptions {
   readonly limits?: MeshEditOptions['limits'];
   /** How many strokes are taken back from what is held; beyond, those that stay are made again. Default 8. */
   readonly keep?: number;
+  /** What a level is a file of, where it is no still mesh: `document => figure.with({name: document}).bytes` of `openFigure`. */
+  readonly cook?: (document: MeshEditDocument) => Uint8Array | readonly Uint8Array[] | Promise<Uint8Array | readonly Uint8Array[]>;
 }
 export interface Sculpt {
   readonly levels: {cuts: number; triangles: number}[];
@@ -43,7 +45,7 @@ export interface Sculpt {
   journal(): SculptJournal;
   /** A level as the editor has it. */
   document(level?: number): MeshEditDocument;
-  /** A level as GLBs of the asset catalogue: one, or parts in the order of its faces where one would be too large. */
+  /** A level as GLBs of the asset catalogue: one, or parts in the order of its faces where one would be too large; or what `cook` made. */
   cook(level?: number): Promise<{bytes: Uint8Array; sha256: string}[]>;
 }
 /**

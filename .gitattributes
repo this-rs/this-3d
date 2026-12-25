@@ -2,3 +2,4 @@
 # intentionally remain unmarked.
 /package.json linguist-generated=true
 /web/src/checkpoint-producer-generated.js linguist-generated=true
+web/src/virtual-geometry-program.js -diff linguist-generated

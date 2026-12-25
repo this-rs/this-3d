@@ -41,8 +41,8 @@ test('the engine imports neither the cast, nor the story, nor a store, a harness
   const imports=file=>[...readFileSync(new URL(file,sources),'utf8').matchAll(/(?:^|\n)\s*(?:import|export)[^'"\n]*from\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g)].map(match=>match[1]??match[2]);
   const files=readdirSync(sources).filter(name=>name.endsWith('.js'));
   const graph=new Map(files.map(file=>[file,imports(file)]));
-  // The two modules of this lot depend on almost nothing.
-  deepEqual([graph.get('narrative.js'),graph.get('incarnation.js'),graph.get('embodiment.js')],[[],['./decision-scheduler.js'],[]]);
+  // The modules of this lot depend on almost nothing: how a document is copied, which depends on nothing, and who decides when.
+  deepEqual(['narrative.js','detached.js','incarnation.js','embodiment.js'].map(file=>graph.get(file)),[['./detached.js'],[],['./decision-scheduler.js'],[]]);
   // Nothing in the package names a database, a harness or a model provider as a dependency.
   const bare=[...new Set([...graph.values()].flat().filter(specifier=>!specifier.startsWith('.')))].sort();
   deepEqual(bare.filter(specifier=>/obrain|harness|llm|openai|anthropic|ollama/i.test(specifier)),[]);

@@ -229,6 +229,10 @@
       "types": "./authoring/sculpt.d.ts",
       "import": "./authoring/sculpt.js"
     },
+    "./figure-asset": {
+      "types": "./authoring/figure-asset.d.ts",
+      "import": "./authoring/figure-asset.js"
+    },
     "./assets/three": {
       "types": "./src/asset-three.d.ts",
       "import": "./src/asset-three.js"
@@ -372,6 +376,10 @@
     "./optics": {
       "types": "./src/optics.d.ts",
       "import": "./src/optics.js"
+    },
+    "./virtual-geometry": {
+      "types": "./src/virtual-geometry.d.ts",
+      "import": "./src/virtual-geometry.js"
     },
     "./optics/three": {
       "types": "./src/optics-three.d.ts",

@@ -67,8 +67,9 @@ export async function runPairedExperiment(config,{capture=false,signal}={}){
 // Reapply accepted inputs, not policy calls. Checks tick, intent receipts
 // and observable final state; it does not claim semantic equivalence between builds.
 export async function replayTrial(source,trial,{signal,assetCatalog}={}){
+  trial=detached(trial,'trial');
   if(trial?.format!==TRIAL_FORMAT||!unsigned(trial.seed)||!Array.isArray(trial.trace)||
-      trial.trace.length!==trial.ticks||trial.trace.length>MAX_EPISODE)throw new TypeError('Invalid captured trial');
+      trial.trace.length!==trial.ticks||trial.trace.length>MAX_EPISODE||!trial.trace.every(entry=>Array.isArray(entry?.commands)))throw new TypeError('Invalid captured trial');
   const world=await createWorld({...detached(source,'world document'),seed:trial.seed},{journalLimit:0,assetCatalog});
   try{
     for(const entry of trial.trace){
