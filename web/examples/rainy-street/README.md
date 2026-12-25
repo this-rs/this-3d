@@ -1,6 +1,15 @@
 # Rainy street
 
-A stopped driver and a low curbside camera share one Three.js street. From the
+A stopped driver and a low curbside camera share one Three.js street. Both
+pictures show the scene at 1.335 seconds. Click either picture to enlarge it.
+
+![A pedestrian under an umbrella and headlamps reflected on the road](./trottoir.jpg)
+
+![The same moment through the driver's wet windshield](./habitacle.jpg)
+
+## Run the scene
+
+From the
 `web` directory, install the project dependencies with `npm ci`. Serve that directory
 and open `/examples/rainy-street/`, or build a single standalone page with
 
@@ -20,7 +29,13 @@ expects `carrefour.mp4`, `carrefour.jpg`, and `trottoir.jpg` next to the HTML an
 offers video playback independently of WebGL. Use `--dual` in place of
 `--gallery` to include a second synchronised video named `trottoir.mp4`.
 Changing angles keeps the playback position, speed and pause state.
-The standalone build without either flag only needs the HTML file.
+The standalone build without either video flag only needs the HTML file.
+It includes both JPEGs so the scene stays visible with scripting disabled or
+WebGL unavailable. Pass `--stills` to open on the two photographs and wait
+for **Explorer en 3D** before allocating GPU resources. Select **Voir les photos**
+to return to them. To refresh both checked-in photographs from the renderer, run
+`node examples/rainy-street/capture.mjs examples/rainy-street --previews` from
+`web`. This command also works if neither JPEG exists yet.
 
 Scrub the timeline to pause. Switch cameras at 1.34 s to see the passing car's
 reflection and tyre spray from the curb. Move to 4.65 s to inspect the road
@@ -61,6 +76,10 @@ ffmpeg -framerate 24 -i frames/%03d.jpg -vf "scale=in_range=full:out_range=tv:in
 - Geometry, paint, displays and signage are generated locally. A reflected pass of
   the street, cars and lights supplies wet-road reflections. The pavement shader
   approximates roughness, puddle ripples, moving highlights and contact shadows.
+  For the lead car and the oncoming lane, a GGX highlight uses the actual
+  lamp position, local road slope and view direction. Its contribution fades
+  in deeper puddles where the planar reflection already carries the light.
+  The shader approximates each lamp by a source with a 7 cm effective radius.
   Tyre spray follows repeatable trajectories with gravity and linear drag.
   Fine mist slows faster than larger drops. The emitter follows wheel position
   and speed. Two projected headlights have an asymmetric dipped-beam cutoff,

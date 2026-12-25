@@ -59,6 +59,10 @@ test('rainy street: offline build needs no video or remote scripts',()=>{
   const html=buildStreet();
   doesNotMatch(html,/<script[^>]+(?:src=|type="importmap")|<video[^>]+src=/i);
   match(html,/<canvas /);
+  equal((html.match(/<img src="data:image\/jpeg;base64,/g)??[]).length,2);
+  doesNotMatch(html,/<img src="[^"]+\.jpg"/);
+  match(buildStreet({stills:true}),/<body data-stills>/);
+  doesNotMatch(buildStreet({capture:true}),/<img src=/);
   const single=buildStreet({gallery:true});
   match(single,/<video[^>]+src="carrefour.mp4"/);
   doesNotMatch(single,/<video[^>]+src="trottoir.mp4"/);

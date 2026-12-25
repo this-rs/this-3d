@@ -12,6 +12,40 @@ const canvas=$('canvas'),driverMovie=$('#movie'),curbMovie=$('#curbMovie');
 const exporting=window.offlineCapture;
 let movie=driverMovie;
 const hosted=movie.hasAttribute('src');
+const stage=$('figure'),photos=$('#stills');
+const startWithPhotos=document.body.hasAttribute('data-stills');
+const viewer=$('#viewer'),detail=$('#detail'),still=$('#detail img');
+function zoom(x=.5,y=.5){
+  const enlarged=detail.classList.toggle('zoom');
+  if(enlarged)still.style.width=still.naturalWidth+'px';
+  else still.style.removeProperty('width');
+  $('#zoom').textContent=enlarged?'Vue entière':'Zoom 1:1';
+  if(enlarged)detail.scrollTo(still.width*x-detail.clientWidth/2,still.height*y-detail.clientHeight/2);
+}
+$('#zoom').onclick=()=>zoom();
+still.onclick=e=>zoom(e.offsetX/still.width,e.offsetY/still.height);
+$('#close').onclick=()=>viewer.close();
+viewer.onclose=()=>{
+  if(detail.classList.contains('zoom'))zoom();
+  still.removeAttribute('src');$('#save').removeAttribute('href');
+};
+for(const button of photos.querySelectorAll('button')){
+  button.disabled=false;
+  button.onclick=()=>{
+    const img=button.querySelector('img');
+    still.src=$('#save').href=img.src;
+    $('#save').download=button.dataset.file;
+    $('#caption').textContent=button.nextElementSibling.textContent;
+    $('#save').hidden=$('#zoom').hidden=detail.hidden=false;
+    viewer.showModal();
+  };
+}
+function showPhotos(){
+  stage.hidden=$('#back').hidden=$('#media').hidden=$('#controls').hidden=$('#photo').hidden=true;
+  photos.hidden=false;
+  $('#live').hidden=!$('#info').hidden;
+  $('#description').textContent='Deux vues de la scène Three.js';
+}
 function run(){
  const w=exporting||Math.min(innerWidth<740?800:1184,Math.max(640,Math.round(innerWidth*devicePixelRatio/16)*16)),h=w*9/16;
  const gl=new T.WebGLRenderer({canvas,preserveDrawingBuffer:!!exporting});
@@ -142,19 +176,6 @@ function run(){
    cachedTime=-1;
    glassValid=false;
  }
- const viewer=$('#viewer'),detail=$('#detail'),still=$('#detail img');
- function zoom(x=.5,y=.5){
-   const enlarged=detail.classList.toggle('zoom');
-   $('#zoom').textContent=enlarged?'Vue entière':'Zoom 1:1';
-   if(enlarged)detail.scrollTo(still.width*x-detail.clientWidth/2,still.height*y-detail.clientHeight/2);
- }
- $('#zoom').onclick=()=>zoom();
- still.onclick=e=>zoom(e.offsetX/still.width,e.offsetY/still.height);
- $('#close').onclick=()=>viewer.close();
- viewer.onclose=()=>{
-   if(detail.classList.contains('zoom'))zoom();
-   still.removeAttribute('src');$('#save').removeAttribute('href');
- };
  $('#photo').onclick=async()=>{
    play(false);
    const t=cachedTime;
@@ -186,15 +207,17 @@ function run(){
    movie.pause();movie.hidden=true;
    if(curbMovie && outside!==(movie===curbMovie))cameraMode(movie===curbMovie);
    $('#media').hidden=true;
-   $('#loading').hidden=$('#live').hidden=true;
-   $('#controls').hidden=canvas.hidden=$('#photo').hidden=false;
-   $('#back').hidden=!hosted;
+   photos.hidden=$('#live').hidden=true;
+   stage.hidden=$('#controls').hidden=canvas.hidden=$('#photo').hidden=false;
+   $('#back').hidden=false;
+   $('#back').textContent=hosted?'Revoir la vidéo':'Voir les photos';
    $('#description').textContent='Three.js · Caméra interactive';
    const t=hosted?Math.min(duration,movie.currentTime):now;
    draw(t);play(!reduced);
  }
  $('#back').onclick=()=>{
    play(false);
+   if(!hosted){showPhotos();return}
    if(curbMovie)movie=outside?curbMovie:driverMovie;
    movie.currentTime=now;
    showVideo();
@@ -216,8 +239,8 @@ if(curbMovie)$('#angle').onclick=()=>{
  showVideo(!paused);
 };
 function showVideo(autoplay=!reduced){
- $('#back').hidden=$('#controls').hidden=canvas.hidden=$('#loading').hidden=$('#photo').hidden=true;
- movie.hidden=$('#media').hidden=false;
+ $('#back').hidden=$('#controls').hidden=canvas.hidden=photos.hidden=$('#photo').hidden=true;
+ stage.hidden=movie.hidden=$('#media').hidden=false;
  $('#live').hidden=!$('#info').hidden;
  $('#angle').hidden=!curbMovie;
  $('#angle').textContent=movie===driverMovie?'Vue trottoir':'Vue habitacle';
@@ -227,9 +250,9 @@ function showVideo(autoplay=!reduced){
 }
 function fail(e){
  console.warn(e);
- if(hosted)showVideo();
- $('#live').hidden=$('#loading').hidden=canvas.hidden=$('#controls').hidden=$('#photo').hidden=true;
  $('#info').hidden=false;
+ if(hosted&&!movie.error)showVideo();
+ else showPhotos();
 }
 async function load(){
  movie.pause();
@@ -245,5 +268,8 @@ async function load(){
 if(exporting)run();
 else if(hosted){
  showVideo();
+ $('#live').onclick=load;
+}else if(startWithPhotos){
+ showPhotos();
  $('#live').onclick=load;
 }else load();

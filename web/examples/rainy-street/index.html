@@ -8,7 +8,7 @@
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}
-:root{color-scheme:dark;--accent:#d2f3ad;--muted:#b3bebc;--line:#36403f;background:#101414;color:#f5f4eb;font:15px/1.45 system-ui,sans-serif}
+:root{color-scheme:dark;--accent:#d2f3ad;--muted:#b3bebc;--line:#36403f;background:#101414;color:#f5f4eb;font:1rem/1.45 system-ui,sans-serif}
 body,figure,h1,p{margin:0}
 main{width:min(94%,1500px);margin:auto;padding:16px 0 30px}
 header,footer,.row,.block,.brand,button,a,label{display:flex;align-items:center}
@@ -44,7 +44,13 @@ input[type=range]{width:150px}
 footer{margin-top:16px;border-top:1px solid var(--line);padding-top:10px;color:var(--muted);font-size:14px}
 footer .block{gap:18px}
 #info{padding:10px 0;color:#f4dfbb}
-#loading{position:absolute;inset:0;display:grid;place-items:center;background:#161c1d;color:var(--accent)}
+#stills{display:grid;gap:1.25rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
+#stills img{width:100%;height:auto;display:block;border-radius:9px}
+#stills p{margin:.5rem 0 0;color:var(--muted);font-size:.9375rem}
+#stills strong{font-weight:550;color:#f5f4eb;margin-right:.5rem}
+#stills button{width:100%;padding:0;border:0;background:#070909;cursor:zoom-in}
+#stills button:disabled{cursor:default}
+
 #angle{border-color:var(--line);color:#e2ffc5}
 #photo{background:var(--accent);border:0;color:#14260e}
 #viewer{width:min(97vw,1920px);max-width:97vw;max-height:97svh;background:#101414;border:1px solid var(--line);border-radius:10px;padding:0}
@@ -53,7 +59,7 @@ footer .block{gap:18px}
 #viewer a{color:var(--accent);font-weight:550;font-size:14px}
 #detail{overflow:auto;max-height:calc(97svh - 64px);overscroll-behavior:contain}
 #detail img{display:block;width:min(100%,calc((97svh - 64px)*16/9));margin:auto;cursor:zoom-in}
-#detail.zoom img{width:1920px;cursor:zoom-out}
+#detail.zoom img{cursor:zoom-out}
 #caption{font-size:14px;color:var(--muted)}
 @media(max-width:680px){
 #viewer button{padding:6px 9px;font-size:13px}
@@ -84,12 +90,18 @@ main{display:flex;flex-direction:column}figure{order:-1}header,footer,#controls{
 <button id="live" hidden><svg width="19" height="19" viewBox="0 0 24 24"><path d="M12 2 22 7v10l-10 5-10-5V7ZM2 7l10 5 10-5M12 12v10"/></svg>Explorer en 3D</button>
 <button id="back" hidden>Revoir la vidéo</button>
 </header>
-<figure>
+<section id="stills" aria-label="Rendus de la scène">
+<div><button disabled data-file="habitacle.jpg"><img src="./habitacle.jpg" width="1280" height="720" alt="Les gouttes sur le pare-brise accrochent la lumière des feux stop"></button>
+<p><strong>Habitacle</strong> 1,34 s</p></div>
+<div><button disabled data-file="trottoir.jpg"><img src="./trottoir.jpg" width="1280" height="720" alt="Les phares d’une voiture se reflètent sur le bitume près d’un piéton sous son parapluie"></button>
+<p><strong>Trottoir</strong> 1,34 s</p></div>
+</section>
+<figure hidden>
 <video id="movie" controls muted loop playsinline preload="metadata" hidden aria-label="Carrefour la nuit sous la pluie, depuis le siège conducteur"></video>
 <canvas hidden aria-label="Vue en trois dimensions d’une rue sous la pluie"></canvas>
-<div id="loading" role="status">Calcul de la scène…</div>
+
 </figure>
-<p id="info" hidden>Ce navigateur ne prend pas en charge le rendu WebGL 2 avec les textures HDR nécessaires à la scène.</p>
+<p id="info" hidden>La 3D est indisponible sur cet appareil. Le rendu interactif nécessite WebGL 2 et les textures HDR.</p>
 <div id="controls" hidden class="row">
 <label id="progress"><input id="seek" type="range" min="0" max="8.5" step="0.01" value="0" aria-label="Temps dans la scène"><output id="seconds" for="seek" aria-live="off">0,00 / 8,50 s</output></label>
 <div class="block">
@@ -105,19 +117,19 @@ main{display:flex;flex-direction:column}figure{order:-1}header,footer,#controls{
 </div>
 </div>
 <footer>
-<p id="description">Pluie sur le pare-brise · Rue en 3D</p>
+<p id="description">Deux vues de la scène Three.js</p>
 <button id="photo" hidden>Photo HD</button>
 <nav class="block" id="media" hidden><button id="angle" hidden>Vue trottoir</button><a href="carrefour.jpg">Habitacle HD</a><a href="trottoir.jpg">Trottoir HD</a><a id="download" href="carrefour.mp4">Vidéo MP4</a><a href="./">Galerie</a></nav>
 </footer>
 </main>
-<dialog id="viewer" aria-label="Photo du rendu en haute définition">
+<dialog id="viewer" aria-label="Photo du rendu">
 <div class="row">
 <button id="zoom">Zoom 1:1</button>
 <span id="caption"></span>
 <a id="save" download>Télécharger</a>
 <button id="close">Fermer</button>
 </div>
-<div id="detail"><img alt="Photo de la scène en 1 920 × 1 080"></div>
+<div id="detail"><img alt="Photo de la scène"></div>
 </dialog>
 <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
 <script type="module" src="./main.mjs"></script>

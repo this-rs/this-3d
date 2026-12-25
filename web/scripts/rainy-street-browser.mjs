@@ -8,6 +8,39 @@ const browser=await chromium.launch({
   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']
 });
 try {
+  // The standalone HTML remains readable without JS and without float targets.
+  const staticHtml=buildStreet({stills:true});
+  for(const javaScriptEnabled of [false,true]){
+    const limited=await browser.newPage({viewport:{width:320,height:680},javaScriptEnabled,offline:true});
+    const requests=[];
+    limited.on('request',req=>{if(/^https?:/.test(req.url()))requests.push(req.url())});
+    if(javaScriptEnabled)await limited.evaluate(()=>{HTMLCanvasElement.prototype.getContext=()=>null});
+    await limited.setContent(staticHtml);
+    const photos=limited.locator('#stills img');
+    async function checkPhotos(){
+      assert.equal(await photos.count(),2);
+      for(const img of await photos.all()){
+        assert(await img.isVisible());
+        assert.deepEqual(await img.evaluate(i=>[i.naturalWidth,i.naturalHeight]),[1280,720]);
+      }
+      assert.equal(await limited.evaluate(()=>document.documentElement.scrollWidth),320);
+    }
+    await checkPhotos();
+    if(javaScriptEnabled){
+      await limited.click('#live');
+      await limited.waitForSelector('#info');
+      assert(await limited.isHidden('canvas'));
+      await checkPhotos();
+      await photos.last().click();
+      await limited.locator('#detail img').evaluate(i=>i.decode());
+      assert.equal(await limited.getAttribute('#save','download'),'trottoir.jpg');
+      await limited.click('#zoom');
+      assert.equal(await limited.locator('#detail img').evaluate(i=>i.width),1280);
+      await limited.click('#close');
+    }
+    assert.deepEqual(requests,[]);
+    await limited.close();
+  }
   const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce',offline:true});
   const errors=[];
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text())});
@@ -53,6 +86,10 @@ try {
   assert((await snap()).equals(paused),'photo export altered the paused shot');
   await seek('1.34');
   assert((await snap()).equals(first),'replaying a frame changed the image');
+  await page.click('#back');
+  assert(await page.isVisible('#stills') && await page.isHidden('canvas'));
+  await page.click('#live');
+  assert((await snap()).equals(first),'return from photos changed the selected frame');
   assert.deepEqual(errors,[]);
   console.log('Rainy street passed offline playback, camera, focus, photo and replay checks.');
 } finally {await browser.close()}
