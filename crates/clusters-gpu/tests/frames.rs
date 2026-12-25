@@ -2381,6 +2381,65 @@ fn what_light_meets_on_its_way_is_what_stands_there() {
     }
 }
 
+/// While something moves the world that light meets is told again a part in each frame, and until it is whole light meets the one before: in no
+/// frame is there a hole in it. What stands still is always there, and what moves is where it was some frames ago.
+#[test]
+fn what_moves_is_where_it_was_some_frames_ago_and_nothing_is_missing() {
+    let mut parts = room();
+    let Some(mut own) = Lit::new(&parts, [0.1, 1., 0.25], [0., 1.6, 6.2], [0., 1.45, 0.]) else {
+        return;
+    };
+    let mut dice = Dice(9);
+    let many = 2000;
+    let mut asked = Vec::new();
+    for _ in 0..many {
+        let from = [-1.9, 0.1, -1.9].map(|low: f32| dice.between(low, 1.9));
+        let to = unit([(); 3].map(|()| dice.between(-1., 1.)));
+        asked.extend([from[0], from[1], from[2], 0.001, to[0], to[1], to[2], 1e9]);
+    }
+    let bits: Vec<u32> = asked.iter().map(|x| x.to_bits()).collect();
+    let truth = |world: &World| -> Vec<Option<f32>> {
+        let ways = asked.as_chunks::<8>().0.iter();
+        ways.map(|own| {
+            let first =
+                (world.ways).first([own[0], own[1], own[2]], [own[4], own[5], own[6]], own[3]);
+            first.map(|(far, ..)| far)
+        })
+        .collect()
+    };
+    // Four parts of it come one after the other, so what is told may have begun eight frames ago.
+    let (mut before, mut worst, mut late) = (Vec::new(), 0, 0);
+    for k in 0..60 {
+        // The higher of the two blocks goes to the right for a while, and then it stands.
+        parts[6].1[0] = -0.7 + 0.02 * (k as f32 - 16.).clamp(0., 24.);
+        own.stand(&parts);
+        own.stage.whole(own.view);
+        before.insert(0, truth(&own.world));
+        before.truncate(9);
+        let met = probe(&own.stage, include_str!("probe.wgsl"), &bits, 4 * many);
+        let as_in = |world: &Vec<Option<f32>>| -> Vec<bool> {
+            let both = world.iter().zip(met.as_chunks::<4>().0);
+            both.map(|(far, told)| match (far, told[1] != u32::MAX) {
+                (Some(far), true) => (f32::from_bits(told[0]) - far).abs() < 0.01 * (1. + far),
+                (far, there) => far.is_none() && !there,
+            })
+            .collect()
+        };
+        let each: Vec<Vec<bool>> = before.iter().map(as_in).collect();
+        let nowhere = (0..many as usize).filter(|&k| each.iter().all(|own| !own[k]));
+        worst = worst.max(nowhere.count());
+        let now = each[0].iter().filter(|own| !**own).count();
+        late = late.max(now);
+        if k == 59 {
+            assert!(now < 10, "{now} are not where they stand at last");
+        }
+    }
+    println!(
+        "of {many} ways {worst} at the most meet what never stood there, and {late} what stands there no more"
+    );
+    assert!(worst < 10 && late > 10, "{worst} {late}");
+}
+
 /// A number in sixteen bits.
 fn half(x: u32) -> f32 {
     let own = f32::from_bits(((x & 0x7fff) << 13) + if x & 0x7c00 == 0 { 0 } else { 112 << 23 });

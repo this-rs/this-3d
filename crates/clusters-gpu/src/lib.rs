@@ -7,6 +7,8 @@ use this_3d_clusters::{DEEPEST, EDITION, MAGIC, gpu};
 
 /// Bytes of a view and of a thing, as `common.wgsl` lays them out.
 const VIEW: u64 = 384;
+/// The world as light will meet it once it is told to its end.
+const NEXT: &str = "near, next";
 const THING: usize = 112;
 const MATTER: usize = 48;
 const DRAWN: u64 = 32;
@@ -424,7 +426,7 @@ struct Screen {
     textures: BTreeMap<String, Vec<wgpu::Texture>>,
     pyramid: wgpu::Buffer,
     /// The bindings of each step of each pass, for even frames and for odd ones.
-    groups: [Vec<Vec<Option<wgpu::BindGroup>>>; 2],
+    groups: [Vec<Vec<Option<wgpu::BindGroup>>>; 4],
 }
 impl Screen {
     fn texture(&self, name: &str, turn: usize) -> wgpu::TextureView {
@@ -479,17 +481,34 @@ pub struct Drawing {
     room_for_near: u32,
     /// The world as light meets it on its way from one surface to another, or nothing, once anything in it is another.
     near: Option<Near>,
+    /// Which of its two buffers is the one that light meets: the other is told meanwhile.
+    world: usize,
     until: usize,
 }
 
-/// Where the eye was when that world was told, how large something looked then, in which frame that was, and how many times it has
-/// been told.
+/// Where the eye was when that world was last told, how large something looked then, in which frame that was, and how many times it has
+/// been told; which part of it comes next, if it is not told to its end; and whether anything in it stands elsewhere since.
 struct Near {
     eye: [f64; 3],
     focal: f64,
     count: u32,
     many: u32,
+    next: Option<u32>,
+    stale: bool,
 }
+/// What a frame tells of it: whether it begins anew, with which part it goes on, whether that is all of them at once, and whether it is the
+/// last one.
+#[derive(Clone, Copy)]
+struct Telling {
+    begins: bool,
+    part: u32,
+    all: bool,
+    ends: bool,
+}
+/// How many clusters of it a frame tells at the most, if it has time.
+const TOLD_AT_ONCE: u32 = 1024;
+/// For how many frames nothing has to have changed in it, for what changes then to be told at once.
+const CALM: u32 = 16;
 
 fn bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
@@ -632,6 +651,9 @@ impl Drawing {
                 4 * (head + whole(&own["words"]) * u64::from(each))
             };
             buffers.insert(name.clone(), buffer(device, name, size, storage));
+            if own.get("twice").is_some() {
+                buffers.insert(NEXT.to_string(), buffer(device, NEXT, size, storage));
+            }
         }
 
         // The lists, one after the other in one buffer; what counts them, and what each count begins with.
@@ -737,7 +759,9 @@ impl Drawing {
             .collect();
         let room_for_lamps = rooms.of("lamps");
         queue.write_buffer(&buffers["lamps"], 0, &bytes(&[room_for_lamps, 0]));
-        queue.write_buffer(&buffers["near"], 0, &bytes(&[rooms.near]));
+        for name in ["near", NEXT] {
+            queue.write_buffer(&buffers[name], 0, &bytes(&[rooms.near]));
+        }
         Ok(Self {
             programs,
             smooth,
@@ -764,6 +788,7 @@ impl Drawing {
             room_for_pages: rooms.pages,
             room_for_near: rooms.near,
             near: None,
+            world: 0,
             until: usize::MAX,
             frame,
         })
@@ -839,7 +864,7 @@ impl Drawing {
             tiles,
             textures,
             pyramid: buffer(device, "pyramid", 4 * boxes, wgpu::BufferUsages::STORAGE),
-            groups: [Vec::new(), Vec::new()],
+            groups: [const { Vec::new() }; 4],
         };
         self.screen = Some(screen);
         self.bind(device);
@@ -853,8 +878,8 @@ impl Drawing {
             return;
         };
         if self.buffers.contains_key("fronts") {
-            screen.groups = [0, 1].map(|turn| {
-                let bound = |told: &Value| self.bound(device, &screen, told, turn);
+            screen.groups = [0, 1, 2, 3].map(|k| {
+                let bound = |told: &Value| self.bound(device, &screen, told, k % 2, k / 2);
                 let passes = list(&self.frame["passes"]).iter();
                 let groups = passes.map(|pass| match pass.get("compute") {
                     Some(steps) => list(steps).iter().map(bound).collect(),
@@ -872,6 +897,7 @@ impl Drawing {
         screen: &Screen,
         step: &Value,
         turn: usize,
+        world: usize,
     ) -> Option<wgpu::BindGroup> {
         let name = text(&step["program"]);
         let program = self.programs.get(name)?;
@@ -901,10 +927,13 @@ impl Drawing {
                 } else {
                     let name = text(&what["buffer"]);
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: if name == "pyramid" {
-                            &screen.pyramid
-                        } else {
-                            &self.buffers[name]
+                        buffer: match name {
+                            "pyramid" => &screen.pyramid,
+                            // The two change places each time that the one that is told is whole.
+                            "near" if what.get("next").is_some() == (self.world == world) => {
+                                &self.buffers[NEXT]
+                            }
+                            name => &self.buffers[name],
                         },
                         offset: what.get("offset").map_or(0, whole),
                         size: what
@@ -962,8 +991,10 @@ impl Drawing {
             self.shared = None;
             self.bind(device);
         }
-        if self.anew || self.moved {
-            self.near = None;
+        if let Some(near) = &mut self.near
+            && (self.anew || self.moved)
+        {
+            near.stale = true;
         }
         self.stood = stood;
         self.drawn = false;
@@ -1007,29 +1038,58 @@ impl Drawing {
         queue.write_buffer(&self.buffers["lamps"], 0, &bytes(&words));
     }
 
-    /// Whether a frame tells the world anew as light meets it on its way from one surface to another: when anything in it is another,
-    /// when the eye has gone on, and now and then, for it makes the best of its room.
-    fn is_told(near: &mut Option<Near>, view: &View, count: u32) -> bool {
+    /// What a frame tells of the world as light meets it on its way from one surface to another. It is told anew when anything in it stands
+    /// elsewhere, when the eye has gone on, and now and then, for it makes the best of its room: a part in each frame, for all at once takes as
+    /// long as the rest of it. Until then light meets the one before. All at once come the first ones, what is seen from quite another place, and
+    /// what changes after a time of rest.
+    fn telling(&mut self, view: &View, count: u32) -> Option<Telling> {
+        let parts = self.parts();
         let eye = view.eye.map(f64::from);
         let focal = f64::from(view.focal);
-        if let Some(own) = near
-            && own.many >= 8
-            && count.wrapping_sub(own.count) < 240
-            && (focal - own.focal).abs() < 0.1 * own.focal
-            && (0..3)
+        let mut all = true;
+        if let Some(own) = &mut self.near {
+            let gone = (0..3)
                 .map(|k| eye[k] - own.eye[k])
-                .fold(0., |sum, x| sum + x * x)
-                < 1.
-        {
-            return false;
+                .fold(0., |sum, x| sum + x * x);
+            let calm = count.wrapping_sub(own.count);
+            let far = gone > 64. || view.cut;
+            let due = own.stale
+                || gone > 1.
+                || calm >= 240
+                || (focal - own.focal).abs() > 0.1 * own.focal;
+            all = own.many < 8 || far || own.stale && own.next.is_none() && calm >= CALM;
+            if let Some(part) = own.next.filter(|_| !all) {
+                let ends = part + 1 == parts;
+                own.next = (!ends).then_some(part + 1);
+                return Some(Telling {
+                    begins: false,
+                    part,
+                    all: false,
+                    ends,
+                });
+            }
+            if !all && !due {
+                return None;
+            }
         }
-        *near = Some(Near {
+        let ends = all || parts == 1;
+        self.near = Some(Near {
             eye,
             focal,
             count,
-            many: near.as_ref().map_or(0, |own| own.many) + 1,
+            many: self.near.as_ref().map_or(0, |own| own.many) + 1,
+            next: (!ends).then_some(1),
+            stale: false,
         });
-        true
+        Some(Telling {
+            begins: true,
+            part: 0,
+            all,
+            ends,
+        })
+    }
+    fn parts(&self) -> u32 {
+        self.room_for_near.div_ceil(TOLD_AT_ONCE).max(1)
     }
 
     /// Writes a frame of `view` into `encoder`, that ends on `screen`. `times` says where a pass writes when it began and ended.
@@ -1064,6 +1124,12 @@ impl Drawing {
             self.tell_lamps(queue, &self.seen);
         }
         self.seen.clone_from(&self.shining);
+        let parts = self.parts();
+        let telling = if view.bounced {
+            self.telling(view, self.count + 1)
+        } else {
+            None
+        };
         let screen = self
             .screen
             .as_ref()
@@ -1102,6 +1168,8 @@ impl Drawing {
         put(56, &view.below);
         put(60, &view.behind);
         view.environment.tell(&mut put);
+        let part = telling.map_or(0, |own| own.part);
+        put(90, &[parts as f32, part as f32]);
         [words[68], words[69], words[70]] = view.environment.kinds();
         words[36..38].copy_from_slice(&screen.size);
         words[39] = self.stood.len() as u32;
@@ -1139,12 +1207,12 @@ impl Drawing {
         });
         let lamps = self.shining.len() as u32;
         let goes_on = view.bounced;
-        let told_near = goes_on && Self::is_told(&mut self.near, view, self.count);
         let asked = |only: &str| match only {
             "lamps" => lamps > 0,
             "all" => screen.size == screen.outer,
             "fewer" => screen.size != screen.outer,
-            "near" => told_near,
+            "near" => telling.is_some_and(|own| own.begins),
+            "unfold" => telling.is_some(),
             _ => goes_on,
         };
         for (name, at, size) in &self.begins {
@@ -1162,13 +1230,19 @@ impl Drawing {
                 Some(*size),
             );
         }
-        let passes = list(&self.frame["passes"]).iter().zip(&screen.groups[turn]);
+        if telling.is_some_and(|own| own.begins) {
+            // How much coarser the world has to be for its room is learnt from one to the next.
+            let [from, to] = ["near", NEXT].map(|name| &self.buffers[name]);
+            encoder.copy_buffer_to_buffer(from, 0, to, 0, Some(64));
+        }
         let wanted = |of: &Value| of.get("if").is_none_or(|only| asked(text(only)));
-        for (pass, groups) in passes.take(self.until) {
+        let passes = list(&self.frame["passes"]).iter().enumerate();
+        for (k, pass) in passes.take(self.until) {
             if !wanted(pass) {
                 continue;
             }
             let name = text(&pass["name"]);
+            let groups = &screen.groups[turn + 2 * self.world][k];
             let when = times(name);
             if let Some(steps) = pass.get("compute") {
                 let mut compute = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1198,6 +1272,10 @@ impl Drawing {
                         compute.dispatch_workgroups_indirect(from, whole(&indirect["offset"]));
                     } else if let Some(groups) = step.get("groups") {
                         compute.dispatch_workgroups(whole(&groups[0]) as u32, 1, 1);
+                    } else if step["times"] == "lumps" {
+                        let all = telling.is_some_and(|own| own.all);
+                        let each = self.room_for_near.div_ceil(parts);
+                        compute.dispatch_workgroups(each, 1, if all { parts } else { 1 });
                     } else {
                         let by = step["by"].as_u64().unwrap_or(1) as u32;
                         let times = text(&step["times"]);
@@ -1231,6 +1309,17 @@ impl Drawing {
                             );
                         }
                     }
+                }
+                drop(compute);
+                if name == "near, unfold" && telling.is_some_and(|own| own.ends) {
+                    // From here on light meets this one.
+                    self.world = 1 - self.world;
+                    let [a, b] = ["near", NEXT].map(|name| self.buffers.remove(name));
+                    self.buffers.extend(
+                        [("near", b), (NEXT, a)]
+                            .into_iter()
+                            .filter_map(|(name, own)| Some((name.to_string(), own?))),
+                    );
                 }
                 continue;
             }

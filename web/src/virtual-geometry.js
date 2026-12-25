@@ -4,6 +4,8 @@ import {frame, modules} from './virtual-geometry-program.js';
 const MAGIC = 0x53554c43, EDITION = 1, HEAD = 32, NODE = 96, CLUSTER = 16;
 /** Bytes of a view, of a thing and of the rest, as the programs lay them out; and of how many a pair of numbers has the bits to tell. */
 const VIEW = 384, THING = 112, MATTER = 48, DRAWN = 32, FRONT = 48, LAMP = 64, MOST_THINGS = 2 ** 17, MOST_LAMPS = 576, MOST_PAGES = 2048, MOST_NEAR = 2 ** 15;
+/** The world as light will meet it once it is told to its end; how many clusters of it a frame tells at the most, if it has time; and for how many frames nothing has to have changed in it, for what changes then to be told at once. */
+const NEXT = 'near, next', TOLD_AT_ONCE = 1024, CALM = 16;
 
 const sum = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -104,9 +106,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     corners: buffer('corners', 12 * held.triangles, usage.INDEX),
     table: buffer('table', 4 * frame.table.length, usage.UNIFORM),
   };
-  for (const [name, {words: long, each, head = 0, if: only}] of Object.entries(frame.buffers)) buffers[name] = buffer(name, each && !held[each] || only && !held[only] ? 0 : 4 * (head + long * (each ? held[each] : 1)));
+  for (const [name, {words: long, each, head = 0, if: only, twice}] of Object.entries(frame.buffers)) {
+    for (const own of twice ? [name, NEXT] : [name]) buffers[own] = buffer(own, each && !held[each] || only && !held[only] ? 0 : 4 * (head + long * (each ? held[each] : 1)));
+  }
   device.queue.writeBuffer(buffers.table, 0, new Float32Array(frame.table));
-  device.queue.writeBuffer(buffers.near, 0, new Uint32Array([held.near]));
+  for (const name of ['near', NEXT]) device.queue.writeBuffer(buffers[name], 0, new Uint32Array([held.near]));
   device.queue.writeBuffer(buffers.words, 0, table);
   files.forEach((file, k) => device.queue.writeBuffer(buffers.words, 4 * table[2 * k], file.words));
 
@@ -167,16 +171,33 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
   let until = Infinity;
   // What stands there as the device has it, whether any of it moves, whether a frame has been drawn of it, and whether it is all another than before.
   let stood = null, moved = false, drawn = false, anew = true;
-  // The world as light meets it on its way from one surface to another: where the eye was when it was told, how large something looked
-  // then, in which frame that was, and how many times it has been told; or nothing, once anything in it is another.
-  let near = null;
-  /** Whether a frame tells it anew: when it is another, when the eye has gone on, and now and then, for it makes the best of its room. */
-  function isTold(view) {
+  // The world as light meets it on its way from one surface to another: where the eye was when it was last told, how large something looked
+  // then, in which frame that was, and how many times it has been told; which part of it comes next, if it is not told to its end; and
+  // whether anything in it stands elsewhere since. And which of its two buffers is the one that light meets: the other is told meanwhile.
+  let near = null, world = 0;
+  const parts = Math.max(1, Math.ceil(held.near / TOLD_AT_ONCE));
+  /**
+   * What a frame tells of it. It is told anew when anything in it stands elsewhere, when the eye has gone on, and now and then, for it makes
+   * the best of its room: a part in each frame, for all at once takes as long as the rest of it. Until then light meets the one before. All at
+   * once come the first ones, what is seen from quite another place, and what changes after a time of rest.
+   */
+  function telling(view) {
     const eye = view.eye.map(Math.fround), focal = Math.fround(view.focal);
-    if (near && near.many >= 8 && count - near.count < 240 && Math.abs(focal - near.focal) < 0.1 * near.focal
-      && [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0) < 1) return false;
-    near = {eye, focal, count, many: (near?.many ?? 0) + 1};
-    return true;
+    let all = true;
+    if (near) {
+      const gone = [0, 1, 2].map(k => eye[k] - near.eye[k]).reduce((sum, x) => sum + x * x, 0), calm = count - near.count, far = gone > 64 || view.cut === true;
+      const due = near.stale || gone > 1 || calm >= 240 || Math.abs(focal - near.focal) > 0.1 * near.focal;
+      all = near.many < 8 || far || near.stale && !near.next && calm >= CALM;
+      if (!all && near.next) {
+        const part = near.next, ends = part + 1 === parts;
+        near.next = ends ? 0 : part + 1;
+        return {begins: false, part, all, ends};
+      }
+      if (!all && !due) return null;
+    }
+    const ends = all || parts === 1;
+    near = {eye, focal, count, many: (near?.many ?? 0) + 1, next: ends ? 0 : 1, stale: false};
+    return {begins: true, part: 0, all, ends};
   }
   const uniform = new ArrayBuffer(VIEW), floats = new Float32Array(uniform), whole = new Uint32Array(uniform);
 
@@ -240,7 +261,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
       shared = groups = null;
     }
     device.queue.writeBuffer(buffers.things, 0, data);
-    if (anew || moved) near = null;
+    if (near && (anew || moved)) near.stale = true;
     stood = data;
     things = list.length;
     drawn = false;
@@ -301,10 +322,11 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   // Of what there is twice, a frame draws on one and looks at the other.
   const textureOf = (name, turn) => textures[name][textures[name].length > 1 ? turn : 0];
-  const bound = (name, binds, turn) => programs[name] && device.createBindGroup({label: name, layout: programs[name].group,
+  const bound = (name, binds, turn, own) => programs[name] && device.createBindGroup({label: name, layout: programs[name].group,
     entries: Object.entries(binds).map(([binding, what]) => ({binding: Number(binding), resource: what.sampler ? samplers[what.sampler] : what.sheet ? sheets[what.sheet].createView() : what.texture
       ? textureOf(what.texture, what.before ? 1 - turn : turn).createView()
-      : {buffer: buffers[what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
+      // The two change places each time that the one that is told is whole.
+      : {buffer: buffers[what.buffer === 'near' && (what.next === true) === (own === world) ? NEXT : what.buffer], offset: what.offset ?? 0, ...what.size && {size: what.size}}}))});
 
   async function ready() {
     for (const program of Object.values(programs)) program.pipeline = await program.pipeline;
@@ -339,6 +361,8 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     floats.set(view.below, 56);
     floats.set(view.behind ?? view.above, 60);
     tellAir(view.environment ?? {}, whole, floats);
+    const told = view.bounced === true ? telling(view) : null;
+    floats.set([parts, told?.part ?? 0], 90);
     whole.set([...tiles, tile, count], 92);
     device.queue.writeBuffer(buffers.view, 0, uniform);
     if (moved && drawn) settle();
@@ -354,13 +378,16 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     drawn = true;
     shared ??= device.createBindGroup({layout: common, entries: ['view', 'words', 'things'].map((name, binding) => ({
       binding, resource: {buffer: buffers[name]}}))});
-    groups ??= [0, 1].map(turn => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, turn))
-      : bound(pass.render.program, pass.render.binds, turn)));
-    const goesOn = view.bounced === true, when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: goesOn, near: goesOn && isTold(view)};
+    groups ??= [0, 1, 2, 3].map(k => frame.passes.map(pass => pass.compute ? pass.compute.map(step => bound(step.program, step.binds, k % 2, k >> 1))
+      : bound(pass.render.program, pass.render.binds, k % 2, k >> 1)));
+    const when = {lamps: lamps > 0, all: !fewer(), fewer: fewer(), bounced: view.bounced === true, near: told?.begins === true, unfold: told !== null};
     const asked = only => !only || when[only], stays = name => Object.entries(frame.seldom).some(([only, names]) => !when[only] && names.includes(name));
     for (const {name, at, size: bytes} of begins) if (!stays(name)) encoder.copyBufferToBuffer(beginning, at, buffers[name], 0, bytes);
+    // How much coarser the world has to be for its room is learnt from one to the next.
+    if (told?.begins) encoder.copyBufferToBuffer(buffers.near, 0, buffers[NEXT], 0, 64);
     frame.passes.slice(0, until).forEach((pass, k) => {
       if (!asked(pass.if)) return;
+      const own = groups[turn + 2 * world][k];
       const timestampWrites = times?.(pass.name) ?? undefined;
       if (pass.compute) {
         const compute = encoder.beginComputePass({label: pass.name, timestampWrites});
@@ -370,15 +397,21 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
           if (!asked(step.if) || !lamps && [step.times, step.high].includes('lamps')) return;
           if (last !== step.program) compute.setPipeline(programs[step.program].pipeline);
           last = step.program;
-          compute.setBindGroup(1, groups[turn][k][i]);
+          compute.setBindGroup(1, own[i]);
           if (step.indirect) compute.dispatchWorkgroupsIndirect(buffers[step.indirect.buffer], step.indirect.offset);
           else if (step.groups) compute.dispatchWorkgroups(...step.groups);
+          else if (step.times === 'lumps') compute.dispatchWorkgroups(Math.ceil(held.near / parts), 1, told.all ? parts : 1);
           else if (step.times === 'tiles') compute.dispatchWorkgroups(...tiles.map((many, k) => Math.ceil(many / (step.by[k] ?? step.by))), step.deep ?? 1);
           else if (step.times === 'pixels') compute.dispatchWorkgroups(Math.ceil(size[0] / step.by), Math.ceil(size[1] / step.by));
           else if (step.times === 'lamps') compute.dispatchWorkgroups(Math.ceil(lamps * step.each / step.by));
           else compute.dispatchWorkgroups(Math.ceil(things / step.by), step.high === 'lamps' ? lamps : step.high ?? 1);
         });
         compute.end();
+        if (pass.name === 'near, unfold' && told.ends) {
+          // From here on light meets this one.
+          world = 1 - world;
+          [buffers.near, buffers[NEXT]] = [buffers[NEXT], buffers.near];
+        }
       } else {
         const {program, indirect, indices, corners, color, depth, load} = pass.render;
         const render = encoder.beginRenderPass({label: pass.name, timestampWrites,
@@ -388,7 +421,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
             depthLoadOp: load ? 'load' : 'clear', depthStoreOp: 'store'}}});
         render.setPipeline(programs[program].pipeline);
         render.setBindGroup(0, shared);
-        render.setBindGroup(1, groups[turn][k]);
+        render.setBindGroup(1, own);
         if (indirect) {
           render.setIndexBuffer(buffers[indices.buffer], 'uint32');
           render.drawIndexedIndirect(buffers[indirect.buffer], indirect.offset);

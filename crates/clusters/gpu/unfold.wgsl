@@ -46,8 +46,10 @@ fn pieces_of(a: vec3<u32>, b: vec3<u32>) -> vec2<u32> {
 
 @compute @workgroup_size(128)
 fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
-  let there = group.x < min(now.many, now.room);
-  let own = lump_at(select(0u, group.x, there));
+  // A frame does one of so many parts of them, or all.
+  let which = group.x * u32(view.limits.z) + u32(view.limits.w) + group.z;
+  let there = which < min(now.many, now.room);
+  let own = lump_at(select(0u, which, there));
   let thing = select(0u, near_word(own + LUMP_THING), there);
   let cluster = select(0u, near_word(own + LUMP_CLUSTER), there);
   let rows = things[thing].now;
@@ -79,7 +81,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     high[local] = b;
   }
   if (there) {
-    let faces = faces_at(group.x);
+    let faces = faces_at(which);
     for (var t = local; t < many; t += 128u) {
       let a = spots[corner_of(it, t, 0u)];
       let b = spots[corner_of(it, t, 1u)];
@@ -199,7 +201,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
       }
       let at = note_at(k);
       atomicStore(&near[at], atomicExchange(&near[cell_at(level, c)], k + 1u));
-      atomicStore(&near[at + 1u], group.x | (parts << 16u));
+      atomicStore(&near[at + 1u], which | (parts << 16u));
       atomicStore(&near[at + 2u], pieces.x);
       atomicStore(&near[at + 3u], pieces.y);
       let bit = bit_in_block(c);

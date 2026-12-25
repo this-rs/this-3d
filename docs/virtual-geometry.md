@@ -142,7 +142,8 @@ as its edge is there.
 
 **The light that goes on**. Ways are followed through a world of its own (`near`): the clusters around the eye, seen or not, no more than
 two pixels off, or more where there is no room, as triangles in seven grids, each with cells twice as large as the one before. It is told
-anew when the eye has gone a metre, when something moves, and now and then. The screen is cut in some 46,000 tiles, 4 pixels wide at
+anew when the eye has gone a metre, while something moves, and now and then: 1,024 clusters in a frame, and light meets the one before until
+the new one is whole. The screen is cut in some 46,000 tiles, 4 pixels wide at
 1280 × 720 and 7 at 1920 × 1080; every other one sends a way out in a frame, from another pixel each time. What a way meets is lit by the sun and the lamps, past what stands in their light, and by all else as far as that is known:
 for that, the light on places that nobody has to see is kept in cells of the world, by where they are and which way they look. Eight
 walkers for each 32 tiles go on from what the ways of the tiles met, up to eight stretches further, and tell it to the cells. Half of all ways go
