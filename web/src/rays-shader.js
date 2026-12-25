@@ -22,8 +22,12 @@ uniform sampler2D raData;
   uniform sampler2D raMeshes;
   vec4 raPiece(int k) { return texelFetch(raMeshes, ivec2(k & 1023, k >> 10), 0); }
 #endif
-#ifdef RA_PATTERNS
+#if defined(RA_PATTERNS) && !defined(RA_BITMAP_ONLY)
   uniform sampler2DArray raPatterns;
+#endif
+#ifdef RA_BITMAPS
+  uniform sampler2DArray raBitmaps;
+  uniform int raBitmapInfo;
 #endif
 // Where the solids, the tree over them, the matters and the lamps start in 'raData', and the list of the clear solids.
 uniform ivec4 raFrom;
@@ -254,12 +258,66 @@ bool raMeet(RaSolid s, RaRay r, float low, float high, bool whole, inout RaHit h
   return true;
 }
 
+#ifdef RA_BITMAP_FRAMES
+vec3 raBitmapFrameColumn(RaSolid s, int at, int column, vec3 shares, vec3 half_) {
+  vec3 local = raPiece(at + column).xyz * shares.x +
+               raPiece(at + 3 + column).xyz * shares.y +
+               raPiece(at + 6 + column).xyz * shares.z;
+  // raOut transforms a covector of the bounds frame. Multiply by half extents
+  // to recover pure object rotation. the admitted profile has isotropic positive scale.
+  return normalize(raOut(s, local * half_));
+}
+#endif
 // What is said of a surface. 'glass' is the share of light that a clear body lets in.
 struct RaMatter { vec3 color, emission, absorbs, sheen; float metal, roughness, ior, glass, opacity, sheenRough, coat, coatRough; };
 #ifdef RA_PATTERNS
-vec4 raPattern(float layer, vec2 uv) { return texelFetch(raPatterns, ivec3(min(ivec2(fract(uv) * 128.), ivec2(127)), int(layer)), 0); }
+#ifdef RA_BITMAPS
+vec4 raBitmapTap(ivec4 d, ivec2 p, bool colour) {
+  // The only potentially negative tap is -1. Add the image size before
+  // integer remainder; the resulting texel cannot wrap into another image.
+  p = (p + d.xy) % d.xy;
+  int side = textureSize(raBitmaps, 0).x, pageSize = side * side;
+  int i = d.w + p.y * d.x + p.x;
+  int page = d.z + i / pageSize, k = i % pageSize;
+  vec4 c = texelFetch(raBitmaps, ivec3(k % side, k / side, page), 0);
+  // Decode each colour tap before filtering. The numeric roles remain linear.
+  if (colour) c.rgb = mix(c.rgb / 12.92, pow((c.rgb + .055) / 1.055, vec3(2.4)), step(.04045, c.rgb));
+  return c;
+}
+vec4 raBitmapFiltered(int layer, vec2 uv, bool decode_colour) {
+  int at=raBitmapInfo + 2 * (layer - 1048576);
+  ivec4 d = ivec4(raGet(at));
+  ivec2 how = ivec2(raGet(at+1).xy);
+  bool colour = decode_colour && how.x == 0;
+  if (how.y == 0) {
+    return raBitmapTap(d,min(ivec2(fract(uv)*vec2(d.xy)),d.xy-1),colour);
+  }
+  vec2 q=fract(uv)*vec2(d.xy)-.5;
+  ivec2 p=ivec2(floor(q));
+  vec2 f=fract(q);
+  vec4 a=mix(raBitmapTap(d,p,colour),raBitmapTap(d,p+ivec2(1,0),colour),f.x);
+  vec4 b=mix(raBitmapTap(d,p+ivec2(0,1),colour),raBitmapTap(d,p+ivec2(1,1),colour),f.x);
+  return mix(a,b,f.y);
+}
+// Data uses the chosen sampler without colour decoding; the colour path decodes each tap.
+vec4 raBitmap(int layer,vec2 uv) { return raBitmapFiltered(layer,uv,false); }
+#endif
+vec4 raPattern(float layer, vec2 uv) {
+  #ifdef RA_BITMAP_ONLY
+    return raBitmap(int(layer), uv);
+  #else
+    #ifdef RA_BITMAPS
+      if (layer >= 1048576.) return raBitmap(int(layer), uv);
+    #endif
+    return texelFetch(raPatterns, ivec3(min(ivec2(fract(uv) * 128.), ivec2(127)), int(layer)), 0);
+  #endif
+}
 // A colour as light: the patterns that hold colours are stored as a screen shows them.
 vec4 raColour(float layer, vec2 uv) {
+  #ifdef RA_BITMAPS
+    // Native bitmap colour is already decoded per tap, not a second time.
+    if (layer >= 1048576.) return raBitmapFiltered(int(layer), uv, true);
+  #endif
   vec4 c = raPattern(layer, uv);
   return vec4(mix(c.rgb / 12.92, pow((c.rgb + .055) / 1.055, vec3(2.4)), step(.04045, c.rgb)), c.a);
 }
@@ -358,6 +416,19 @@ bool raSeen(RaSolid s, RaHit h, vec3 d, out RaMatter m, out vec3 shading) {
   if (f.w >= 0.) m.metal *= RA_READ(raPattern, f.w).b;
   if (f.y >= 0.) m.emission *= RA_READ(raColour, f.y).rgb;
   if (g.x >= 0.) {
+    #ifdef RA_BITMAP_FRAMES
+    if ((says & 32) != 0) {
+      // Only the certified, authored frame route may use this bitmap normal.
+      if (!charted || h.piece < 0) return false;
+      int at = int(raPiece(h.piece + 6).w);
+      if (at <= 0) return false;
+      vec3 t = raBitmapFrameColumn(s,at,0,h.shares,half_);
+      vec3 b = raBitmapFrameColumn(s,at,1,h.shares,half_);
+      vec3 n = raBitmapFrameColumn(s,at,2,h.shares,half_);
+      vec3 mapped = raSlopes(raPattern(g.x,chart.uv),g.y);
+      shading = normalize((back ? -1. : 1.) * (t*mapped.x + b*mapped.y + n*mapped.z));
+    } else
+    #endif
     if (across) {
       vec3 x = raSlopes(raPattern(g.x, place.zy), g.y), y = raSlopes(raPattern(g.x, place.xz), g.y), z = raSlopes(raPattern(g.x, place.xy), g.y);
       x = vec3(x.xy + facing.zy, abs(x.z) * facing.x); y = vec3(y.xy + facing.xz, abs(y.z) * facing.y); z = vec3(z.xy + facing.xy, abs(z.z) * facing.z);

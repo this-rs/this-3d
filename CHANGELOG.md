@@ -12,6 +12,8 @@ This file starts on 24 December 2026. What came before is told by the
 
 ### Added
 
+- **Bounded native bitmap optics** ([docs/bitmap-optics-pbr.md](docs/bitmap-optics-pbr.md)): approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps, high-detail GPU/WASM and same-asset Three parity remain unqualified.
+
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.

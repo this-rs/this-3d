@@ -357,6 +357,71 @@ impl Mesh {
         let uv = (0..3).map(|k| at[k] * shares[k]).sum();
         Some((uv, sum(|t| t.x), sum(|t| t.y)))
     }
+
+    /// Explicit glTF per-vertex frame. Positions use uniform positive scale in this
+    /// profile, so the authored tangent and normal are transformed by rotation alone.
+    /// Interpolate the per-vertex normal, tangent and signed bitangent separately.
+    pub fn bitmap_frame(
+        &self,
+        (triangle, shares): Patch,
+        tangents: &[[f64; 4]],
+        rotation: glam::DQuat,
+    ) -> Option<[V; 3]> {
+        let corners = self.bitmap_frame_corners(triangle, tangents, rotation)?;
+        let mut sums = [V::ZERO; 3];
+        for (i, frame) in corners.into_iter().enumerate() {
+            for (sum, v) in sums.iter_mut().zip(frame) {
+                *sum += v * shares[i];
+            }
+        }
+        Some([
+            sums[0].try_normalize()?,
+            sums[1].try_normalize()?,
+            sums[2].try_normalize()?,
+        ])
+    }
+
+    fn bitmap_frame_corners(
+        &self,
+        triangle: u32,
+        tangents: &[[f64; 4]],
+        rotation: glam::DQuat,
+    ) -> Option<[[V; 3]; 3]> {
+        let normals = self.source.normals.as_ref()?;
+        let mut frames = [[V::ZERO; 3]; 3];
+        for (i, &id) in self.faces.get(triangle as usize)?.iter().enumerate() {
+            let at = id as usize;
+            let q = *tangents.get(at)?;
+            let n = rotation * V::from_slice(normals.get(3 * at..3 * at + 3)?).try_normalize()?;
+            let t = rotation * V::new(q[0], q[1], q[2]).try_normalize()?;
+            let b = (n.cross(t) * q[3]).try_normalize()?;
+            frames[i] = [t, b, n];
+        }
+        Some(frames)
+    }
+
+    /// The stored local frames of an authored bitmap normal map.
+    /// GPU additionally certifies the actual f32-quantized columns, not just
+    /// the CPU's f64 source. Under highp 32-bit arithmetic, the RA_SEAM
+    /// 1e-5 expanded simplex and interpolation/rotation roundoff allow a
+    /// conservative absolute column perturbation bound of 1e-4. For unit
+    /// columns, multilinearity bounds determinant change by (1+1e-4)^3-1,
+    /// < 3.001e-4. Require the signed Bernstein coefficients > 1e-3
+    /// independently of the unchanged CPU threshold 1e-10.
+    #[cfg(feature = "gpu")]
+    pub fn bitmap_gpu_frames(&self, triangle: u32, tangents: &[[f64; 4]]) -> Option<[[V; 3]; 3]> {
+        let frames = self.bitmap_frame_corners(triangle, tangents, glam::DQuat::IDENTITY)?;
+        let stored = frames.map(|f| f.map(|v| v.as_vec3().as_dvec3()));
+        let matrix = |f: [V; 3]| glam::DMat3::from_cols(f[0], f[1], f[2]);
+        let handedness = matrix(frames[0]).determinant().signum();
+        if matrix(stored[0]).determinant().signum() != handedness
+            || !super::static_assets::qualified_frame_margin(stored.map(matrix), 1e-3)
+        {
+            return None;
+        }
+        Some(stored)
+    }
+
     /// The colour of the vertices there.
     pub fn color(&self, (triangle, shares): Patch) -> Option<V> {
         let colors = self.source.colors.as_ref()?;

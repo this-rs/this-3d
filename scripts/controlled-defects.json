@@ -15775,8 +15775,8 @@
    "issue": 364,
    "why": "The tracer reads across the texture what goes along it.",
    "file": "crates/optics/src/texture.rs",
-   "find": "self.bytes[index(v) * SIZE + index(u)];",
-   "replace": "self.bytes[index(u) * SIZE + index(v)];",
+   "find": "return self.read(index(u, self.width), index(v, self.height));",
+   "replace": "return self.read(index(v, self.width), index(u, self.height));",
    "command": [
     "cargo",
     "test",
@@ -15795,8 +15795,8 @@
    "issue": 364,
    "why": "Beyond the edge of its tile a texture does not start again.",
    "file": "crates/optics/src/texture.rs",
-   "find": "((x - x.floor()) * SIZE as f64) as usize % SIZE;",
-   "replace": "(x.clamp(0., 1.) * SIZE as f64) as usize % SIZE;",
+   "find": "((x - x.floor()) * size as f64) as usize % size;",
+   "replace": "(x.clamp(0., 1.) * size as f64) as usize % size;",
    "command": [
     "cargo",
     "test",
@@ -26336,6 +26336,134 @@
    ],
    "fails": [
     "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "bitmap-base-not-linear",
+   "issue": 381,
+   "why": "A colour byte is treated as linear, although the GLB gives sRGB.",
+   "file": "crates/optics/src/texture.rs",
+   "find": "Usage::Color => ((v + 0.055) / 1.055).powf(2.4),",
+   "replace": "Usage::Color => v,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_preserves_uv_channels"
+   ],
+   "fails": [
+    "bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+   ]
+  },
+  {
+   "id": "bitmap-g-b-exchanged",
+   "issue": 381,
+   "why": "The material reads roughness from the metallic channel.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "m.roughness *= read(t).0.y;",
+   "replace": "m.roughness *= read(t).0.z;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-tangent-sign-ignored",
+   "issue": 381,
+   "why": "The signed bitangent is drawn with the wrong orientation.",
+   "file": "crates/optics/src/mesh.rs",
+   "find": "(n.cross(t) * q[3]).try_normalize()?;",
+   "replace": "n.cross(t).try_normalize()?;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_pbr_uses_linear_g_b"
+   ],
+   "fails": [
+    "bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+   ]
+  },
+  {
+   "id": "bitmap-atlas-page-forgotten",
+   "issue": 381,
+   "why": "The native atlas descriptor points a later image at the first page.",
+   "file": "crates/optics/src/gpu.rs",
+   "find": "(offset / page) as f64,",
+   "replace": "0.,",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--features",
+    "gpu",
+    "--lib",
+    "native_bitmap_atlas_preserves"
+   ],
+   "fails": [
+    "native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+   ]
+  },
+  {
+   "id": "bitmap-refused-frame-erases-skin",
+   "issue": 381,
+   "why": "Failure to make a normal discards the whole sampled material.",
+   "file": "crates/optics/src/scene_material.rs",
+   "find": "bitmap().unwrap_or(smooth)",
+   "replace": "bitmap()?",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_refused_frame_preserves"
+   ],
+   "fails": [
+    "bitmap_refused_frame_preserves_material_and_opaque_contact"
+   ]
+  },
+  {
+   "id": "bitmap-revision-budget-forgets-id",
+   "issue": 381,
+   "why": "A retained bitmap alias no longer counts against the documented per-ID budget.",
+   "file": "crates/optics/src/static_assets.rs",
+   "find": ".checked_add(entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels))",
+   "replace": ".checked_add(if known.is_some() { 0 } else { entry.bitmap.as_ref().map_or(0, BitmapMaterial::pixels) })",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "bitmap_catalogue_budget_counts_aliases"
+   ],
+   "fails": [
+    "bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
    ]
   }
  ]
