@@ -26287,6 +26287,69 @@
    ]
   },
   {
+   "id": "emissive-hemisphere-missing-pi",
+   "issue": 383,
+   "why": "The cosine-weighted hemisphere estimator loses its inverse density factor of pi.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "sum * (std::f64::consts::PI / f64::from(samples))",
+   "replace": "sum / f64::from(samples)",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_textured_brdf_integral_and_legacy"
+   ]
+  },
+  {
+   "id": "emissive-half-cell-area",
+   "issue": 383,
+   "why": "The quadrature assigns half the physical area to each cell of a luminous rectangle.",
+   "file": "crates/optics/src/trace.rs",
+   "find": "let cell = area / f64::from(samples);",
+   "replace": "let cell = 0.5 * area / f64::from(samples);",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "actual_renderer_area_matches_dense_area_oracle_and_reduces_misses"
+   ]
+  },
+  {
+   "id": "emissive-budget-first-panel-only",
+   "issue": 383,
+   "why": "A second emitting panel costs no rays in the admission check.",
+   "file": "crates/optics/src/lib.rs",
+   "find": "* emitters.len() as u64;",
+   "replace": "* emitters.len().min(1) as u64;",
+   "command": [
+    "cargo",
+    "test",
+    "--locked",
+    "-q",
+    "-p",
+    "this-3d-optics",
+    "--lib",
+    "trace::emissive"
+   ],
+   "fails": [
+    "real_visibility_budget_replay_and_refusal"
+   ]
+  },
+  {
    "id": "bitmap-base-not-linear",
    "issue": 381,
    "why": "A colour byte is treated as linear, although the GLB gives sRGB.",

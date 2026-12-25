@@ -17,6 +17,9 @@ This file starts on 24 December 2026. What came before is told by the
   The caller sets separate limits for decoding the image and retaining its mip levels.
 - **[Bounded native bitmap optics](docs/bitmap-optics-pbr.md)** supports approved opaque static GLBs with base-colour, metallic/roughness and certified tangent-normal PNGs, explicit repeat filtering and native atlas packing. A CPU-only high-detail texture envelope is explicit, never the default. General GLB materials, mipmaps in these two profiles, high-detail GPU/WASM and same-asset Three parity remain unqualified.
 
+- **Direct light from emissive surfaces** on the native CPU. The Rust optics renderer
+  can sample the hemisphere or individual rectangular panels within a caller-supplied
+  ray budget. Existing calls keep their lighting. See the [limits and examples](docs/same-picture.md#direct-light-from-emissive-surfaces).
 - **The card of an asset** (`./assets`): `metadata(id)` says how large it is at rest, how long each of
   its clips lasts and how many bones carry it. A record may declare a `collider` and a `lod`;
   `placeAsset` gives the node and the body of an asset by its ID, `assetLevels` its levels by distance.

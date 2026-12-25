@@ -762,6 +762,11 @@ pub(crate) struct Scene {
     pub unrendered: Vec<String>,
     /// Facets of a rough clear body that each sample looks through.
     pub facets: u32,
+    /// Direct surface-emission integration quality; zero is the historical path.
+    pub direct_emissive_samples: u32,
+    /// Some: integrate each admitted rectangular emitter once, by area.
+    /// None: preserve the hemisphere estimator (or zero-quality legacy).
+    pub direct_emissive_planes: Option<Vec<usize>>,
     /// Where in each pixel the centre ray goes, from its middle.
     pub aside: [f64; 2],
     /// The light that clear bodies bend, followed once it is asked for.
@@ -927,6 +932,8 @@ impl Scene {
             crossed: Crossed::default(),
             post,
             facets: crate::facets::FACETS,
+            direct_emissive_samples: 0,
+            direct_emissive_planes: None,
             aside: [0.; 2],
             beams: OnceLock::new(),
             beams_across: crate::caustics::ACROSS,
