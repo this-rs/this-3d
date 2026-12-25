@@ -142,7 +142,7 @@ export async function measureStream({side, many, folder, width, height, tune, se
       if (tune.wait) await own.done();
       const now = await next(), p = globalThis.PEEK?.() ?? {away: 0, waits: 0, lacking: 0, looked: 0, finer: 1};
       line.push([Math.round(now - from), p.looked, p.lacking, p.away, p.waits, +p.finer.toFixed(2), p.lag, p.window]);
-      if (p.away || p.waits || p.lacking) { calm = 0; whole = now - from; } else calm++;
+      if (p.lacking) { calm = 0; whole = now - from; } else if (p.away || p.waits) calm = 0; else calm++;
       if (calm > 24 || now - from > most) return {whole: Math.round(whole), line};
     }
   };

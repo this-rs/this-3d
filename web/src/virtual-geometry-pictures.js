@@ -242,7 +242,7 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
   let frame = 0, coming_ = COMING.first, elsewhere = false;
   // As fine as all may be told, and for how many frames that stays so; as fine as it was when there last was room for a while; and how many pages
   // were looked at then.
-  let least = FINEST, patience = TRIED, good = 0, calm = null, moved = 0;
+  let least = FINEST, patience = TRIED, good = 0, calm = null, moved = 0, rests = 0;
 
   const isIdle = (which, long) => seen[which] + long < heard;
   function ask(which) {
@@ -309,7 +309,10 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
    */
   function makeRoom(count) {
     // The last page of each picture has its square for good.
-    const share = looked / Math.max(squares.length - pictures.length, 1), tried = count - since > TRIED, full = heard > since && share > FULL;
+    const share = looked / Math.max(squares.length - pictures.length, 1), full = heard > since && share > FULL;
+    // At another place it stays so until all of it has been there for a while.
+    if (elsewhere) rests = count + TRIED;
+    const tried = count - Math.max(since, rests) > TRIED;
     if (full && finer < COARSEST) crowded = true;
     if (tried && calm === null) [calm, good] = [looked, crowded ? good : finer];
     if (calm !== null && Math.abs(looked - calm) > calm / 4 + 16) [least, calm, patience, good] = [FINEST, looked, TRIED, 0];
@@ -318,16 +321,20 @@ export function createGallery(device, {hang: hang_, how, wall, squares: many, so
     if (moved && heard > since) {
       // Another place: how many pages it has is known by the first frame that looks at it, and about how many there are if it is told more
       // coarsely or more finely; and by the next one whether that is so.
-      moved--;
+      const [much, few] = --moved ? [(FULL + GOOD) / 2, ROOMY] : [FULL, ROOMY / 2];
       [least, patience, good] = [share > FULL ? 1.1 * finer : FINEST, 4 * TRIED, 0];
-      if (share > (FULL + GOOD) / 2 || share < ROOMY) next = finer * Math.sqrt(share / GOOD);
+      if (share > much || share < few) next = finer * Math.sqrt(share / GOOD);
     } else if (crowded && (full || tried)) {
       patience = Math.min(2 * patience, PATIENCE);
       if (good > finer) least = next = good;
       else [least, next] = [1.1 * finer, finer * Math.sqrt(Math.max(share, 1.2 * GOOD) / GOOD)];
-    } else if (tried && share < ROOMY) next = Math.min(Math.max(finer * Math.sqrt(share / GOOD), least), finer);
+    } else if (tried && finer > FINEST) {
+      // As finely as can be where there seems to be room for that, so that a place is seen the same whichever way one came.
+      const there = share * (finer / FINEST) ** 2 < FULL ? FINEST : share < ROOMY ? finer * Math.sqrt(share / GOOD) : finer;
+      next = Math.min(Math.max(there, least), finer);
+    }
     next = Math.fround(Math.min(Math.max(next, FINEST), COARSEST));
-    if (next <= finer && next > 0.95 * finer) return;
+    if (next <= finer && next > 0.95 * finer && (next > FINEST || next === finer)) return;
     [finer, since, calm] = [next, count, null];
   }
 
