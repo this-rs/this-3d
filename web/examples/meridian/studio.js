@@ -3,13 +3,15 @@ import {createCinematic} from '../../presentation/cinematic.js';
 import track from './sequence.json' with {type:'json'};
 import {casework} from './case.js';
 import {movement} from './movement.js';
-import {finishes,desktop,crystal} from './light.js';
+import {finishes,desktop,crystalLip} from './light.js';
+import {shadowCache} from './shadow.js';
 import {viewfinder} from './lens.js';
 
+export {adapter} from './adapter.js';
 export const sequence=createCinematic(track);
 
-export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
-  const context=canvas.getContext('webgl2',{alpha:false});
+export function createStudio(canvas,{shadows=true,depthOfField=true,cacheShadows=true}={}){
+  const context=canvas.getContext('webgl2',{alpha:false,powerPreference:'high-performance'});
   if(!context?.getExtension('EXT_color_buffer_float')&&!context?.getExtension('EXT_color_buffer_half_float'))
     throw Error('HDR rendering is unavailable');
   const renderer=new T.WebGLRenderer({canvas,context,alpha:false});
@@ -20,11 +22,19 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
   renderer.shadowMap.enabled=shadows;
   renderer.shadowMap.type=T.PCFShadowMap;
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(30,16/9,8,340);
-  const {materials,noise}=finishes();
-  const mechanism=movement(materials);
+  const {materials,noise,handAxes}=finishes();
+  const mechanism=movement(materials,handAxes);
   scene.add(mechanism.group,casework(materials));
-  scene.traverse(o=>{if(o.isMesh&&!o.material.transparent)o.castShadow=o.receiveShadow=true;});
-  scene.add(desktop(noise),crystal());
+  // Draw hands, bridges and train ahead of the large plates so the
+  // depth test can reject hidden metal before evaluating the BRDF.
+  scene.traverse(o=>{
+    if(!o.isMesh||o.material.transparent)return;
+    o.castShadow=o.receiveShadow=true;
+    o.geometry.computeBoundingBox();
+    const box=o.geometry.boundingBox;
+    o.renderOrder=-(box.min.z+box.max.z);
+  });
+  scene.add(desktop(noise),crystalLip());
   const key=new T.DirectionalLight(0xffeed9,3.0);
   key.position.set(-32,14,42);
   key.castShadow=shadows;
@@ -36,6 +46,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
   key.shadow.radius=4.5;
   key.shadow.autoUpdate=false;
   scene.add(key,new T.HemisphereLight(0xdce9ff,0xa26b35,.57));
+  const cache=shadows&&cacheShadows?shadowCache(renderer,scene,key,mechanism.moving):null;
   const samples=context.getInternalformatParameter(context.RENDERBUFFER,context.RGBA16F,context.SAMPLES);
   const frame=new T.WebGLRenderTarget(1,1,{
     type:T.HalfFloatType,samples:samples.includes(4)?4:0,depthTexture:new T.DepthTexture(1,1)
@@ -48,8 +59,14 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
     camera.position.fromArray(sample.position).multiplyScalar(1000);
     camera.quaternion.fromArray(sample.rotation);
     camera.fov=sample.fov;
-    camera.aspect=frame.width/frame.height;
+    camera.aspect=canvas.width/canvas.height;
     camera.updateProjectionMatrix();
+    // Overscan preserves the requested pixel density. The glass can look
+    // just outside the original viewport near a grazing angle.
+    const projection=camera.projectionMatrix.elements;
+    projection[0]*=canvas.width/frame.width;
+    projection[5]*=canvas.height/frame.height;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     // Focus the sensor on the dial, the teeth or the balance spring.
     const z=sample.shot==='Cadran'?1.5:sample.shot==='Rouages' ? -.86 : -.56;
     camera.getWorldDirection(target);
@@ -68,6 +85,10 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
   }
   function expose(){
     renderer.info.reset();
+    if(cache&&key.shadow.needsUpdate){
+      cache.update();
+      key.shadow.needsUpdate=false;
+    }
     renderer.setRenderTarget(frame);
     renderer.render(scene,camera);
   }
@@ -84,7 +105,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
     const origin=camera.position.clone();
     const right=new T.Vector3(1,0,0).applyQuaternion(camera.quaternion);
     const up=new T.Vector3(0,1,0).applyQuaternion(camera.quaternion);
-    const sum=new T.WebGLRenderTarget(frame.width,frame.height,{type:T.HalfFloatType,depthBuffer:false});
+    const sum=new T.WebGLRenderTarget(canvas.width,canvas.height,{type:T.HalfFloatType,depthBuffer:false});
     const count=16;
     try{
       for(let i=0;i<count;i++){
@@ -112,7 +133,8 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
     draw,photo,
     resize(w,h){
       renderer.setSize(w,h,false);
-      frame.setSize(w,h);
+      const pad=Math.ceil(.025*h);
+      frame.setSize(w+2*pad,h+2*pad);
     },
     stats(){
       const {triangles,calls}=renderer.info.render;
@@ -126,7 +148,7 @@ export function createStudio(canvas,{shadows=true,depthOfField=true}={}){
         materials.add(o.material);
       });
       for(const m of materials){m.map?.dispose();m.dispose();}
-      noise.dispose();finder.dispose();frame.dispose();key.shadow.dispose();renderer.dispose();
+      noise.dispose();finder.dispose();frame.dispose();cache?.dispose();key.shadow.dispose();renderer.dispose();
     }
   };
 }

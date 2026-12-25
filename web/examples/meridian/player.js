@@ -1,15 +1,38 @@
 import {createStudio,sequence} from './studio.js';
+import {adapter} from './adapter.js';
 
 const $=selector=>document.querySelector(selector);
 const canvas=$('canvas'), play=$('#play'), seek=$('#seek'), busy=$('#busy');
 const cuts=document.querySelectorAll('nav button');
+const meter=$('#meter'),fps=$('#fps');
 const clock=tick=>'00:'+String(Math.floor(tick/60)).padStart(2,'0');
 const clamp=(value,limit)=>Math.max(-limit,Math.min(limit,value));
 let view,observer,request,start,drag,previous;
 let tick=0,yaw=0,pitch=0,running=false,exposing=false,closed=false;
 
+// Count frames submitted during playback, never timeline ticks or photo samples.
+// Keep a second of RAF timestamps, or one complete interval at very low rates.
+const timestamps=[];
+let lastReport;
+function resetRate(){
+  timestamps.length=0;
+  lastReport=undefined;
+  fps.textContent=running?'… i/s':'Pause';
+}
+function recordFrame(now){
+  timestamps.push(now);
+  while(timestamps.length>2 && timestamps[1]<=now-1000)timestamps.shift();
+  const elapsed=now-timestamps[0];
+  if(elapsed<300 || now-(lastReport??0)<300)return;
+  lastReport=now;
+  const rate=1000*(timestamps.length-1)/elapsed;
+  fps.textContent=rate.toFixed(1).replace('.',',')+' i/s';
+}
+
 function pause(){
   running=false;
+  meter.classList.remove('active');
+  if(lastReport===undefined)fps.textContent='Pause';
   play.textContent=tick===sequence.duration?'Rejouer':'Lecture';
   play.classList.remove('playing');
 }
@@ -28,7 +51,12 @@ function render(force=false){
   const width=Math.min(1920,Math.max(1,Math.round(canvas.clientWidth*devicePixelRatio)));
   const height=Math.round(width*9/16);
   const resized=canvas.width!==width || canvas.height!==height;
-  if(resized)view.resize(width,height);
+  if(resized || !previous){
+    if(resized)view.resize(width,height);
+    const gl=canvas.getContext('webgl2');
+    $('#resolution').textContent=gl.drawingBufferWidth+'×'+gl.drawingBufferHeight;
+    resetRate();
+  }
   if(!resized && !force && previous?.tick===tick && previous.yaw===yaw && previous.pitch===pitch)return;
   const shot=view.draw(tick,yaw,pitch);
   if(shot!==previous?.shot){
@@ -39,6 +67,7 @@ function render(force=false){
     $('#time').value=clock(tick)+' / '+clock(sequence.duration);
   }
   previous={tick,yaw,pitch,shot};
+  return true;
 }
 
 // Coalesce scrubbing, orbit input and resizes, including when paused.
@@ -53,12 +82,14 @@ function update(now){
     if(tick===sequence.duration)pause();
     else schedule();
   }
-  render();
+  if(render() && running)recordFrame(now);
 }
 play.onclick=()=>{
   if(running)return pause();
   if(tick===sequence.duration)tick=0;
   running=true;
+  meter.classList.add('active');
+  resetRate();
   start=undefined;
   play.textContent='Pause';
   play.classList.add('playing');
@@ -143,6 +174,9 @@ $('#photo').onclick=async()=>{
 
 try{
   view=createStudio(canvas);
+  const {kind,renderer}=adapter(canvas.getContext('webgl2'));
+  $('#adapter').textContent={software:'Logiciel',gpu:'GPU',unknown:'WebGL 2'}[kind];
+  if(renderer)meter.title=renderer;
   seek.max=sequence.duration;
   render();
   $('main').classList.add('live');

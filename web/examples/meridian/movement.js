@@ -93,7 +93,7 @@ function hand(m,length,w,z){
   return finish();
 }
 
-export function movement(m){
+export function movement(m,handAxes){
   const train=createTrain(m), regulator=balance(m);
   const hour=hand(m,14.4,.97,1.79),minute=hand(m,20.55,.65,2.18);
   const {add,finish}=assembly();
@@ -103,12 +103,15 @@ export function movement(m){
   add(m.blue,cap(0,0,.51,2.84,.19));
   const second=finish(),group=bridges(m);
   group.add(train.group,regulator.group,hour,minute,second,signature());
-  return {group,setTime(seconds){
+  const moving=[...train.wheels,regulator.group,hour,minute,second];
+  return {group,moving,setTime(seconds){
     train.setTime(seconds);
     regulator.setTime(seconds);
     const t=10*3600+9*60+24+seconds;
     second.rotation.z=-tau*(t%60)/60;
     minute.rotation.z=-tau*(t%3600)/3600;
     hour.rotation.z=-tau*t/43200;
+    handAxes.set(-Math.sin(hour.rotation.z),Math.cos(hour.rotation.z),
+      -Math.sin(minute.rotation.z),Math.cos(minute.rotation.z));
   }};
 }

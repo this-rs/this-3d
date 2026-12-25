@@ -112,5 +112,5 @@ export function createTrain({brass,copper,gold,steel}){
     }
   }
   setTime(0);
-  return {group,setTime};
+  return {group,setTime,wheels};
 }

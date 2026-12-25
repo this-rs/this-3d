@@ -5,13 +5,18 @@ import {buildSync} from 'esbuild';
 import {chromium} from 'playwright-core';
 import {engines} from '../../scripts/support/engines.mjs';
 
-export const launch=()=>chromium.launch({executablePath:engines().blink?.browser,headless:true,
-  args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+export const launch=({gpu=false}={})=>chromium.launch({
+  executablePath:engines().blink?.browser,headless:true,
+  // Playwright itself opts into SwiftShader, even without explicit launch flags.
+  ignoreDefaultArgs:gpu?['--enable-unsafe-swiftshader']:undefined,
+  args:gpu?['--enable-gpu','--disable-software-rasterizer']
+    :['--use-angle=swiftshader','--enable-unsafe-swiftshader']
+});
 
-export async function inStudio(run){
+export async function inStudio(run,{gpu=false}={}){
   const bundle=buildSync({entryPoints:[resolve(import.meta.dirname,'studio.js')],bundle:true,
     minify:true,write:false,format:'iife',globalName:'Meridian'}).outputFiles[0].text;
-  const browser=await launch();
+  const browser=await launch({gpu});
   try{
     const page=await browser.newPage({offline:true});
     const errors=[];

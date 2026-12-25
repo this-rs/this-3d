@@ -41,6 +41,9 @@ try{
   await page.setContent(html);
   assert.deepEqual(errors,[]);
   assert.ok(await page.locator('#gallery').isHidden());
+  assert.ok(await page.locator('#meter').isVisible());
+  assert.equal(await page.locator('#adapter').innerText(),'Logiciel');
+  assert.equal(await page.locator('#fps').innerText(),'Pause');
   const canvas=page.locator('canvas'),seek=page.locator('#seek'),play=page.locator('#play');
   // Sample the exported WebGL drawing buffer independently of the overlay.
   async function frame(button='#save'){
@@ -105,8 +108,15 @@ try{
   await page.waitForFunction(()=>document.querySelector('#seek').valueAsNumber===720);
   await play.click();
   await page.waitForFunction(()=>document.querySelector('#seek').valueAsNumber<240);
+  await page.waitForFunction(()=>/^\d+,\d i\/s$/.test(document.querySelector('#fps').textContent));
   await play.click();
   await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>{
+    const c=document.querySelector('canvas');
+    const size=document.querySelector('#resolution').textContent;
+    return c.width<390&&size===c.width+'×'+c.height;
+  });
+  assert.ok(await page.locator('#meter').isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.ok(await canvas.isVisible());
   assert.deepEqual(errors,[]);
