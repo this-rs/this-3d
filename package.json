@@ -402,6 +402,10 @@
       "types": "./web/src/optics.d.ts",
       "import": "./web/src/optics.js"
     },
+    "./virtual-geometry": {
+      "types": "./web/src/virtual-geometry.d.ts",
+      "import": "./web/src/virtual-geometry.js"
+    },
     "./optics/three": {
       "types": "./web/src/optics-three.d.ts",
       "import": "./web/src/optics-three.js"

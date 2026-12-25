@@ -871,6 +871,21 @@
    "consumers": ["scripts/fixtures/consumers/published-level-consumer.mts"],
    "limits": "one screen reader, on Linux",
    "result": "the reader says the names in the order of the page, in three browsers",
-   "doc": "ui-anchors"}
+   "doc": "ui-anchors"},
+  {"id": "virtual-geometry",
+   "axis": 15,
+   "entries": ["./virtual-geometry"],
+   "crates": ["this-3d-clusters", "this-3d-clusters-gpu"],
+   "takes": "surfaces cut into clusters by a command from a GLB, or in Rust from triangles; where each stands, what it is made of, a sun and a sky",
+   "gives": "a picture that no pixel tells from the whole surface, however many triangles it has; the same frame through WebGPU and natively",
+   "formats": [],
+   "stability": "experimental",
+   "levels": {"node": "verified", "browser": "verified", "native": "verified", "leptos": "absent"},
+   "witnesses": {"node": [{"file": "web/test/virtual-geometry.test.mjs", "name": "what happens in a frame is written once, and a page has the very programs that Rust has"}, {"file": "web/test/virtual-geometry.test.mjs", "name": "a view shows what a camera of Three shows, and more finely what is nearer"}, {"file": "web/test/virtual-geometry.test.mjs", "name": "a file that is none, is cut short or is of another edition is refused by its name"}], "browser": [{"file": "web/scripts/virtual-geometry-browser.mjs", "name": "The same frame in a page and natively: OK"}], "native": [{"file": "crates/clusters/tests/views.rs", "name": "fn from_wherever_it_is_seen_the_surface_is_closed"}, {"file": "crates/clusters/tests/views.rs", "name": "fn no_vertex_of_the_source_is_further_than_is_said"}, {"file": "crates/clusters/tests/views.rs", "name": "fn going_down_the_tree_finds_what_looking_at_all_does"}, {"file": "crates/clusters/tests/views.rs", "name": "fn borders_seams_and_matters_stay_where_they_were"}, {"file": "crates/clusters/tests/glb.rs", "name": "fn what_stands_in_a_scene_is_where_its_nodes_have_it"}, {"file": "crates/clusters/tests/glb.rs", "name": "fn what_cannot_be_told_in_clusters_is_refused_by_name"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_is_hidden_is_left_out_and_nothing_else"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn it_looks_as_the_tracer_sees_the_whole_of_it"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn nobody_sees_that_another_level_was_taken"}, {"file": "crates/clusters-gpu/tests/frames.rs", "name": "fn what_there_is_no_room_for_is_named_and_the_rest_is_drawn"}]},
+   "negative": ["clusters-border-that-moves", "clusters-error-told-short", "frame-hides-what-is-seen", "frame-coarser-than-said", "frame-scale-of-one"],
+   "consumers": ["scripts/fixtures/consumers/virtual-geometry-consumer.mts"],
+   "limits": "WebGPU; what stands still in itself, seen from its front; a colour for a matter, no picture; no shadow is cast; a file is loaded whole",
+   "result": "a billion triangles in place, ten million of them unlike one another, at 60 pictures a second on an Apple M1",
+   "doc": "virtual-geometry"}
  ]
 }

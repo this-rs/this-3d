@@ -1,0 +1,132 @@
+/**
+ * Surfaces of any number of triangles, drawn by WebGPU: a view draws the triangles that its pixels can show, whatever the surfaces
+ * have. A surface is cut into clusters beforehand, by the crate `this-3d-clusters` or its command, and the same frame is drawn
+ * natively by `this-3d-clusters-gpu`. See docs/virtual-geometry.md.
+ */
+
+/** What is asked of a `GPUDevice`, for those who have no types of WebGPU. */
+export interface Device {createBuffer: unknown; createTexture: unknown; createShaderModule: unknown; createCommandEncoder: unknown; queue: object}
+/** The same of a `GPUCommandEncoder`. */
+export interface Encoder {beginRenderPass: unknown; beginComputePass: unknown; copyBufferToBuffer: unknown}
+export type Triple = readonly [number, number, number];
+export type Quadruple = readonly [number, number, number, number];
+
+/** What a file of clusters says of itself. */
+export interface Clusters {
+  readonly words: Uint32Array;
+  /** Of the surface that it was made from. */
+  readonly triangles: number;
+  readonly clusters: number;
+  readonly levels: number;
+  /** How many steps there are from the root of its tree to a cluster. */
+  readonly depth: number;
+  readonly bytes: number;
+  /** How many matters its parts are made of: a thing has as many in the list of `make`, from its `matter` on. */
+  readonly materials: number;
+  /** Whether it has an inside: each edge is gone along as often one way as the other. */
+  readonly closed: boolean;
+  /** The ball and the box that hold it. */
+  readonly center: number[];
+  readonly radius: number;
+  readonly half: number[];
+}
+/** Refuses, by a `TypeError` that says why, what is no file of clusters, is cut short, or is of another edition. */
+export function readClusters(file: ArrayBuffer | ArrayBufferView): Clusters;
+
+/** From where something is seen. */
+export interface Look {
+  eye: Triple;
+  at: Triple;
+  up?: Triple;
+  /** Degrees from the bottom of the screen to its top (default 50). */
+  fov?: number;
+  /** Nothing nearer is drawn, in metres (default 0.05). What is far has no limit. */
+  near?: number;
+  /** How many pixels what is drawn may be off by (default 1). */
+  error?: number;
+}
+export interface Seen {
+  /** From the world to the screen, column by column: depth is `near` over how far ahead something is. */
+  clip: number[];
+  eye: number[];
+  near: number;
+  focal: number;
+}
+export function virtualView(look: Look, width: number, height: number): Seen;
+
+/** Light as it is, and not as a screen is told of it. Fourth numbers are not read. */
+export interface Lights {
+  /** Towards the sun, one long; and what falls from it on what faces it. */
+  sun: Quadruple | number[];
+  sunlight: Quadruple | number[];
+  /** What comes from the sky and from the ground, and what is behind all (default `above`). */
+  above: Quadruple | number[];
+  below: Quadruple | number[];
+  behind?: Quadruple | number[];
+}
+export interface View extends Seen, Lights {
+  /** `clip` of the frame before. Default: nothing has moved. */
+  before?: number[];
+  /** Whether what the frame before hid is looked at last, behind what is drawn (default true). The picture is the same without. */
+  fast?: boolean;
+  /** Whether triangles that no pixel can show are left out (default true). The picture is the same without. */
+  fine?: boolean;
+  /** 0 light, 1 clusters, 2 triangles, 3 normals. */
+  show?: 0 | 1 | 2 | 3;
+}
+
+export interface Thing {
+  /** Which of the surfaces it is. */
+  surface: number;
+  /** The first three rows of its matrix: a turn and a scale that is the same all ways, and in the fourth of each where it is. */
+  rows: ArrayLike<number>;
+  /** The same in the frame before. */
+  before?: ArrayLike<number>;
+  /** The scale of `rows` (default 1). */
+  scale?: number;
+  /** Where its matters begin in the list of `make` (default 0). */
+  matter?: number;
+}
+/** As the material of a scene, without its pictures. */
+export interface Matter {baseColor?: Triple; roughness?: number; metallic?: number; ior?: number; emissive?: Triple}
+
+/** How many of each there is room for in a frame. What there is no room for is not drawn, and `tell` names it. */
+export interface Rooms {nodes?: number; clusters?: number; visible?: number; triangles?: number}
+
+export interface Told {
+  nodes: number;
+  clusters: number;
+  late: {nodes: number; clusters: number};
+  /** Clusters, and triangles, that were drawn: at once, and once it was seen that what had hidden them no longer does. */
+  visible: [number, number];
+  triangles: [number, number];
+  /** Which of `rooms` was too small. Such a frame lacks something. */
+  short: (keyof Rooms)[];
+}
+
+export interface VirtualGeometry {
+  /** To be awaited before the first `draw`: the programs are made ready. */
+  ready(): Promise<void>;
+  /** In pixels of the screen. To be called before the first `draw`. */
+  resize(width: number, height: number): void;
+  stand(things: readonly Thing[]): void;
+  make(matters: readonly Matter[]): void;
+  /** Writes a frame into `encoder`, that ends on `screen`, a `GPUTextureView`. `times` gives the `timestampWrites` of a pass by its name. */
+  draw(encoder: Encoder, view: View, screen: object, times?: ((pass: string) => object | null) | null): void;
+  /** What the last frame counted. It waits for the frame. */
+  tell(): Promise<Told>;
+  readonly passes: string[];
+  /** The buffers and textures of a frame, for whoever looks into them. */
+  readonly buffers: Record<string, object>;
+  readonly textures: Record<string, object> | null;
+  readonly first: Record<string, number>;
+  dispose(): void;
+}
+export interface VirtualGeometryOptions {
+  /** Files of clusters. */
+  surfaces: readonly (ArrayBuffer | ArrayBufferView)[];
+  /** Of the screen that is drawn on. */
+  format: string;
+  rooms?: Rooms;
+}
+export function createVirtualGeometry(device: Device, options: VirtualGeometryOptions): VirtualGeometry;

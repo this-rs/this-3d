@@ -1,0 +1,139 @@
+// Writes `crates/clusters/gpu/frame.json`: what happens in a frame, as data that whoever has a graphics processor carries out.
+// It says which buffers there are and what they begin with, which programs, and what each is given, in order. And writes the
+// same, with the programs, as the module that a page has of it: `web/src/virtual-geometry-program.js`.
+//
+//   node scripts/virtual-geometry-frame.mjs [--check]
+import {readFileSync, writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+/** How many steps down a tree there is a place for. */
+const DEEPEST = 12;
+/** Where a binding may begin. */
+const APART = 256;
+
+const lists = [['nodes, even steps', 'nodes'], ['nodes, odd steps', 'nodes'], ['nodes, later', 'nodes'],
+  ['clusters', 'clusters'], ['clusters, later', 'clusters']];
+/** Those that are drawn are told in full, in a list of their own. */
+const drawn = [['drawn', 'visible'], ['drawn, later', 'visible']];
+const tallies = {};
+const tally = (buffer, words) => {
+  const held = tallies[buffer] ??= [];
+  held.push(words);
+  return {buffer, offset: (held.length - 1) * APART, size: 32};
+};
+const room = name => ({room: name});
+/** `x`, `y` and `z` of a dispatch, how many there are, where they are and how many there is room for, and whether it is late. */
+const count = (buffer, name, groups = [0, 1, 1], late = 0) =>
+  tally(buffer, [...groups, 0, name ? {first: name} : 0, name ? room(name) : 0, late, 0]);
+
+const passes = [];
+const steps = late => {
+  // Those of even steps are in one buffer and those of odd ones in another, for none may be read and written at once.
+  const name = k => k % 2 ? 'nodes, odd steps' : 'nodes, even steps', where = k => k % 2 ? 'odd' : 'even';
+  const from = late ? 1 : 0, to = DEEPEST + from;
+  return Array.from({length: to - from + 1}, (_, k) => count(where(k + from), name(k + from)));
+};
+const clusters = count('clusters', 'clusters');
+const off = {nodes: count('later nodes', 'nodes, later'), clusters: count('later clusters', 'clusters, later'),
+  never: count('never', null, [0, 0, 0], 1)};
+const chosen = [count('chosen', 'drawn', [64, 0, 1]), count('chosen', 'drawn, later', [64, 0, 1])];
+const drawing = [0, 1].map(() => tally('drawing', [0, 1, 0, 0, 0, 0, room('triangles'), 0]));
+const early = steps(false), again = [off.nodes, ...steps(true).slice(0, -1)];
+const lists_ = {buffer: 'lists'}, pyramid = {buffer: 'pyramid'}, corners = {buffer: 'corners'};
+const fronts = {buffer: 'fronts'}, drawn_ = {buffer: 'drawn'};
+
+// The bindings of a program are those of its second group: `now`, `next`, `found`, `later` are what `cull.wgsl` calls them.
+const descend = (held, found, later) => held.slice(0, -1).map((now, step) => ({
+  program: 'descend', step, indirect: now, binds: {0: lists_, 1: now, 2: held[step + 1], 3: found, 4: later, 5: pyramid}}));
+const choose = (now, next, later) => ({program: 'choose', indirect: now, binds: {0: lists_, 1: now, 2: next, 4: later, 5: pyramid, 7: drawn_}});
+const sift = k => ({program: 'sift', indirect: chosen[k], binds: {0: drawn_, 1: chosen[k], 2: drawing[k], 3: corners, 4: fronts}});
+const draw = (name, k) => ({name, render: {program: 'draw', indirect: drawing[k], indices: corners, binds: {0: drawn_, 1: fronts},
+  color: 'seen', depth: 'depth', load: k > 0}});
+const levels = name => ({name, compute: [
+  {program: 'fine', times: 'pixels', by: 32, binds: {0: {texture: 'depth'}, 1: pyramid}},
+  {program: 'coarse', times: 'pixels', by: 1024, binds: {1: pyramid}}]});
+
+passes.push(
+  {name: 'choose', compute: [
+    {program: 'stand', times: 'things', by: 64, binds: {0: lists_, 2: early[0], 4: off.nodes, 5: pyramid, 6: fronts}},
+    ...descend(early, clusters, off.nodes), choose(clusters, chosen[0], off.clusters), sift(0)]},
+  draw('draw', 0),
+  levels('pyramid'),
+  {name: 'choose, later', compute: [
+    ...descend(again, off.clusters, off.never), choose(off.clusters, chosen[1], off.never), sift(1)]},
+  draw('draw, later', 1),
+  levels('pyramid, later'),
+  {name: 'shade', render: {program: 'shade', corners: 3, binds: {0: drawn_, 1: {texture: 'seen'}, 2: {buffer: 'table'},
+    3: {buffer: 'matters'}, 4: fronts}, color: 'screen'}});
+
+const program = (files, entry, binds) => ({modules: ['common.wgsl', ...files.split(' ')], entry, binds});
+
+/**
+ * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the
+ * part that one bounce does not send back out, and the part of the rest that the grazing term weighs. A sum over the facets,
+ * each by how many there are of it, as `crates/optics/src/interface.rs` has it.
+ */
+function bounced(roughness, cos) {
+  const a2 = roughness ** 4, slant = Math.sqrt(1 - cos * cos), across = 96, around = 32;
+  const reach = (a, b) => a * Math.sqrt(a2 + (1 - a2) * b * b);
+  let whole = 0, grazing = 0;
+  for (let i = 0; i < across; i++) {
+    const u = (i + 0.5) / across, c = Math.sqrt((1 - u) / (1 + (a2 - 1) * u)), s = Math.sqrt(1 - c * c);
+    for (let j = 0; j < around; j++) {
+      const vh = s * Math.cos(Math.PI * (j + 0.5) / around) * slant + c * cos, nl = 2 * vh * c - cos;
+      if (nl <= 0 || vh <= 0) continue;
+      const one = 2 * nl * vh / c / (reach(nl, cos) + reach(cos, nl));
+      whole += one;
+      grazing += one * (1 - vh) ** 5;
+    }
+  }
+  return [1 - whole / (across * around), grazing / (across * around)];
+}
+const steps_ = Array.from({length: 16}, (_, k) => (k + 0.5) / 16);
+const table = steps_.flatMap(roughness => steps_.flatMap(cos => bounced(Math.max(roughness, 0.045), cos).map(x => Number(x.toPrecision(8)))));
+
+const culls = {0: 'write', 1: 'read', 2: 'write', 3: 'write', 4: 'write', 5: 'read', 6: 'write', 7: 'write'};
+const some = keys => Object.fromEntries(keys.map(key => [key, culls[key]]));
+export const frame = {
+  edition: 1,
+  apart: APART,
+  deepest: DEEPEST,
+  lists: Object.fromEntries(lists),
+  drawn: Object.fromEntries(drawn),
+  tallies,
+  programs: {
+    stand: program('cull.wgsl', 'stand', some([0, 2, 4, 5, 6])),
+    descend: program('cull.wgsl', 'descend', some([0, 1, 2, 3, 4, 5])),
+    choose: program('cull.wgsl', 'choose', some([0, 1, 2, 4, 5, 7])),
+    sift: program('triangles.wgsl', 'sift', {0: 'read', 1: 'read', 2: 'write', 3: 'write', 4: 'read'}),
+    fine: program('pyramid.wgsl', 'fine', {0: 'depth', 1: 'write'}),
+    coarse: program('pyramid.wgsl', 'coarse', {1: 'write'}),
+    draw: {...program('draw.wgsl', ['corner', 'who'], {0: 'read', 1: 'read'}), color: 'r32uint', depth: true},
+    shade: {...program('light.wgsl shade.wgsl', ['whole', 'shade'], {0: 'read', 1: 'numbers', 2: 'read', 3: 'read', 4: 'read'}), color: 'screen'},
+  },
+  table,
+  passes,
+};
+
+/** One pass, one step a line: short enough to be read. */
+export const text = `{\n${Object.entries(frame).map(([key, value]) => ` ${JSON.stringify(key)}: ${key === 'passes'
+  ? `[\n${value.map(pass => pass.compute
+    ? `  {"name": ${JSON.stringify(pass.name)}, "compute": [\n${pass.compute.map(step => `   ${JSON.stringify(step)}`).join(',\n')}]}`
+    : `  ${JSON.stringify(pass)}`).join(',\n')}]`
+  : key === 'programs' || key === 'tallies'
+    ? `{\n${Object.entries(value).map(([name, held]) => `  ${JSON.stringify(name)}: ${JSON.stringify(held)}`).join(',\n')}}`
+    : JSON.stringify(value)}`).join(',\n')}\n}\n`;
+
+const gpu = new URL('../../crates/clusters/gpu/', import.meta.url), files = [...new Set(Object.values(frame.programs).flatMap(({modules}) => modules))];
+/** What a page has of it. */
+export const page = '// Written by scripts/virtual-geometry-frame.mjs, from crates/clusters/gpu.\n'
+  + `export const frame = ${JSON.stringify(frame)};\n`
+  + `export const modules = ${JSON.stringify(Object.fromEntries(files.map(file => [file, readFileSync(new URL(file, gpu), 'utf8')])))};\n`;
+/** Each file that is written, and what it is to be. */
+export const written = [[new URL('frame.json', gpu), text], [new URL('../src/virtual-geometry-program.js', import.meta.url), page]].map(([url, own]) => [fileURLToPath(url), own]);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  for (const [file, own] of written) {
+    if (!process.argv.includes('--check')) writeFileSync(file, own);
+    else if (readFileSync(file, 'utf8') !== own) throw new Error(`${file} is not what virtual-geometry-frame.mjs writes`);
+  }
+}

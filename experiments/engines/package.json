@@ -1,0 +1,12 @@
+{
+  "name": "this-3d-other-engines",
+  "private": true,
+  "type": "module",
+  "description": "The field of a billion triangles in other engines, on the same machine",
+  "dependencies": {
+    "@babylonjs/core": "9.40.0",
+    "esbuild": "0.28.0",
+    "playcanvas": "2.25.0",
+    "three": "0.188.0"
+  }
+}

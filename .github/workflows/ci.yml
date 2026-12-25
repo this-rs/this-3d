@@ -265,6 +265,9 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5, 6]
+    env:
+      # What is drawn on a graphics processor is drawn on a Vulkan in software: without one its witnesses are to fail.
+      THIS_3D_GPU: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -278,6 +281,8 @@ jobs:
           tool: wasm-bindgen-cli@0.2.130
       - name: What the witnesses are made of
         run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
           npm ci --prefix web --ignore-scripts --no-audit --no-fund
           for what in "" --field --optics --terrain; do bash wasm/build.sh $what; done
           bash scripts/build-mesh-authoring.sh
