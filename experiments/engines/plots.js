@@ -110,3 +110,46 @@ export async function measurePlots({engine, webgpu, side, many, folder, width, h
   return {name: own.name, bytes: bytes(), whole: Math.round(whole), ...engine === 'this-3d' && side && {jump: Math.round(jump), told: await own.told()},
     ...frames.length && {main: sorted(frames)[Math.floor(0.95 * frames.length)], perSecond: Math.round(gaps.length * 1000 / gaps.reduce((a, b) => a + b, 0))}, ms: sorted(times)[times.length >> 1].toFixed(2)};
 }
+
+/** Un endroit fixe, quand tout est là : tours de cent images, deux en route. Puis la marche, et ce que chaque appel prend au fil principal. */
+export async function measureStill({side, many, folder, width, height, walk = false}) {
+  const canvas = Object.assign(document.createElement('canvas'), {width, height});
+  document.body.replaceChildren(canvas);
+  const spent = {};
+  const time = (type, name) => { const real = type.prototype[name]; type.prototype[name] = function (...how) { const from = performance.now(); try { return real.apply(this, how); } finally { spent[name] = (spent[name] ?? 0) + performance.now() - from; } }; };
+  if (walk) for (const [type, names] of [[GPUQueue, ['writeTexture', 'writeBuffer', 'submit', 'copyExternalImageToTexture']], [GPUCommandEncoder, ['copyBufferToTexture', 'copyBufferToBuffer', 'finish', 'beginComputePass', 'beginRenderPass']], [GPUDevice, ['createBindGroup', 'createBuffer']], [GPUCanvasContext, ['getCurrentTexture']], [GPUTexture, ['createView']], [GPUBuffer, ['getMappedRange', 'unmap']]]) for (const name of names) time(type, name);
+  const called = overheard(), field = await load(folder, many), half = field.across * field.wide / 2;
+  const look = share => {
+    const x = (1.7 * share - 0.85) * half, z = Math.sin(3 * share) * 0.6 * half - 0.2 * half;
+    const a = [(1.7 * (share + 0.02) - 0.85) * half, Math.sin(3 * (share + 0.02)) * 0.6 * half - 0.2 * half];
+    const to = [a[0] - x, a[1] - z], long = Math.hypot(...to);
+    return {eye: [x, 1.9, z], at: [x + 8 * to[0] / long, 0.4, z + 8 * to[1] / long]};
+  };
+  const {open} = await import('./plots-this-3d.js'), own = await open(canvas, field, {webgpu: true, side, lights});
+  const settle = async view => { const from = performance.now(); do { own.draw(view); await own.done(); await next(); } while (!await own.whole() && performance.now() - from < 20_000); return performance.now() - from; };
+  const settled = await settle(look(0.3)), times = [];
+  for (let round = 0; round < 8; round++) {
+    const way = [], from = performance.now();
+    for (let k = 0; k < 100; k++) { own.draw(look(0.3)); way.push(own.done()); if (way.length > 2) await way.shift(); }
+    await Promise.all(way);
+    times.push((performance.now() - from) / 100);
+  }
+  const out = {settled: Math.round(settled), least: Math.min(...times).toFixed(2), middle: sorted(times)[4].toFixed(2), told: side ? await own.told() : null};
+  if (walk) {
+    const frames = [], all = [];
+    called();
+    for (const name of Object.keys(spent)) spent[name] = 0;
+    for (let share = 0, last = await next(), from = last; share < 1;) {
+      const before = {...spent}, at = performance.now();
+      own.draw(look(share));
+      const drawn = performance.now() - at, heard = called();
+      frames.push(drawn + heard);
+      all.push({drawn, heard, ...Object.fromEntries(Object.entries(spent).map(([name, x]) => [name, x - (before[name] ?? 0)]))});
+      last = await next();
+      share = (last - from) / 8000;
+    }
+    const order = frames.map((x, k) => [x, k]).sort((a, b) => a[0] - b[0]), about = p => all[order[Math.floor(p * order.length)][1]], mean = Object.fromEntries(Object.keys(all.at(-1)).map(name => [name, +(all.reduce((sum, x) => sum + (x[name] ?? 0), 0) / all.length).toFixed(3)]));
+    Object.assign(out, {frames: frames.length, main50: sorted(frames)[frames.length >> 1].toFixed(2), main95: sorted(frames)[Math.floor(0.95 * frames.length)].toFixed(2), mean, at95: Object.fromEntries(Object.entries(about(0.95)).map(([name, x]) => [name, +x.toFixed(2)])), at99: Object.fromEntries(Object.entries(about(0.99)).map(([name, x]) => [name, +x.toFixed(2)]))});
+  }
+  return out;
+}

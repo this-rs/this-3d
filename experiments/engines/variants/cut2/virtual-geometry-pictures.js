@@ -9,7 +9,7 @@ const BEYOND = ['again', 'mirrored', 'last'];
 /** How many are on their way at once at the most, and for how many frames one is of use that nobody looks at. */
 const COMING = 128, KEPT = 24;
 /** How much finer than a pixel is wide they are looked at, as a share of it, while there is room for all pages of it, and how much coarser at the most where there is not. */
-const FINEST = 0.7, COARSEST = 8;
+const FINEST = 0.4, COARSEST = 8;
 /** How many of the squares may be looked at in one frame; how many should be, whenever it is told how fine all is; and when there is room for more. The others are for what comes and what goes. */
 const FULL = 0.9, GOOD = 0.75, ROOMY = 0.6;
 /** For how many frames it stays as fine as it is: what a frame looks at is known some frames later. */

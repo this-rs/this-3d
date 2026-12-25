@@ -50,7 +50,7 @@ async function ask(what) {
   try {
     await browser.goto(`http://127.0.0.1:${server.address().port}/`);
     const asked = {folder: '/plots/', width, height, many, shown: gpu, ...gpu ? {} : {seconds: 0, through: 2}, ...what};
-    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines.measurePlots(asked); }, asked);
+    const answer = browser.evaluate(async asked => { while (!window.engines) await new Promise(done => setTimeout(done, 50)); return window.engines[asked.still ? 'measureStill' : 'measurePlots'](asked); }, asked);
     // One that has no more room may say nothing at all.
     const report = await Promise.race([answer, new Promise((_, no) => { late = setTimeout(() => no(new Error('it said nothing for five minutes')), 300_000); })]);
     if (pictures) { mkdirSync(pictures, {recursive: true}); writeFileSync(resolve(pictures, `${what.engine}-${what.webgpu ? 'webgpu' : 'webgl'}-${what.side ?? 0}.png`), await browser.screenshot()); }
@@ -60,10 +60,10 @@ async function ask(what) {
 let failed = 0;
 const lines = [], line = (name, side, {bytes, whole, ms, without, main, jump, perSecond, failed: why}) => lines.push(why ? `| ${name} | ${side} | ${why} | | | | | |`
   : `| ${name} | ${side} | ${Math.round(bytes / 1e6).toLocaleString('en')} | ${(whole / 1000).toFixed(1)} | ${jump === undefined ? '' : `${Math.round(jump)}`} | ${main === undefined ? '' : main.toFixed(2)} | ${perSecond ?? ''} | ${ms} (${without}) |`);
-for (const variant of told('variants').split('|')) {
-  await made(variant);
-  const bare = await ask({engine: 'this-3d', webgpu: true, side: 0}), own = await ask({engine: 'this-3d', webgpu: true, side: 8192});
-  console.log(JSON.stringify({variant, without: bare.ms, ...own}));
+const list = told('variants').split('|');
+for (let round = 0; round < 3; round++) for (const variant of ['nothing', ...list]) {
+  await made(variant === 'nothing' ? list[0] : variant);
+  console.log(JSON.stringify({variant, round, ...await ask({still: true, side: variant === 'nothing' ? 0 : 8192, walk: round === 0 && variant === list.at(-1)})}));
 }
 server.close();
 process.exit(failed ? 1 : 0);
