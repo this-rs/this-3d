@@ -886,6 +886,70 @@
    "consumers": ["scripts/fixtures/consumers/virtual-geometry-consumer.mts"],
    "limits": "WebGPU; what stands still in itself, seen from its front; a colour for a matter, no picture; light does not go on from what it falls on; a file is loaded whole",
    "result": "a billion triangles in place, ten million of them unlike one another, at 60 pictures a second on an Apple M1",
-   "doc": "virtual-geometry"}
+   "doc": "virtual-geometry"},
+  {
+    "id": "bitmap-optics-pbr",
+    "axis": 6,
+    "entries": [],
+    "crates": [
+      "this-3d-optics"
+    ],
+    "takes": "a host-approved static GLB with embedded PNGs, UV0 and certified authored tangents",
+    "gives": "bounded native PBR material sampling, native atlas packing, or a named refusal",
+    "formats": [
+      "glTF 2.0"
+    ],
+    "stability": "bounded",
+    "levels": {
+      "node": "untested",
+      "browser": "untested",
+      "native": "verified",
+      "leptos": "untested"
+    },
+    "witnesses": {
+      "native": [
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_preserves_uv_channels_and_matches_four_constant_pbr_surfaces"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_pbr_uses_linear_g_b_and_signed_authored_tangent_frame"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_refused_frame_preserves_material_and_opaque_contact"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn bitmap_catalogue_budget_counts_aliases_even_when_revision_reuses_pixels"
+        },
+        {
+          "file": "crates/optics/src/static_assets.rs",
+          "name": "fn native_cpu_high_detail_is_explicit_bounded_and_keeps_source_texels"
+        },
+        {
+          "file": "crates/optics/src/texture.rs",
+          "name": "fn bitmap_linear_repeat_filters_colour_in_linear_space_and_data_unchanged"
+        },
+        {
+          "file": "crates/optics/src/gpu.rs",
+          "name": "fn native_bitmap_atlas_preserves_rectangles_channels_and_cross_page_addresses"
+        }
+      ]
+    },
+    "negative": [
+      "bitmap-base-not-linear",
+      "bitmap-g-b-exchanged",
+      "bitmap-tangent-sign-ignored",
+      "bitmap-atlas-page-forgotten",
+      "bitmap-refused-frame-erases-skin",
+      "bitmap-revision-budget-forgets-id"
+    ],
+    "consumers": [],
+    "limits": "opaque single-slot PNG profile only; per-ID budget; no mipmaps, arbitrary GLB roles or measured same-asset Three parity; high detail CPU only",
+    "result": "Seven named native bitmap witnesses and six controlled defects held on #382 preview 34b38f7; the new tree must requalify them.",
+    "doc": "bitmap-optics-pbr"
+  }
  ]
 }
