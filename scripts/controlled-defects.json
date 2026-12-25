@@ -26220,6 +26220,29 @@
    "fails": [
     "nothing_shines_through_where_walls_meet_that_are_lit_as_if_they_were_round"
    ]
+  },
+  {
+   "id": "shadow-that-ends-before-the-horizon",
+   "issue": 391,
+   "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "f32(coarser), 0.0, 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ],
+   "fails": [
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
   }
  ]
 }
