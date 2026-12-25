@@ -11,6 +11,9 @@
 // Several lists are walked side by side, by the index that they share in the twin.
 #![allow(clippy::needless_range_loop)]
 
+/// Windshield droplets and wiper in pixel coordinates for the rainy street example.
+pub mod windshield;
+
 pub mod closures;
 pub mod coupon;
 pub mod film;
