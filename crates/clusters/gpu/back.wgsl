@@ -24,9 +24,14 @@ fn lamp_word(at: u32) -> u32 {
   return atomicLoad(&lamps[at]);
 }
 
+// How far over the plane of a surface something has to be to stand in its light: where all is told exactly next to nothing, or what
+// stands behind a thin wall would be before it; and where it is not, as much as the place and the page may be off.
+fn slack_of(foot: f32, texel: f32, rough: f32) -> f32 {
+  return min(foot + texel, 2.0 * rough + 0.02 * texel + 1e-3);
+}
 // How much of the sun gets to a place, `foot` being how far off it may be. The page is asked for; until it is there, a coarser one
 // is looked at.
-fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
+fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> f32 {
   let sun = the_sun();
   let slant = dot(face, sun.toward);
   if (slant <= 0.0) {
@@ -38,8 +43,7 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
   let first = u32(clamp(ceil(log2(foot / FINEST)), 0.0, f32(LEVELS) - 1.0));
   for (var level = first; level < LEVELS; level++) {
     let texel = texel_of(level);
-    // From a little over the surface: there nothing of the surface itself is in the way, however much the light grazes it.
-    let here = from_sun(sun, p + face * max(foot, 2.0 * texel));
+    let here = from_sun(sun, p);
     let at = here.xy / texel;
     let whole = floor(at / f32(OWN));
     let page = vec2<i32>(whole) - corner_page(sun, level);
@@ -55,12 +59,15 @@ fn sun_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> f32 {
     }
     let place = vec2<u32>(at - whole * f32(OWN) + f32(RIM));
     let high = high_of(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
-    return select(slant, 0.0, high > here.z + texel);
+    // The surface itself, in the middle of that texel, as high as it may be: what is higher is in the way.
+    let off = (floor(at) + 0.5 - at) * texel;
+    let own = here.z + (slack_of(foot, texel, rough) - dot(face, sun.right) * off.x - dot(face, sun.up) * off.y) / max(slant, 0.05);
+    return select(slant, 0.0, high > own);
   }
   return 0.0;
 }
 // And of all lamps, as light.
-fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
+fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32, rough: f32) -> vec3<f32> {
   var sum = vec3<f32>(0.0);
   for (var k = 0u; k < lamp_count(); k++) {
     let at = 16u + 16u * k;
@@ -82,9 +89,8 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
     let first = u32(clamp(ceil(log2(foot * texels_of_lamp(0u) / (2.0 * far))), 0.0, f32(STEPS_OF_LAMP) - 1.0));
     for (var level = first; level < STEPS_OF_LAMP; level++) {
       let wide = texels_of_lamp(level);
-      let over = way + face * max(foot, 4.0 * far / wide);
-      let which = face_of(over);
-      let on = on_face(which, over);
+      let which = face_of(way);
+      let on = on_face(which, way);
       let spot = clamp((on.xy / on.z * 0.5 + 0.5) * wide, vec2<f32>(0.0), vec2<f32>(wide - 0.01));
       let page = min(vec2<u32>(spot / f32(OWN)), vec2<u32>(pages_of_lamp(level) - 1u));
       let row = lamp_row(which, level, page.y);
@@ -97,7 +103,10 @@ fn lamps_on(p: vec3<f32>, face: vec3<f32>, foot: f32) -> vec3<f32> {
       }
       let place = vec2<u32>(spot - vec2<f32>(page * OWN) + f32(RIM));
       let nearest = bitcast<f32>(atlas[(held - 1u) * WIDE * WIDE + place.y * WIDE + place.x]);
-      if (nearest <= 1.0 / max(on.z - 2.0 * on.z / wide, TOO_NEAR)) {
+      // The surface itself, in the middle of that texel, as near as it may be: what is nearer is in the way.
+      let plane = dot(face, way) + slack_of(foot, 2.0 * on.z / wide, rough);
+      let toward = dot(on_face(which, face), vec3<f32>((floor(spot) + 0.5) / wide * 2.0 - 1.0, 1.0));
+      if (max(plane, toward) > -1e-4 || nearest * plane >= toward) {
         sum += lamp.light * share;
       }
       break;
@@ -115,27 +124,31 @@ fn tell_walk(id: u32, bare: vec3<f32>, color: vec3<f32>, around: vec4<f32>, wort
   let walk = walk_of(id);
   let come = glow_word(walk + 4u);
   let first = stop_of(id, come);
+  // How it came there is told already.
+  let came = glow_word(first + 10u);
   put_four(first, glow_four(walk));
   put_with(first + 4u, vec3<f32>(0.0), bitcast<u32>(far));
-  put_four(first + 8u, vec4<u32>(color_told(vec3<f32>(1.0)), 0u, 0u));
+  put_four(first + 8u, vec4<u32>(color_told(vec3<f32>(1.0)), came, 0u));
   let over = !there || come + 1u >= LONGEST_WALK;
   for (var k = 0u; k < STOPS; k++) {
     if (k <= come) {
       let stop = stop_of(id, come - k);
-      let sent_on = color_of(glow_four(stop + 8u).xy) * worth;
+      let last = glow_four(stop + 8u);
+      let sent_on = color_of(last.xy) * worth;
       let told = glow_four(stop + 4u);
       let sum = bitcast<vec3<f32>>(told.xyz) + sent_on * bare;
       let rest = sent_on * color;
       if (over || k + 1u == STOPS) {
-        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, bitcast<f32>(told.w), select(1u, 8u, !there || around.a > 0.0));
+        learn(glow_triple(stop), opened_out(glow_word(stop + 3u)), sum + rest * around.rgb, bitcast<f32>(told.w), bitcast<f32>(last.z) * select(UNKNOWN_COUNTS, 1.0, !there || around.a > 0.0));
       } else {
         put_with(stop + 4u, sum, told.w);
-        put_four(stop + 8u, vec4<u32>(color_told(rest), 0u, 0u));
+        put_four(stop + 8u, vec4<u32>(color_told(rest), last.z, 0u));
       }
     }
   }
   put_with(walk, place, select(folded(face) | 1u, 0u, over));
   put_word(walk + 4u, come + 1u);
+  put_word(stop_of(id, come + 1u) + 10u, bitcast<u32>(worth));
 }
 
 @compute @workgroup_size(64)
@@ -182,8 +195,9 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   var around = vec4<f32>(0.0);
   if (there) {
     let foot = foot_at(place);
+    let rough = near_number(lump_at(lump) + LUMP_OFF);
     color = near_triple(lump_at(lump) + 8u);
-    bare = color * (view.sunlight.rgb * sun_on(place, face, foot) + lamps_on(place, face, foot)) + near_triple(lump_at(lump) + 12u) * (0.5 * TURN);
+    bare = color * (view.sunlight.rgb * sun_on(place, face, foot, rough) + lamps_on(place, face, foot, rough)) + near_triple(lump_at(lump) + 12u) * (0.5 * TURN);
     if (!again) {
       around = known_at(place, face);
     }
@@ -195,7 +209,7 @@ fn back(@builtin(global_invocation_id) index: vec3<u32>) {
   let falls = bare + color * around.rgb;
   // As long as nobody knows what lights that place in its turn, this counts for little.
   let counts = select(UNKNOWN_COUNTS, 1.0, !there || around.a > 0.0);
-  tell_guide(start, way, brightness(falls), counts);
+  tell_guide(start, way, brightness(falls), select(1u, 8u, !there || around.a > 0.0));
   if (walks) {
     let worth = glow_number(walk + 7u);
     let tile = glow_word(walk + 5u);

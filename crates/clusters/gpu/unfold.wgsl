@@ -101,6 +101,7 @@ fn unfold(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
         note(own + 12u + i, matter.emission[i]);
       }
       atomicStore(&near[own + 3u], many);
+      note(own + LUMP_OFF, off_by(mesh.step, mesh.rough) * things[thing].scale + max(size.x, max(size.y, size.z)) / FINE_STEPS);
     }
   }
   workgroupBarrier();
