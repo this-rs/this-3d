@@ -117,7 +117,7 @@ const HAND = `onmessage = async ({data: {id, from, begins, ends}}) => {
   try {
     let bytes;
     if (typeof from === 'string') {
-      const answer = await fetch(from, {headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
+      const answer = await fetch(from, {cache: 'CACHE', headers: {Range: 'bytes=' + begins + '-' + (ends - 1)}});
       if (answer.status !== 206) throw new Error(from + ' is not to be had (' + answer.status + ')');
       bytes = await answer.arrayBuffer();
     } else bytes = await from.slice(begins, ends).arrayBuffer();
@@ -132,7 +132,7 @@ function handOf() {
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return null;
   const {waits} = hand;
   try {
-    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND], {type: 'text/javascript'})));
+    hand.thread = new Worker(URL.createObjectURL(new Blob([HAND.replace('CACHE', globalThis.TUNE?.cache ?? 'default')], {type: 'text/javascript'})));
     hand.thread.onmessage = ({data: {id, bytes, failed}}) => {
       const {good, bad} = waits.get(id);
       waits.delete(id);
