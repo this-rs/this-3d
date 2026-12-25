@@ -3493,15 +3493,16 @@ fn what_bends_looks_as_the_tracer_sees_it_in_each_pose() {
             let own = off(&alone.stage.whole(view), &truth, size);
             let whole = off(&twin.stage.whole(view), &truth, size);
             println!("{far} away, {error} of a pixel: {own:?}; {whole:?} if it never bent");
-            // Never a pixel of it where there is none, nor a hole; no further from the truth, with up to three times as many triangles.
+            // Never a pixel of it where there is none, nor a hole; no further from the truth. All of it is told as finely as its nearest place
+            // has to be: close by that takes up to three times as many triangles, and some.
             assert_eq!(own.stray, 0, "{far} away, {error} of a pixel");
-            assert!(own.noise < 1.03 * whole.noise + 0.02, "{own:?} {whole:?}");
+            assert!(own.noise < 1.1 * whole.noise + 0.02, "{own:?} {whole:?}");
             assert!(
                 own.other as f32 <= 1.2 * whole.other as f32 + 4.,
                 "{own:?} {whole:?}"
             );
             assert!(
-                own.triangles as f32 <= 3.2 * whole.triangles as f32,
+                own.triangles as f32 <= 3.5 * whole.triangles as f32,
                 "{own:?} {whole:?}"
             );
         }

@@ -30,6 +30,20 @@ for (let k = 0; k < 600; k++) {
   const s = chance(0.3, 1.4), turn = chance(0, 6.283), [c, d] = [s * Math.cos(turn), s * Math.sin(turn)].map(Math.fround);
   things.push({surface: 0, scale: s, rows: [c, 0, d, chance(-28, 28), 0, s, 0, chance(-3, 3), -d, 0, c, chance(-28, 28)], matter: k % 3 ? 0 : 3});
 }
+// And arms, some of them near where one looks and walks, that hang on five bones and are held otherwise in each view.
+const JOINTS = [0, 0.45, 0.9, 1.3, 1.65], ARMS = [[-8.2, -2.7, 7.6, 1.2], [-9.4, -3, 5.8, 1.5], [-7.4, -2.6, 9, 0.9], [0.4, -0.4, -0.6, 1], [-1.4, -1, -1.6, 1.3], [1.6, 0, 1, 0.7], [-14, -1.5, 12, 2], [9, 1, 20, 2.4]];
+ARMS.forEach(([x, y, z, s], k) => things.push({surface: 2, scale: s, rows: [0, 0, s, x, s, 0, 0, y, 0, s, 0, z], matter: k % 4, bones: JOINTS.length * k}));
+/** Where the bones of an arm carry what is at rest, at a moment: three rows of a matrix for each, that turns about its joint with all that comes after it. */
+function pose(which, when) {
+  let turn = [1, 0, 0, 0, 1, 0, 0, 0, 1], at = [0, 0, 0], before = 0;
+  return JOINTS.map((joint, k) => {
+    at = at.map((x, i) => x + turn[3 * i] * (joint - before));
+    before = joint;
+    const angle = 0.7 * Math.sin(which + 1.3 * k + 0.4 * when), [c, s] = [Math.cos(angle), Math.sin(angle)], own = k % 2 ? [c, -s, 0, s, c, 0, 0, 0, 1] : [c, 0, s, 0, 1, 0, -s, 0, c], old = turn;
+    turn = old.map((_, i) => [0, 1, 2].reduce((sum, m) => sum + old[3 * Math.floor(i / 3) + m] * own[3 * m + i % 3], 0));
+    return [0, 1, 2].flatMap(i => [turn[3 * i], turn[3 * i + 1], turn[3 * i + 2], at[i] - turn[3 * i] * joint]).map(Math.fround);
+  });
+}
 const looks = [...Array.from({length: 6}, (_, k) => ({eye: [30 * Math.cos(k / 14), 2 + 0.4 * k, 30 * Math.sin(k / 14)], at: [0, 0, 0]})),
   {eye: [4, 0.5, 3], at: [-3, 0, -4]}, {eye: [3.8, 0.7, 3.1], at: [-3, 0, -4]}, {eye: [12, 60, 40], at: [0, 0, 0]}, {eye: [30, 3, 0], at: [0, 0, 0], error: 4}].filter((_, k) => !few || k % 6 === 0);
 const lights = {sun: [0.48, 0.64, 0.6, 0.00465], sunlight: [2.4, 2.2, 1.9, 0], above: [0.5, 0.62, 0.85, 0], below: [0.25, 0.22, 0.18, 0], behind: [0.3, 0.42, 0.62, 0]};
@@ -41,17 +55,18 @@ const lamps = Array.from({length: 40}, (_, k) => ({position: [chance(-26, 26), c
   intensity: 30, distance: chance(4, 8), castsShadow: k > 0, radius: k % 4 ? 0 : 0.2, ...k % 3 === 0 && {direction: [chance(-0.5, 0.5), -1, chance(-0.5, 0.5)], angle: 50, penumbra: 0.5}}));
 // As much room as every view needs at once, seen from high above as well: with less, some pages of the shadows wait for the next frame, and
 // which goes by chance.
-const scene = {width: SIZE[0], height: SIZE[1], rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus'], things, matters, lamps, light: lights, 
+const scene = {width: SIZE[0], height: SIZE[1], joints: JOINTS.length, rooms: {clusters: 1 << 19, near: 1 << 13, leaves: 392}, pictures: 'ground.pics', files: ['stone.clus', 'ground.clus', 'arm.clus'], things, matters, lamps, light: lights, 
   views: looks.map(look => virtualView(look, ...SIZE)).flatMap(view => [{...view, fast: false, calm: true}, view])};
 // And walks, of which each frame goes on from the one before; in the last one light goes on from what it falls on. The pages of the pictures
 // hang there before one begins, at both ends of it: when each of them comes goes by chance.
 const along = k => virtualView({eye: [-6 - 0.04 * k, 0, 12 - 0.02 * k], at: [-9 - 0.04 * k, -3.5, 7 - 0.02 * k]}, ...SIZE);
 const walks = few ? [[0.5, true]] : [[1, false], [0.5, false], [1, true]], steps = few ? 6 : 10, still = scene.views.length + 2;
-scene.views.push(...[0, steps - 1].map(k => ({...along(k), fast: false, calm: true})));
+scene.views.push(...[0, steps - 1].map(k => ({...along(k), when: k, fast: false, calm: true})));
 for (const [share, bounced] of walks) for (let k = 0; k < steps; k++) {
-  scene.views.push({...along(k), steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
+  scene.views.push({...along(k), when: k, steady: true, share, bounced, cut: k === 0, environment: {sky: {mode: 'procedural', sunDirection: [0.48, 0.64, 0.6], turbidity: 12},
     fog: {mode: 'exp2', color: [0.4, 0.45, 0.55], density: 0.02}, exposure: 0.7, toneMapping: share < 1 ? 'aces' : 'agx'}});
 }
+scene.views.forEach((view, k) => { view.bones = ARMS.flatMap((_, which) => pose(which, view.when ?? k >> 1)); });
 
 const surfaces = resolve(said('surfaces') ?? folder);
 if (!said('surfaces')) cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(root, '../Cargo.toml'), '-p', 'this-3d-clusters', '--example', 'stones', '--', folder);
@@ -62,6 +77,11 @@ else cargo('run', '--release', '--locked', '--quiet', '--manifest-path', join(ro
 const rust = JSON.parse(readFileSync(join(native, 'told.json'), 'utf8'));
 console.log(`natively: ${rust.name}`);
 if (gpu && SOFTWARE.test(rust.name)) throw new Error('a graphics processor was asked for: ' + rust.name);
+// Of what bends enough is seen to be judged.
+const seenOf = k => { const who = new Uint32Array(new Uint8Array(readFileSync(join(native, `${k}.seen`))).buffer); let many = 0; for (let i = 0; i < who.length; i += 3) if (who[i] !== 0xffffffff && who[i] >= things.length - ARMS.length) many++; return 3 * many / who.length; };
+const arms = Math.max(...scene.views.flatMap((view, k) => view.steady ? [] : [seenOf(k)]));
+console.log(`arms that bend at ${(100 * arms).toFixed(1)} % of the pixels of a view`);
+if (arms < 0.01) throw new Error('nothing that bends is seen');
 scene.views.forEach((view, k) => { if (view.calm) view.frames = rust.views[k].frames; });
 
 const served = homemade((req, res) => {
@@ -89,7 +109,6 @@ async function draw(scene) {
   const drawing = createVirtualGeometry(device, {surfaces: await Promise.all(scene.files.map(file)), format: 'rgba8unorm', rooms: scene.rooms,
     pictures: await openPictures('/' + scene.pictures)});
   await drawing.ready();
-  drawing.stand(scene.things);
   drawing.make(scene.matters);
   drawing.shine(scene.lamps);
   const screen = device.createTexture({size: [width, height], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
@@ -113,6 +132,7 @@ async function draw(scene) {
   const told = [];
   for (const [k, view] of scene.views.entries()) {
     drawing.resize(width, height, view.share);
+    drawing.stand(scene.things.map(thing => thing.bones === undefined ? thing : {...thing, bones: view.bones.slice(thing.bones, thing.bones + scene.joints).flat()}));
     const once = whole => {
       const encoder = device.createCommandEncoder();
       drawing.draw(encoder, {...scene.light, ...view, whole}, screen.createView());
