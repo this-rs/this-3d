@@ -84,6 +84,38 @@ impl PreparedCpuHighDetailAssets {
     }
 }
 
+/// Native primary-only base-colour mip catalogue. No conversion to ordinary
+/// PreparedStaticAssets (GPU/WASM and retained colour renderer).
+/// ```compile_fail
+/// use this_3d_optics::{PreparedCpuMipAssets,PreparedStaticAssets};
+/// fn not_a_gpu_catalogue(m: &PreparedCpuMipAssets) -> &PreparedStaticAssets { m }
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+pub struct PreparedCpuMipAssets {
+    inner: PreparedStaticAssets,
+    pyramid: crate::texture::mipmap::MipPyramid,
+    png_peak_envelope_bytes: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedCpuMipAssets {
+    /// Retained texture records and vector capacity bytes, not total RSS.
+    pub fn retained_texture_bytes(&self) -> usize {
+        self.pyramid.resident_bytes()
+    }
+    pub fn png_peak_envelope_bytes(&self) -> usize {
+        self.png_peak_envelope_bytes
+    }
+
+    /// Fresh native renderer; meshes sharing the admitted base-colour image,
+    /// and ordinary untextured opaque matte objects. No secondary colour rays.
+    pub fn render(&self, source: &str, width: u32, height: u32, samples: u32) -> Result<Vec<u8>> {
+        let mut renderer = crate::Renderer::default();
+        renderer.set_assets(self.inner.clone());
+        renderer.render_with_primary_mip(source, width, height, samples, &self.pyramid)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Entry {
     sha256: [u8; 32],
@@ -145,6 +177,41 @@ impl PreparedStaticAssets {
                 .checked_mul(4)
                 .ok_or("bitmap byte budget overflow")?,
             peak_envelope_bytes,
+        })
+    }
+
+    /// Explicit native-only 9987/9729 repeat, one base-colour image.
+    /// Two separately bounded, nonconcurrent texture phases: PNG decode and
+    /// retained pyramid. The host accounts for geometry and render buffers.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_cpu_primary_mip(
+        records: &[StaticAsset<'_>],
+        png_peak_envelope_bytes: usize,
+        retained_mip_budget_bytes: usize,
+    ) -> Result<PreparedCpuMipAssets> {
+        ensure(
+            records.len() == 1,
+            "CPU mip profile requires exactly one asset",
+        )?;
+        ensure(
+            (1..=64 * 1024 * 1024).contains(&retained_mip_budget_bytes),
+            "unsupported CPU mip retained envelope",
+        )?;
+        let budget = DecodeBudget::native_primary_mip(png_peak_envelope_bytes)?;
+        let (inner, _) = Self::default().revised_bounded(records, budget)?;
+        let base = inner
+            .0
+            .values()
+            .next()
+            .and_then(|e| e.bitmap.as_ref())
+            .ok_or("CPU mip profile requires a base-colour bitmap")?
+            .base
+            .clone();
+        let pyramid = crate::texture::mipmap::MipPyramid::build(base, retained_mip_budget_bytes)?;
+        Ok(PreparedCpuMipAssets {
+            inner,
+            pyramid,
+            png_peak_envelope_bytes,
         })
     }
 
@@ -689,6 +756,10 @@ fn decode_with_bitmap_bounded(
     let has_bitmap = ["images", "textures", "samplers"]
         .iter()
         .any(|k| doc.get(*k).is_some());
+    ensure(
+        !budget.primary_mip() || has_bitmap,
+        "CPU mip profile requires a bitmap",
+    )?;
     let mut bitmap = if has_bitmap {
         ensure(
             slots.len() == 1,
@@ -748,7 +819,17 @@ fn decode_with_bitmap_bounded(
                     ),
             "unsupported GLB texture/image fields (one distinct image per role)",
         )?;
-        let sampler = if doc["samplers"]
+        let sampler = if budget.primary_mip() {
+            ensure(!mr && !normal, "CPU mip profile supports baseColor alone")?;
+            ensure(
+                doc["samplers"]
+                    == json!([{"magFilter":9729,"minFilter":9987,"wrapS":10497,"wrapT":10497}]),
+                "CPU mip profile requires explicit 9987/9729 repeat",
+            )?;
+            // Level zero shares the original linear-repeat interpretation.
+            // This catalogue never escapes the opaque native mip type.
+            Sampler::LinearRepeat
+        } else if doc["samplers"]
             == json!([{"magFilter":9728,"minFilter":9728,"wrapS":10497,"wrapT":10497}])
         {
             Sampler::NearestRepeat
@@ -937,6 +1018,8 @@ fn decode_with_bitmap_bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    use crate::Renderer;
     use crate::{ColorRenderer, Scene};
 
     fn unhex(s: &str) -> Vec<u8> {
@@ -1164,9 +1247,12 @@ mod tests {
 
     // Synthetic 2x2 RGBA texture. UV origin is at the top left (glTF).
     fn bitmap_quad(pixels: &[u8; 16]) -> Row {
+        bitmap_quad_size(2, 2, pixels)
+    }
+    fn bitmap_quad_size(w: u32, h: u32, pixels: &[u8]) -> Row {
         let mut image = Vec::new();
         {
-            let mut encoder = png::Encoder::new(&mut image, 2, 2);
+            let mut encoder = png::Encoder::new(&mut image, w, h);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
             let mut writer = encoder.write_header().unwrap();
@@ -1957,6 +2043,353 @@ mod tests {
                 .unwrap()
                 .contains("single-precision certificate")
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mip_row(row: &Row, min: u32) -> Row {
+        let mut out = changed(&row.2, |d| {
+            d["samplers"][0]["magFilter"] = 9729.into();
+            d["samplers"][0]["minFilter"] = min.into();
+        });
+        out.0 = row.0.clone();
+        out
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mip_scene(perspective: bool, shift: f64) -> String {
+        let mut doc: Value =
+            serde_json::from_str(&source(json!([{"id":"photo","asset":"bitmap"}]))).unwrap();
+        doc["camera"] = if perspective {
+            json!({"position":[shift,shift,4],"target":[shift,shift,0],"fov":90})
+        } else {
+            json!({"kind":"orthographic","position":[shift,shift,4],"target":[shift,shift,0],
+                   "left":-2,"right":2,"bottom":-2,"top":2})
+        };
+        doc.to_string()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_mip(row: &Row) -> PreparedCpuMipAssets {
+        PreparedStaticAssets::prepare_cpu_primary_mip(
+            &records(std::slice::from_ref(row)),
+            64 * 1024 * 1024,
+            64 * 1024 * 1024,
+        )
+        .unwrap()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cpu_primary_mip_renderer_checkerboard_at_real_camera_footprint() {
+        let pixels: Vec<_> = (0..64)
+            .flat_map(|i| {
+                let c = if (i / 8 + i % 8) % 2 == 0 { 0 } else { 255 };
+                [c, c, c, 255]
+            })
+            .collect();
+        let base = bitmap_quad_size(8, 8, &pixels);
+        let prepared = prepare_mip(&mip_row(&base, 9987));
+        let ordinary = PreparedStaticAssets::new(&records(&[mip_row(&base, 9729)])).unwrap();
+        let grey = PreparedStaticAssets::new(&records(&[mip_row(
+            &bitmap_quad(&[188, 188, 188, 255].repeat(4).try_into().unwrap()),
+            9729,
+        )]))
+        .unwrap();
+        assert!(prepared.retained_texture_bytes() > pixels.len());
+        for perspective in [false, true] {
+            let size = if perspective { 16 } else { 8 };
+            let mut old_pixels = vec![];
+            for shift in [0., 0.125] {
+                let input = mip_scene(perspective, shift);
+                for samples in [1, 4] {
+                    let mut r = Renderer::default();
+                    r.set_assets(prepared.inner.clone());
+                    let actual = r
+                        .render_with_primary_mip(&input, size, size, samples, &prepared.pyramid)
+                        .unwrap();
+                    assert_eq!(
+                        actual,
+                        prepared.render(&input, size, size, samples).unwrap()
+                    );
+                    let a = r.guides().unwrap();
+                    let mut control = Renderer::default();
+                    control.set_assets(grey.clone());
+                    control
+                        .render_with_samples(&input, size, size, 0., true, samples)
+                        .unwrap();
+                    let b = control.guides().unwrap();
+                    assert_eq!(a.ids, b.ids);
+                    assert_eq!(a.depth, b.depth);
+                    let middle = (size / 2 * size + size / 2) as usize;
+                    assert!(a.ids[middle] > 0);
+                    // Uniform encoded 188 decodes to ~.502886 rather than .5;
+                    // compare actual ambient-lit pixels within this explicit
+                    // quantization difference, not a byte-perfect false claim.
+                    for (aa, bb) in a.color[middle].into_iter().zip(b.color[middle]) {
+                        assert!((aa - bb).abs() < 0.01);
+                    }
+                    // Verify the exact sampled base on the same primary hit
+                    // and camera before surface lighting.
+                    let scene = Scene::parse_with_assets(
+                        &input,
+                        &mut MeshCache::default(),
+                        Some(&prepared.inner),
+                    )
+                    .unwrap();
+                    let view = scene.view(size, size);
+                    let (ray, _, hit) = scene.primary(0.5, -0.5, view);
+                    let seen = scene
+                        .primary_mip_seen(
+                            hit.unwrap(),
+                            ray.direction,
+                            scene.beside(0.5, -0.5, [size / 2, size / 2], view),
+                            &prepared.pyramid,
+                        )
+                        .unwrap();
+                    assert!((seen.surface.color.x - 0.5).abs() < 1e-12);
+                    if samples == 1 {
+                        let mut old = Renderer::default();
+                        old.set_assets(ordinary.clone());
+                        old.render_with_samples(&input, size, size, 0., true, 1)
+                            .unwrap();
+                        old_pixels.push(old.guides().unwrap().color[middle][0]);
+                    }
+                }
+            }
+            assert!(
+                (old_pixels[0] - old_pixels[1]).abs() > 0.05,
+                "native linear checker alias control"
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cpu_primary_mip_multi_object_bindings_keep_real_mips_and_plain_shading() {
+        let pixels: Vec<_> = (0..64)
+            .flat_map(|i| {
+                let c = if (i / 8 + i % 8) % 2 == 0 { 0 } else { 255 };
+                [c, c, c, 255]
+            })
+            .collect();
+        let base = bitmap_quad_size(8, 8, &pixels);
+        let prepared = prepare_mip(&mip_row(&base, 9987));
+        let grey = PreparedStaticAssets::new(&records(&[mip_row(
+            &bitmap_quad(&[188, 188, 188, 255].repeat(4).try_into().unwrap()),
+            9729,
+        )]))
+        .unwrap();
+        let resident = prepared.retained_texture_bytes();
+        let mut doc: Value = serde_json::from_str(&mip_scene(false, 0.)).unwrap();
+        doc["camera"] = json!({"kind":"orthographic","position":[0.125,0.125,4],
+            "target":[0.125,0.125,0],"left":-4,"right":4,"bottom":-4,"top":4});
+        doc["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"matte","baseColor":[1,0,0],"roughness":1}));
+        doc["nodes"] = json!([
+            {"id":"a-left","asset":"bitmap","position":[-1.25,0,0]},
+            {"id":"b-right","asset":"bitmap","position":[1.25,0,0]},
+            {"id":"c-mask","primitive":{"kind":"sphere","radius":0.45},"material":"matte","position":[0.6,0,0.5]}
+        ]);
+        let input = doc.to_string();
+        for samples in [1, 4] {
+            let mut r = Renderer::default();
+            r.set_assets(prepared.inner.clone());
+            let actual = r
+                .render_with_primary_mip(&input, 16, 16, samples, &prepared.pyramid)
+                .unwrap();
+            assert_eq!(actual, prepared.render(&input, 16, 16, samples).unwrap());
+            let mut reference = Renderer::default();
+            reference.set_assets(grey.clone());
+            reference
+                .render_with_samples(&input, 16, 16, 0., true, samples)
+                .unwrap();
+            let a = r.guides().unwrap();
+            let b = reference.guides().unwrap();
+            assert_eq!(a.ids, b.ids);
+            assert_eq!(a.depth, b.depth);
+            let mut count = [0; 4];
+            let mut checked_plain = 0;
+            for y in 1..15 {
+                for x in 1..15 {
+                    let i = y * 16 + x;
+                    let id = a.ids[i] as usize;
+                    count[id] += 1;
+                    // At edges the centre-ID does not attest all four rays.
+                    // Check only 3x3 centre coverage of the same owner.
+                    let inner = (-1..=1).all(|dy| {
+                        (-1..=1)
+                            .all(|dx| a.ids[(i as isize + 16 * dy + dx) as usize] as usize == id)
+                    });
+                    if inner && id != 0 {
+                        for (aa, bb) in a.color[i].into_iter().zip(b.color[i]) {
+                            assert!((aa - bb).abs() < 0.01, "owner {id}");
+                        }
+                    }
+                    if id == 3 && samples == 1 {
+                        assert_eq!(a.color[i], b.color[i]);
+                        checked_plain += 1;
+                    }
+                }
+            }
+            assert!(count[1] > 0 && count[2] > 0 && count[3] > 0);
+            if samples == 1 {
+                assert!(checked_plain > 0);
+            }
+        }
+        assert_eq!(resident, prepared.retained_texture_bytes());
+        // Negative: plan from exact asset identity cannot be reused with a
+        // visually similar ordinary GLB or another owner binding.
+        let scene =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&prepared.inner))
+                .unwrap();
+        let bindings = scene.admit_primary_mip(&prepared.pyramid).unwrap();
+        let view = scene.view(16, 16);
+        let mut mip_hits = 0;
+        let mut matte_hits = 0;
+        for y in 0..16 {
+            for x in 0..16 {
+                if let (_, _, Some(hit)) =
+                    scene.primary(x as f64 + 0.5 - 8., 8. - y as f64 - 0.5, view)
+                {
+                    if bindings.select(&scene, hit).unwrap().is_some() {
+                        mip_hits += 1;
+                    } else {
+                        matte_hits += 1;
+                    }
+                }
+            }
+        }
+        assert!(mip_hits > 0 && matte_hits > 0);
+        let wrong =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&grey)).unwrap();
+        let mut mismatch = 0;
+        for y in 0..16 {
+            for x in 0..16 {
+                if let (_, _, Some(hit)) =
+                    wrong.primary(x as f64 + 0.5 - 8., 8. - y as f64 - 0.5, view)
+                    && bindings.select(&wrong, hit).is_err()
+                {
+                    mismatch += 1;
+                }
+            }
+        }
+        assert_eq!(mismatch, mip_hits);
+        // Missing mip use and non-matte object off camera must both refuse,
+        // not be silently ignored because their pixels are invisible.
+        let plain = doc["nodes"][2].clone();
+        let mut none = doc.clone();
+        none["nodes"] = json!([plain]);
+        assert!(
+            prepared
+                .render(&none.to_string(), 16, 16, 1)
+                .unwrap_err()
+                .contains("does not reference")
+        );
+        doc["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"mirror","metallic":1.}));
+        doc["nodes"][2]["material"] = json!("mirror");
+        doc["nodes"][2]["position"] = json!([100., 0., 0.]);
+        assert!(
+            prepared
+                .render(&doc.to_string(), 16, 16, 1)
+                .unwrap_err()
+                .contains("opaque matte")
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cpu_primary_mip_npot_budget_refusals_and_transaction() {
+        let base = bitmap_quad_size(3, 1, &[0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255]);
+        let row = mip_row(&base, 9987);
+        let prepared = prepare_mip(&row);
+        let input = mip_scene(false, 0.);
+        let valid = records(std::slice::from_ref(&row));
+        assert!(PreparedStaticAssets::new(&valid).is_err());
+        assert!(PreparedStaticAssets::prepare_cpu_high_detail(&valid, 64 * 1024 * 1024).is_err());
+        assert!(
+            PreparedStaticAssets::prepare_cpu_primary_mip(&valid, 1, 64 * 1024 * 1024).is_err()
+        );
+        assert!(
+            PreparedStaticAssets::prepare_cpu_primary_mip(&valid, 64 * 1024 * 1024, 1).is_err()
+        );
+        assert!(
+            PreparedStaticAssets::prepare_cpu_primary_mip(
+                &records(&[mip_row(&base, 9729)]),
+                64 * 1024 * 1024,
+                64 * 1024 * 1024
+            )
+            .is_err()
+        );
+        let pbr = mip_row(&pbr_quad(1., [128, 128, 255, 255]), 9987);
+        assert!(
+            PreparedStaticAssets::prepare_cpu_primary_mip(
+                &records(&[pbr]),
+                64 * 1024 * 1024,
+                64 * 1024 * 1024
+            )
+            .is_err()
+        );
+        let mut two: Value = serde_json::from_str(&input).unwrap();
+        two["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"extra","primitive":{"kind":"sphere","radius":0.1}}));
+        // Ordinary opaque untextured geometry now belongs to the narrow
+        // multi-object profile; replacing it by a mirror must still refuse.
+        assert!(prepared.render(&two.to_string(), 3, 3, 1).is_ok());
+        two["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"mirror","metallic":1.}));
+        two["nodes"][1]["material"] = json!("mirror");
+        assert!(
+            prepared
+                .render(&two.to_string(), 3, 3, 1)
+                .unwrap_err()
+                .contains("opaque matte")
+        );
+        let mut r = Renderer::default();
+        r.set_assets(prepared.inner.clone());
+        let bytes = r
+            .render_with_primary_mip(&input, 3, 3, 1, &prepared.pyramid)
+            .unwrap();
+        assert_eq!(bytes, prepared.render(&input, 3, 3, 1).unwrap());
+        // 4 world units / 3 pixels × .5 UV / world × 3 texels = rho2,
+        // selecting the exact NPOT 1×1 integral 1/3.
+        let scene =
+            Scene::parse_with_assets(&input, &mut MeshCache::default(), Some(&prepared.inner))
+                .unwrap();
+        let view = scene.view(3, 3);
+        let (ray, _, hit) = scene.primary(0., 0., view);
+        let seen = scene
+            .primary_mip_seen(
+                hit.unwrap(),
+                ray.direction,
+                scene.beside(0., 0., [1, 1], view),
+                &prepared.pyramid,
+            )
+            .unwrap();
+        assert!((seen.surface.color.x - 1. / 3.).abs() < 1e-7);
+        let before = r.guides().unwrap().color.clone();
+        // Keep authored geometry but zero the UV accessor (no tangent role).
+        let mut invalid = row.clone();
+        let text_len = word(&invalid.2, 12).unwrap() as usize;
+        let bin = 28 + text_len;
+        invalid.2[bin + 96..bin + 128].fill(0);
+        invalid.1 = Sha256::digest(&invalid.2).into();
+        let invalid = prepare_mip(&invalid);
+        r.set_assets(invalid.inner.clone());
+        let err = r
+            .render_with_primary_mip(&input, 3, 3, 1, &invalid.pyramid)
+            .unwrap_err();
+        assert!(err.contains("nondegenerate UV chart"), "{err}");
+        assert_eq!(r.guides().unwrap().color, before);
+        assert_eq!(r.guides().unwrap().width, 3);
     }
 
     #[test]

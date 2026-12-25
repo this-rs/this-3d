@@ -53,6 +53,40 @@ impl Hit {
     }
 }
 
+/// Scene-local handle: phase admission binds object index to the sole shared
+/// pyramid. Texture identity is rechecked on selection; a stale plan cannot
+/// silently send a mip-covered hit through ordinary level zero.
+pub(crate) struct PrimaryMipBindings<'a> {
+    mip: &'a crate::texture::mipmap::MipPyramid,
+    by_object: Vec<bool>,
+}
+impl<'a> PrimaryMipBindings<'a> {
+    pub(crate) fn select(
+        &self,
+        scene: &Scene,
+        h: Hit,
+    ) -> Result<Option<&'a crate::texture::mipmap::MipPyramid>, String> {
+        let expected = *self
+            .by_object
+            .get(h.object)
+            .ok_or("CPU mip object binding missing")?;
+        let object = scene
+            .objects
+            .get(h.object)
+            .ok_or("CPU mip object missing")?;
+        let skin = object
+            .surface
+            .skin
+            .and_then(|k| scene.skins.get(usize::from(k)));
+        let matched = skin
+            .and_then(|s| s.base.as_ref())
+            .is_some_and(|t| self.mip.is_base(t));
+        if matched != expected || (!expected && object.surface.skin.is_some()) {
+            return Err("CPU mip object binding identity mismatch".into());
+        }
+        Ok(expected.then_some(self.mip))
+    }
+}
 /// One surface crossing: parameter, geometric normal, shading normal, and where it is on a mesh.
 #[derive(Clone, Copy)]
 pub(crate) struct Contact {
@@ -459,6 +493,144 @@ impl Scene {
         let skin = &self.skins[usize::from(object.surface.skin?)];
         skin.seen(object, &h.contact(), h.point, d)
     }
+    /// UV change of each native neighbouring ray on this exact primary mesh
+    /// triangle, extended only as a local differential across its edge.
+    /// No hit/UV from a different owner. This is not a coverage calculation.
+    pub(crate) fn primary_uv_footprint(
+        &self,
+        h: Hit,
+        neighbours: [Ray; 2],
+    ) -> Result<[glam::DVec2; 2], String> {
+        let object = &self.objects[h.object];
+        if !matches!(object.shape, Shape::Mesh) {
+            return Err("mipmap footprint requires a mesh chart".into());
+        }
+        let chart = object
+            .chart(&h.contact(), h.point)
+            .ok_or("mipmap footprint requires UV coordinates")?;
+        let lengths = chart.du.length() * chart.dv.length();
+        let rank = chart.du.cross(chart.dv).length();
+        if !chart.uv.is_finite()
+            || !lengths.is_finite()
+            || !rank.is_finite()
+            || lengths <= 0.
+            || rank <= 1e-12 * lengths
+        {
+            return Err("mipmap footprint requires a nondegenerate UV chart".into());
+        }
+        let mut delta = [glam::DVec2::ZERO; 2];
+        for (out, ray) in delta.iter_mut().zip(neighbours) {
+            // Perspective neighbours are not normalized by Scene::beside.
+            let scale = ray.direction.length() * h.outward.length();
+            let denom = ray.direction.dot(h.outward);
+            if !scale.is_finite()
+                || scale <= 0.
+                || !denom.is_finite()
+                || denom.abs() <= 1e-10 * scale
+            {
+                return Err("mipmap footprint neighbour is grazing".into());
+            }
+            let t = (h.point - ray.origin).dot(h.outward) / denom;
+            if !t.is_finite() || t <= 0. {
+                return Err("mipmap footprint has no forward plane intersection".into());
+            }
+            let change = ray.origin + ray.direction * t - h.point;
+            *out = glam::DVec2::new(chart.du.dot(change), chart.dv.dot(change));
+            if !out.is_finite() {
+                return Err("mipmap footprint is nonfinite".into());
+            }
+        }
+        Ok(delta)
+    }
+    /// One opaque base mip source may be referenced by multiple visible nodes.
+    /// Additional ordinary untextured matte meshes/primitives are allowed.
+    /// No secondary colour ray can reach a mip texture without a differential.
+    pub(crate) fn admit_primary_mip<'a>(
+        &self,
+        mip: &'a crate::texture::mipmap::MipPyramid,
+    ) -> Result<PrimaryMipBindings<'a>, String> {
+        if self.objects.is_empty()
+            || self.objects.len() > crate::scene::MAX_OBJECTS
+            || !self.effects.is_empty()
+            || self.post.draws()
+            || !self.unrendered.is_empty()
+        {
+            return Err(
+                "CPU mip profile requires bounded geometry and no effects/unrendered fields".into(),
+            );
+        }
+        let mut by_object = Vec::new();
+        by_object
+            .try_reserve_exact(self.objects.len())
+            .map_err(|_| "CPU mip binding allocation failed")?;
+        let mut used = false;
+        for object in &self.objects {
+            let m = &object.surface;
+            if m.metal != 0. || m.transmit != 0. || m.opacity != 1. {
+                return Err("CPU mip profile requires only opaque matte objects".into());
+            }
+            if m.skin.is_none() && !m.textured && !m.triplanar && !m.vertex_colors {
+                by_object.push(false);
+                continue;
+            }
+            let skin = m
+                .skin
+                .and_then(|k| self.skins.get(usize::from(k)))
+                .ok_or("CPU mip profile ordinary objects must be untextured")?;
+            if !matches!(object.shape, Shape::Mesh)
+                || !skin.base.as_ref().is_some_and(|t| mip.is_base(t))
+                || skin.fades()
+                || skin.holed()
+                || skin.triplanar.is_some()
+                || skin.emissive.is_some()
+                || skin.roughness.is_some()
+                || skin.metallic.is_some()
+                || skin.relief.is_some()
+                || skin.layers != Layers::NONE
+            {
+                return Err(
+                    "CPU mip profile requires untextured matte or its exact baseColor alone".into(),
+                );
+            }
+            by_object.push(true);
+            used = true;
+        }
+        if !used {
+            return Err("CPU mip scene does not reference its prepared texture".into());
+        }
+        Ok(PrimaryMipBindings { mip, by_object })
+    }
+
+    /// Sample actual authored UV and the checked native per-sample footprint.
+    /// Failure is distinct from a hole or ordinary material with no skin.
+    pub(crate) fn primary_mip_seen(
+        &self,
+        h: Hit,
+        d: V,
+        neighbours: [Ray; 2],
+        mip: &crate::texture::mipmap::MipPyramid,
+    ) -> Result<Seen, String> {
+        let object = &self.objects[h.object];
+        let contact = h.contact();
+        let skin = object
+            .surface
+            .skin
+            .and_then(|k| self.skins.get(usize::from(k)))
+            .ok_or("CPU mip primary lacks prepared material")?;
+        if !skin.base.as_ref().is_some_and(|t| mip.is_base(t)) {
+            return Err("CPU mip primary texture identity mismatch".into());
+        }
+        let chart = object
+            .chart(&contact, h.point)
+            .ok_or("CPU mip primary has no UV")?;
+        let delta = self.primary_uv_footprint(h, neighbours)?;
+        let base = mip
+            .sample_uv(chart.uv, delta)
+            .ok_or("CPU mip primary footprint invalid")?;
+        skin.seen_with_base(object, &contact, h.point, d, Some(base))
+            .ok_or_else(|| "CPU mip primary surface could not be sampled".into())
+    }
+
     /// What a curved surface turns by from a pixel to those beside it, along the axes of the view: the most of it. A page
     /// makes a surface rougher by that, so that a highlight narrower than a pixel does not come and go.
     fn bend(&self, h: &Hit, beside: impl FnOnce() -> [Ray; 2]) -> f64 {
@@ -637,6 +809,121 @@ impl Scene {
         beams.bring(self, ray.origin, n) + straight
     }
 
+    /// Quadrature on the emitting rectangle rather than the receiving
+    /// hemisphere. World-area Jacobian: dOmega = cos(emitter)/r² dArea.
+    /// Only the admitted explicit list is integrated, never also the
+    /// hemisphere integral. Each selected surface gets N equal-area cells.
+    fn emissive_area(
+        &self,
+        h: Hit,
+        shading: V,
+        face: V,
+        interface: &Interface,
+        emitters: &[usize],
+    ) -> V {
+        let samples = self.direct_emissive_samples;
+        let nx = 1u32 << samples.ilog2().div_ceil(2);
+        let ny = samples / nx;
+        let origin = h.point + face * BIAS;
+        let mut sum = V::ZERO;
+        for &idx in emitters {
+            // A plane cannot illuminate another point on itself.
+            if idx == h.object {
+                continue;
+            }
+            let emitter = &self.objects[idx];
+            let outward = emitter.rotate(V::Y);
+            let area = 4. * emitter.half.x * emitter.half.z;
+            let cell = area / f64::from(samples);
+            for row in 0..ny {
+                let v = 2. * (f64::from(row) + 0.5) / f64::from(ny) - 1.;
+                for col in 0..nx {
+                    let u = 2. * (f64::from(col) + 0.5) / f64::from(nx) - 1.;
+                    let point = emitter.world(V::new(u, 0., v));
+                    let to = point - h.point;
+                    let r2 = to.length_squared();
+                    if r2 <= (2. * BIAS).powi(2) {
+                        continue;
+                    }
+                    let direction = to / r2.sqrt();
+                    let cos_receiver = shading.dot(direction);
+                    let cos_emitter = -outward.dot(direction);
+                    let cos_emitter = if emitter.surface.two_sided {
+                        cos_emitter.abs()
+                    } else {
+                        cos_emitter
+                    };
+                    if face.dot(direction) <= 0. || cos_receiver <= 0. || cos_emitter <= 0. {
+                        continue;
+                    }
+                    // Aim the visibility ray from its biased origin at the
+                    // same surface point. The physical direction / Jacobian
+                    // above are still from the actual receiving point.
+                    let Some(visibility) = (point - origin).try_normalize() else {
+                        continue;
+                    };
+                    let ray = Ray {
+                        origin,
+                        direction: visibility,
+                    };
+                    let Some(first) = self.hit(ray, BIAS, f64::INFINITY) else {
+                        continue;
+                    };
+                    if first.object != idx {
+                        continue;
+                    }
+                    let seen = self.seen(&first, visibility);
+                    let emission = seen
+                        .as_ref()
+                        .map_or(emitter.surface.emission, |seen| seen.surface.emission);
+                    sum += interface.reflect(direction)
+                        * emission
+                        * (cell * cos_receiver * cos_emitter / r2);
+                }
+            }
+        }
+        sum
+    }
+
+    /// One directional integral of actual first-surface emitted radiance,
+    /// using the same BRDF as the analytic lights. Cosine-weighted sampling
+    /// cancels cos(theta)/pi, not the BRDF itself.
+    fn emissive_direct(&self, h: Hit, shading: V, face: V, interface: &Interface) -> V {
+        let samples = self.direct_emissive_samples;
+        let axis = if shading.x.abs() < 0.9 { V::X } else { V::Y };
+        let tangent = (axis - shading * shading.dot(axis)).normalize();
+        let bitangent = shading.cross(tangent);
+        let origin = h.point + face * BIAS;
+        let mut sum = V::ZERO;
+        for i in 0..samples {
+            let u = (f64::from(i) + 0.5) / f64::from(samples);
+            let phi = std::f64::consts::TAU * f64::from(i.reverse_bits()) / 4_294_967_296.;
+            let direction = tangent * (u.sqrt() * phi.cos())
+                + bitangent * (u.sqrt() * phi.sin())
+                + shading * (1. - u).sqrt();
+            // The shading hemisphere may lean below the geometric polygon.
+            // That sample contributes zero, without conditional renormalization.
+            if direction.dot(face) <= 0. {
+                continue;
+            }
+            let ray = Ray { origin, direction };
+            if let Some(first) = self.hit(ray, BIAS, f64::INFINITY) {
+                let base = &self.objects[first.object].surface;
+                if !base.two_sided && direction.dot(first.outward) >= 0. {
+                    continue;
+                }
+                // Opaque-only admission guarantees no alpha-layer fallback.
+                // Texture emission uses the same scene/material lookup as shade.
+                let seen = self.seen(&first, direction);
+                let emission = seen
+                    .as_ref()
+                    .map_or(base.emission, |seen| seen.surface.emission);
+                sum += interface.reflect(direction) * emission;
+            }
+        }
+        sum * (std::f64::consts::PI / f64::from(samples))
+    }
+
     /// `n` shades, `smooth` does without the relief, and `face` is the
     /// geometric normal on the same side, from which shadow rays leave. The
     /// light that a coat sends comes apart.
@@ -762,6 +1049,12 @@ impl Scene {
                 over += coat.around(around) * *share;
             }
         }
+        if self.direct_emissive_samples != 0 {
+            sum += match &self.direct_emissive_planes {
+                Some(emitters) => self.emissive_area(h, n, face, &interface, emitters),
+                None => self.emissive_direct(h, n, face, &interface),
+            };
+        }
         (sum, over)
     }
 
@@ -774,8 +1067,19 @@ impl Scene {
         place: [u32; 3],
         beside: impl FnOnce() -> [Ray; 2],
     ) -> V {
+        self.sees_with_primary_surface(ray, hit, place, beside, None)
+    }
+
+    pub(crate) fn sees_with_primary_surface(
+        &self,
+        ray: Ray,
+        hit: Option<Hit>,
+        place: [u32; 3],
+        beside: impl FnOnce() -> [Ray; 2],
+        primary: Option<Seen>,
+    ) -> V {
         let light = match hit {
-            Some(hit) => self.shade(ray, hit, place, beside),
+            Some(hit) => self.shade(ray, hit, place, beside, primary),
             None => self.air.sky.light(ray.direction),
         };
         let slant = ray.direction.dot(self.camera.forward);
@@ -798,7 +1102,14 @@ impl Scene {
     /// `place` tells one ray from the next: the facets of rough clear bodies
     /// are drawn from it. `beside` are the rays of the pixels next to it, of
     /// any length.
-    fn shade(&self, ray: Ray, hit: Hit, place: [u32; 3], beside: impl FnOnce() -> [Ray; 2]) -> V {
+    fn shade(
+        &self,
+        ray: Ray,
+        hit: Hit,
+        place: [u32; 3],
+        beside: impl FnOnce() -> [Ray; 2],
+        primary: Option<Seen>,
+    ) -> V {
         // The clipped segment starts at the near plane. Keep hit.t measured
         // from the eye for the external depth guide.
         let start = self.camera.near / ray.direction.dot(self.camera.forward);
@@ -813,7 +1124,16 @@ impl Scene {
             straight: true,
         };
         let way = Way::from(place);
-        self.radiance(ray.direction, clipped, BOUNCES, 1., way, trip, bend)
+        self.radiance(
+            ray.direction,
+            clipped,
+            BOUNCES,
+            1.,
+            way,
+            trip,
+            bend,
+            primary,
+        )
     }
 
     #[expect(
@@ -829,8 +1149,9 @@ impl Scene {
         way: Way,
         trip: Trip,
         bend: f64,
+        primary: Option<Seen>,
     ) -> V {
-        let seen = self.seen(&h, d);
+        let seen = primary.or_else(|| self.seen(&h, d));
         let m = match &seen {
             Some(seen) => &seen.surface,
             None => &self.objects[h.object].surface,
@@ -868,7 +1189,9 @@ impl Scene {
             };
             let next = self.hit(ray, BIAS, f64::INFINITY);
             let light = match next {
-                Some(next) => self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0.),
+                Some(next) => {
+                    self.radiance(dir, next, remaining - 1, next_weight, way, trip, 0., None)
+                }
                 None if side < 0. || inside || sun => self.air.sky.light(dir),
                 None => self.air.sky.even(dir),
             };
@@ -1368,6 +1691,7 @@ mod tests {
                         straight: true,
                     },
                     0.,
+                    None,
                 )
                 .x
                 .ln()
@@ -1409,3 +1733,11 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "emissive_integration_tests.rs"]
+mod emissive_integration_tests;
+
+#[cfg(test)]
+#[path = "emissive_area_tests.rs"]
+mod emissive_area_tests;
