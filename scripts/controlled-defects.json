@@ -26502,7 +26502,7 @@
    "issue": 394,
    "why": "A tile goes on from what was known where it is on the screen, and not from where its place was.",
    "file": "crates/clusters/gpu/settle.wgsl",
-   "find": "    let at = vec2<f32>(id.xy) + (uv * vec2<f32>(view.size) - vec2<f32>(pixel_of(id.xy)) - 0.5) / f32(view.tile);",
+   "find": "    let at = vec2<f32>(id.xy) - moved / f32(view.tile);",
    "replace": "    let at = vec2<f32>(id.xy);",
    "command": [
     "cargo",
@@ -26581,6 +26581,75 @@
    ],
    "fails": [
     "another picture after some frames"
+   ]
+  },
+  {
+   "id": "shadow-that-ends-before-the-horizon",
+   "issue": 391,
+   "why": "What is far away asks for a level so fine that it does not go so far, and has no shadow.",
+   "file": "crates/clusters/gpu/sun.wgsl",
+   "find": "f32(coarser), 0.0, f32(LEVELS) - 1.0));",
+   "replace": "f32(coarser), 0.0, 1.0));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ],
+   "fails": [
+    "up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see"
+   ]
+  },
+  {
+   "id": "light-of-the-surface-before",
+   "issue": 394,
+   "why": "What a tile knew of the light on a surface is lost as soon as it shows another that shares it.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "  tell(aside_of(tile, 0u), other);",
+   "replace": "  tell(aside_of(tile, 0u), nothing);",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ]
+  },
+  {
+   "id": "light-that-spreads-at-rest",
+   "issue": 394,
+   "why": "A tile that stands still goes on from those beside it too, a little more in each frame.",
+   "file": "crates/clusters/gpu/settle.wgsl",
+   "find": "    let part = max(at - first, vec2<f32>(0.0));",
+   "replace": "    let part = max(at - first, vec2<f32>(0.08));",
+   "command": [
+    "cargo",
+    "test",
+    "-q",
+    "--release",
+    "--locked",
+    "--manifest-path",
+    "../crates/clusters-gpu/Cargo.toml",
+    "--test",
+    "frames",
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
+   ],
+   "fails": [
+    "what_is_known_of_the_light_on_narrow_things_is_kept"
    ]
   }
  ]

@@ -58,8 +58,9 @@ writes them, and any server of files shows the page.
 - **The light is that of the [tracer](hybrid-optics.md)**, which is that of [Three](same-picture.md).
 - **The shadow of the sun is where the [tracer](hybrid-optics.md) has it**, a texel for each pixel from
   the nearest grain to the horizon, and its edge is as soft as the sun is wide and as what casts it
-  is far. It is drawn once: a frame draws again what comes into sight, and where something moved.
-  What was kept is, to the last bit, what would be drawn anew.
+  is far. Over a country of a hundred metres, three pixels in a thousand that no edge is near are otherwise than 36 rays each say
+  of them, all on faces that look away from the sun and are lit as if they were round. It is drawn once: a frame draws again what comes
+  into sight, and where something moved. What was kept is, to the last bit, what would be drawn anew.
 - **No light gets in where walls meet.** Through walls of ten centimetres, wherever the sun or a lamp
   stands outside, not one pixel of a closed corridor is lit at 1280 × 720.
 - **So is that of each of up to 576 lamps**, points and cones as a scene has them, 256 unless `rooms`

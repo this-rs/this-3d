@@ -210,7 +210,7 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
 
   /**
    * What stands in the world: `{surface, rows, before?, scale, matter}`, the rows being the first three of a matrix. A thing is
-   * known by its place in the list: where it was before is where it was told to be last, unless `before` says otherwise.
+   * known by its place in the list: where it was before is where it stood in the last encoded frame, unless `before` says otherwise.
    */
   function stand(list) {
     if (list.length > MOST_THINGS) throw new TypeError(`Virtual geometry: there is no room for more than ${MOST_THINGS} things`);
@@ -220,14 +220,16 @@ export function createVirtualGeometry(device, {surfaces, format, rooms = {}}) {
     list.forEach((thing, k) => {
       const at = k * THING / 4, f = new Float32Array(data, k * THING, THING / 4), u = new Uint32Array(data, k * THING, THING / 4);
       const known = !anew && kinds[at + 24] === thing.surface;
+      // A pending declaration still carries the pose of the last encoded frame.
+      const previous = at + (drawn ? 0 : 12);
       f.set(thing.rows, 0);
-      f.set(thing.before ?? (known ? before.subarray(at, at + 12) : thing.rows), 12);
+      f.set(thing.before ?? (known ? before.subarray(previous, previous + 12) : thing.rows), 12);
       u[24] = thing.surface;
       f[25] = thing.scale ?? 1;
       u[26] = thing.matter ?? 0;
       for (let i = 0; i < 12; i++) {
         if (f[i] !== f[12 + i]) moved = true;
-        if (!known || before[at + i] !== f[12 + i]) anew = true;
+        if (!known || before[previous + i] !== f[12 + i]) anew = true;
       }
     });
     if (!buffers.things || buffers.things.size < data.byteLength) {

@@ -118,7 +118,7 @@ impl Rooms {
 pub struct Thing {
     pub surface: u32,
     pub rows: [f32; 12],
-    /// None: where it was told to be last.
+    /// None: where it stood in the last encoded frame.
     pub before: Option<[f32; 12]>,
     pub scale: f32,
     pub matter: u32,
@@ -921,8 +921,8 @@ impl Drawing {
         }))
     }
 
-    /// What stands in the world from now on. A thing is known by its place in the list: where it was before is where it was told to
-    /// be last, unless `before` says otherwise.
+    /// What stands in the world from now on. A thing is known by its place in the list: where it was before is where it stood in
+    /// the last encoded frame, unless `before` says otherwise.
     pub fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, things: &[Thing]) {
         assert!(
             things.len() <= MOST_THINGS,
@@ -936,7 +936,14 @@ impl Drawing {
                 .stood
                 .get(k)
                 .filter(|last| last.surface == thing.surface);
-            let last = last.filter(|_| !self.anew).map(|last| last.rows);
+            // A pending declaration still carries the pose of the last encoded frame.
+            let last = last.filter(|_| !self.anew).map(|last| {
+                if self.drawn {
+                    last.rows
+                } else {
+                    last.before.unwrap_or(last.rows)
+                }
+            });
             let before = thing.before.or(last).unwrap_or(thing.rows);
             self.anew |= last != Some(before);
             self.moved |= before != thing.rows;

@@ -405,7 +405,7 @@ impl Alone {
     }
     fn scene(&self, view: &View, eye: P, at: P) -> String {
         let matter = &self.matter;
-        let scene = json!({
+        let mut scene = json!({
             "version": "2",
             "camera": {"kind": "perspective", "fov": FOV, "near": view.near, "far": 200, "position": eye, "target": at},
             "lights": [
@@ -415,6 +415,10 @@ impl Alone {
             "materials": [{"id": "m", "baseColor": matter.base_color, "roughness": matter.roughness, "metallic": matter.metallic}],
             "nodes": [{"id": "a", "asset": "given", "material": "m", "castsShadow": true, "receivesShadow": true}]
         });
+        // It looks for shadows no further than it is told to.
+        if view.shadow {
+            scene["lights"][0]["shadowExtent"] = json!(100);
+        }
         scene.to_string()
     }
 }
@@ -1014,6 +1018,26 @@ fn a_shadow_goes_with_what_casts_it_and_is_drawn_again_nowhere_else() {
         "{:?}",
         walked.shadow
     );
+    drop(stage);
+    // Several declarations can precede one draw; use a separate stage so the camera witness above keeps its original history.
+    let mut multiple = Stage::new(&files, size, Rooms::default()).expect("the same device");
+    stand(&mut multiple, 11.);
+    let mut previous = multiple.whole(view);
+    for (middle, end) in [(60., 60.), (11., 25.)] {
+        stand(&mut multiple, middle);
+        stand(&mut multiple, end);
+        let moved = multiple.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        stand(&mut other, end);
+        let cold = other.whole(view);
+        assert!(cold.colour != previous.colour, "the move must be visible");
+        assert!(
+            moved.colour == cold.colour,
+            "after undrawn {middle}, at {end}"
+        );
+        previous = moved;
+    }
+    assert_eq!(multiple.whole(view).shadow, [0; 2]);
 }
 
 #[test]
@@ -1159,6 +1183,101 @@ fn near(drawn: &Drawn, wide: usize) -> impl Fn(usize) -> bool + '_ {
             drawn.who.get(beside).is_some_and(Option::is_some)
         })
     }
+}
+
+/// Up to the horizon: there the shadows of bumps are smaller than a pixel, and one ray meets one of them or not. How much of the sun gets to
+/// a pixel is what many rays say of it.
+#[test]
+fn up_to_the_horizon_the_shadow_of_the_sun_is_what_many_rays_see() {
+    // A country of a hundred metres, with hills and boulders.
+    let high = |x: f32, z: f32| 0.8 * (x / 9.).sin() * (z / 7.).cos();
+    let (p, mut t) = sheet(110, |_, _| 0.);
+    let wide = p.iter().map(|p| p[0]).fold(0., f32::max);
+    let mut p: Vec<P> = (p.iter())
+        .map(|p| [p[0] / wide * 50., p[2] / wide * 50.])
+        .map(|[x, z]| [x, high(x, z), z])
+        .collect();
+    let mut dice = Dice(8);
+    for _ in 0..30 {
+        let size = dice.between(0.8, 3.);
+        let [x, z] = [dice.between(-45., 45.), dice.between(-45., 45.)];
+        let (rock, faces) = stone(9, 4);
+        let from = p.len() as u32;
+        p.extend((rock.iter()).map(|p| {
+            [
+                x + size * p[0],
+                high(x, z) + size * (p[1] + 0.4),
+                z + size * p[2],
+            ]
+        }));
+        t.extend(faces.iter().map(|t| t.map(|v| v + from)));
+    }
+    let Some(mut alone) = Alone::new(&round((p, t)), [480, 270], Rooms::default()) else {
+        return;
+    };
+    let (mut all, mut dark, mut otherwise) = (0, 0, 0);
+    for (sun, eye) in [
+        ([0.5, 0.6, 0.3], [0., 2.6, 49.]),
+        ([0.8, 0.25, -0.3], [-30., 3., 40.]),
+        ([-0.6, 0.3, 0.5], [48., 6., 10.]),
+    ] {
+        let sun = unit(sun);
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [2.5; 4],
+            above: [0.; 4],
+            below: [0.; 4],
+            ..alone.stage.view(eye, [0.; 3])
+        };
+        let both = [true, false].map(|shadow| {
+            let view = View { shadow, ..view };
+            let theirs = by_many_rays(&mut alone, &view, eye);
+            (theirs, alone.stage.whole(view))
+        });
+        let of = |theirs: bool, at: usize| {
+            let light = both.each_ref().map(|(rays, own)| {
+                let c = if theirs {
+                    rays[at][0]
+                } else {
+                    f32::from(own.colour[at][0])
+                };
+                linear(c.round() as u8)
+            });
+            (light[1] > 0.02).then(|| light[0] / light[1])
+        };
+        let (mut inside, mut shade, mut wrong) = (0, 0, 0);
+        for y in 1..269 {
+            for x in 1..479 {
+                let at = y * 480 + x;
+                let Some(there) = of(true, at) else { continue };
+                // No edge of a shadow, however small, nor of what is seen, passes here or beside it.
+                let same = |k: usize| {
+                    of(true, at + k / 3 * 480 + k % 3 - 481)
+                        .is_some_and(|x| (x - there).abs() < 0.02)
+                };
+                if both[1].1.who[at].is_none()
+                    || (there > 0.02 && there < 0.98)
+                    || !(0..9).all(same)
+                {
+                    continue;
+                }
+                inside += 1;
+                shade += usize::from(there < 0.5);
+                wrong += usize::from(of(false, at).is_none_or(|here| (here - there).abs() > 0.1));
+            }
+        }
+        println!(
+            "{sun:?} from {eye:?}: {inside} pixels away from edges, {shade} of them in the shadow, {wrong} otherwise"
+        );
+        all += inside;
+        dark += shade;
+        otherwise += wrong;
+    }
+    assert!(dark > 1000, "{dark} pixels in the shadow");
+    assert!(
+        otherwise as f32 <= 0.003 * all as f32,
+        "{otherwise} of {all}"
+    );
 }
 
 #[test]
@@ -1764,6 +1883,27 @@ fn the_shadows_of_lamps_go_with_them_and_with_what_moves() {
         );
         assert_eq!(stage.whole(view).shadow, [0; 2]);
     }
+    // Do not move any lamp: the only change is the sequence of thing declarations.
+    let mut previous = stage.whole(view);
+    for (middle, end) in [(1., 1.), (40., 8.)] {
+        stage
+            .drawing
+            .stand(&stage.device, &stage.queue, &things(middle));
+        stage
+            .drawing
+            .stand(&stage.device, &stage.queue, &things(end));
+        let moved = stage.whole(view);
+        let mut other = Stage::new(&files, size, Rooms::default()).expect("the same device");
+        tell(&mut other, end, 3.);
+        let cold = other.whole(view);
+        assert!(cold.colour != previous.colour, "the move must be visible");
+        assert!(
+            moved.colour == cold.colour,
+            "after undrawn {middle}, at {end}"
+        );
+        previous = moved;
+    }
+    assert_eq!(stage.whole(view).shadow, [0; 2]);
 }
 
 #[test]
