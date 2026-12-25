@@ -3,10 +3,14 @@
 use crate::cluster::{Table, morton};
 use crate::cook::Told;
 use crate::geometry::{Box3, P, Sphere, cross, dot, sub, unit};
+use crate::skin::Skin;
+use std::collections::BTreeMap;
 
 /// `CLUS`, and the edition of what follows.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"CLUS");
 pub const EDITION: u32 = 1;
+/// That of a surface that bends: who only knows the one before would draw it as if it did not.
+pub const EDITION_BENT: u32 = 2;
 /// How many children a node has.
 pub const WIDE: usize = 8;
 /// In numbers of 32 bits: what stands before all, a child of a node, and what is known of a cluster.
@@ -161,6 +165,8 @@ pub struct Cluster {
     coarser: u32,
     unled: u32,
     geometry: Box<[u32]>,
+    /// Of what bends, which bones carry some of it, and where at rest that is.
+    bones: Vec<(u16, Box3)>,
 }
 
 /// The finest that a picture of 4096 across needs: a quarter of its points. A cluster over which it is repeated many times has
@@ -241,10 +247,14 @@ fn led(triangles: &[[u32; 3]]) -> (Vec<u32>, Vec<[u8; 3]>, u32) {
     (out, own, last.len() as u32)
 }
 
+/// What a cluster is told of a vertex: where it is, how it is lit, where it is in its picture and which way that goes there, and what carries
+/// it, if it bends.
+pub type Vertex = (P, P, [f32; 2], P, Option<Skin>);
+
 /// The corners, the places and the looks of a cluster, one after the other.
 pub fn tell(
     triangles: &[[u32; 3]],
-    vertex: impl Fn(u32) -> (P, P, [f32; 2], P),
+    vertex: impl Fn(u32) -> Vertex,
     step: f32,
     textured: bool,
     (own, parent, level, material): (Told, Told, u32, u16),
@@ -295,6 +305,23 @@ pub fn tell(
             out.push((told >> 32) as u32);
         }
     }
+    // What carries each vertex: four bones, two to a word, and how much of it each.
+    let bent = told.iter().all(|v| v.4.is_some());
+    let mut bones: BTreeMap<u16, Box3> = BTreeMap::new();
+    if bent {
+        for (skin, at) in told.iter().filter_map(|v| Some((v.4?, v.0))) {
+            let [a, b, c, d] = skin.bones.map(u32::from);
+            out.extend([
+                a | (b << 16),
+                c | (d << 16),
+                u32::from_le_bytes(skin.weights),
+            ]);
+            for (bone, _) in skin.held() {
+                let own = bones.entry(bone).or_insert(Box3::NONE);
+                *own = own.point(at);
+            }
+        }
+    }
     for v in &told {
         let long = (v.1.iter().map(|x| x * x).sum::<f32>().sqrt().min(1.) * 255.).round() as u32;
         let look = fold(v.1);
@@ -316,9 +343,17 @@ pub fn tell(
     let laid = textured && told.iter().all(|v| v.3 != [0.; 3]);
     if laid {
         for two in told.chunks(2) {
-            let one =
-                |v: Option<&(P, P, [f32; 2], P)>| v.map_or(0, |v| turn(unfold(fold(v.1)), v.3));
+            let one = |v: Option<&Vertex>| v.map_or(0, |v| turn(unfold(fold(v.1)), v.3));
             out.push(one(two.first()) | (one(two.get(1)) << 16));
+        }
+    }
+    // Where what each of them carries is at rest: a cluster is within all that these boxes become, wherever its bones go.
+    if bent {
+        out.push(bones.len() as u32);
+        for (bone, own) in &bones {
+            let (center, half) = own.middle();
+            out.push(u32::from(*bone));
+            out.extend(center.iter().chain(&half).map(|x| x.to_bits()));
         }
     }
     let faces: Vec<P> = local
@@ -328,7 +363,8 @@ pub fn tell(
             unit(cross(sub(b, a), sub(c, a)))
         })
         .collect();
-    let (axis, cut) = cone(&faces);
+    // The faces of what bends go every way.
+    let (axis, cut) = if bent { ([0.; 3], 1.) } else { cone(&faces) };
     Cluster {
         bounds,
         own,
@@ -341,11 +377,13 @@ pub fn tell(
             | (wide[1] << 19)
             | (wide[2] << 24)
             | (u32::from(long) << 29)
-            | (u32::from(laid) << 30),
+            | (u32::from(laid) << 30)
+            | (u32::from(bent) << 31),
         cone: cone_bits(axis, cut),
         coarser,
         unled,
         geometry: out.into(),
+        bones: bones.into_iter().collect(),
     }
 }
 
@@ -377,14 +415,15 @@ impl Packed {
     }
 }
 
-/// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry.
+/// Everything in its place: a tree over the groups, the clusters, group after group, and their geometry; and of a surface that bends, where
+/// what each of its bones carries is at rest.
 pub fn assemble(
     mut groups: Vec<Vec<Cluster>>,
     step: f32,
     rounded: f32,
-    textured: bool,
-    closed: bool,
+    (textured, closed): (bool, bool),
     given: usize,
+    bones: u32,
 ) -> Packed {
     groups.retain(|held| !held.is_empty());
     let bounds = |held: &[Cluster]| held.iter().fold(Box3::NONE, |b, c| b.and(&c.bounds));
@@ -459,7 +498,7 @@ pub fn assemble(
     words.resize(HEAD, 0);
     words[..16].copy_from_slice(&[
         MAGIC,
-        EDITION,
+        if bones > 0 { EDITION_BENT } else { EDITION },
         HEAD as u32,
         nodes.len() as u32,
         clusters as u32,
@@ -481,6 +520,17 @@ pub fn assemble(
     words[19] = radius.to_bits();
     words[20..23].copy_from_slice(&half.map(f32::to_bits));
     words[23] = u32::from(closed);
+    words[24] = bones;
+    words[25] = if bones > 0 {
+        (clusters + many * CLUSTER + geometry) as u32
+    } else {
+        0
+    };
+    let mut carried = vec![Box3::NONE; bones as usize];
+    for (bone, own) in all().flat_map(|c| &c.bones) {
+        let held = &mut carried[usize::from(*bone)];
+        *held = held.and(own);
+    }
     for held in &nodes {
         for child in held {
             child.write(step, &mut words);
@@ -517,6 +567,15 @@ pub fn assemble(
         for cluster in std::mem::take(&mut groups[g as usize]) {
             words.extend_from_slice(&cluster.geometry);
         }
+    }
+    for own in carried {
+        // One that carries nothing is half as wide as less than nothing.
+        let (center, half) = if own.low[0] <= own.high[0] {
+            own.middle()
+        } else {
+            ([0.; 3], [-1.; 3])
+        };
+        words.extend(center.iter().chain(&half).map(|x| x.to_bits()));
     }
     Packed { words }
 }

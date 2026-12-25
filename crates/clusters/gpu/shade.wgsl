@@ -56,22 +56,24 @@ struct Face {
   world: mat3x3<f32>,
   normal: mat3x3<f32>,
   agree: vec3<f32>,
-  // Where they are in the surface itself.
-  own: mat3x3<f32>,
+  // Where they were in the surface itself in the frame before.
+  was: mat3x3<f32>,
 }
 struct Corner {
   clip: vec3<f32>,
   world: vec3<f32>,
   normal: vec3<f32>,
   agree: f32,
+  // Along the axes of its surface, and where it was there in the frame before.
   own: vec3<f32>,
+  was: vec3<f32>,
 }
-fn corner_told(it: Drawn, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
-  let spot = place_of(it, v);
-  let own = spot * step;
+fn corner_told(it: Drawn, base: u32, step: f32, rows: mat3x4<f32>, front: mat3x4<f32>, across: mat3x3<f32>, first: u32, looks: u32, v: u32) -> Corner {
   let look = first + v * looks;
   let agree = select(words[look] >> 22u, words[look + 1u] >> 24u, looks == 2u) & 255u;
-  return Corner(vec4<f32>(spot, 1.0) * front, put(rows, own), normalize(across * unfolded(words[look])), f32(agree) / 255.0, own);
+  let at = vertex_of(it, v, base, unfolded(words[look]));
+  let own = at.spot * step;
+  return Corner(vec4<f32>(at.spot, 1.0) * front, put(rows, own), normalize(across * at.out), f32(agree) / 255.0, own, at.was * step);
 }
 // The share that each corner has in a place of the screen, from where they are around it.
 fn shares(face: Face, at: vec2<f32>) -> vec3<f32> {
@@ -489,26 +491,23 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
   let mesh = mesh_of(things[it.thing].mesh);
   let rows = things[it.thing].now;
   let front = fronts[it.thing];
-  // A normal goes with the planes that it is across, not with the ways along them.
-  let x = vec3<f32>(rows[0].x, rows[1].x, rows[2].x);
-  let y = vec3<f32>(rows[0].y, rows[1].y, rows[2].y);
-  let z = vec3<f32>(rows[0].z, rows[1].z, rows[2].z);
-  let across = mat3x3<f32>(cross(y, z), cross(z, x), cross(x, y));
+  let across = across_of(rows);
+  let base = bones_of(it);
   let looks = select(1u, 2u, mesh.uv_step > 0.0);
   let first = looks_of(it);
   let v = vec3<u32>(corner_of(it, who & 127u, 0u), corner_of(it, who & 127u, 1u), corner_of(it, who & 127u, 2u));
-  let a = corner_told(it, mesh.step, rows, front, across, first, looks, v.x);
-  let b = corner_told(it, mesh.step, rows, front, across, first, looks, v.y);
-  let c = corner_told(it, mesh.step, rows, front, across, first, looks, v.z);
+  let a = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.x);
+  let b = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.y);
+  let c = corner_told(it, base, mesh.step, rows, front, across, first, looks, v.z);
   let face = Face(mat3x3<f32>(a.clip, b.clip, c.clip), mat3x3<f32>(a.world, b.world, c.world), mat3x3<f32>(a.normal, b.normal, c.normal),
-    vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.own, b.own, c.own));
+    vec3<f32>(a.agree, b.agree, c.agree), mat3x3<f32>(a.was, b.was, c.was));
   let step = 2.0 / vec2<f32>(view.size);
   let place = at.xy * vec2<f32>(step.x, -step.y) + vec2<f32>(-1.0, 1.0);
   let part = shares(face, place);
   let point = face.world[0] * part.x + face.world[1] * part.y + face.world[2] * part.z;
   let round_ = normal_at(face, part);
-  let own = face.own[0] * part.x + face.own[1] * part.y + face.own[2] * part.z;
-  let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, own), 1.0));
+  let was = face.was[0] * part.x + face.was[1] * part.y + face.was[2] * part.z;
+  let moved = gone(at.xy, view.before * vec4<f32>(put(things[it.thing].before, was), 1.0));
   let eye = normalize(view.eye - point);
   // By how much it turns from this pixel to those beside it, along the axes of the view.
   let axes = mat3x3<f32>(normalize(vec3<f32>(view.clip[0].x, view.clip[1].x, view.clip[2].x)),
@@ -531,7 +530,7 @@ fn shade(@builtin(position) at: vec4<f32>) -> Told {
     let edge_b = turned(rows, b.own - a.own);
     let edge_c = turned(rows, c.own - a.own);
     if ((it.how & LAID_SO) != 0u) {
-      let ways = mat3x3<f32>(normalize(turned(rows, way_laid(it, v.x))), normalize(turned(rows, way_laid(it, v.y))), normalize(turned(rows, way_laid(it, v.z))));
+      let ways = mat3x3<f32>(normalize(turned(rows, way_carried(it, base, v.x))), normalize(turned(rows, way_carried(it, base, v.y))), normalize(turned(rows, way_carried(it, base, v.z))));
       normal = leaning_so(round_, worn.lean, ways, face.normal, part, is_mirrored(round_, edge_b, edge_c, at_b - at_a, at_c - at_a));
     } else {
       normal = leaning(round_, worn.lean, edge_b, edge_c, at_b - at_a, at_c - at_a);

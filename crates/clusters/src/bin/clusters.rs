@@ -1,7 +1,8 @@
 //! `clusters IN.glb OUT.clus [--step=LENGTH] [--threads=N] [--quality=1..100]`: cuts what stands in the scene of a GLB into
 //! clusters, in a file that a page and a native host draw from (`docs/virtual-geometry.md`), and the pictures that lie on it into pages,
 //! in a second one beside it, `OUT.pics`, if there are any. It tells what came of it in one line of JSON, with what each part is made
-//! of, as `make` of a drawing takes it.
+//! of, as `make` of a drawing takes it, and the bones of one that bends: the node of the file that each is, and what brings a place of the
+//! surface into its axes.
 use serde_json::json;
 use std::{env, fs, io, path::Path, process::ExitCode, time::Instant};
 use this_3d_clusters::{Options, cook, glb, pictures};
@@ -62,8 +63,11 @@ fn run() -> Result<String, String> {
         json!({"name": own.name, "baseColor": own.base_color, "roughness": own.roughness, "metallic": own.metallic, "ior": own.ior, "emissive": own.emissive,
             "picture": own.picture, "leftOut": own.left_out})
     }).collect();
+    let bones: Vec<_> = (read.bones.iter())
+        .map(|own| json!({"node": own.node, "name": own.name, "offset": own.offset}))
+        .collect();
     Ok(json!({"triangles": word(13), "clusters": word(5), "levels": word(12), "bytes": bytes.len(), "seconds": (seconds * 100.).round() / 100.,
-        "center": [real(16), real(17), real(18)], "radius": real(19), "seenFromTheirFrontOnly": read.two_sided, "matters": matters, "pictures": cut})
+        "center": [real(16), real(17), real(18)], "radius": real(19), "seenFromTheirFrontOnly": read.two_sided, "matters": matters, "pictures": cut, "bones": bones, "poses": read.poses.len()})
     .to_string())
 }
 

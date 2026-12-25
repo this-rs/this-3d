@@ -111,6 +111,7 @@ fn main() {
             before: thing.get("before").map(numbers),
             scale: thing["scale"].as_f64().unwrap_or(1.) as f32,
             matter: thing["matter"].as_u64().unwrap_or(0) as u32,
+            bones: None,
         })
         .collect();
     drawing.stand(&device, &queue, &things);
