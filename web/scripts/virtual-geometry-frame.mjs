@@ -130,7 +130,7 @@ const sheets = {shadows: {format: 'r32uint', wide: 128, across: 32, each: 'pages
 /** Buffers that are the same whatever is drawn, or go by one of `rooms`: how many words, or how many for each and how many before them. */
 const buffers = {book: {words: 55320}, pages: {words: 28672}, atlas: {words: 16384, each: 'pages'}, casts: {words: 20, each: 'casts'},
   lamps: {words: 14440, each: 'lamps', head: 16}, near: {words: 624, each: 'near', head: 236608},
-  glow: {words: 4917252, if: 'near'}, cells: {words: 733188, if: 'near'}};
+  glow: {words: 5376004, if: 'near'}, cells: {words: 733188, if: 'near'}};
 
 /**
  * Of the light that falls along the view on facets that reflect it all, by their roughness and by the slant of the view: the

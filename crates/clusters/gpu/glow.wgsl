@@ -25,21 +25,21 @@ const KEPT = 16u;
 // nothing; how many stretches it has come; for which tile it set out, or none; and which way it goes in this frame.
 const WALK_AT = 3934212u;
 const WALK = 8u;
-const WALKERS = 4u;
+const WALKERS = 8u;
 // And the last places that each went on from: where that is, what it is across there; what has come back to it from further on, and how
 // much of what else falls on the last place would; and how near what it met first there was.
-const STOPS_AT = 3999748u;
+const STOPS_AT = 4065284u;
 const STOP = 12u;
 const STOPS = 4u;
 // And a list of the ways of a frame that have something to tell: which one and of which frame, how far on it met something, and which
 // triangle that is, or one of these.
-const MET_AT = 4392964u;
+const MET_AT = 4851716u;
 const MET = 4u;
 const MET_NOBODY = 0xffffffffu;
 const MET_INSIDE = 0xfffffffeu;
 // And of each part of the world that ways set out from, from where light came there of late: for each of so many ways into the world how
 // bright it is, by the square, and from how many that is known.
-const GUIDE_AT = 4655108u;
+const GUIDE_AT = 5113860u;
 const GUIDES_ROOM = 4096u;
 const GUIDE = 64u;
 const SIDE = 8u;

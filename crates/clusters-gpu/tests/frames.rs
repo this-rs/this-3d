@@ -2693,6 +2693,35 @@ impl Lit {
             let word =
                 |at: usize| u32::from_le_bytes(glow[4 * at..4 * at + 4].try_into().expect("four"));
             let number = |at: usize| f32::from_bits(word(at));
+            // PROVISOIRE : ce qui n'est pas un nombre, ou est trop grand
+            if std::env::var_os("ODD").is_some() {
+                let half = |x: u32| {
+                    let e = (x >> 10) & 31;
+                    let m = (x & 1023) as f32 / 1024.;
+                    if e == 31 { if m > 0. { f32::NAN } else { f32::INFINITY } } else if e == 0 { m * 2f32.powi(-14) } else { (1. + m) * 2f32.powi(e as i32 - 15) }
+                };
+                let two = |at: usize| [half(word(at) & 0xffff), half(word(at) >> 16)];
+                let mut worst = [(0f32, 0usize); 6];
+                let mut see = |k: usize, at: usize, x: f32| {
+                    let x = if x.is_nan() { f32::INFINITY } else { x };
+                    if x > worst[k].0 { worst[k] = (x, at); }
+                };
+                for at in (786_432..1_835_008).step_by(8) { for x in two(at + 4) { see(0, at, x); } }
+                for t in 0..65536 { let at = 2_885_636 + 16 * t; for w in [12, 14] { for x in two(at + w) { see(1, at, x); } } see(1, at, two(at + 13)[1]); }
+                for w in 0..16384 { let at = 3_934_212 + 8 * w; see(2, at, number(at + 7)); }
+                for w in 0..65536 { let at = 4_065_284 + 12 * w; for k in 4..7 { see(3, at, number(at + k)); } for x in two(at + 8) { see(3, at, x); } }
+                for at in 5_113_860..5_376_004 { for x in two(at) { see(4, at, x); } }
+                let cells = read(device, queue, self.stage.drawing.buffer("cells").expect("it"));
+                for c in 0..65536 { for k in 1..4 { let at = 4 * (11 * c + k); see(5, c, f32::from_bits(u32::from_le_bytes(cells[at..at + 4].try_into().expect("four")))); } }
+                let mut shown = 0;
+                for w in 0..16384 { for q in 0..4 { let at = 4_065_284 + 48 * w + 12 * q;
+                    if shown < 6 && ((4..7).any(|k| !number(at + k).is_finite()) || two(at + 8).iter().chain(&two(at + 9)).any(|x| !x.is_finite())) { shown += 1;
+                        let walk = 3_934_212 + 8 * w;
+                        println!("      walker {w} stop {q}: place {:?} across {:08x} sum {:?} far {} sent {:?} {:?} words {:08x} {:08x}; walk {:?} {:08x} come {} mends {} way {:08x} worth {}",
+                            [0, 1, 2].map(|k| number(at + k)), word(at + 3), [4, 5, 6].map(|k| number(at + k)), number(at + 7), two(at + 8), two(at + 9), word(at + 8), word(at + 9),
+                            [0, 1, 2].map(|k| number(walk + k)), word(walk + 3), word(walk + 4), word(walk + 5), word(walk + 6), number(walk + 7)); } } }
+                println!("    worst: past {:?}, kept {:?}, walk {:?}, stops {:?}, guide {:?}, cells {:?}", worst[0], worst[1], worst[2], worst[3], worst[4], worst[5]);
+            }
             let mut many: Vec<f32> = [0, 1]
                 .into_iter()
                 .flat_map(|t| (0..57600).map(move |k| 786_432 + 8 * (65536 * t + k) + 7))

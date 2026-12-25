@@ -1,6 +1,6 @@
 // Where each walker of a frame sets out from, and which way it goes.
 
-@compute @workgroup_size(4, 2)
+@compute @workgroup_size(8, 2)
 fn set_walks(@builtin(global_invocation_id) at: vec3<u32>) {
   let ways = ways_of_frame();
   let block = vec2<u32>(at.x / WALKERS, at.y);
