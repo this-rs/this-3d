@@ -210,6 +210,18 @@ fn round((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
     let normals = p.iter().map(|p| unit(sum[&key(*p)])).collect();
     (p, normals, t)
 }
+/// Lit as flat as it is: each triangle has corners of its own.
+fn flat((p, t): (Vec<P>, Vec<[u32; 3]>)) -> Given {
+    let (mut places, mut normals) = (Vec::new(), Vec::new());
+    for corners in &t {
+        let own = corners.map(|v| p[v as usize]);
+        let [x, y] = [1, 2].map(|c: usize| [0, 1, 2].map(|k| own[c][k] - own[0][k]));
+        places.extend(own);
+        normals.extend([unit(cross(x, y)); 3]);
+    }
+    let faces = (0..t.len() as u32).map(|k| [3 * k, 3 * k + 1, 3 * k + 2]);
+    (places, normals, faces.collect())
+}
 fn cooked(given: &Given) -> Vec<u32> {
     cooked_on(given, 0.)
 }
@@ -1430,13 +1442,16 @@ fn what_goes_by_leaves_nothing_behind() {
 
 /// Whether a way is free, by a tree of boxes over triangles: a reference of its own, that has nothing of what it is held to.
 struct Ways {
-    triangles: Vec<[P; 3]>,
+    /// With the place that each had in the list that was given.
+    triangles: Vec<([P; 3], usize)>,
     /// The corners of a box, and what is in it: two boxes that follow, or, if the second is not nothing, so many triangles.
     boxes: Vec<(P, P, usize, usize)>,
 }
 impl Ways {
     fn new(p: &[P], t: &[[u32; 3]]) -> Self {
-        let triangles = t.iter().map(|t| t.map(|v| p[v as usize])).collect();
+        let triangles = (t.iter().enumerate())
+            .map(|(k, t)| (t.map(|v| p[v as usize]), k))
+            .collect();
         let mut own = Self {
             triangles,
             boxes: vec![([0.; 3], [0.; 3], 0, 0)],
@@ -1446,7 +1461,7 @@ impl Ways {
     }
     fn split(&mut self, at: usize, from: usize, many: usize) {
         let own = &mut self.triangles[from..from + many];
-        let all = || own.iter().flatten();
+        let all = || own.iter().flat_map(|t| t.0.iter());
         let low = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MAX, f32::min));
         let high = [0, 1, 2].map(|k| all().map(|p| p[k]).fold(f32::MIN, f32::max));
         if many <= 4 {
@@ -1456,13 +1471,55 @@ impl Ways {
         let k = (0..3)
             .max_by(|a, b| (high[*a] - low[*a]).total_cmp(&(high[*b] - low[*b])))
             .unwrap_or(0);
-        let middle = |t: &[P; 3]| t[0][k] + t[1][k] + t[2][k];
+        let middle = |(t, _): &([P; 3], usize)| t[0][k] + t[1][k] + t[2][k];
         own.select_nth_unstable_by(many / 2, |a, b| middle(a).total_cmp(&middle(b)));
         let next = self.boxes.len();
         self.boxes[at] = (low, high, next, 0);
         self.boxes.extend([([0.; 3], [0.; 3], 0, 0); 2]);
         self.split(next, from, many / 2);
         self.split(next + 1, from + many / 2, many - many / 2);
+    }
+    /// How far along a way, one long, something is met first, what that is across there, and which triangle it is; nothing within
+    /// `slack` counts.
+    fn first(&self, from: P, way: P, slack: f32) -> Option<(f32, P, usize)> {
+        let mut best: Option<(f32, P, usize)> = None;
+        let mut left = vec![0];
+        while let Some(at) = left.pop() {
+            let (low, high, first, many) = self.boxes[at];
+            let (mut enter, mut leave) = (slack, best.map_or(f32::MAX, |b| b.0));
+            for k in 0..3 {
+                let (a, b) = ((low[k] - from[k]) / way[k], (high[k] - from[k]) / way[k]);
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+            if enter > leave {
+                continue;
+            }
+            if many == 0 {
+                left.extend([first, first + 1]);
+                continue;
+            }
+            for ([a, b, c], own) in &self.triangles[first..first + many] {
+                let x = [0, 1, 2].map(|k| b[k] - a[k]);
+                let y = [0, 1, 2].map(|k| c[k] - a[k]);
+                let across = cross(way, y);
+                let det = dot(x, across);
+                let off = [0, 1, 2].map(|k| from[k] - a[k]);
+                let u = dot(off, across) / det;
+                let other = cross(off, x);
+                let v = dot(way, other) / det;
+                let far = dot(y, other) / det;
+                if u >= 0.
+                    && v >= 0.
+                    && u + v <= 1.
+                    && far > slack
+                    && best.is_none_or(|b| far < b.0)
+                {
+                    best = Some((far, unit(cross(x, y)), *own));
+                }
+            }
+        }
+        best
     }
     /// From one place to another, but for `slack` at the beginning.
     fn free(&self, from: P, to: P, slack: f32) -> bool {
@@ -1484,7 +1541,7 @@ impl Ways {
                 left.extend([first, first + 1]);
                 continue;
             }
-            for [a, b, c] in &self.triangles[first..first + many] {
+            for ([a, b, c], _) in &self.triangles[first..first + many] {
                 let (x, y) = (
                     [0, 1, 2].map(|k| b[k] - a[k]),
                     [0, 1, 2].map(|k| c[k] - a[k]),
@@ -2148,4 +2205,262 @@ fn what_is_too_much_for_a_frame_is_there_after_some() {
         pictures.push(last.colour.clone());
     }
     assert!(pictures[0] == pictures[1]);
+}
+
+/// Walls of ten centimetres: a corridor, closed at both ends, and beside it a room with a window. The parts of it, from corner to
+/// corner, some of them a centimetre into the next one; what one sees is the corridor, where no light gets in.
+const WALLS: [(P, P); 14] = [
+    ([-0.9, 2.5, -0.1], [5., 2.6, 8.1]),
+    ([-0.9, 0., -0.1], [-0.8, 2.5, 8.1]),
+    ([-0.8, 0., -0.1], [0.8, 2.5, 0.]),
+    ([-0.8, 0., 8.], [0.8, 2.5, 8.1]),
+    ([0.8, 0., -0.1], [0.9, 2.5, 5.01]),
+    ([0.8, 0., 5.], [0.9, 2.11, 5.91]),
+    ([0.8, 2.1, 5.], [0.9, 2.5, 5.91]),
+    ([0.8, 0., 5.9], [0.9, 2.5, 8.1]),
+    ([4.9, 0., 3.9], [5., 2.5, 8.1]),
+    ([0.9, 0., 3.9], [4.9, 2.5, 4.]),
+    ([0.9, 0., 8.], [2.6, 2.5, 8.1]),
+    ([4.2, 0., 8.], [4.9, 2.5, 8.1]),
+    ([2.6, 0., 8.], [4.2, 0.9, 8.1]),
+    ([-0.9, -0.1, -0.1], [5., 0., 8.1]),
+];
+/// A thing of such parts, each a surface of its own.
+fn slab((low, high): (P, P)) -> (Given, P) {
+    let half = [0, 1, 2].map(|k| (high[k] - low[k]) / 2.);
+    (
+        flat(block([0.; 3], half)),
+        [0, 1, 2].map(|k| (low[k] + high[k]) / 2.),
+    )
+}
+/// What stands where, each part turned no way; the ways between all of them; and which part each triangle is of.
+fn built(parts: &[(Given, P)], size: [u32; 2]) -> Option<(Stage, Ways, Vec<u32>)> {
+    let files: Vec<Vec<u32>> = parts
+        .iter()
+        .map(|(given, _)| cooked_on(given, 0.001))
+        .collect();
+    let files: Vec<&[u32]> = files.iter().map(Vec::as_slice).collect();
+    let mut stage = Stage::new(&files, size, Rooms::default())?;
+    let (mut p, mut t, mut things) = (Vec::new(), Vec::new(), Vec::new());
+    let mut of = Vec::new();
+    for (k, (given, at)) in parts.iter().enumerate() {
+        let from = p.len() as u32;
+        p.extend(given.0.iter().map(|p| [0, 1, 2].map(|k| p[k] + at[k])));
+        t.extend(given.2.iter().map(|t| t.map(|v| v + from)));
+        of.resize(t.len(), k as u32);
+        let rows = [1., 0., 0., at[0], 0., 1., 0., at[1], 0., 0., 1., at[2]];
+        things.push(Thing {
+            surface: k as u32,
+            rows,
+            before: None,
+            scale: 1.,
+            matter: 0,
+        });
+    }
+    (stage.drawing).stand(&stage.device, &stage.queue, &things);
+    Some((stage, Ways::new(&p, &t), of))
+}
+
+#[test]
+fn nothing_shines_through_where_walls_meet() {
+    let Some((mut stage, ..)) = built(&WALLS.map(slab), [1280, 720]) else {
+        return;
+    };
+    let dark = View {
+        shadow: true,
+        above: [0.; 4],
+        below: [0.; 4],
+        sunlight: [0.; 4],
+        ..stage.view([0., 1.6, 0.5], [0., 1.2, 8.])
+    };
+    // How many pixels are not black, and how bright the brightest of them is.
+    let lit = |stage: &mut Stage, view: View| {
+        stage.draw(view);
+        let drawn = stage.whole(view);
+        let all = drawn
+            .colour
+            .iter()
+            .map(|c| c.iter().copied().max().unwrap_or(0));
+        (
+            all.clone().filter(|c| *c > 0).count(),
+            all.max().unwrap_or(0),
+        )
+    };
+    let mut dice = Dice(3);
+    let (mut sharp, mut wide) = ((0, 0), (0, 0));
+    let more = |sum: &mut (usize, u8), own: (usize, u8)| *sum = (sum.0 + own.0, sum.1.max(own.1));
+    for _ in 0..12 {
+        let sun = unit([
+            dice.between(-1., 1.),
+            dice.between(0.1, 1.),
+            dice.between(-1., 1.),
+        ]);
+        let view = View {
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [9.; 4],
+            ..dark
+        };
+        more(&mut sharp, lit(&mut stage, view));
+        more(
+            &mut wide,
+            lit(
+                &mut stage,
+                View {
+                    sun: [sun[0], sun[1], sun[2], 0.0093],
+                    ..view
+                },
+            ),
+        );
+    }
+    for _ in 0..12 {
+        let position = [
+            dice.between(1.1, 4.7),
+            dice.between(0.2, 2.3),
+            dice.between(4.2, 7.8),
+        ];
+        for (sum, radius) in [(&mut sharp, 0.), (&mut wide, 0.05)] {
+            let lamp = Lamp {
+                position,
+                intensity: 60.,
+                radius,
+                casts_shadow: true,
+                ..Lamp::default()
+            };
+            stage.drawing.shine(&stage.queue, &[lamp]);
+            more(sum, lit(&mut stage, dark));
+        }
+    }
+    println!(
+        "of 24 pictures, pixels that something shines on, and how bright: {sharp:?}, and {wide:?} from what is wide"
+    );
+    // Of what is wide the edge is as soft as what is nearest to it says: that hides what stands behind.
+    assert!(sharp.0 <= 20, "{sharp:?}");
+    assert!(wide.0 <= 1000 && wide.1 < 100, "{wide:?}");
+}
+
+/// Stairs, columns of twelve sides, tiles that are not all as high, and a block, on a ground of two kilometres: what is made of few
+/// triangles, each as large as it is.
+fn few_triangles() -> Vec<(Given, P)> {
+    let mut all = vec![
+        slab(([-900., -0.3, -900.], [900., -0.05, 900.])),
+        slab(([0.9, 0., -1.6], [1.5, 0.35, -1.2])),
+    ];
+    for k in 0..6 {
+        let k = k as f32;
+        all.push(slab((
+            [-2.4, 0.17 * k, -1. - 0.28 * k],
+            [-0.9, 0.17 * (k + 1.), -0.72 - 0.28 * k],
+        )));
+    }
+    let mut dice = Dice(11);
+    for k in 0..64 {
+        let [x, z] = [k % 8, k / 8].map(|k| 0.45 * k as f32 - 0.6);
+        all.push(slab((
+            [x, -0.05, z],
+            [x + 0.446, dice.between(-0.004, 0.004), z + 0.446],
+        )));
+    }
+    for (x, z) in [(0.2, 0.6), (1.4, 1.2), (-0.2, -1.4)] {
+        let (mut p, mut t) = (Vec::new(), Vec::new());
+        for k in 0..12_u32 {
+            let (s, c) = (k as f32 * std::f32::consts::TAU / 12.).sin_cos();
+            p.extend([[0.14 * c, -0.7, 0.14 * s], [0.14 * c, 0.7, 0.14 * s]]);
+            let (a, b) = (2 * k, 2 * ((k + 1) % 12));
+            t.extend([
+                [a, a + 1, b],
+                [b, a + 1, b + 1],
+                [24, a, b],
+                [25, b + 1, a + 1],
+            ]);
+        }
+        p.extend([[0., -0.7, 0.], [0., 0.7, 0.]]);
+        all.push((flat((p, t)), [x, 0.7, z]));
+    }
+    all
+}
+
+#[test]
+fn what_has_few_triangles_is_in_the_light_where_nothing_stands_in_its_way() {
+    let size = [960, 540];
+    let Some((mut stage, ways, of)) = built(&few_triangles(), size) else {
+        return;
+    };
+    let wide = size[0] as usize;
+    let suns: [P; 4] = [
+        [0.5, 0.7, 0.3],
+        [-0.6, 0.35, 0.5],
+        [0.2, 0.25, -0.9],
+        [-0.3, 0.8, -0.6],
+    ];
+    for sun in suns.map(unit) {
+        let view = View {
+            shadow: true,
+            above: [0.; 4],
+            below: [0.; 4],
+            sun: [sun[0], sun[1], sun[2], 0.],
+            sunlight: [3.; 4],
+            ..stage.view([1.9, 1.7, 3.6], [0.1, 0.3, 0.])
+        };
+        stage.draw(view);
+        let drawn = stage.whole(view);
+        let bright = stage.whole(View {
+            shadow: false,
+            ..view
+        });
+        // Whether nothing is in the way of a pixel to the sun, and how much its light is stretched there; where the same thing is seen.
+        let truth: Vec<Option<(bool, f32)>> = (0..drawn.colour.len())
+            .map(|at| {
+                let to = place_of(&view, size, at, view.near);
+                let way = unit([0, 1, 2].map(|k| to[k] - view.eye[k]));
+                let (far, face, which) = ways.first(view.eye, way, 0.)?;
+                if drawn.who[at]?[0] != of[which] {
+                    return None;
+                }
+                let place = [0, 1, 2].map(|k| view.eye[k] + far * way[k] + 1e-4 * face[k]);
+                let slant = dot(face, sun);
+                (slant > 0.05).then(|| {
+                    (
+                        ways.free(place, [0, 1, 2].map(|k| place[k] + 50. * sun[k]), 0.),
+                        1. / slant,
+                    )
+                })
+            })
+            .collect();
+        let (mut asked, mut dark, mut light, mut stray) = (0, 0., 0., 0);
+        for (at, truth_) in truth.iter().enumerate() {
+            let Some((free, stretched)) = *truth_ else {
+                continue;
+            };
+            let own = linear(drawn.colour[at][1]) / linear(bright.colour[at][1]).max(1e-3);
+            asked += 1;
+            if free {
+                dark += 1. - own;
+            } else {
+                light += own;
+            }
+            // An edge is two texels wide to each side, and as much wider as the light is stretched.
+            let reach = (2. * stretched).ceil() as i64;
+            let near = || {
+                (-reach..=reach).any(|y| {
+                    (-reach..=reach).any(|x| {
+                        let to = at as i64 + x + y * wide as i64;
+                        (usize::try_from(to).ok())
+                            .and_then(|to| *truth.get(to)?)
+                            .is_some_and(|own| own.0 != free)
+                    })
+                })
+            };
+            stray += usize::from((own > 0.5) != free && !near());
+        }
+        println!(
+            "the sun from {sun:.2?}: {asked} pixels, {:.2} % too dark, {:.2} % too light, {stray} otherwise away from an edge",
+            100. * dark / asked as f32,
+            100. * light / asked as f32
+        );
+        assert!(stray * 1000 < asked, "{stray} of {asked}");
+        assert!(
+            dark < 0.006 * asked as f32 && light < 0.006 * asked as f32,
+            "{dark} and {light} of {asked}"
+        );
+    }
 }

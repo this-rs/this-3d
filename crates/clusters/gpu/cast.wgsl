@@ -118,10 +118,6 @@ fn go_on(item: vec2<u32>) {
 }
 
 // How far places are off, as a distance in the surface itself: how anything is lit has nothing to do with its shadow.
-fn off_by(step: f32, told: u32) -> f32 {
-  let most = told & 0xffffu;
-  return select(select(bitcast<f32>((most + 256000u) << 12u) * step, 1e30, most == 0xffffu), 0.0, most == 0u);
-}
 // Whether an error that is judged from a ball is more than a texel there.
 fn shows(viewer: Viewer, thing: u32, at: u32, error: f32) -> bool {
   let scale = things[thing].scale;
@@ -207,7 +203,8 @@ fn descend_cast(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
     left[local] = lists[now.first + index];
     atomicAdd(&top, 1u);
   }
-  loop {
+  // More turns than any tree takes, so that it ends whatever a file says.
+  for (var k = 0u; k < 65536u; k++) {
     workgroupBarrier();
     if (local == 0u) {
       let held = atomicLoad(&top);
