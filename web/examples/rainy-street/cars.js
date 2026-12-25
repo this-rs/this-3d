@@ -216,7 +216,11 @@ function optics(style,add){
           vec3 beam=warm?vec3(1.,.84,.646):vec3(.719,.857,1.);
           c+=beam*(bulb*7.3+18.*optic+1.9*secondary)*(1.-.287*flutes);
           c+=beam*(.95+1.08*flutes)*guide;
-          c+=vec3(.45,.19,.04)*emitter(p-vec2(.91,.527),vec2(.05,.242));
+          // A separate reflector behind the outer part of the clear cover.
+          vec2 corner=p-vec2(.839,.52);
+          float rim=length(corner*vec2(3.2,1.));
+          c+=beam*1.6*exp(-sq((rim-.247)/.035))*(.43+.57*ribs);
+          c+=vec3(2.31,.72,.097)*emitter(corner,vec2(.037,.214))*(.54+.46*flutes);
           c*=smoothstep(0.,.07,edge);
         }
         gl_FragColor=vec4(c,1.);
@@ -241,7 +245,11 @@ function optics(style,add){
 function parts(parent,traffic=false){
   const pool=new Map();
   function add(geo,mat,x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0){
-    const g=geo.index?geo.toNonIndexed():geo.clone();
+    // Only the coat projection below needs independent UVs per triangle.
+    // Keep shared vertices for wheels, trim and lamps. Each merged batch
+    // must use a consistent index format, including the rounded boxes.
+    const g=mat.clearcoatNormalMap&&geo.index?geo.toNonIndexed():geo.clone();
+    if(!mat.clearcoatNormalMap&&!g.index)g.setIndex(Array.from({length:g.attributes.position.count},(_,i)=>i));
     if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(2*g.attributes.position.count),2));
     g.scale(sx,sy,sz);g.rotateX(rx);g.rotateY(ry);g.rotateZ(rz);g.translate(x,y,z);
     if(mat.clearcoatNormalMap){
@@ -281,21 +289,49 @@ function parts(parent,traffic=false){
   return {box,pipe,add,finish};
 }
 
+// Sweep a slightly dished spoke from hub to rim. The two bevels turn into
+// the light as the wheel rotates instead of flashing the whole face at once.
+function spoke(sweep){
+  const vertices=[],indices=[];
+  for(const [r,x,offset,width] of [[.042,.118,0,.026],[.116,.132,sweep*.24,.016],[.224,.12,sweep,.013]]){
+    const row=vertices.length/3;
+    for(const t of [-1,-.6,.6,1]){
+      const bevel=Math.abs(t)===1?.018:0;
+      vertices.push(x-bevel,r,offset+t*width);
+    }
+    if(row)for(let j=row;j<row+3;j++)indices.push(j-4,j,j+1,j-4,j+1,j-3);
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  geo.setIndex(indices);geo.computeVertexNormals();
+  return geo;
+}
+
 function wheel(style) {
   if(wheelCache.has(style))return wheelCache.get(style).clone();
   const group=new T.Group();
-  const {box,add,finish}=parts(group);
-  const tire=metal(0x171719,.05,.69),dark=metal(0x16161a,.55,.41),rim=metal(0x98989b,.78,.26);
-  function cyl(m,r,h,x){add(new T.CylinderGeometry(r,r,h,style?16:26),m,x,0,0,1,1,1,0,0,PI/2)}
-  function ring(m,r,h,x){add(new T.TorusGeometry(r,h,4,style?18:28),m,x,0,0,1,1,1,0,PI/2)}
-  cyl(tire,.323,.196,0);if(!style){ring(tire,.297,.029,.081);ring(tire,.273,.022,.088);}
-  if(!style){cyl(dark,.245,.023,.091);ring(tire,.251,.008,.106);}ring(rim,.232,.009,.112);
-  cyl(rim,.058,.02,.113);if(!style)cyl(dark,.032,.01,.125);
-  const n=style===1?10:5;
-  for(let k=0;k<n;k++){
-    const a=turn*k/n;
-    box(rim,.116,.133*Math.cos(a),.133*Math.sin(a),.012,.192,.032,0,a);
-    if(style!==1)box(rim,.114,.149*Math.cos(a+.13),.149*Math.sin(a+.13),.009,.174,.017,0,a+.28);
+  const {add,finish}=parts(group);
+  const tire=metal(0x1d1d1f,.04,.47),rim=metal(0xbab9b6,.69,.27);
+  // Radius and outboard offset in metres. Close the inner face to keep
+  // reflections of street lights from leaking through the wheel at road level.
+  // The barrel, rolled lip and bead meet just below the tyre's widest point.
+  const sides=style?20:26;
+  const profile=(m,...points)=>add(new T.LatheGeometry(
+    points.map(([r,x])=>new T.Vector2(r,x)),sides),m,0,0,0,1,1,1,0,0,-PI/2);
+  add(new T.CircleGeometry(.325,sides),tire,-.096,0,0,1,1,1,0,-PI/2);
+  profile(tire,[.325,-.096],[.325,.072],[.317,.097],[.294,.112],
+    [.265,.115],[.256,.11],[.245,.114],[.227,.104]);
+  profile(rim,[.236,.107],[.232,.119],[.225,.121],[.219,.116],[.215,.1]);
+  profile(rim,[.064,.098],[.062,.116],[.055,.122],[.03,.122],[.027,.118]);
+  const inset=new T.CircleGeometry(1,10);
+  add(inset,tire,.12,0,0,.029,.029,.029,0,PI/2);
+  const blade=spoke(style===1?.021:.032);
+  const pair=style===1?blade:spoke(-.032);
+  for(let k=0;k<5;k++){
+    const a=turn*k/5;
+    add(inset,tire,.123,.043*Math.cos(a),.043*Math.sin(a),.009,.009,.009,0,PI/2);
+    add(blade,rim,0,0,0,1,1,1,a+.18);
+    add(pair,rim,0,0,0,1,1,1,a+(style===1?.18+PI/5:-.18));
   }
   finish();wheelCache.set(style,group);return group.clone();
 }
@@ -357,20 +393,17 @@ export function car({color=0x34343b,style=0,parked=false}={}){
   style=Math.abs(style|0)%3;
   const root=new T.Group(), wheels=[];
   const {box,add,pipe,finish}=parts(root,style!==0);
-  const paint=new T.MeshPhysicalMaterial({color,metalness:.52,roughness:.224,clearcoat:1,clearcoatRoughness:.097,
-    clearcoatNormalMap:wetCoat(),clearcoatNormalScale:new T.Vector2(.29,.29)});
-  if(!style){
-    const {base,finish}=roadFilm();
-    paint.map=base;
-    paint.color.multiplyScalar(255/138);
-    paint.clearcoatMap=paint.clearcoatRoughnessMap=finish;
-    paint.clearcoatRoughness=.478;
-    paint.clearcoatNormalScale.set(.225,.225);
-  }
+  const deposits=roadFilm();
+  const paint=new T.MeshPhysicalMaterial({color,map:deposits.base,metalness:.52,roughness:.224,
+    clearcoat:1,clearcoatMap:deposits.finish,clearcoatRoughnessMap:deposits.finish,clearcoatRoughness:style?.395:.478,
+    clearcoatNormalMap:wetCoat(),clearcoatNormalScale:new T.Vector2(.225,.225)});
+  paint.color.multiplyScalar(255/138);
   const rubber=metal(0x0d0e11,.1,.79), black=metal(0x181821,.4,.29), chrome=metal(0xadaba3,.88,.22);
   const red=metal(0x760511,.4,.2), mirror=style?black:metal(0x282534,.8,.128);
+  // The far pane attenuates the street behind the car, while occupants are
+  // seen through just the near pane. Three draws the inside of the shell first.
   const glass=new T.MeshPhysicalMaterial({color:0x1a232a,metalness:.34,roughness:.167,clearcoat:1,clearcoatRoughness:.098,
-    clearcoatNormalMap:wetCoat(),clearcoatNormalScale:new T.Vector2(.8,.8),transparent:true,opacity:style?.653:.743,depthWrite:true,envMapIntensity:1.04});
+    clearcoatNormalMap:wetCoat(),clearcoatNormalScale:new T.Vector2(.8,.8),transparent:true,opacity:style?.62:.7,side:T.DoubleSide});
   const {patch,brake:brakeLevel}=optics(style,add);
   const drl=style===2?signal(1.96,1.74,1.32):signal(1.75,2.,2.34);
 
@@ -556,7 +589,7 @@ export function car({color=0x34343b,style=0,parked=false}={}){
       const w=2*v-1;
       return [s*(.521+.408*u+.016*w*w*(.56-u)),
         .686+slope*.38*(u-.432)+w*(.044+.023*Math.sin(u*PI)),
-        -2.251+.127*u*u+.005*w*w];
+        -2.251+.091*u*u+.005*w*w];
     });
     if(style===1)pipe(chrome,.006,[s*.18,.987,-1.156],[s*.34,.881,-1.614],[s*.492,.806,-1.983],[s*.557,.766,-2.105]);
     box(rubber,s*.768,.425,-2.177,.204,.123,.068,.025,0,-s*.244);

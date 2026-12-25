@@ -16,11 +16,29 @@ float edge(float d,float w,float aa){return 1.-smoothstep(w-aa,w+aa,abs(d));}
 vec2 ring(vec2 p){
  vec2 cell=floor(p);
  float seed=hash(cell);
- vec2 d=fract(p)-.29-.42*vec2(hash(cell+17.),hash(cell-2.));
- float t=fract(seed*4.+time*(1.9+seed*1.6));
+ // Change the impact point at every birth. Begin with zero amplitude
+ // so neither the normal nor the reflected lamp jumps between impacts.
+ float cycle=seed*4.+time*(1.9+seed*1.6);
+ vec2 event=cell+floor(cycle)*vec2(13.71,7.23);
+ vec2 d=fract(p)-.29-.42*vec2(hash(event+17.),hash(event-2.));
+ float t=fract(cycle);
  float r=length(d),b=r-.247*t;
- float strength=exp(-1160.*b*b)*sin(b*105.)*(1.-t);
+ float strength=exp(-1160.*b*b)*sin(b*105.)*(1.-t)*smoothstep(0.,.09,t);
  return d*inversesqrt(.00045+dot(d,d))*strength;
+}
+// Finite lamp reflected by a dielectric film. GGX with height-correlated
+// Smith masking, including the incident cosine and inverse-square falloff.
+// Both the microfacet lobe and the apparent lamp radius contribute to width.
+float glint(vec3 lamp,vec3 v,vec3 n,float alpha){
+ vec3 delta=lamp-world;
+ float d2=max(dot(delta,delta),.04);
+ vec3 l=delta*inversesqrt(d2),h=normalize(l+v);
+ float nl=max(dot(n,l),0.),nv=max(dot(n,v),.001),nh=clamp(dot(n,h),0.,1.);
+ float a2=alpha*alpha+.0049/d2;
+ float D=a2/(3.141593*sq(1.-nh*nh*(1.-a2)));
+ float V=.5/(nl*sqrt(a2+(1.-a2)*nv*nv)+nv*sqrt(a2+(1.-a2)*nl*nl));
+ float F=.022+.978*pow(1.-clamp(dot(v,h),0.,1.),5.);
+ return D*V*F*nl/d2;
 }
 void main(){
  vec2 p=world.xz; float x=p.x,z=p.y;
@@ -112,6 +130,8 @@ void main(){
  illum+=vec3(.045,.033,.02)*beam(p-vec2(-1.5,-18.),5.,5.);
  illum+=vec3(.026,.029,.035)*beam(p-vec2(.25,-5.7),2.6,3.8);
  vec3 shine=vec3(0.);
+ vec3 normal=normalize(vec3(.24*slope.x,1.,.24*slope.y));
+ float alpha=.042+.14*rough;
  for(int i=0;i<8;i++){
    vec2 at=cars[i].xy;
    vec2 f=cars[i].zw;
@@ -130,24 +150,21 @@ void main(){
    vec2 spot=vec2(abs(q.x)-.72,ahead-3.1);
    float fall=smoothstep(1.7,2.52,q.y)*beam(spot,.5+.28*ahead,5.);
    illum+=vec3(.066,.075,.09)*fall;
-   if(i>0&&i<4){
-     float fwd=at.y+2.18;
-     if(fwd<cameraPosition.z-.2){
-       float progress=(z-cameraPosition.z)/(fwd-cameraPosition.z);
-       vec2 diff=vec2(abs(x-mix(cameraPosition.x,at.x,progress))-.715*progress,fwd-z);
-       float dist=cameraPosition.z-fwd;
-       float b=.039+(-z)*.012*rough+abs(slope.x)*.12;
-       float spec=beam(diff+vec2(slope.x*.22,dist*.69/(cameraPosition.y+.69)+slope.y*1.6),b,dist*(.17+.18*rough));
-       shine+=vec3(.46,.58,.75)*spec*smoothstep(.01,.5,z-fwd);
+   // Only the oncoming lane and the lead car have unobstructed
+   // sight lines to this stretch of asphalt. Suppress spill behind them.
+   if(i<4&&!sidewalk){
+     bool stop=i==0;
+     float front=at.y+2.22;
+     float reach=z-front;
+     if(reach>0. && reach<23. && front<cameraPosition.z){
+       float dx=stop?.75:.71;
+       vec3 lamp=vec3(at.x,stop?.87:.69,front);
+       float pair=glint(lamp+vec3(dx,0.,0.),viewDir,normal,alpha)
+                 +glint(lamp-vec3(dx,0.,0.),viewDir,normal,alpha);
+       vec3 power=stop?vec3(.89,.004,.001):vec3(1.37,1.58,1.93);
+       shine+=power*pair*smoothstep(.01,.45,reach)*(1.-smoothstep(17.,23.,reach));
      }
-   }
-   if(i==0){
-     vec2 e=p-vec2(at.x,at.y+2.22);
-     illum+=vec3(.114,.004,.001)*beam(vec2(abs(e.x)-.68,e.y-.26),.46,.63);
-     float frac=(z-cameraPosition.z)/(at.y+2.22-cameraPosition.z);
-     float imagePlane=mix(cameraPosition.z,at.y+2.22,cameraPosition.y/(cameraPosition.y+.863));
-     vec2 stop=vec2(abs(x-mix(cameraPosition.x,at.x,frac))-.71*frac,z-imagePlane);
-     shine+=vec3(.52,.0025,.001)*beam(stop+vec2(.17*slope.x,1.54*slope.y),.063+.138*rough,.57+rough);
+     if(stop)illum+=vec3(.114,.004,.001)*beam(vec2(abs(x-at.x)-.68,reach-.26),.46,.63);
    }
  }
  float stripe=edge(x+1.51,.062,aa)*(1.-smoothstep(2.49,2.55,mod(-z+.84,4.5)));

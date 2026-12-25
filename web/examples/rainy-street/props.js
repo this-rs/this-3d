@@ -1,10 +1,72 @@
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 
+// Sweep a battered stone profile along both gutters. Mortar sits below the
+// chamfer. The two sides of each joint meet at the same recessed section.
+function kerbs(){
+ let seed=2175;
+ const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const position=[],color=[],uv=[],indices=[];
+ for(const side of [-1,1]){
+   const edge=side>0?2.09:-5.42;
+   function section(d,h,bevel,shade,first=false){
+     const start=position.length/3;
+     const points=[[0,-.005,.12],[0,h-bevel,.74],[bevel,h,1.05],[.167,h-.002,.81],[.18,.127,.21]];
+     for(const [i,[x,y,tint]] of points.entries()){
+       position.push(edge+side*x,y,-d);
+       uv.push((x+y)*2.8,d*2.8);
+       color.push(tint*shade,tint*shade,tint*shade);
+       if(!first&&i){
+         const a=start+i-1,b=a-points.length;
+         if(side>0)indices.push(b,b+1,a,a,b+1,a+1);
+         else indices.push(b,a,b+1,a,a+1,b+1);
+       }
+     }
+   }
+   section(0,.125,.017,.12,true);
+   let start=0;
+   // Stagger the joints, cutting a shorter block at each end.
+   for(let i=1;i<=16;i++){
+     const end=i===16?15:i-.5+.26*(random()-.5);
+     const h=.135+.006*random(),tone=.65+.5*random();
+     const a=.011+.009*random(),b=.012+.009*random();
+     section(start+.009,h,a,.31*tone);
+     section(start+.032,h,a,tone);
+     section((start+end)/2,h+.002*random(),.012+.014*random(),tone);
+     section(end-.032,h,b,tone);
+     section(end-.009,h,b,.38*tone);
+     section(end,.125,.017,.12);
+     start=end;
+   }
+   // The distant joints project to less than one pixel.
+   section(24,.137,.018,.85,true);
+   section(96,.137,.018,.85);
+ }
+ const geometry=new T.BufferGeometry();
+ geometry.setAttribute('position',new T.Float32BufferAttribute(position,3));
+ geometry.setAttribute('color',new T.Float32BufferAttribute(color,3));
+ geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+ geometry.setIndex(indices);
+ const faces=geometry.toNonIndexed();
+ faces.computeVertexNormals();
+ // The same mineral grains modulate albedo, wet roughness and relief.
+ const n=128,data=new Uint8Array(4*n*n);
+ for(let i=0;i<data.length;i+=4){
+   data.fill(34+221*random(),i,i+3);
+   data[i+3]=255;
+ }
+ const map=new T.DataTexture(data,n,n);
+ map.wrapS=map.wrapT=T.RepeatWrapping;
+ map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;
+ map.generateMipmaps=true;map.anisotropy=4;map.needsUpdate=true;
+ return new T.Mesh(faces,new T.MeshStandardMaterial({color:0x8b909b,vertexColors:true,
+   map,bumpMap:map,bumpScale:.0026,roughnessMap:map,roughness:.45}));
+}
+
 export function props(){
  const g=new T.Group(),buckets=new Map();
  const matte=(color,metalness=.1,roughness=.66)=>new T.MeshStandardMaterial({color,roughness,metalness});
- const iron=matte(0x27282b,.66,.29),zinc=matte(0x8c9393,.6,.35),enamel=matte(0x141814,.45,.43),stone=matte(0x625e56);
+ const iron=matte(0x27282b,.66,.29),zinc=matte(0x8c9393,.6,.35),enamel=matte(0x141814,.45,.43);
  function put(shape,m,x,y,z,yaw=0,rx=0){
    shape.rotateX(rx);shape.rotateY(yaw);shape.translate(x,y,z);
    if(!buckets.has(m))buckets.set(m,[]);
@@ -217,12 +279,7 @@ export function props(){
  }
  table(-8.66,-11.25);table(-8.57,-13.11);
  table(4.53,-26.92);table(4.55,-29.05);
- // Stone kerbs.
- for(const x of [-5.51,2.18])for(const [a,b] of [[0,15],[24,96]]){
-   for(let i=a;i<b;i+=1){
-     box(.18,.15,.986,stone,x,.063,-i-.5)
-   }
- }
+ g.add(kerbs());
  for(const [mat,parts] of buckets){g.add(new T.Mesh(mergeGeometries(parts),mat));parts.forEach(p=>p.dispose())}
  return g;
 }
