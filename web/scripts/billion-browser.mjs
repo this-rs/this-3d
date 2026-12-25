@@ -81,7 +81,7 @@ for (const engine of names.length ? names : ['blink']) {
       // that come after.
       const names = engine === 'blink' ? await browser.evaluate(() => window.own.drawing.passes) : [];
       if (names.length) console.log(`\n| | ${names.join(' | ')} |\n| --- |${' --- |'.repeat(names.length)}`);
-      if (names.length) for (const [label, options] of asked.filter(([label]) => ['720, as one walks', '720, by 256 lamps', '720, light goes on', '1080, from many frames', '1080, light goes on, from many frames', '2160, a quarter drawn'].includes(label))) {
+      if (names.length) for (const [label, options] of asked.filter(([label]) => ['720, as one walks', '720, light goes on', '1080, from many frames', '1080, light goes on, from many frames', '2160, a quarter drawn'].includes(label))) {
         const took = Array(names.length + 1).fill(Infinity);
         for (let round = 0; round < 3; round++) for (let until = 0; until <= names.length; until++) {
           const {through} = await browser.evaluate(options => window.billion.measure(window.own, options), {...options, shown: false, until});
