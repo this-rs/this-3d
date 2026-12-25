@@ -13,12 +13,14 @@ const HIGH_PEAK_MAX: usize = 96 * 1024 * 1024;
 pub(super) struct DecodeBudget {
     max_pixels: usize,
     peak_envelope_bytes: Option<usize>,
+    primary_mip: bool,
 }
 impl DecodeBudget {
     pub(super) fn standard() -> Self {
         Self {
             max_pixels: MAX_BITMAP_PIXELS,
             peak_envelope_bytes: None,
+            primary_mip: false,
         }
     }
 
@@ -30,7 +32,25 @@ impl DecodeBudget {
         Ok(Self {
             max_pixels: HIGH_PIXELS,
             peak_envelope_bytes: Some(peak_envelope_bytes),
+            primary_mip: false,
         })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn native_primary_mip(peak_envelope_bytes: usize) -> Result<Self, String> {
+        // one native 2048² map, raw RGBA and 32 MiB decoder allowance.
+        if !(1..=64 * 1024 * 1024).contains(&peak_envelope_bytes) {
+            return Err("unsupported CPU mip PNG envelope".into());
+        }
+        Ok(Self {
+            max_pixels: MAX_BITMAP_SIDE * MAX_BITMAP_SIDE,
+            peak_envelope_bytes: Some(peak_envelope_bytes),
+            primary_mip: true,
+        })
+    }
+
+    pub(super) fn primary_mip(self) -> bool {
+        self.primary_mip
     }
 
     pub(super) fn max_pixels(self) -> usize {
@@ -85,7 +105,12 @@ impl DecodeBudget {
             .and_then(|n| n.checked_add(PNG_WORK_BYTES))
             .ok_or("bitmap byte budget overflow")?;
         if peak > limit {
-            return Err("CPU high-detail texture peak envelope exceeded".into());
+            return Err(if self.primary_mip {
+                "CPU mip PNG peak envelope exceeded"
+            } else {
+                "CPU high-detail texture peak envelope exceeded"
+            }
+            .into());
         }
         Ok(())
     }

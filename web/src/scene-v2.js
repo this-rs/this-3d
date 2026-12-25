@@ -19,7 +19,7 @@ import {createSceneMaterial,createSceneShadowMaterial,TEXTURE_SLOTS} from './sce
 import {createInstancedMesh} from './scene-instances.js';
 import {boundMeshes} from './figure-bounds.js';
 import {assetDecodeScheduler} from './asset-decode-pool.js';
-import {catalogOf,meshesOf,placeAssets,showAsset,wear} from './scene-assets.js';
+import {catalogOf,lightBitmap,meshesOf,placeAssets,showAsset,wear} from './scene-assets.js';
 import {residencyAdmission} from './assembled-residency.js';
 import {applyEnvironment,bakeSkyEnvironment,rendererSettings,extraLight,applyDirectionalShadow,shownBackground,DEFAULT_CLEAR} from './scene-environment.js';
 import {createPost,postNeedsComposer} from './scene-post.js';
@@ -175,6 +175,11 @@ function assemble(source,assets,high,measure=false){
     if(material)wear(root,material);
     root.traverse(o=>{
       if(!o.isMesh)return;
+      if(!material){
+        if(Array.isArray(o.material)){
+          for(const slot of o.material)lightBitmap(slot,source.environment);
+        }else lightBitmap(o.material,source.environment);
+      }
       o.castShadow=spec.castsShadow??false;o.receiveShadow=spec.receivesShadow??false;
       if(shade)o.customDepthMaterial=shade;
     });
