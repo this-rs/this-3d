@@ -1,8 +1,82 @@
 // Exercise the bundled scene with actual WebGL pixels and no network.
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
 import finish from '../examples/rainy-street/finish.frag.js';
 import {buildStreet} from '../examples/rainy-street/offline.mjs';
+
+// A short black VP8 clip supplies a real, seekable HTML video clock without
+// network access or requiring an H.264 decoder. Recreate it with
+// ffmpeg -f lavfi -i color=black:s=16x16:r=2:d=8.5 -c:v libvpx -keyint_min 1 -g 1 -an -bitexact rainy-clock.webm
+async function hostedSwitch(browser,dual){
+  const hosted=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce',offline:true});
+  hosted.setDefaultTimeout(90_000);
+  const errors=[];
+  hosted.on('pageerror',e=>errors.push(e.message));
+  const html=buildStreet({gallery:true,dual});
+  const clip=readFileSync(new URL('../test/fixtures/rainy-clock.webm',import.meta.url));
+  await hosted.route('https://rain.test/**',route=>{
+    const file=new URL(route.request().url()).pathname;
+    if(file==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
+    if(file.endsWith('.mp4')){
+      const start=Number(route.request().headers().range?.match(/^bytes=(\d+)-/)?.[1]??0);
+      return route.fulfill({contentType:'video/webm',body:clip.subarray(start),status:206,
+        headers:{'Accept-Ranges':'bytes','Content-Range':`bytes ${start}-${clip.length-1}/${clip.length}`}});
+    }
+    if(file.endsWith('.jpg'))return route.fulfill({contentType:'image/jpeg',
+      body:readFileSync(new URL('../examples/rainy-street/habitacle.jpg',import.meta.url))});
+    return route.abort();
+  });
+  await hosted.goto('https://rain.test/');
+  await hosted.waitForFunction(()=>[...document.querySelectorAll('video')].every(v=>v.duration===8.5));
+  const snapshot=()=>hosted.locator('canvas').screenshot();
+  const clock=async id=>{
+    await hosted.waitForFunction(id=>{
+      const v=document.querySelector(id);
+      return !v.hidden&&!v.seeking&&v.paused&&v.currentTime===2.5;
+    },id);
+  };
+  await hosted.locator('#movie').evaluate(video=>{video.currentTime=2.5});
+  await clock('#movie');
+  await hosted.click('#live');
+  await hosted.waitForSelector('#controls');
+  assert.equal(await hosted.inputValue('#seek'),'2.5');
+  const canonical=await snapshot();
+  // Start the blade early and seek forward to exactly the same instant.
+  // Stop playback in this event turn, before a variable animation frame.
+  await hosted.locator('#seek').fill('0.5');
+  await hosted.evaluate(()=>{
+    document.querySelector('#wipe').click();
+    const seek=document.querySelector('#seek');
+    seek.value='2.5';
+    seek.dispatchEvent(new Event('input'));
+  });
+  assert.equal(await hosted.inputValue('#focus'),'640');
+  assert(!(await snapshot()).equals(canonical),'manual wipe had no effect');
+  await hosted.click('#back');
+  await clock('#movie');
+  await hosted.click('#live');
+  assert.equal(await hosted.inputValue('#focus'),'145','manual sweep outlived the video');
+  assert((await snapshot()).equals(canonical),'the glass cache retained a manual wipe');
+  // A single-video gallery can only return to the driver. A dual gallery
+  // follows the chosen angle and allows changing it before re-entering 3D.
+  await hosted.locator('#focus').fill('650');
+  await hosted.click('#glass');
+  await hosted.click('#curb');
+  await hosted.locator('#pan').fill('30');
+  await hosted.click('#back');
+  if(dual){
+    await clock('#curbMovie');
+    await hosted.click('#angle');
+  }
+  await clock('#movie');
+  await hosted.click('#live');
+  assert.equal(await hosted.inputValue('#pan'),'0');
+  assert(await hosted.isChecked('#auto')&&await hosted.isChecked('#glass'));
+  assert((await snapshot()).equals(canonical),'camera settings outlived the video');
+  assert.deepEqual(errors,[]);
+  await hosted.close();
+}
 
 const browser=await chromium.launch({
   executablePath:process.env.CHROME_PATH,headless:true,
@@ -142,5 +216,7 @@ try {
   await page.click('#live');
   assert((await snap()).equals(first),'return from photos changed the selected frame');
   assert.deepEqual(errors,[]);
-  console.log('Rainy street passed offline playback, camera, focus, photo and replay checks.');
+  await page.close();
+  for(const dual of [false,true])await hostedSwitch(browser,dual);
+  console.log('Rainy street passed offline playback, camera, focus, photo, replay and hosted video checks.');
 } finally {await browser.close()}

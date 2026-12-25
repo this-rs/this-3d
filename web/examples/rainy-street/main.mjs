@@ -86,13 +86,13 @@ function run(){
    vertexShader:'varying vec2 v;void main(){v=vec2(uv.x,1.-uv.y);gl_Position=vec4(position.xy,0.,1.);}'}));
  lens.frustumCulled=false;
  let rain,now=0,lastSweep,automatic;
- function reset(){now=0;lastSweep=-12;automatic=true;rain=new Rain(903);}
+ function reset(){now=0;lastSweep=-12;automatic=true;rain=new Rain(903);glassValid=false;}
  function wipe(){if(!rain.blade){rain.wipe();lastSweep=now;automatic=false;}}
- reset();
  let pan=0,outside=false,autoFocus=true;
  // Moving the focus ring on a paused image should only run the lens shader.
  // Camera motion and animation invalidate the street and both its reflections.
  let cachedTime=-1,cachedPan,cachedOutside,glassValid=false;
+ if(exporting||!hosted)reset();
  function draw(t,streetView=outside){
    if(t<now-1e-6)reset();
    while(now<t-1e-8){
@@ -213,13 +213,21 @@ function run(){
  };
  function interactive(){
    movie.pause();movie.hidden=true;
-   if(curbMovie && outside!==(movie===curbMovie))cameraMode(movie===curbMovie);
+   if(hosted){
+     // Only time and the recorded camera survive a round trip through video.
+     // Even at the same timestamp a manual sweep can leave different drops.
+     reset();
+     cameraMode(movie===curbMovie);
+     autoFocus=$('#auto').checked=$('#glass').checked=true;
+   }
    $('#media').hidden=true;
    photos.hidden=$('#live').hidden=true;
    stage.hidden=$('#controls').hidden=canvas.hidden=$('#photo').hidden=false;
    $('#back').hidden=false;
-   $('#back').textContent=hosted?'Revoir la vidéo':'Voir les photos';
-   $('#description').textContent='Three.js · Caméra interactive';
+   $('#back').textContent=hosted?'Vidéo d’origine':'Voir les photos';
+   $('#description').textContent=hosted?
+     'La vidéo d’origine réinitialise l’essuyage, les gouttes et les réglages de la caméra.':
+     'Three.js · Caméra interactive';
    const t=hosted?Math.min(duration,movie.currentTime):now;
    draw(t);play(!reduced);
  }
@@ -227,7 +235,9 @@ function run(){
    play(false);
    if(!hosted){showPhotos();return}
    if(curbMovie)movie=outside?curbMovie:driverMovie;
-   movie.currentTime=now;
+   // Round to the media clock. Summing rain steps can undershoot a
+   // tick boundary by an ulp, which media clocks may truncate by 1 µs.
+   movie.currentTime=Math.round(now*1e6)/1e6;
    showVideo();
  };
  $('#live').onclick=interactive;

@@ -29,6 +29,13 @@ expects `carrefour.mp4`, `carrefour.jpg`, and `trottoir.jpg` next to the HTML an
 offers video playback independently of WebGL. Use `--dual` in place of
 `--gallery` to include a second synchronised video named `trottoir.mp4`.
 Changing angles keeps the playback position, speed and pause state.
+**Vidéo d’origine** returns to the recorded sequence at the current time.
+**Explorer en 3D** then restores the recorded angle, centred camera,
+autofocus and windshield with its scheduled sweep. Manual wipes and lens
+settings cannot carry over to a prerecorded movie. A single-video gallery
+always uses the driver angle. The browser check exercises both gallery
+variants with a local seekable video and compares the live WebGL pixels
+before and after an early manual wipe and a round trip through video.
 The standalone build without either video flag only needs the HTML file.
 It includes both JPEGs so the scene stays visible with scripting disabled or
 WebGL unavailable. Pass `--stills` to open on the two photographs and wait
